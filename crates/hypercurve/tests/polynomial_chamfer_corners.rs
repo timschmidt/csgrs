@@ -361,6 +361,21 @@ fn polynomial_chamfer_consumes_its_generated_chord_in_a_second_edit() {
     let corner = first.curves()[0].end();
     let second = unique(&first, q(1, 512), q(1, 512));
     assert_eq!(second.curves().len(), 4);
+    for pair in second.curves().windows(2) {
+        assert!(pair[0].end().coincides_with(&pair[1].start()).unwrap());
+    }
+    assert!(
+        second.curves()[0]
+            .start()
+            .coincides_with(&first.curves()[0].start())
+            .unwrap()
+    );
+    assert!(
+        second.curves()[3]
+            .end()
+            .coincides_with(&first.curves()[2].end())
+            .unwrap()
+    );
     let retained = &second.curves()[0];
     let cut = retained.end();
     assert_eq!(

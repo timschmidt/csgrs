@@ -37900,17 +37900,88 @@ function pages using temporary copies with the test attributes removed.
 Focused Clippy passed with warnings denied. The scope inventory contains
 4,606 tracked files, including 3,014 Rust files and 76 Cargo manifests.
 
+## Ownership of tensor-image endpoints (2 December 2026)
+
+Hypersolve owns the P2/P6/P9/P15 decision that converts a multivariate
+relation to a selected univariate root. Elimination can enumerate images of
+other conjugates of the input roots. A caller deriving a closed enclosure
+by interval evaluation must include an attained lower endpoint in its count.
+An unwitnessed partition isolator owns only (lower, upper].
+
+On `85a532c83`, the selected root of 4x²−x−3 in (0,1] is 1. For the
+polynomial 1−x² the computed closed box [0,1] contains both the intended
+value 0 and the foreign value 7/16 from x=−3/4. The one-pass evaluator
+published the foreign root. In the opposite direction, a linear-image
+shortcut accepted zero from the explicit unwitnessed isolator (0,1].
+
+The general refiner in `crates/hypersolve/src/root_isolation.rs` now counts
+with the caller’s endpoint convention before subdivision. A uniquely owned
+lower endpoint becomes an exact point. The shortcuts in
+`crates/hypersolve/src/algebraic_tensor_image.rs` check the same ownership,
+the declared unit count and any exact witness. The interval-evaluation
+caller in `crates/hypersolve/src/represented_root.rs` requests closed
+ownership. Tests in `crates/hypersolve/tests/represented_roots.rs` cover
+the two original failures, a noncardinal lower root, a refinement retry,
+malformed counts, exact witnesses and both endpoint conventions. A separate
+quadratic root-family test exercises the general closed count with known
+factors, including multiplicities.
+
+Whole-file review of `crates/hypersolve/src/tensor_support.rs` covered
+bivariate padding, tuple and output-axis reductions, repeated-axis
+substitution, coefficient packing, differentiation and evaluation. The
+conversion test now compares every coefficient of the ragged bivariate grid
+before and after appending a constant output axis. The scalar rationalization
+helper previously carried documentation for a different function. Its
+documentation now describes the exact normal form it can recover.
+
+Whole-file review of `crates/hyperbrep/tests/tensor_image_validation.rs`
+traced validation through the builder’s whole-curve parameterization check.
+The test requires two cylinder-intersection branches before validating either.
+The replay check consumes the transformed edge records, endpoint vertices,
+trims and parameter curves, and also validates the original parameter curves
+with their original affine correspondences. These edges are detached. The
+candidate-image checks do not persist a face or an edge-use certificate.
+
+The Hypercurve integration register now covers the polynomial projection,
+whole-branch SVG replay and repeated selected polynomial chamfer sections.
+`crates/hypercurve/tests/polynomial_chamfer_corners.rs` now compares each
+of the three oriented joins and both outer endpoints after the second edit.
+The qualification driver passed the five named projection, SVG map, SVG region,
+whole-chamfer SVG and repeated-chamfer fixtures. The repeated edit completed
+in 117.93 seconds under its 180-second test cap in this run.
+
+### Validation
+
+Release all-feature tests passed 74 represented-root, 23 sign, 12 support
+algebra, 39 root-isolation and 28 tensor-image cases, plus the ragged-grid
+unit case. The closed-count test exercised 273 factored quadratics and
+intervals against distinct-root expectations. The downstream suites passed
+nine polynomial projection, eight polynomial chamfer, 15 SVG point replay
+and three BRep tensor-image validation cases. Exchanged branch pcurves failed
+the start correspondence. A translated support failed whole-image agreement.
+
+Hypersolve private Rustdoc passed with warnings denied under both all features
+and no default features. Both new public-entry regressions also passed without
+default features. The rendered pages cover all 13 public tensor helpers and
+the internal ownership and selection contracts. Focused strict Clippy passed
+for Hypersolve, Hypercurve and HyperBRep. Across the three affected
+integration targets, all 85 registered tests matched source declarations and
+rendered with documentation in temporary copies with test attributes removed.
+The repository inventory remains 4,606 tracked files, 3,014 Rust files and
+76 Cargo manifests. These totals include files awaiting semantic review.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Polynomial finite projection and whole-branch SVG replay”.
+future-work ledger at “Zero-distance chord bounds”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-In Hypersolve, continue the represented-root review at the tensor
-output-relation selection contract.
+In Hypersolve, continue the represented-root review at the source-refinement
+retry and fixed-enclosure termination paths. Complete the remaining tagged-norm,
+low-degree compaction and test-helper review in the tensor-image module.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

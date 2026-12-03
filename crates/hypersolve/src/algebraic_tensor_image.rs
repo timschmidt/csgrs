@@ -26,9 +26,9 @@ use crate::curve_resultant::{
     BivariatePolynomial, CurveResultantParameter, primitive_common_fiber_component,
 };
 use crate::root_isolation::{
-    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, polynomial_div_rem,
-    polynomial_has_no_distinct_root_in_closed_interval,
-    refine_isolated_univariate_polynomial_interval, square_free_part,
+    IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
+    polynomial_div_rem, polynomial_has_no_distinct_root_in_closed_interval,
+    refine_interval_with_ownership, square_free_part,
 };
 use crate::tensor_resultant::{
     DenseTensorPolynomial, TensorConstraintResultantReport, TensorConstraintResultantStatus,
@@ -42,7 +42,7 @@ pub enum AlgebraicTensorImageStatus {
     Transformed,
     /// One selected source root failed STRICT structural validation.
     InvalidSourceEvidence,
-    /// Tensor rank did not equal `source_roots.len() + 1`.
+    /// The source tuple was empty or the tensor axes could not represent the relation.
     InvalidRelationShape,
     /// A selected source constraint could not be square-freed exactly.
     SourceSquareFreeFailed,
@@ -50,13 +50,13 @@ pub enum AlgebraicTensorImageStatus {
     EliminationFailed,
     /// The final image eliminant was constant or could not be square-freed.
     ImageSquareFreeFailed,
-    /// The supplied exact image interval did not isolate one distinct root.
+    /// The selector did not declare one root or exact replay disproved the selection.
     NonIsolatingImageInterval,
     /// Root-count or coefficient predicates remained undecided under STRICT.
     Undecided,
-    /// The final represented-root payload failed STRICT validation.
+    /// The proposed interval was malformed or the final represented root failed STRICT validation.
     InvalidTransformedEvidence,
-    /// The caller's operation budget declined this algebraic promotion.
+    /// The operation reached a work limit during promotion, elimination or interval refinement.
     BudgetExhausted,
 }
 
@@ -75,6 +75,8 @@ pub struct AlgebraicTensorImageReport {
     pub message: Option<String>,
 }
 
+/// Build `(tag − source[0])²` with constant degree on every other axis. The tag
+/// must be distinct from the first source and inside the requested rank.
 fn squared_tag_difference_tensor(rank: usize, tag_axis: usize) -> Option<DenseTensorPolynomial> {
     if tag_axis == 0 || tag_axis >= rank {
         return None;
@@ -93,6 +95,8 @@ fn squared_tag_difference_tensor(rank: usize, tag_axis: usize) -> Option<DenseTe
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
+/// Move a nonempty retained-major grid into fiber-major polynomials before
+/// extracting their primitive component. Reject inconsistent grid dimensions.
 fn primitive_first_parameter_component_from_flat_rows(
     retained_count: usize,
     fiber_count: usize,
@@ -520,10 +524,13 @@ fn compact_selected_root_from_candidates(
 /// an exact non-divisibility proof. Returns `false` when that implication is
 /// unavailable or the reductions divide; only exact division can then decide.
 fn modular_divisibility_excluded(polynomial: &[Real], factor: &[Real]) -> bool {
+    /// Mersenne prime defining the field used to disprove rational divisibility.
     const MODULUS: u64 = (1 << 61) - 1;
+    /// Reduce a widened product without overflowing either residue.
     fn multiply(left: u64, right: u64) -> u64 {
         ((u128::from(left) * u128::from(right)) % u128::from(MODULUS)) as u64
     }
+    /// Invert a nonzero residue by Fermat’s little theorem.
     fn inverse(value: u64) -> u64 {
         let (mut base, mut exponent, mut result) = (value, MODULUS - 2, 1_u64);
         while exponent > 0 {
@@ -535,6 +542,7 @@ fn modular_divisibility_excluded(polynomial: &[Real], factor: &[Real]) -> bool {
         }
         result
     }
+    /// Map an explicit rational into the prime field if its denominator is a unit.
     fn reduce(value: &Real) -> Option<u64> {
         let rational = value.exact_rational_ref()?;
         let modulus = num::BigUint::from(MODULUS);
@@ -573,6 +581,8 @@ fn modular_divisibility_excluded(polynomial: &[Real], factor: &[Real]) -> bool {
         .any(|coefficient| *coefficient != 0)
 }
 
+/// Divide by a monic proposed factor and require each remainder coefficient
+/// below its degree to be an explicit rational zero.
 fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
     if polynomial.len() < factor.len() || factor.last() != Some(&Real::one()) {
         return false;
@@ -596,13 +606,34 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// Constructs one exact represented value from a correlated tensor relation.
 ///
 /// The final tensor axis is the image variable. Every preceding axis matches
-/// the source root at the same index. `image_interval` must enclose the
-/// authored value; it is accepted only after STRICT Sturm replay proves that
-/// the square-free final eliminant has exactly one distinct root there.
+/// the source root at the same index, with at least one source required.
+/// The caller establishes that the selected tuple's image lies in the supplied
+/// isolator. Elimination can also project images of other conjugates. This
+/// operation proves uniqueness among projected roots in the owned interval.
+/// Without an exact witness a positive-width isolator owns (lower, upper].
+/// A supplied witness is checked for incidence, containment and uniqueness.
+/// The declared root count must be one. A reached promotion or refinement
+/// budget is reported through [`AlgebraicTensorImageStatus::BudgetExhausted`].
 pub fn represent_algebraic_tensor_image(
     relation: &DenseTensorPolynomial,
     source_roots: &[AlgebraicRootRepresentation],
     image_interval: &IsolatedRootInterval,
+) -> AlgebraicTensorImageReport {
+    select_tensor_image(
+        relation,
+        source_roots,
+        image_interval,
+        IntervalOwnership::Partitioned,
+    )
+}
+
+/// Eliminate the common source axes, then select one image using the caller's
+/// endpoint ownership in both the rational shortcuts and general root count.
+pub(crate) fn select_tensor_image(
+    relation: &DenseTensorPolynomial,
+    source_roots: &[AlgebraicRootRepresentation],
+    image_interval: &IsolatedRootInterval,
+    ownership: IntervalOwnership,
 ) -> AlgebraicTensorImageReport {
     if relation.dimensions().len() != source_roots.len() + 1 || source_roots.is_empty() {
         return report(
@@ -871,6 +902,15 @@ pub fn represent_algebraic_tensor_image(
         );
     }
 
+    if image_interval.distinct_root_count != 1 {
+        return report(
+            AlgebraicTensorImageStatus::NonIsolatingImageInterval,
+            original_source_count,
+            None,
+            None,
+            "tensor-image selection requires a declared singleton isolator",
+        );
+    }
     let exact_linear_root = if polynomial_coefficients.len() == 2 {
         crate::policy_division::reciprocal_with_policy(
             &polynomial_coefficients[1],
@@ -878,22 +918,7 @@ pub fn represent_algebraic_tensor_image(
         )
         .map(|reciprocal| -polynomial_coefficients[0].clone() * reciprocal)
         .and_then(|root| root.exact_rational_normal_form().map(Real::new))
-        .filter(|root| {
-            let exact_witness_matches =
-                image_interval.exact_root.as_ref().is_none_or(|exact_root| {
-                    compare_reals(exact_root, root, PredicatePolicy::STRICT).value()
-                        == Some(std::cmp::Ordering::Equal)
-                });
-            exact_witness_matches
-                && matches!(
-                    compare_reals(&image_interval.lower, root, PredicatePolicy::STRICT).value(),
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                )
-                && matches!(
-                    compare_reals(root, &image_interval.upper, PredicatePolicy::STRICT).value(),
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                )
-        })
+        .filter(|root| image_interval_contains_candidate(image_interval, root, ownership))
     } else {
         None
     };
@@ -904,8 +929,8 @@ pub fn represent_algebraic_tensor_image(
     // Narrow cardinal intervals usually finish in one Horner enclosure, while
     // the exact Sturm fallback rejects intervals containing a foreign root.
     let exact_cardinal_root =
-        exact_cardinal_root_in_interval(&polynomial_coefficients, image_interval).and_then(
-            |root| {
+        exact_cardinal_root_in_interval(&polynomial_coefficients, image_interval, ownership)
+            .and_then(|root| {
                 let factor = vec![-root.clone(), Real::one()];
                 let (quotient, remainder) = polynomial_div_rem(
                     polynomial_coefficients.clone(),
@@ -925,8 +950,7 @@ pub fn represent_algebraic_tensor_image(
                         PredicatePolicy::STRICT,
                     ) == Some(true))
                 .then_some(root)
-            },
-        );
+            });
     let exact_rational_root = exact_linear_root.or(exact_cardinal_root);
     let interval = if let Some(root) = &exact_rational_root {
         IsolatedRootInterval {
@@ -936,7 +960,7 @@ pub fn represent_algebraic_tensor_image(
             distinct_root_count: 1,
         }
     } else {
-        let refinement = refine_isolated_univariate_polynomial_interval(
+        let refinement = refine_interval_with_ownership(
             &polynomial_coefficients,
             image_interval,
             RootIsolationConfig {
@@ -944,6 +968,7 @@ pub fn represent_algebraic_tensor_image(
                 max_interval_width: None,
                 max_refinement_steps: 4,
             },
+            ownership,
         );
         let Some(interval) = refinement.refined_interval else {
             let status = if crate::work_budget::exhaustion().is_some() {
@@ -1007,11 +1032,35 @@ pub fn represent_algebraic_tensor_image(
     }
 }
 
+/// Check a proposed eliminant root against the input's bounds and any explicit
+/// point witness. Polynomial incidence and uniqueness are proved by the caller.
+fn image_interval_contains_candidate(
+    interval: &IsolatedRootInterval,
+    candidate: &Real,
+    ownership: IntervalOwnership,
+) -> bool {
+    let compare = |left, right| compare_reals(left, right, PredicatePolicy::STRICT).value();
+    if let Some(witness) = &interval.exact_root
+        && compare(witness, candidate) != Some(std::cmp::Ordering::Equal)
+    {
+        return false;
+    }
+    let owns_lower = ownership == IntervalOwnership::Closed || interval.exact_root.is_some();
+    let lower = compare(&interval.lower, candidate);
+    (lower == Some(std::cmp::Ordering::Less)
+        || (owns_lower && lower == Some(std::cmp::Ordering::Equal)))
+        && matches!(
+            compare(candidate, &interval.upper),
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        )
+}
+
 /// Recovers a selected cardinal image without using approximation as proof,
 /// leaving every other algebraic image on the unchanged exact isolator path.
 fn exact_cardinal_root_in_interval(
     polynomial_coefficients: &[Real],
     interval: &IsolatedRootInterval,
+    ownership: IntervalOwnership,
 ) -> Option<Real> {
     // These three coordinates dominate canonical CAD frames and need no
     // approximate proposal or rational-root factorization. Other rational
@@ -1029,25 +1078,17 @@ fn exact_cardinal_root_in_interval(
         {
             continue;
         }
-        if matches!(
-            compare_reals(&interval.lower, &candidate, PredicatePolicy::STRICT).value(),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) && matches!(
-            compare_reals(&candidate, &interval.upper, PredicatePolicy::STRICT).value(),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) {
+        if image_interval_contains_candidate(interval, &candidate, ownership) {
             return Some(candidate);
         }
     }
     None
 }
 
-/// Floating-point screen for a proposed exact root of a polynomial.
-///
-/// Returns `true` only when `polynomial(x)` is clearly nonzero: its value
-/// exceeds `1e-9` of the absolute-value Horner scale, far above the rounding
-/// error of that evaluation. A genuine root is therefore never rejected, and
-/// a rejected proposal only skips an optional exact witness test.
+/// Screen optional candidates using finite binary64 Horner values for both
+/// the polynomial and its absolute coefficient scale. A residual larger than
+/// 1e-9 times that scale skips the candidate. Acceptance still requires exact
+/// replay, and skipping a proposal leaves the original algebraic carrier available.
 fn polynomial_clearly_nonzero_at(coefficients: &[f64], x: f64) -> bool {
     let (mut value, mut scale) = (0.0_f64, 0.0_f64);
     for coefficient in coefficients.iter().rev() {
@@ -1065,6 +1106,9 @@ fn finite_coefficient_images(coefficients: &[Real]) -> Option<Vec<f64>> {
         .collect()
 }
 
+/// Propose rationals near the floating midpoint up to the denominator cap.
+/// Check containment in the closed bounds and exact polynomial incidence.
+/// The caller still checks ownership of the selected root.
 fn exact_bounded_denominator_root_in_interval(
     polynomial_coefficients: &[Real],
     interval: &IsolatedRootInterval,
@@ -1125,6 +1169,8 @@ fn exact_bounded_denominator_root_in_interval(
 // Compact between eliminations, before their arithmetic history reaches the
 // square-free/GCD and Sturm kernels. This is an optional exact reduction, not a
 // restriction of the polynomial's coefficient field.
+/// Remove common rational content where an exact primitive integer representative
+/// exists. All other coefficient fields retain their original relation.
 fn normalize_tensor_relation(polynomial: DenseTensorPolynomial) -> DenseTensorPolynomial {
     let (dimensions, coefficients) = polynomial.into_parts();
     let coefficients = compact_exact_coefficients(coefficients);
@@ -1135,6 +1181,7 @@ fn normalize_tensor_relation(polynomial: DenseTensorPolynomial) -> DenseTensorPo
         .expect("normalizing tensor coefficients preserves its validated shape")
 }
 
+/// Preserve the completed axis count and any available evidence with a diagnostic.
 fn report(
     status: AlgebraicTensorImageStatus,
     elimination_count: usize,
@@ -1239,6 +1286,7 @@ mod tests {
             exact_cardinal_root_in_interval(
                 &[Real::zero(), real(-2), Real::zero(), Real::one()],
                 &interval,
+                IntervalOwnership::Partitioned,
             ),
             Some(Real::zero()),
         );
@@ -1248,6 +1296,7 @@ mod tests {
             exact_cardinal_root_in_interval(
                 &[Real::one(), real(-2), Real::zero(), Real::one()],
                 &interval,
+                IntervalOwnership::Partitioned,
             ),
             None,
         );

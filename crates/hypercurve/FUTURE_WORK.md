@@ -3607,6 +3607,11 @@ per scalar enclosure attempt. These are not total-work or memory bounds.
 General algebraic topology, nonzero implicit offsets/fillets, the original
 repeated polynomial chamfer and complete pre-push qualification remain open.
 
+The December review checked the parabola y=x²−1/2 against each emitted
+binary64 chord. Its secant error on [a,b] is at most (b−a)²/4. The source
+still splits exactly after display projection. Separate fixtures exercise
+maps, reversal, singular endpoints, budget retry and fresh-process SVG replay.
+
 ## Repeated selected polynomial chamfer (2026-10-29)
 
 The original second chamfer of the elliptic path now completes in
@@ -3638,6 +3643,10 @@ implicit offsets, fillets or universal finite composition. A separate probe on
 an exact direction of size `2^-1100` reproduces a pre-existing zero-distance
 bounds/export blocker; its unchanged owner and follow-up are retained in the
 record. That gap is not credited as completed by these tests.
+
+The December regression checks all three oriented junctions and both outer
+endpoints after the second chamfer, alongside the exact squared setbacks,
+selected cut, collinearity and progress on the original generated chord.
 
 ## Zero-distance chord bounds (2026-10-29)
 

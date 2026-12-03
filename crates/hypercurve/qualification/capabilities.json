@@ -15832,7 +15832,7 @@
         {
           "stage": "corner_edits",
           "outcome": "exact_success",
-          "assertion": "Four connected retained pieces; exact original curve equation, both setback distances, source-parameter reuse, generated-line collinearity and forward progress."
+          "assertion": "Four connected retained pieces; exact original curve equation, both setback distances, source-parameter reuse, generated-line collinearity and forward progress. All three oriented junctions and both outer endpoints are checked after the second edit."
         }
       ],
       "oracle": "Original defining polynomial and retained positive speed selection; independently specified squared distances, cross/dot identities, signed traversal, pole guards and fresh replay."

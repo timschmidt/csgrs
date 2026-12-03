@@ -1253,6 +1253,75 @@ fn ratios_with_a_denominator_isolator_containing_zero_are_undecided() {
 
 // Dense values.
 
+/// At the selected upper endpoint x=1 the image 1−x² is zero. Its initial
+/// closed enclosure `[0,1]` also contains the image 7/16 of the foreign root −3/4.
+#[test]
+fn tensor_image_closed_enclosure_keeps_the_selected_endpoint() {
+    let source = root(&[-3, -1, 4], int(0), int(1));
+    let image = tensor(&[3, 1], ints(&[1, 0, -1]));
+    let sources = std::slice::from_ref(&source);
+    match represented_dense_value_with_coefficient_precision(&image, sources, -64) {
+        Classification::Decided(value) => assert_selects(&value, &int(0)),
+        Classification::Uncertain(reason) => assert_eq!(reason, UncertaintyReason::Predicate),
+    }
+    let refined = decided(represented_dense_value_refined(&image, sources));
+    assert_selects(&refined, &int(0));
+
+    // With conjugate 3, the other image of 5−x² is −4, outside [4,5].
+    // The lower root 4 is unique and is outside the cardinal shortcuts.
+    let source = root(&[3, -4, 1], int(0), int(1));
+    let unique = tensor(&[3, 1], ints(&[5, 0, -1]));
+    let value = decided(represented_dense_value_with_coefficient_precision(
+        &unique,
+        &[source],
+        -64,
+    ));
+    assert_selects(&value, &int(4));
+}
+
+/// Linear and nonlinear eliminants obey the same witness and interval ownership
+/// rules when the image is a rational point.
+#[test]
+fn tensor_image_rational_shortcuts_replay_the_supplied_selector() {
+    let sources = [sqrt2()];
+    for coefficients in [&[0, 1][..], &[0, -2, 1]] {
+        let relation = on_axis(2, 1, ints(coefficients));
+        let select = |lower, upper, witness: Option<i64>, count| {
+            represent_algebraic_tensor_image(
+                &relation,
+                &sources,
+                &IsolatedRootInterval {
+                    lower: int(lower),
+                    upper: int(upper),
+                    exact_root: witness.map(int),
+                    distinct_root_count: count,
+                },
+            )
+        };
+        use AlgebraicTensorImageStatus::{InvalidTransformedEvidence, NonIsolatingImageInterval};
+        for (lower, upper, witness, count, status) in [
+            (0, 1, None, 1, NonIsolatingImageInterval),
+            (-1, 1, Some(1), 1, NonIsolatingImageInterval),
+            (-1, 1, Some(2), 1, InvalidTransformedEvidence),
+            (-1, 1, None, 0, NonIsolatingImageInterval),
+            (-1, 1, None, 2, NonIsolatingImageInterval),
+            (0, 0, None, 1, InvalidTransformedEvidence),
+        ] {
+            let report = select(lower, upper, witness, count);
+            assert_eq!(
+                report.status, status,
+                "coefficients {coefficients:?}, selector ({lower},{upper},{witness:?},{count})"
+            );
+            assert!(report.representation.is_none());
+        }
+        for (lower, upper, witness) in [(-1, 0, None), (0, 1, Some(0)), (0, 0, Some(0))] {
+            let report = select(lower, upper, witness, 1);
+            assert_eq!(report.status, AlgebraicTensorImageStatus::Transformed);
+            assert_selects(&report.representation.unwrap(), &int(0));
+        }
+    }
+}
+
 /// Verify polynomial images over two selected sources using independent scalar
 /// equations.
 #[test]

@@ -6,14 +6,17 @@
 
 use hyperbrep::*;
 
+/// Exact rational coordinate or weight for the circular section, with nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Lift a control point of the yz arc to the chosen x section of the patch.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Extrude a rational quadratic arc of y²+z²=2 from x=−2 to x=2.
 fn cylinder_patch() -> Surface {
     let arc = [
         (q(7, 5), q(1, 5), Real::one()),
@@ -36,6 +39,7 @@ fn cylinder_patch() -> Surface {
     .unwrap()
 }
 
+/// Require both spatial branches of the unit z-axis cylinder on the rational patch.
 fn branches() -> Vec<SurfaceIntersectionCurve> {
     let cylinder = Surface::cylinder(
         Point3::origin(),
@@ -46,7 +50,10 @@ fn branches() -> Vec<SurfaceIntersectionCurve> {
     )
     .unwrap();
     match cylinder.intersect_surface(&cylinder_patch()).unwrap() {
-        SurfaceSurfaceIntersection::Curves(curves) => curves,
+        SurfaceSurfaceIntersection::Curves(curves) => {
+            assert_eq!(curves.len(), 2, "the two x branches meet at (0,1,1)");
+            curves
+        }
         other => panic!("two branches required, found {other:?}"),
     }
 }
@@ -92,6 +99,7 @@ fn validate(
     results
 }
 
+/// Validate each complete branch with the parameter curve retained for that same branch.
 #[test]
 fn generated_branches_validate_against_their_tensor_pcurves() {
     let sections = branches();
@@ -100,13 +108,18 @@ fn generated_branches_validate_against_their_tensor_pcurves() {
     }
 }
 
-/// Exchanged pcurves or a different tensor are whole-image mismatches, even
-/// though the branches share their event endpoint (0, 1, 1).
+/// Exchanging branch pcurves breaks the start correspondence. Translating
+/// the patch preserves the parameter data but changes the spatial image.
 #[test]
 fn mismatched_pcurves_and_tensors_are_rejected() {
     let sections = branches();
     for result in validate(&sections, &cylinder_patch(), |index| 1 - index) {
-        assert!(result.is_err());
+        assert_eq!(
+            result,
+            Err(BuildError::ParameterCorrespondenceMismatch {
+                endpoint: Endpoint::Start
+            })
+        );
     }
     let shifted = Surface::rational_bezier(
         [
@@ -130,17 +143,19 @@ fn mismatched_pcurves_and_tensors_are_rejected() {
     )
     .unwrap();
     for result in validate(&sections, &shifted, |index| index) {
-        assert!(result.is_err());
+        assert_eq!(result, Err(BuildError::EdgeUseSupportMismatch));
     }
 }
 
 /// A validated model with both branch edges and their tensor pcurves replays
-/// cold, and its transformed image validates again on the transformed patch.
+/// from JSON. On the transformed patch, use the replayed curve and pcurve
+/// records and recheck the original pcurves using the same parameter correspondences.
 #[test]
 fn validated_edges_replay_and_transform() {
     let sections = branches();
     let mut builder = ModelBuilder::new();
     let support = builder.surface(cylinder_patch()).unwrap();
+    let mut original_images = Vec::new();
     for section in &sections {
         let curve = section.curve();
         let a = builder
@@ -155,18 +170,20 @@ fn validated_edges_replay_and_transform() {
             .unwrap();
         let materialized = section.second_pcurve().materialize().unwrap();
         let (scale, offset) = materialized.correspondence().affine_coefficients().unwrap();
-        let pcurve = builder
-            .pcurve(Pcurve::new(materialized.curve().clone()))
-            .unwrap();
+        let original_pcurve = Pcurve::new(materialized.curve().clone());
+        let pcurve = builder.pcurve(original_pcurve.clone()).unwrap();
+        let correspondence =
+            ParameterCorrespondence::affine(scale.clone(), offset.clone()).unwrap();
         builder
             .validate_edge_image(
                 &edge,
                 Direction::Forward,
                 &pcurve,
-                ParameterCorrespondence::affine(scale.clone(), offset.clone()).unwrap(),
+                correspondence.clone(),
                 &support,
             )
             .unwrap();
+        original_images.push((original_pcurve, correspondence));
     }
     let model = builder.finish().unwrap();
     let json = model.to_json().unwrap();
@@ -196,36 +213,30 @@ fn validated_edges_replay_and_transform() {
     ]);
     let mapped = cold.transformed(&transform).unwrap();
     let surface = mapped.surfaces().next().unwrap().geometry().clone();
-    let mapped_sections = mapped
-        .curves()
-        .zip(&sections)
-        .map(|(curve, section)| (curve.geometry().clone(), section))
-        .collect::<Vec<_>>();
+    assert_eq!(mapped.edges().len(), 2);
+    assert_eq!(mapped.pcurves().len(), 2);
     let mut builder = ModelBuilder::new();
     let support = builder.surface(surface).unwrap();
-    for (curve, section) in mapped_sections {
-        let a = builder
-            .vertex(curve.point_at(curve.domain().start()).unwrap())
-            .unwrap();
-        let b = builder
-            .vertex(curve.point_at(curve.domain().end()).unwrap())
-            .unwrap();
-        let domain = curve.domain().clone();
+    for ((edge_record, pcurve_record), (original_pcurve, correspondence)) in
+        mapped.edges().zip(mapped.pcurves()).zip(original_images)
+    {
+        let curve = edge_record.curve().geometry().clone();
+        let a = builder.vertex(edge_record.start().point().clone()).unwrap();
+        let b = builder.vertex(edge_record.end().point().clone()).unwrap();
+        let domain = edge_record.domain().clone();
         let source = builder.curve(curve).unwrap();
         let edge = builder.edge(&a, &b, &source, domain).unwrap();
-        let materialized = section.second_pcurve().materialize().unwrap();
-        let (scale, offset) = materialized.correspondence().affine_coefficients().unwrap();
-        let pcurve = builder
-            .pcurve(Pcurve::new(materialized.curve().clone()))
-            .unwrap();
-        builder
-            .validate_edge_image(
-                &edge,
-                Direction::Forward,
-                &pcurve,
-                ParameterCorrespondence::affine(scale.clone(), offset.clone()).unwrap(),
-                &support,
-            )
-            .unwrap();
+        for geometry in [pcurve_record.geometry().clone(), original_pcurve] {
+            let pcurve = builder.pcurve(geometry).unwrap();
+            builder
+                .validate_edge_image(
+                    &edge,
+                    Direction::Forward,
+                    &pcurve,
+                    correspondence.clone(),
+                    &support,
+                )
+                .unwrap();
+        }
     }
 }

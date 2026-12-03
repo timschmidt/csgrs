@@ -796,6 +796,27 @@ pub fn refine_isolated_univariate_polynomial_interval(
     interval: &IsolatedRootInterval,
     config: RootIsolationConfig,
 ) -> IsolatedRootRefinementReport {
+    refine_interval_with_ownership(polynomial, interval, config, IntervalOwnership::Partitioned)
+}
+
+/// Ownership of an unwitnessed lower endpoint during root counting.
+/// Both conventions include the upper endpoint and validate explicit witnesses.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum IntervalOwnership {
+    /// Positive-width intervals from a root partition own (lower, upper].
+    Partitioned,
+    /// Interval evaluation bounds the image on `[lower, upper]`.
+    Closed,
+}
+
+/// Count with the input's endpoint convention before returning a partitioned
+/// isolator. A uniquely owned lower root becomes a point witness.
+pub(crate) fn refine_interval_with_ownership(
+    polynomial: &[Real],
+    interval: &IsolatedRootInterval,
+    config: RootIsolationConfig,
+    ownership: IntervalOwnership,
+) -> IsolatedRootRefinementReport {
     let policy = config.policy;
     if interval.distinct_root_count != 1 {
         return root_refinement_report(
@@ -914,16 +935,17 @@ pub fn refine_isolated_univariate_polynomial_interval(
         let lower_ordering = compare_reals(&root, &interval.lower, policy).value();
         let upper_ordering = compare_reals(&root, &interval.upper, policy).value();
         match (lower_ordering, upper_ordering) {
+            (Some(Ordering::Equal), _) if ownership == IntervalOwnership::Closed => {
+                // The bounds were already proved ordered before solving the linear equation.
+                return exact_root_refinement_report(interval, root, 0);
+            }
             (Some(Ordering::Less | Ordering::Equal), _) | (_, Some(Ordering::Greater)) => {
                 return root_refinement_report(
                     IsolatedRootRefinementStatus::NonUnitIsolation,
                     interval.clone(),
                     None,
                     0,
-                    Some(
-                        "linear polynomial root lies outside the owned half-open interval"
-                            .to_owned(),
-                    ),
+                    Some("linear polynomial root lies outside the owned interval".to_owned()),
                 );
             }
             (Some(Ordering::Greater), Some(Ordering::Less | Ordering::Equal)) => {
@@ -954,6 +976,9 @@ pub fn refine_isolated_univariate_polynomial_interval(
             }
             if trimmed.len() == 2 {
                 return match (lower_sign, upper_sign) {
+                    (Ordering::Equal, _) if ownership == IntervalOwnership::Closed => {
+                        exact_root_refinement_report(interval, interval.lower.clone(), 0)
+                    }
                     (Ordering::Less | Ordering::Greater, Ordering::Equal) => {
                         exact_root_refinement_report(interval, interval.upper.clone(), 0)
                     }
@@ -1009,14 +1034,16 @@ pub fn refine_isolated_univariate_polynomial_interval(
             Some("could not count roots in the half-open refinement interval".to_owned()),
         );
     };
-    if interval.exact_root.is_some() && lower_evaluation.polynomial_sign == Ordering::Equal {
+    let owns_lower_root = (ownership == IntervalOwnership::Closed || interval.exact_root.is_some())
+        && lower_evaluation.polynomial_sign == Ordering::Equal;
+    if owns_lower_root {
         let Some(closed_root_count) = root_count.checked_add(1) else {
             return root_refinement_report(
                 IsolatedRootRefinementStatus::Undecided,
                 interval.clone(),
                 None,
                 0,
-                Some("could not include the witnessed lower endpoint in the root count".to_owned()),
+                Some("could not include the owned lower endpoint in the root count".to_owned()),
             );
         };
         root_count = closed_root_count;
@@ -1032,6 +1059,9 @@ pub fn refine_isolated_univariate_polynomial_interval(
     }
     if let Some(root) = &interval.exact_root {
         return exact_root_refinement_report(interval, root.clone(), 0);
+    }
+    if owns_lower_root {
+        return exact_root_refinement_report(interval, interval.lower.clone(), 0);
     }
     if upper_evaluation.polynomial_sign == Ordering::Equal {
         return exact_root_refinement_report(interval, interval.upper.clone(), 0);
@@ -4767,6 +4797,45 @@ mod tests {
                     IsolatedRootRefinementStatus::NonUnitIsolation,
                 );
                 prop_assert!(report.refined_interval.is_none());
+            }
+        }
+    }
+
+    /// Count distinct roots of `(t−a)(t−b)` in `[a,a+w]`, including a repeated
+    /// lower root and a distinct second root at either side of the upper endpoint.
+    #[test]
+    fn closed_image_refinement_counts_every_distinct_endpoint_root() {
+        for lower in -3..=3 {
+            for other in -5..=7 {
+                let polynomial = [real(lower * other), real(-(lower + other)), Real::one()];
+                for width in 1..=3 {
+                    let upper = lower + width;
+                    let interval = IsolatedRootInterval {
+                        lower: real(lower),
+                        upper: real(upper),
+                        exact_root: None,
+                        distinct_root_count: 1,
+                    };
+                    let report = refine_interval_with_ownership(
+                        &polynomial,
+                        &interval,
+                        RootIsolationConfig::default(),
+                        IntervalOwnership::Closed,
+                    );
+                    if lower < other && other <= upper {
+                        assert_eq!(
+                            report.status,
+                            IsolatedRootRefinementStatus::NonUnitIsolation
+                        );
+                        assert!(report.refined_interval.is_none());
+                    } else {
+                        assert_eq!(report.status, IsolatedRootRefinementStatus::ExactRoot);
+                        let point = report.refined_interval.unwrap();
+                        assert_eq!(point.lower, real(lower));
+                        assert_eq!(point.upper, real(lower));
+                        assert_eq!(point.exact_root, Some(real(lower)));
+                    }
+                }
             }
         }
     }

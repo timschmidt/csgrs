@@ -1,4 +1,9 @@
-//! Dense tensor construction and selected-root relation reduction.
+//! Dense power-basis tensors for selected algebraic coordinates.
+//!
+//! Each dimension counts coefficients, including the constant coefficient.
+//! The last axis varies fastest. A tuple tensor has one axis per selected
+//! source. An output relation has one additional axis for the unknown. A
+//! dimension of one on that axis makes the expression independent of it.
 
 use hyperreal::Real;
 
@@ -6,7 +11,7 @@ use crate::algebraic::AlgebraicRootRepresentation;
 use crate::curve_resultant::BivariatePolynomial;
 use crate::tensor_resultant::DenseTensorPolynomial;
 
-/// Appends one output axis of the given degree to a dense tensor.
+/// Append a degree-zero output axis, preserving every coefficient and source axis.
 pub fn dense_tensor_with_output_axis(
     polynomial: &DenseTensorPolynomial,
 ) -> Option<DenseTensorPolynomial> {
@@ -24,7 +29,8 @@ pub fn dense_tensor_with_output_axis(
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
-/// Converts a bivariate coefficient grid into a rank-two dense tensor.
+/// Pad a ragged bivariate power grid with exact zeros. An empty grid yields
+/// a zero constant with dimensions `[1, 1]`.
 pub fn bivariate_dense_tensor(polynomial: &BivariatePolynomial) -> Option<DenseTensorPolynomial> {
     let first_count = polynomial.coefficients.len().max(1);
     let second_count = polynomial
@@ -46,14 +52,14 @@ pub fn bivariate_dense_tensor(polynomial: &BivariatePolynomial) -> Option<DenseT
     DenseTensorPolynomial::try_new(vec![first_count, second_count], coefficients)
 }
 
-/// Converts a bivariate polynomial into a rank-three dense tensor with an output axis.
+/// Pad the bivariate grid and append a degree-zero output axis.
 pub fn bivariate_tensor_with_output_axis(
     polynomial: &BivariatePolynomial,
 ) -> Option<DenseTensorPolynomial> {
     dense_tensor_with_output_axis(&bivariate_dense_tensor(polynomial)?)
 }
 
-/// Clones a dense tensor with fallible allocation.
+/// Copy the dimensions and exact coefficients using checked reservations for both buffers.
 pub fn try_clone_dense_tensor(polynomial: &DenseTensorPolynomial) -> Option<DenseTensorPolynomial> {
     let mut dimensions = Vec::new();
     dimensions
@@ -68,7 +74,12 @@ pub fn try_clone_dense_tensor(polynomial: &DenseTensorPolynomial) -> Option<Dens
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
-/// Reduces every source axis modulo its selected root defining polynomial.
+/// Reduce a tensor with exactly one axis per source modulo the supplied
+/// defining polynomials. Each remainder agrees with the input at every root
+/// of the corresponding equation, including the selected root. A reducible
+/// equation can leave a nonzero remainder that vanishes at the selected tuple.
+/// The caller supplies valid root equations. Rank mismatch or a failed
+/// strict polynomial reduction returns `None`.
 pub fn dense_reduce_selected_tuple_relations(
     mut polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -91,7 +102,8 @@ pub fn dense_reduce_selected_tuple_relations(
     Some(polynomial)
 }
 
-/// Returns the coefficient tensor of one power of the last axis.
+/// Extract a last-axis coefficient while retaining that axis with dimension one.
+/// A power above the stored degree yields zero. A scalar with no axis yields `None`.
 pub fn dense_last_axis_coefficient(
     polynomial: &DenseTensorPolynomial,
     power: usize,
@@ -111,7 +123,10 @@ pub fn dense_last_axis_coefficient(
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
-/// Reduces every axis modulo its selected root defining polynomial.
+/// Reduce the source axes of an output relation modulo their defining
+/// polynomials, keeping the final output variable free. Requires exactly
+/// one more axis than sources and has the same reduction preconditions as
+/// [`dense_reduce_selected_tuple_relations`].
 pub fn dense_reduce_selected_root_relations(
     mut polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -134,7 +149,10 @@ pub fn dense_reduce_selected_root_relations(
     Some(polynomial)
 }
 
-/// Embeds a dense tensor into a larger axis set.
+/// Substitute target variable `axes[i]` for source variable `i`. Repeated
+/// target indices identify variables. Their exponents add and terms with
+/// the same resulting monomial sum. Unused axes retain dimension one.
+/// The map must cover every source axis with an in-range target index.
 pub fn dense_tensor_embed_axes(
     polynomial: &DenseTensorPolynomial,
     target_rank: usize,
@@ -175,7 +193,9 @@ pub fn dense_tensor_embed_axes(
 }
 
 /// Packs coefficient-field tensors into a dense polynomial whose final axis
-/// is the later curve parameter. Source axes retain their existing order.
+/// is the later curve parameter. Entry `k` supplies its coefficient of
+/// degree `k`. Coefficients must be nonempty as a list and share a rank.
+/// Shorter source dimensions are padded with exact zeros.
 pub fn dense_tensor_from_polynomial_coefficients(
     coefficients: &[&DenseTensorPolynomial],
 ) -> Option<DenseTensorPolynomial> {
@@ -224,11 +244,8 @@ pub fn dense_tensor_from_polynomial_coefficients(
     DenseTensorPolynomial::try_new(dimensions, packed)
 }
 
-/// Builds one minimal affine tensor basis for independently represented
-/// scalars. Exact point coordinates become constants, while roots proved
-/// affine images of an earlier source reuse that axis. Every relation is
-/// certified under STRICT before it can change the tensor rank.
-/// Returns `value` as an exact rational tensor constant, when it is one.
+/// Reuse an explicit rational or reconstruct a proved rational normal form.
+/// Returns `None` when the scalar exposes neither representation.
 pub fn rational_tensor_constant(value: &Real) -> Option<Real> {
     if value.exact_rational_ref().is_some() {
         return Some(value.clone());
@@ -236,7 +253,9 @@ pub fn rational_tensor_constant(value: &Real) -> Option<Real> {
     value.exact_rational_normal_form().map(Real::new)
 }
 
-/// Returns the exact derivative with respect to the last axis.
+/// Differentiate each last-axis power series while retaining the source axes.
+/// Constants have a one-coefficient zero derivative. A rank-zero input has
+/// no differentiation axis and yields `None`.
 pub fn dense_last_axis_derivative(
     polynomial: &DenseTensorPolynomial,
 ) -> Option<DenseTensorPolynomial> {
@@ -260,7 +279,8 @@ pub fn dense_last_axis_derivative(
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
-/// Substitutes an exact value for the last axis.
+/// Evaluate each last-axis power series at the exact parameter using Horner’s
+/// rule. The result retains that axis with dimension one. Rank zero yields `None`.
 pub fn dense_specialize_last_axis(
     polynomial: &DenseTensorPolynomial,
     parameter: &Real,
@@ -277,7 +297,8 @@ pub fn dense_specialize_last_axis(
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
-/// Whether every stored coefficient is the exact rational zero.
+/// Whether every stored coefficient is explicitly rational zero. A false result
+/// leaves open cancellation at a selected tuple or within a symbolic coefficient.
 pub fn dense_tensor_is_stored_zero(polynomial: &DenseTensorPolynomial) -> bool {
     polynomial.coefficients().iter().all(|coefficient| {
         coefficient
@@ -286,10 +307,12 @@ pub fn dense_tensor_is_stored_zero(polynomial: &DenseTensorPolynomial) -> bool {
     })
 }
 
+/// Check coefficient order and shape across bivariate conversion, lifting and cloning.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The missing coefficient of st is zero and lifting preserves the four stored values.
     #[test]
     fn bivariate_grids_embed_with_an_output_axis() {
         // 1 + 2t + 3s, with a ragged first row.
@@ -299,17 +322,10 @@ mod tests {
         ]);
         let dense = bivariate_dense_tensor(&polynomial).unwrap();
         assert_eq!(dense.dimensions(), &[2, 2]);
-        assert_eq!(
-            dense
-                .coefficients()
-                .iter()
-                .filter(|value| **value != Real::zero())
-                .count(),
-            3
-        );
+        assert_eq!(dense.coefficients(), &[1, 2, 3, 0].map(Real::from));
         let lifted = bivariate_tensor_with_output_axis(&polynomial).unwrap();
-        assert_eq!(lifted.dimensions().len(), 3);
-        assert_eq!(lifted.coefficients().len() % dense.coefficients().len(), 0);
+        assert_eq!(lifted.dimensions(), &[2, 2, 1]);
+        assert_eq!(lifted.coefficients(), dense.coefficients());
         let clone = try_clone_dense_tensor(&dense).unwrap();
         assert_eq!(clone.dimensions(), dense.dimensions());
         assert_eq!(clone.coefficients(), dense.coefficients());

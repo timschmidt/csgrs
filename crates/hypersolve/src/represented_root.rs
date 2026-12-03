@@ -129,7 +129,9 @@ pub fn represented_univariate_coordinate(
     }
 }
 
-/// Exact represented tensor coordinate over represented algebraic roots.
+/// Select an output of the supplied source relation in a closed coordinate
+/// enclosure. Both endpoints can be attained. With no sources only an exact
+/// point satisfying the univariate equation can be returned.
 fn represented_tensor_coordinate(
     relation: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -164,7 +166,12 @@ fn represented_tensor_coordinate(
             sources.len()
         );
     }
-    let report = represent_algebraic_tensor_image(relation, sources, &interval);
+    let report = crate::algebraic_tensor_image::select_tensor_image(
+        relation,
+        sources,
+        &interval,
+        crate::root_isolation::IntervalOwnership::Closed,
+    );
     #[cfg(test)]
     if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
         eprintln!("tensor image end status={:?}", report.status);
@@ -194,9 +201,10 @@ fn represented_tensor_coordinate(
 }
 
 /// Refines selected source isolators until one exact tensor-image root is
-/// separated. A repeated source/image state proves that further subdivision
-/// cannot add evidence and remains an explicit predicate blocker; otherwise
-/// no resource-shaped refinement ceiling changes the mathematical result.
+/// separated in the closed image enclosure. Double the requested refinement
+/// depth after an inconclusive attempt. Repeating the same source intervals
+/// and image bounds, or overflowing the step count, returns predicate
+/// uncertainty. An exhausted work budget is reported separately.
 pub(crate) fn represented_tensor_coordinate_refined(
     relation: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
