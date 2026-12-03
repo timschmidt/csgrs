@@ -3172,6 +3172,9 @@ pub(super) fn implicit_parameter_fiber_root_count(
         policy.observe_approximate_512();
     }
     Ok(match report.status {
+        AlgebraicFiberRootCountStatus::BudgetExhausted => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        }
         AlgebraicFiberRootCountStatus::Counted => {
             Classification::Decided(report.distinct_root_count)
         }
@@ -3722,6 +3725,11 @@ pub(super) fn algebraic_fiber_root_rank_in_isolator(
         policy.observe_approximate_512();
     }
     match isolator_report.status {
+        AlgebraicFiberRootCountStatus::BudgetExhausted => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         AlgebraicFiberRootCountStatus::Counted => match isolator_report.distinct_root_count {
             Some(1) => {}
             Some(_) => return Ok(Classification::Decided(None)),
@@ -3753,6 +3761,9 @@ pub(super) fn algebraic_fiber_root_rank_in_isolator(
         policy.observe_approximate_512();
     }
     Ok(match rank_report.status {
+        AlgebraicFiberRootCountStatus::BudgetExhausted => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        }
         AlgebraicFiberRootCountStatus::Counted => match rank_report.distinct_root_count {
             Some(rank) if rank < branch_count => Classification::Decided(Some(rank)),
             Some(_) => Classification::Decided(None),

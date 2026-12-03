@@ -41316,11 +41316,70 @@ and the Hypercurve library. Workspace formatting and the retention-budget
 check passed. The file-scope inventory read all 4,641 tracked paths,
 including 3,048 Rust files.
 
+## Selected fiber interval ownership, field replay and denied work (3 December 2026)
+
+Started from `f69fd65ad`, shared by main and rustdoc. For P6, P8, P19 and
+P37, followed coefficient-field admission, counting, isolation, local
+deflation, rational reduction and subresultants through the selected-root
+refiner and their Hypercurve consumers. Reviewed the modulus and interval
+changes that preserve the chosen base root, denominator guards, field
+transport and cached signs. Checked the endpoint conventions on each public
+counting path. The closed count now accepts the exact point produced by
+isolation, including a double root. The open paths require positive width.
+
+`crates/hypersolve/tests/fiber_interval_evidence.rs` retains six reproductions.
+They cover a widened exact point, positive width below the policy terminal,
+a singleton exported by isolation, a refused base-root refinement,
+previously exhausted scopes and an undecided live point witness. An exact
+addition identity supplies the last witness. The outer resource receipt,
+local report and retry are checked where applicable. A Hypercurve regression
+also checks that rational reduction can recover the exact constant one on
+the same selection after the enclosing scope recorded a refusal.
+
+Both host private library inventories attach Rustdoc to all 301 ordinary
+declarations in `algebraic_fiber.rs`, eight in `algebraic_fiber/refinement.rs`
+and eight in `algebraic_fiber/subresultant.rs`. The inventories include hidden
+items. The large unit-test module in `algebraic_fiber.rs` still needs its
+own test-configuration documentation pass. Checked the rendered status, refiner
+and strict payload replay pages.
+
+Reviewed four more planar arms of `SketchSolveProblem::lower_constraint`.
+Incidence and unsigned distance use the infinite supporting line. Distance
+has an independent nonnegative target guard. Comparing a segment length to
+a supporting-line distance allows zero segment length and guards the supporting
+direction. Comparing two such distances guards each denominator. The 25
+focused sketch cases passed across property, direction-domain and smoke tests.
+
+Verified the complete widening and Interface compiler/display archive digests
+in `INTERVAL_REFACTOR_PROGRESS.md`. The firmware widening witness passed on
+the current checkout. The archived test executable added 24,384 file bytes
+and 1,600 text bytes, with 8,384 file bytes left in its account. Checked the
+Interface display midpoint fixture and the 2,496 archived samples across
+nine workloads. The performance measurements belong to the archived builds.
+
+Across the Hypersolve host library, the number of ordinary declarations
+without attached documentation fell from 212 to 70 with all features and
+from 179 to 37 without defaults. The all-feature inventory separately reports
+40 handwritten and 1,587 derived trait members without locally attached prose.
+The defaults-disabled inventory reports 27 and 1,449 respectively.
+
+Focused validation passed 688 Hypersolve library tests, 14 common-fiber tests
+and the six new integration cases. The six also passed with defaults disabled.
+The expanded integration harness retained documentation and registration for
+all six test bodies. Fourteen downstream Hypercurve tests exercised root ownership, conjugates,
+contact multiplicity, direct budget propagation and certified retries.
+Private HTML for Hypersolve and Hypercurve built with warnings denied under
+both configurations. All-target, all-feature Clippy for both crates passed
+with Rust warnings denied. Cargo separately warned about the optional
+Hypercurve benchmark dependencies `curvo` and `i_overlay`. Workspace formatting,
+the repository retention budget and the 15 audit-tool tests passed. The file
+inventory observed all 4,642 tracked paths, including 3,049 Rust files.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: current widening witness retained; delegation rejected”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `PointLineDistance2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: Horner requalification rejects persistent stack growth”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `EqualRadius2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

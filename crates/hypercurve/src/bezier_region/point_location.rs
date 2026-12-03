@@ -918,6 +918,9 @@ pub(super) fn algebraic_point_on_rational_curve(
         policy.predicate_policy(),
     );
     Ok(match report.status {
+        AlgebraicFiberRootCountStatus::BudgetExhausted => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        }
         AlgebraicFiberRootCountStatus::Counted => {
             Classification::Decided(report.distinct_root_count.unwrap_or(0) != 0)
         }

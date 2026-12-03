@@ -1,3 +1,5 @@
+//! Reusable singleton refinement after specialization at a selected algebraic parameter.
+
 use super::*;
 
 /// Reusable exact refinement authority for roots of one selected algebraic
@@ -5,12 +7,16 @@ use super::*;
 /// Sturm sequence survive subsequent requests and can serve different roots
 /// of the same fiber. Simple roots keep the division-free Bernstein path.
 pub struct AlgebraicFiberRootRefiner {
+    /// Owns the selected base root, its refined interval and reusable coefficient proofs.
     field: LocalAlgebraicField,
+    /// Ascending powers of the remaining fiber coordinate, trimmed after specialization.
     polynomial: Vec<LocalFieldElement>,
+    /// Signed remainder chain built on demand when Bernstein isolation cannot separate the selection.
     sequence: Option<Vec<Vec<LocalFieldElement>>>,
 }
 
 impl std::fmt::Debug for AlgebraicFiberRootRefiner {
+    /// Show the specialized degree and prepared chain length without traversing coefficient payloads.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("AlgebraicFiberRootRefiner")
@@ -25,7 +31,9 @@ impl std::fmt::Debug for AlgebraicFiberRootRefiner {
 
 impl AlgebraicFiberRootRefiner {
     /// Admits a selected coefficient field and specializes the fiber once.
-    /// Returns invalid or undecided evidence without caching a failed admission.
+    /// Uses only certified predicate stages. Admission can fail on invalid evidence,
+    /// unresolved arithmetic or a denied work budget. A constant fiber can be
+    /// specialized here; refinement still requires a unique selected root.
     pub fn try_new(
         polynomial: &BivariatePolynomial,
         retained_parameter: CurveResultantParameter,
@@ -47,15 +55,21 @@ impl AlgebraicFiberRootRefiner {
 
     /// Requests `steps` additional dyadic refinements after certifying singleton
     /// ownership, stopping at an exact point witness if found. Nondegenerate
-    /// input bounds must not be roots of this fiber. A caller's root-count field
+    /// input bounds must not be roots of this fiber. An explicit witness must
+    /// satisfy the specialized equation and equal both bounds. A caller's root-count field
     /// alone is not a proof; ownership is replayed against the retained fiber.
+    /// Failure publishes no interval. The retained field can serve a later retry.
     pub fn refine(
         &mut self,
         root: &IsolatedRootInterval,
         steps: usize,
     ) -> AlgebraicFiberRootIsolationReport {
         let mut subdivisions = 0;
-        let result = self.refine_interval(root, steps, &mut subdivisions);
+        let result = if crate::work_budget::exhaustion().is_some() {
+            Err(LocalFieldError::BudgetExhausted)
+        } else {
+            self.refine_interval(root, steps, &mut subdivisions)
+        };
         let sequence_length = self.sequence.as_ref().map_or(0, Vec::len);
         match result {
             Ok(interval) => AlgebraicFiberRootIsolationReport {
@@ -78,6 +92,7 @@ impl AlgebraicFiberRootRefiner {
 }
 
 impl AlgebraicFiberRootRefiner {
+    /// Replay a collapsed witness or prove one interior root with Bernstein or cached Sturm variations. Charge each Sturm bisection to the enclosing budget.
     fn refine_interval(
         &mut self,
         root: &IsolatedRootInterval,
@@ -191,11 +206,13 @@ impl AlgebraicFiberRootRefiner {
     }
 }
 
+/// Admission, cache reuse and retry witnesses over simple and repeated fibers.
 #[cfg(test)]
 mod tests {
     use super::super::tests::represented_root;
     use super::*;
 
+    /// Build an unverified unit-count claim over integer bounds to exercise the admission check.
     fn interval(lower: i64, upper: i64) -> IsolatedRootInterval {
         IsolatedRootInterval {
             lower: Real::from(lower),
@@ -205,6 +222,7 @@ mod tests {
         }
     }
 
+    /// Exhaust simple and repeated-root refinements on both axes, then compare a retry with fresh isolation.
     #[test]
     fn selected_fiber_refinement_retries_after_shared_budget_exhaustion() {
         use crate::work_budget::{WorkBudget, WorkKind, with_budget};
@@ -282,6 +300,7 @@ mod tests {
         }
     }
 
+    /// Select both double roots of (u²−α)² with one cached chain and reject empty or ambiguous intervals.
     #[test]
     fn repeated_root_refinement_reuses_one_sequence_across_roots_and_requests() {
         // (u^2-alpha)^2 has two repeated roots, one on either side of zero.
@@ -361,6 +380,7 @@ mod tests {
         }
     }
 
+    /// Refine the positive fourth root of two with Bernstein over an irrational base coefficient.
     #[test]
     fn simple_refinement_preserves_exact_base_coefficients_without_sturm() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -389,6 +409,7 @@ mod tests {
         }
     }
 
+    /// Exercise exact singleton replay, root-bearing boundaries, a vanishing fiber and a stale base polynomial.
     #[test]
     fn refiner_replays_point_witnesses_and_rejects_stale_or_ambiguous_ownership() {
         let policy = PredicatePolicy::STRICT;

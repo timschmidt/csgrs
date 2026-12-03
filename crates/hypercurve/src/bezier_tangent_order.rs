@@ -1152,6 +1152,9 @@ pub(crate) fn parallel_speed_ratio_sign(
         Ok(Some(sign)) => Classification::Decided(sign),
         // A singular source velocity has no normal: a boundary, not a cusp.
         Ok(None) => Classification::Uncertain(UncertaintyReason::Boundary),
+        Err(AlgebraicFieldError::BudgetExhausted) => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        }
         Err(_) => Classification::Uncertain(UncertaintyReason::RealSign),
     }
 }

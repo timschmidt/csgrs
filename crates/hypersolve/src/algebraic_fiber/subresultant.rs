@@ -1,3 +1,5 @@
+//! Determinantal subresultants in an eliminated variable over a retained source fiber.
+
 use super::*;
 
 /// Failure to construct a subresultant over a retained algebraic fiber.
@@ -11,6 +13,8 @@ pub enum AlgebraicFiberSubresultantError {
     InvalidOrder,
     /// An exact coefficient decision or arithmetic operation did not finish.
     Undecided,
+    /// The enclosing work budget recorded a denial before or during field arithmetic.
+    BudgetExhausted,
 }
 
 /// Constructs a subresultant in `z` modulo `P(alpha)` and `F(alpha,u)`.
@@ -42,13 +46,13 @@ pub fn subresultant_in_algebraic_fiber(
     if order > first_degree.min(second_degree) {
         return Err(Error::InvalidOrder);
     }
+    let field_error = |error| match error {
+        LocalFieldError::InvalidEvidence => Error::InvalidEvidence,
+        LocalFieldError::BudgetExhausted => Error::BudgetExhausted,
+        _ => Error::Undecided,
+    };
     let mut field =
-        LocalAlgebraicField::new(retained_root, PredicatePolicy::STRICT).map_err(|error| {
-            match error {
-                LocalFieldError::InvalidEvidence => Error::InvalidEvidence,
-                _ => Error::Undecided,
-            }
-        })?;
+        LocalAlgebraicField::new(retained_root, PredicatePolicy::STRICT).map_err(field_error)?;
     let construct = |field: &mut LocalAlgebraicField| -> Result<_, LocalFieldError> {
         let fiber = local_fiber_polynomial(fiber_equation, CurveResultantParameter::First, field)?;
         if fiber.len() <= 1 {
@@ -137,14 +141,16 @@ pub fn subresultant_in_algebraic_fiber(
         Ok(Some(coefficients))
     };
     construct(&mut field)
-        .map_err(|_| Error::Undecided)?
+        .map_err(field_error)?
         .ok_or(Error::InvalidPolynomial)
 }
 
+/// Check signs, zero divisors and common scaling in the selected coefficient ring.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Build a bivariate polynomial with rows indexed by ascending base power.
     fn coefficient(rows: &[&[i32]]) -> BivariatePolynomial {
         BivariatePolynomial::new(
             rows.iter()
@@ -153,6 +159,7 @@ mod tests {
         )
     }
 
+    /// Select the positive root of the base equation x² = 2.
     fn retained_root() -> AlgebraicRootRepresentation {
         super::super::tests::represented_root(
             vec![Real::from(-2), Real::zero(), Real::one()],
@@ -162,6 +169,7 @@ mod tests {
         )
     }
 
+    /// Check that permuting either matrix axis contributes its permutation sign.
     #[test]
     fn fiber_determinants_preserve_all_row_and_column_permutation_signs() {
         let root = retained_root();
@@ -219,6 +227,7 @@ mod tests {
         }
     }
 
+    /// Compute the determinant of uI on both sheets of u² = u.
     #[test]
     fn fiber_determinants_keep_zero_divisors_without_scalar_units() {
         let root = retained_root();
@@ -246,6 +255,7 @@ mod tests {
         assert!(local_polynomial_is_zero(&difference, &mut field).unwrap());
     }
 
+    /// Reduce a source power using its retained equation before eliminating the target.
     #[test]
     fn subresultants_reduce_source_conjugates_without_global_projection() {
         let root = retained_root();
@@ -284,6 +294,7 @@ mod tests {
         );
     }
 
+    /// Check the coefficient ratio after clearing shared field denominators.
     #[test]
     fn subresultants_preserve_one_scale_across_all_target_coefficients() {
         let root = retained_root();

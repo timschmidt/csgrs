@@ -1,8 +1,9 @@
 //! Exact arithmetic and polynomial fibers over one selected algebraic root.
 //!
 //! A bivariate subresultant becomes a univariate fiber polynomial after one
-//! parameter is fixed to an algebraic root. Its coefficients then live in the
-//! local field at that root, not in `Real`. This module represents those
+//! parameter is fixed to an algebraic root α. Write K for the exact base
+//! coefficient field. The specialized coefficients live in K(α), subject to
+//! the available certified decisions on the base scalars. This module represents those
 //! coefficients as reduced rational functions of the retained parameter and
 //! runs an ordinary Sturm sequence in the fiber parameter. The construction
 //! counts distinct roots, including roots of even multiplicity, without
@@ -21,7 +22,7 @@ use hyperreal::{Real, RealSign, ZeroKnowledge};
 use crate::algebraic::{
     AlgebraicRootAffineRelation, AlgebraicRootPolynomialEvaluationReport,
     AlgebraicRootPolynomialEvaluationStatus, AlgebraicRootRepresentation,
-    algebraic_root_payload_replays_strictly, evaluate_polynomial_at_algebraic_root,
+    evaluate_polynomial_at_algebraic_root, strict_root_payload_validity,
     validate_algebraic_root_representation,
 };
 use crate::curve_resultant::{BivariatePolynomial, CurveResultantParameter};
@@ -49,14 +50,19 @@ use crate::root_isolation::{
 /// Finish a result before dropping the context to retain its latest root
 /// refinement without retaining the calculation's temporary caches.
 pub struct AlgebraicField {
+    /// Original admitted presentation used to identify operands made in this batch.
     source: Arc<AlgebraicRootRepresentation>,
+    /// Mutable working modulus, isolator and coefficient proofs for its selected root.
     state: LocalAlgebraicField,
+    /// Successful identity or affine substitutions from other admitted base presentations.
     transports: RefCell<Vec<SelectedParameterTransport>>,
 }
 
+/// Cached proof expressing another admitted parameter in the current base coordinate.
 struct SelectedParameterTransport {
+    /// Presentation whose coordinate is being substituted.
     source: Arc<AlgebraicRootRepresentation>,
-    // None is a certified identity; Some retains source = scale * base + offset.
+    /// None is a certified identity; Some retains source = scale * base + offset.
     relation: Option<AlgebraicRootAffineRelation>,
 }
 
@@ -68,8 +74,11 @@ struct SelectedParameterTransport {
 /// Equality compares stored representations, not arbitrary algebraic identities.
 #[derive(Clone)]
 pub struct AlgebraicFieldValue {
+    /// Original presentation against which parameter transport is proved.
     source: Arc<AlgebraicRootRepresentation>,
+    /// Selected-root evidence saved with this value, refreshed by finishing the batch.
     root: Arc<AlgebraicRootRepresentation>,
+    /// Shared reduced numerator and optional nonvanishing denominator.
     element: Arc<LocalFieldElement>,
 }
 
@@ -82,23 +91,26 @@ pub enum AlgebraicFieldError {
     DivisionByZero,
     /// An exact coefficient, sign, or selected-parameter transport could not be certified.
     Undecided,
+    /// An enclosing resource limit or cancellation prevented completion.
+    BudgetExhausted,
 }
 
 impl From<LocalFieldError> for AlgebraicFieldError {
+    /// Expose denied work, zero denominators and invalid selections as distinct failures.
     fn from(error: LocalFieldError) -> Self {
         match error {
             LocalFieldError::InvalidEvidence | LocalFieldError::InvalidInterval => {
                 Self::InvalidEvidence
             }
             LocalFieldError::DivisionByZero => Self::DivisionByZero,
-            LocalFieldError::UnsupportedCoefficient
-            | LocalFieldError::Undecided
-            | LocalFieldError::BudgetExhausted => Self::Undecided,
+            LocalFieldError::UnsupportedCoefficient | LocalFieldError::Undecided => Self::Undecided,
+            LocalFieldError::BudgetExhausted => Self::BudgetExhausted,
         }
     }
 }
 
 impl std::fmt::Debug for AlgebraicField {
+    /// Report the working modulus degree without formatting its exact coefficients.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AlgebraicField")
             .field("root_degree", &self.state.modulus().len().saturating_sub(1))
@@ -107,6 +119,7 @@ impl std::fmt::Debug for AlgebraicField {
 }
 
 impl std::fmt::Debug for AlgebraicFieldValue {
+    /// Report the source and residue degrees without materializing the selected value.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AlgebraicFieldValue")
             .field(
@@ -130,6 +143,7 @@ impl std::fmt::Debug for AlgebraicFieldValue {
 }
 
 impl PartialEq for AlgebraicFieldValue {
+    /// Compare the source and stored coefficient representations, including shared payloads.
     fn eq(&self, other: &Self) -> bool {
         (Arc::ptr_eq(&self.source, &other.source) || self.source == other.source)
             && (Arc::ptr_eq(&self.element, &other.element)
@@ -187,6 +201,7 @@ impl AlgebraicField {
         &self.state.root
     }
 
+    /// Attach an element to the original shared root certificate for this batch.
     fn owned(&self, element: LocalFieldElement) -> AlgebraicFieldValue {
         AlgebraicFieldValue {
             source: self.source.clone(),
@@ -195,6 +210,7 @@ impl AlgebraicField {
         }
     }
 
+    /// Reuse a proved substitution, or establish equality or an affine relation to the foreign parameter under strict policy.
     fn parameter_transport(
         &self,
         root: &AlgebraicRootRepresentation,
@@ -254,6 +270,7 @@ impl AlgebraicField {
         Ok(relation)
     }
 
+    /// Evaluate a foreign power-basis polynomial at the affine generator by reduced Horner steps.
     fn substitute_parameter(
         &self,
         coefficients: &[Real],
@@ -275,6 +292,7 @@ impl AlgebraicField {
         Ok(result)
     }
 
+    /// Borrow independent or identically based values. Apply a proved affine substitution to both parts of a foreign quotient.
     fn operand<'a>(
         &self,
         value: &'a AlgebraicFieldValue,
@@ -313,6 +331,7 @@ impl AlgebraicField {
         }))
     }
 
+    /// Reduce a saved element again when a changed working modulus has made one part too large.
     fn reduced_value(
         &self,
         mut value: AlgebraicFieldValue,
@@ -475,12 +494,13 @@ impl AlgebraicField {
     }
 }
 
+/// Speculative interval rounds before consulting the exact sign fallback for general coefficients.
 const LOCAL_FIELD_INTERVAL_SIGN_REFINEMENT_ROUNDS: usize = 8;
 
 /// Final status for an algebraic-parameter fiber root count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AlgebraicFiberRootCountStatus {
-    /// The number of distinct roots in the open interval was certified.
+    /// The number of distinct roots under the requested endpoint convention was certified.
     Counted,
     /// Every specialized fiber coefficient vanishes at the retained root.
     IdenticallyZeroFiber,
@@ -496,6 +516,8 @@ pub enum AlgebraicFiberRootCountStatus {
     UnsupportedCoefficient,
     /// Exact arithmetic or a predicate did not complete.
     Undecided,
+    /// An enclosing resource limit or cancellation prevented completion.
+    BudgetExhausted,
 }
 
 /// Exact report for counting roots of a bivariate polynomial fiber.
@@ -505,7 +527,8 @@ pub struct AlgebraicFiberRootCountReport {
     pub status: AlgebraicFiberRootCountStatus,
     /// Certified number of distinct roots when `status == Counted`.
     pub distinct_root_count: Option<usize>,
-    /// Number of local-field Sturm polynomials built.
+    /// Reported Sturm chain length. Direct singleton evaluation reports zero; the
+    /// nonzero constant shortcut on a positive-width interval reports one.
     pub sturm_sequence_length: usize,
     /// Exact bisection steps used to refine the retained root while signing
     /// local-field coefficients.
@@ -529,10 +552,12 @@ pub enum AlgebraicFiberDiagonalDeflationStatus {
     IdenticallyZeroFiber,
     /// The retained algebraic-root representation is invalid.
     InvalidEvidence,
-    /// Exact-rational coefficient arithmetic is required by this package.
+    /// The residual coefficient quotient could not be exported as a bivariate polynomial.
     UnsupportedCoefficient,
     /// Exact local-field arithmetic or a predicate did not complete.
     Undecided,
+    /// An enclosing resource limit or cancellation prevented completion.
+    BudgetExhausted,
 }
 
 /// Exact residual after removing a known correlated diagonal fiber root.
@@ -569,6 +594,8 @@ pub enum AlgebraicFiberRationalReductionStatus {
     UnsupportedCoefficient,
     /// Exact local-field arithmetic or a predicate did not complete.
     Undecided,
+    /// An enclosing resource limit or cancellation prevented completion.
+    BudgetExhausted,
 }
 
 /// Exact retained-field value of a rational function on one algebraic fiber.
@@ -666,7 +693,7 @@ pub enum AlgebraicFiberProjectionStatus {
     Constructed,
     /// The retained algebraic-root representation is invalid.
     InvalidEvidence,
-    /// Exact-rational coefficient arithmetic is required by this package.
+    /// The residual coefficient quotient could not be exported as a bivariate polynomial.
     UnsupportedCoefficient,
     /// The retained polynomial requires a larger quotient matrix than the caller admitted.
     DegreeLimitExceeded {
@@ -709,7 +736,7 @@ pub enum AlgebraicFiberRootIsolationStatus {
     DepthLimit,
     /// Exact local-field arithmetic or a predicate did not complete.
     Undecided,
-    /// The enclosing operation budget declined a required root refinement.
+    /// The enclosing operation budget recorded a denial before or during isolation.
     BudgetExhausted,
 }
 
@@ -723,6 +750,7 @@ pub struct AlgebraicFiberRootIsolationConfig {
 }
 
 impl Default for AlgebraicFiberRootIsolationConfig {
+    /// Allow 128 separation levels and request eight further bisections per isolated root.
     fn default() -> Self {
         Self {
             max_subdivision_depth: 128,
@@ -913,11 +941,13 @@ pub fn count_bivariate_fiber_roots_at_algebraic_parameter_intervals(
 /// Count distinct roots in one closed exact bivariate fiber interval.
 ///
 /// This is the endpoint-owning counterpart to
-/// [`count_bivariate_fiber_roots_at_algebraic_parameter`]. Rational roots at
+/// [`count_bivariate_fiber_roots_at_algebraic_parameter`]. Roots at
 /// either bound are deflated exactly in the local algebraic field and counted
 /// once regardless of multiplicity. It is intended for callers that already
 /// own both interval endpoints and therefore do not need a half-open topology
-/// convention.
+/// convention. Equal bounds select one point. A nonzero fiber contributes
+/// either zero or one distinct root there. A vanishing fiber retains its
+/// separate identity status even on that point.
 pub fn count_bivariate_fiber_roots_at_algebraic_parameter_closed(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -939,7 +969,7 @@ pub fn count_bivariate_fiber_roots_at_algebraic_parameter_closed(
 
 /// Isolate every distinct root in one selected algebraic fiber interval.
 ///
-/// The fiber is specialized once in `Q(alpha)`. Exact Bernstein subdivision
+/// The fiber is specialized once in `K(α)`. Exact Bernstein subdivision
 /// isolates simple roots without local-field division; rational roots
 /// encountered at endpoints or subdivision points are deflated exactly and
 /// retained as represented witnesses. A local-field Sturm sequence is reserved
@@ -1035,7 +1065,7 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
 
     let mut exact_roots = Vec::new();
     for endpoint in [fiber_lower, fiber_upper] {
-        match deflate_local_polynomial_at_rational_root(fiber, endpoint, &mut field) {
+        match deflate_local_polynomial_at_point(fiber, endpoint, &mut field) {
             Ok((deflated, had_root)) => {
                 fiber = deflated;
                 if had_root {
@@ -1053,12 +1083,18 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
         }
     }
 
+    /// One dyadic subinterval of the deflated fiber and its cached endpoint counts.
     #[derive(Clone)]
     struct IsolationNode {
+        /// Left boundary for subdivision.
         lower: Real,
+        /// Right boundary for subdivision.
         upper: Real,
+        /// Signed variations at the left boundary.
         lower_variations: usize,
+        /// Signed variations at the right boundary.
         upper_variations: usize,
+        /// Bisections from this partition's starting interval.
         depth: usize,
     }
 
@@ -1360,7 +1396,7 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
         // The sequence remains borrowed throughout subdivision, so defer this
         // source clone until the rare restart that actually consumes it.
         let source_fiber = sequence[0].clone();
-        match deflate_local_polynomial_at_rational_root(source_fiber, &root, &mut field) {
+        match deflate_local_polynomial_at_point(source_fiber, &root, &mut field) {
             Ok((deflated, true)) => fiber = deflated,
             Ok((_, false)) => {
                 return fiber_root_isolation_error_report_with_progress(
@@ -1414,16 +1450,20 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
 
 /// The ordered-field operations of one selected local algebraic field.
 struct LocalFieldContext<'a> {
+    /// Shared coefficient arithmetic and root evidence used by the ordered-field kernel.
     field: &'a mut LocalAlgebraicField,
 }
 
 impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> {
+    /// Propagate coefficient, selection and resource failures to the root kernel.
     type Error = LocalFieldError;
 
+    /// Embed a base scalar as a degree-zero coefficient.
     fn constant(&mut self, value: &Real) -> Result<LocalFieldElement, Self::Error> {
         LocalFieldElement::from_polynomial(vec![value.clone()], self.field)
     }
 
+    /// Add two coefficients using the shared working modulus.
     fn add(
         &mut self,
         left: &LocalFieldElement,
@@ -1432,6 +1472,7 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
         left.add(right, self.field)
     }
 
+    /// Multiply two residues with reduction in the selected field.
     fn multiply(
         &mut self,
         left: &LocalFieldElement,
@@ -1440,6 +1481,7 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
         left.multiply(right, self.field)
     }
 
+    /// Apply a base-field scalar to one residue.
     fn scale(
         &mut self,
         value: &LocalFieldElement,
@@ -1448,6 +1490,7 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
         value.scale(scale, self.field)
     }
 
+    /// Remove positive common rational content when the entire coefficient tuple admits it.
     fn normalize_positive_scale(&mut self, coefficients: &mut [LocalFieldElement]) {
         // Division-free remainders multiply every coefficient by a leading
         // coefficient at each elimination. Without removing that common
@@ -1513,10 +1556,12 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
         coefficients.clone_from_slice(&normalized);
     }
 
+    /// Determine the sign at the selected root, refining its isolator as needed.
     fn sign(&mut self, value: &LocalFieldElement) -> Result<Ordering, Self::Error> {
         value.sign(self.field)
     }
 
+    /// Return an available separated sign without forcing full sign resolution.
     fn sign_if_separated(
         &mut self,
         value: &LocalFieldElement,
@@ -1906,7 +1951,7 @@ pub fn count_bivariate_common_fiber_roots_at_algebraic_parameter(
 ///
 /// For a bivariate polynomial `F(s, t)` and a selected algebraic value
 /// `s = alpha`, this divides the specialized fiber by `(t - alpha)` until the
-/// remainder is nonzero in `Q(alpha)`. The quotient is exported again as a
+/// remainder is nonzero in `K(α)`. The quotient is exported again as a
 /// bivariate polynomial reduced modulo alpha's defining polynomial, so a
 /// caller can project only the residual contacts and retain the diagonal
 /// contact separately. The symmetric `retained_parameter = Second` case
@@ -2011,7 +2056,7 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
 ///
 /// The retained parameter is specialized to `alpha` in its local field and
 /// both rational-function polynomials are reduced modulo `fiber_equation` in
-/// the other parameter. If their residues differ by one scalar in `Q(alpha)`,
+/// the other parameter. If their residues differ by one scalar in `K(α)`,
 /// that scalar is exported without constructing the degree-multiplied global
 /// projection of the selected fiber parameter.
 ///
@@ -2153,6 +2198,7 @@ pub fn reduce_bivariate_rational_function_at_algebraic_parameter(
     )
 }
 
+/// Export numerator and denominator together, rescaling both if the leading denominator coefficient is invertible.
 fn normalized_local_field_rational_coefficients(
     value: LocalFieldElement,
 ) -> (Vec<Real>, Vec<Real>) {
@@ -2175,6 +2221,7 @@ fn normalized_local_field_rational_coefficients(
     (numerator, denominator)
 }
 
+/// Package a reduced quotient when available and preserve the supplied status and certainty.
 fn algebraic_fiber_rational_reduction_report(
     status: AlgebraicFiberRationalReductionStatus,
     value: Option<(Vec<Real>, Vec<Real>)>,
@@ -2189,6 +2236,7 @@ fn algebraic_fiber_rational_reduction_report(
     }
 }
 
+/// Translate a local-field failure into a reduction report without quotient coefficients.
 fn algebraic_fiber_rational_reduction_error_report(
     error: LocalFieldError,
     certainty: Certainty,
@@ -2200,9 +2248,10 @@ fn algebraic_fiber_rational_reduction_error_report(
         LocalFieldError::UnsupportedCoefficient => {
             AlgebraicFiberRationalReductionStatus::UnsupportedCoefficient
         }
-        LocalFieldError::DivisionByZero
-        | LocalFieldError::Undecided
-        | LocalFieldError::BudgetExhausted => AlgebraicFiberRationalReductionStatus::Undecided,
+        LocalFieldError::DivisionByZero | LocalFieldError::Undecided => {
+            AlgebraicFiberRationalReductionStatus::Undecided
+        }
+        LocalFieldError::BudgetExhausted => AlgebraicFiberRationalReductionStatus::BudgetExhausted,
     };
     algebraic_fiber_rational_reduction_report(status, None, certainty)
 }
@@ -2211,7 +2260,7 @@ fn algebraic_fiber_rational_reduction_error_report(
 /// `fiber_equation(alpha, u) = 0` without first constructing a global value
 /// for `u`.
 ///
-/// The first norm is evaluated in `Q(alpha)[u] / (fiber_equation)` by a
+/// The first norm is evaluated in `K(α)[u] / (fiber_equation)` by a
 /// division-free multiplication-matrix determinant. Its coefficients are
 /// made primitive in `alpha` before the second norm through the defining
 /// polynomial of `alpha`; this removes pseudo-reduction scale that could
@@ -2247,7 +2296,7 @@ pub fn project_algebraic_fiber_polynomial_image(
 
 /// Retains the exact polynomial image relation over the selected base root.
 ///
-/// This stops after the first norm in `Q(alpha)[u] / (fiber_equation)` and
+/// This stops after the first norm in `K(α)[u] / (fiber_equation)` and
 /// avoids constructing the degree-multiplied global image polynomial.  A
 /// caller can isolate the image directly as another fiber over `alpha`, then
 /// replay the authored relation to reject roots contributed by other local
@@ -2343,6 +2392,7 @@ fn finalize_fiber_image_projection(
     }
 }
 
+/// Specialize the incidence, enforce the degree bounds, and charge the norm to the shared budget. Preserve any removed zero-image component and optionally eliminate the retained coordinate.
 fn project_algebraic_fiber_polynomial_image_internal(
     fiber_equation: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -2612,12 +2662,22 @@ fn project_algebraic_fiber_polynomial_image_internal(
     }
 }
 
+/// Coefficients of the image equation grouped first by source-fiber power.
 enum LocalImageCoefficients {
-    Scalars(Vec<Vec<Real>>),
-    Field(Vec<LocalImagePolynomial>),
+    /// An ordinary relation needs no selected-base arithmetic until degree admission.
+    Scalars(
+        /// Each row contains ascending powers of the image coordinate.
+        Vec<Vec<Real>>,
+    ),
+    /// A rational map has already specialized its numerator and denominator at the retained base.
+    Field(
+        /// Each source power contributes a polynomial in the image coordinate over that base.
+        Vec<LocalImagePolynomial>,
+    ),
 }
 
 impl LocalImageCoefficients {
+    /// Maximum image degree among all source-power rows, with zero for an empty collection.
     fn degree(&self) -> usize {
         match self {
             Self::Scalars(rows) => rows.iter().map(|row| row.len().saturating_sub(1)).max(),
@@ -2626,6 +2686,7 @@ impl LocalImageCoefficients {
         .unwrap_or(0)
     }
 
+    /// Lift scalar coefficients as constant field elements or move the already specialized rows.
     fn into_field(self) -> Vec<LocalImagePolynomial> {
         match self {
             // Preserve the existing degree guard before allocating a field
@@ -2703,6 +2764,7 @@ fn local_image_coefficients(
     }
 }
 
+/// Take the determinant of multiplication by the image relation modulo the source fiber, then remove common coefficient content.
 fn primitive_local_polynomial_image_norm(
     fiber: &[LocalFieldElement],
     image_coefficients: &[LocalImagePolynomial],
@@ -2792,6 +2854,7 @@ fn saturate_identically_zero_image_fiber_factor(
     Ok(Some((residual, factor)))
 }
 
+/// Transpose image-power rows into a bivariate equation with the retained parameter first, trimming proved zero trailing powers.
 fn local_image_retained_relation(image: Vec<Vec<Real>>) -> BivariatePolynomial {
     let retained_count = image.iter().map(Vec::len).max().unwrap_or(1);
     let mut coefficients = vec![vec![Real::zero(); image.len()]; retained_count];
@@ -2813,6 +2876,7 @@ fn local_image_retained_relation(image: Vec<Vec<Real>>) -> BivariatePolynomial {
     BivariatePolynomial::new(coefficients)
 }
 
+/// Trim proved trailing zeros and rescale by the leading coefficient’s inverse when available.
 fn normalize_projective_image_polynomial(mut coefficients: Vec<Real>) -> Vec<Real> {
     trim_strict_exact_zero_storage(&mut coefficients);
     if let Some(leading) = coefficients.last().cloned()
@@ -2825,6 +2889,7 @@ fn normalize_projective_image_polynomial(mut coefficients: Vec<Real>) -> Vec<Rea
     coefficients
 }
 
+/// Remove trailing coefficients with strict zero evidence, preserving the constant slot of a nonempty input.
 fn trim_strict_exact_zero_storage(coefficients: &mut Vec<Real>) {
     while coefficients.len() > 1
         && coefficients
@@ -2835,8 +2900,10 @@ fn trim_strict_exact_zero_storage(coefficients: &mut Vec<Real>) {
     }
 }
 
+/// Ascending powers of an image coordinate with coefficients in the selected base field.
 type LocalImagePolynomial = Vec<LocalFieldElement>;
 
+/// Recognize zero without a field query when every scalar in the numerator is structurally zero.
 fn local_field_element_is_structurally_zero(coefficient: &LocalFieldElement) -> bool {
     coefficient
         .numerator
@@ -2844,16 +2911,19 @@ fn local_field_element_is_structurally_zero(coefficient: &LocalFieldElement) -> 
         .all(|value| value.zero_status() == ZeroKnowledge::Zero)
 }
 
+/// Test whether every coefficient has an immediately zero numerator, including the empty polynomial.
 fn local_image_polynomial_is_structurally_zero(polynomial: &[LocalFieldElement]) -> bool {
     polynomial
         .iter()
         .all(local_field_element_is_structurally_zero)
 }
 
+/// Construct the one-coefficient zero in the image variable.
 fn local_image_polynomial_zero() -> LocalImagePolynomial {
     vec![LocalFieldElement::zero()]
 }
 
+/// Construct the multiplicative identity as a constant of the current field.
 fn local_image_polynomial_one(
     field: &LocalAlgebraicField,
 ) -> Result<LocalImagePolynomial, LocalFieldError> {
@@ -2863,6 +2933,7 @@ fn local_image_polynomial_one(
     )?])
 }
 
+/// Remove trailing image powers whose coefficients vanish on the selected sheet, retaining one zero slot if necessary.
 fn trim_local_image_polynomial(
     polynomial: &mut LocalImagePolynomial,
     field: &mut LocalAlgebraicField,
@@ -2881,6 +2952,7 @@ fn trim_local_image_polynomial(
     Ok(())
 }
 
+/// Combine corresponding image powers over the selected field, using structural zeros before aligning or subtracting coefficients.
 fn local_image_polynomial_add(
     first: &[LocalFieldElement],
     second: &[LocalFieldElement],
@@ -2920,6 +2992,7 @@ fn local_image_polynomial_add(
     Ok(result)
 }
 
+/// Convolve image coefficients and skip structurally zero terms. The product length must fit in a machine index.
 fn local_image_polynomial_multiply(
     first: &[LocalFieldElement],
     second: &[LocalFieldElement],
@@ -2960,6 +3033,7 @@ fn local_image_polynomial_multiply(
     Ok(result)
 }
 
+/// Multiply each image coefficient by the same field element and trim the resulting degree on the selected sheet.
 fn local_image_polynomial_scale(
     polynomial: &[LocalFieldElement],
     scale: &LocalFieldElement,
@@ -2978,6 +3052,7 @@ fn local_image_polynomial_scale(
     Ok(result)
 }
 
+/// Clone the coefficient sequence with every numerator negated, retaining its denominators.
 fn local_image_polynomial_negated(polynomial: &[LocalFieldElement]) -> LocalImagePolynomial {
     polynomial
         .iter()
@@ -2992,7 +3067,7 @@ fn local_image_polynomial_negated(polynomial: &[LocalFieldElement]) -> LocalImag
 /// Builds multiplication by one image relation in the pseudo-quotient ring
 /// of the selected fiber. Pseudo-reduction uses only ring operations and one
 /// shared power of the source leading coefficient, so every matrix entry
-/// remains denominator-free in `Q(alpha)`.
+/// remains denominator-free in `K(α)`.
 fn local_polynomial_quotient_multiplication_matrix(
     source: &[LocalFieldElement],
     relation: &[LocalImagePolynomial],
@@ -3054,6 +3129,7 @@ fn local_polynomial_quotient_multiplication_matrix(
     Ok(completed)
 }
 
+/// Multiply in the image variable and take the remainder when an additional source modulus is supplied.
 fn local_image_polynomial_multiply_reduced(
     first: &[LocalFieldElement],
     second: &[LocalFieldElement],
@@ -3192,6 +3268,7 @@ fn local_polynomial_matrix_determinant(
     Ok(determinant)
 }
 
+/// Build the characteristic coefficients in descending degree by the division-free Berkowitz recurrence on a principal minor.
 fn local_polynomial_matrix_characteristic(
     entries: &[LocalImagePolynomial],
     dimension: usize,
@@ -3318,6 +3395,7 @@ fn local_polynomial_matrix_characteristic(
     Ok(characteristic)
 }
 
+/// Require denominator-free coefficients and remove their common polynomial content by exact division. A vanishing image has no primitive relation.
 fn primitive_local_image_coefficients(
     mut image: LocalImagePolynomial,
     field: &mut LocalAlgebraicField,
@@ -3372,6 +3450,7 @@ fn primitive_local_image_coefficients(
         .map(Some)
 }
 
+/// Preserve the degree reached and its bound while returning the failure with no image or retained relation.
 fn algebraic_fiber_polynomial_image_error_report(
     error: LocalFieldError,
     fiber_degree: usize,
@@ -3487,6 +3566,7 @@ pub fn project_bivariate_fiber_at_algebraic_parameter(
     }
 }
 
+/// Return denominator-free numerators in the requested axis order. An explicit field denominator prevents direct polynomial export.
 fn local_fiber_to_bivariate(
     fiber: Vec<LocalFieldElement>,
     retained_parameter: CurveResultantParameter,
@@ -3525,6 +3605,7 @@ fn local_fiber_to_bivariate(
     Some(BivariatePolynomial::new(coefficients))
 }
 
+/// Return a failed diagonal deflation with zero removed factors and no residual polynomial.
 fn diagonal_deflation_error_report(
     error: LocalFieldError,
     certainty: Certainty,
@@ -3536,9 +3617,10 @@ fn diagonal_deflation_error_report(
         LocalFieldError::UnsupportedCoefficient => {
             AlgebraicFiberDiagonalDeflationStatus::UnsupportedCoefficient
         }
-        LocalFieldError::DivisionByZero
-        | LocalFieldError::Undecided
-        | LocalFieldError::BudgetExhausted => AlgebraicFiberDiagonalDeflationStatus::Undecided,
+        LocalFieldError::DivisionByZero | LocalFieldError::Undecided => {
+            AlgebraicFiberDiagonalDeflationStatus::Undecided
+        }
+        LocalFieldError::BudgetExhausted => AlgebraicFiberDiagonalDeflationStatus::BudgetExhausted,
     };
     AlgebraicFiberDiagonalDeflationReport {
         status,
@@ -3549,11 +3631,17 @@ fn diagonal_deflation_error_report(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Select the counting rule after checking the order of the query bounds.
 enum FiberIntervalEndpoints {
+    /// A root at either boundary prevents an open-interval count.
     RejectRoots,
+    /// Include distinct roots at both ends of a closed interval.
     IncludeRoots,
+    /// The two closed bounds were proved equal. Evaluate this one point.
+    Singleton,
 }
 
+/// Replay one retained base, check the bounds, then count the roots of one equation or the common roots of a pair.
 fn count_bivariate_fiber_system_roots(
     polynomials: &[&BivariatePolynomial],
     retained_parameter: CurveResultantParameter,
@@ -3569,8 +3657,11 @@ fn count_bivariate_fiber_system_roots(
             return fiber_root_count_error_report(error, 0, 0, Certainty::Exact);
         }
     };
-    match field.compare(fiber_lower, fiber_upper) {
-        Ok(Ordering::Less) => {}
+    let endpoints = match field.compare(fiber_lower, fiber_upper) {
+        Ok(Ordering::Less) => endpoints,
+        Ok(Ordering::Equal) if endpoints == FiberIntervalEndpoints::IncludeRoots => {
+            FiberIntervalEndpoints::Singleton
+        }
         Ok(Ordering::Equal | Ordering::Greater) => {
             return fiber_root_count_error_report(
                 LocalFieldError::InvalidInterval,
@@ -3587,7 +3678,7 @@ fn count_bivariate_fiber_system_roots(
                 field.certainty,
             );
         }
-    }
+    };
     let outcome = match polynomials {
         [polynomial] => count_fiber_roots(
             polynomial,
@@ -3611,6 +3702,7 @@ fn count_bivariate_fiber_system_roots(
     fiber_root_count_outcome_report(outcome, &field)
 }
 
+/// Attach the shared field’s refinement and certainty evidence to a count, locus or failure.
 fn fiber_root_count_outcome_report(
     outcome: Result<LocalRootCountOutcome, LocalFieldError>,
     field: &LocalAlgebraicField,
@@ -3650,24 +3742,39 @@ fn fiber_root_count_outcome_report(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Outcome of counting on one specialized fiber before adding its field receipt.
 enum LocalRootCountOutcome {
+    /// A finite count for the requested interval.
     Counted {
+        /// Distinct roots, with multiplicity ignored.
         count: usize,
+        /// Number of Sturm rows, or the direct path’s reported length.
         sequence_length: usize,
     },
+    /// Every coefficient specializes to zero on this sheet.
     IdenticallyZeroFiber,
+    /// A zero at either bound prevents an open-interval count.
     EndpointRoot {
+        /// Number of Sturm rows prepared for this query.
         sequence_length: usize,
     },
 }
 
+/// Prepared counting authority shared across a batch of open intervals.
 enum LocalOpenIntervalRootCount {
+    /// Every point satisfies the specialized equation.
     IdenticallyZeroFiber,
+    /// The specialized constant is nonzero and excludes all roots.
     Constant,
-    Sturm(Vec<Vec<LocalFieldElement>>),
+    /// Nonconstant fiber followed by its signed Sturm rows.
+    Sturm(
+        /// Outer vectors are rows. Inner coefficients ascend in fiber degree.
+        Vec<Vec<LocalFieldElement>>,
+    ),
 }
 
 impl LocalOpenIntervalRootCount {
+    /// Report zero for a vanishing equation, one for a nonzero constant, or the prepared chain length.
     fn sequence_length(&self) -> usize {
         match self {
             Self::IdenticallyZeroFiber => 0,
@@ -3677,16 +3784,24 @@ impl LocalOpenIntervalRootCount {
     }
 }
 
+/// First failed condition in local arithmetic or a query on its selected real sheet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LocalFieldError {
+    /// A claimed selection or source relation failed replay.
     InvalidEvidence,
+    /// The bounds failed the endpoint convention required by the operation.
     InvalidInterval,
+    /// The coefficient representation cannot supply the requested operation or export.
     UnsupportedCoefficient,
+    /// A required divisor vanishes at the selected root.
     DivisionByZero,
+    /// A necessary sign, identity or arithmetic operation could not be certified.
     Undecided,
+    /// The enclosing resource scope denied work or was already exhausted.
     BudgetExhausted,
 }
 
+/// Read a certified sign or request further separation for a zero-containing interval. Preserve invalid evidence and undecided point signs.
 fn local_evaluation_sign(
     evaluation: &AlgebraicRootPolynomialEvaluationReport,
 ) -> Result<Option<Ordering>, LocalFieldError> {
@@ -3711,6 +3826,7 @@ fn local_evaluation_sign(
     }
 }
 
+/// Specialize one equation at the retained parameter and apply the requested endpoint ownership.
 fn count_fiber_roots(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -3791,6 +3907,7 @@ fn count_common_fiber_roots(
     )
 }
 
+/// Specialize both equations, handle vanishing fibers and count the roots of their common divisor with the supplied endpoint rule.
 fn count_common_fiber_roots_once(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -3857,6 +3974,7 @@ fn count_common_fiber_roots_once(
     count_local_polynomial_roots(gcd, fiber_lower, fiber_upper, endpoints, field)
 }
 
+/// Group coefficients by the remaining coordinate, specialize the retained axis and remove powers whose coefficients vanish on this sheet.
 fn local_fiber_polynomial(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -3870,6 +3988,7 @@ fn local_fiber_polynomial(
     Ok(specialized)
 }
 
+/// Test the coefficient of a trimmed constant fiber. A trimmed nonconstant fiber has a nonzero leading term.
 fn local_polynomial_is_zero(
     polynomial: &[LocalFieldElement],
     field: &mut LocalAlgebraicField,
@@ -3877,6 +3996,7 @@ fn local_polynomial_is_zero(
     Ok(polynomial.len() == 1 && polynomial[0].is_zero(field)?)
 }
 
+/// Count distinct roots of the specialized polynomial. Evaluate a closed point directly and deflate owned endpoint roots before counting the interior.
 fn count_local_polynomial_roots(
     mut first: Vec<LocalFieldElement>,
     fiber_lower: &Real,
@@ -3887,6 +4007,13 @@ fn count_local_polynomial_roots(
     if local_polynomial_is_zero(&first, field)? {
         return Ok(LocalRootCountOutcome::IdenticallyZeroFiber);
     }
+    if endpoints == FiberIntervalEndpoints::Singleton {
+        let sign = local_polynomial_sign_at(&first, fiber_lower, field)?;
+        return Ok(LocalRootCountOutcome::Counted {
+            count: usize::from(sign == Ordering::Equal),
+            sequence_length: 0,
+        });
+    }
     if first.len() == 1 {
         return Ok(LocalRootCountOutcome::Counted {
             count: 0,
@@ -3896,12 +4023,10 @@ fn count_local_polynomial_roots(
 
     let mut endpoint_root_count = 0_usize;
     if endpoints == FiberIntervalEndpoints::IncludeRoots {
-        let (deflated, had_root) =
-            deflate_local_polynomial_at_rational_root(first, fiber_lower, field)?;
+        let (deflated, had_root) = deflate_local_polynomial_at_point(first, fiber_lower, field)?;
         first = deflated;
         endpoint_root_count += usize::from(had_root);
-        let (deflated, had_root) =
-            deflate_local_polynomial_at_rational_root(first, fiber_upper, field)?;
+        let (deflated, had_root) = deflate_local_polynomial_at_point(first, fiber_upper, field)?;
         first = deflated;
         endpoint_root_count += usize::from(had_root);
         if first.len() == 1 {
@@ -3929,6 +4054,7 @@ fn count_local_polynomial_roots(
     })
 }
 
+/// Classify constant fibers once, or prepare a shared Sturm chain for independent open-interval queries.
 fn prepare_local_open_interval_root_count(
     first: Vec<LocalFieldElement>,
     field: &mut LocalAlgebraicField,
@@ -4004,6 +4130,7 @@ fn rational_local_subresultant_rows(
     Some(sequence)
 }
 
+/// Build a signed Sturm chain in the selected field, trying a rational subresultant sequence before local division.
 fn local_sturm_sequence(
     first: Vec<LocalFieldElement>,
     field: &mut LocalAlgebraicField,
@@ -4083,6 +4210,7 @@ fn normalize_local_polynomial(
     Ok(polynomial)
 }
 
+/// Subtract endpoint variations, declining a count if either endpoint is a root.
 fn count_local_sturm_sequence_roots(
     sequence: &[Vec<LocalFieldElement>],
     fiber_lower: &Real,
@@ -4107,6 +4235,7 @@ fn count_local_sturm_sequence_roots(
     })
 }
 
+/// Remember both nonroot variation counts and proved endpoint roots. An error leaves no cache entry.
 fn cached_local_sturm_boundary_variations<'a>(
     cache: &mut Vec<(&'a Real, Option<usize>)>,
     sequence: &[Vec<LocalFieldElement>],
@@ -4124,6 +4253,7 @@ fn cached_local_sturm_boundary_variations<'a>(
     Ok(variations)
 }
 
+/// Return no count at a root of the first row. At other points count sign changes through the remaining nonzero rows.
 fn local_sturm_boundary_variations(
     sequence: &[Vec<LocalFieldElement>],
     parameter: &Real,
@@ -4151,7 +4281,8 @@ fn local_sturm_boundary_variations(
     Ok(Some(variations))
 }
 
-fn deflate_local_polynomial_at_rational_root(
+/// Remove every factor at this exact scalar by synthetic division. Report whether a distinct root was removed.
+fn deflate_local_polynomial_at_point(
     mut polynomial: Vec<LocalFieldElement>,
     root: &Real,
     field: &mut LocalAlgebraicField,
@@ -4186,6 +4317,7 @@ fn deflate_local_polynomial_at_rational_root(
     Ok((polynomial, had_root))
 }
 
+/// Regroup a ragged bivariate power basis by fiber power. Missing coefficients on transposition are exact zeros.
 fn fiber_coefficient_polynomials(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -4212,6 +4344,7 @@ fn fiber_coefficient_polynomials(
     }
 }
 
+/// Differentiate in the fiber parameter, leaving coefficients in the selected base field. A constant gives one zero coefficient.
 fn derivative_local_polynomial(
     polynomial: &[LocalFieldElement],
     field: &LocalAlgebraicField,
@@ -4228,6 +4361,7 @@ fn derivative_local_polynomial(
     Ok(derivative)
 }
 
+/// Return a GCD up to nonzero scale on the retained sheet. Try rational subresultants before Euclidean remainders.
 fn local_polynomial_greatest_common_divisor(
     mut first: Vec<LocalFieldElement>,
     mut second: Vec<LocalFieldElement>,
@@ -4261,6 +4395,7 @@ fn local_polynomial_greatest_common_divisor(
     Ok(first)
 }
 
+/// Construct the polynomial quotient by long division and require a zero remainder. A nonzero divisor and sufficient dividend degree are required.
 fn local_polynomial_divide_exact(
     mut dividend: Vec<LocalFieldElement>,
     divisor: &[LocalFieldElement],
@@ -4350,6 +4485,7 @@ fn local_polynomial_clear_denominators(
     Ok(polynomial)
 }
 
+/// Divide in the selected coefficient field, proving each leading divisor nonzero and canceling its matching leading term.
 fn local_polynomial_remainder(
     mut dividend: Vec<LocalFieldElement>,
     divisor: &[LocalFieldElement],
@@ -4380,6 +4516,7 @@ fn local_polynomial_remainder(
     Ok(dividend)
 }
 
+/// Drop leading coefficients proved zero on the selected sheet and encode the zero polynomial as one zero coefficient.
 fn trim_local_polynomial(
     polynomial: &mut Vec<LocalFieldElement>,
     field: &mut LocalAlgebraicField,
@@ -4398,6 +4535,7 @@ fn trim_local_polynomial(
     Ok(())
 }
 
+/// Evaluate in the fiber variable by Horner steps, then sign the coefficient-field value at the retained root.
 fn local_polynomial_sign_at(
     polynomial: &[LocalFieldElement],
     parameter: &Real,
@@ -4413,6 +4551,7 @@ fn local_polynomial_sign_at(
     value.sign(field)
 }
 
+/// Count sign changes at one fiber coordinate, skipping vanishing Sturm rows.
 fn local_sign_variations(
     sequence: &[Vec<LocalFieldElement>],
     parameter: &Real,
@@ -4434,13 +4573,16 @@ fn local_sign_variations(
 }
 
 #[derive(Clone, Debug)]
+/// Quotient of two reduced polynomials evaluated at the same selected parameter.
 struct LocalFieldElement {
+    /// Ascending coefficients of the numerator in the retained generator.
     numerator: Vec<Real>,
-    // `None` is the canonical, allocation-free representation of one.
+    /// `None` is the canonical, allocation-free representation of one.
     denominator: Option<Vec<Real>>,
 }
 
 impl LocalFieldElement {
+    /// Represent zero by one scalar coefficient and the implicit unit denominator.
     fn zero() -> Self {
         Self {
             numerator: vec![Real::zero()],
@@ -4448,6 +4590,7 @@ impl LocalFieldElement {
         }
     }
 
+    /// Reduce the numerator modulo the selected modulus and use the unit denominator.
     fn from_polynomial(
         numerator: Vec<Real>,
         field: &LocalAlgebraicField,
@@ -4458,14 +4601,17 @@ impl LocalFieldElement {
         })
     }
 
+    /// Add two fractions of the same selected base, retaining a shared denominator when possible.
     fn add(&self, other: &Self, field: &LocalAlgebraicField) -> Result<Self, LocalFieldError> {
         self.combine(other, false, field)
     }
 
+    /// Subtract the second fraction on the same selected sheet.
     fn subtract(&self, other: &Self, field: &LocalAlgebraicField) -> Result<Self, LocalFieldError> {
         self.combine(other, true, field)
     }
 
+    /// Align unequal denominators by cross multiplication, then add or subtract reduced numerators.
     fn combine(
         &self,
         other: &Self,
@@ -4514,6 +4660,7 @@ impl LocalFieldElement {
         })
     }
 
+    /// Multiply reduced numerators and explicit denominators in the same base field.
     fn multiply(&self, other: &Self, field: &LocalAlgebraicField) -> Result<Self, LocalFieldError> {
         let denominator = match (&self.denominator, &other.denominator) {
             (None, None) => None,
@@ -4526,6 +4673,7 @@ impl LocalFieldElement {
         })
     }
 
+    /// Prove that the divisor’s numerator is nonzero on this sheet before inverting the quotient.
     fn divide(
         &self,
         other: &Self,
@@ -4537,6 +4685,7 @@ impl LocalFieldElement {
         self.divide_after_nonzero(other, field)
     }
 
+    /// Given a nonzero divisor, use a modular inverse if available and otherwise retain the nonvanishing denominator.
     fn divide_after_nonzero(
         &self,
         other: &Self,
@@ -4562,6 +4711,7 @@ impl LocalFieldElement {
         })
     }
 
+    /// Multiply each numerator coefficient by an exact scalar and reduce, preserving the denominator.
     fn scale(&self, scale: &Real, field: &LocalAlgebraicField) -> Result<Self, LocalFieldError> {
         Ok(Self {
             numerator: field.reduce(
@@ -4574,16 +4724,19 @@ impl LocalFieldElement {
         })
     }
 
+    /// Reverse the signs of the numerator coefficients in place.
     fn negate(&mut self) {
         for coefficient in &mut self.numerator {
             *coefficient = -coefficient.clone();
         }
     }
 
+    /// Test the numerator on the selected sheet. Construction already admitted the denominator.
     fn is_zero(&self, field: &mut LocalAlgebraicField) -> Result<bool, LocalFieldError> {
         field.is_zero_polynomial(&self.numerator)
     }
 
+    /// Combine the numerator and denominator signs, rejecting a vanishing explicit denominator.
     fn sign(&self, field: &mut LocalAlgebraicField) -> Result<Ordering, LocalFieldError> {
         let numerator = field.sign_polynomial(&self.numerator)?;
         if numerator == Ordering::Equal {
@@ -4606,6 +4759,7 @@ impl LocalFieldElement {
         })
     }
 
+    /// Use the field’s separation query on the numerator and any needed denominator. An unresolved sign yields no order.
     fn sign_if_separated(
         &self,
         field: &mut LocalAlgebraicField,
@@ -4632,21 +4786,20 @@ impl LocalFieldElement {
     }
 }
 
+/// Working arithmetic on one selected real root. Its isolator can shrink and its modulus can lose factors proved foreign to the selection.
 struct LocalAlgebraicField {
+    /// Current modulus and isolator for the same selected value.
     root: AlgebraicRootRepresentation,
+    /// Proved coefficient signs at that root, keyed by reduced coefficient vectors.
     signed_polynomials: Vec<(Vec<Real>, Ordering)>,
+    /// Modular inverses established on the selected sheet.
     inverse_polynomials: Vec<(Vec<Real>, Vec<Real>)>,
+    /// Certified predicate stages allowed to refine the field and order its intervals.
     policy: PredicatePolicy,
+    /// Weakest certainty observed by this field, including reused work.
     certainty: Certainty,
+    /// Accumulated bisections applied to the retained parameter.
     refinement_steps: usize,
-}
-
-/// Check the stored validation, degree and declared count against the live structural payload.
-fn is_valid_local_algebraic_field_evidence(root: &AlgebraicRootRepresentation) -> bool {
-    root.is_valid()
-        && root.interval.distinct_root_count == 1
-        && root.polynomial_coefficients.len() > 1
-        && algebraic_root_payload_replays_strictly(root)
 }
 
 /// Admit a replayed point witness or prove membership of an uncached singleton or uniqueness
@@ -4654,8 +4807,16 @@ fn is_valid_local_algebraic_field_evidence(root: &AlgebraicRootRepresentation) -
 fn replay_local_algebraic_field_selection(
     root: &AlgebraicRootRepresentation,
 ) -> Result<(), LocalFieldError> {
-    if !is_valid_local_algebraic_field_evidence(root) {
+    if !root.is_valid()
+        || root.interval.distinct_root_count != 1
+        || root.polynomial_coefficients.len() <= 1
+    {
         return Err(LocalFieldError::InvalidEvidence);
+    }
+    match strict_root_payload_validity(root) {
+        Some(true) => {}
+        Some(false) => return Err(LocalFieldError::InvalidEvidence),
+        None => return Err(LocalFieldError::Undecided),
     }
     if root.interval.exact_root.is_some() {
         // Structural replay above already checked this selected point.
@@ -4710,29 +4871,40 @@ fn trim_structural_leading_zeros(polynomial: &[Real]) -> &[Real] {
 }
 
 impl LocalAlgebraicField {
+    /// Replay the retained selection and start a field only if its enclosing work scope admits the operation.
     fn new(
         root: &AlgebraicRootRepresentation,
         policy: PredicatePolicy,
     ) -> Result<Self, LocalFieldError> {
-        replay_local_algebraic_field_selection(root)?;
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(LocalFieldError::BudgetExhausted);
+        }
+        let selection = replay_local_algebraic_field_selection(root);
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(LocalFieldError::BudgetExhausted);
+        }
+        selection?;
         Ok(Self::from_validated_root(root, policy))
     }
 
+    /// Clone the selected root into a fresh field with empty proof caches and restrict the supplied policy to certified decisions.
     fn from_validated_root(root: &AlgebraicRootRepresentation, policy: PredicatePolicy) -> Self {
         Self {
             root: root.clone(),
             signed_polynomials: Vec::new(),
             inverse_polynomials: Vec::new(),
-            policy,
+            policy: policy.certified_only(),
             certainty: Certainty::Exact,
             refinement_steps: 0,
         }
     }
 
+    /// Borrow the current defining polynomial, which may have lost factors foreign to this root.
     fn modulus(&self) -> &[Real] {
         &self.root.polynomial_coefficients
     }
 
+    /// Accumulate the weaker of the existing and newly consumed predicate certainties.
     fn observe_certainty(&mut self, certainty: Certainty) {
         self.certainty = match (self.certainty, certainty) {
             (Certainty::Approximate, _) | (_, Certainty::Approximate) => Certainty::Approximate,
@@ -4741,6 +4913,7 @@ impl LocalAlgebraicField {
         };
     }
 
+    /// Retain the certainty of a decided predicate and propagate an unresolved predicate as a field error.
     fn consume<T>(&mut self, outcome: PredicateOutcome<T>) -> Result<T, LocalFieldError> {
         match outcome {
             PredicateOutcome::Decided {
@@ -4753,10 +4926,12 @@ impl LocalAlgebraicField {
         }
     }
 
+    /// Order two exact scalars with the field policy and retain the decision’s certainty.
     fn compare(&mut self, left: &Real, right: &Real) -> Result<Ordering, LocalFieldError> {
         self.consume(compare_reals(left, right, self.policy))
     }
 
+    /// Trim structural leading zeros and reduce modulo the current defining polynomial, using rational pseudo-division when possible.
     fn reduce(&self, mut polynomial: Vec<Real>) -> Result<Vec<Real>, LocalFieldError> {
         while polynomial.len() > 1
             && polynomial
@@ -4877,6 +5052,7 @@ impl LocalAlgebraicField {
         }
     }
 
+    /// Represent the unit constant denominator by absence and preserve every other coefficient vector.
     fn canonical_denominator(&self, denominator: Vec<Real>) -> Option<Vec<Real>> {
         if denominator.len() == 1 && denominator[0] == Real::one() {
             None
@@ -4885,6 +5061,7 @@ impl LocalAlgebraicField {
         }
     }
 
+    /// Add or subtract corresponding powers and reduce the resulting numerator modulo the working polynomial.
     fn add_polynomials(
         &self,
         left: &[Real],
@@ -4905,6 +5082,7 @@ impl LocalAlgebraicField {
         self.reduce(result)
     }
 
+    /// Convolve and reduce in the working modulus. Wide rational inputs can use a shared integer denominator.
     fn multiply_polynomials(
         &self,
         left: &[Real],
@@ -4926,6 +5104,7 @@ impl LocalAlgebraicField {
         self.reduce(result)
     }
 
+    /// In debug builds, check that a reduced vector is nonempty, below the modulus degree and structurally trimmed.
     fn debug_assert_reduced_polynomial(&self, polynomial: &[Real]) {
         debug_assert!(!polynomial.is_empty());
         debug_assert!(polynomial.len() < self.modulus().len());
@@ -4937,6 +5116,7 @@ impl LocalAlgebraicField {
         );
     }
 
+    /// Read immediate constant signs, structural zero or a previous sign at this selected root.
     fn known_polynomial_sign(&self, polynomial: &[Real]) -> Option<Ordering> {
         // Constants do not depend on the selected root. Reuse native exact
         // facts without searching or populating the local polynomial cache.
@@ -4961,6 +5141,7 @@ impl LocalAlgebraicField {
             .map(|(_, sign)| *sign)
     }
 
+    /// Reduce against the current modulus as needed and cache a newly established sign.
     fn sign_polynomial(&mut self, polynomial: &[Real]) -> Result<Ordering, LocalFieldError> {
         let polynomial = trim_structural_leading_zeros(polynomial);
         // A prior inverse may have removed a foreign modulus factor.
@@ -4977,6 +5158,7 @@ impl LocalAlgebraicField {
         Ok(sign)
     }
 
+    /// Try enclosure separation and one speculative source refinement, retaining a certified sign for later queries.
     fn sign_polynomial_if_separated(
         &mut self,
         polynomial: &[Real],
@@ -5027,6 +5209,7 @@ impl LocalAlgebraicField {
         Ok(sign)
     }
 
+    /// Decide vanishing on the selected sheet using cached signs, enclosures and common-root evidence.
     fn is_zero_polynomial(&mut self, polynomial: &[Real]) -> Result<bool, LocalFieldError> {
         let polynomial = trim_structural_leading_zeros(polynomial);
         // A prior inverse may have removed a foreign modulus factor.
@@ -5086,6 +5269,7 @@ impl LocalAlgebraicField {
         }
     }
 
+    /// Sign a reduced polynomial at the selected root using point evaluation, refinement, common-root tests or a Sturm–Tarski query.
     fn sign_reduced_polynomial(
         &mut self,
         polynomial: &[Real],
@@ -5260,6 +5444,7 @@ impl LocalAlgebraicField {
         Ok(true)
     }
 
+    /// Narrow the selected base by sign changes or the owning univariate refiner, then validate the updated payload.
     fn refine_root(&mut self) -> Result<(), LocalFieldError> {
         if !self.refine_root_by_sign_change(4)? {
             let refinement = refine_isolated_univariate_polynomial_interval(
@@ -5297,6 +5482,7 @@ impl LocalAlgebraicField {
     }
 }
 
+/// Return an empty isolation result with the corresponding failure and consumed certainty.
 #[cold]
 fn fiber_root_isolation_error_report(
     error: LocalFieldError,
@@ -5305,7 +5491,7 @@ fn fiber_root_isolation_error_report(
     let (status, message) = match error {
         LocalFieldError::BudgetExhausted => (
             AlgebraicFiberRootIsolationStatus::BudgetExhausted,
-            "the enclosing operation exhausted its root refinement budget",
+            "the enclosing work budget denied the operation",
         ),
         LocalFieldError::InvalidEvidence => (
             AlgebraicFiberRootIsolationStatus::InvalidEvidence,
@@ -5317,7 +5503,7 @@ fn fiber_root_isolation_error_report(
         ),
         LocalFieldError::UnsupportedCoefficient => (
             AlgebraicFiberRootIsolationStatus::UnsupportedCoefficient,
-            "selected-fiber isolation requires exact-rational coefficients",
+            "a specialized coefficient could not be represented in the selected field",
         ),
         LocalFieldError::DivisionByZero => (
             AlgebraicFiberRootIsolationStatus::Undecided,
@@ -5339,6 +5525,7 @@ fn fiber_root_isolation_error_report(
     }
 }
 
+/// Include the prepared chain length and completed source and fiber refinements in a failed isolation.
 #[cold]
 fn fiber_root_isolation_error_report_with_progress(
     error: LocalFieldError,
@@ -5353,6 +5540,7 @@ fn fiber_root_isolation_error_report_with_progress(
     report
 }
 
+/// Record the cause and completed work of a failed count, with no numeric root count.
 fn fiber_root_count_error_report(
     error: LocalFieldError,
     sturm_sequence_length: usize,
@@ -5361,8 +5549,8 @@ fn fiber_root_count_error_report(
 ) -> AlgebraicFiberRootCountReport {
     let (status, message) = match error {
         LocalFieldError::BudgetExhausted => (
-            AlgebraicFiberRootCountStatus::Undecided,
-            "the enclosing operation exhausted its root refinement budget",
+            AlgebraicFiberRootCountStatus::BudgetExhausted,
+            "the enclosing work budget denied the operation",
         ),
         LocalFieldError::InvalidEvidence => (
             AlgebraicFiberRootCountStatus::InvalidEvidence,
@@ -5370,11 +5558,11 @@ fn fiber_root_count_error_report(
         ),
         LocalFieldError::InvalidInterval => (
             AlgebraicFiberRootCountStatus::InvalidInterval,
-            "the fiber interval must be strictly ordered",
+            "the fiber bounds are reversed or the open interval has zero width",
         ),
         LocalFieldError::UnsupportedCoefficient => (
             AlgebraicFiberRootCountStatus::UnsupportedCoefficient,
-            "the local-field Sturm package requires exact-rational coefficients",
+            "a specialized coefficient could not be represented in the selected field",
         ),
         LocalFieldError::DivisionByZero => (
             AlgebraicFiberRootCountStatus::Undecided,
@@ -5395,6 +5583,7 @@ fn fiber_root_count_error_report(
     )
 }
 
+/// Assemble the root count, status, work counters and weakest consumed certainty for one query.
 fn fiber_root_count_report(
     status: AlgebraicFiberRootCountStatus,
     distinct_root_count: Option<usize>,
@@ -5461,6 +5650,7 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(
 
 #[cfg(test)]
 mod tests {
+    use crate::algebraic::algebraic_root_payload_replays_strictly;
     mod projection_budget;
 
     use super::*;
@@ -7578,7 +7768,10 @@ mod tests {
         let mut constant = valid;
         constant.polynomial_coefficients = vec![Real::one()];
         for invalid in [invalid_validation, nonunit, constant] {
-            assert!(!is_valid_local_algebraic_field_evidence(&invalid));
+            assert!(matches!(
+                replay_local_algebraic_field_selection(&invalid),
+                Err(LocalFieldError::InvalidEvidence)
+            ));
             assert!(LocalAlgebraicField::new(&invalid, PredicatePolicy::STRICT).is_err());
             let report = project_bivariate_fiber_at_algebraic_parameter(
                 &retained_first,

@@ -1360,8 +1360,14 @@ pub fn arithmetic_algebraic_root_representations(
 /// and canonical linear point equations have direct exact checks. Other
 /// payloads use the strict structural validator.
 pub(super) fn algebraic_root_payload_replays_strictly(root: &AlgebraicRootRepresentation) -> bool {
+    strict_root_payload_validity(root) == Some(true)
+}
+
+/// Replay the current payload, distinguishing proved invalidity from a strict
+/// decision that could not finish. The stored admission is checked by callers.
+pub(super) fn strict_root_payload_validity(root: &AlgebraicRootRepresentation) -> Option<bool> {
     if let Some(valid) = replay_rational_arithmetic_input(root) {
-        return valid;
+        return Some(valid);
     }
     if let Some(point) = root.interval.exact_root.as_ref()
         && root.interval.distinct_root_count == 1
@@ -1373,10 +1379,13 @@ pub(super) fn algebraic_root_payload_replays_strictly(root: &AlgebraicRootRepres
             .is_some_and(Rational::is_one)
         && exact_values_are_negations(&root.polynomial_coefficients[0], point)
     {
-        return true;
+        return Some(true);
     }
-    validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status
-        == AlgebraicRootValidationStatus::Valid
+    match validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status {
+        AlgebraicRootValidationStatus::Valid => Some(true),
+        AlgebraicRootValidationStatus::Undecided => None,
+        _ => Some(false),
+    }
 }
 
 #[inline]

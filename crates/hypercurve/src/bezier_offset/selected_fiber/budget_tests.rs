@@ -1,10 +1,14 @@
+//! Work-denial propagation, retry and shared field reuse for a selected fiber.
+
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
 
+/// Construct an exact rational fixture coefficient with a nonzero denominator.
 fn fraction(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Select u = α on a fiber with an additional double root at −1, where 2α² = 1 and α > 0.
 fn selected_parameter(policy: &CurveContext) -> BezierAlgebraicSelectedFiberParameter2 {
     let alpha = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -35,6 +39,7 @@ fn selected_parameter(policy: &CurveContext) -> BezierAlgebraicSelectedFiberPara
     .parameter(interval)
 }
 
+/// Deny projection and then replay the eliminant or the saturated relation on the same selection.
 #[test]
 fn selected_image_helpers_stop_on_exhaustion_and_retry_with_exact_saturation_evidence() {
     let image = BivariatePolynomial::new(vec![
@@ -121,6 +126,7 @@ fn selected_image_helpers_stop_on_exhaustion_and_retry_with_exact_saturation_evi
     }
 }
 
+/// Exercise authority reuse, policy receipts and retry after import or refinement is denied.
 #[test]
 fn selected_field_import_reuses_one_authority_after_budget_retry_and_refinement() {
     use crate::bezier_offset::selected_field_fiber;
@@ -207,6 +213,7 @@ fn selected_field_import_reuses_one_authority_after_budget_retry_and_refinement(
     }
 }
 
+/// Start four simultaneous imports and compare the retained authority for each coordinate.
 #[test]
 fn selected_field_import_concurrent_queries_share_the_retained_winner() {
     use crate::bezier_offset::selected_field_fiber;
@@ -229,5 +236,30 @@ fn selected_field_import_concurrent_queries_share_the_retained_winner() {
     for pair in values.windows(2) {
         assert!(pair[0][0].field().shares_authority(pair[1][0].field()));
         assert!(pair[0][1].field().shares_authority(pair[1][1].field()));
+    }
+}
+
+/// A constant residue equal to one can be materialized after a denied reduction.
+#[test]
+fn retained_rational_value_preserves_exhaustion_and_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parameter = selected_parameter(&policy);
+        let value = || {
+            parameter
+                .represented_retained_field_rational_value(&[Real::one()], &[Real::one()], &policy)
+                .unwrap()
+        };
+        let denied = evaluate_with_budget(policy.predicate_policy(), WorkBudget::ZERO, || {
+            assert!(hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).is_err());
+            assert_eq!(
+                value(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Classification::Decided(Some(one)) = value() else {
+            panic!("a fresh budget must admit the constant residue");
+        };
+        assert_eq!(one.exact_point_witness(), Some(&Real::one()));
     }
 }

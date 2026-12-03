@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected algebraic fiber intervals and resource failures (2026-12-03)
+
+A closed fiber count accepts a singleton interval. It counts a multiple root
+at that point once and reports `IdenticallyZeroFiber` when every coefficient
+vanishes on the selected sheet. Open and batched open counts require positive
+width. Counting and refinement use certified order, including under
+`APPROXIMATE_512`. An explicit refined point must agree with both stored bounds.
+Field admission preserves `Undecided` when strict replay cannot settle a live
+point witness.
+
+Handle the new `BudgetExhausted` variant in exhaustive matches on
+`AlgebraicFieldError`, `AlgebraicFiberRootCountStatus`,
+`AlgebraicFiberRationalReductionStatus`, `AlgebraicFiberDiagonalDeflationStatus`
+and `AlgebraicFiberSubresultantError`. A caller can retry the selection after
+leaving the denied work scope. This also applies to a cached root refiner.
+
 ## Retained root reports and rational-image targets (2026-12-03)
 
 Handle `AlgebraicRootRationalImageStatus::InvalidTargetInterval` when

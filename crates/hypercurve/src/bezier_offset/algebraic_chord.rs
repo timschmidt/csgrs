@@ -4520,6 +4520,11 @@ impl BezierAlgebraicChord2 {
             policy.observe_approximate_512();
         }
         let residual = match deflated.status {
+            AlgebraicFiberDiagonalDeflationStatus::BudgetExhausted => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             AlgebraicFiberDiagonalDeflationStatus::Deflated if deflated.multiplicity > 0 => {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
@@ -4573,6 +4578,11 @@ impl BezierAlgebraicChord2 {
             policy.observe_approximate_512();
         }
         let has_residual_contacts = match count.status {
+            AlgebraicFiberRootCountStatus::BudgetExhausted => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             AlgebraicFiberRootCountStatus::Counted if count.distinct_root_count == Some(0) => false,
             AlgebraicFiberRootCountStatus::Counted
             | AlgebraicFiberRootCountStatus::EndpointRoot => true,

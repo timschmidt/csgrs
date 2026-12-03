@@ -886,6 +886,11 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
                 cell_upper,
                 policy.predicate_policy(),
             );
+            if full_fiber.status == AlgebraicFiberRootCountStatus::BudgetExhausted {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             if full_fiber.certainty == PredicateCertainty::Approximate {
                 policy.observe_approximate_512();
             }
@@ -965,6 +970,11 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
                 policy.observe_approximate_512();
             }
             match report.status {
+                AlgebraicFiberRootCountStatus::BudgetExhausted => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
+                }
                 AlgebraicFiberRootCountStatus::Counted => match report.distinct_root_count {
                     Some(0) => Some(false),
                     Some(1) => Some(true),
@@ -1446,6 +1456,11 @@ pub(super) fn algebraic_selected_fiber_contains_parameter(
             policy.observe_approximate_512();
         }
         match report.status {
+            AlgebraicFiberRootCountStatus::BudgetExhausted => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             AlgebraicFiberRootCountStatus::Counted => match report.distinct_root_count {
                 Some(0) => return Ok(Classification::Decided(false)),
                 Some(1) => return Ok(Classification::Decided(true)),
@@ -1551,6 +1566,11 @@ pub(crate) fn algebraic_selected_correlated_predicate_sign(
             policy.observe_approximate_512();
         }
         match zero_report.status {
+            AlgebraicFiberRootCountStatus::BudgetExhausted => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             AlgebraicFiberRootCountStatus::Counted
                 if zero_report
                     .distinct_root_count
@@ -1971,6 +1991,11 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
                 policy.observe_approximate_512();
             }
             match zero_report.status {
+                AlgebraicFiberRootCountStatus::BudgetExhausted => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
+                }
                 AlgebraicFiberRootCountStatus::Counted
                     if zero_report
                         .distinct_root_count
@@ -2592,6 +2617,11 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
             &retained_root,
         ) {
             Ok(coefficients) => coefficients,
+            Err(hypersolve::AlgebraicFiberSubresultantError::BudgetExhausted) => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             Err(hypersolve::AlgebraicFiberSubresultantError::Undecided) => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
             }

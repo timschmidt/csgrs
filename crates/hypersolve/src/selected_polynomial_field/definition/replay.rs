@@ -172,6 +172,11 @@ impl Reader<'_> {
                         };
                         match AlgebraicField::new(&root) {
                             Ok(_) => Ok(root),
+                            Err(AlgebraicFieldError::BudgetExhausted) => {
+                                Err(Error::Field(SelectedPolynomialError::Uncertain(
+                                    UncertaintyReason::BudgetExhausted,
+                                )))
+                            }
                             Err(AlgebraicFieldError::Undecided) => Err(Error::Field(
                                 SelectedPolynomialError::Uncertain(UncertaintyReason::Predicate),
                             )),

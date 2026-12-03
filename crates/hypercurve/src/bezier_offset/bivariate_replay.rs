@@ -930,6 +930,9 @@ pub(super) fn parameter_pair_matches_specialized_fiber(
         policy.observe_approximate_512();
     }
     Ok(match report.status {
+        AlgebraicFiberRootCountStatus::BudgetExhausted => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        }
         AlgebraicFiberRootCountStatus::Counted => match report.distinct_root_count {
             Some(0) => Classification::Decided(BivariateParameterPairReplay::Rejected),
             Some(_) => Classification::Decided(BivariateParameterPairReplay::Direct),

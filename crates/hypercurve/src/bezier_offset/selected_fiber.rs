@@ -521,6 +521,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 policy.predicate_policy(),
             )
         });
+        if report.status == AlgebraicFiberRationalReductionStatus::BudgetExhausted {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         if report.certainty == PredicateCertainty::Approximate
             || report.status != AlgebraicFiberRationalReductionStatus::ReducedToRetainedField
         {
@@ -539,6 +544,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 std::slice::from_ref(&retained_root),
             ) {
                 Classification::Decided(value) => Classification::Decided(Some(value)),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                }
                 Classification::Uncertain(_) => Classification::Decided(None),
             },
         )

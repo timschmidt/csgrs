@@ -1,0 +1,268 @@
+//! Replay selected fiber points and intervals against exact scalar bounds.
+
+use hyperreal::Real;
+use hypersolve::{
+    AlgebraicFiberRootCountStatus as Count, AlgebraicFiberRootIsolationConfig,
+    AlgebraicFiberRootIsolationStatus as Isolation, AlgebraicFiberRootRefiner,
+    AlgebraicRootRepresentation, BivariatePolynomial, CurveResultantParameter,
+    IsolatedRootInterval, PredicatePolicy,
+    count_bivariate_fiber_roots_at_algebraic_parameter as open_count,
+    count_bivariate_fiber_roots_at_algebraic_parameter_closed as closed_count,
+    count_bivariate_fiber_roots_at_algebraic_parameter_intervals as batch_count,
+    isolate_bivariate_fiber_roots_at_algebraic_parameter as isolate,
+};
+
+include!("support/hidden_positive.rs");
+
+/// The equation y=0 has one point at zero. Widening one bound by a positive
+/// amount cannot preserve the refiner's exact-point encoding.
+#[test]
+fn approximate_equality_cannot_validate_a_malformed_fiber_point() {
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let axis = CurveResultantParameter::First;
+    let equation = BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]);
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        let mut refiner =
+            AlgebraicFiberRootRefiner::try_new(&equation, axis, &base, policy).unwrap();
+        let point = IsolatedRootInterval {
+            lower: Real::zero(),
+            upper: Real::zero(),
+            exact_root: Some(Real::zero()),
+            distinct_root_count: 1,
+        };
+        let stale = IsolatedRootInterval {
+            upper: hidden_positive(),
+            ..point.clone()
+        };
+        let rejected = refiner.refine(&stale, 0);
+        assert!(
+            matches!(
+                rejected.status,
+                Isolation::InvalidEvidence | Isolation::Undecided
+            ),
+            "{rejected:?}"
+        );
+        assert!(rejected.intervals.is_empty());
+        assert_eq!(refiner.refine(&point, 0).intervals, [point]);
+    }
+}
+
+/// A zero-width closed interval owns its point once, including at a multiple
+/// root. Consume a point produced by isolation on the same selected sheet.
+#[test]
+fn closed_fiber_count_consumes_an_isolated_point() {
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let axis = CurveResultantParameter::First;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let equation =
+            BivariatePolynomial::new(vec![vec![Real::one(), Real::from(-2), Real::one()]]);
+        let selected = isolate(
+            &equation,
+            axis,
+            &base,
+            &Real::zero(),
+            &Real::one(),
+            AlgebraicFiberRootIsolationConfig::default(),
+            policy,
+        );
+        assert_eq!(selected.status, Isolation::Isolated);
+        let [point] = selected.intervals.as_slice() else {
+            panic!("expected the double root at one");
+        };
+        assert_eq!(point.exact_root, Some(Real::one()));
+        let report = closed_count(&equation, axis, &base, &point.lower, &point.upper, policy);
+        assert_eq!(
+            (report.status, report.distinct_root_count),
+            (Count::Counted, Some(1))
+        );
+        assert_eq!(report.sturm_sequence_length, 0);
+        let zero = Real::zero();
+        assert_eq!(
+            closed_count(&equation, axis, &base, &zero, &zero, policy).distinct_root_count,
+            Some(0)
+        );
+        let everywhere = BivariatePolynomial::new(vec![vec![zero.clone()]]);
+        assert_eq!(
+            closed_count(&everywhere, axis, &base, &zero, &zero, policy).status,
+            Count::IdenticallyZeroFiber
+        );
+        assert_eq!(
+            open_count(&equation, axis, &base, &zero, &zero, policy).status,
+            Count::InvalidInterval
+        );
+    }
+}
+
+/// The interval from zero to 2⁻²⁰⁴⁸ has positive width. Unresolved scalar
+/// order may block counting or isolation, but cannot prove malformed bounds.
+#[test]
+fn fiber_interval_order_requires_certified_comparisons() {
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let axis = CurveResultantParameter::First;
+    let equation = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        let lower = Real::zero();
+        let upper = hidden_positive();
+        for report in [
+            open_count(&equation, axis, &base, &lower, &upper, policy),
+            closed_count(&equation, axis, &base, &lower, &upper, policy),
+            batch_count(&equation, axis, &base, &[(&lower, &upper)], policy).remove(0),
+        ] {
+            assert!(
+                matches!(
+                    (report.status, report.distinct_root_count),
+                    (Count::Counted, Some(0)) | (Count::Undecided, None)
+                ),
+                "{report:?}"
+            );
+        }
+        let report = isolate(
+            &equation,
+            axis,
+            &base,
+            &lower,
+            &upper,
+            AlgebraicFiberRootIsolationConfig::default(),
+            policy,
+        );
+        assert!(
+            matches!(report.status, Isolation::NoRoots | Isolation::Undecided),
+            "{report:?}"
+        );
+        assert!(report.intervals.is_empty());
+    }
+}
+
+/// Separating sqrt(2) from 3/2 requires narrowing the selected source on this
+/// path. Both the local error and the enclosing budget must record denial.
+#[test]
+fn selected_field_and_fiber_count_preserve_a_denied_refinement() {
+    use hypersolve::{
+        AlgebraicField, AlgebraicRootValidationReport, AlgebraicRootValidationStatus, SymbolId,
+        work_budget::{WorkBudget, WorkKind, with_budget},
+    };
+    let base = AlgebraicRootRepresentation {
+        symbol: SymbolId(0),
+        constraint_index: 0,
+        interval_index: 0,
+        polynomial_coefficients: vec![Real::from(-2), Real::zero(), Real::one()],
+        interval: IsolatedRootInterval {
+            lower: Real::one(),
+            upper: Real::from(2),
+            exact_root: None,
+            distinct_root_count: 1,
+        },
+        validation: AlgebraicRootValidationReport {
+            status: AlgebraicRootValidationStatus::Valid,
+            message: None,
+        },
+    };
+    let point = (Real::from(3) / Real::from(2)).unwrap();
+    let equation =
+        BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![Real::from(-1)]]);
+    let count = || {
+        closed_count(
+            &equation,
+            CurveResultantParameter::First,
+            &base,
+            &point,
+            &point,
+            PredicatePolicy::STRICT,
+        )
+    };
+    let no_work = WorkBudget {
+        refinements: 0,
+        promotions: 0,
+    };
+    let denied = with_budget(no_work, || {
+        let report = count();
+        assert_eq!(report.status, Count::BudgetExhausted);
+        assert_eq!(report.distinct_root_count, None);
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(count().distinct_root_count, Some(0));
+    let mut field = AlgebraicField::new(&base).unwrap();
+    let value = field
+        .rational_function(&base, vec![-point, Real::one()], vec![Real::one()])
+        .unwrap();
+    let denied = with_budget(no_work, || {
+        assert_eq!(
+            field.sign(&value),
+            Err(hypersolve::AlgebraicFieldError::BudgetExhausted)
+        );
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(field.sign(&value), Ok(std::cmp::Ordering::Less));
+}
+
+/// An already denied shared scope cannot publish a cheap algebraic result.
+/// Fresh admission and a cached refiner must agree, and the next scope may retry.
+#[test]
+fn prior_exhaustion_survives_fiber_shortcuts() {
+    use hypersolve::{
+        AlgebraicFiberDiagonalDeflationStatus as Deflation,
+        AlgebraicFiberRationalReductionStatus as Reduction, AlgebraicFiberSubresultantError,
+        deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter as deflate,
+        reduce_bivariate_rational_function_at_algebraic_parameter as reduce,
+        subresultant_in_algebraic_fiber,
+        work_budget::{WorkBudget, WorkKind, consume, with_budget},
+    };
+    let base = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let axis = CurveResultantParameter::First;
+    let policy = PredicatePolicy::STRICT;
+    let unit = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    let y = BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]);
+    let point = base.interval.clone();
+    let mut cached = AlgebraicFiberRootRefiner::try_new(&y, axis, &base, policy).unwrap();
+    let products = || {
+        (
+            deflate(&y, axis, &base, policy),
+            reduce(&y, &unit, &unit, axis, &base, policy),
+            subresultant_in_algebraic_fiber(
+                std::slice::from_ref(&unit),
+                std::slice::from_ref(&unit),
+                0,
+                &y,
+                &base,
+            ),
+        )
+    };
+    let denied = with_budget(WorkBudget::ZERO, || {
+        assert!(consume(WorkKind::AlgebraicPromotion, 1).is_err());
+        let (d, r, s) = products();
+        assert_eq!(d.status, Deflation::BudgetExhausted);
+        assert!(d.reduced_polynomial.is_none());
+        assert_eq!(r.status, Reduction::BudgetExhausted);
+        assert!(r.numerator_coefficients.is_empty() && r.denominator_coefficients.is_empty());
+        assert_eq!(s, Err(AlgebraicFiberSubresultantError::BudgetExhausted));
+        let isolated = cached.refine(&point, 0);
+        assert_eq!(isolated.status, Isolation::BudgetExhausted);
+        assert!(isolated.intervals.is_empty());
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    let (d, r, s) = products();
+    assert_eq!((d.status, d.multiplicity), (Deflation::Deflated, 1));
+    assert_eq!(r.status, Reduction::ReducedToRetainedField);
+    assert!(s.is_ok());
+    assert_eq!(cached.refine(&point, 0).intervals, [point]);
+}
+
+/// A trigonometric identity gives the exact root zero. When strict replay
+/// cannot certify its residual, field admission must preserve that uncertainty.
+#[test]
+fn unresolved_point_replay_does_not_disprove_a_selected_field() {
+    use hypersolve::{AlgebraicField, AlgebraicFieldError};
+    let zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let mut root = AlgebraicRootRepresentation::from_exact_value(&zero);
+    root.polynomial_coefficients = vec![Real::zero(), Real::one()];
+    let field = AlgebraicField::new(&root);
+    assert!(
+        matches!(field, Ok(_) | Err(AlgebraicFieldError::Undecided)),
+        "{field:?}"
+    );
+}
