@@ -1,3 +1,6 @@
+//! Cross-check exact polynomial arithmetic, elimination and real-root isolation against exactCorelib.
+//! Ignored witnesses exercise the standard resultant and discriminant conventions.
+
 use exactcore_hyper_comparison::{
     bivariate_eval, bivariate_resultant_eval, polynomial_binary_eval, polynomial_derivative_eval,
     polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_isolate_roots,
@@ -15,19 +18,23 @@ use hypersolve::{
 };
 use proptest::prelude::*;
 
+/// Parse an exact rational returned by the C++ bridge, reporting the offending text on failure.
 fn rational(text: &str) -> Rational {
     text.parse()
         .unwrap_or_else(|error| panic!("failed to parse {text:?}: {error:?}"))
 }
 
+/// Embed a signed fixture integer exactly in the scalar used by Hypersolve.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Embed all power-basis coefficients exactly, retaining order and trailing zeros.
 fn reals(coefficients: &[i64]) -> Vec<Real> {
     coefficients.iter().copied().map(real).collect()
 }
 
+/// Compare the rational printed by the bridge with the exact scalar at the named fixture step.
 fn assert_core_equals_real(core: String, hyper: &Real, context: &str) {
     let core = rational(&core);
     assert_eq!(
@@ -36,10 +43,12 @@ fn assert_core_equals_real(core: String, hyper: &Real, context: &str) {
     );
 }
 
+/// Evaluate ascending integer coefficients at an integer argument using exact scalar arithmetic.
 fn eval_i64(coefficients: &[i64], x: i64) -> Real {
     Real::eval_poly(&reals(coefficients), &real(x))
 }
 
+/// Add fixture coefficients by power, treating absent high powers as zero.
 fn add(left: &[i64], right: &[i64]) -> Vec<i64> {
     let mut result = vec![0; left.len().max(right.len())];
     for (index, value) in left.iter().enumerate() {
@@ -51,6 +60,7 @@ fn add(left: &[i64], right: &[i64]) -> Vec<i64> {
     result
 }
 
+/// Subtract the right coefficient at each power, padding the shorter fixture with zeros.
 fn subtract(left: &[i64], right: &[i64]) -> Vec<i64> {
     let mut result = vec![0; left.len().max(right.len())];
     for (index, value) in left.iter().enumerate() {
@@ -62,6 +72,7 @@ fn subtract(left: &[i64], right: &[i64]) -> Vec<i64> {
     result
 }
 
+/// Convolve two nonempty fixture polynomials whose sums of coefficient products fit in i64.
 fn multiply(left: &[i64], right: &[i64]) -> Vec<i64> {
     let mut result = vec![0; left.len() + right.len() - 1];
     for (left_index, left_value) in left.iter().enumerate() {
@@ -72,6 +83,7 @@ fn multiply(left: &[i64], right: &[i64]) -> Vec<i64> {
     result
 }
 
+/// Differentiate ascending coefficients repeatedly, representing the derivative of a constant as `[0]`.
 fn derivative(mut coefficients: Vec<i64>, order: u32) -> Vec<i64> {
     for _ in 0..order {
         coefficients = coefficients
@@ -87,6 +99,7 @@ fn derivative(mut coefficients: Vec<i64>, order: u32) -> Vec<i64> {
     coefficients
 }
 
+/// Build a univariate Horner expression over the supplied symbol for the isolation API.
 fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
     coefficients
         .iter()
@@ -96,6 +109,7 @@ fn polynomial_expr(coefficients: &[i64], symbol: &Expr) -> Expr {
         })
 }
 
+/// Compare integer-point arithmetic and outer-after-inner composition using exact rational values.
 #[test]
 fn evaluation_addition_subtraction_multiplication_and_composition_match() {
     let tables = [
@@ -132,6 +146,7 @@ fn evaluation_addition_subtraction_multiplication_and_composition_match() {
     }
 }
 
+/// Compare derivative orders zero through seven on a quintic, including its vanishing higher derivatives.
 #[test]
 fn iterated_derivatives_match() {
     let coefficients = [17, -5, 0, 7, -3, 2];
@@ -147,6 +162,7 @@ fn iterated_derivatives_match() {
     }
 }
 
+/// Check the ordinary pseudo-remainder against the negated first Hypersolve remainder at three integers.
 #[test]
 fn pseudo_remainder_value_matches_hypersolve_chain_first_step() {
     let cases = [
@@ -170,6 +186,7 @@ fn pseudo_remainder_value_matches_hypersolve_chain_first_step() {
     }
 }
 
+/// Check the bridge’s opposite sign on nonconstant inputs, including a pair with a common root.
 #[test]
 fn univariate_resultants_match_after_the_documented_argument_orientation() {
     let cases = [
@@ -184,13 +201,13 @@ fn univariate_resultants_match_after_the_documented_argument_orientation() {
         let hyper = resultant_univariate_polynomials(&reals(&left), &reals(&right), -128)
             .unwrap()
             .resultant;
-        // CORE 2.1's recursive `res` base case negates the otherwise-standard
-        // Sylvester orientation for every nonconstant pair.
+        // These fixtures agree after correcting the sign of the bridge result.
         let core_orientation = -hyper;
         assert_core_equals_real(core, &core_orientation, "univariate resultant");
     }
 }
 
+/// Check GCD degrees from terminal chain members and square-free degrees for repeated and simple factors.
 #[test]
 fn gcd_and_square_free_degrees_match() {
     let gcd_cases = [
@@ -225,11 +242,13 @@ fn gcd_and_square_free_degrees_match() {
     }
 }
 
+/// Compare distinct real-root counts and check that each bridge interval overlaps a Hyper interval after binary64 projection.
 #[test]
 fn sturm_root_counts_and_isolating_intervals_match() {
     let cases = [
         (vec![-2, 0, 1], 2),
         (vec![-2, 0, 0, 1], 1),
+        (vec![-6, 11, -6, 1], 3),
         (vec![1, 0, 1], 0),
     ];
 
@@ -276,6 +295,7 @@ fn sturm_root_counts_and_isolating_intervals_match() {
     }
 }
 
+/// Count roots of x²−2 between integer nonroots and check the strict one-root predicate on zero- and one-root intervals.
 #[test]
 fn sturm_integer_interval_counts_match_hyper_open_interval_certification() {
     let coefficients = [-2, 0, 1];
@@ -298,6 +318,7 @@ fn sturm_integer_interval_counts_match_hyper_open_interval_certification() {
     }
 }
 
+/// Evaluate u−t on an integer grid and compare both coordinate eliminations against u+t−1 at four retained values.
 #[test]
 fn bivariate_evaluation_and_resultant_specializations_match() {
     // Coefficients are [first power][second power], each axis ascending.
@@ -357,6 +378,7 @@ fn bivariate_evaluation_and_resultant_specializations_match() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
+    /// Compare bounded integer polynomials and their first four derivative orders with the bridge.
     #[test]
     fn polynomial_evaluation_and_derivative_properties_match(
         coefficients in prop::collection::vec(-50_i64..=50, 1..8),
@@ -372,6 +394,7 @@ proptest! {
         prop_assert_eq!(hyper_derivative, rational(&core_derivative));
     }
 
+    /// Compare signed elimination of two generated degree-one inputs, requiring both leading coefficients to be nonzero.
     #[test]
     fn linear_resultants_match_exactcore_argument_orientation(
         a0 in -100_i64..=100,
@@ -390,6 +413,23 @@ proptest! {
     }
 }
 
+/// The repeated zero of x² contributes the constant value of x³+2 twice to the resultant.
+#[test]
+fn repeated_root_contributes_its_full_multiplicity_to_the_resultant() {
+    let report =
+        resultant_univariate_polynomials(&reals(&[2, 0, 0, 1]), &reals(&[0, 0, 1]), -128).unwrap();
+    assert_eq!(report.resultant, real(4));
+}
+
+/// Detect loss of magnitude even after allowing either resultant sign convention.
+#[test]
+#[ignore = "exactCore returns 2 for Res(x³+2, x²), whose magnitude is 4"]
+fn nonconstant_resultant_preserves_multiplicity_after_sign_adaptation() {
+    let core = rational(&polynomial_resultant(&[2, 0, 0, 1], &[0, 0, 1]).unwrap());
+    assert_eq!(Real::from(core).abs(), real(4));
+}
+
+/// Record the bridge’s sign discrepancy on the ordered pair x−2 and x−5.
 #[test]
 #[ignore = "exactCore res() negates the standard nonconstant resultant orientation"]
 fn univariate_resultant_matches_the_standard_sylvester_orientation() {
@@ -402,16 +442,25 @@ fn univariate_resultant_matches_the_standard_sylvester_orientation() {
     assert_core_equals_real(core, &hyper, "standard resultant orientation");
 }
 
+/// Match the three ordered bridge isolators to the independent integer roots 1, 2, and 3.
 #[test]
-#[ignore = "known exactCore Sturm sequence loses one of three simple integer roots"]
 fn exactcore_sturm_counts_three_simple_integer_roots() {
     let coefficients = [-6, 11, -6, 1];
     assert_eq!(polynomial_root_count(&coefficients), 3);
-    assert_eq!(polynomial_isolate_roots(&coefficients).unwrap().len(), 3);
+    let intervals = polynomial_isolate_roots(&coefficients).unwrap();
+    let roots = [1.0, 2.0, 3.0];
+    assert_eq!(intervals.len(), roots.len());
+    for ((lower, upper), expected) in intervals.into_iter().zip(roots) {
+        assert!(lower.is_finite() && upper.is_finite());
+        for root in roots {
+            assert_eq!(lower <= root && root <= upper, root == expected);
+        }
+    }
 }
 
+/// Record the bridge’s discrepancy for the resultant of x²−2 and 3, whose exact value is 9.
 #[test]
-#[ignore = "known exactCore res() constant-polynomial base case uses a nonstandard zero result"]
+#[ignore = "exactCore returns 3 for Res(x²−2, 3), whose standard value is 9"]
 fn constant_polynomial_resultant_uses_the_standard_convention() {
     let left = [-2, 0, 1];
     let right = [3];
@@ -422,6 +471,7 @@ fn constant_polynomial_resultant_uses_the_standard_convention() {
     assert_core_equals_real(core, &hyper, "constant resultant");
 }
 
+/// Record the difference between the bridge’s proxy and the signed, normalized discriminant of x³−2.
 #[test]
 #[ignore = "exactCore disc() is explicitly a cheap resultant proxy and omits normalization"]
 fn polynomial_discriminant_matches_the_standard_definition() {

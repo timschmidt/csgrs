@@ -100,6 +100,11 @@ node scripts/analyze-criterion.mjs target/criterion markdown retained
 node scripts/analyze-criterion.mjs target/criterion summary adapter
 ```
 
+The analyzer uses the current polynomial qualifications. The archived
+campaign reports preserve their contemporary eligibility classifications.
+Run `node --test scripts/test-analyze-criterion.mjs` to check the current
+labels on both tiers.
+
 Criterion reuses the same Hyper IDs across tiers, so a newly collected retained
 campaign does not reconstruct the historical adapter report from mutable
 `target/criterion` artifacts; rerun both adapter and Hyper filters together when
@@ -198,9 +203,8 @@ compared.
 The oracle and Hyper calls run in the same process with the same integer or
 rational input. Exact values are compared textually where both sides remain
 rational. Algebraic/transcendental values and Euclidean distances are compared
-after numeric evaluation with stated tolerances. Root-isolation comparisons
-verify counts, interval ordering, containment, and witness signs rather than
-requiring two valid isolators to choose identical endpoints.
+after numeric evaluation with stated tolerances. Root-isolation comparisons check counts and overlap of projected intervals.
+The cubic fixture also checks the integer root in each reported interval.
 
 Criterion reports wall-clock costs for the public operation on each side. The
 one-shot exactCore tier intentionally includes the narrow C ABI's decimal
@@ -232,7 +236,7 @@ ignored regressions preserve the observed differences:
    constant-polynomial resultants are also nonstandard.
 10. `disc()` is a cheap proxy without the standard discriminant's sign and
     leading-coefficient normalization.
-11. the exactCore Sturm path misses one root of the cubic with roots 1, 2, 3.
+11. the resultant of x³+2 and x² has magnitude 4. The oracle returns magnitude 2.
 12. duplicate Delaunay inputs are accepted by the exactCore-backed adapter while
     `hypertri` rejects them; cocircular output is a cell complex versus a
     tie-broken triangulation.

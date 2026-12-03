@@ -176,3 +176,89 @@ fn oriented_angles_retain_turn_direction_and_accept_half_turns() {
         }
     }
 }
+
+/// The principal-angle proposal has a division domain. Rebinding a direction
+/// to zero leaves its polynomial proof rows evaluable and violates its guard.
+#[test]
+fn principal_angle_proposal_replays_its_original_denominator() {
+    use hyperreal::{Problem, Real};
+    use hypersolve::{ExprEvalError, SketchResidualFormKind, SketchResidualFormRole};
+
+    let (sketch, handle) = angles([(1, 0), (0, 2), (3, 0), (4, 0)], false, false);
+    let forms = sketch.residual_forms_for_constraint(handle).forms;
+    let proposal = forms
+        .iter()
+        .find(|f| f.kind == SketchResidualFormKind::TrueAngleProposal)
+        .unwrap();
+    let lowering = sketch.lower_to_problem();
+    let mut candidate = context_from_problem(&lowering.problem);
+    let difference = proposal.residual.eval_real(candidate.bindings()).unwrap();
+    assert_eq!(difference, (Real::pi() / Real::from(2)).unwrap());
+    let symbol = lowering
+        .problem
+        .variables
+        .iter()
+        .find(|v| v.name == "b.y")
+        .unwrap()
+        .symbol;
+    candidate.bind(symbol, Real::zero());
+    assert!(matches!(
+        proposal.residual.eval_real(candidate.bindings()),
+        Err(ExprEvalError::Hyperreal(Problem::DivideByZero))
+    ));
+    let proofs = forms
+        .iter()
+        .filter(|f| f.role == SketchResidualFormRole::ExactProof)
+        .map(|f| f.residual.eval_real(candidate.bindings()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(proofs, [0, 0, 1, 0, 9, 16].map(Real::from));
+}
+
+/// The unit quaternion ±(½,½,½,½) sends U to world Y and V to world Z.
+/// Normal displacements disappear and the ordered right turns have signed product ±210.
+#[test]
+fn projected_turn_uses_the_rotated_frame_at_the_candidate() {
+    use hyperreal::Real;
+    for sign in [-1, 1] {
+        let mut sketch = SketchSolveProblem::new();
+        let origin = sketch.add_point3d("frame origin", 11.into(), 13.into(), 17.into());
+        let half = (Real::from(sign) / Real::from(2)).unwrap();
+        let q = sketch.add_normal3d("q", half.clone(), half.clone(), half.clone(), half);
+        let plane = sketch.add_workplane("YZ", origin, q);
+        let start = sketch.add_point3d("line origin", 0.into(), 0.into(), 0.into());
+        let [a, b, c, d] = [
+            ("a", 1, 2, 0),
+            ("b", 2, 0, 3),
+            ("c", 3, 0, 5),
+            ("d", 4, -7, 0),
+        ]
+        .map(|(name, x, y, z)| {
+            let end = sketch.add_point3d(name, x.into(), y.into(), z.into());
+            sketch.add_line_segment3(format!("line {name}"), start, end)
+        });
+        let h = sketch.add_projected_equal_oriented_angle_lines3("turn", plane, a, b, c, d);
+        let forms = sketch.residual_forms_for_constraint(h).forms;
+        let lowering = sketch.lower_to_problem();
+        let analysis = lowering.problem.analyze();
+        let mut candidate = context_from_problem(&lowering.problem);
+        let y = lowering
+            .problem
+            .variables
+            .iter()
+            .find(|v| v.name == "d.y")
+            .unwrap()
+            .symbol;
+        for (ordinate, product) in [(-7, 210), (7, -210), (0, 0), (-7, 210)] {
+            candidate.bind(y, Real::from(ordinate));
+            let values = forms
+                .iter()
+                .map(|f| f.residual.eval_real(candidate.bindings()).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(values, [0, 0, product].map(Real::from));
+            assert_eq!(
+                certify_candidate(&analysis, &candidate).all_satisfied(),
+                product > 0
+            );
+        }
+    }
+}

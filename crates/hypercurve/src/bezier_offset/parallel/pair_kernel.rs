@@ -60,7 +60,7 @@ impl BezierParallel2 {
                 CurveIntersectionCandidates2::NoIntersection,
             ));
         };
-        if bivariate_pair_may_have_component(&system.first_equation, &system.second_equation)
+        if sampled_fibers_suggest_component([&system.first_equation, &system.second_equation])
             && matches!(
                 certified_parallel_source_overlap(self, other, policy)?,
                 Classification::Decided(CertifiedParallelSourceOverlap2 {

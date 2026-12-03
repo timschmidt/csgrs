@@ -134,13 +134,11 @@ pub(super) fn project_parallel_intersection_system(
     }))
 }
 
-pub(super) fn bivariate_system_may_have_component(equations: &[BivariatePolynomial; 2]) -> bool {
-    bivariate_pair_may_have_component(&equations[0], &equations[1])
-}
-
-pub(super) fn bivariate_pair_may_have_component(
-    first_equation: &BivariatePolynomial,
-    second_equation: &BivariatePolynomial,
+/// Decide whether the three sample fibers justify trying component extraction early.
+/// A shared factor can specialize to a unit, so a negative answer cannot exclude
+/// an overlap. An inconclusive GCD or a pair of zero fibers keeps the search open.
+pub(super) fn sampled_fibers_suggest_component(
+    [first_equation, second_equation]: [&BivariatePolynomial; 2],
 ) -> bool {
     for retained_value in [Real::from(2_i8), Real::from(3_i8), Real::from(5_i8)] {
         let first = bivariate_specialize_first(first_equation, &retained_value);
@@ -7016,7 +7014,7 @@ pub(super) fn project_unit_parallel_pair_intersection_system(
         components: Vec::new(),
     };
     let may_component =
-        bivariate_pair_may_have_component(&system.first_equation, &system.second_equation);
+        sampled_fibers_suggest_component([&system.first_equation, &system.second_equation]);
     // A source correspondence certifies its component, not the absence of
     // other contacts. Unit and retained domains share axis extraction,
     // component selection and residual projection before claiming completeness.

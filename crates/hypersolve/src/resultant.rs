@@ -1,12 +1,13 @@
 //! Exact univariate resultant reports.
 //!
-//! Resultants are the elimination step that lets a curve or solver pipeline
-//! remove one variable before root isolation. This module starts with the
-//! classical Sylvester-matrix determinant: the determinant is computed by
-//! [`crate::determinant_bareiss`], so coefficient arithmetic remains exact and
-//! pivot decisions remain certified. It also exposes a fraction-free
-//! pseudo-remainder chain for the subresultant scheduling boundary. Both
-//! constructions remain exact and report uncertain pivot decisions.
+//! The public resultant preserves the signed Sylvester determinant and the
+//! trimmed power-basis operands. The scheduler uses strict sign decisions and
+//! signed pseudo-remainders to test for common factors. A zero polynomial is
+//! stored as one zero coefficient. Two such inputs give an empty determinant
+//! but no nonzero member from which to report a common factor.
+//!
+//! The internal quotient-ring helpers also project parameterized relations.
+//! They can retain a fixed nonzero scale across the resulting polynomial.
 
 use hyperreal::{CertifiedRealSign, Rational, Real, RealSign, ZeroKnowledge};
 use num::Integer;
@@ -33,7 +34,10 @@ pub enum UnivariateResultantError {
         index: usize,
     },
     /// The Sylvester determinant could not be computed exactly.
-    Determinant(BareissError),
+    Determinant(
+        /// Underlying pivot, division, or matrix error from elimination.
+        BareissError,
+    ),
 }
 
 /// Failure mode for exact univariate pseudo-remainder chain construction.
@@ -41,6 +45,13 @@ pub enum UnivariateResultantError {
 pub enum UnivariateSubresultantChainError {
     /// One of the input coefficient slices was empty.
     EmptyPolynomial,
+    /// Neither input supplies a last nonzero member of a pseudo-remainder chain.
+    BothPolynomialsZero,
+    /// An exact decision about a working polynomial failed after both input degrees were certified.
+    UndecidedChainCoefficient {
+        /// Power of the unresolved coefficient in the current working polynomial.
+        index: usize,
+    },
     /// A coefficient needed for degree trimming remained unknown after the
     /// requested refinement bound and strict exact predicate cascade.
     UndecidedCoefficient {
@@ -67,9 +78,9 @@ pub struct UnivariateResultantReport {
     pub left_coefficients: Vec<Real>,
     /// Trimmed right polynomial coefficients in ascending power order.
     pub right_coefficients: Vec<Real>,
-    /// Degree of the left polynomial after certified trimming.
+    /// Highest retained left power. The scalar zero encoding has index zero.
     pub left_degree: usize,
-    /// Degree of the right polynomial after certified trimming.
+    /// Highest retained right power. The scalar zero encoding has index zero.
     pub right_degree: usize,
     /// Size of the square Sylvester matrix.
     pub sylvester_dimension: usize,
@@ -90,7 +101,7 @@ pub struct UnivariateSubresultantChainStep {
     pub divisor_leading_coefficient: Real,
     /// Signed pseudo-remainder coefficients in ascending power order.
     pub remainder: Vec<Real>,
-    /// Degree of the signed pseudo-remainder.
+    /// Highest retained remainder power. A zero remainder has the sentinel value zero.
     pub remainder_degree: usize,
     /// True when the chain terminated with a zero pseudo-remainder.
     pub zero_remainder: bool,
@@ -128,8 +139,8 @@ pub struct UnivariateResultantPairInput {
 /// Classification for one resultant-scheduled polynomial pair.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnivariateResultantPairStatus {
-    /// The resultant was certified nonzero, so the two univariate polynomials
-    /// are coprime over exact arithmetic.
+    /// A certified nonzero resultant proves coprimality for this pair. At least one
+    /// input is a nonzero polynomial.
     CertifiedCoprime,
     /// The resultant was zero and the pseudo-remainder chain ended with a
     /// nonconstant common factor.
@@ -139,7 +150,7 @@ pub enum UnivariateResultantPairStatus {
     ResultantZeroWithoutCommonFactorReport,
     /// Resultant construction failed.
     ResultantError,
-    /// Subresultant-chain construction failed after a zero resultant.
+    /// The requested chain has no last nonzero member, or a working coefficient was undecidable.
     SubresultantChainError,
     /// Resultant sign could not be certified.
     UndecidedResultantSign,
@@ -154,7 +165,7 @@ pub struct UnivariateResultantPairReport {
     pub status: UnivariateResultantPairStatus,
     /// Resultant report when construction succeeded.
     pub resultant: Option<UnivariateResultantReport>,
-    /// Subresultant-chain report when a zero resultant triggered it.
+    /// Chain evidence when the zero resultant led to a successful factor test.
     pub subresultant_chain: Option<UnivariateSubresultantChainReport>,
     /// Resultant construction error, if any.
     pub resultant_error: Option<UnivariateResultantError>,
@@ -167,7 +178,7 @@ pub struct UnivariateResultantPairReport {
 pub struct UnivariateResultantScheduleReport {
     /// One report per input pair.
     pub pairs: Vec<UnivariateResultantPairReport>,
-    /// Number of pairs certified coprime by a nonzero resultant.
+    /// Number of nonzero determinants that certify coprimality after excluding the zero pair.
     pub certified_coprime_pairs: usize,
     /// Number of pairs certified to have a nonconstant common factor.
     pub certified_common_factor_pairs: usize,
@@ -189,7 +200,13 @@ impl UnivariateResultantScheduleReport {
 /// standard resultant convention `Res(f, c) = c^deg(f)` and
 /// `Res(c, g) = c^deg(g)`, avoiding an artificial zero-size determinant. For
 /// two nonconstant inputs, the Sylvester matrix is built exactly and evaluated
-/// through Bareiss fraction-free elimination.
+/// through Bareiss fraction-free elimination. Two scalar inputs give the
+/// empty determinant one, including when both are zero. In that case the
+/// determinant supplies no coprimality certificate.
+///
+/// For two positive degrees, matrix storage is quadratic in their sum.
+/// `min_precision` sets the initial scalar refinement limit before strict
+/// predicate fallback. It places no bound on matrix size or coefficient growth.
 pub fn resultant_univariate_polynomials(
     left: &[Real],
     right: &[Real],
@@ -199,8 +216,18 @@ pub fn resultant_univariate_polynomials(
         return Err(UnivariateResultantError::EmptyPolynomial);
     }
 
-    let left = trim_coefficients(left, ResultantInputSide::Left, min_precision)?;
-    let right = trim_coefficients(right, ResultantInputSide::Right, min_precision)?;
+    let left = trim_coefficients(left, min_precision).map_err(|index| {
+        UnivariateResultantError::UndecidedCoefficient {
+            side: ResultantInputSide::Left,
+            index,
+        }
+    })?;
+    let right = trim_coefficients(right, min_precision).map_err(|index| {
+        UnivariateResultantError::UndecidedCoefficient {
+            side: ResultantInputSide::Right,
+            index,
+        }
+    })?;
     let left_degree = left.len() - 1;
     let right_degree = right.len() - 1;
 
@@ -473,6 +500,9 @@ fn quotient_ring_fiber_resultant_polynomial_real(
     Some(polynomial)
 }
 
+/// Compute a division-free determinant over real-coefficient polynomials. Each subset of
+/// columns indexes the signed partial determinant for that many rows. State count grows as
+/// two to the matrix dimension.
 fn determinant_polynomial_matrix_real(
     entries: &[Vec<Real>],
     dimension: usize,
@@ -531,6 +561,8 @@ fn determinant_polynomial_matrix_real(
     partials.pop()?.or_else(|| Some(vec![Real::zero()]))
 }
 
+/// Build row-major entries c−x·l from the paired integer arrays, requiring a full square
+/// matrix, then compute their exact polynomial determinant.
 fn determinant_linear_polynomial_matrix(
     constants: &[BigInt],
     negative_linear_coefficients: &[BigInt],
@@ -550,6 +582,7 @@ fn determinant_linear_polynomial_matrix(
 
 /// Ring authority for the one shared Bezout coefficient construction.
 pub(crate) trait BezoutArithmetic<P>: crate::bareiss::DeterminantArithmetic<P> {
+    /// Subtract ring elements in the given order to construct each signed Bézout coefficient.
     fn subtract(&mut self, first: &P, second: &P) -> Result<P, Self::Error>;
     /// A sufficient exact zero certificate; false may mean unavailable.
     fn is_zero(&mut self, value: &P) -> Result<bool, Self::Error>;
@@ -632,6 +665,9 @@ fn quotient_ring_resultant_samples(
     Some(samples)
 }
 
+/// Overwrite a flat square integer matrix with fraction-free elimination. Correct the
+/// determinant sign for row swaps. A missing pivot gives zero and a nonexact quotient or
+/// invalid shape gives None.
 fn determinant_integer_bareiss_flat(matrix: &mut [BigInt], dimension: usize) -> Option<BigInt> {
     if matrix.len() != dimension.checked_mul(dimension)? {
         return None;
@@ -682,6 +718,8 @@ fn determinant_integer_bareiss_flat(matrix: &mut [BigInt], dimension: usize) -> 
     })
 }
 
+/// Build the two integer multiplication matrices with the same source leading-coefficient
+/// scale. Require exact integer coefficients for both relations and the source.
 fn pseudo_quotient_multiplication_matrices(
     source: &[Real],
     first_relation: &[Real],
@@ -706,6 +744,9 @@ fn pseudo_quotient_multiplication_matrices(
     ))
 }
 
+/// For each source-basis power, pseudo-reduce its product with the relation into a matrix
+/// column. Use the common relation degree to scale constant and nonconstant relations
+/// consistently. Observe integer coefficient size when a work budget is active.
 fn pseudo_quotient_multiplication_matrix(
     source: &[BigInt],
     relation: &[BigInt],
@@ -770,6 +811,9 @@ fn pseudo_quotient_multiplication_matrix(
     Some(matrix)
 }
 
+/// Build multiplication columns in the exact real coefficient ring using the same padded
+/// pseudo-reduction as the integer path. Record the algebraically cancelled highest term as
+/// zero and stop on an exhausted work scope.
 fn pseudo_quotient_multiplication_matrix_real(
     source: &[Real],
     relation: &[Real],
@@ -828,13 +872,14 @@ fn pseudo_quotient_multiplication_matrix_real(
 
 /// Builds an exact fraction-free pseudo-remainder chain.
 ///
-/// The chain uses pseudo-division instead of field division, matching the
-/// subresultant polynomial remainder sequence. This is
-/// intentionally a report-bearing scheduling API: it gives curve and solver
-/// callers exact elimination evidence without claiming to be a full
-/// multivariate algebraic solver. The exact-computation boundary is
-/// preserved by requiring certified coefficient trimming before any degree
-/// decision is made.
+/// Each step multiplies the dividend by the divisor's leading coefficient
+/// before cancelling its highest power, then retains the negated remainder.
+/// The sequence establishes common factors up to nonzero scalar multiples.
+/// Its coefficients retain the scale produced by these steps. A successful
+/// report always contains a last nonzero polynomial. Two zero inputs give
+/// [`UnivariateSubresultantChainError::BothPolynomialsZero`]. The report retains
+/// every signed remainder. Fraction-free scaling can increase coefficient size
+/// even when successive degrees decrease.
 pub fn subresultant_chain_univariate_polynomials(
     left: &[Real],
     right: &[Real],
@@ -844,10 +889,22 @@ pub fn subresultant_chain_univariate_polynomials(
         return Err(UnivariateSubresultantChainError::EmptyPolynomial);
     }
 
-    let left = trim_coefficients(left, ResultantInputSide::Left, min_precision)
-        .map_err(map_trim_error_to_chain)?;
-    let right = trim_coefficients(right, ResultantInputSide::Right, min_precision)
-        .map_err(map_trim_error_to_chain)?;
+    let left = trim_coefficients(left, min_precision).map_err(|index| {
+        UnivariateSubresultantChainError::UndecidedCoefficient {
+            side: ResultantInputSide::Left,
+            index,
+        }
+    })?;
+    let right = trim_coefficients(right, min_precision).map_err(|index| {
+        UnivariateSubresultantChainError::UndecidedCoefficient {
+            side: ResultantInputSide::Right,
+            index,
+        }
+    })?;
+
+    if both_trimmed_polynomials_zero(&left, &right) {
+        return Err(UnivariateSubresultantChainError::BothPolynomialsZero);
+    }
 
     let mut previous = left.clone();
     let mut current = right.clone();
@@ -856,16 +913,15 @@ pub fn subresultant_chain_univariate_polynomials(
     }
 
     let mut steps = Vec::new();
-    while !is_zero_polynomial(&current, min_precision).map_err(|(side, index)| {
-        UnivariateSubresultantChainError::UndecidedCoefficient { side, index }
-    })? && degree(&current) > 0
+    while !is_zero_polynomial(&current, min_precision)
+        .map_err(|index| UnivariateSubresultantChainError::UndecidedChainCoefficient { index })?
+        && degree(&current) > 0
     {
         let divisor_leading_coefficient = current[current.len() - 1].clone();
         let remainder = pseudo_remainder(&previous, &current, min_precision)?;
-        let zero_remainder =
-            is_zero_polynomial(&remainder, min_precision).map_err(|(side, index)| {
-                UnivariateSubresultantChainError::UndecidedCoefficient { side, index }
-            })?;
+        let zero_remainder = is_zero_polynomial(&remainder, min_precision).map_err(|index| {
+            UnivariateSubresultantChainError::UndecidedChainCoefficient { index }
+        })?;
         let signed_remainder = if zero_remainder {
             vec![Real::zero()]
         } else {
@@ -891,9 +947,9 @@ pub fn subresultant_chain_univariate_polynomials(
         current = signed_remainder;
     }
 
-    let last_nonzero = if is_zero_polynomial(&current, min_precision).map_err(|(side, index)| {
-        UnivariateSubresultantChainError::UndecidedCoefficient { side, index }
-    })? {
+    let last_nonzero = if is_zero_polynomial(&current, min_precision)
+        .map_err(|index| UnivariateSubresultantChainError::UndecidedChainCoefficient { index })?
+    {
         previous
     } else {
         current
@@ -915,8 +971,8 @@ pub fn subresultant_chain_univariate_polynomials(
 /// This is the generic hypersolve side of curve-pair elimination scheduling:
 /// curve crates own span construction and topology, then pass univariate
 /// coefficient pairs here for exact algebraic filtering. Each pair first runs
-/// the Sylvester resultant; zero resultants then run the fraction-free
-/// pseudo-remainder chain. Exact reports, rather than sampled approximations,
+/// the Sylvester resultant. Zero resultants and pairs of zero polynomials
+/// then enter the fraction-free pseudo-remainder chain. Exact reports, rather than sampled approximations,
 /// drive every branching decision.
 pub fn schedule_univariate_resultant_pairs(
     pairs: &[UnivariateResultantPairInput],
@@ -944,6 +1000,8 @@ pub fn schedule_univariate_resultant_pairs(
     }
 }
 
+/// Retain the trimmed inputs and signed scalar, with their stored degrees and the optional
+/// determinant trace for two positive degrees.
 fn resultant_report(
     left_coefficients: Vec<Real>,
     right_coefficients: Vec<Real>,
@@ -963,6 +1021,9 @@ fn resultant_report(
     }
 }
 
+/// Keep the caller’s pair ID and the first failed proof. A nonzero determinant certifies
+/// coprimality except for the two-zero case. A completed nonconstant last remainder certifies
+/// a shared factor.
 fn schedule_one_resultant_pair(
     pair: &UnivariateResultantPairInput,
     min_precision: i32,
@@ -1003,7 +1064,12 @@ fn schedule_one_resultant_pair(
             sign
         }
     };
-    if !matches!(resultant_sign, RealSign::Zero) {
+    if !matches!(resultant_sign, RealSign::Zero)
+        && !both_trimmed_polynomials_zero(
+            &resultant.left_coefficients,
+            &resultant.right_coefficients,
+        )
+    {
         return UnivariateResultantPairReport {
             pair_index: pair.pair_index,
             status: UnivariateResultantPairStatus::CertifiedCoprime,
@@ -1047,12 +1113,11 @@ fn schedule_one_resultant_pair(
     }
 }
 
+/// Scan descending powers with certified signs and return the original prefix through the
+/// leading nonzero coefficient. Canonicalize an all-zero sequence to one zero and return the
+/// blocking power if degree is undecidable.
 #[inline]
-fn trim_coefficients(
-    coefficients: &[Real],
-    side: ResultantInputSide,
-    min_precision: i32,
-) -> Result<Vec<Real>, UnivariateResultantError> {
+fn trim_coefficients(coefficients: &[Real], min_precision: i32) -> Result<Vec<Real>, usize> {
     let mut last_nonzero = None;
     for (index, coefficient) in coefficients.iter().enumerate().rev() {
         match coefficient.certified_sign_until(min_precision) {
@@ -1065,7 +1130,7 @@ fn trim_coefficients(
                 break;
             }
             CertifiedRealSign::Unknown { .. } => {
-                return trim_coefficients_strict_fallback(coefficients, side, index, min_precision);
+                return trim_coefficients_strict_fallback(coefficients, index, min_precision);
             }
         }
     }
@@ -1076,6 +1141,9 @@ fn trim_coefficients(
     Ok(coefficients[..=last_nonzero].to_vec())
 }
 
+/// Return a borrowed prefix for a nonempty exact-rational input. Keep one zero slot for a
+/// zero polynomial and report the side and power when a scanned coefficient lacks a rational
+/// representation.
 fn trim_exact_rational_coefficients(
     coefficients: &[Real],
     side: ResultantInputSide,
@@ -1091,13 +1159,14 @@ fn trim_exact_rational_coefficients(
     Ok(&coefficients[..1])
 }
 
+/// Resume at the unresolved highest power under strict sign classification. Stop at the first
+/// proved nonzero or return the first power that still blocks the degree decision.
 #[cold]
 fn trim_coefficients_strict_fallback(
     coefficients: &[Real],
-    side: ResultantInputSide,
     start: usize,
     min_precision: i32,
-) -> Result<Vec<Real>, UnivariateResultantError> {
+) -> Result<Vec<Real>, usize> {
     for (index, coefficient) in coefficients[..=start].iter().enumerate().rev() {
         match crate::policy_division::strict_sign_after_refinement(coefficient, min_precision) {
             Some(RealSign::Zero) => {}
@@ -1105,27 +1174,21 @@ fn trim_coefficients_strict_fallback(
                 return Ok(coefficients[..=index].to_vec());
             }
             None => {
-                return Err(UnivariateResultantError::UndecidedCoefficient { side, index });
+                return Err(index);
             }
         }
     }
     Ok(vec![Real::zero()])
 }
 
-fn map_trim_error_to_chain(error: UnivariateResultantError) -> UnivariateSubresultantChainError {
-    match error {
-        UnivariateResultantError::EmptyPolynomial => {
-            UnivariateSubresultantChainError::EmptyPolynomial
-        }
-        UnivariateResultantError::UndecidedCoefficient { side, index } => {
-            UnivariateSubresultantChainError::UndecidedCoefficient { side, index }
-        }
-        UnivariateResultantError::Determinant(_) => {
-            unreachable!("trimming does not compute determinants")
-        }
-    }
+/// Recognize the canonical one-coefficient zeros returned by certified trimming.
+fn both_trimmed_polynomials_zero(left: &[Real], right: &[Real]) -> bool {
+    matches!((left, right), ([a], [b]) if a.definitely_zero() && b.definitely_zero())
 }
 
+/// Cancel the current highest power by multiplying through by the divisor lead and
+/// subtracting a shifted divisor multiple. The caller supplies a nonzero divisor of positive
+/// degree. Certify each new leading power before continuing.
 fn pseudo_remainder(
     dividend: &[Real],
     divisor: &[Real],
@@ -1136,8 +1199,8 @@ fn pseudo_remainder(
     let divisor_leading = divisor[divisor_degree].clone();
 
     while degree(&remainder) >= divisor_degree
-        && !is_zero_polynomial(&remainder, min_precision).map_err(|(side, index)| {
-            UnivariateSubresultantChainError::UndecidedCoefficient { side, index }
+        && !is_zero_polynomial(&remainder, min_precision).map_err(|index| {
+            UnivariateSubresultantChainError::UndecidedChainCoefficient { index }
         })?
     {
         let remainder_degree = degree(&remainder);
@@ -1151,25 +1214,24 @@ fn pseudo_remainder(
             let target = index + shift;
             next[target] = next[target].clone() - remainder_leading.clone() * coefficient.clone();
         }
-        remainder = trim_coefficients(&next, ResultantInputSide::Left, min_precision)
-            .map_err(map_trim_error_to_chain)?;
+        remainder = trim_coefficients(&next, min_precision).map_err(|index| {
+            UnivariateSubresultantChainError::UndecidedChainCoefficient { index }
+        })?;
     }
 
     Ok(remainder)
 }
 
+/// Return the highest stored power, using zero for the single-coefficient zero sentinel.
 fn degree(polynomial: &[Real]) -> usize {
     polynomial.len().saturating_sub(1)
 }
 
 /// Decide whether every coefficient is zero. One certified nonzero suffices in
 /// any position. If only undecided and zero terms remain, return the index of
-/// the first undecided coefficient with the remainder chain's left-side tag.
+/// the first undecided coefficient in this polynomial.
 #[inline]
-pub(crate) fn is_zero_polynomial(
-    polynomial: &[Real],
-    min_precision: i32,
-) -> Result<bool, (ResultantInputSide, usize)> {
+pub(crate) fn is_zero_polynomial(polynomial: &[Real], min_precision: i32) -> Result<bool, usize> {
     for (index, coefficient) in polynomial.iter().enumerate() {
         match coefficient.certified_sign_until(min_precision) {
             CertifiedRealSign::Known {
@@ -1192,7 +1254,7 @@ fn is_zero_polynomial_strict_fallback(
     polynomial: &[Real],
     start: usize,
     min_precision: i32,
-) -> Result<bool, (ResultantInputSide, usize)> {
+) -> Result<bool, usize> {
     // A nonzero structural fact anywhere already disproves polynomial zero.
     // Check from the leading end, where normalized polynomial callers retain
     // their degree witness, before spending effort on unresolved lower terms.
@@ -1218,11 +1280,14 @@ fn is_zero_polynomial_strict_fallback(
     // One known nonzero coefficient disproves polynomial zero even if an
     // earlier coefficient is unresolved. Otherwise retain the first blocker.
     match first_undecided {
-        Some(index) => Err((ResultantInputSide::Left, index)),
+        Some(index) => Err(index),
         None => Ok(true),
     }
 }
 
+/// Arrange shifted copies of two nonempty ascending-power inputs as descending-power
+/// coefficient rows. Supplied lengths determine the nominal degrees, including zeros
+/// deliberately retained after specialization.
 pub(crate) fn sylvester_matrix(left: &[Real], right: &[Real]) -> Vec<Vec<Real>> {
     let left_degree = left.len() - 1;
     let right_degree = right.len() - 1;
@@ -1261,16 +1326,21 @@ pub(crate) fn real_pow(value: &Real, exponent: usize) -> Real {
     result
 }
 
+/// Determinant, pseudo-remainder, quotient-ring, and scheduling witnesses.
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
 
+    /// Lift a signed integer to an exact scalar for matrix entries and polynomial
+    /// coefficients.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Build a logarithmic identity equal to zero whose strict sign remains unresolved at the
+    /// fixture refinement bound.
     fn unresolved_zero_coefficient() -> Real {
         let value = (real(1) + real(2).sqrt().unwrap()).ln().unwrap() * real(2)
             - (real(3) + real(2) * real(2).sqrt().unwrap()).ln().unwrap();
@@ -1281,6 +1351,9 @@ mod tests {
         value
     }
 
+    /// Enumerate all four-term mixtures of zero, signed units and unresolved coefficients. A
+    /// nonzero witness settles the polynomial and otherwise the earliest undecided index is
+    /// preserved.
     #[test]
     fn polynomial_zero_truth_lets_nonzero_dominate_unknown() {
         let unknown = unresolved_zero_coefficient();
@@ -1311,7 +1384,7 @@ mod tests {
             let expected = if any_nonzero {
                 Ok(false)
             } else if let Some(index) = first_unknown {
-                Err((ResultantInputSide::Left, index))
+                Err(index)
             } else {
                 Ok(true)
             };
@@ -1324,6 +1397,8 @@ mod tests {
         assert_eq!(is_zero_polynomial(&[], -64), Ok(true));
     }
 
+    /// Compare a monic polynomial with itself and with its unit shift, retaining an
+    /// unresolved lower coefficient in both exact factor decisions.
     #[test]
     fn subresultant_chain_keeps_unknown_lower_coefficients() {
         let unknown = unresolved_zero_coefficient();
@@ -1341,18 +1416,39 @@ mod tests {
         assert!(!coprime.has_nonconstant_common_factor);
     }
 
+    /// Both linear inputs have certified leading ones. Their constant difference is
+    /// unresolved only after pseudo-division, including when the inputs are exchanged.
+    #[test]
+    fn undecided_remainder_identifies_its_working_power() {
+        let first = [unresolved_zero_coefficient() + Real::one(), Real::one()];
+        let second = [Real::one(), Real::one()];
+        for (left, right) in [(&first, &second), (&second, &first)] {
+            let error = subresultant_chain_univariate_polynomials(left, right, -64).unwrap_err();
+            assert_eq!(
+                error,
+                UnivariateSubresultantChainError::UndecidedChainCoefficient { index: 0 }
+            );
+        }
+    }
+
+    /// Require the original operand and power when the highest coefficient cannot be classified
+    /// during input admission.
     #[test]
     fn subresultant_chain_still_rejects_unknown_leading_degree() {
         let polynomial = [Real::one(), unresolved_zero_coefficient()];
-        assert_eq!(
-            subresultant_chain_univariate_polynomials(&polynomial, &polynomial, -64).unwrap_err(),
-            UnivariateSubresultantChainError::UndecidedCoefficient {
-                side: ResultantInputSide::Left,
-                index: 1,
-            }
-        );
+        let valid = [Real::one(), Real::one()];
+        for (left, right, side) in [
+            (&polynomial, &polynomial, ResultantInputSide::Left),
+            (&valid, &polynomial, ResultantInputSide::Right),
+        ] {
+            assert_eq!(
+                subresultant_chain_univariate_polynomials(left, right, -64).unwrap_err(),
+                UnivariateSubresultantChainError::UndecidedCoefficient { side, index: 1 },
+            );
+        }
     }
 
+    /// Check the three-dimensional determinant and its zero value for x−1 and x²−1.
     #[test]
     fn resultant_reports_common_linear_root_as_zero() {
         let report = resultant_univariate_polynomials(
@@ -1369,6 +1465,7 @@ mod tests {
         assert!(report.determinant.is_some());
     }
 
+    /// Fix the signed order of the determinant for roots two and five.
     #[test]
     fn resultant_of_linear_polynomials_is_exact_difference() {
         let report =
@@ -1378,6 +1475,8 @@ mod tests {
         assert_eq!(report.resultant, real(-3));
     }
 
+    /// Compare the rational value-only path with the signed determinant of two monic linear
+    /// polynomials with distinct fractional constants.
     #[test]
     fn scalar_resultant_preserves_exact_fractional_scale() {
         let fraction = |numerator, denominator| {
@@ -1395,6 +1494,8 @@ mod tests {
         );
     }
 
+    /// Compare value-only integer elimination with the full Sylvester report at the matrix-
+    /// size dispatch boundary.
     #[test]
     fn scalar_integer_resultant_matches_full_report_at_binary_dimension_limit() {
         let mut degree_nine = vec![Real::zero(); 10];
@@ -1411,6 +1512,8 @@ mod tests {
         );
     }
 
+    /// Evaluate the polynomial reconstructed in a quotient ring at integer nodes and cross-
+    /// multiply against independent scalar Sylvester samples to test a shared scale.
     #[test]
     fn quotient_ring_samples_match_sylvester_resultants_up_to_one_scale() {
         let source = [real(2), real(-3), Real::zero(), real(2)];
@@ -1462,6 +1565,8 @@ mod tests {
         }
     }
 
+    /// Check that a scalar relation produces a diagonal matrix with the common leading-
+    /// coefficient power used for padded reduction.
     #[test]
     fn constant_quotient_relation_retains_padded_pseudo_scale() {
         let source = [2, -3, 0, 2].map(BigInt::from);
@@ -1483,6 +1588,8 @@ mod tests {
         );
     }
 
+    /// Compare in-place integer elimination with determinant reports and check the empty
+    /// square and invalid storage cases.
     #[test]
     fn flat_integer_bareiss_matches_reported_determinants() {
         let cases = [
@@ -1515,6 +1622,8 @@ mod tests {
         assert_eq!(determinant_integer_bareiss_flat(&mut wrong_size, 2), None);
     }
 
+    /// Require a typed failure for a missing input and a zero determinant for an explicit
+    /// zero against x−3.
     #[test]
     fn resultant_validates_empty_and_zero_polynomials() {
         assert_eq!(
@@ -1529,6 +1638,8 @@ mod tests {
         assert!(report.determinant.is_none());
     }
 
+    /// Distinguish a tiny positive leading term, a proved zero tail, and an unresolved
+    /// leading degree during input trimming.
     #[test]
     fn resultant_trimming_uses_strict_exact_signs_without_guessing() {
         let positive = crate::test_support::exact_normal_positive();
@@ -1562,6 +1673,8 @@ mod tests {
         );
     }
 
+    /// Check strict normalization before pseudo-division, distinguish close algebraic roots
+    /// by an exact resultant, and preserve an unresolved sign.
     #[test]
     fn subresultant_and_scheduler_complete_strict_exact_boundaries() {
         let normalized_zero =
@@ -1613,6 +1726,7 @@ mod tests {
         );
     }
 
+    /// Check the constant resultant for x⁶⁴−1 and 2 against 64 exact multiplications.
     #[test]
     fn constant_resultant_uses_exact_binary_power_for_high_degree() {
         let mut polynomial = vec![Real::zero(); 65];
@@ -1626,6 +1740,8 @@ mod tests {
         assert!(report.determinant.is_none());
     }
 
+    /// Require a positive-degree final member and the recorded terminating zero remainder for
+    /// a shared linear factor.
     #[test]
     fn subresultant_chain_reports_common_factor() {
         let report = subresultant_chain_univariate_polynomials(
@@ -1641,6 +1757,7 @@ mod tests {
         assert!(report.steps.last().unwrap().zero_remainder);
     }
 
+    /// Check the signed constant last member from two monic lines with distinct roots.
     #[test]
     fn subresultant_chain_reports_coprime_linear_inputs() {
         let report = subresultant_chain_univariate_polynomials(
@@ -1655,6 +1772,8 @@ mod tests {
         assert_eq!(report.last_nonzero, vec![real(-3)]);
     }
 
+    /// Check pair identities, outcome counts, and failure evidence for one coprime pair, one
+    /// common factor, and a missing polynomial.
     #[test]
     fn resultant_schedule_classifies_coprime_common_and_bad_pairs() {
         let report = schedule_univariate_resultant_pairs(
@@ -1700,6 +1819,8 @@ mod tests {
     }
 
     proptest! {
+        /// Compare signed scalar-only rational elimination with the full exact determinant
+        /// across generated coefficient sequences.
         #[test]
         fn generated_exact_rational_scalar_resultants_match_full_reports(
             left in prop::collection::vec((-4_i16..=4, 1_u16..=11), 1..=4),
@@ -1722,6 +1843,8 @@ mod tests {
             );
         }
 
+        /// Compare each generated 4×4 integer determinant with the exact real Bareiss report
+        /// on the same matrix.
         #[test]
         fn generated_flat_integer_bareiss_matches_reported_four_by_four(
             entries in prop::collection::vec(-8_i16..=8, 16),
@@ -1752,6 +1875,8 @@ mod tests {
             );
         }
 
+        /// For monic cubics, compare quotient-ring samples with independent specializations
+        /// of the linear parameter relation up to a common scale.
         #[test]
         fn generated_monic_quotient_ring_samples_match_sylvester_up_to_scale(
             source_constant in -4_i16..=4,
@@ -1830,6 +1955,8 @@ mod tests {
             }
         }
 
+        /// Check the sign and value of the resultant against the difference of generated
+        /// roots.
         #[test]
         fn generated_linear_resultants_match_root_difference(
             left_root in -64_i16..=64,
@@ -1846,6 +1973,7 @@ mod tests {
             prop_assert_eq!(report.resultant, real(left_root - right_root));
         }
 
+        /// Generate pairs sharing a linear factor and require a vanishing exact determinant.
         #[test]
         fn generated_common_linear_factor_resultant_is_zero(
             shared_root in -32_i16..=32,
@@ -1867,6 +1995,8 @@ mod tests {
             prop_assert_eq!(report.resultant, Real::zero());
         }
 
+        /// Pair a linear factor with a quadratic multiple and require a degree-one final
+        /// member.
         #[test]
         fn generated_subresultant_chain_detects_common_linear_factor(
             shared_root in -32_i16..=32,
@@ -1889,6 +2019,8 @@ mod tests {
             prop_assert_eq!(report.last_nonzero_degree, 1);
         }
 
+        /// Use equality of two generated integer roots as the independent expected batch
+        /// classification.
         #[test]
         fn generated_resultant_schedule_classifies_linear_pairs(
             left_root in -32_i16..=32,

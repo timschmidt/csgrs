@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Zero polynomial pairs and pseudo-remainder diagnostics (2026-12-03)
+
+Two explicitly stored zero polynomials have an empty Sylvester matrix. Its
+determinant is one. The batch scheduler previously counted that value as a
+coprimality certificate. It now preserves the determinant and reports
+`SubresultantChainError` with `BothPolynomialsZero`. The direct chain call
+returns the same typed error because there is no last nonzero member.
+A zero polynomial paired with a polynomial of positive degree still returns
+that polynomial as a common factor.
+
+Exhaustive matches on `UnivariateSubresultantChainError` must also handle
+`UndecidedChainCoefficient { index }`. Its index identifies a power of a
+working polynomial after input degree validation. An unresolved leading
+coefficient encountered while admitting an operand retains its original side
+and power in `UndecidedCoefficient`.
+
 ## Resultant input validity and degree evidence (2026-12-03)
 
 Hypersolve now reports `InvalidHomogeneousWeight` whenever either nonempty

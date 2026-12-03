@@ -7394,10 +7394,7 @@ mod tests {
             ),
             Err(())
         );
-        assert_eq!(
-            is_zero_polynomial(&[terminal], -64),
-            Err((crate::resultant::ResultantInputSide::Left, 0))
-        );
+        assert_eq!(is_zero_polynomial(&[terminal], -64), Err(0));
     }
 
     #[test]

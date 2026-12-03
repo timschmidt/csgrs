@@ -10,11 +10,18 @@ on the audit date. Versions are listed below.
 **Harness:** [`exactcore-hyper-comparison`](README.md), a same-process differential
 test and Criterion benchmark suite.
 
-**Crate inventory update:** 2026-10-27. The current inventory includes 20 sibling
+**Crate inventory update:** 2026-10-27. The October inventory included 20 sibling
 packages after adding `hyperbrep-io` and `hyperspatial`, both without a same-domain
 exactCore contract. This updates the crate dispositions only; numerical results,
 benchmark measurements, and the original 18 package versions below remain
 attributed to the August audit. The two added versions are from this update.
+
+**Qualification update, 2026-12-03.** The 23-crate disposition now includes
+Hyperinterval, Hyperlattice-interval and Hyperdynamics. The pinned oracle
+recovers all three integer roots of the historical Sturm fixture. A new
+repeated-root fixture reproduces a nonconstant resultant magnitude error.
+The matrix below reflects these checks. Timing tables and historical suite
+totals retain their original dates.
 
 ## Executive conclusion
 
@@ -22,8 +29,8 @@ There is a substantial, useful common kernel. exactCore and Hyper agree througho
 the tested domains for exact rational arithmetic, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 49 match
-directly, 4 match after an explicit convention adapter, 11 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 50 match
+directly, 3 match after an explicit convention adapter, 11 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -41,25 +48,24 @@ and a few algebraic algorithms. The most serious is unsafe lifetime behavior in
 coplanar 3D clipping. Independent native geometry calls also have to be serialized:
 parallel test workers reproducibly trigger invalid native frees. The most
 consequential wrong-answer cases are Bareiss determinant pivoting, plane
-coincidence, triangle boolean intersections/containment, and a Sturm root-count
-failure. All safe counterexamples are retained as named ignored tests rather than
+coincidence, triangle boolean intersections/containment, and resultant magnitude. All safe counterexamples are retained as named ignored tests rather than
 hidden from the passing result.
 
 ### Headline numbers
 
 | Measure | Result |
 |---|---:|
-| Hyper crates with an explicit audit disposition | 20 / 20 |
+| Hyper crates with an explicit audit disposition | 23 / 23 |
 | Crates with differential suites | 8 |
-| Compatible crates awaiting a differential suite | 1 (`hyperbrep`) |
-| Crates with no same-domain exactCore contract | 11 |
+| Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
+| Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 49 (75.4% of all rows) |
-| Adapted/convention matches | 4 (6.2%) |
+| Direct matches | 50 (76.9% of all rows) |
+| Adapted/convention matches | 3 (4.6%) |
 | Known divergences | 11 (16.9%) |
 | Unsafe blocked family | 1 (1.5%) |
 | Native exactCore C ABI entry points | 57 (54 oracle + 3 benchmark-fixture) |
-| Passing tests after report validation | 71 (serialized native mode) |
+| Passing tests in the August validation | 71 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
 
@@ -120,9 +126,9 @@ Rational results are compared in canonical exact form. Algebraic/transcendental
 values and Euclidean distances are numerically evaluated at an explicit common
 tolerance; transcendental `Expr` values should not be mistaken for finite symbolic
 identities. Predicate signs use certified/refined sign paths where both APIs offer
-them. Root isolators are compared by root count, ordering, interval disjointness,
-root containment, and endpoint signs rather than demanding identical interval
-endpoints.
+them. The polynomial suite compares distinct counts and overlap after projecting
+bounds to binary64. For the integer cubic it checks that each bridge interval
+contains exactly its corresponding root.
 
 Parallel invocation is not a supported harness mode. Repeated
 `cargo test --test geometry_3d` runs with the default worker pool abort in native
@@ -162,8 +168,8 @@ Those are Hyper-only rather than failed comparisons.
 | Complex numbers | Generic `ComplexT`, Cartesian and polar construction, `+ - * /`, equality, real/imaginary parts, argument and modulus | Arithmetic and squared norm match `hyperlattice::Complex`; Hyper convenience operations composed from these are not double-counted |
 | Vectors | Dynamic `VectorT`, arithmetic, dot product, norm, and 3D cross product | Compared with fixed `Vector2`, `Vector3`, and `Vector4`; common operations match |
 | Matrices | Dynamic `MatrixT`, arithmetic, transpose, fraction-free determinant, adjugate and inverse | Compared with `Matrix3`/`Matrix4`; all rows match except pivot-requiring Bareiss determinants |
-| Univariate polynomials | `Polynomial`: arithmetic, composition, differentiation, pseudo-remainder, resultants, discriminant helper, GCD, square-free helpers | Broad direct overlap with `hypersolve`; three standard-convention defects and one root-count defect are recorded |
-| Root algorithms | Sturm and Descartes counting/isolation, refinement, root bounds | Isolation cases match; one simple cubic exposes a Sturm total-count failure |
+| Univariate polynomials | `Polynomial`: arithmetic, composition, differentiation, pseudo-remainder, resultants, discriminant helper, GCD, square-free helpers | Broad direct overlap with `hypersolve`; the repeated-root fixture exposes a resultant magnitude error and the discriminant has different normalization |
+| Root algorithms | Sturm and Descartes counting/isolation, refinement, root bounds | Both implementations count the three integer roots of the historical cubic in the December check |
 | Bivariate polynomials | `BiPoly`/`Curves`: evaluation, specialization, arithmetic, resultants/elimination, algebraic-curve infrastructure | Evaluation and both resultant elimination directions match the Hyper polynomial system API |
 
 Hyper additionally exposes fixed-size transformation helpers, normalization and
@@ -239,8 +245,11 @@ its own differential test and benchmark suite.
 | `hyperbrep-io` | 0.1.0 | no direct counterpart | Bounded STEP Part21 and native BRep exchange; exactCore has no STEP or BRep exchange contract |
 | `hypercircuit` | 0.3.0 | no direct counterpart | Circuit MNA, event routing, board and interchange domain APIs; exactCore has no circuit model |
 | `hyperdrc` | 0.3.0 | no direct counterpart | Gerber parsing, spatial indexing and PCB design-rule checking |
+| `hyperdynamics` | 0.1.0 | no direct counterpart | Source-bound vector fields and validated evolution require a flow contract beyond scalar and matrix arithmetic |
 | `hyperevolution` | 0.3.0 | no direct counterpart | Evolutionary proposal/fitness/search carriers |
 | `hypergraphics` | 0.1.0 | no direct counterpart | Scene and rendering-boundary carriers; primitive math delegates to already-compared crates |
+| `hyperinterval` | 0.1.0 | comparison pending | Finite endpoint arithmetic overlaps with `IntervalT`. Enclosure and resource contracts need a dedicated suite |
+| `hyperlattice-interval` | 0.1.0 | comparison pending | Componentwise interval arithmetic overlaps. Cartesian enclosures and retained affine sources need separate qualification |
 | `hyperpack` | 0.3.0 | no direct counterpart | Packing feasibility and replay contracts |
 | `hyperparts` | 0.3.0 | no direct counterpart | Source-attributed part knowledge graph |
 | `hyperphysics` | 0.3.0 | no direct counterpart | Physical simulation and mass-property contracts; shape primitives do not make exactCore a physics engine |
@@ -354,21 +363,16 @@ uses 128 cases in addition to deterministic identities.
 | `polynomial-evaluation` | matched | `Polynomial::eval` | `Real::eval_poly` | Exact integer/rational evaluation and randomized cases agree |
 | `polynomial-binary` | matched | add, subtract, multiply, compose and pseudo-remainder | coefficient arithmetic and first subresultant remainder | Compared by exact evaluation at shared points; results agree |
 | `polynomial-derivative` | matched | nth derivative | iterated coefficient differentiation | Orders through degree exhaustion agree |
-| `polynomial-resultant` | adapted | `res(p,q)` | standard `resultant_univariate_polynomials` | Nonconstant results agree after reversing/documenting exactCore's argument/sign orientation |
-| `constant-resultant` | divergent | exactCore constant-polynomial base case | standard resultant convention | exactCore returns zero where the standard resultant is a power of the constant |
+| `polynomial-resultant` | divergent | `res(p,q)` | standard `resultant_univariate_polynomials` | Negation agrees on the tested linear pairs. For x³+2 and x² the bridge gives magnitude 2 and the defining root product gives 4 |
+| `constant-resultant` | divergent | exactCore constant-polynomial base case | standard resultant convention | For x²−2 and 3 the bridge returns 3 and the standard resultant is 9 |
 | `polynomial-discriminant` | divergent | `disc()` cheap resultant proxy | standard normalized discriminant | exactCore omits the conventional sign and division by the leading coefficient |
 | `polynomial-gcd` | matched | polynomial GCD degree | terminal subresultant-chain degree | Shared-factor and coprime cases agree |
 | `polynomial-square-free` | matched | `sqFreePart` degree | `square_free_part` | Repeated-root factor cases agree |
-| `polynomial-root-count` | divergent | total Sturm root count | Hyper certified isolator count | exactCore reports 2 instead of 3 for `(x-1)(x-2)(x-3)` |
-| `polynomial-interval-count` | matched | Sturm count on an integer interval | isolated roots filtered to an open interval | Counts agree, including endpoint-root/open-interval conventions |
-| `polynomial-root-isolation` | matched | `Sturm::isolateRoots` | `isolate_univariate_polynomial_expr` | Counts, ordering, disjointness, root containment and witness signs agree on the exercised polynomials |
+| `polynomial-root-count` | matched | total Sturm root count | Hyper certified isolator count | Both implementations count three roots of `(x-1)(x-2)(x-3)` |
+| `polynomial-interval-count` | matched | Sturm count on an integer interval | isolated roots filtered to an open interval | Counts agree for the tested integer bounds, all of which are nonroots |
+| `polynomial-root-isolation` | matched | `Sturm::isolateRoots` | `isolate_univariate_polynomial_expr` | Distinct counts agree and projected intervals overlap. The three integer-root isolators each contain exactly the expected root |
 | `bivariate-evaluation` | matched | `BiPoly::eval`/specialization | `BivariatePolynomial` coefficient evaluation | Exact specialization in either variable agrees |
 | `bivariate-resultant` | matched | bivariate resultant in X or Y | `resultant_bivariate_polynomial_system` | Both elimination directions agree when evaluated in the retained variable |
-
-The passing isolation row and failing total-count row are not contradictory: the
-counterexample is retained separately and the passing claim is limited to the
-explicit exercised polynomial set. It demonstrates why a green sample suite is
-not treated as a universal proof.
 
 ### Triangulation (1 family)
 
@@ -456,15 +460,13 @@ the observations remain reviewable even though that checkout has no commit ID.
    assert coplanarity, but `contains()`—the method consumed by intersection
    construction—does not.
 
-7. **Sturm total root count — high impact.** The exactCore total-count path returns
-   2 for `x^3 - 6x^2 + 11x - 6`, whose three simple roots are 1, 2 and 3. Interval
-   counting/isolation passes the other exercised inputs, but the concrete total
-   count shows the routine cannot be treated as universally reliable.
+7. **Nonconstant resultant magnitude.** For x³+2 and x² the oracle
+   returns magnitude 2. The zero of x² has multiplicity two and x³+2
+   takes the value 2 there, giving the standard resultant 4. Either sign
+   convention preserves this magnitude discrepancy.
 
-8. **Constant resultant base case — medium impact.** The implementation and its
-   comment in `inc/CORE/poly/Poly.h:1527-1562` use a nonstandard zero base case for
-   one constant ordering. Standard elimination defines the result as an appropriate
-   power of the constant (subject to argument order).
+8. **Constant resultant base case.** For x²−2 and the constant 3, the
+   oracle returns 3. The standard power of the constant is 3² = 9.
 
 9. **Discriminant normalization — medium impact.** `Poly.h:1573-1576` returns the
    raw resultant with the derivative and explicitly comments that division by the
@@ -483,10 +485,9 @@ the observations remain reviewable even though that checkout has no commit ID.
     second topological predicate is required. The comparison matches only after
     Hyper is explicitly clamped to that contract.
 
-12. **Resultant argument orientation.** Nonconstant exactCore results consistently
-    match after the documented argument/sign reversal. This is adapted rather than
-    called a wrong mathematical value; the constant base case remains a separate
-    true divergence.
+12. **Linear resultant sign.** Negation agrees on the degree-one pairs in
+    the property test. The repeated-root witness in item 7 bounds the domain
+    where a sign correction suffices.
 
 13. **Delaunay degeneracy and output model.** The port accepts duplicate coordinates
     whereas `hypertri` rejects them. For cocircular inputs, exactCore's empty-circle
@@ -572,7 +573,7 @@ case is not executable and therefore is not in this table.
 | `tests/geometry_3d.rs` | `exactcore_disjoint_coplanar_triangle_and_segment_report_intersection` | Integer `-1` converted to true |
 | `tests/geometry_3d.rs` | `exactcore_disjoint_triangles_report_intersection` | Triangle boolean false positive |
 | `tests/polynomial.rs` | `univariate_resultant_matches_the_standard_sylvester_orientation` | Resultant orientation convention |
-| `tests/polynomial.rs` | `exactcore_sturm_counts_three_simple_integer_roots` | Missing cubic root count |
+| `tests/polynomial.rs` | `nonconstant_resultant_preserves_multiplicity_after_sign_adaptation` | Resultant magnitude at a repeated root |
 | `tests/polynomial.rs` | `constant_polynomial_resultant_uses_the_standard_convention` | Constant resultant base case |
 | `tests/polynomial.rs` | `polynomial_discriminant_matches_the_standard_definition` | Sign/leading-coefficient normalization |
 | `tests/triangulation.rs` | `duplicate_point_preconditions_match` | Duplicate-coordinate precondition mismatch |
@@ -588,7 +589,7 @@ root defect has distinct externally visible consequences. Conversely, adapted ro
 can have an ignored test that documents the unadapted convention without making
 the adapted comparison a failure.
 
-## Test evidence inventory
+## August test evidence inventory
 
 | Target | Passing | Ignored | Main evidence |
 |---|---:|---:|---|
@@ -704,8 +705,7 @@ against exactCore's correctness on its smaller surface.
 3. **Correct Bareiss pivot accounting** and add determinant/inverse tests that
    require odd/even row and column permutations.
 4. **Define algebraic conventions explicitly.** Either implement standard
-   resultants/discriminants or rename/document proxy conventions, then repair the
-   Sturm counterexample with root-at-bound and sign-variation regression coverage.
+   resultants/discriminants or rename/document proxy conventions, and preserve multiplicities when a pseudo-remainder becomes constant.
 5. **Use typed topology results.** Replacing overloaded integers and implicit
    integer-to-bool conversions with enums would eliminate an entire defect class.
 6. **Preserve explicit adapters.** Circle separation, cocircular Delaunay output,
@@ -772,7 +772,7 @@ tested here and extends them into a much larger, modern Rust application stack.
 The comparison does not support a blanket “one is correct and the other is not”
 judgment. It supports a narrower and more useful conclusion: the shared arithmetic
 and predicate kernel is largely compatible, while exactCore's legacy matrix pivot,
-polynomial conventions/root counting, and especially 3D geometry ownership and
+polynomial resultant magnitude and normalization, and especially 3D geometry ownership and
 topology code require explicit remediation before they should anchor production
 CAD/mesh workflows. Hyper's differing contracts must likewise remain explicit at
 circle, degeneracy, triangulation and boundary-query seams.

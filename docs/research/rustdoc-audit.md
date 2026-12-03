@@ -40494,11 +40494,98 @@ byte identity. Ran the retained dispatch fixture in
 `crates/hyperdynamics/tests/flow_noise_trace.rs` with flow-noise and dispatch
 tracing enabled. Its full snapshot matched on the current revision.
 
+## Zero polynomial pairs, principal angles and the independent polynomial oracle
+
+Reviewed the production declarations and inline tests in
+`crates/hypersolve/src/resultant.rs`. The scalar convention gives an empty
+determinant of one for two zero polynomials. On the parent revision the
+scheduler used this value to certify coprimality and the direct chain could
+publish a zero polynomial as its last nonzero member. The two public cases in
+`crates/hypersolve/tests/resultant_zero_pair.rs` failed there. Both paths now
+retain the absence of a nonzero chain member as a typed outcome. The batch
+fixture also checks a unit, a nonconstant factor, empty input and caller IDs.
+
+A separate failing witness exposed the left-input label on an undecided
+coefficient produced by pseudo-division. A working polynomial now carries
+its own power index. Input degree failures still retain the original side
+and power, checked in both orders. The private zero-test consumer in
+`crates/hypersolve/src/curve_resultant.rs` and its tests in
+`crates/hypersolve/src/curve_resultant/tests/coefficient_evidence.rs` use
+the same coefficient index. The migration guide records both new public
+error variants.
+
+In `crates/hypercurve/src/bezier_offset/parallel_components.rs`, a pair of
+zero specialized equations at the first sample now leaves the subsequent
+sample fibers available. The new witness in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` checks both
+operand orders and common-factor and coprime controls. The existing fixture
+still recovers a true overlap after a negative heuristic. Reviewed the
+renamed probe's call sites in
+`crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs` and
+`crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`.
+
+Private Rustdoc for Hypersolve with all features and with defaults disabled
+shows 94 documented ordinary declarations out of 94 in the resultant source,
+up from 74 of 91. Thirty compiler-derived members have no attached docs in
+either configuration. The expanded all-feature test harness registers 25
+inline resultant tests. All 27 authored test and helper functions in that
+module have docs. Across the crate, ordinary-declaration gaps remain at
+688 with all features and 655 with defaults disabled.
+
+In `crates/hypersolve/src/sketch.rs`, reviewed the principal and oriented
+equal-angle forms through projected cubic–cubic contact alongside their
+proposal expressions, derivative and plane-basis helpers. The witnesses in
+`crates/hypersolve/tests/sketch_angle_domains.rs` check the proposal's
+division failure on a collapsed direction separately from evaluation of the
+six polynomial proof rows. Both quaternion signs for a tilted and translated
+plane give the independently calculated dot products after candidate rebinding.
+
+Read and documented the private helpers, test functions and property tests in
+`crates/comparisons/tests/polynomial.rs` and the inventory checks in
+`crates/comparisons/tests/coverage_manifest.rs`. Verified 85 external
+source/header hashes against the archived exactCorelib input manifest using
+upstream revision `e9b4e4af404e657d74741d0e1e6fb18ab19e0838` and the
+harness build flags with G++ 14.2.0. The expanded harnesses retain docs on
+all 26 polynomial functions and 13 manifest functions, including the two
+generated property tests. They register 16 and five tests respectively.
+The formerly ignored cubic fixture passed in 16 separate serialized runs.
+Its active regression now checks one ordered isolator for each of 1, 2 and 3,
+and the cross-library isolation test also checks the cubic. On x³+2 against
+x² the standard resultant is 4 from the double zero. The pinned oracle gives
+magnitude 2. An active test protects the Hyper result and a separate ignored
+test records the oracle discrepancy. The constant fixture gives 3 against the
+expected 9. Four explicitly invoked oracle discrepancy cases fail as expected.
+
+The comparison manifest now covers all 23 sibling Hyper packages. Scalar and
+Cartesian interval comparisons remain pending, and the oracle lacks a
+source-bound evolution API. The report test binds each headline status count
+to its own table row. Both Criterion report tiers classify the cubic count
+and nonconstant resultant using the corrected family statuses. The regression
+in `crates/comparisons/scripts/test-analyze-criterion.mjs` failed on both old
+labels. Its synthetic timings exercise report generation only.
+
+All 675 all-feature Hypersolve library tests, both public zero-pair tests and
+all seven angle-domain tests passed. Both integration targets passed with
+defaults disabled. The sketch smoke filter passed 119 cases and the downstream
+component probe passed both cases with dispatch tracing enabled. The external
+polynomial target passed 12 tests with four external discrepancies ignored in
+normal runs. All five comparison inventory tests passed. Focused Clippy and
+private Hypersolve and Hypercurve documentation builds passed with warnings
+denied. The full workflow matrix was waived for this session.
+
+Checked the strict WebAssembly and directed dyadic-to-IEEE sections of
+`INTERVAL_REFACTOR_PROGRESS.md` against both archive digests and their
+native binary reports. The stable WebAssembly qualification on Node 24.21.0
+completed 61,575 arithmetic cases, 13,866 set/property queries and 56 dyadic
+conversion cases, plus the downstream lattice and scalar bridge checks.
+Seven native dyadic conversion tests passed. The historical code-generation
+measurements retain their original compiler and target scope.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Strict IEEE enclosures on WebAssembly”.
-Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `EqualAngleLines2` arm.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: matrix support candidate rejected; rectangular regressions retained”.
+Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `ArcCubicTangent2` arm.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

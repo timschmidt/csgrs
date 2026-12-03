@@ -1959,25 +1959,33 @@ pub enum SketchResidualFormKind {
     ProjectedArcIncidencePointBranchPredicate,
     /// True radial circle-incidence proposal form.
     CircleRadialDistanceProposal,
-    /// Squared-cosine equality for an unsigned angle proof row.
+    /// Difference of the two squared cosines after clearing the four squared direction
+    /// lengths. Replay requires zero, four positive squared lengths, and matching cosine signs.
     SquaredCosineAnglePolynomial,
-    /// `acos(cos(first)) - acos(cos(second))`, retained for proposal/UI parity.
+    /// Difference of the two principal angles in radians. Evaluation divides each dot product
+    /// by the product of its direction lengths and fails at a collapsed direction.
     TrueAngleProposal,
-    /// Exact angle-vector collinearity proof row for oriented angle equality.
+    /// Determinant of the two (dot, cross) angle vectors. Replay requires zero and the
+    /// separate positive scalar product to select the same oriented turn.
     OrientedAngleVectorCollinearityPolynomial,
-    /// Exact same-branch predicate for oriented angle equality.
+    /// Scalar product of the two (dot, cross) angle vectors. Strict positivity excludes
+    /// oppositely directed angle vectors and every collapsed input direction.
     OrientedAngleSameBranchPredicate,
-    /// Exact workplane-projected angle-vector collinearity proof row.
+    /// Zero determinant of the angle vectors built from the four U/V direction projections.
     ProjectedOrientedAngleVectorCollinearityPolynomial,
-    /// Exact same-branch predicate for workplane-projected oriented angle equality.
+    /// Strictly positive scalar product of the projected angle vectors. A line parallel to
+    /// the workplane normal contributes a zero angle vector.
     ProjectedOrientedAngleSameBranchPredicate,
-    /// Exact projected direction cross-product proof row.
+    /// Signed U/V determinant. Parallelism requires zero together with nonzero projected
+    /// directions. Same-orientation replay also requires a positive projected dot product.
     ProjectedDirectionCrossProductPolynomial,
-    /// Exact projected direction dot-product proof row.
+    /// U/V scalar product required to vanish for perpendicularity. Both projected
+    /// squared lengths must also be positive.
     ProjectedDirectionDotProductPolynomial,
     /// Projected dot product required to be strictly positive for the same orientation.
     ProjectedDirectionSameOrientationPredicate,
-    /// Exact cross-product equality for a G1 tangent support proof row.
+    /// Signed determinant of two start-to-end planar line directions. Zero and a positive
+    /// dot product certify alignment. The line endpoints can be distinct.
     TangentCrossProductPredicate,
     /// Tangent dot product required to be strictly positive for the same orientation.
     TangentDotProductPredicate,
@@ -2041,27 +2049,35 @@ pub enum SketchResidualFormKind {
     ArcCubicSecondOrderOrientationPredicate,
     /// Exact differentiated circle-incidence proof row for arc-cubic second-order contact.
     ArcCubicSecondOrderContactPolynomial,
-    /// Exact selected endpoint coordinate-incidence proof row for cubic-line tangency.
+    /// One coordinate of the selected line endpoint minus the cubic position at the retained
+    /// parameter.
     CubicLineTangentEndpointIncidencePolynomial,
-    /// Exact cubic derivative/line tangent cross-product proof row.
+    /// Determinant of the cubic velocity and the line direction away from its selected
+    /// endpoint. Replay requires zero.
     CubicLineTangentCrossProductPredicate,
     /// Exact cubic derivative/line tangent strictly positive dot-product branch predicate.
     CubicLineTangentDotProductPredicate,
-    /// Exact projected endpoint coordinate-incidence row for cubic-line tangency.
+    /// One projected coordinate of the spatial line endpoint minus the planar cubic position
+    /// in the same workplane.
     ProjectedCubicLineTangentEndpointIncidencePolynomial,
-    /// Exact projected cubic derivative/line tangent cross-product proof row.
+    /// Zero determinant between the planar cubic velocity and the projected outgoing line
+    /// direction.
     ProjectedCubicLineTangentCrossProductPredicate,
     /// Exact projected cubic derivative/line tangent strictly positive dot-product branch predicate.
     ProjectedCubicLineTangentDotProductPredicate,
-    /// Exact projected 3D cubic endpoint incidence row for cubic-line tangency.
+    /// One workplane coordinate of the projected line endpoint minus the projected spatial
+    /// cubic position.
     ProjectedCubicCurveLineTangentEndpointIncidencePolynomial,
-    /// Exact projected 3D cubic derivative/line tangent cross-product proof row.
+    /// Zero determinant between the projected spatial cubic velocity and the projected
+    /// outgoing line direction.
     ProjectedCubicCurveLineTangentCrossProductPredicate,
     /// Exact projected 3D cubic derivative/line tangent strictly positive dot-product branch predicate.
     ProjectedCubicCurveLineTangentDotProductPredicate,
-    /// Exact projected 3D cubic/cubic point incidence proof row.
+    /// One component of the difference of the two projected cubic positions at their
+    /// respective parameters.
     ProjectedCubicCurveCubicCurveTangentPointIncidencePolynomial,
-    /// Exact projected 3D cubic/cubic derivative cross-product proof row.
+    /// Zero determinant of the two projected cubic velocities. The separate positive dot
+    /// product excludes stationary projections.
     ProjectedCubicCurveCubicCurveTangentCrossProductPredicate,
     /// Exact projected 3D cubic/cubic derivative strictly positive dot-product branch predicate.
     ProjectedCubicCurveCubicCurveTangentDotProductPredicate,

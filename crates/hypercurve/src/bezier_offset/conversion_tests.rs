@@ -57492,6 +57492,26 @@ fn poincare_miranda_preconditions_rotated_transverse_system_exactly() {
     }
 }
 
+/// At t=2 both equations vanish in u. The remaining samples share u, or give
+/// coprime u and u+1. A zero sample cannot decide between the two systems.
+#[test]
+fn component_probe_continues_after_two_zero_fibers() {
+    let first =
+        BivariatePolynomial::new(vec![vec![0.into(), (-2).into()], vec![0.into(), 1.into()]]);
+    let shared =
+        BivariatePolynomial::new(vec![vec![0.into(), (-4).into()], vec![0.into(), 2.into()]]);
+    let coprime = BivariatePolynomial::new(vec![
+        vec![(-2).into(), (-2).into()],
+        vec![1.into(), 1.into()],
+    ]);
+    for (other, expected) in [(&shared, true), (&coprime, false)] {
+        assert_eq!(sampled_fibers_suggest_component([&first, other]), expected);
+        assert_eq!(sampled_fibers_suggest_component([other, &first]), expected);
+    }
+}
+
+/// The component's leading fiber coefficient vanishes at every fixed probe.
+/// Exact extraction must still recover the parameter interval and residual contact.
 #[test]
 fn rational_component_probe_is_not_an_authoritative_negative() {
     let half = r!(1 / 2);
@@ -57513,7 +57533,7 @@ fn rational_component_probe_is_not_an_authoritative_negative() {
         bivariate_multiply(&component, &first_residual),
         bivariate_multiply(&component, &second_residual),
     ];
-    assert!(!bivariate_system_may_have_component(&equations));
+    assert!(!sampled_fibers_suggest_component(equations.each_ref()));
     let branch = BivariatePolynomial::new(vec![vec![Real::one()]]);
     let config = CurveIntersectionResultantConfig {
         min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,

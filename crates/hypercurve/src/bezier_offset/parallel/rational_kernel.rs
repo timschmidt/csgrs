@@ -297,7 +297,7 @@ impl BezierParallel2 {
                 ));
             }
         }
-        if other.degree() >= 4 && bivariate_system_may_have_component(&equations) {
+        if other.degree() >= 4 && sampled_fibers_suggest_component(equations.each_ref()) {
             let reduced = decided!(
                 hypersolve::saturate_rootless_bivariate_axis_factors(
                     &equations,
@@ -306,7 +306,7 @@ impl BezierParallel2 {
                 Ok
             );
             let component_equations = reduced.as_ref().unwrap_or(&equations);
-            if bivariate_system_may_have_component(component_equations) {
+            if sampled_fibers_suggest_component(component_equations.each_ref()) {
                 if tangent_field.is_none()
                     && let Classification::Decided(Some(exact_parallel)) =
                         self.exact_rational_parallel_component(policy)?

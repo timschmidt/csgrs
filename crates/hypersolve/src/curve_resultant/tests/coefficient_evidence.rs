@@ -13,10 +13,7 @@ fn mixed_weight_coefficients() {
     ] {
         assert_eq!(is_zero_polynomial(&weight, -64), Ok(false));
     }
-    assert_eq!(
-        is_zero_polynomial(&[real(0), unknown], -64),
-        Err((crate::resultant::ResultantInputSide::Left, 1))
-    );
+    assert_eq!(is_zero_polynomial(&[real(0), unknown], -64), Err(1));
 }
 
 /// For (t−1,0,t+h) against (0,uᵐ,1), the projection is (t−1)ᵐ even at the

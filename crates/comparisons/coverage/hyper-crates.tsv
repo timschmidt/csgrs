@@ -11,8 +11,11 @@ hyperbrep	comparison-pending	Finite Curve3 lines and planar Surface classificati
 hyperbrep-io	no-direct-counterpart	Bounded STEP Part21 and native BRep exchange	-	No exactCore STEP or BRep exchange contract; primitive geometry is delegated to the kernel crates
 hypercircuit	no-direct-counterpart	Circuit MNA event routing board and interchange domain APIs	-	Uses exact-aware carriers but exactCore has no circuit model
 hyperdrc	no-direct-counterpart	Gerber parsing spatial indexing and PCB design-rule checking	-	No exactCore PCB or Gerber API
+hyperdynamics	no-direct-counterpart	Validated evolution of owned vector fields	-	The scalar and linear-algebra oracle has no source-bound Picard or Taylor flow contract
 hyperevolution	no-direct-counterpart	Evolutionary proposal and fitness carriers	-	No exactCore optimization-search API
 hypergraphics	no-direct-counterpart	Scene and rendering-boundary geometry carriers	-	Primitive arithmetic is delegated to compared crates; exactCore has no scene/render API
+hyperinterval	comparison-pending	Finite scalar interval arithmetic on bounded endpoint pairs	-	exactCore IntervalT supplies arithmetic on finite intervals. No differential suite qualifies bounds or empty and resource outcomes
+hyperlattice-interval	comparison-pending	Cartesian products and matrix operations on interval entries	-	Component operations can use exactCore interval arithmetic. Enclosure and retained affine source contracts still need separate qualification
 hyperpack	no-direct-counterpart	Packing feasibility and replay carriers	-	No exactCore packing contract in this checkout
 hyperparts	no-direct-counterpart	Source-attributed part knowledge graph	-	No exactCore knowledge-graph or component API
 hyperphysics	no-direct-counterpart	Physical simulation and mass-property carriers	-	No exactCore physical simulation contract

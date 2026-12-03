@@ -1,5 +1,10 @@
 # exactCorelib / Hyper benchmark comparison
 
+The polynomial root-count classification below comes from the historical
+campaign. On 3 December 2026 the pinned oracle counted all three roots and
+returned an isolator for each in the maintained cubic regression. The
+published timings and eligibility totals describe the original campaign.
+
 Run date: 2026-08-21 (America/Detroit)
 
 > **Historical adapter-tier result.** This report intentionally measures the

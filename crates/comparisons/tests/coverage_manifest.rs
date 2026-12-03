@@ -1,9 +1,12 @@
+//! Check that the maintained operation, package and benchmark inventories agree with the comparison report.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use exactcore_hyper_comparison::COMPARABLE_OPERATION_IDS;
 
+/// Column order of the operation manifest, including qualification status and evidence paths.
 const COMPARISON_HEADER: [&str; 9] = [
     "id",
     "status",
@@ -16,12 +19,15 @@ const COMPARISON_HEADER: [&str; 9] = [
     "notes",
 ];
 
+/// Column order of the package inventory, including its comparison disposition.
 const CRATE_HEADER: [&str; 5] = ["crate", "status", "direct_surface", "suite", "notes"];
 
+/// Locate the standalone harness independently of the test process working directory.
 fn project_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Require the declared header, column count and nonblank fields on each nonblank manifest row.
 fn read_tsv(path: &Path, expected_header: &[&str]) -> Vec<Vec<String>> {
     let source = fs::read_to_string(path)
         .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()));
@@ -58,6 +64,7 @@ fn read_tsv(path: &Path, expected_header: &[&str]) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// Read the name in the package section of a sibling Cargo manifest using the repository’s literal-name convention.
 fn cargo_package_name(manifest: &Path) -> String {
     let source = fs::read_to_string(manifest)
         .unwrap_or_else(|error| panic!("could not read {}: {error}", manifest.display()));
@@ -81,6 +88,7 @@ fn cargo_package_name(manifest: &Path) -> String {
     panic!("no [package] name in {}", manifest.display());
 }
 
+/// Collect package names from immediate hyper-prefixed sibling directories with manifests.
 fn sibling_hyper_packages() -> BTreeSet<String> {
     let root = project_root();
     let workspace = root
@@ -88,7 +96,7 @@ fn sibling_hyper_packages() -> BTreeSet<String> {
         .expect("comparison project must have a parent");
     fs::read_dir(workspace)
         .expect("read workspace")
-        .filter_map(Result::ok)
+        .map(|entry| entry.expect("read sibling package directory entry"))
         .filter(|entry| entry.file_name().to_string_lossy().starts_with("hyper"))
         .map(|entry| entry.path().join("Cargo.toml"))
         .filter(|manifest| manifest.is_file())
@@ -97,10 +105,12 @@ fn sibling_hyper_packages() -> BTreeSet<String> {
         .collect()
 }
 
+/// Split a manifest path list and omit the dash used for an absent suite.
 fn listed_paths(field: &str) -> impl Iterator<Item = &str> {
     field.split(';').map(str::trim).filter(|path| *path != "-")
 }
 
+/// Concatenate top-level Rust files in a test or benchmark directory for textual wrapper discovery.
 fn source_tree(directory: &Path) -> String {
     let mut source = String::new();
     for entry in fs::read_dir(directory)
@@ -118,6 +128,7 @@ fn source_tree(directory: &Path) -> String {
     source
 }
 
+/// Collect distinct C identifier tokens with the native bridge prefix from the header.
 fn c_oracle_symbols(header: &str) -> BTreeSet<String> {
     header
         .split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
@@ -126,7 +137,9 @@ fn c_oracle_symbols(header: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Collect quoted benchmark IDs and expand the bounded integer ranges used by the named benchmark loops.
 fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
+    /// Literal ID prefixes for scalar, algebraic, geometric and curve benchmark groups.
     const PREFIXES: [&str; 14] = [
         "rational.",
         "real.",
@@ -143,6 +156,7 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
         "triangulation.",
         "curve.",
     ];
+    /// Feature-specific benchmark ID prefixes for mesh and path operations.
     const EXTRA_PREFIXES: [&str; 2] = ["mesh.", "path."];
 
     let mut ids = BTreeSet::new();
@@ -171,6 +185,7 @@ fn benchmark_operation_ids(source: &str) -> BTreeSet<String> {
     ids
 }
 
+/// Require the operation IDs in the four timing sources to match the memory catalog exactly.
 #[test]
 fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
     let root = project_root();
@@ -195,6 +210,7 @@ fn retained_benchmarks_and_memory_catalog_have_identical_operation_ids() {
     );
 }
 
+/// Compare the crate inventory with sibling manifests and require suite paths or an explicit disposition.
 #[test]
 fn every_hyper_crate_has_an_explicit_audit_disposition() {
     let root = project_root();
@@ -250,6 +266,7 @@ fn every_hyper_crate_has_an_explicit_audit_disposition() {
     );
 }
 
+/// Check unique operation IDs, declared owners, suite paths and the status of preserved regression cases.
 #[test]
 fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
     let root = project_root();
@@ -332,15 +349,22 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         "each compared crate must own at least one comparable API row"
     );
 
+    assert!(
+        comparison_rows
+            .iter()
+            .any(|row| row[0] == "polynomial-root-count" && row[1] == "matched"),
+        "the independently checked three-root cubic must be recorded in the manifest"
+    );
+
     let expected_divergences = [
         "matrix-determinant",
         "line-relations-2d",
         "circle-line-segment-2d",
         "plane-relations-3d",
         "triangle-relations-3d",
+        "polynomial-resultant",
         "constant-resultant",
         "polynomial-discriminant",
-        "polynomial-root-count",
         "curve-degenerate-line",
         "mesh-convex-triangles",
         "path-contained-segment",
@@ -355,6 +379,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
     }
 }
 
+/// Compare the C header with manifest symbols and look for the corresponding wrapper names in suite sources.
 #[test]
 fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     let root = project_root();
@@ -394,6 +419,7 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     }
 }
 
+/// Require that each published operation, crate disposition and headline status count agrees with its manifest.
 #[test]
 fn exhaustive_report_mentions_every_manifest_row_and_crate() {
     let root = project_root();
@@ -436,10 +462,17 @@ fn exhaustive_report_mentions_every_manifest_row_and_crate() {
             *counts.entry(row[1].as_str()).or_insert(0usize) += 1;
             counts
         });
-    for (status, count) in status_counts {
+    for (status, label) in [
+        ("matched", "Direct matches"),
+        ("adapted", "Adapted/convention matches"),
+        ("divergent", "Known divergences"),
+        ("blocked", "Unsafe blocked family"),
+    ] {
+        let count = status_counts.get(status).copied().unwrap_or(0);
+        let prefix = format!("| {label} | {count} ");
         assert!(
-            report.contains(&format!("{count}")) && report.contains(status),
-            "report does not state the manifest count {count} for {status} rows"
+            report.lines().any(|line| line.starts_with(&prefix)),
+            "headline for {status} must report {count} families"
         );
     }
 }

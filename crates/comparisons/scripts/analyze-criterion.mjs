@@ -60,9 +60,8 @@ function semanticStatus(operation) {
   if (operation === "geometry2.circle_circle_distance") return "adapted";
   if (operation.startsWith("geometry3.plane_relation_")) return "divergent-family";
   if (operation.startsWith("geometry3.triangle_relation_")) return "divergent-family";
-  if (operation === "polynomial.resultant") return "adapted";
+  if (operation === "polynomial.resultant") return "divergent-family";
   if (operation === "polynomial.discriminant") return "divergent-family";
-  if (operation === "polynomial.root_count") return "divergent-family";
   if (operation.startsWith("triangulation.")) return "adapted";
   if (
     operation === "curve.supporting_line_circle" ||
