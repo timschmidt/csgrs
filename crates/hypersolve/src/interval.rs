@@ -214,14 +214,9 @@ impl std::error::Error for QuadraticIntervalError {}
 
 /// Status for an affine interval-Newton/Krawczyk box certificate.
 ///
-/// This report is intentionally narrow: it only handles square active affine
-/// equality systems. In that case the Jacobian is constant, so an exact Newton
-/// step is the affine Krawczyk image with zero interval remainder. The
-/// certificate proves that the unique affine root lies inside the supplied
-/// variable box; it does not accept nonlinear rows or inequality activation by
-/// approximation. This follows Krawczyk's interval-operator criterion
-/// the Krawczyk operator while keeping the exact replay
-/// boundary explicit.
+/// For a square system of active affine equalities, the Jacobian is constant.
+/// Certified elimination gives the exact Newton displacement. Success requires
+/// that displacement to fit every closed variable ball.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AffineKrawczykStatus {
     /// The exact affine Newton/Krawczyk image lies inside every variable ball.
@@ -263,12 +258,13 @@ pub enum AffineKrawczykStatus {
         /// Symbol whose radius was undecided.
         symbol: SymbolId,
     },
-    /// The affine matrix could not be inverted exactly with certified pivots.
+    /// Elimination found no certified nonzero pivot in this column, or could not
+    /// normalize it. This outcome also covers invertible systems with an undecided pivot.
     SingularOrUnsupportedPivot {
         /// Pivot column where elimination failed.
         pivot: usize,
     },
-    /// A root coordinate could not be proved inside its variable ball.
+    /// The exact displacement was proved strictly larger in magnitude than the supplied radius.
     RootOutsideBox {
         /// Symbol whose Newton/Krawczyk displacement exceeded its radius.
         symbol: SymbolId,
@@ -302,20 +298,19 @@ pub struct AffineKrawczykReport {
     pub status: AffineKrawczykStatus,
     /// Number of variables in the source problem.
     pub variable_count: usize,
-    /// Number of active equality rows considered.
+    /// Number of active affine rows assembled before row validation stopped, or the
+    /// full count after assembly finished.
     pub equality_rows: usize,
-    /// Per-variable exact Newton/Krawczyk displacements.
+    /// Contained coordinates in problem order. A box failure retains the preceding
+    /// coordinates. An elimination failure produces an empty vector.
     pub steps: Vec<AffineKrawczykVariableStep>,
 }
 
 /// Status for a one-variable quadratic Krawczyk certificate.
 ///
-/// This is the first nonlinear Krawczyk proof surface in `hypersolve`. It is
-/// deliberately scoped to rows `a*x^2 + b*x + c = 0`, where the
-/// interval derivative is exact and the Krawczyk image has a simple closed
-/// form. The criterion follows Krawczyk's interval operator
-/// the Krawczyk operator while preserving the exact replay
-/// boundary: no primitive-float Newton step is accepted as proof.
+/// For a retained quadratic in one variable, each active row is considered on
+/// its own closed ball. Certification requires image containment and a strict
+/// derivative contraction. Separate certified rows may have different roots.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuadraticKrawczykStatus {
     /// The Krawczyk image is contained in the supplied variable ball and the
@@ -402,18 +397,10 @@ impl QuadraticKrawczykReport {
 
 /// Status for a square multivariate quadratic Krawczyk certificate.
 ///
-/// This is the first multi-variable nonlinear Krawczyk surface in
-/// `hypersolve`. For a square system of retained degree-at-most-two residuals
-/// it forms the exact center Jacobian `J(x0)`, uses `C = J(x0)^-1`, and bounds
-/// the Krawczyk image
-/// `x0 - C*f(x0) + (I - C*J(X))*(X - x0)`.
-///
-/// The construction follows Krawczyk's interval-operator criterion
-/// the Krawczyk operator. The implementation deliberately
-/// keeps all arithmetic in `Real` and treats the result as a proof-stage
-/// certificate, matching the exact-geometric-computation boundary:
-/// proposal iteration may suggest `x0`, but this report decides only from
-/// exact retained residual structure and certified comparisons.
+/// For a square system of retained quadratic rows, use the inverse center
+/// Jacobian `C` to bound the fixed-point map `x - C*f(x)` on the closed box.
+/// The quadratic Taylor remainder bounds its image. A separate infinity-norm
+/// bound on the derivative establishes strict contraction and hence uniqueness.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MultivariateQuadraticKrawczykStatus {
     /// The Krawczyk image is contained in the supplied variable box and the
@@ -502,7 +489,7 @@ pub struct MultivariateQuadraticKrawczykVariable {
     pub radius: Real,
     /// Exact Newton displacement `-(J(x0)^-1*f(x0))`.
     pub step: Real,
-    /// Exact Krawczyk image-radius bound for this coordinate.
+    /// Bound on displacement from the box center under `x - C*f(x)`, including the quadratic Taylor remainder.
     pub image_radius: Real,
     /// Dimensionless infinity-norm row bound for `I - J(x0)^-1 * J(X)`.
     /// Variable radii enter the derivative variation, not a second image scaling.
@@ -1025,10 +1012,10 @@ pub fn certify_univariate_quadratic_krawczyk_box(
 ///
 /// where `R_m = sum_ij |q_mij|*r_i*r_j` bounds the quadratic Taylor remainder
 /// over the caller's variable box. A separate derivative-variation bound
-/// checks that `I - C*J(X)` is contractive in each coordinate. These are the
-/// Krawczyk-style sufficient conditions defined by the Krawczyk operator, applied
-/// only to retained quadratic packages and certified through exact `Real`
-/// comparisons under the exact-decision discipline.
+/// checks that the infinity-norm row sums of `I - C*J(X)` are strictly below
+/// one. Together the bounds prove that `x - C*f(x)` maps the closed box into
+/// itself and is a contraction there. A failed sufficient bound leaves root
+/// existence and uniqueness open.
 pub fn certify_multivariate_quadratic_krawczyk_box(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,

@@ -7,6 +7,8 @@ use hypersolve::{
     SymbolId, VariableBall, certify_interval_box_candidate, context_from_problem,
 };
 
+/// Compare the normalized half-space receipt with independent corner evaluations,
+/// including a box that varies in only one of the two named coordinates.
 #[test]
 fn mixed_degree_boxes_enclose_each_active_affine_row_in_source_coordinates() {
     let mut p = Problem::default();
@@ -31,6 +33,9 @@ fn mixed_degree_boxes_enclose_each_active_affine_row_in_source_coordinates() {
         (1, 1, 1, 1),
         (-1, -1, 1, 1),
         (0, 0, 1, 1),
+        (0, -3, 0, 2),
+        (0, 3, 0, 2),
+        (1, 0, 2, 0),
     ] {
         let mut ctx = context_from_problem(&p);
         ctx.bind(x, Real::from(cx));
@@ -59,6 +64,7 @@ fn mixed_degree_boxes_enclose_each_active_affine_row_in_source_coordinates() {
                 let report =
                     certify_interval_box_candidate(&analysis, &ctx, &balls, package, policy);
                 assert_eq!(report.status, expected, "{package:?} {policy:?} {cx} {cy}");
+                assert_eq!(report.package, package);
                 assert_eq!(report.variable_balls, balls);
                 let proof = report.certification.unwrap();
                 assert_eq!(proof.rows.len(), 2);
@@ -76,6 +82,8 @@ fn mixed_degree_boxes_enclose_each_active_affine_row_in_source_coordinates() {
                     expected == Status::Violation
                 );
                 let row = &proof.rows[1];
+                assert_eq!(row.name, "half-space");
+                assert_eq!(row.kind, ConstraintKind::GreaterOrEqual);
                 assert_eq!(row.signed_residual, Some(Real::from(2 * cy - 3 * cx)));
                 match (&row.status, &expected) {
                     (CertifiedCandidateStatus::BoundedUnknown { .. }, Status::Unknown) => {}
@@ -108,6 +116,7 @@ fn mixed_degree_boxes_enclose_each_active_affine_row_in_source_coordinates() {
 
 include!("support/hidden_positive.rs");
 
+/// A strictly positive center cannot decide a box that crosses the hidden positive threshold.
 #[test]
 fn a_hidden_face_crossing_cannot_certify_the_half_space() {
     let mut p = Problem::default();

@@ -48,7 +48,12 @@ fn selected_image_helpers_stop_on_exhaustion_and_retry_with_exact_saturation_evi
         vec![Real::from(-1)],
     ]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let reference = selected_parameter(&policy);
+        let fresh = || {
+            let construction = crate::policy::resolve_certified_value(&policy, selected_parameter);
+            assert_eq!(construction.certainty, crate::CurveCertainty::Certified);
+            construction.value
+        };
+        let reference = fresh();
         let expected_eliminant = reference
             .represented_polynomial_image_eliminant(&image, &policy)
             .unwrap();
@@ -63,7 +68,7 @@ fn selected_image_helpers_stop_on_exhaustion_and_retry_with_exact_saturation_evi
             panic!("the unbudgeted retained image must construct");
         };
         for retained_relation in [false, true] {
-            let parameter = selected_parameter(&policy);
+            let parameter = fresh();
             let denied = evaluate_with_budget(policy.predicate_policy(), WorkBudget::ZERO, || {
                 if retained_relation {
                     assert!(matches!(
@@ -262,4 +267,116 @@ fn retained_rational_value_preserves_exhaustion_and_retry() {
         };
         assert_eq!(one.exact_point_witness(), Some(&Real::one()));
     }
+}
+
+/// Exhaustion during the shared 64-step base refinement must allow a fresh
+/// budget to reach the same bounds as a cold, uninterrupted refinement.
+#[test]
+fn retained_base_refinement_retries_after_exhaustion() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let reference = selected_parameter(&policy);
+        let expected =
+            real_interval_from_parameter(&reference.data.authority.retained_parameter_refined(64));
+        for refinements in [0, 2] {
+            let selected = selected_parameter(&policy);
+            let authority = &selected.data.authority;
+            let denied = hypersolve::work_budget::with_budget(
+                WorkBudget {
+                    refinements,
+                    promotions: 0,
+                },
+                || authority.retained_parameter_refined(64),
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let actual = real_interval_from_parameter(&authority.retained_parameter_refined(64));
+            assert_eq!(actual.lower, expected.lower);
+            assert_eq!(actual.upper, expected.upper);
+            let warm = hypersolve::work_budget::with_budget(WorkBudget::ZERO, || {
+                real_interval_from_parameter(&authority.retained_parameter_refined(8))
+            });
+            let reused = warm.result.unwrap();
+            assert_eq!((reused.lower, reused.upper), (actual.lower, actual.upper));
+            assert_eq!(warm.usage.refinements, 0);
+        }
+    }
+}
+
+/// Both degree-135 equations select the same positive root. Keep a denied
+/// global promotion visible even when terminal approximate equality is permitted.
+#[test]
+fn distinct_field_equality_preserves_projection_exhaustion() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let first = degree_nine_selected_fiber_parameter_for_test(fraction(1, 2), 32768, &policy);
+    let second = degree_nine_selected_fiber_parameter_for_test(fraction(1, 1024), 16384, &policy);
+    for parameter in [&first, &second] {
+        assert!(matches!(
+            parameter.refined(1, &policy).unwrap(),
+            Classification::Decided(_)
+        ));
+    }
+    let denied = hypersolve::work_budget::with_budget(
+        WorkBudget {
+            refinements: usize::MAX,
+            promotions: 0,
+        },
+        || {
+            assert_eq!(
+                first.cmp_by_refinement(&second, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        },
+    );
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    let retry = crate::policy::resolve_certified_operation(&policy, |attempt| {
+        first.cmp_by_refinement(&second, attempt)
+    })
+    .unwrap();
+    assert_eq!(
+        retry.value,
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
+    assert_eq!(
+        retry.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
+}
+
+/// Over a shared base, positive roots sqrt(2)/2^1100 and sqrt(3)/2^1100
+/// still share the first 1023 bisections of [0,1]. Their order is decidable.
+#[test]
+fn shared_base_orders_distinct_roots_beyond_the_projection_schedule() {
+    let outcome =
+        crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
+            let source = selected_parameter(policy);
+            let select = |square: i32| {
+                let leading = Real::from(2).powi_i64(2200).unwrap();
+                BezierAlgebraicSelectedFiberAuthority2::new(
+                    BivariatePolynomial::new(vec![vec![
+                        Real::from(-square),
+                        Real::zero(),
+                        leading,
+                    ]]),
+                    source.defining_fiber().1.clone(),
+                    policy,
+                )
+                .parameter(IsolatedRootInterval {
+                    lower: Real::zero(),
+                    upper: Real::one(),
+                    exact_root: None,
+                    distinct_root_count: 1,
+                })
+            };
+            let first = select(2);
+            let second = select(3);
+            first.cmp_by_refinement(&second, policy)
+        })
+        .unwrap();
+    assert_eq!(
+        outcome.value,
+        Classification::Decided(std::cmp::Ordering::Less)
+    );
+    assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
 }

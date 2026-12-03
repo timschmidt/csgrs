@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 
 include!("support/hidden_positive.rs");
 
+/// Replay x² + x + c on a ball centered at zero through the coupled quadratic solver.
 fn certify(c: Real, radius: Real, policy: PredicatePolicy) -> MultivariateQuadraticKrawczykReport {
     let mut problem = Problem::default();
     let symbol = SymbolId(0);
@@ -28,6 +29,7 @@ fn certify(c: Real, radius: Real, policy: PredicatePolicy) -> MultivariateQuadra
     )
 }
 
+/// Reject an approximate zero as evidence that a singleton contains a fixed point.
 #[test]
 fn point_box_requires_a_proof_of_containment() {
     let c = hidden_positive();
@@ -52,6 +54,7 @@ fn point_box_requires_a_proof_of_containment() {
     }
 }
 
+/// Check open contraction at one and preserve an undecided comparison just below it.
 #[test]
 fn strict_contraction_uses_the_exact_side_of_one() {
     let half = Real::from(2).powi_i64(-1).unwrap();
@@ -81,6 +84,7 @@ fn strict_contraction_uses_the_exact_side_of_one() {
     }
 }
 
+/// Require the coupled inverse to preserve an unresolved coefficient when y has zero radius.
 #[test]
 fn coupled_quadratic_rows_keep_the_inverse_relation() {
     let mut problem = Problem::default();
@@ -122,6 +126,7 @@ fn coupled_quadratic_rows_keep_the_inverse_relation() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Pin the four certified rational comparisons for the contained singleton.
 #[test]
 fn exact_point_box_keeps_its_four_certified_comparisons() {
     use hyperreal::dispatch_trace;
@@ -137,5 +142,30 @@ fn exact_point_box_keeps_its_four_certified_comparisons() {
             .map(|e| (e.path, e.count))
             .collect();
         assert_eq!(counts, [("exact-rational", 4)]);
+    }
+}
+
+/// For x² + x − 3/16 the fixed-point map is 3/16 − x². Its Taylor
+/// displacement bound reaches the closed face at 1/4 and its derivative
+/// has magnitude at most 1/2 throughout the box.
+#[test]
+fn taylor_image_reaches_a_closed_face_with_strict_contraction() {
+    let quarter = Real::from(2).powi_i64(-2).unwrap();
+    let sixteenth = &quarter * &quarter;
+    let step = Real::from(3) * &sixteenth;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let report = certify(-step.clone(), quarter.clone(), policy);
+        assert_eq!(report.status, Status::CertifiedUniqueRoot);
+        let [row] = report.residuals.as_slice() else {
+            panic!("expected one residual")
+        };
+        let [variable] = report.variables.as_slice() else {
+            panic!("expected one coordinate")
+        };
+        assert_eq!(row.residual, -step.clone());
+        assert_eq!(row.remainder_radius, sixteenth);
+        assert_eq!(variable.step, step);
+        assert_eq!(variable.image_radius, quarter);
+        assert_eq!(variable.contraction_bound, &quarter + &quarter);
     }
 }

@@ -42033,16 +42033,120 @@ and all 56 Hypercurve SVG fiber-incidence cases, including fresh receivers.
 Workspace formatting, the 15 inventory regressions and the repository size
 budget passed.
 
+## Affine certificates, retained rational images and selected-fiber retry (3 December 2026)
+
+Reviewed these Hypersolve integration targets in full against the certificate producers and their failure paths.
+
+| Source | Acceptance evidence |
+| --- | --- |
+| `crates/hypersolve/tests/krawczyk_affine_rank.rs` and `crates/hypersolve/tests/krawczyk_affine_oracle.rs` | Checked the missing-pivot index against singular integer matrices and replayed unique roots against an independent two-by-two determinant. A hidden coefficient equal to 2⁻²⁰⁴⁸ yields an unavailable pivot in an invertible system. Its directly represented dyadic control certifies the root on the closed face. |
+| `crates/hypersolve/tests/krawczyk_affine_residuals.rs` and `crates/hypersolve/tests/krawczyk_multivariate_certainty.rs` | Checked active row order, displacement, containment, contraction and certainty. For x² + x − 3/16 on the radius-1/4 ball about zero, the coupled implementation bounds the Taylor remainder by 1/16 and the derivative variation by 1/2. The full displacement bound is 1/4. |
+| `crates/hypersolve/tests/quadratic_affine_box.rs` | Checked whole-box decisions against four integer corners, including rectangles that vary in only one coordinate. Verified the normalized signed midpoint and the source name, kind and index after an inactive prefix. Both quadratic packages keep a hidden face crossing undecided. |
+| `crates/hypersolve/tests/retained_rational_images.rs` | Consolidated the single-use included fixture into its test target. Both axis orders and policies retain the double source factor at α = √2. The two denominator choices leave either the finite image 1 + α or a nonzero constant residual equation. The factor check evaluates proportionality in the selected field. |
+
+Corrected the public report documentation in `crates/hypersolve/src/interval.rs`
+and `crates/hypersolve/src/algebraic_fiber.rs`. The coupled quadratic certificate
+encloses the fixed-point map with a Taylor remainder and checks contraction
+separately. The retained image entry points return a local equation and leave
+the global coefficient vector empty. A common rational numerator/denominator
+zero excludes that source point.
+
+Traced the selected base, root isolator, alternate representations, real-sign
+predicates, projective transport and comparison paths in
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`. Documented their
+owning records in `crates/hypercurve/src/bezier_offset.rs` and the native
+isolator's return contract in `crates/hypercurve/src/bezier_parameter.rs`.
+The selected root may generate an extension of the retained coefficient field.
+Reproduced a cache failure on 8578cb7d5. A zero-refinement attempt left the
+original base lower bound of 2/3 in the shared 64-step slot. A fresh authority
+reached 39131453475998346637/55340232221128654848. Scoped cold callers now
+publish only after refinement returns without exhausting their budget. Two
+simultaneous cold scoped callers can both perform work. The first completed
+publication supplies the shared value. The regression in
+`crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs` covers
+zero and two admitted steps, a fresh retry and zero-cost reuse in both policies.
+
+A second regression uses distinct bases whose degree-135 equations select the
+same positive root. Before the repair, denying the final algebraic promotion
+returned `Decided(Equal)` inside the budget callback. The enclosing budget
+rejected publication, but its caller could already observe the wrong
+classification. The comparison now stops on a resource failure. With fresh
+work available this particular bounded projection can still yield a qualified
+terminal equality. For a shared base, the former 512-step equality branch was
+unreachable because the schedule visits 0 and then odd depths. Removed that
+branch and retained continued exact separation for nearby roots.
+
+A WASI process running the angle-query fixture immediately before the degree-41
+affine-identity fixture reproduced a missing native proof slot. The second
+fixture constructed its independent private authority outside an operation
+observation and inherited the first fixture’s terminal use. Its regression in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` now executes a qualified
+predecessor and constructs the next authority within its own observation. The
+saturation-helper fixture likewise establishes the scope of each independent
+input. Replayed the angle-query predecessor with the ordinary scalar import,
+both rational-overlap variants and the Boolean-only offset fixture. Those
+independent constructions now establish their operation boundaries and check
+their receipts. The intentionally dependent import still carries its weaker
+policy.
+
+Rechecked the projected arc/cubic tangent and second-order contact branches of
+`SketchSolveProblem::lower_constraint` against retained residual forms. Both
+include the workplane unit equation, endpoint incidence, radius, perpendicularity,
+strict orientation and positive-radius guard. The second-order row also uses
+the projected cubic acceleration. Nine domain cases, two smoke tests and two
+property tests passed.
+
+Reviewed the full cancellation qualification section in
+`INTERVAL_REFACTOR_PROGRESS.md` alongside the corresponding solver qualification
+report. Verified all 11 archived files, 33,903 container members and 172 images
+at evidence commit `a2c1a784b`. Compared the archived output/trace records of
+all 15,390 successful matching launches with their original controls and checked
+the six expected failures. Replaying 7,344 metric records gives 264 original,
+267 matching and 287 conservative failed groups. Across 18 diagnostic launches
+the two binaries agreed for each argument-zero name. Changing that name
+shifted usable traffic by up to 23,168 bytes. These are historical observations
+of an unadmitted candidate.
+
+All 698 native Hypersolve library tests passed. Seven certificate and image suites
+passed 26 tests on both the all-feature host and WASI Preview 1, and 23 host
+tests with default features disabled. Verified the 19 macro-expanded
+registrations in the six reviewed targets and rendered their documented
+functions and helpers as private HTML and JSON from scratch source copies.
+The included represented-root test helper also emits a derived Debug method.
+All-feature library Rustdoc with private items and focused Clippy ran with
+warnings denied.
+
+The Hypercurve selected-fiber filter passed 62 native tests and 61 on
+single-threaded WASI. The four-worker test passed on native and was excluded
+from the WASI invocation after confirming that the target rejects thread
+creation. Both retained the existing ignored end-to-end benchmark. A separate
+12-case single-process WASI run exercised the previously failing order. All
+37 native consumer cases passed with SVG enabled, including fresh-process
+replay. Hypercurve library and test Clippy, workspace formatting, the 15
+inventory regressions and the repository size budget passed.
+
+The host private all-feature library inventories counted 6,737 documented
+declarations out of 6,737 in Hypersolve and 6,668 out of 12,582 in Hypercurve.
+For explicit trait implementation members, the counts were 200/200 and 93/173.
+Derived members had no directly attached docs (1,497 and 1,656 respectively).
+These counts exclude integration targets and function-local items omitted by
+Rustdoc. The Hypercurve selected-fiber implementation file has attached docs on
+all 42 emitted named items in this configuration. The index contains 4,648
+tracked paths including 3,055 Rust paths after fixture consolidation.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “full cancellation qualification and matching launch names”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedArcCubicCurveTangent3`. Consult earlier per-family reviews alongside the current implementation.
-Follow other consumers of PCB geometry as their owning modules are audited.
+`INTERVAL_REFACTOR_PROGRESS.md` at “trace materialization tradeoffs and regression coverage”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `EqualAngleLines2`. Consult earlier per-family reviews alongside the current implementation.
+Continue the Hypercurve private audit in the selected-fiber sign and refinement
+implementation. Check operation boundaries when a terminal-qualified result
+precedes an independent construction on the same thread. Follow other consumers
+of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/krawczyk_affine_rank.rs` and
-`crates/hypersolve/tests/retained_rational_images.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/dense_proposal_steps.rs` and
+`crates/hypersolve/tests/selected_chamfer_enclosure.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

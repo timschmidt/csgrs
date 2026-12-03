@@ -4583,14 +4583,22 @@ fn check_selected_fiber_rational_overlap(exact_center: bool) {
     }
 }
 
+/// Replay the exact-center fixture, with a separate terminal control in its local observation.
 #[test]
 fn selected_fiber_rational_overlap_keeps_exact_center() {
-    check_selected_fiber_rational_overlap(true);
+    let outcome = crate::policy::resolve_certified_value(&CurveContext::APPROXIMATE_512, |_| {
+        check_selected_fiber_rational_overlap(true);
+    });
+    assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
 }
 
+/// Replay algebraic-center overlaps under both policies, including the qualified control.
 #[test]
 fn selected_fiber_rational_overlap_replays_certified_policy() {
-    check_selected_fiber_rational_overlap(false);
+    let outcome = crate::policy::resolve_certified_value(&CurveContext::APPROXIMATE_512, |_| {
+        check_selected_fiber_rational_overlap(false);
+    });
+    assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
 }
 
 #[test]
@@ -45119,6 +45127,7 @@ fn selected_fiber_predicate_handles_a_retained_root_becoming_exact_after_64_step
     }
 }
 
+/// An independent degree-41 chart identity is cacheable after a qualified predecessor.
 #[test]
 fn selected_fiber_comparison_reuses_high_degree_affine_root_identity() {
     let mut coefficients = vec![Real::zero(); 42];
@@ -45142,6 +45151,15 @@ fn selected_fiber_comparison_reuses_high_degree_affine_root_identity() {
         unreachable!()
     };
     let retained = BezierAlgebraicParameter2::from_certified_singleton(polynomial, interval);
+    // Model a preceding, unrelated operation on a single-threaded receiver.
+    let previous =
+        crate::policy::resolve_certified_value(&CurveContext::APPROXIMATE_512, |policy| {
+            policy.observe_approximate_512();
+        });
+    assert_eq!(
+        previous.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
     let scale = r!(3 / 4);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let Classification::Decided(mapped) = BezierParameter2::Algebraic(retained.clone())
@@ -45150,17 +45168,24 @@ fn selected_fiber_comparison_reuses_high_degree_affine_root_identity() {
         else {
             unreachable!()
         };
-        let selected = BezierAlgebraicSelectedFiberAuthority2::new(
-            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-scale.clone()]]),
-            retained.clone(),
-            &policy,
-        )
-        .parameter(IsolatedRootInterval {
-            lower: r!(1 / 2),
-            upper: Real::one(),
-            exact_root: None,
-            distinct_root_count: 1,
+        let construction = crate::policy::resolve_certified_value(&policy, |attempt| {
+            BezierAlgebraicSelectedFiberAuthority2::new(
+                BivariatePolynomial::new(vec![
+                    vec![Real::zero(), Real::one()],
+                    vec![-scale.clone()],
+                ]),
+                retained.clone(),
+                attempt,
+            )
+            .parameter(IsolatedRootInterval {
+                lower: r!(1 / 2),
+                upper: Real::one(),
+                exact_root: None,
+                distinct_root_count: 1,
+            })
         });
+        assert_eq!(construction.certainty, crate::CurveCertainty::Certified);
+        let selected = construction.value;
         // The overlapping isolators need equality evidence. A bounded
         // pass cannot reconstruct a cross-field GCD of degree 41, but
         // the construction's linear identity already proves equality.
@@ -45351,6 +45376,7 @@ fn selected_fiber_comparison_accepts_a_newly_represented_root() {
     }
 }
 
+/// Strictly equal native representations are shared across refinements and later promotions.
 #[test]
 fn selected_fiber_import_and_refinement_retain_the_known_scalar_representation() {
     let half = r!(1 / 2);
@@ -45362,11 +45388,15 @@ fn selected_fiber_import_and_refinement_retain_the_known_scalar_representation()
     };
     let ordinary = algebraic_parameter(vec![-third, Real::zero(), Real::one()]);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let selected = BezierAlgebraicSelectedFiberAuthority2::from_bezier_parameter(
-            retained.clone(),
-            ordinary.clone(),
-            &policy,
-        );
+        let construction = crate::policy::resolve_certified_value(&policy, |attempt| {
+            BezierAlgebraicSelectedFiberAuthority2::from_bezier_parameter(
+                retained.clone(),
+                ordinary.clone(),
+                attempt,
+            )
+        });
+        assert_eq!(construction.certainty, CurveCertainty::Certified);
+        let selected = construction.value;
         let uncached = selected.data.authority.parameter(selected.root().clone());
         assert_eq!(
             selected, uncached,
@@ -46736,8 +46766,17 @@ fn selected_fiber_distinct_field_equality_uses_only_the_512_bit_terminal() {
     );
 }
 
+/// An independently constructed, split carrier preserves its certified offset.
 #[test]
 fn selected_fiber_offset_coalesces_boolean_only_cuts_through_one_parallel_kernel() {
+    let outcome = crate::policy::resolve_certified_value(&CurveContext::APPROXIMATE_512, |_| {
+        check_selected_fiber_offset_coalescence()
+    });
+    assert_eq!(outcome.certainty, CurveCertainty::Certified);
+}
+
+/// Compare split and unsplit carriers across ordinary and analytic parallel sources.
+fn check_selected_fiber_offset_coalescence() {
     let source_curve = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
     let rational =
         RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(source_curve.clone()))

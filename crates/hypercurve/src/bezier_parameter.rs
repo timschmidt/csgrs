@@ -2476,6 +2476,10 @@ impl BezierParameter2 {
         )))
     }
 
+    /// Attempt up to the requested number of subdivisions of the native isolator.
+    /// Return an exact midpoint if found, or the narrowed algebraic interval.
+    /// Zero steps, an exhausted scope or an unsuccessful fallback can return
+    /// the original enclosure. The caller owns any completion or budget claim.
     pub(crate) fn refined_isolating_interval(
         self,
         max_refinement_steps: usize,

@@ -1947,20 +1947,29 @@ enum BezierRepresentedCircleChordAngularParameter2 {
 /// norm of `u`.
 #[derive(Clone, Debug)]
 struct BezierAlgebraicSelectedFiberAuthority2 {
+    /// Immutable incidence and base, with proof state shared across this fiber.
     data: Arc<BezierAlgebraicSelectedFiberAuthorityData2>,
 }
 
+/// Source equation, selected base and shared work for isolating or comparing its fiber roots.
 #[derive(Debug)]
 struct BezierAlgebraicSelectedFiberAuthorityData2 {
+    /// Equation in ascending powers of the retained base and the fiber coordinate.
     incidence: BivariatePolynomial,
+    /// Selected base at which the incidence specializes.
     retained_parameter: BezierAlgebraicParameter2,
+    /// Retained construction policy checked before reuse.
     policy: CurveContext,
+    /// Reusable base enclosure after strict refinement with a limit of 64 steps.
     retained_refinement_64: OnceLock<Arc<BezierParameter2>>,
+    /// Whether strict coefficient signs proved the identity F(t,t) = 0.
     incidence_has_parameter_diagonal: OnceLock<bool>,
+    /// Lazily prepared local field and root-count state shared by refinements.
     root_refiner: Mutex<Option<Box<hypersolve::AlgebraicFiberRootRefiner>>>,
 }
 
 impl PartialEq for BezierAlgebraicSelectedFiberAuthorityData2 {
+    /// Compare incidence, base selection and policy independently of warmed caches.
     fn eq(&self, other: &Self) -> bool {
         self.incidence == other.incidence
             && self.retained_parameter == other.retained_parameter
@@ -1969,6 +1978,7 @@ impl PartialEq for BezierAlgebraicSelectedFiberAuthorityData2 {
 }
 
 impl PartialEq for BezierAlgebraicSelectedFiberAuthority2 {
+    /// Recognize shared storage, then compare defining data.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }
@@ -1976,10 +1986,12 @@ impl PartialEq for BezierAlgebraicSelectedFiberAuthority2 {
 
 /// One exact scalar root in a selected algebraic fiber.
 ///
-/// Clones are one word and share all polynomial evidence.  The interval is a
-/// certified singleton in `Q(alpha)`, not an approximate coordinate.
+/// The isolator selects one real root of the incidence specialized at `alpha`.
+/// The root may generate a further algebraic extension of the base field.
+/// Clones share the defining equation, selection and alternate proofs.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicSelectedFiberParameter2 {
+    /// Shared definition and alternate proofs of this scalar.
     data: Arc<BezierAlgebraicSelectedFiberParameterData2>,
 }
 
@@ -1991,22 +2003,30 @@ pub(crate) struct BezierAlgebraicSelectedFiberParameter2 {
 /// an unrelated conjugate, decides whether the image is positive-dimensional.
 #[derive(Debug)]
 struct BezierSelectedPolynomialImage2 {
+    /// Residual local image equation after removing identically vanishing source factors.
     relation: Option<BivariatePolynomial>,
+    /// Optional global polynomial used to enumerate candidate image roots.
     global_schedule: Option<Vec<Real>>,
+    /// Source equation for the removed component, tested against the selected root.
     identically_zero_source_factor: Option<BivariatePolynomial>,
+    /// Whether projection returned an identically vanishing image relation.
     identically_zero_image_relation: bool,
 }
 
+/// Alternate exact representations proved equal to one selected fiber scalar.
 #[derive(Default)]
 struct BezierSelectedFiberRepresentations2 {
+    /// Certified native scalar or univariate root equal to this fiber root.
     bezier: OnceLock<BezierParameter2>,
+    /// Linear or quadratic tower representation selected against the isolator.
     projective: OnceLock<BezierRecursiveProjectiveParameter2>,
-    // One successful import, shared by clones and certified refinements of
-    // this root. Definition replay reconstructs it from the original fiber.
+    /// Base and fiber coordinates imported into one selected polynomial field.
+    /// Definition replay reconstructs this optional pair from the original fiber.
     selected_polynomial: OnceLock<[crate::selected_field::Value; 2]>,
 }
 
 impl std::fmt::Debug for BezierSelectedFiberRepresentations2 {
+    /// Show alternate scalar representations and whether a selected-field pair has been retained.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BezierSelectedFiberRepresentations2")
             .field("bezier", &self.bezier)
@@ -2019,21 +2039,28 @@ impl std::fmt::Debug for BezierSelectedFiberRepresentations2 {
     }
 }
 
+/// Root-specific evidence and construction provenance over a shared base authority.
 #[derive(Clone, Debug)]
 struct BezierAlgebraicSelectedFiberParameterData2 {
+    /// Shared incidence and base for this root.
     authority: BezierAlgebraicSelectedFiberAuthority2,
+    /// Isolating interval for the selected root, with its optional exact value.
     root: IsolatedRootInterval,
+    /// Alternate scalar proofs shared by clones and certified refinements.
     representations: Arc<BezierSelectedFiberRepresentations2>,
+    /// Optional retained affine definition used for subsequent exact comparisons.
     affine_form: Option<Arc<crate::CurvePointAffineForm2>>,
 }
 
 impl PartialEq for BezierAlgebraicSelectedFiberParameterData2 {
+    /// Compare the defining fiber and root record, independent of alternate proofs.
     fn eq(&self, other: &Self) -> bool {
         self.authority == other.authority && self.root == other.root
     }
 }
 
 impl PartialEq for BezierAlgebraicSelectedFiberParameter2 {
+    /// Recognize shared storage, then compare the fiber definition and selection.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }

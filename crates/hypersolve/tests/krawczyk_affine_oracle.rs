@@ -7,6 +7,7 @@ use hypersolve::{
     certify_affine_krawczyk_box, context_from_problem,
 };
 
+/// Recover prescribed roots in variable order and retain only the contained prefix on failure.
 #[test]
 fn coupled_affine_certificates_preserve_the_root_and_closed_faces() {
     let x = SymbolId(0);

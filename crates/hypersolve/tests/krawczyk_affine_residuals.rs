@@ -1,4 +1,5 @@
 //! Replay the original equations at the reported root after coupled elimination.
+/// Share exact equality and residual replay assertions with the represented-root fixtures.
 #[path = "support/represented_roots.rs"]
 mod oracle;
 
@@ -8,6 +9,7 @@ use hypersolve::{
     VariableBall, certify_affine_krawczyk_box, context_from_problem,
 };
 
+/// Replay three coupled equations at the reported coordinates for all six row orders.
 #[test]
 fn pivot_order_preserves_all_three_original_equations() {
     let orders = [
@@ -71,6 +73,7 @@ fn pivot_order_preserves_all_three_original_equations() {
 
 include!("support/hidden_positive.rs");
 
+/// Retain a factor with undecided sign through elimination and distinguish the two box widths.
 #[test]
 fn unresolved_elimination_factor_survives_row_swaps_and_box_faces() {
     let c = hidden_positive();
@@ -120,6 +123,7 @@ fn unresolved_elimination_factor_survives_row_swaps_and_box_faces() {
     }
 }
 
+/// Exercise exact, excluded and undecidable displacements on a zero-radius box.
 #[test]
 fn point_box_requires_certified_equality_at_the_only_point() {
     let symbol = SymbolId(0);
@@ -158,6 +162,7 @@ fn point_box_requires_certified_equality_at_the_only_point() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Check the three exact comparisons used for a rational point-box certificate.
 #[test]
 fn exact_point_box_keeps_the_certified_comparison_sequence() {
     use hyperreal::dispatch_trace;
@@ -188,6 +193,7 @@ fn exact_point_box_keeps_the_certified_comparison_sequence() {
     }
 }
 
+/// Refuse a uniqueness certificate for two proportional rows, even at an exact solution.
 #[test]
 fn a_point_solving_both_rows_does_not_establish_unique_rank() {
     // The addition identity in hidden_positive makes c exactly 2^-2048.

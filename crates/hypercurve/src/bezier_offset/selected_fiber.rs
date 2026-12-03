@@ -2,12 +2,15 @@
 
 use super::*;
 
+/// Work-denial, retry and shared-field regressions.
 #[cfg(test)]
 mod budget_tests;
+/// Finite-image, pole, conjugate and ordering regressions.
 #[cfg(test)]
 mod image_tests;
 
 impl BezierAlgebraicSelectedFiberAuthority2 {
+    /// Share the authored incidence, retained base and its policy among roots of the same fiber.
     pub(super) fn new(
         incidence: BivariatePolynomial,
         retained_parameter: BezierAlgebraicParameter2,
@@ -25,24 +28,34 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
         }
     }
 
+    /// Reuse a strict 64-step base enclosure for requests up to that depth.
+    /// Larger requests refine the original base directly. A denied attempt
+    /// returns its available enclosure and leaves the shared slot retryable.
     pub(super) fn retained_parameter_refined(&self, refinement_steps: usize) -> BezierParameter2 {
-        if refinement_steps <= 64 {
-            return self
-                .data
-                .retained_refinement_64
-                .get_or_init(|| {
-                    Arc::new(
-                        BezierParameter2::Algebraic(self.data.retained_parameter.clone())
-                            .refined_isolating_interval(64, &CurveContext::STRICT),
-                    )
-                })
-                .as_ref()
-                .clone();
+        let refine = |steps| {
+            BezierParameter2::Algebraic(self.data.retained_parameter.clone())
+                .refined_isolating_interval(steps, &CurveContext::STRICT)
+        };
+        if refinement_steps > 64 {
+            return refine(refinement_steps);
         }
-        BezierParameter2::Algebraic(self.data.retained_parameter.clone())
-            .refined_isolating_interval(refinement_steps, &CurveContext::STRICT)
+        let cache = &self.data.retained_refinement_64;
+        let cached = if hypersolve::work_budget::is_active() {
+            if let Some(value) = cache.get() {
+                return value.as_ref().clone();
+            }
+            let value = refine(64);
+            if hypersolve::work_budget::exhaustion().is_some() {
+                return value;
+            }
+            cache.get_or_init(|| Arc::new(value))
+        } else {
+            cache.get_or_init(|| Arc::new(refine(64)))
+        };
+        cached.as_ref().clone()
     }
 
+    /// Attach an already isolated root to this authority with empty alternate representations.
     pub(super) fn parameter(
         &self,
         root: IsolatedRootInterval,
@@ -57,6 +70,7 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
         }
     }
 
+    /// Embed an exact value as the point root of u − value over the supplied base.
     pub(super) fn exact_parameter(
         retained_parameter: BezierAlgebraicParameter2,
         value: Real,
@@ -75,8 +89,8 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
         })
     }
 
-    /// Retains an ordinary exact scalar as one root in the selected base
-    /// field without constructing a compositum or degree-multiplied norm.
+    /// Retains an ordinary exact scalar as a root of an equation over the selected
+    /// base. Its isolator can select a root outside that base field.
     ///
     /// The univariate root relation is independent of `alpha`, but keeping it
     /// under the selected authority lets later point and tangent predicates
@@ -111,10 +125,12 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
 }
 
 impl BezierAlgebraicSelectedFiberParameter2 {
+    /// Borrow the retained affine construction when the caller supplied one.
     pub(crate) fn affine_form_source(&self) -> Option<&crate::CurvePointAffineForm2> {
         self.data.affine_form.as_deref()
     }
 
+    /// Attach a canonical affine definition by copy-on-write, sharing the original root evidence.
     pub(crate) fn with_affine_form_identity(mut self, form: crate::CurvePointAffineForm2) -> Self {
         Arc::make_mut(&mut self.data).affine_form = Some(Arc::new(
             super::affine_form::canonical_affine_form_definition(form),
@@ -264,9 +280,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         })
     }
 
-    /// Imports checked singleton fibers while sharing their defining equation
-    /// and selected coefficient field. Serialized root-count flags alone are
-    /// never admission evidence.
+    /// Replay each supplied isolator at zero refinement steps and share one
+    /// defining equation and coefficient field among the admitted roots.
+    /// Invalid input fails the batch. Unresolved or exhausted replay returns
+    /// uncertainty before publishing any of the selected parameters.
     pub(crate) fn from_checked_roots(
         incidence: BivariatePolynomial,
         retained_parameter: BezierAlgebraicParameter2,
@@ -337,6 +354,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         Ok(Classification::Decided(parameters))
     }
 
+    /// Borrow the incidence in (base, fiber) order and the base selection it depends on.
     pub(crate) fn defining_fiber(&self) -> (&BivariatePolynomial, &BezierAlgebraicParameter2) {
         (
             &self.data.authority.data.incidence,
@@ -344,10 +362,12 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         )
     }
 
+    /// Check that the requested evaluation can consume the stored construction policy.
     pub(super) fn validate_policy(&self, policy: &CurveContext) -> CurveResult<()> {
         policy.validate_retained_policy(self.data.authority.data.policy)
     }
 
+    /// Borrow the isolator and any exact point witness for this selected fiber root.
     pub(crate) fn root(&self) -> &IsolatedRootInterval {
         &self.data.root
     }
@@ -380,9 +400,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         })
     }
 
-    /// Imports a linear or quadratic fiber root into its retained coefficient
-    /// field. The original certified singleton selects the radical branch;
-    /// neither the base root nor this scalar needs an independent global image.
+    /// Imports a linear or quadratic fiber root into a projective representation
+    /// over the retained base, adjoining a square root when necessary.
+    /// The original certified singleton selects the branch.
+    /// Neither the base root nor this scalar needs an independent global image.
     /// Successful imports are shared across clones and interval refinements.
     pub(super) fn recursive_projective_parameter(
         &self,
@@ -636,10 +657,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// Retains one polynomial image as another exact fiber over the same
     /// selected base root.
     ///
-    /// Hypersolve stops after the local norm in `Q(alpha)[u] / F(alpha,u)`;
-    /// it does not construct the degree-multiplied global image scalar.  The
-    /// returned relation is enumeration evidence only: callers must replay
-    /// their authored equation against this particular selected `u` root.
+    /// The local norm eliminates the fiber coordinate. For small degree products
+    /// the solver also attempts a global eliminant to schedule candidate roots.
+    /// The retained relation can survive an undecided global projection. Callers
+    /// must replay the authored equation at the selected source in either case.
     pub(super) fn retained_polynomial_image_relation(
         &self,
         relation: &BivariatePolynomial,
@@ -834,6 +855,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         )
     }
 
+    /// Return an existing representation or charge one promotion to project into the
+    /// current isolator under the supplied degree limits. Compare candidates against this root.
     pub(super) fn project_bezier_parameter(
         &self,
         max_resultant_degree: usize,
@@ -893,6 +916,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         self.select_promoted_bezier_parameter(candidates, policy)
     }
 
+    /// Compare projected candidates with the selected root. Two proved matches are
+    /// a topology error. With no match, propagate the last uncertainty or report a boundary.
     pub(super) fn select_promoted_bezier_parameter(
         &self,
         candidates: Vec<BezierParameter2>,
@@ -921,6 +946,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         })
     }
 
+    /// Transport the selection by the decreasing affine map `u ↦ 1 − u`, reversing its bounds.
     pub(crate) fn unit_complement(&self) -> Self {
         let policy = self.data.authority.data.policy;
         let Classification::Decided(complement) = self
@@ -1115,6 +1141,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         translated
     }
 
+    /// Refine the singleton over the retained base. The new parameter shares its
+    /// authority, alternate representations and affine identity with the input.
     pub(crate) fn refined(
         &self,
         refinement_steps: usize,
@@ -1137,10 +1165,13 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         }))
     }
 
+    /// Borrow the current lower and upper fiber-coordinate bounds, including a possible singleton.
     pub(crate) fn isolating_bounds(&self) -> (&Real, &Real) {
         (&self.data.root.lower, &self.data.root.upper)
     }
 
+    /// Sign a bivariate predicate at the retained base and this particular fiber root
+    /// under a compatible policy, preserving the local solver’s uncertainty.
     pub(crate) fn predicate_sign(
         &self,
         predicate: &BivariatePolynomial,
@@ -1155,6 +1186,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         )
     }
 
+    /// Sign `A + B/sqrt(S)` at this selection for the supplied positive squared speed `S`.
+    /// Opposite signs require comparing `A²*S` with `B²` on the selected branch.
     pub(super) fn radical_sum_sign(
         &self,
         expression: &BezierAlgebraicCuspTwoTermExpression2,
@@ -1171,6 +1204,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         )
     }
 
+    /// Sign `A + B*sqrt(R)` for the supplied positive radicand, using coefficient
+    /// signs before comparing squared magnitudes at this selection.
     pub(super) fn square_root_sum_sign(
         &self,
         expression: &BezierAlgebraicCuspTwoTermExpression2,
@@ -1187,6 +1222,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         )
     }
 
+    /// Sign a sum involving the two positive speeds and their product. The local
+    /// predicates retain both principal roots when comparing opposite-sign terms.
     pub(super) fn two_normal_sum_sign(
         &self,
         expression: &BezierParallelTwoNormalExpression2,
@@ -1205,6 +1242,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         )
     }
 
+    /// Compare with a represented scalar, using disjoint bounds or known identities
+    /// before asking for the sign of the fiber coordinate minus that scalar.
     pub(crate) fn order_to_real(
         &self,
         value: &Real,
@@ -1284,6 +1323,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         Ok(Classification::Decided((lower, representative, upper)))
     }
 
+    /// Compare selected roots using shared incidence, singleton containment and
+    /// separation. For distinct bases with overlapping brackets, try bounded exact
+    /// projection before using any policy-permitted terminal equality.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
@@ -1384,13 +1426,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             if !shares_retained_parameter && refinement_steps >= 512 {
                 break;
             }
-            if shares_retained_parameter
-                && refinement_steps == 512
-                && policy.permits_approximate_512()
-            {
-                policy.observe_approximate_512();
-                return Ok(Classification::Decided(std::cmp::Ordering::Equal));
-            }
+            // On a shared base, membership and the isolators suffice. Continue
+            // until the selected roots coincide or their brackets separate.
             refinement_steps = refinement_steps
                 .checked_mul(2)
                 .and_then(|steps| steps.checked_add(1))
@@ -1405,31 +1442,27 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         // decide. Exhaust the existing exact projection only at that terminal
         // boundary; it remains construction-independent and selects the same
         // already-isolated roots under STRICT.
-        let (first, second) = policy.strict_predicate_pass(|| -> CurveResult<_> {
-            Ok((
-                self.promoted_bezier_parameter(policy)?,
-                other.promoted_bezier_parameter(policy)?,
-            ))
-        })?;
-        let mut reason = UncertaintyReason::Unsupported;
-        if let (Classification::Decided(first), Classification::Decided(second)) = (&first, &second)
+        let first = policy.strict_predicate_pass(|| self.promoted_bezier_parameter(policy))?;
+        if let Classification::Uncertain(reason) = first
+            && reason.is_resource_failure()
         {
-            match policy
-                .strict_predicate_pass(|| first.cmp_by_refinement_with_policy(second, policy))?
-            {
-                Classification::Decided(order) => {
-                    return Ok(Classification::Decided(order));
-                }
-                Classification::Uncertain(uncertainty) => reason = uncertainty,
-            }
-        } else {
-            for projection in [&first, &second] {
-                if let Classification::Uncertain(uncertainty) = projection {
-                    reason = *uncertainty;
-                }
-            }
+            return Ok(Classification::Uncertain(reason));
         }
-        if policy.permits_approximate_512() {
+        let second = policy.strict_predicate_pass(|| other.promoted_bezier_parameter(policy))?;
+        let reason = match (first, second) {
+            (Classification::Decided(first), Classification::Decided(second)) => {
+                match policy.strict_predicate_pass(|| {
+                    first.cmp_by_refinement_with_policy(&second, policy)
+                })? {
+                    Classification::Decided(order) => return Ok(Classification::Decided(order)),
+                    Classification::Uncertain(reason) => reason,
+                }
+            }
+            (_, Classification::Uncertain(reason)) | (Classification::Uncertain(reason), _) => {
+                reason
+            }
+        };
+        if !reason.is_resource_failure() && policy.permits_approximate_512() {
             policy.observe_approximate_512();
             Ok(Classification::Decided(std::cmp::Ordering::Equal))
         } else {
@@ -1437,6 +1470,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         }
     }
 
+    /// Compare with a native parameter under a compatible policy. Retain a new
+    /// native representation only after certified equality on a replayable authority.
     pub(crate) fn cmp_bezier_parameter(
         &self,
         other: &BezierParameter2,
@@ -1464,6 +1499,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         Ok(order)
     }
 
+    /// Use separated enclosures, a retained projective chart if available, and
+    /// then polynomial membership and singleton isolation to identify the selected root.
     pub(super) fn cmp_bezier_parameter_uncached(
         &self,
         other: &BezierParameter2,
@@ -1598,6 +1635,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         }
     }
 
+    /// Given two strictly increasing roots, return the midpoint of the first
+    /// certified gap. Overlapping enclosures on distinct bases can require projection.
     pub(crate) fn strict_scalar_between_ordered(
         &self,
         other: &Self,

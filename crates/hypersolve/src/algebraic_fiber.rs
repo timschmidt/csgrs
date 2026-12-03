@@ -615,10 +615,10 @@ pub struct AlgebraicFiberRationalReductionReport {
     pub certainty: Certainty,
 }
 
-/// Final status for projecting a polynomial image of one algebraic fiber.
+/// Outcome of eliminating the fiber variable from a polynomial relation or rational map.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AlgebraicFiberPolynomialImageProjectionStatus {
-    /// The exact rational-coefficient image eliminant was constructed.
+    /// The requested relation over the selected base, or the requested global eliminant, was constructed.
     Constructed,
     /// Every coefficient of the specialized fiber equation vanishes.
     IdenticallyZeroFiber,
@@ -638,17 +638,19 @@ pub enum AlgebraicFiberPolynomialImageProjectionStatus {
     BudgetExhausted,
 }
 
-/// Exact global eliminant for a polynomial image of one selected fiber.
+/// Image equations obtained by eliminating the fiber variable at a selected base root.
+/// The projection includes candidate images from the residual source fiber. Selecting
+/// one real image requires the source root, its domain and any denominator or branch guards.
 ///
-/// If `status == Constructed`, `coefficients` is a polynomial in the image
-/// variable whose real roots include every image of the authored selected
-/// fiber. The caller must isolate and replay the intended local root and any
-/// unsquared branch condition.
+/// On success, [`project_algebraic_fiber_polynomial_image`] returns the global image
+/// polynomial and its retained relation. [`project_algebraic_fiber_polynomial_image_relation`]
+/// and [`project_algebraic_fiber_rational_image_relation`] stop at the retained relation.
+/// They leave `coefficients` empty even on success.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicFiberPolynomialImageProjectionReport {
     /// Final projection status.
     pub status: AlgebraicFiberPolynomialImageProjectionStatus,
-    /// Global image eliminant in ascending powers of the image variable.
+    /// Global image eliminant in ascending powers, populated on successful global projection.
     pub coefficients: Vec<Real>,
     /// Exact image relation retained over the selected base parameter.
     ///
@@ -665,17 +667,21 @@ pub struct AlgebraicFiberPolynomialImageProjectionReport {
     /// `fiber_equation`. It is removed before the residual image norm is
     /// constructed. A caller must test whether its specifically selected
     /// source root belongs to this factor before using the residual image;
-    /// membership denotes a genuinely positive-dimensional image equation.
+    /// membership makes the polynomial image equation vanish for every image coordinate.
+    /// For a rational map this is a common numerator/denominator zero where the
+    /// authored map is undefined. Factor coefficients may carry a nonzero scale
+    /// in the selected base field.
     pub identically_zero_fiber_factor: Option<BivariatePolynomial>,
-    /// Degree of the specialized source fiber used by the local norm.
+    /// Degree of the specialized source fiber before saturation, or zero before degree discovery.
     pub fiber_degree: usize,
-    /// Conservative image degree before exact trimming and square-free replay.
+    /// Source degree times the image-variable degree of the specialized relation, before saturation.
+    /// Zero before this bound is computed and `usize::MAX` on multiplication overflow.
     pub image_degree_bound: usize,
     /// Weakest predicate certainty consumed by visible decisions.
     pub certainty: Certainty,
 }
 
-/// Bounded-memory dimensions for one direct algebraic-fiber image norm.
+/// Degree limits for the quotient-ring construction. Coefficient sizes and total work have separate costs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AlgebraicFiberPolynomialImageProjectionConfig {
     /// Maximum degree of the selected local fiber in its fiber parameter.
