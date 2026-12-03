@@ -1,3 +1,5 @@
+//! Give two spatial point pairs identical XY displacement and separately varied
+//! height differences. Check the frame and projected squared-distance equality.
 #![no_main]
 
 use hyperreal::Real;

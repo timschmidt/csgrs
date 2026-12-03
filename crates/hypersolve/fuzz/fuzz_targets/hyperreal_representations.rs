@@ -1,4 +1,4 @@
-//! Cross every finite optimized Hyperreal certificate through Hypersolve.
+//! Exercise 22 fixed Hyperreal representations and generated opaque graphs through Hypersolve.
 
 #![no_main]
 
@@ -15,15 +15,23 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Policy for dense replay, positive-domain checks and sign classification.
 const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+/// Finest binary exponent requested by bounded sign and enclosure checks.
 const MIN_PRECISION: i32 = -256;
 
+/// Five independently decoded bytes; missing bytes default to zero.
 #[derive(Clone, Copy, Debug)]
 struct Input {
+    /// Rotate right operands relative to left operands in both pair inventories.
     representation_stride: u8,
+    /// Select one to twelve levels for the recursive opaque expression.
     graph_depth: u8,
+    /// Choose the first operation in the seven-operation graph cycle.
     graph_opcode: u8,
+    /// Select an integer multiplier between one and seven for linear replay.
     candidate_scale: u8,
+    /// Select the binary operation for the pair replay.
     expression_opcode: u8,
 }
 
@@ -91,6 +99,8 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
+/// Bind x to the retained value and certify three zero residuals through both
+/// expression evaluators. Replay the scaled scalar equation in dense and sparse form.
 fn exercise_solver_pipeline(value: &Real, scale: &Real) {
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", value.clone());
@@ -145,6 +155,8 @@ fn exercise_solver_pipeline(value: &Real, scale: &Real) {
     assert!(sparse.accepted);
 }
 
+/// Certify the logarithm, square-root and reciprocal domains and the sign of
+/// each positive member of the fixed inventory.
 fn exercise_positive_domains(value: &Real) {
     let mut problem = Problem::default();
     let variable = problem.add_variable("positive", value.clone());
@@ -167,6 +179,8 @@ fn exercise_positive_domains(value: &Real) {
     ));
 }
 
+/// Compare bound symbolic arithmetic on two positive representatives with the
+/// same scalar operation, including division.
 fn exercise_pair(left: &Real, right: &Real, opcode: u8) {
     let x = SymbolId(0);
     let y = SymbolId(1);
@@ -187,9 +201,11 @@ fn exercise_pair(left: &Real, right: &Real, opcode: u8) {
     let result = expression
         .eval_real(&bindings)
         .expect("bound pair expression");
-    assert_bounded_equal(&result, &Real::zero());
+    assert_compatible_enclosures(&result, &Real::zero());
 }
 
+/// Check addition, subtraction or multiplication on pairs that can include
+/// opaque values of undecided sign.
 fn exercise_total_pair(left: &Real, right: &Real, opcode: u8) {
     let expected = match opcode % 3 {
         0 => left + right,
@@ -209,9 +225,10 @@ fn exercise_total_pair(left: &Real, right: &Real, opcode: u8) {
     let actual = expression
         .eval_real(&bindings)
         .expect("bound total expression");
-    assert_bounded_equal(&actual, &expected);
+    assert_compatible_enclosures(&actual, &expected);
 }
 
+/// Require a decided zero sign by the refinement limit.
 fn assert_certified_zero(value: &Real) {
     assert!(matches!(
         value.certified_sign_until(MIN_PRECISION),
@@ -222,7 +239,9 @@ fn assert_certified_zero(value: &Real) {
     ));
 }
 
-fn assert_bounded_equal(left: &Real, right: &Real) {
+/// Accept certified equality, a certified zero difference, or overlapping
+/// rational enclosures at the requested precision. Overlap alone leaves equality open.
+fn assert_compatible_enclosures(left: &Real, right: &Real) {
     if matches!(
         left.certified_eq_until(right, MIN_PRECISION),
         CertifiedRealEquality::Equal { .. }
@@ -245,10 +264,13 @@ fn assert_bounded_equal(left: &Real, right: &Real) {
     assert!(left_lower <= right_upper && right_lower <= left_upper);
 }
 
+/// Build an exact rational scalar from the small fixture integers. The denominator must be nonzero.
 fn fraction(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Construct one positive example for each of the 22 expected debug class names,
+/// paired with its coarser public structural kind.
 fn representative_values() -> Vec<(&'static str, StructuralKind, Real)> {
     let pi = Real::pi();
     let e = Real::e();
@@ -341,6 +363,8 @@ fn representative_values() -> Vec<(&'static str, StructuralKind, Real)> {
     ]
 }
 
+/// Build opaque sine, cosine, their Pythagorean residual, and a shared graph
+/// with one to twelve selected operation levels.
 fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();

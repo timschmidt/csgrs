@@ -1,23 +1,25 @@
+//! Replay the two center-coordinate equations of a circle and arc. Move either
+//! center coordinate independently, or supply a distance in place of the arc.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchGeneratedRowStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchGeneratedRowStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 10 {
         return;
     }
     let mode = data[0] % 5;
-    let cx = value(data, 1);
-    let cy = value(data, 3);
+    let cx = coordinate(data, 1);
+    let cy = coordinate(data, 3);
     let radius = i64::from(data[5] % 16) + 1;
     let dx = if mode == 2 {
         i64::from(data[6] % 7) + 1
@@ -66,17 +68,21 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if dx == 0 && dy == 0 {
-        assert!(certification.all_satisfied());
-    } else {
-        assert!(!certification.all_satisfied());
-    }
+    check_rows(
+        &certification,
+        match mode {
+            2 => Some(0),
+            3 => Some(1),
+            _ => None,
+        },
+    );
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert_eq!(forms.forms.len(), 2);
-    assert!(forms
-        .forms
-        .iter()
-        .all(|form| { form.kind == SketchResidualFormKind::ConcentricCenterCoordinatePolynomial }));
+    assert!(
+        forms.forms.iter().all(|form| {
+            form.kind == SketchResidualFormKind::ConcentricCenterCoordinatePolynomial
+        })
+    );
 });

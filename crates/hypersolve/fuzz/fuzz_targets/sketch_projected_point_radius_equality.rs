@@ -1,25 +1,28 @@
+//! Compare XY separation of two spatial points at independent heights with
+//! a circle or arc radius. Reverse the horizontal displacement, increase the
+//! expected radius, or substitute its distance handle for the curve.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchGeneratedRowStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchGeneratedRowStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 12 {
         return;
     }
     let mode = data[0] % 5;
-    let sx = value(data, 1);
-    let sy = value(data, 3);
-    let z0 = value(data, 5);
-    let z1 = value(data, 7);
+    let sx = coordinate(data, 1);
+    let sy = coordinate(data, 3);
+    let z0 = coordinate(data, 5);
+    let z1 = coordinate(data, 7);
     let radius = i64::from(data[9] % 16) + 1;
     let signed_radius = if data[10] & 1 == 0 { radius } else { -radius };
     let bad_delta = if mode == 2 {
@@ -96,11 +99,7 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if bad_delta == 0 {
-        assert!(certification.all_satisfied());
-    } else {
-        assert!(!certification.all_satisfied());
-    }
+    check_rows(&certification, (bad_delta != 0).then_some(1));
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

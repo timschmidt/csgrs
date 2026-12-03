@@ -1,9 +1,12 @@
+//! Compare two translated segments with identical XY displacement while varying
+//! their changes in height. Both projected lengths agree, even
+//! when their spatial lengths differ.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, CertifiedCandidateStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -21,6 +24,13 @@ fuzz_target!(|data: &[u8]| {
     let az = value(12);
     let bz = value(14);
     let normal_offset = value(16);
+    // Preserve the opposed offsets of the original 18-byte corpus. Longer
+    // packets can give B an independent normal displacement.
+    let second_offset = if data.len() >= 20 {
+        value(18)
+    } else {
+        -normal_offset
+    };
 
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", Real::from(0), Real::from(0), Real::from(0));
@@ -44,7 +54,7 @@ fuzz_target!(|data: &[u8]| {
         "b1",
         Real::from(bx + dx),
         Real::from(by + dy),
-        Real::from(bz - normal_offset),
+        Real::from(bz + second_offset),
     );
     let a = sketch.add_line_segment3("a", a0, a1);
     let b = sketch.add_line_segment3("b", b0, b1);

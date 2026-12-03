@@ -1,34 +1,37 @@
+//! Project four spatial controls and a spatial point with independent heights
+//! into a translated XY frame. Their projected cubic is A + 3tD. Check both
+//! coordinate equations through extrapolation and single-coordinate errors.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchGeneratedRowStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchGeneratedRowStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 24 {
         return;
     }
     let mode = data[0] % 4;
-    let ox = value(data, 1);
-    let oy = value(data, 3);
-    let oz = value(data, 5);
-    let ax = value(data, 7);
-    let ay = value(data, 9);
+    let ox = coordinate(data, 1);
+    let oy = coordinate(data, 3);
+    let oz = coordinate(data, 5);
+    let ax = coordinate(data, 7);
+    let ay = coordinate(data, 9);
     let dx = i64::from(data[11] % 9) - 4;
     let dy = i64::from(data[12] % 9) - 4;
     let t = i64::from(data[13] % 7) - 3;
-    let z0 = value(data, 14);
-    let z1 = value(data, 16);
-    let z2 = value(data, 18);
-    let z3 = value(data, 20);
-    let point_z = value(data, 22);
+    let z0 = coordinate(data, 14);
+    let z1 = coordinate(data, 16);
+    let z2 = coordinate(data, 18);
+    let z3 = coordinate(data, 20);
+    let point_z = coordinate(data, 22);
     let offset = i64::from(data[23] % 7) + 1;
 
     let mut sketch = SketchSolveProblem::new();
@@ -123,11 +126,13 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if mode == 0 {
-        assert!(certification.all_satisfied());
-    } else {
-        assert!(!certification.all_satisfied());
-    }
+    check_rows(
+        &certification,
+        match mode {
+            1 | 2 => Some(usize::from(mode)),
+            _ => None,
+        },
+    );
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

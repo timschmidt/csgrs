@@ -1,3 +1,6 @@
+//! Compare positive square roots whose isolators coincide but whose radicands
+//! are ordered. With refinement disabled, check every decided difference against
+//! the integer ordering.
 #![no_main]
 
 use hyperreal::Real;
@@ -8,10 +11,13 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Select the positive root of x² − square in [1, 8]. Generated radicands
+/// lie between 2 and 31 and the representation carries an isolator.
 fn sqrt_root(square: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: square as usize,

@@ -1,3 +1,5 @@
+//! Vary horizontal and normal displacement independently in an XY frame.
+//! The frame and squared distance residuals both vanish at distance |Δx|.
 #![no_main]
 
 use hyperreal::Real;

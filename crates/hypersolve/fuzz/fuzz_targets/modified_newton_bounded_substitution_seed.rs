@@ -1,3 +1,5 @@
+//! Combine x − y = offset with bounds that meet at one feasible pair. Check
+//! that substitution seeds both variables and converges before iteration.
 #![no_main]
 
 use hyperreal::Real;

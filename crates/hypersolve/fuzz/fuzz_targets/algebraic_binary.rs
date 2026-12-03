@@ -1,3 +1,6 @@
+//! Apply each binary arithmetic operation to selected positive square roots
+//! with overlapping isolators. Inspect validity and witness representation on
+//! completed transformations under the approximate-terminal policy.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;
@@ -9,10 +12,13 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Select the positive root of x² − square in [1, 8]. Generated radicands
+/// lie between 2 and 31 and the representation carries an isolator.
 fn sqrt_root(square: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: square as usize,

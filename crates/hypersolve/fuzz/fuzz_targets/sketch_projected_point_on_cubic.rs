@@ -1,30 +1,33 @@
+//! Project a spatial point onto a planar cubic in a translated XY frame.
+//! Equally spaced controls give the independent oracle A + 3tD, including
+//! integer parameters outside the unit interval. Perturb U or V separately.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchGeneratedRowStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchGeneratedRowStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 18 {
         return;
     }
     let mode = data[0] % 4;
-    let ox = value(data, 1);
-    let oy = value(data, 3);
-    let oz = value(data, 5);
-    let ax = value(data, 7);
-    let ay = value(data, 9);
+    let ox = coordinate(data, 1);
+    let oy = coordinate(data, 3);
+    let oz = coordinate(data, 5);
+    let ax = coordinate(data, 7);
+    let ay = coordinate(data, 9);
     let dx = i64::from(data[11] % 9) - 4;
     let dy = i64::from(data[12] % 9) - 4;
     let t = i64::from(data[13] % 7) - 3;
-    let z = value(data, 14);
+    let z = coordinate(data, 14);
     let offset = i64::from(data[16] % 7) + 1;
 
     let mut sketch = SketchSolveProblem::new();
@@ -42,20 +45,14 @@ fuzz_target!(|data: &[u8]| {
     let p2 = sketch.add_point2d("p2", Real::from(ax + 2 * dx), Real::from(ay + 2 * dy));
     let p3 = sketch.add_point2d("p3", Real::from(ax + 3 * dx), Real::from(ay + 3 * dy));
     let cubic = sketch.add_cubic2("cubic", p0, p1, p2, p3);
-    let point = match mode {
-        1 => sketch.add_point3d(
-            "wrong projected point",
-            Real::from(ox + ax + 3 * dx * t + offset),
-            Real::from(oy + ay + 3 * dy * t),
-            Real::from(oz + z),
-        ),
-        _ => sketch.add_point3d(
-            "point",
-            Real::from(ox + ax + 3 * dx * t),
-            Real::from(oy + ay + 3 * dy * t),
-            Real::from(oz + z),
-        ),
-    };
+    let du = if mode == 1 { offset } else { 0 };
+    let dv = if mode == 3 { offset } else { 0 };
+    let point = sketch.add_point3d(
+        "point",
+        Real::from(ox + ax + 3 * dx * t + du),
+        Real::from(oy + ay + 3 * dy * t + dv),
+        Real::from(oz + z),
+    );
     let parameter = sketch.add_parameter("t", Real::from(t));
     if mode == 2 {
         let wrong_cubic = sketch.add_distance("wrong cubic", Real::from(offset));
@@ -96,11 +93,14 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if mode == 1 {
-        assert!(!certification.all_satisfied());
-    } else {
-        assert!(certification.all_satisfied());
-    }
+    check_rows(
+        &certification,
+        match mode {
+            1 => Some(1),
+            3 => Some(2),
+            _ => None,
+        },
+    );
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

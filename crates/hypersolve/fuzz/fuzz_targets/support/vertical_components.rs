@@ -8,6 +8,8 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicField, BivariatePolynomial, UnivariateSturmSequence};
 use std::cmp::Ordering;
 
+/// Convert rows indexed by increasing first-variable power, each containing
+/// coefficients in increasing second-variable power.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -15,10 +17,14 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Multiply n copies of a factor, with the constant one as the empty product.
 fn power(p: &BivariatePolynomial, n: usize) -> BivariatePolynomial {
     (0..n).fold(polynomial(&[&[1]]), |a, _| bivariate_multiply(&a, p))
 }
 
+/// Decode two rational vertical roots and their exponents from a five-byte
+/// prefix, or select the quintic fixture. Check multiplicities and the number
+/// of residual roots on each vertical slice of the closed square.
 pub fn check(data: &[u8]) {
     if data.len() < 5 {
         return;
@@ -109,6 +115,8 @@ pub fn check(data: &[u8]) {
     }
 }
 
+/// Use the unique real root of x⁵ + 5x + 5 in (−1, 0). Its vertical component
+/// has one residual intersection with y = 0 and two with y² + x = 0.
 fn check_quintic(data: &[u8]) {
     let factor = polynomial(&[&[5], &[5], &[], &[], &[], &[1]]);
     let exponent = usize::from(data[2] % 2) + 1;

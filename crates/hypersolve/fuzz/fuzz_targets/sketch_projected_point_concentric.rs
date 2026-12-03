@@ -1,24 +1,27 @@
+//! Project a spatial point into a translated XY frame and compare it with a
+//! circle or arc center. Vary height, displace either center coordinate, and
+//! check the diagnostic for a distance passed as a curve.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchGeneratedRowStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchGeneratedRowStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 12 {
         return;
     }
     let mode = data[0] % 5;
-    let ox = value(data, 1);
-    let oy = value(data, 3);
-    let oz = value(data, 5);
+    let ox = coordinate(data, 1);
+    let oy = coordinate(data, 3);
+    let oz = coordinate(data, 5);
     let cx = i64::from(i8::from_le_bytes([data[7]]));
     let cy = i64::from(i8::from_le_bytes([data[8]]));
     let radius = i64::from(data[9] % 16) + 1;
@@ -98,11 +101,14 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if dx == 0 && dy == 0 {
-        assert!(certification.all_satisfied());
-    } else {
-        assert!(!certification.all_satisfied());
-    }
+    check_rows(
+        &certification,
+        match mode {
+            2 => Some(1),
+            3 => Some(2),
+            _ => None,
+        },
+    );
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

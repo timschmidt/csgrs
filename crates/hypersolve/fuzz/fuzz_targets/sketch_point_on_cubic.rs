@@ -1,3 +1,6 @@
+//! Check both planar Bézier incidence residuals on equally spaced integer
+//! controls. The independently constructed point A + 3tD also exercises
+//! the polynomial extension for integer t outside the unit interval.
 #![no_main]
 
 use hyperreal::Real;
@@ -31,16 +34,25 @@ fuzz_target!(|data: [i16; 5]| {
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
     assert_eq!(lowered.problem.constraints.len(), 2);
-    assert!(lowered.rows.iter().all(|row| {
-        row.strategy == Some(SketchResidualStrategy::CubicBezierIncidence)
-    }));
+    assert!(
+        lowered
+            .rows
+            .iter()
+            .all(|row| { row.strategy == Some(SketchResidualStrategy::CubicBezierIncidence) })
+    );
 
     let forms = sketch.residual_forms_for_constraint(handle);
     let context = context_from_problem(&lowered.problem);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert_eq!(forms.forms.len(), 2);
     for form in forms.forms {
-        assert_eq!(form.kind, SketchResidualFormKind::CubicBezierIncidencePolynomial);
-        assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
+        assert_eq!(
+            form.kind,
+            SketchResidualFormKind::CubicBezierIncidencePolynomial
+        );
+        assert_eq!(
+            form.residual.eval_real(context.bindings()).unwrap(),
+            Real::zero()
+        );
     }
 });

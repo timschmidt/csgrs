@@ -1,3 +1,6 @@
+//! Check the pole diagnostic and completed integer-root images of linear rational
+//! functions. Also exercise a direct rational image of the positive square root
+//! of two with a quadratic denominator.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;
@@ -9,10 +12,12 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Use the point interval at the integer root of x − root and retain that exact witness.
 fn represented_rational_root(root: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: 0,
@@ -32,6 +37,7 @@ fn represented_rational_root(root: i64) -> AlgebraicRootRepresentation {
     }
 }
 
+/// Select the positive root of x² − 2 by its isolator between one and two.
 fn sqrt_two_positive() -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: 1,

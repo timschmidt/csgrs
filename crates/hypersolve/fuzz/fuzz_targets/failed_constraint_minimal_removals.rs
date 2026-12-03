@@ -1,3 +1,5 @@
+//! Hold one candidate fixed while three scalar equalities all miss it. Check
+//! probe counts and the minimum clearing set with removal limits two and three.
 #![no_main]
 
 use hyperreal::Real;

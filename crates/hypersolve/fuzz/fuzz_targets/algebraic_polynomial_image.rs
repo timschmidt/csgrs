@@ -1,3 +1,5 @@
+//! Map an exactly witnessed integer root through a polynomial of degree at most
+//! two. For each completed image, check its witness by integer evaluation.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;
@@ -9,10 +11,12 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Use the point interval at the integer root of x − root and retain that exact witness.
 fn represented_rational_root(root: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: 0,

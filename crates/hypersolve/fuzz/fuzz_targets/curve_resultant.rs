@@ -1,3 +1,5 @@
+//! Eliminate the second parameter of a translated parabola and a horizontal line
+//! of positive integer height h. The expected first-parameter polynomial is t² − h.
 #![no_main]
 
 use hyperreal::Real;
@@ -7,6 +9,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }

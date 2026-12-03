@@ -1,3 +1,5 @@
+//! Exclude the lower of two distinct integer quadratic roots with a variable
+//! bound. Check that preprocessing supplies the feasible seed before iteration.
 #![no_main]
 
 use hyperreal::Real;

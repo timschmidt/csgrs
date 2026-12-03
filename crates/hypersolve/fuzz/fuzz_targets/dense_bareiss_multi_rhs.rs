@@ -1,3 +1,6 @@
+//! Construct two integer solutions of one nonsingular triangular system. Check
+//! strict fraction-free elimination against both known solutions, their residual
+//! replays, and the separate single-right-hand-side solves.
 #![no_main]
 
 use hyperreal::Real;
@@ -7,10 +10,12 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Sign-extend the indexed byte to an integer, using zero beyond the supplied packet.
 fn sample(data: &[u8], index: usize) -> i64 {
     i64::from(i8::from_le_bytes([data
         .get(index)

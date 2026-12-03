@@ -1,3 +1,5 @@
+//! Regenerate candidates for x² = r² with an inactive lower bound. The positive
+//! root must survive exactly when it strictly exceeds that bound.
 #![no_main]
 
 use hyperreal::Real;
@@ -8,6 +10,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }

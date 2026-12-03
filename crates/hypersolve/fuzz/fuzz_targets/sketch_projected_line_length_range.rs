@@ -1,3 +1,5 @@
+//! Bound the projected length of an inclined spatial segment on a translated
+//! XY plane. Vary slack down to zero and clip the lower length at zero.
 #![no_main]
 
 use hyperreal::Real;

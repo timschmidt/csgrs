@@ -1,3 +1,5 @@
+//! Attribute a failed point-distance equation to its sketch handle, using
+//! integer squared displacement to distinguish satisfaction from exact failure.
 #![no_main]
 
 use hyperreal::Real;

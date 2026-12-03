@@ -1,3 +1,5 @@
+//! Generate an inclusive window around |Δx|, with arbitrary normal displacement
+//! and a lower bound clipped at zero. Zero slack exercises both equalities.
 #![no_main]
 
 use hyperreal::Real;

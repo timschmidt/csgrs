@@ -1,3 +1,6 @@
+//! Check degree-one Bézier and clamped spline conversions in Cartesian and
+//! homogeneous coordinates. For the rational parabola, clearing 1 + t in the
+//! height equation gives the expected resultant t² − ht − h.
 #![no_main]
 
 use hyperreal::Real;
@@ -14,14 +17,17 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Use integer Cartesian coordinates for one Bézier or spline control.
 fn point(x: i64, y: i64) -> PolynomialCurvePoint2 {
     PolynomialCurvePoint2::new(real(x), real(y))
 }
 
+/// Pair the Cartesian control with its exact positive integer weight.
 fn weighted(x: i64, y: i64, weight: i64) -> RationalCurveControlPoint2 {
     RationalCurveControlPoint2::new(real(x), real(y), real(weight))
 }
