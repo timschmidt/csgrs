@@ -679,21 +679,20 @@ fn polynomial_inverse_over_selected_coefficients_keeps_replay() {
             let child = child.unwrap();
             let stdout = String::from_utf8(child.stdout).unwrap();
             let expected = format!("INVERSE_REPLAY degree={degree} sign={sign}");
-            let receipts: Vec<_> = stdout
-                .lines()
-                .map(|line| {
-                    line.strip_prefix("test selected_polynomial_inverse_replay_child ... ")
-                        .unwrap_or(line)
-                })
-                .filter(|line| line.starts_with("INVERSE_REPLAY "))
-                .collect();
             assert!(
                 child.status.success(),
                 "{}{}",
                 stdout,
                 String::from_utf8_lossy(&child.stderr)
             );
-            assert_eq!(receipts, [expected]);
+            assert_eq!(
+                replay_record::unique(
+                    &stdout,
+                    "selected_polynomial_inverse_replay_child",
+                    "INVERSE_REPLAY "
+                ),
+                Some(expected.as_str())
+            );
         }
     }
 }
@@ -820,3 +819,7 @@ fn retained_coefficient_count_includes_trailing_zeros() {
     }
     assert!(format!("{field:?}").contains("defining_coefficients: 6"));
 }
+
+/// Extract a unique evidence record from the selected replay process.
+#[path = "support/replay_record.rs"]
+mod replay_record;

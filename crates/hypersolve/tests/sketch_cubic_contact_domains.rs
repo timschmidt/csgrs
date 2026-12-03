@@ -166,6 +166,39 @@ fn equal_stationary_jets_admit_parametric_c2() {
     }
 }
 
+/// Both jets have velocity (3, 0) and signed curvature 2/3. Adding (6, 0)
+/// to one acceleration preserves G2 and violates exactly the x acceleration row of C2.
+#[test]
+fn tangential_acceleration_can_differ_at_equal_contact_speed() {
+    for spatial in [false, true] {
+        for g2 in [false, true] {
+            let mut s = SketchSolveProblem::new();
+            let a = cubic(&mut s, "a", spatial);
+            let b = cubic(&mut s, "b", spatial);
+            let t = s.add_parameter("t", 0.into());
+            let contact = match (spatial, g2) {
+                (false, true) => s.add_cubic_cubic_g2_continuity2("g2", a, t, b, t),
+                (false, false) => s.add_cubic_cubic_c2_continuity2("c2", a, t, b, t),
+                (true, true) => {
+                    let plane = xy(&mut s);
+                    s.add_projected_cubic_curve_cubic_curve_g2_continuity3("g2", plane, a, t, b, t)
+                }
+                (true, false) => {
+                    let plane = xy(&mut s);
+                    s.add_projected_cubic_curve_cubic_curve_c2_continuity3("c2", plane, a, t, b, t)
+                }
+            };
+            let failed = [4 + usize::from(spatial)];
+            check_replay(
+                &s,
+                contact,
+                &[("a2.y", 1), ("b2.y", 1), ("b2.x", 3)],
+                if g2 { &[] } else { &failed },
+            );
+        }
+    }
+}
+
 /// The nonconstant cubic x(t) = 3t(2t−1)² returns to the origin at t = 1/2.
 /// Its zero velocity makes curvature undefined even though both curvature numerators vanish.
 #[test]

@@ -1334,7 +1334,8 @@ pub enum SketchConstraintKind {
     /// For velocities v and w and respective accelerations a and b, replay requires
     /// `cross(v,a)² |w|⁶ = cross(w,b)² |v|⁶` and `cross(v,a) cross(w,b) ≥ 0`.
     /// The strictly positive G1 dot product excludes zero speeds before these equations
-    /// can certify contact. Both curvatures may be zero.
+    /// can certify contact. Both curvatures may be zero. Acceleration along the tangent
+    /// can differ even when the two velocities are equal.
     CubicCubicG2Continuity2 {
         /// First retained 2D cubic Bezier entity.
         first: SketchEntityHandle,

@@ -41907,16 +41907,73 @@ Workspace formatting, the 15 inventory-tool tests and the tracked-file
 budget passed. The repository inventory found all 4,648 tracked paths,
 including 3,055 Rust sources.
 
+## Tensor embedding, expression replay and cubic contact (3 December 2026)
+
+At `9f48f4662`, embedding a scalar at rank `usize::MAX` panicked during
+extent allocation. Hypersolve owns this P5/P6/P20 boundary. Reviewed
+`crates/hypersolve/src/tensor_support.rs` from tensor lifting and ragged-grid
+padding through source reduction, axis identification, packing and last-axis
+operations. The embedding now uses the checked extent reservation in
+`crates/hypersolve/src/tensor_resultant.rs` and reserves one reusable exponent
+buffer. The public regression checks refusal at an unrepresentable rank,
+rank-zero retry, and the original scalar coefficient on three constant axes.
+Existing substitution witnesses retain both permuted and identified source axes.
+
+| Reviewed source | Evidence |
+| --- | --- |
+| `crates/hypersolve/tests/support_algebra.rs` | Reviewed every fixture and oracle. Checked one- and two-generator arithmetic on signed rational sheets, source and output axes, remainders at selected roots, and quotient-ring matrices against root power vectors and independent Bernstein coefficients. The original fixture builder accepted exponent (0,2) in a 2×2 shape as the coefficient of (1,0). The regression also checks short and long tuples, shape overflow, a zero extent and addition of repeated valid monomials. |
+| `crates/hypersolve/tests/expression_program.rs` | Reviewed every source operator, both i64 power limits, binding order, error and demand order, repeated outputs, empty graphs, structural charges and retry, and the small-stack import. Checked exact results and the certified grid enclosure of 5+√2 across process replay. Distinct symbol identifiers can have the same name, and two names for one identifier read the same argument. |
+| `crates/hypersolve/tests/support/replay_record.rs`, `crates/hypersolve/tests/selected_polynomial_fields.rs` and `crates/hypersolve/tests/selected_polynomial_join_retention.rs` | A single-threaded child printed its exact value on the libtest label line. The original expression parent lost that value. A successful empty driver also passed the warm-dispatch test. The shared reader accepts both libtest layouts and requires exactly one matching record. The expression parent checks the measured trace and the corrupted self-edge at node 2. The signed inverse and join parents still require their full records. |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` | Reviewed planar G2 and C2 and both projected lowering paths against their retained proof forms. At velocity (3,0), accelerations (0,6) and (6,6) both give signed curvature 2/3. Candidate rebinding satisfies every G2 row and fails only the C2 x-acceleration row, with and without projection. Retrying the authored bindings satisfies both constraints. |
+
+The seeded graph fixture originally selected the first operand after casting
+the generator state to the host's pointer width. At the first generated
+addition the 32-bit corpus selects −3+2 and the 64-bit corpus selects 2+2.
+Both hosts now exercise both original 400-graph corpora. The first output
+vector of each is pinned independently, and every ordered output of every
+graph is checked by exact integer arithmetic.
+
+Checked two further sections of `INTERVAL_REFACTOR_PROGRESS.md`. Recomputed
+the 309-file portable and 140-file package archive manifests and verified
+all 46 image digests. Recounted 2,064 source successes, 32 expected failures
+and 1,800 exact output/trace matches across 264 groups. All 528 package
+outputs matched their source controls. Compared all 452 packaged source
+files with blobs at the original commit and recomputed all 14 cumulative
+positive size charges. The largest observed WASM linear capacity was
+3,735,552 bytes. The subsequent cancellation publication record matched its
+79-file digest. Checked the four image hashes, command logs, original test
+prefixes, 1,321 successful candidate invocations and the baseline failures.
+These checks qualify the archived records at their stated revisions.
+
+All 697 native Hypersolve library tests passed, along with the 14 support
+algebra, 15 expression, nine cubic contact, 28 embedding, six selected join,
+13 join retention and 15 selected field tests. The expression suite also
+passed with the expression feature alone and with dispatch tracing enabled.
+The empty replay driver failed the corrected trace assertion. Hypercurve
+passed 96 enabled optimized dispatch-traced recursive tests and seven
+work-budget consumer tests. The existing ignored independent-source case is
+recorded in the preceding audit.
+
+On WASI, all 35 directly runnable expression, algebra and cubic contact cases
+passed. Six native replay parents exercised ten fresh WASI children. The
+driver matched all eleven scalar, interval, error, trace, inverse and join
+records against native children. The small-stack worker ran natively.
+All-feature private Rustdoc rendered the changed owner contracts and focused
+Clippy passed with warnings denied. Checked the named private JSON items
+and all 38 expanded test registrations across the three suites, including
+the function-local cleanup guard in the expression harness. Workspace
+formatting, the 15 inventory tests and the repository budget passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “complete native/WASM source and package consumer”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `CubicCubicG2Continuity2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “complete cancellation consumer cost”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcLineTangent2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/support_algebra.rs` and
-`crates/hypersolve/tests/expression_program.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/conic_box_certificates.rs` and
+`crates/hypersolve/tests/exactcore_root_families.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

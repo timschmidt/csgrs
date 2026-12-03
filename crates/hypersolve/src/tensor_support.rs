@@ -9,7 +9,7 @@ use hyperreal::Real;
 
 use crate::algebraic::AlgebraicRootRepresentation;
 use crate::curve_resultant::BivariatePolynomial;
-use crate::tensor_resultant::DenseTensorPolynomial;
+use crate::tensor_resultant::{DenseTensorPolynomial, unit_extents};
 
 /// Append a degree-zero output axis, preserving every coefficient and source axis.
 pub fn dense_tensor_with_output_axis(
@@ -153,6 +153,8 @@ pub fn dense_reduce_selected_root_relations(
 /// target indices identify variables. Their exponents add and terms with
 /// the same resulting monomial sum. Unused axes retain dimension one.
 /// The map must cover every source axis with an in-range target index.
+/// An invalid map, unrepresentable extent or refused buffer reservation gives
+/// `None`. A scalar can embed at rank zero or as a constant on any admitted rank.
 pub fn dense_tensor_embed_axes(
     polynomial: &DenseTensorPolynomial,
     target_rank: usize,
@@ -161,7 +163,7 @@ pub fn dense_tensor_embed_axes(
     if polynomial.dimensions().len() != axes.len() || axes.iter().any(|axis| *axis >= target_rank) {
         return None;
     }
-    let mut dimensions = vec![1_usize; target_rank];
+    let mut dimensions = unit_extents(target_rank)?;
     for (dimension, axis) in polynomial.dimensions().iter().zip(axes) {
         dimensions[*axis] = dimensions[*axis].checked_add(dimension.checked_sub(1)?)?;
     }
@@ -171,9 +173,12 @@ pub fn dense_tensor_embed_axes(
     let mut coefficients = Vec::new();
     coefficients.try_reserve_exact(coefficient_count).ok()?;
     coefficients.resize_with(coefficient_count, Real::zero);
+    let mut target_exponents = Vec::<usize>::new();
+    target_exponents.try_reserve_exact(target_rank).ok()?;
+    target_exponents.resize(target_rank, 0);
     for (source_index, coefficient) in polynomial.coefficients().iter().enumerate() {
         let mut remaining = source_index;
-        let mut target_exponents = vec![0_usize; target_rank];
+        target_exponents.fill(0);
         for source_axis in (0..polynomial.dimensions().len()).rev() {
             let dimension = polynomial.dimensions()[source_axis];
             let exponent = remaining % dimension;

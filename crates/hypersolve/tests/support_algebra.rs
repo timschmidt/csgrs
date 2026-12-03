@@ -15,24 +15,29 @@ use hypersolve::{
     AlgebraicRootRepresentation, BivariatePolynomial, DenseTensorPolynomial, TrivariatePolynomial,
 };
 
+/// Lift a signed integer to an exact scalar for a coefficient or test point.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct a reduced exact ratio with a nonzero fixture denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Require a stored rational result so coefficient comparisons can use exact fraction equality.
 fn rational(value: &Real) -> Rational {
     value
         .exact_rational()
         .expect("oracle values stay exact rationals")
 }
 
+/// Check equality of two stored fractions by comparing their extracted rational values.
 fn assert_equal(left: &Real, right: &Real) {
     assert_eq!(rational(left), rational(right));
 }
 
+/// Ask the strict solver predicate for a sign, leaving an unresolved expression undecided.
 fn strict_sign(value: &Real) -> Option<hypersolve::PredicateSign> {
     hypersolve::classify_real_sign_predicate(value, hypersolve::PredicatePolicy::STRICT).value()
 }
@@ -46,8 +51,10 @@ fn assert_zero(value: &Real) {
     assert_eq!(strict_sign(value), Some(hypersolve::PredicateSign::Zero));
 }
 
+/// Distinct rational evaluation points in the order used by the power-grid fixtures.
 const NODES: [(i64, u64); 6] = [(0, 1), (1, 1), (-1, 1), (2, 1), (1, 2), (-3, 1)];
 
+/// Take the first requested rational evaluation points from the six distinct fixture nodes.
 fn nodes(count: usize) -> Vec<Real> {
     NODES[..count]
         .iter()
@@ -55,10 +62,12 @@ fn nodes(count: usize) -> Vec<Real> {
         .collect()
 }
 
+/// Form a nonnegative integer power by repeated multiplication, using the empty product at exponent zero.
 fn power(base: &Real, exponent: usize) -> Real {
     (0..exponent).fold(Real::one(), |product, _| product * base)
 }
 
+/// Evaluate ascending univariate coefficients as a sum of exact monomials.
 fn eval1(coefficients: &[Real], x: &Real) -> Real {
     coefficients
         .iter()
@@ -68,6 +77,7 @@ fn eval1(coefficients: &[Real], x: &Real) -> Real {
         })
 }
 
+/// Sum the present terms of a ragged bivariate power grid at (s, t).
 fn eval2(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
     let mut sum = Real::zero();
     for (i, row) in polynomial.coefficients.iter().enumerate() {
@@ -78,6 +88,7 @@ fn eval2(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
     sum
 }
 
+/// Sum each stored trivariate coefficient times the corresponding three coordinate powers.
 fn eval3(polynomial: &TrivariatePolynomial, point: [&Real; 3]) -> Real {
     let mut sum = Real::zero();
     for (i, rows) in polynomial.coefficients.iter().enumerate() {
@@ -100,6 +111,7 @@ fn exponents(dimensions: &[usize], mut index: usize) -> Vec<usize> {
     exponents
 }
 
+/// Evaluate a tensor on one coordinate per axis by decoding every coefficient index.
 fn eval_dense(polynomial: &DenseTensorPolynomial, point: &[Real]) -> Real {
     assert_eq!(point.len(), polynomial.dimensions().len());
     polynomial
@@ -117,6 +129,7 @@ fn eval_dense(polynomial: &DenseTensorPolynomial, point: &[Real]) -> Real {
         })
 }
 
+/// Build a rectangular trivariate power grid spanning the listed terms and add coincident monomials.
 fn tri(terms: &[(Real, [usize; 3])]) -> TrivariatePolynomial {
     let mut dimensions = [1_usize; 3];
     for (_, exponents) in terms {
@@ -132,19 +145,52 @@ fn tri(terms: &[(Real, [usize; 3])]) -> TrivariatePolynomial {
     TrivariatePolynomial { coefficients }
 }
 
+/// Build a row-major fixture from bounded exponent tuples and sum repeated monomials.
 fn dense(dimensions: &[usize], terms: &[(Real, &[usize])]) -> DenseTensorPolynomial {
-    let count = dimensions.iter().product();
-    let mut coefficients = vec![Real::zero(); count];
+    tensor_from_fixture_terms(dimensions, terms)
+        .expect("each fixture monomial fits the declared shape")
+}
+
+/// Assemble the fixture's exact terms, declining an invalid shape or any power tuple outside it.
+fn tensor_from_fixture_terms(
+    dimensions: &[usize],
+    terms: &[(Real, &[usize])],
+) -> Option<DenseTensorPolynomial> {
+    if dimensions.contains(&0) {
+        return None;
+    }
+    let count = dimensions
+        .iter()
+        .try_fold(1_usize, |n, extent| n.checked_mul(*extent))?;
+    let mut coefficients = Vec::new();
+    coefficients.try_reserve_exact(count).ok()?;
+    coefficients.resize(count, Real::zero());
     for (value, exponents) in terms {
-        let index = exponents
-            .iter()
-            .zip(dimensions)
-            .fold(0, |index, (exponent, dimension)| {
-                index * dimension + exponent
-            });
+        if exponents.len() != dimensions.len() {
+            return None;
+        }
+        let mut index = 0;
+        for (&power, &extent) in exponents.iter().zip(dimensions) {
+            if power >= extent {
+                return None;
+            }
+            index = index * extent + power;
+        }
         coefficients[index] += value;
     }
-    DenseTensorPolynomial::try_new(dimensions.to_vec(), coefficients).unwrap()
+    DenseTensorPolynomial::try_new(dimensions.to_vec(), coefficients)
+}
+
+/// Reject monomials that would alias an in-range coefficient by carrying a power or truncating a tuple.
+#[test]
+fn dense_fixture_monomials_must_fit_each_axis() {
+    for powers in [&[0, 2][..], &[1], &[0, 0, 1]] {
+        assert!(tensor_from_fixture_terms(&[2, 2], &[(r(1), powers)]).is_none());
+    }
+    assert!(tensor_from_fixture_terms(&[0], &[]).is_none());
+    assert!(tensor_from_fixture_terms(&[usize::MAX, 2], &[]).is_none());
+    let sum = dense(&[2, 2], &[(r(2), &[1, 0]), (r(3), &[1, 0])]);
+    assert_eq!(sum.coefficients(), &[r(0), r(0), r(5), r(0)]);
 }
 
 /// sin(e + 1) - sin(e)cos(1) - cos(e)sin(1): exactly zero, but outside the
@@ -186,14 +232,17 @@ fn b_squares() -> Vec<(Real, Real)> {
     .collect()
 }
 
+/// Construct the first trivariate radicand x + 1, independent of y and z.
 fn radicand_a() -> TrivariatePolynomial {
     tri(&[(r(1), [0, 0, 0]), (r(1), [1, 0, 0])])
 }
 
+/// Construct the second trivariate radicand y + 4, independent of x and z.
 fn radicand_b() -> TrivariatePolynomial {
     tri(&[(r(4), [0, 0, 0]), (r(1), [0, 1, 0])])
 }
 
+/// Evaluate both polynomial parts at the point and supply the signed value of the first root.
 fn value1(
     expression: &SquareRootExpression<TrivariatePolynomial>,
     point: [&Real; 3],
@@ -202,6 +251,7 @@ fn value1(
     eval3(&expression.rational, point) + root * eval3(&expression.radical, point)
 }
 
+/// Evaluate all four polynomial parts with the supplied signed pair of roots, including their product.
 fn value2(
     expression: &TwoSquareRootExpression<TrivariatePolynomial>,
     point: [&Real; 3],
@@ -214,6 +264,7 @@ fn value2(
         + first_root * second_root * eval3(&expression.product, point)
 }
 
+/// Evaluate arithmetic on both sheets of √(x+1), compare the norm to their product, and reject mixed tensor ranks.
 #[test]
 fn square_root_expressions_respect_both_conjugate_branches() {
     // e1 = (1 + x - yz) + (2 - y) sqrt(A), e2 = (z + xy) + (1/2 + xz) sqrt(A).
@@ -276,6 +327,7 @@ fn square_root_expressions_respect_both_conjugate_branches() {
     assert!(SquareRootExpression::linear_combination(&[(&left, &two), (&right, &two)]).is_none());
 }
 
+/// Check two-generator arithmetic on four sheets and take the product over the second generator at each first-root sign.
 #[test]
 fn two_square_root_expressions_respect_all_four_conjugate_branches() {
     // t1 = (1 + xz) + (2 - y) sqrt(A) + (x + z) sqrt(B) + (1/3) sqrt(A) sqrt(B).
@@ -345,6 +397,7 @@ fn two_square_root_expressions_respect_all_four_conjugate_branches() {
     assert!(left.multiply_rational(&rank_three).is_none());
 }
 
+/// Assign four dense coefficient tensors in the order 1, √A, √B, √A√B.
 fn dense_expression(
     parts: [DenseTensorPolynomial; 4],
 ) -> TwoSquareRootExpression<DenseTensorPolynomial> {
@@ -357,6 +410,7 @@ fn dense_expression(
     }
 }
 
+/// Evaluate the dense tensors on a point and combine them with the two chosen root signs.
 fn dense_value(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     point: &[Real],
@@ -382,6 +436,7 @@ fn double_squares() -> Vec<(Real, Real, Real)> {
     ]
 }
 
+/// Check dense products, squares and norms at rational t for which both t+1 and t+4 have rational square roots.
 #[test]
 fn dense_radical_arithmetic_matches_conjugate_values() {
     // Univariate parts in t with radicands A = t + 1 and B = t + 4.
@@ -458,6 +513,7 @@ fn dense_radical_arithmetic_matches_conjugate_values() {
     }
 }
 
+/// Require stored zero or one only when every component has the corresponding rational coefficients.
 #[test]
 fn dense_two_root_expressions_detect_stored_constants() {
     let zero = DenseTensorPolynomial::zero(vec![2, 2]).unwrap();
@@ -494,6 +550,7 @@ fn dense_two_root_expressions_detect_stored_constants() {
     assert!(!hidden_one.is_stored_one());
 }
 
+/// Check each component after reducing the source axes at 1/2, both conjugates of √2, or the tuple (1/2, −3).
 #[test]
 fn dense_two_root_reductions_preserve_values_at_selected_roots() {
     // Parts over (x, t): source axis x, output axis t.
@@ -574,6 +631,7 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
     }
 }
 
+/// Compare projections at x = 1/2 with products over the signs of the generators present in each expression.
 #[test]
 fn dense_projection_is_the_product_of_every_conjugate_sheet() {
     let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2));
@@ -664,6 +722,7 @@ fn dense_projection_is_the_product_of_every_conjugate_sheet() {
     assert!(full.projection(&a, &b, &[]).is_none());
 }
 
+/// Check ragged padding, constant-axis lifting, coefficient slicing, differentiation and substitution against power sums.
 #[test]
 fn dense_tensor_axis_helpers_preserve_polynomial_values() {
     // P(x, y) = 1 - 2y + x y^2 + 3x.
@@ -776,6 +835,22 @@ fn dense_tensor_axis_helpers_preserve_polynomial_values() {
     assert!(!dense_tensor_is_stored_zero(&hidden));
 }
 
+/// Reject a rank whose extent vector cannot fit, then embed the same scalar at
+/// rank zero and at a positive rank with no source axes.
+#[test]
+fn scalar_embedding_rejects_unrepresentable_rank_and_retries() {
+    let scalar = DenseTensorPolynomial::try_new(vec![], vec![r(7)]).unwrap();
+    assert!(dense_tensor_embed_axes(&scalar, usize::MAX, &[]).is_none());
+    assert_eq!(
+        dense_tensor_embed_axes(&scalar, 0, &[]),
+        Some(scalar.clone())
+    );
+    let constant = dense_tensor_embed_axes(&scalar, 3, &[]).unwrap();
+    assert_eq!(constant.dimensions(), &[1, 1, 1]);
+    assert_eq!(constant.coefficients(), &[r(7)]);
+}
+
+/// Check reordered and identified axes by substitution, then evaluate a polynomial packed from coefficients of different lengths.
 #[test]
 fn dense_tensor_embedding_and_packing_compose_axes() {
     // P(u, v) = 2 + u v - 3v^2 placed on target axes (2, 0) of rank three.
@@ -823,6 +898,7 @@ fn dense_tensor_embedding_and_packing_compose_axes() {
     assert!(dense_tensor_from_polynomial_coefficients(&[&c0, &polynomial]).is_none());
 }
 
+/// Check tuple and free-output remainders at the selected coordinates and reject a required division with undecided leading sign.
 #[test]
 fn selected_root_tensor_reductions_preserve_values_at_the_root() {
     // P(x, y, t) of degree two in each source axis.
@@ -888,6 +964,7 @@ fn selected_root_tensor_reductions_preserve_values_at_the_root() {
     assert!(dense_reduce_selected_root_relations(pair, std::slice::from_ref(&undecided)).is_none());
 }
 
+/// Check direct and normalized rational recovery, including a trigonometric unit and two irrational controls.
 #[test]
 fn rational_tensor_constants_require_an_exact_rational_value() {
     assert_equal(&rational_tensor_constant(&q(3, 4)).unwrap(), &q(3, 4));
@@ -909,6 +986,7 @@ fn assert_eigen_relation(matrix: &[Real], degree: usize, root: &Real, value: &Re
     }
 }
 
+/// Test numerator and denominator multiplication separately using the root power vectors of two factored source equations.
 #[test]
 fn quotient_ring_matrices_multiply_by_the_map_at_every_root() {
     // (x - 1)(x + 2)(2x - 3) = 2x^3 - x^2 - 7x + 6 with three rational roots.
@@ -960,12 +1038,14 @@ fn quotient_ring_matrices_multiply_by_the_map_at_every_root() {
     );
 }
 
+/// Compute a small fixture binomial coefficient by the exact multiplicative recurrence for 0 ≤ k ≤ n.
 fn binomial(n: usize, k: usize) -> Rational {
     (0..k).fold(Rational::one(), |value, index| {
         value * Rational::new((n - index) as i64) / Rational::new((index + 1) as i64)
     })
 }
 
+/// Translate a decided strict sign into the scalar sign type used by the Bernstein oracle.
 fn real_sign(value: &Real) -> RealSign {
     match strict_sign(value).expect("oracle signs are certified") {
         hypersolve::PredicateSign::Negative => RealSign::Negative,
@@ -1004,6 +1084,7 @@ fn expected_bernstein_signs(
     (signs, real_sign(power_basis.last().unwrap()))
 }
 
+/// Check local control signs and the leading sign against the product over all roots, including a vanishing control and inconclusive enclosures.
 #[test]
 fn determinant_bernstein_signs_match_the_eigenvalue_product() {
     // Over x^2 - 2 with y = x: det(N - yD) = (sqrt 2 - y)(-sqrt 2 - y) = y^2 - 2.

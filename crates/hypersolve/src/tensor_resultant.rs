@@ -1151,7 +1151,7 @@ pub(crate) fn compact_exact_coefficients(mut coefficients: Vec<Real>) -> Vec<Rea
 }
 
 /// Reserve the caller's requested rank before filling each new axis with its constant term.
-fn unit_extents(rank: usize) -> Option<Vec<usize>> {
+pub(crate) fn unit_extents(rank: usize) -> Option<Vec<usize>> {
     let mut dimensions = Vec::new();
     dimensions.try_reserve_exact(rank).ok()?;
     dimensions.resize(rank, 1);

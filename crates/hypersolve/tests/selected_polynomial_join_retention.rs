@@ -317,13 +317,10 @@ fn replay_in_child(case: &str, input: &str, wire: &str, receipt: &str) {
         "{stdout}{}",
         String::from_utf8_lossy(&child.stderr)
     );
-    let prefix = format!("test {case} ... ");
-    let records: Vec<_> = stdout
-        .lines()
-        .map(|line| line.strip_prefix(&prefix).unwrap_or(line))
-        .filter(|line| line.starts_with("JOIN_REPLAY "))
-        .collect();
-    assert_eq!(records, [receipt]);
+    assert_eq!(
+        replay_record::unique(&stdout, case, "JOIN_REPLAY "),
+        Some(receipt)
+    );
 }
 
 /// Both images must reference the same join and the last two values must
@@ -1091,3 +1088,7 @@ fn equal_generator_reduction_replays_fresh_with_original_selections_and_retries(
 #[path = "support/replay_binary.rs"]
 /// Locate the native libtest or its configured WASI replay driver.
 mod replay_binary;
+
+/// Extract a unique evidence record from the selected replay process.
+#[path = "support/replay_record.rs"]
+mod replay_record;

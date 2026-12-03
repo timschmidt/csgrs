@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dense tensor axis embedding (2026-12-03)
+
+`hypersolve::tensor_support::dense_tensor_embed_axes` now returns `None`
+when the requested target rank cannot fit in a vector or the allocator refuses
+the dimensions, coefficient buffer or exponent workspace. Previously an
+unrepresentable rank could panic even for a scalar. Callers can retry with
+a representable rank. A scalar embedded at rank zero still has its original
+coefficient.
+
 ## Recursive quadratic field source evidence (2026-12-03)
 
 Recompute recursive field enclosures and signs that used a separately supplied
