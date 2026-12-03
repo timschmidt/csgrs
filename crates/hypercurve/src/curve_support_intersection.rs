@@ -2130,6 +2130,45 @@ impl Pair<'_> {
     }
 }
 
+/// Counts one self context per span plus its unordered pairs with other spans.
+/// Halving the even factor first preserves representable triangular counts.
+fn self_span_pair_count(count: usize, family: CurveFamily2) -> ExactCurveResult<usize> {
+    let factors = if count.is_multiple_of(2) {
+        [count / 2, count + 1]
+    } else {
+        [count, count.div_ceil(2)]
+    };
+    checked_span_pair_count(factors, [family; 2])
+}
+
+/// The triangular result can fit even when the undivided product wraps.
+#[test]
+fn self_span_pair_count_preserves_the_last_representable_products() {
+    let family = CurveFamily2::Nurbs;
+    let power = 1usize << (usize::BITS / 2);
+    // n(n+1)/2 fits exactly through floor((sqrt(1+8*usize::MAX)-1)/2).
+    let last = (((1 + 8 * usize::MAX as u128).isqrt() - 1) / 2) as usize;
+    for n in [
+        0,
+        1,
+        2,
+        power - 1,
+        power,
+        power + 1,
+        last,
+        last + 1,
+        usize::MAX,
+    ] {
+        let wide = n as u128;
+        let expected = usize::try_from(wide * (wide + 1) / 2);
+        match expected {
+            Ok(exact) => assert_eq!(self_span_pair_count(n, family), Ok(exact)),
+            Err(_) => assert!(matches!(self_span_pair_count(n, family),
+                Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::StorageUnavailable)),
+        }
+    }
+}
+
 /// Self-incidence for one curve, excluding the identity diagonal.
 ///
 /// Each span's own incidence divides the diagonal before projection and
@@ -2144,6 +2183,7 @@ pub(super) fn self_intersections(
 ) -> ExactCurveResult<CurveIntersectionResult2> {
     let spans = spans(curve, policy)?;
     let family = curve.family();
+    let count = self_span_pair_count(spans.len(), family)?;
     let mut result = Evidence::default();
     for (index, span) in spans.iter().enumerate() {
         span_self_intersections(
@@ -2178,7 +2218,7 @@ pub(super) fn self_intersections(
                 .extend(pair_result.parameter_components);
         }
     }
-    Ok(result.publish(spans.len() * (spans.len() + 1) / 2))
+    Ok(result.publish(count))
 }
 
 fn span_self_intersections(
@@ -2417,9 +2457,11 @@ pub(super) fn intersect(
     }
     let first_spans = spans(first, policy)?;
     let second_spans = spans(second, policy)?;
-    debug_assert!(
-        prepared.is_none_or(|pairs| pairs.len() == first_spans.len() * second_spans.len())
-    );
+    let count = checked_span_pair_count(
+        [first_spans.len(), second_spans.len()],
+        [first.family(), second.family()],
+    )?;
+    debug_assert!(prepared.is_none_or(|pairs| pairs.len() == count));
     let mut result = Evidence::default();
     for (first_index, first) in first_spans.iter().enumerate() {
         for (second_index, second) in second_spans.iter().enumerate() {
@@ -2435,7 +2477,7 @@ pub(super) fn intersect(
             )?;
         }
     }
-    Ok(result.publish(first_spans.len() * second_spans.len()))
+    Ok(result.publish(count))
 }
 
 impl Evidence {

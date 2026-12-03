@@ -1,12 +1,14 @@
-#![cfg(feature = "dispatch-trace")]
-mod support;
+//! Couples public geometric results to the dispatch observations made during each query.
 
+#![cfg(feature = "dispatch-trace")]
 use hypercurve::{BulgeVertex2, Contour2, LineSeg2, Point2, Real, StraightSkeletonStage2};
 
+/// Constructs an exact point from integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// The perpendicular diameters meet at the origin halfway along each source segment.
 #[test]
 fn public_curve_query_emits_correlated_exact_path_trace() {
     let horizontal = LineSeg2::try_new(p(-4, 0), p(4, 0)).unwrap();
@@ -15,7 +17,16 @@ fn public_curve_query_emits_correlated_exact_path_trace() {
     hyperreal::dispatch_trace::reset();
     let relation =
         hyperreal::dispatch_trace::with_recording(|| horizontal.intersect_line(&vertical)).unwrap();
-    assert!(!matches!(relation, hypercurve::LineLineIntersection::None));
+    let half = (Real::one() / Real::from(2)).unwrap();
+    assert_eq!(
+        relation,
+        hypercurve::LineLineIntersection::Point {
+            point: p(0, 0),
+            a_param: half.clone(),
+            b_param: half,
+            kind: hypercurve::IntersectionKind::Crossing,
+        }
+    );
 
     let snapshot = hyperreal::dispatch_trace::take_trace();
     let summary = snapshot.correlation_summary();
@@ -27,6 +38,7 @@ fn public_curve_query_emits_correlated_exact_path_trace() {
     );
 }
 
+/// Importing the rectangle preserves all four directed lines, including the closing edge.
 #[test]
 fn public_finite_ring_import_emits_correlated_exact_path_trace() {
     hyperreal::dispatch_trace::reset();
@@ -34,13 +46,22 @@ fn public_finite_ring_import_emits_correlated_exact_path_trace() {
         Contour2::from_finite_ring(&[[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]])
     })
     .unwrap();
-    assert_eq!(import.len(), 4);
+    let corners = [p(0, 0), p(4, 0), p(4, 3), p(0, 3)];
+    assert_eq!(import.len(), corners.len());
+    for (i, segment) in import.segments().iter().enumerate() {
+        let hypercurve::Segment2::Line(line) = segment else {
+            panic!("the finite ring contains only straight edges");
+        };
+        assert_eq!(line.start(), &corners[i]);
+        assert_eq!(line.end(), &corners[(i + 1) % corners.len()]);
+    }
 
     let snapshot = hyperreal::dispatch_trace::take_trace();
     let summary = snapshot.correlation_summary();
     assert!(summary.dispatch_events > 0 || summary.rational_temporaries > 0);
 }
 
+/// The reflex corners of this contour exercise exact predicates through skeleton completion.
 #[test]
 fn public_straight_skeleton_emits_correlated_exact_path_trace() {
     let contour = Contour2::from_bulge_vertices(&[
@@ -69,8 +90,7 @@ fn public_straight_skeleton_emits_correlated_exact_path_trace() {
     );
 }
 
-/// A Boolean of a many-carrier region with a small one prepares only the
-/// pair operands of carrier pairs that survive the broad phase.
+/// In a union of seventeen capsules, only caps near the overlap need a pair operand.
 #[test]
 fn boolean_prepares_only_carriers_of_surviving_pairs() {
     use hypercurve::{BooleanOp, CurvePoint2, CurveRegion2, RegionPointLocation};

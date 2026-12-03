@@ -963,6 +963,62 @@ fn periodic_nurbs_knot_removal_preserves_period_and_wrapped_image() {
     }
 }
 
+/// Two continuous spans share one endpoint control. A full interior knot
+/// keeps both controls, even at the last addressable vector length.
+#[test]
+fn nurbs_degree_elevation_storage_accounts_for_knot_discontinuities() {
+    let max = (isize::MAX as usize) / size_of::<crate::HomogeneousControl2>();
+    let discontinuous = NurbsCurve2::try_new(
+        1,
+        vec![p(0, 0), p(1, 0), p(3, 0), p(4, 0)],
+        vec![r(1); 4],
+        vec![r(0), r(0), r(1), r(1), r(2), r(2)],
+    )
+    .unwrap();
+    for (curve, extra) in [(quadratic_nurbs(), 1), (discontinuous, 2)] {
+        // Check dimensions alone so the largest admissible net is never allocated.
+        let last = (max - extra) / 2;
+        assert_eq!(
+            curve.check_elevated_net_capacity(last, &CurveContext::STRICT),
+            Ok(())
+        );
+        assert!(
+            matches!(curve.check_elevated_net_capacity(last + 1, &CurveContext::STRICT),
+            Err(ExactCurveError::Blocked(b)) if b.reason() == crate::UncertaintyReason::StorageUnavailable)
+        );
+    }
+}
+
+/// A span can fit on its own while the assembled two-span net exceeds the
+/// platform's vector length. Both policies must preserve the source for retry.
+#[test]
+fn nurbs_degree_elevation_checks_assembled_storage_before_elevating_spans() {
+    let max_controls = (isize::MAX as usize) / size_of::<crate::HomogeneousControl2>();
+    let curve = quadratic_nurbs();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for target in [usize::MAX, max_controls / 2 + 1] {
+            let error = curve
+                .elevated_to_degree_with_policy(target, &policy)
+                .unwrap_err();
+            assert_eq!(error.operation(), CurveOperation2::DegreeElevation);
+            assert_eq!(error.family(), Some(CurveFamily2::Nurbs));
+            assert!(matches!(error, ExactCurveError::Blocked(b)
+                if b.reason() == crate::UncertaintyReason::StorageUnavailable));
+        }
+        let elevated = curve
+            .elevated_to_degree_with_policy(3, &policy)
+            .unwrap()
+            .into_value();
+        assert_eq!(elevated.degree(), 3);
+        for knot in [r(0), r(1), r(2)] {
+            assert_eq!(
+                elevated.point_at(&knot).unwrap(),
+                curve.point_at(&knot).unwrap()
+            );
+        }
+    }
+}
+
 #[test]
 fn nurbs_degree_elevation_retains_exact_span_image_intervals_and_source() {
     let curve = NurbsCurve2::try_new_with_policy(

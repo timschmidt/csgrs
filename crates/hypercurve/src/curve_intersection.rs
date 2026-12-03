@@ -31,7 +31,7 @@ use crate::rational_bezier_general::{
 };
 use crate::{
     ArcArcIntersection, BezierParameter2, BezierParameterRange2, CircleCircleRelation,
-    CircularArc2, Classification, Curve2, CurveContext, CurveError, CurveGeometry2,
+    CircularArc2, Classification, Curve2, CurveContext, CurveError, CurveFamily2, CurveGeometry2,
     CurveOperation2, CurveOutcome, CurveParameter2, CurveParameterRange2, CurvePoint2, CurveResult,
     CurveSpanRange2, ExactCurveError, ExactCurveResult, LineArcIntersection,
     LineArcIntersectionPoint, LineArcOrder, LineLineIntersection, ParamRange, Point2,
@@ -927,17 +927,82 @@ enum NativeArcIntersectionDispatch {
     },
 }
 
+/// One cell of the retained Cartesian table, indexed in first-span-major order.
 #[derive(Debug)]
 enum PreparedRationalPair {
-    Rational(RationalBezierIntersectionContext),
+    /// Two promoted spans with reusable exact candidate and contact computations.
+    Rational(
+        /// The span kernel may already have certified the pair disjoint.
+        RationalBezierIntersectionContext,
+    ),
+    /// Positive-length overlap established by a shared injective source chart.
     RetainedLineageOverlap {
+        /// Ascending bounds in the first span’s local chart.
         first_range: ParamRange,
+        /// Second-span parameters corresponding to the first bounds in order.
         second_range: ParamRange,
+        /// Relative traversal of the common image.
         orientation: CurveOverlapOrientation2,
     },
-    Blocked(UncertaintyReason),
+    /// Evidence for an undecided pair retains the indices of both spans.
+    Blocked(
+        /// The specific unresolved predicate, representation or resource condition.
+        UncertaintyReason,
+    ),
 }
 
+/// Attributes an unrepresentable pair count or failed pair-table reservation to both operands.
+fn span_pair_storage_error(families: [CurveFamily2; 2]) -> ExactCurveError {
+    ExactCurveError::blocked_pair(
+        CurveOperation2::Intersection,
+        families[0],
+        families[1],
+        UncertaintyReason::StorageUnavailable,
+    )
+}
+
+/// Counts the Cartesian product without losing high bits on narrow targets.
+fn checked_span_pair_count(
+    counts: [usize; 2],
+    families: [CurveFamily2; 2],
+) -> ExactCurveResult<usize> {
+    counts[0]
+        .checked_mul(counts[1])
+        .ok_or_else(|| span_pair_storage_error(families))
+}
+
+/// Counts the promoted span pairs recorded by native dispatch, including pairs skipped by its kernel.
+fn native_span_pair_count(
+    first: &Curve2,
+    second: &Curve2,
+    policy: &CurveContext,
+) -> ExactCurveResult<usize> {
+    checked_span_pair_count(
+        [
+            first
+                .native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?
+                .len(),
+            second
+                .native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?
+                .len(),
+        ],
+        [first.family(), second.family()],
+    )
+}
+
+/// Reserves the complete row-major rational pair table before preparing its first entry.
+fn reserve_rational_pairs(
+    counts: [usize; 2],
+    families: [CurveFamily2; 2],
+) -> ExactCurveResult<Vec<PreparedRationalPair>> {
+    let mut pairs = Vec::new();
+    pairs
+        .try_reserve_exact(checked_span_pair_count(counts, families)?)
+        .map_err(|_| span_pair_storage_error(families))?;
+    Ok(pairs)
+}
+
+/// Builds one entry per span pair, preserving source order, retained overlap and typed blockers.
 fn prepare_rational_pairs(
     first_curve: &Curve2,
     second_curve: &Curve2,
@@ -972,7 +1037,10 @@ fn prepare_rational_pairs(
         _ => None,
     };
     let shares_injective_lineage = first_curve.shares_certified_parameter_lineage(second_curve);
-    let mut pairs = Vec::with_capacity(first_evaluators.len() * second_evaluators.len());
+    let mut pairs = reserve_rational_pairs(
+        [first_evaluators.len(), second_evaluators.len()],
+        [first_curve.family(), second_curve.family()],
+    )?;
     for (first_span_index, first) in first_evaluators.iter().enumerate() {
         for (second_span_index, second) in second_evaluators.iter().enumerate() {
             let retained_overlap = if shares_injective_lineage {
@@ -1104,12 +1172,7 @@ fn certified_singleton_aabb_intersection(
     }
     Ok(Some(CurveIntersectionResult2 {
         data: Arc::new(CurveIntersectionResultData {
-            span_pair_count: first
-                .native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?
-                .len()
-                * second
-                    .native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?
-                    .len(),
+            span_pair_count: native_span_pair_count(first, second, policy)?,
             contacts: contacts.into(),
             overlaps: Arc::from([]),
             blockers: Arc::from([]),
@@ -2139,7 +2202,10 @@ fn native_arc_parameter_error(curve: &Curve2, cause: CurveError) -> ExactCurveEr
 
 impl Curve2 {
     /// Computes exact contact, overlap, and blocker evidence against another
-    /// curve immediately.
+    /// curve immediately. Rational multi-span dispatch reserves one entry
+    /// per span pair, including pairs later rejected by certified bounds.
+    /// An unrepresentable count or failed pair-table reservation returns
+    /// a `StorageUnavailable` blocker identifying both families.
     pub fn intersect_curve(
         &self,
         other: &Self,
@@ -2435,18 +2501,7 @@ impl CurveIntersectionContext {
                 if let Some((order, arc, relation)) =
                     native_line_arc_intersection(first, second, policy)?
                 {
-                    let span_pair_count = first
-                        .native_bezier_fragments_for_operation(
-                            policy,
-                            CurveOperation2::Intersection,
-                        )?
-                        .len()
-                        * second
-                            .native_bezier_fragments_for_operation(
-                                policy,
-                                CurveOperation2::Intersection,
-                            )?
-                            .len();
+                    let span_pair_count = native_span_pair_count(first, second, policy)?;
                     (
                         span_pair_count,
                         CurveIntersectionDispatch::NativeLineArc {
@@ -2463,18 +2518,7 @@ impl CurveIntersectionContext {
                         batch_cache.as_deref_mut(),
                     )? {
                         Some(native) => {
-                            let span_pair_count = first
-                                .native_bezier_fragments_for_operation(
-                                    policy,
-                                    CurveOperation2::Intersection,
-                                )?
-                                .len()
-                                * second
-                                    .native_bezier_fragments_for_operation(
-                                        policy,
-                                        CurveOperation2::Intersection,
-                                    )?
-                                    .len();
+                            let span_pair_count = native_span_pair_count(first, second, policy)?;
                             let dispatch = match native {
                                 NativeArcIntersectionDispatch::Points {
                                     first_arc,
@@ -2522,26 +2566,22 @@ impl CurveIntersectionContext {
                                     policy,
                                     CurveOperation2::Intersection,
                                 )?;
-                                let span_pair_count =
-                                    first_evaluators.len() * second_evaluators.len();
                                 let circle_relation = match batch_cache.as_deref_mut() {
                                     Some(cache) => {
                                         cache.circular_support_relation(first, second, policy)?
                                     }
                                     None => None,
                                 };
-                                let dispatch = CurveIntersectionDispatch::RationalPairs(
-                                    prepare_rational_pairs(
-                                        first,
-                                        second,
-                                        first_evaluators,
-                                        second_evaluators,
-                                        policy,
-                                        circle_relation.as_ref(),
-                                        batch_cache,
-                                    )?,
-                                );
-                                (span_pair_count, dispatch)
+                                let pairs = prepare_rational_pairs(
+                                    first,
+                                    second,
+                                    first_evaluators,
+                                    second_evaluators,
+                                    policy,
+                                    circle_relation.as_ref(),
+                                    batch_cache,
+                                )?;
+                                (pairs.len(), CurveIntersectionDispatch::RationalPairs(pairs))
                             }
                         }
                     }
@@ -3657,6 +3697,29 @@ mod native_dispatch_tests {
 
     fn point(x: i8, y: i8) -> Point2 {
         Point2::from_values(x, y)
+    }
+
+    /// Count overflow and an unaddressable element layout both retain the
+    /// ordered families. An empty product requires no storage.
+    #[test]
+    fn span_pair_storage_checks_counts_and_element_layout() {
+        let families = [CurveFamily2::RationalBezier, CurveFamily2::Nurbs];
+        for counts in [[usize::MAX, 2], [usize::MAX, 1]] {
+            assert!(matches!(reserve_rational_pairs(counts, families),
+                Err(ExactCurveError::Blocked(b)) if b.operation() == CurveOperation2::Intersection
+                    && b.family() == Some(families[0]) && b.counterpart_family() == Some(families[1])
+                    && b.reason() == UncertaintyReason::StorageUnavailable));
+        }
+        assert!(
+            reserve_rational_pairs([usize::MAX, 0], families)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            checked_span_pair_count([usize::MAX, 1], families),
+            Ok(usize::MAX)
+        );
+        assert!(reserve_rational_pairs([2, 3], families).unwrap().capacity() >= 6);
     }
 
     #[test]

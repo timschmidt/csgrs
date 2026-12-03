@@ -5363,6 +5363,133 @@ fn injective_test_carrier() -> RegionCarrier {
     }
 }
 
+/// A selected trim keeps source-order endpoint images during eager preparation,
+/// even when the boundary traverses it backwards. Losing those images must
+/// surface at preparation time in either builder, including with no partner.
+#[test]
+fn selected_bezier_carrier_preparation_precedes_pair_scheduling() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let selected =
+            CurveParameter2::from_selected_fiber(exact_selected_fiber_parameter_for_test(
+                sqrt_half_parameter(&policy),
+                half.clone(),
+                &policy,
+            ));
+        let range = CurveParameterRange2::new_validated(selected, Real::one().into());
+        let start = CurvePoint2::from(Point2::new(half, Real::zero()));
+        let end = CurvePoint2::from(pt!(1, 0));
+        let trim = crate::bezier_split::BezierSelectedFiberFragment2::new(
+            BezierSelectedFiberSource2::Rational(rational_line(0, 1)),
+            range.clone(),
+            start.clone(),
+            end.clone(),
+        )
+        .reversed();
+        let mut carrier = build_parameterized_carrier(
+            &BezierSplitFragment2::SelectedFiber(trim),
+            CurveRegionBooleanOperand2::First,
+            0,
+            0,
+            true,
+        );
+        assert!(carrier.reversed);
+        let carriers = [injective_test_carrier(), carrier.clone()];
+        let slots = prepare_bezier_carrier_curves(&carriers, &policy).unwrap();
+        assert!(slots[0].is_none());
+        let Some(BezierSplitFragment2::SelectedFiber(prepared)) =
+            slots[1].as_ref().unwrap().retained_fragment()
+        else {
+            panic!("the pair operand must retain its selected trim");
+        };
+        assert_eq!(prepared.range(), &range);
+        assert_eq!(prepared.start_point(), &start);
+        assert_eq!(prepared.end_point(), &end);
+        assert!(!prepared.is_reversed());
+
+        carrier.selected_fiber_endpoint_points = None;
+        let isolated = [carrier];
+        for result in [
+            build_cross_operand_carrier_pairs(&isolated, 1, &policy),
+            build_unary_carrier_pairs(&isolated, &policy),
+        ] {
+            assert!(matches!(
+                result,
+                Err(ExactCurveError::Invalid {
+                    operation: CurveOperation2::Boolean,
+                    family: Some(CurveFamily2::RationalBezier),
+                    cause: CurveError::Topology(_),
+                })
+            ));
+        }
+    }
+}
+
+/// A selected graph crossing an ordinary Bézier line needs both pair operands
+/// in either order. The polynomial restriction carries its original root selector.
+#[test]
+fn surviving_polynomial_bezier_pair_prepares_both_operands() {
+    use hypersolve::bivariate_topology::{
+        BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
+    };
+    // y=1/2-x meets the unit segment on the x-axis in its interior.
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let equation =
+        hypersolve::BivariatePolynomial::new(vec![vec![-half, Real::one()], vec![Real::one()]]);
+    let topology = decompose_bivariate_curve(
+        &equation,
+        &BivariateCurveDomain {
+            first: [Real::zero(), Real::one()],
+            second: [-Real::one(), Real::one()],
+        },
+        BivariateTopologyConfig::default(),
+    )
+    .unwrap();
+    let set = crate::PolynomialCurveSet2::from_topology(
+        topology,
+        hypersolve::AlgebraicFiberRootIsolationConfig::default(),
+    )
+    .unwrap();
+    let branch = set.graph_branch(0, 0).unwrap().polynomial_branch().unwrap();
+    let polynomial = build_parameterized_carrier(
+        &BezierSplitFragment2::Polynomial(Box::new(branch.clone())),
+        CurveRegionBooleanOperand2::Second,
+        0,
+        0,
+        true,
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for poly_index in [0, 1] {
+            let mut carriers = [polynomial.clone(), injective_test_carrier()];
+            carriers.swap(0, poly_index);
+            let mut slots = prepare_bezier_carrier_curves(&carriers, &policy).unwrap();
+            assert!(slots.iter().all(Option::is_none));
+            let pair = build_candidate_carrier_pair(
+                &carriers,
+                &mut slots,
+                0,
+                1,
+                &policy,
+                &mut CurveIntersectionBatchCache::default(),
+            )
+            .unwrap()
+            .unwrap();
+            assert!(matches!(pair.context, RegionCarrierPairContext::Common(_)));
+            let prepared = slots[poly_index]
+                .as_ref()
+                .unwrap()
+                .polynomial_branch()
+                .unwrap();
+            assert_eq!(prepared.topology().equation(), &equation);
+            assert_eq!(prepared.slab_index(), branch.slab_index());
+            assert_eq!(prepared.root_index(), branch.root_index());
+            let line = slots[1 - poly_index].as_ref().unwrap();
+            assert_eq!(line.start(), CurvePoint2::from(pt!(0, 0)));
+            assert_eq!(line.end(), CurvePoint2::from(pt!(1, 0)));
+        }
+    }
+}
+
 fn noninjective_test_carrier() -> RegionCarrier {
     RegionCarrier {
         operand: CurveRegionBooleanOperand2::First,

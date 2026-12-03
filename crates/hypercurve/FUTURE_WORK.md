@@ -2983,13 +2983,43 @@ query can certify tangency directly.
 
 Items H16–H20 of the 2026-10-22 research queue, rechecked at `d3d5e6ebef`. `PERFORMANCE.md` records the measurements.
 
-**Done: deferred Bezier carrier preparation (H18).** The pair builders prepare a Bezier carrier's top-level curve only when a Bezier-Bezier pair that survives the broad phase, or the carrier's self context, reads it. Before, a union of a board's copper aggregate with one feature prepared every carrier of the aggregate: 99% of the 256,000–554,000 cross-operand preparations per Easyduino board were never read, almost all of them in the CAM round-trip audit. Allocation calls fall 0.7–2.7% and the peak of live bytes up to 5.6% on the six boards, and nano's CAM audit runs 6.1% fewer instructions; findings are unchanged.
+**Deferred Bézier carrier preparation (H18).** Before scheduling pairs, both
+Boolean builders prepare Bézier carriers with selected endpoint images or a
+trim bound outside the ordinary Bézier parameter representation. This keeps
+preparation failures in input order even for an isolated carrier. Surviving
+Bézier/Bézier pairs and pairs with either operand on a selected polynomial
+branch prepare both operands for the common intersection kernel. Unary
+self-intersections also need an operand where injectivity remains unproved.
+Each builder reuses the prepared curve. On the six Easyduino boards measured
+in 2026-10, about 99% of the former cross-operand preparations went unused.
+The reported reductions in allocation calls (0.7–2.7%), peak live bytes
+(up to 5.6%) and Nano CAM instructions (6.1%) apply to that experiment.
 
-**Not changed: the degree-elevation cache (H16).** A kept source retains every intermediate degree: 1.2–1.9 MB at degree 64, against 42–207 KB for the target alone. The direct formula gives the same exact controls and is 2–17 times faster for one cold request of degree 32 or 64, but 1.7–8.4 times slower when degrees are requested in turn, and no real path elevates beyond degree 5. Revisit with bounded checkpoints if a caller requests high degrees.
+**Degree-elevation cache (H16).** A retained rational Bézier source keeps
+every intermediate degree. The H16 experiment measured 1.2–1.9 MB at degree
+64 against 42–207 kB for the target alone. Elevating a quadratic directly
+to degree 64 took 0.38 ms in one cold sample, compared with 3.87 ms through
+the cache. Computing each successive degree directly took 1.7–8.4 times
+as long as using the cache. The six boards issued no elevation requests.
+Degree five was the highest target reached by production callers in the
+surveyed unit tests. HyperBRep also exercises a degree-seven conic in its
+revolution and replay fixture. Rational Bézier and NURBS elevation
+check that the required vector layouts are addressable before computing
+intermediate degrees. These size checks give no practical memory or completion
+bound. Bounded checkpoints remain an open experiment for high-degree callers.
 
-**Not changed: shared Boolean selection views (H17).** No board makes a nontrivial `boolean_regions` call, and the fragment walk, cloning and graph construction that views would share are at most 2 of the 39–52 samples of the per-operation stage in the all-four bench. The output-dependent costs of that stage are open leads that also apply to single Booleans:
-- the coalescing pass asks every kept arc fragment for an exact line image (`retained_line_fragment_endpoints`, `fit_exact_line_image_with_policy`): half of the stage for two circles. A fragment of a certified circular conic carrier is never a line;
-- `retained_loops_have_pairwise_disjoint_bounds` (34% of the stage on nano) and line-run merging (55%).
+**Shared Boolean selection views (H17).** A nontrivial `boolean_regions` batch
+shares its intersection and split topology across selections. Each selection
+still constructs its own boundary. None of the six boards in the H17 survey
+made a nontrivial batch call. In the circles and elevated-circles benchmarks,
+the fragment walk, cloning and graph construction accounted for at most two of
+39–52 samples of the per-operation stage. The historical profiles identified
+two costs that also apply to single Booleans:
+
+- On two circles, testing retained arcs for an exact line image during
+  coalescing accounted for half the stage.
+- On Nano, testing loop boxes for pairwise disjointness accounted for 34%
+  of the stage and line merging for 55%.
 
 R11 (2026-10-25) tested retaining certified roles through strict, indexed
 directed-image coalescing. Repeated queries improved with identical exact rows
@@ -2999,7 +3029,15 @@ unproved. The candidate was removed; see
 Line-fit reuse between coalescing and all-line compaction, and the remaining
 cold role proof, are separate open experiments.
 
-**Not applicable: span-pair bounds (H19).** Region carriers are single spans, so region Booleans never form a span Cartesian product. Direct intersection of multi-span curves does, and already rejects certified-disjoint span pairs before building candidates: two 64-span cubic B-splines with 66 contacts intersect in 69 ms with 3.6 MB peak transient.
+**Rational span pairs (H19).** Each region carrier represents one boundary
+fragment. All rational pair tables traced on the H19 board workloads were
+1×1. Direct intersection of multi-span curves can reserve a full Cartesian
+table before individual rational kernels use certified-disjoint bounds to
+avoid candidate construction. The table keeps one entry even for a rejected
+pair. Count overflow and failed reservation report `StorageUnavailable`.
+The historical 64-by-64 cubic B-spline probe reported 66 contacts, 69 ms
+and 3.6 MB peak transient storage. It establishes no general limit on the
+cost of sparse intersections.
 
 **Open: retained scalar caches (H20/R17).** The earlier H20 report projection
 held 87.6 MiB. Its allocation-site attribution put Hypercurve structures at

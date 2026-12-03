@@ -208,19 +208,33 @@ enum RetainedPointProbeClassification {
     LoopParity,
 }
 
+/// A boundary fragment in its support chart, with traversal, loop identity
+/// and reusable rejection proofs for this arrangement.
 #[derive(Clone, Debug)]
 struct RegionCarrier {
+    /// Operand that contributed this fragment or query probe.
     operand: CurveRegionBooleanOperand2,
+    /// Source boundary loop index within that operand.
     loop_index: usize,
+    /// Position in the loop used to recognize authored adjacency.
     fragment_index: usize,
+    /// Family attributed to diagnostics for this carrier.
     family: CurveFamily2,
+    /// Supporting geometry against which cuts and contacts are evaluated.
     geometry: CurveSupport2,
+    /// Lower selected parameter in the support chart.
     start: CurveParameter2,
+    /// Upper selected parameter in the support chart.
     end: CurveParameter2,
+    /// Whether traversal follows decreasing source parameter.
     reversed: bool,
+    /// Whether material lies left of traversal when filled sides were requested.
     filled_side_is_left: bool,
+    /// Certified endpoint images in increasing source order for selected fibers and polynomial branches.
     selected_fiber_endpoint_points: Option<Arc<[CurvePoint2; 2]>>,
+    /// Cached outcome of the injectivity proof attempt. A negative answer retains self-pair work.
     image_is_injective: OnceLock<bool>,
+    /// Cached coarse outer box or the reason the box could not be certified.
     bounds: OnceLock<Classification<Aabb2>>,
     /// Refined envelopes, one per [`CARRIER_BOUND_REFINEMENTS`] level. Each
     /// is requested for every fragment of the carrier that the coarser
@@ -229,38 +243,61 @@ struct RegionCarrier {
 }
 
 impl RegionCarrier {
+    /// Reassembles the increasing chart interval independently of boundary traversal.
     fn range(&self) -> CurveParameterRange2 {
         CurveParameterRange2::new_validated(self.start.clone(), self.end.clone())
     }
 }
 
+/// One scheduled pair, including a repeated index for a unary self context.
 #[derive(Debug)]
 struct RegionCarrierPair {
+    /// Index of the first support in the arrangement carrier table.
     first_carrier_index: usize,
+    /// Index of the second support in that same table.
     second_carrier_index: usize,
+    /// Kernel and retained evidence to use when querying this pair.
     context: RegionCarrierPairContext,
 }
 
+/// Support dispatch chosen after candidate separation, in carrier-table operand order.
 #[derive(Debug)]
 enum RegionCarrierPairContext {
-    Common(CurveIntersectionContext),
+    /// Finite-domain intersection of prepared curves, including unary self queries.
+    Common(
+        /// Owns the restricted operands, policy and lazy intersection evidence.
+        CurveIntersectionContext,
+    ),
+    /// Signed normal parallel against a polynomial or rational Bézier span.
     ParallelRational {
+        /// Whether the first carrier supplies the signed normal parallel.
         parallel_is_first: bool,
     },
+    /// Two parallels with distinct stored definitions.
     ParallelPair,
+    /// Equal parallel definitions whose selected ranges still require comparison.
     ParallelSameImage,
+    /// A chord against another chord, a Bézier support or a parallel.
     AlgebraicChordPair {
+        /// Known transverse incidence at the end of a constructed chord probe, when available.
         endpoint_contact: Option<Box<RegionPairContactEvidence>>,
     },
+    /// A selected cusp semicircle against an algebraic chord.
     CuspChord {
+        /// Whether the first carrier supplies the cusp semicircle.
         cusp_is_first: bool,
     },
+    /// A selected cusp semicircle against a Bézier support.
     CuspRational {
+        /// Whether the first carrier supplies the cusp semicircle.
         cusp_is_first: bool,
     },
+    /// A selected cusp semicircle against a normal parallel.
     CuspParallel {
+        /// Whether the first carrier supplies the cusp semicircle.
         cusp_is_first: bool,
     },
+    /// Two selected cusp semicircle supports.
     CuspPair,
 }
 
@@ -2133,8 +2170,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
             carrier
         }));
 
-        // Every pair contains the chord probe, so no Bezier/Bezier context
-        // consumes a prepared curve. Keep the positional table empty.
+        // Chord-specific kernels consume the probe directly. A retained
+        // polynomial boundary uses the common context and fills both slots
+        // on demand, reusing the probe across subsequent polynomial pairs.
         let mut curves = vec![None; carriers.len()];
         let mut pairs = Vec::with_capacity(boundary_carriers.len());
         let mut intersection_cache = CurveIntersectionBatchCache::default();
@@ -4163,6 +4201,7 @@ fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> bool {
     true
 }
 
+/// Counts boundary fragments across all loops before allocating carrier slots.
 fn region_carrier_count(region: &CurveRegion2) -> usize {
     region
         .boundary_loops()
@@ -4194,15 +4233,11 @@ fn prepare_carrier_curve(
         .map_err(|error| error.with_operation(CurveOperation2::Boolean))
 }
 
-/// Starts the table of pair operands for Bezier carriers. Only a
-/// Bezier-Bezier pair that survives the broad phase, or a self context, reads
-/// an operand, so most are prepared on first use by
-/// `prepared_carrier_curve`; preparing all of them here made a Boolean of a
-/// large region with a small one prepare every carrier of the large region.
-/// A carrier whose preparation can fail (selected-fiber endpoint images, or a
-/// range whose ends are not Bezier parameters) is still prepared here, before
-/// any pair and in carrier order, so preparation errors and their order are
-/// unchanged.
+/// Allocates one reusable operand slot per carrier. Bézier restrictions with
+/// selected endpoint images or non-Bézier parameters are attempted in input
+/// order before scheduling any pairs, so even an isolated carrier reports a
+/// preparation failure. Other slots are filled when a common pair or unary
+/// self-intersection context first needs the restricted curve.
 fn prepare_bezier_carrier_curves(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
@@ -4242,6 +4277,7 @@ fn prepared_carrier_curve<'a>(
         .expect("the carrier curve was prepared above"))
 }
 
+/// Collects strict outer boxes for pair scheduling. An undecided box keeps its candidates.
 fn carrier_scheduling_bounds(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
@@ -4259,6 +4295,8 @@ fn carrier_scheduling_bounds(
     })
 }
 
+/// Builds distinct candidate pairs within an operand and adds self contexts wherever
+/// the selected carrier image lacks an injectivity proof.
 fn build_unary_carrier_pairs(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
@@ -4340,6 +4378,7 @@ fn build_unary_carrier_pairs(
     Ok(pairs)
 }
 
+/// Schedules pairs across the operand split, retaining indices in the combined carrier table.
 fn build_cross_operand_carrier_pairs(
     carriers: &[RegionCarrier],
     first_carrier_count: usize,
@@ -4390,6 +4429,8 @@ fn build_cross_operand_carrier_pairs(
     Ok(pairs)
 }
 
+/// Rejects proved separations and selects the intersection kernel for each surviving pair.
+/// A polynomial operand or two Bézier supports use the common finite-domain context.
 fn build_candidate_carrier_pair(
     carriers: &[RegionCarrier],
     curves: &mut [Option<Curve2>],

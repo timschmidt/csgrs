@@ -503,8 +503,10 @@ impl NurbsCurve2 {
     /// scales are aligned, and inverse knot insertion removes the extraction
     /// knots needed to restore the source continuity order. The resulting
     /// NURBS preserves the authored parameter domain, periodicity, source, and
-    /// parameterized image. Equal requests and blockers are retained across
-    /// clones.
+    /// parameterized image. Clones share cached results under the evaluation
+    /// policy. Resource failures remain retryable. An unaddressable piecewise control net, knot vector or span
+    /// elevation table reports `StorageUnavailable`. Each source span
+    /// retains the intermediate degrees used to reach the target.
     pub fn elevated_to_degree(&self, target_degree: usize) -> crate::ExactCurveResult<Self> {
         self.elevated_to_degree_with_policy(target_degree, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -583,11 +585,63 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Checks the contiguous control and knot arrays needed before inverse knot
+    /// removal. At degree `d`, `n` spans share a net of `n*d+1` controls plus one
+    /// extra at each discontinuity. The knot vector adds `d+1` entries.
+    fn check_elevated_net_capacity(
+        &self,
+        degree: usize,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<()> {
+        let max_controls = ((isize::MAX as usize) / size_of::<HomogeneousControl2>()).min(
+            ((isize::MAX as usize) / size_of::<Real>()).saturating_sub(degree.saturating_add(1)),
+        );
+        // There are at most as many nonempty knot spans as source controls.
+        // Ordinary targets therefore need no decomposition or knot decisions here.
+        if self
+            .homogeneous_controls()
+            .len()
+            .saturating_mul(degree.saturating_add(1))
+            <= max_controls
+        {
+            return Ok(());
+        }
+        let unavailable = || {
+            ExactCurveError::blocked(
+                CurveOperation2::DegreeElevation,
+                CurveFamily2::Nurbs,
+                UncertaintyReason::StorageUnavailable,
+            )
+        };
+        if degree >= max_controls {
+            return Err(unavailable());
+        }
+        let spans = self
+            .bezier_decomposition_for_operation(policy, CurveOperation2::DegreeElevation)?
+            .spans();
+        let minimum = spans.len().saturating_mul(degree).saturating_add(1);
+        let mut extra = max_controls.checked_sub(minimum).ok_or_else(unavailable)?;
+        if extra >= spans.len() - 1 {
+            return Ok(());
+        }
+        for span in &spans[1..] {
+            let multiplicity = require_classification(
+                crate::bspline::knot_multiplicity(self.knots(), span.knot_interval().0, policy),
+                CurveOperation2::DegreeElevation,
+            )?;
+            if multiplicity == self.degree() + 1 {
+                extra = extra.checked_sub(1).ok_or_else(unavailable)?;
+            }
+        }
+        Ok(())
+    }
+
     fn elevated_to_degree_uncached(
         &self,
         target_degree: usize,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
+        self.check_elevated_net_capacity(target_degree, policy)?;
         let elevation = self.degree_elevation_with_policy(target_degree, policy)?;
         let (mut elevated, removable_knots) =
             self.piecewise_elevated_curve(&elevation, target_degree, policy)?;

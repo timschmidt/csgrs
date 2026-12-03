@@ -1686,7 +1686,11 @@ impl RationalBezier2 {
     ///
     /// Elevation is performed in homogeneous Bernstein coordinates. Repeated
     /// calls and clones reuse every intermediate elevated degree. The public
-    /// parameterization and retained source lineage are unchanged.
+    /// parameterization and retained source lineage are unchanged. A lower degree
+    /// is invalid. An unaddressable control net or cache table returns
+    /// `StorageUnavailable` before intermediate degrees are computed. For
+    /// addressable targets the retained control count grows quadratically
+    /// in the target degree for a fixed source.
     pub fn elevated_to_degree(&self, target_degree: usize) -> ExactCurveResult<Self> {
         let source_degree = self.degree();
         if target_degree < source_degree {
@@ -1699,16 +1703,21 @@ impl RationalBezier2 {
         if target_degree == source_degree {
             return Ok(self.clone());
         }
+        let elevation_count = target_degree - source_degree;
+        // A degree-d control net has d+1 entries. Compare d directly to
+        // the maximum length so even usize::MAX needs no addition.
+        if target_degree >= (isize::MAX as usize) / size_of::<HomogeneousControl2>()
+            || std::alloc::Layout::array::<ExactCurveResult<Self>>(elevation_count).is_err()
+        {
+            return Err(ExactCurveError::blocked(
+                CurveOperation2::DegreeElevation,
+                CurveFamily2::RationalBezier,
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         if source_degree == 2 {
             self.retain_quadratic_conic_parameter_frame(&CurveContext::STRICT);
         }
-        let elevation_count = target_degree.checked_sub(source_degree).ok_or_else(|| {
-            ExactCurveError::invalid(
-                CurveOperation2::DegreeElevation,
-                CurveFamily2::RationalBezier,
-                CurveError::InvalidDegreeElevation,
-            )
-        })?;
         let elevations = self
             .data
             .degree_elevations

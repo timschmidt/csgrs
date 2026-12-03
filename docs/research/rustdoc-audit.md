@@ -37268,14 +37268,101 @@ owners and travel predicates.
   limits and the ten scope tool tests passed. The complete tracked-path
   inventory still covers 4,606 files, including 3,014 Rust sources.
 
+## Degree elevation storage and Boolean pair preparation
+
+Reviewed Hypercurve resource experiments H16–H20 against the integrated
+revision `a69fe431f`. The owning contracts are P12, P14 and P18–P20.
+The inputs here are rational Bézier and NURBS degree targets, bounded
+selected polynomial and Bézier fragments, and finite multi-span curves.
+
+| Source | Review scope on this revision |
+| --- | --- |
+| `crates/hypercurve/tests/hypercurve_dispatch_trace.rs` | Whole file, including its feature gate, exact integer point helper, public line query, finite-ring import, completed skeleton and seventeen-capsule union. |
+| `crates/hypercurve/src/curve_region_boolean.rs` | Carrier identity, traversal and endpoint order, eager preparation, strict scheduling boxes, unary and cross-operand builders, polynomial pair dispatch and batch topology selection. |
+| `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs` | Reversed selected-fiber trim, missing endpoint images, the isolated malformed operand and a selected linear graph paired with a rational line in both orders. |
+| `crates/hypercurve/src/rational_bezier_general.rs` | Homogeneous elevation, retained intermediate degrees, storage failure and same-source retry. |
+| `crates/hypercurve/tests/hypercurve_rational_bezier.rs` | Whole file, including fixture helpers and 23 public witnesses for quotients, derivatives, monotonicity, root incidence, poles, subdivision, cloning and elevation. |
+| `crates/hypercurve/src/nurbs.rs` and `crates/hypercurve/src/nurbs/api_tests.rs` | Span elevation, assembled control and knot dimensions, full-multiplicity joints, inverse knot removal and resource qualification. |
+| `crates/hypercurve/src/curve_intersection.rs` and `crates/hypercurve/src/curve_support_intersection.rs` | Cartesian pair storage, promoted pair counts, self-pair counts, and the native and retained support consumers of those counts. |
+
+### Storage and failure evidence
+
+On the starting revision, separate release probes called public Bézier and
+two-span NURBS elevation with `usize::MAX`. Both entered the operation and
+were stopped after 120 ms. The source attempted successive elevated degrees
+before checking whether the target array fit. The corrected paths report
+`StorageUnavailable` with the degree-elevation operation and owning family.
+For a degree `d` piecewise net of `n` spans, shared endpoints require
+`n*d+1` controls plus one for each discontinuity. Its knot vector needs a
+further `d+1` entries. The tests reach the last addressable layout without
+allocating it and re-elevate the same source at an ordinary degree.
+Addressability of individual arrays imposes no practical bound on total
+memory, work or the retained intermediate degrees.
+
+A release arithmetic probe reproduced the original Cartesian and triangular
+expressions on 64-bit native and 32-bit WASI. At 65,536 spans on WASI the
+square wrapped to zero and the triangle to 32,768. The latter fits in
+`usize` at its correct value of 2,147,516,416. On native, 2³² spans gave
+a triangle of 2,147,483,648 in place of 9,223,372,039,002,259,456. The
+old infallible reservation also panicked for an unaddressable element
+layout. Exact dispatch now checks the count, reserves the rational pair
+table fallibly, and counts unordered self pairs by halving first. The
+regressions distinguish an unrepresentable count from a representable
+count whose elements cannot fit. Empty products need no allocation.
+
+### Historical measurements and current dispatch
+
+The H18 board traces measured Bézier pair preparation on six workloads.
+Current builders also use the common kernel for polynomial pairs and
+preserve eager failure order for selected Bézier restrictions. The tests
+exercise both under strict and 512-bit policies. The separate ring witness
+now checks the four oriented line segments, and the line-crossing witness
+checks both half parameters, the common origin and proper crossing.
+
+H17 measured output-dependent coalescing and role queries. Batch selection
+shares its split topology across the four regularized results and can
+compose an exact XOR from union and intersection. H19's reported 69 ms
+and 3.6 MB describe its original 64-by-64 spline probe. Direct rational
+intersection retains a state for every span pair even when a certified
+box separation makes candidate construction unnecessary. H20 and R17
+measured different lifetimes. The later allocation origins and cache
+census are recorded by Hyperreal. Neither study established a heap bound.
+The historic board, allocator and latency measurements were not rerun.
+
+### Validation
+
+- The native Hypercurve release runs passed 21 selected unit cases, all 60
+  public intersection cases, 17 polynomial-region cases, 23 public rational
+  Bézier cases, four dispatch-trace cases, ten Boolean batch cases and the
+  elevated quadratic corner reentry case. HyperBRep passed degree-seven
+  conic revolution with native replay and rejection of invalid axial shells.
+  Hyperreal passed 20 scalar retention tests.
+- The rational quadratic with middle weight π and last two control points
+  sharing an abscissa has a vertical endpoint tangent. The corrected witness
+  checks its full derivative against (0, 10π) with strict scalar predicates.
+  The expanded quotient expression and the literal zero have different
+  representations.
+- WASI Preview 1 with Node 24.22.3 passed 14 unit cases including checked
+  table sizes, selected trims, polynomial pairs and discontinuous spline
+  storage. All 27 public rational Bézier and dispatch-trace tests passed
+  in the guest.
+- Private Rustdoc JSON had documentation on 43 of 43 declarations for the
+  region carrier, carrier pair, pair context and prepared rational pair,
+  including their variants and fields. The two reviewed integration-test
+  roots and their seven direct fixture helpers have Rustdoc. The ordinary
+  documentation build omits test functions. Inspection of the expanded
+  harnesses matched all 27 documented tests to their generated descriptors.
+- Private HTML and release Clippy for Hypercurve's tests passed with
+  `dispatch-trace` and warnings denied. Inspected the three public operation
+  pages and four private pages covering selected endpoint images, rational
+  pair state, eager preparation and triangular counts. Workspace formatting,
+  changed-file spelling, repository size limits and all ten scope-tool
+  tests passed. The inventory includes 4,606 paths and 3,014 Rust sources.
+
 ## Next work
 
-The integration register still has three partial files. Resume section 11
-of the Hypercurve future-work ledger at resource experiments H16–H20.
-For H18 check the eager preparation of potentially fallible Bézier ranges
-and the common intersection path for a pair with a polynomial support in
-`crates/hypercurve/src/curve_region_boolean.rs`. The historical capsule
-dispatch fixture covers the deferred Bézier/Bézier case.
+The integration register still has three partial files. Resume the Hypercurve
+future-work ledger at section 12 on consumers of approximately closed loops.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
