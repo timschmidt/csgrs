@@ -1,3 +1,4 @@
+//! Replay projected point-pair ratios, invalid scalars, stale operand types and perturbed lengths.
 #![no_main]
 
 use hyperreal::Real;
@@ -102,7 +103,7 @@ fuzz_target!(|data: &[u8]| {
     }
 
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 3);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -120,7 +121,8 @@ fuzz_target!(|data: &[u8]| {
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
-    if mode == 2 && numerator != 0 {
+    // These generated horizontal lengths and bounded integer products are exact.
+    if first_len * denominator != second_len * numerator {
         assert!(matches!(
             certification.rows[1].status,
             CertifiedCandidateStatus::CertifiedViolation { .. }
@@ -134,9 +136,13 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedPointDistanceRatioPolynomial
+    );
+    assert_eq!(
+        forms.forms[2].kind,
+        SketchResidualFormKind::PositiveDenominatorLengthSquared
     );
 });

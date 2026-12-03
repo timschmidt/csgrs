@@ -4736,6 +4736,8 @@ fn sketch_equal_length_and_radius_relations_report_bad_inputs() {
     );
 }
 
+/// Combine a 10:5 segment ratio with independent supporting-line distances and check the source
+/// strategy and status of each original metric row.
 #[test]
 fn sketch_length_ratio_and_point_line_distance_lower_to_exact_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4784,14 +4786,14 @@ fn sketch_length_ratio_and_point_line_distance_lower_to_exact_rows() {
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 4);
-    assert_eq!(lowered.rows.len(), 4);
+    assert_eq!(lowered.problem.constraints.len(), 6);
+    assert_eq!(lowered.rows.len(), 6);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::SquaredLineLengthRatio)
     );
     assert_eq!(
-        lowered.rows[1].strategy,
+        lowered.rows[2].strategy,
         Some(SketchResidualStrategy::SquaredPointLineDistance)
     );
     assert!(matches!(
@@ -4799,15 +4801,15 @@ fn sketch_length_ratio_and_point_line_distance_lower_to_exact_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[1].status,
+        certification.rows[2].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[2].status,
+        certification.rows[3].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[5].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 }
@@ -4876,6 +4878,8 @@ fn sketch_length_ratio_and_point_line_distance_report_bad_inputs() {
     );
 }
 
+/// Check the 7 − 4 = 3 branch, its reversal and two wrong distance parameters against the planar
+/// residual rows.
 #[test]
 fn sketch_length_difference_relations_lower_to_exact_polynomial_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4910,8 +4914,8 @@ fn sketch_length_difference_relations_lower_to_exact_polynomial_and_branch_rows(
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 8);
-    assert_eq!(lowered.rows.len(), 8);
+    assert_eq!(lowered.problem.constraints.len(), 12);
+    assert_eq!(lowered.rows.len(), 12);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::SquaredLineLengthDifference)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -4925,12 +4929,8 @@ fn sketch_length_difference_relations_lower_to_exact_polynomial_and_branch_rows(
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
     assert!(matches!(
-        certification.rows[2].status,
-        CertifiedCandidateStatus::CertifiedZero { .. }
-    ));
-    assert!(matches!(
         certification.rows[3].status,
-        CertifiedCandidateStatus::CertifiedViolation { .. }
+        CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
         certification.rows[4].status,
@@ -4938,6 +4938,10 @@ fn sketch_length_difference_relations_lower_to_exact_polynomial_and_branch_rows(
     ));
     assert!(matches!(
         certification.rows[6].status,
+        CertifiedCandidateStatus::CertifiedViolation { .. }
+    ));
+    assert!(matches!(
+        certification.rows[9].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 }
@@ -6478,6 +6482,8 @@ fn sketch_projected_line_length_ranges_report_invalid_empty_and_stale_inputs() {
     );
 }
 
+/// Replay a spatial segment ratio in a unit frame and retain distinct diagnostics for a negative
+/// scalar numerator.
 #[test]
 fn sketch_projected_length_ratio_lines3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6525,21 +6531,21 @@ fn sketch_projected_length_ratio_lines3_lowers_exact_workplane_rows() {
         valid.strategy,
         SketchResidualStrategy::SquaredProjectedLineLengthRatio
     );
-    assert_eq!(report.problem.constraints.len(), 4);
+    assert_eq!(report.problem.constraints.len(), 6);
     assert_eq!(
         report.rows[1].strategy,
         Some(SketchResidualStrategy::SquaredProjectedLineLengthRatio)
     );
     assert_eq!(
-        report.rows[3].strategy,
+        report.rows[4].strategy,
         Some(SketchResidualStrategy::SquaredProjectedLineLengthRatio)
     );
     assert_eq!(
-        report.rows[4].status,
+        report.rows[6].status,
         SketchGeneratedRowStatus::InvalidExactBound
     );
     assert_eq!(
-        report.rows[4].strategy,
+        report.rows[6].strategy,
         Some(SketchResidualStrategy::SquaredProjectedLineLengthRatio)
     );
 
@@ -6552,13 +6558,13 @@ fn sketch_projected_length_ratio_lines3_lowers_exact_workplane_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[4].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedLineLengthRatioPolynomial
@@ -6566,6 +6572,8 @@ fn sketch_projected_length_ratio_lines3_lowers_exact_workplane_rows() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
 }
 
+/// Separate a wrong projected length from an invalid scalar ratio and a point reference of the
+/// wrong family.
 #[test]
 fn sketch_projected_point_distance_ratio3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6622,29 +6630,29 @@ fn sketch_projected_point_distance_ratio3_lowers_exact_workplane_rows() {
         valid.kind,
         SketchConstraintKind::ProjectedPointDistanceRatio3 { .. }
     ));
-    assert_eq!(report.problem.constraints.len(), 4);
+    assert_eq!(report.problem.constraints.len(), 6);
     assert_eq!(
         report.rows[1].strategy,
         Some(SketchResidualStrategy::SquaredProjectedPointDistanceRatio)
     );
     assert_eq!(
-        report.rows[3].strategy,
-        Some(SketchResidualStrategy::SquaredProjectedPointDistanceRatio)
-    );
-    assert_eq!(
-        report.rows[4].status,
-        SketchGeneratedRowStatus::InvalidExactBound
-    );
-    assert_eq!(report.rows[4].constraint, invalid);
-    assert_eq!(
         report.rows[4].strategy,
         Some(SketchResidualStrategy::SquaredProjectedPointDistanceRatio)
     );
+    assert_eq!(
+        report.rows[6].status,
+        SketchGeneratedRowStatus::InvalidExactBound
+    );
+    assert_eq!(report.rows[6].constraint, invalid);
+    assert_eq!(
+        report.rows[6].strategy,
+        Some(SketchResidualStrategy::SquaredProjectedPointDistanceRatio)
+    );
     assert!(matches!(
-        report.rows[5].status,
+        report.rows[7].status,
         SketchGeneratedRowStatus::WrongEntityKind { .. }
     ));
-    assert_eq!(report.rows[5].constraint, wrong);
+    assert_eq!(report.rows[7].constraint, wrong);
 
     let certification = certify_candidate(
         &report.problem.analyze(),
@@ -6655,13 +6663,13 @@ fn sketch_projected_point_distance_ratio3_lowers_exact_workplane_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[4].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedPointDistanceRatioPolynomial
@@ -6671,6 +6679,8 @@ fn sketch_projected_point_distance_ratio3_lowers_exact_workplane_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Compare projected lengths ten and five with their expected difference and a second segment of
+/// the wrong length.
 #[test]
 fn sketch_projected_length_difference_lines3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6710,7 +6720,7 @@ fn sketch_projected_length_difference_lines3_lowers_exact_workplane_rows() {
         SketchResidualStrategy::SquaredProjectedLineLengthDifference
     );
     assert!(report.all_generated());
-    assert_eq!(report.problem.constraints.len(), 6);
+    assert_eq!(report.problem.constraints.len(), 8);
     assert_eq!(
         report.rows[1].strategy,
         Some(SketchResidualStrategy::SquaredProjectedLineLengthDifference)
@@ -6720,7 +6730,7 @@ fn sketch_projected_length_difference_lines3_lowers_exact_workplane_rows() {
         ConstraintKind::GreaterOrEqual
     );
     assert_eq!(
-        report.rows[4].strategy,
+        report.rows[5].strategy,
         Some(SketchResidualStrategy::SquaredProjectedLineLengthDifference)
     );
 
@@ -6737,13 +6747,13 @@ fn sketch_projected_length_difference_lines3_lowers_exact_workplane_rows() {
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
     assert!(matches!(
-        certification.rows[4].status,
+        certification.rows[5].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedLineLengthDifferencePolynomial
@@ -6755,6 +6765,8 @@ fn sketch_projected_length_difference_lines3_lowers_exact_workplane_rows() {
     assert_eq!(forms.forms[2].role, SketchResidualFormRole::ExactProof);
 }
 
+/// Check projected point-pair difference provenance, ordering evidence, violation and wrong
+/// point type.
 #[test]
 fn sketch_projected_point_distance_difference3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6815,8 +6827,8 @@ fn sketch_projected_point_distance_difference3_lowers_exact_workplane_rows() {
         &context_from_problem(&report.problem),
     );
 
-    assert_eq!(report.problem.constraints.len(), 6);
-    assert_eq!(report.rows.len(), 7);
+    assert_eq!(report.problem.constraints.len(), 8);
+    assert_eq!(report.rows.len(), 9);
     assert_eq!(
         report.rows[1].strategy,
         Some(SketchResidualStrategy::SquaredProjectedPointDistanceDifference)
@@ -6826,7 +6838,7 @@ fn sketch_projected_point_distance_difference3_lowers_exact_workplane_rows() {
         ConstraintKind::GreaterOrEqual
     );
     assert_eq!(
-        report.rows[4].strategy,
+        report.rows[5].strategy,
         Some(SketchResidualStrategy::SquaredProjectedPointDistanceDifference)
     );
     assert_eq!(
@@ -6845,13 +6857,13 @@ fn sketch_projected_point_distance_difference3_lowers_exact_workplane_rows() {
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
     assert!(matches!(
-        certification.rows[4].status,
+        certification.rows[5].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedPointDistanceDifferencePolynomial
@@ -6865,6 +6877,7 @@ fn sketch_projected_point_distance_difference3_lowers_exact_workplane_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Replay supporting-line distance against projected segment length for one matching and one violated equality.
 #[test]
 fn sketch_projected_equal_length_point_line_distance3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6904,13 +6917,13 @@ fn sketch_projected_equal_length_point_line_distance3_lowers_exact_workplane_row
         SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance
     );
     assert!(report.all_generated());
-    assert_eq!(report.problem.constraints.len(), 4);
+    assert_eq!(report.problem.constraints.len(), 6);
     assert_eq!(
         report.rows[1].strategy,
         Some(SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance)
     );
     assert_eq!(
-        report.rows[3].strategy,
+        report.rows[4].strategy,
         Some(SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance)
     );
 
@@ -6923,13 +6936,13 @@ fn sketch_projected_equal_length_point_line_distance3_lowers_exact_workplane_row
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[4].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedLineLengthPointLineDistancePolynomial

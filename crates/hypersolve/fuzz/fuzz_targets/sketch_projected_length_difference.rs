@@ -1,3 +1,4 @@
+//! Replay projected spatial length differences and their nonnegative distance guard.
 #![no_main]
 
 use hyperreal::Real;
@@ -58,7 +59,7 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 3);
+    assert_eq!(lowered.problem.constraints.len(), 4);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -88,9 +89,13 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedLineLengthDifferencePolynomial
+    );
+    assert_eq!(
+        forms.forms[3].kind,
+        SketchResidualFormKind::NonnegativeLengthDifference
     );
 });

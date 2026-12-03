@@ -1,3 +1,4 @@
+//! Check projected point-pair differences, perturbed lengths and invalid operand types.
 #![no_main]
 
 use hyperreal::Real;
@@ -7,6 +8,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode the signed little-endian coordinate at a checked two-byte offset.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
@@ -87,8 +89,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
-    assert_eq!(lowered.problem.constraints.len(), 3);
-    assert_eq!(lowered.rows.len(), 3);
+    assert_eq!(lowered.problem.constraints.len(), 4);
+    assert_eq!(lowered.rows.len(), 4);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -109,7 +111,7 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedPointDistanceDifferencePolynomial
@@ -117,5 +119,9 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(
         forms.forms[2].kind,
         SketchResidualFormKind::ProjectedPointDistanceDifferenceBranchPredicate
+    );
+    assert_eq!(
+        forms.forms[3].kind,
+        SketchResidualFormKind::NonnegativeLengthDifference
     );
 });

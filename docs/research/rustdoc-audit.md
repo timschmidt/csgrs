@@ -38880,10 +38880,82 @@ from scratch copies with the test attributes removed and Cargo's native
 target dependencies retained. Executable tests used the original sources.
 The owner waived the full workflow matrix for this session.
 
+## Sketch metric domains, circular sweep lengths and Q30 conformance (2026-12-03)
+
+Reviewed the next eleven sketch constraint variants, from
+`ProjectedLengthRatioLines3` through `ProjectedEqualLineArcSweepLength3`,
+their lowering arms and applicable retained proof forms. Traced ratio,
+difference and supporting-line builders through the public sketch methods.
+Read the entire minor/major arc length module. For radius `r > 0` the
+principal angle lies in `[0, π]` and the minor length in `[0, πr]`. Replay
+checks endpoint incidence, the selected branch when present and the squared
+symbolic length. A radius-three semicircle now exercises the upper bound.
+
+On `0dc736551` a projected ratio of zero over zero and an ordered difference
+of −3 for lengths 7 and 4 both received construction certificates. A third
+witness used XY projection, a measured length of 2, query (1,1,0) and a
+support from the origin to (0,0,5). The projected support collapses to a
+point. Its cleared equality replayed as zero and the construction certified.
+These are Hypersolve metric-domain and certificate failures (P6, P9, P11).
+
+Ratio rows now require a positive squared denominator length. Ordered
+differences require a nonnegative unsquared distance parameter. Projected
+segment length compared with supporting-line distance requires a positive
+squared supporting direction. Each guard is evaluated at the candidate and
+carries the original constraint provenance. Checked boundary successes,
+failures, replay with changed bindings, retry and correspondence between
+projected forms and the generic constraint rows. Planar construction
+preflight continues to identify collapsed authored segments separately.
+The quotient and difference fixes apply to planar segments, projected spatial
+segments and projected point pairs.
+
+Reviewed the five affected fuzz targets and the affected cases in the smoke
+and residual property suites. A 19-byte input reproduced an erroneous fuzz
+expectation for a target quotient of zero and a positive measured quotient.
+The oracle now compares the generated integer products. The fixed case is
+also represented in the executable integration suite. Twenty-five fixed
+input executions passed across the five libFuzzer targets. No random
+campaign or performance measurement is claimed.
+
+Reviewed the production Q30 delegation section of
+`INTERVAL_REFACTOR_PROGRESS.md`, the complete maintained scalar conformance
+fixture and the complete additive interval integration test, including its
+function-local macro and type aliases. Checked widening, narrowing, outward
+endpoint arithmetic, empty input, checked overflow and scalar dispatch
+against the fixed-point owner. The public conformance guide now identifies
+the independent firmware parent and the first delegated revision. Ran the
+three differential tests against firmware `cb92f80c0` on stable and 1.88,
+and against delegated firmware `953ed4b7e` on 1.88. For the delegated run
+the scratch client and firmware used the same Cargo path spelling for
+Hyperinterval. Recomputed the migration archive at
+`e98298a3209f9d45c7ebd07e34d87c33679049ef`. Its 717 files, 112,804,931
+bytes and SHA-256
+`800a92fdd0ed0b06b13885c66947d589c9526e402e5e0674cbef5640e46d8f76`
+match the tracked record. Firmware timing, WASM fuel and hardware
+qualification remain scoped to the original evidence.
+
+The locked all-feature Hypersolve runs passed 131 residual property tests,
+215 smoke tests and five metric-domain tests. The five passed with default
+features disabled on native and WASI Preview 1. The projected certification
+benchmark passed 72 smoke cases. Hyperinterval passed three all-feature and
+two fixed-only additive tests. Focused Clippy and warning-denied private
+Rustdoc passed for the exercised targets. Checked rendered private test
+functions in scratch copies of the metric, additive and Q30 fixtures with
+Cargo's target dependencies. Executed tests kept their authored attributes.
+
+The all-feature private compiler inventory reports 1,160/1,160 documented
+declarations in `sketch.rs`, 104/104 in `sketch_builders.rs` and 14/14 in
+`sketch_arc_length.rs`. Their respective 219, six and six derived trait
+members have no local docs. The continuous constraint review resumes at
+`PointLineDistance2`. Follow each remaining cleared supporting-line metric
+through its own domain and preflight paths, including projected lines normal
+to the frame. The repository-wide review and additional configuration
+coverage remain open under the owner's full-workflow waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Production Q30 interval delegation”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Servo interval delegation and shared midpoint kernel”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

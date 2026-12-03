@@ -1,3 +1,4 @@
+//! Replay projected spatial segment ratios with a nonzero denominator displacement.
 #![no_main]
 
 use hyperreal::Real;
@@ -61,7 +62,7 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 3);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -86,9 +87,13 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedLineLengthRatioPolynomial
+    );
+    assert_eq!(
+        forms.forms[2].kind,
+        SketchResidualFormKind::PositiveDenominatorLengthSquared
     );
 });

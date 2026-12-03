@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sketch length ratios, differences and supporting-line distances (2026-12-03)
+
+Regenerate lowered rows and cached certificates for planar segment ratios and
+ordered differences, and for their projected segment and point-pair variants.
+Each ratio now appends a strict inequality on the squared denominator length.
+This rejects zero over zero, including two nonzero spatial displacements that
+both project to zero. Each ordered difference appends an inclusive inequality
+on the original distance parameter. Lengths 7 and 4 therefore admit +3 and
+reject −3.
+
+When comparing a projected segment length with a point-to-line distance,
+replay also requires a strictly positive squared length for the supporting
+direction. The compared segment may still project to zero. These guards use
+the current candidate bindings.
+
+Clients that index a sequence of lowered constraints must account for one
+additional row per affected constraint. The projected proof-form packages
+carry their new guard in the last position. Exhaustive matches on
+`SketchResidualFormKind` need arms for `PositiveDenominatorLengthSquared`
+and `NonnegativeLengthDifference`.
+
 ## Sketch preflight and construction certificates (2026-12-03)
 
 Recompute sketch preflight and construction reports that previously relied on a

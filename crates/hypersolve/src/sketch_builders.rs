@@ -1327,12 +1327,9 @@ pub mod distance {
         }
     }
 
-    /// Add a 2D line length-ratio relation.
-    ///
-    /// The relation retains the exact ratio `numerator / denominator` and
-    /// lowers to a squared polynomial equality only after exact sign
-    /// validation. This follows the exact-geometric-computation model: invalid semantic inputs become diagnostics, not silently
-    /// accepted squared rows.
+    /// Add [`SketchConstraintKind::LengthRatioLines2`] and return its handle, distance family and
+    /// selected proof strategy. Replay requires a positive denominator length for every
+    /// candidate.
     pub fn length_ratio_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1356,13 +1353,9 @@ pub mod distance {
         }
     }
 
-    /// Add a 2D line length-difference relation.
-    ///
-    /// The retained relation is `length(longer) = length(shorter) +
-    /// difference`. Lowering uses the exact squared polynomial
-    /// `(A + B - d^2)^2 - 4AB == 0` plus the exact branch inequality
-    /// `A - B - d^2 >= 0`. This directly follows the exact-geometric-computation model: the algebraic predicate and its branch
-    /// assumptions are explicit proof rows.
+    /// Add [`SketchConstraintKind::LengthDifferenceLines2`] and return its handle, distance
+    /// family and selected proof strategy. Replay requires a nonnegative distance parameter for
+    /// every candidate.
     pub fn length_difference_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1706,14 +1699,9 @@ pub mod distance {
         }
     }
 
-    /// Add a retained workplane-projected length-ratio relation for 3D lines.
-    ///
-    /// The exact ratio is retained as semantic data and checked before
-    /// lowering to the squared projected-length polynomial. Negative
-    /// numerators and nonpositive denominators therefore become diagnostics
-    /// rather than false successes introduced by squaring. The proof boundary
-    /// follows the exact-geometric-computation model, with the
-    /// workplane frame polynomial from the unit-quaternion construction.
+    /// Add [`SketchConstraintKind::ProjectedLengthRatioLines3`] and return its handle, distance
+    /// family and selected proof strategy. Replay requires a positive denominator length for
+    /// every candidate.
     pub fn projected_length_ratio_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1739,14 +1727,9 @@ pub mod distance {
         }
     }
 
-    /// Add a projected point-pair distance-ratio relation.
-    ///
-    /// Lowering preserves the retained point pairs and replays
-    /// `|a-b|_uv^2*den^2 - |c-d|_uv^2*num^2 == 0` after validating
-    /// nonnegative numerator and positive denominator semantics. This is the
-    /// point-pair counterpart of projected line-length ratios. The exact-decision discipline
-    /// supplies the exact replay boundary and the unit-quaternion construction supplies the
-    /// retained unit-quaternion workplane frame.
+    /// Add [`SketchConstraintKind::ProjectedPointDistanceRatio3`] and return its handle, distance
+    /// family and selected proof strategy. Replay requires a positive denominator length for
+    /// every candidate.
     pub fn projected_point_distance_ratio3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1774,14 +1757,9 @@ pub mod distance {
         }
     }
 
-    /// Add a retained workplane-projected length-difference relation for 3D lines.
-    ///
-    /// The retained relation is `length(longer_uv) = length(shorter_uv) +
-    /// difference`. Lowering emits the exact square-root-free polynomial and
-    /// branch inequality used by the 2D length-difference package, but with
-    /// both squared lengths computed in the certified workplane frame. This
-    /// follows the exact-geometric-computation model by making
-    /// the ordering branch explicit proof data.
+    /// Add [`SketchConstraintKind::ProjectedLengthDifferenceLines3`] and return its handle,
+    /// distance family and selected proof strategy. Replay requires a nonnegative distance
+    /// parameter for every candidate.
     pub fn projected_length_difference_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1805,14 +1783,9 @@ pub mod distance {
         }
     }
 
-    /// Add a projected point-pair distance-difference relation.
-    ///
-    /// Lowering preserves the retained point pairs and replays
-    /// `(L+S-d^2)^2 - 4LS == 0` plus `L-S-d^2 >= 0`, where `L` and `S` are
-    /// projected squared point-pair distances. This is the point-pair
-    /// counterpart of projected line-length differences. The exact-decision discipline supplies
-    /// the exact replay boundary and the unit-quaternion construction supplies the retained
-    /// unit-quaternion workplane frame.
+    /// Add [`SketchConstraintKind::ProjectedPointDistanceDifference3`] and return its handle,
+    /// distance family and selected proof strategy. Replay requires a nonnegative distance
+    /// parameter for every candidate.
     pub fn projected_point_distance_difference3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1838,16 +1811,8 @@ pub mod distance {
         }
     }
 
-    /// Add a retained projected line-length to point-line-distance equality.
-    ///
-    /// The retained relation is
-    /// `length(length_line_uv) = distance(point_uv, distance_line_uv)`.
-    /// Lowering clears the point-line distance denominator exactly:
-    /// `|length_line_uv|^2 * |distance_line_uv|^2 - cross_uv^2 == 0`. This is
-    /// the workplane counterpart of the 2D length/distance relation, and
-    /// follows the exact-geometric-computation model by keeping
-    /// the projected proof polynomial explicit. The `U/V` frame is the
-    /// retained unit-quaternion frame using the unit-quaternion construction.
+    /// Compare a projected segment length with a distance to an infinite supporting line in
+    /// the same workplane. Replay requires a nonzero projected supporting direction.
     pub fn projected_equal_length_point_line_distance3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

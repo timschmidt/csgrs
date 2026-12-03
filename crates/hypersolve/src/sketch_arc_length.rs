@@ -1,14 +1,6 @@
-//! Exact retained circular-arc length packages for sketch constraints.
-//!
-//! Circular arc length is not a polynomial predicate in the general retained
-//! endpoint model: it is `r * theta`, and `theta` is recovered from the
-//! endpoint radius vectors. Following the exact-geometric-computation model, this module keeps that
-//! semantic boundary explicit instead of disguising the relation as an
-//! algebraic row. The endpoint-on-radius equations remain polynomial proof
-//! obligations, while the line/arc length equality is retained as an exact
-//! symbolic transcendental residual. The decomposition matches the
-//! constraint-solver modeling split used by geometric constraint solvers: construction objects are retained, and replay checks the exact rows
-//! appropriate to each object.
+//! Symbolic comparison of a segment length with a circular minor or selected major sweep.
+//! Endpoint incidence and orientation use polynomial rows. The length comparison retains
+//! the principal inverse cosine and, for the major sweep, its complement in a full turn.
 
 use hyperreal::Real;
 
@@ -23,9 +15,8 @@ pub(crate) struct LineArcLengthExprs {
     /// Exact symbolic residual `|line|^2 - (radius * acos(cos(theta)))^2`.
     ///
     /// The angle is the principal unsigned angle between the retained start
-    /// and end radius vectors, so this is the minor arc length in `[0, pi]`.
-    /// Major or oriented arc lengths require an explicit branch carrier and
-    /// are intentionally not inferred from floating sweep data.
+    /// and end radius vectors in `[0, π]`. For radius `r > 0`, the minor arc length lies
+    /// in `[0, πr]`. A semicircle attains the upper bound.
     pub(crate) length_equality: Expr,
 }
 
@@ -144,18 +135,22 @@ pub(crate) fn line_arc_sweep_length_exprs(
     }
 }
 
+/// Divide the endpoint-vector dot product by the product of their lengths. Both radii must be nonzero.
 fn angle_cosine_expr(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     dot2(a, b) / (squared_norm2(a).sqrt() * squared_norm2(b).sqrt())
 }
 
+/// Signed determinant of the two radius vectors in start-to-end order.
 fn cross2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[1].clone() - a[1].clone() * b[0].clone()
 }
 
+/// Planar inner product used for endpoint norms and the cosine numerator.
 fn dot2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone()
 }
 
+/// Square the vector length by taking its inner product with itself.
 fn squared_norm2(v: &[Expr; 2]) -> Expr {
     dot2(v, v)
 }

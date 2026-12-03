@@ -417,6 +417,8 @@ proptest! {
         }
     }
 
+    /// Scale a nonzero integer direction and replay the squared ratio and strict denominator
+    /// guard.
     #[test]
     fn sketch_length_ratio_rows_match_generated_integer_scaled_directions(
         ax in -8_i16..=8,
@@ -460,7 +462,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 2);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::SquaredLineLengthRatio)
@@ -468,6 +470,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Generate ordered nonnegative horizontal lengths, including coincident endpoints, and
+    /// replay the polynomial and both inequalities.
     #[test]
     fn sketch_length_difference_rows_match_generated_horizontal_lengths(
         x0 in -8_i16..=8,
@@ -503,7 +507,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 2);
+        prop_assert_eq!(lowered.rows.len(), 3);
         let all_difference_rows = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::SquaredLineLengthDifference)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -4561,6 +4565,7 @@ proptest! {
         );
     }
 
+    /// Vary endpoint heights independently while preserving a scaled, nonzero planar direction.
     #[test]
     fn sketch_projected_length_ratio_lines3_identity_workplane_matches_scaled_directions(
         ax in -8_i16..=8,
@@ -4618,7 +4623,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 2);
+        prop_assert_eq!(lowered.problem.constraints.len(), 3);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4626,13 +4631,15 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedLineLengthRatio)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedLineLengthRatioPolynomial
         );
     }
 
+    /// Scale a positive base by nonnegative numerator and positive denominator to obtain
+    /// independent projected point-pair distances.
     #[test]
     fn sketch_projected_point_distance_ratio3_identity_workplane_matches_scaled_lengths(
         x0 in -8_i16..=8,
@@ -4680,7 +4687,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 2);
+        prop_assert_eq!(lowered.problem.constraints.len(), 3);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4688,13 +4695,14 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedPointDistanceRatio)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedPointDistanceRatioPolynomial
         );
     }
 
+    /// Lift ordered horizontal lengths to varying heights and replay their projected difference.
     #[test]
     fn sketch_projected_length_difference_lines3_identity_workplane_matches_horizontal_lengths(
         x0 in -8_i16..=8,
@@ -4741,7 +4749,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 3);
+        prop_assert_eq!(lowered.problem.constraints.len(), 4);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4749,13 +4757,14 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedLineLengthDifference)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 3);
+        prop_assert_eq!(forms.forms.len(), 4);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedLineLengthDifferencePolynomial
         );
     }
 
+    /// Generate ordered projected point-pair distances including zero length and zero difference.
     #[test]
     fn sketch_projected_point_distance_difference3_identity_workplane_matches_horizontal_lengths(
         x0 in -8_i16..=8,
@@ -4800,7 +4809,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 3);
+        prop_assert_eq!(lowered.problem.constraints.len(), 4);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4808,7 +4817,7 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedPointDistanceDifference)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 3);
+        prop_assert_eq!(forms.forms.len(), 4);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedPointDistanceDifferencePolynomial
@@ -4819,6 +4828,7 @@ proptest! {
         );
     }
 
+    /// Vary heights while keeping the query offset and the compared projected length equal.
     #[test]
     fn sketch_projected_equal_length_point_line_distance3_identity_workplane_matches_horizontal_distance(
         x0 in -8_i16..=8,
@@ -4864,7 +4874,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 2);
+        prop_assert_eq!(lowered.problem.constraints.len(), 3);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4872,7 +4882,7 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedLineLengthPointLineDistancePolynomial

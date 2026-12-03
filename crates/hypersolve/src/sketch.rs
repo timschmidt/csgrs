@@ -829,15 +829,11 @@ pub enum SketchConstraintKind {
         /// Optional exact upper projected length bound.
         upper: Option<Real>,
     },
-    /// Projected 3D line length-ratio relation in a retained workplane.
-    ///
-    /// The retained relation is `length(a_uv) / length(b_uv) = numerator /
-    /// denominator`, where `a_uv` and `b_uv` are the exact projections of 3D
-    /// line directions into the workplane frame. Lowering emits
-    /// `|a_uv|^2 * denominator^2 - |b_uv|^2 * numerator^2 == 0` after exact
-    /// ratio sign validation, plus the workplane unit-quaternion guard. This
-    /// follows the exact-geometric-computation model: squaring is
-    /// accepted only after semantic ratio-domain checks are explicit.
+    /// Constrain the ratio of two segment lengths measured in a common unit workplane frame.
+    /// Lowering requires a structurally nonnegative scalar numerator and a structurally positive
+    /// scalar denominator. Replay tests the cross-multiplied squared lengths and requires the
+    /// denominator length squared to be strictly positive. A zero numerator permits a zero first
+    /// length.
     ProjectedLengthRatioLines3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -850,18 +846,11 @@ pub enum SketchConstraintKind {
         /// Exact strictly positive ratio denominator.
         denominator: Real,
     },
-    /// Projected 3D point-pair distance-ratio relation in a retained workplane.
-    ///
-    /// The retained relation is
-    /// `distance(a,b)_uv / distance(c,d)_uv = numerator / denominator`, where
-    /// both point-pair displacements are projected into the retained workplane
-    /// frame. Lowering validates the exact ratio domain first, then emits
-    /// `|a-b|_uv^2 * denominator^2 - |c-d|_uv^2 * numerator^2 == 0` beside
-    /// the unit-quaternion guard. This is the point-pair counterpart of
-    /// [`SketchConstraintKind::ProjectedLengthRatioLines3`], preserving
-    /// authored points instead of helper line segments. The exact-geometric-computation model supplies the exact replay boundary;
-    /// the unit-quaternion construction supplies
-    /// the unit-quaternion workplane frame.
+    /// Constrain the ratio of two projected point-pair distances using the workplane unit
+    /// equation. Lowering requires a structurally nonnegative scalar numerator and a structurally
+    /// positive scalar denominator. Replay tests the cross-multiplied squared lengths and
+    /// requires the denominator length squared to be strictly positive. A zero numerator permits
+    /// a zero first length.
     ProjectedPointDistanceRatio3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -878,15 +867,10 @@ pub enum SketchConstraintKind {
         /// Exact strictly positive ratio denominator.
         denominator: Real,
     },
-    /// Projected 3D line length-difference relation in a retained workplane.
-    ///
-    /// The retained relation is `length(longer_uv) = length(shorter_uv) +
-    /// difference`, where line directions are projected into the workplane
-    /// frame. Lowering reuses the square-root-free proof package
-    /// `(L + S - d^2)^2 - 4LS == 0` plus `L - S - d^2 >= 0`, where `L` and
-    /// `S` are projected squared lengths. The branch inequality keeps the
-    /// intended ordering explicit rather than hidden in a proposal solver,
-    /// following the exact-geometric-computation model.
+    /// Constrain the ordered difference of two spatial segment lengths measured along the axes of
+    /// a unit workplane. For squared lengths `L` and `S` and distance parameter `d`, replay
+    /// requires `(L + S - d²)² = 4LS`, `L - S - d² >= 0` and `d >= 0`. Together these select
+    /// `sqrt(L) = sqrt(S) + d`, including equality at zero difference.
     ProjectedLengthDifferenceLines3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -897,17 +881,9 @@ pub enum SketchConstraintKind {
         /// Distance entity for the exact projected length difference.
         difference: SketchEntityHandle,
     },
-    /// Projected 3D point-pair distance-difference relation in a retained workplane.
-    ///
-    /// The retained relation is `distance(longer_a,longer_b)_uv =
-    /// distance(shorter_a,shorter_b)_uv + difference`. Lowering reuses the
-    /// square-root-free proof package `(L + S - d^2)^2 - 4LS == 0` plus
-    /// `L - S - d^2 >= 0`, where `L` and `S` are projected squared
-    /// point-pair distances. This is the point-pair counterpart of
-    /// [`SketchConstraintKind::ProjectedLengthDifferenceLines3`], preserving
-    /// authored points instead of helper line segments. The exact-geometric-computation model supplies the exact replay boundary;
-    /// the unit-quaternion construction supplies
-    /// the unit-quaternion workplane frame.
+    /// Constrain the ordered difference of two point-pair distances projected into the same unit
+    /// workplane. The squared distances and distance parameter satisfy the same equality and
+    /// both sign conditions as [`SketchConstraintKind::ProjectedLengthDifferenceLines3`].
     ProjectedPointDistanceDifference3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -922,18 +898,10 @@ pub enum SketchConstraintKind {
         /// Distance entity for the exact projected distance difference.
         difference: SketchEntityHandle,
     },
-    /// Equality between a projected 3D line length and projected point-line distance.
-    ///
-    /// The retained relation is
-    /// `length(length_line_uv) = distance(point_uv, distance_line_uv)`.
-    /// Lowering clears the point-line denominator and emits
-    /// `|length_line_uv|^2 * |distance_line_uv|^2 - cross_uv^2 == 0` beside
-    /// the workplane unit-quaternion guard. This is the workplane counterpart
-    /// of [`SketchConstraintKind::EqualLengthPointLineDistance2`]. It follows
-    /// the exact-geometric-computation model by proving the
-    /// projected metric relation with polynomial replay rather than trusting
-    /// normalized projected coordinates; the frame polynomial is the unit-quaternion construction's
-    /// unit-quaternion rotation matrix.
+    /// Compare a projected segment length with the distance from a projected point to an infinite
+    /// supporting line. Replay checks the unit frame, the cross-multiplied squared equality
+    /// and strict positivity of the squared supporting direction. The compared segment can
+    /// project to a point when the projected query lies on the supporting line.
     ProjectedEqualLengthPointLineDistance3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -944,26 +912,18 @@ pub enum SketchConstraintKind {
         /// 3D line used as the projected distance carrier.
         distance_line: SketchEntityHandle,
     },
-    /// 2D line-segment equal-length relation.
-    ///
-    /// Lowering emits `|dir(a)|^2 - |dir(b)|^2 == 0`, a polynomial exact
-    /// replay row. True line lengths remain proposal/UI data for future
-    /// multi-form packages; the proof row follows the exact-geometric-computation model by avoiding square-root decisions unless
-    /// they are explicitly certified.
+    /// Equate the squared end-to-end displacements of two planar segments. Segment degeneracy is
+    /// checked separately in construction preflight.
     EqualLengthLines2 {
         /// First line entity.
         a: SketchEntityHandle,
         /// Second line entity.
         b: SketchEntityHandle,
     },
-    /// 2D line-segment length-ratio relation.
-    ///
-    /// The retained relation is `length(a) / length(b) = numerator /
-    /// denominator`. Lowering emits
-    /// `|dir(a)|^2 * denominator^2 - |dir(b)|^2 * numerator^2 == 0` after
-    /// proving the ratio inputs are nonnegative and the denominator is
-    /// positive. This is the squared algebraic proof form preferred by the exact-geometric-computation model; true lengths remain a
-    /// proposal/UI concern.
+    /// Constrain the first planar segment length divided by the second. Lowering requires a
+    /// structurally nonnegative scalar numerator and a structurally positive scalar denominator.
+    /// Replay tests the cross-multiplied squared lengths and requires the denominator length
+    /// squared to be strictly positive. A zero numerator permits a zero first length.
     LengthRatioLines2 {
         /// First line entity.
         a: SketchEntityHandle,
@@ -974,14 +934,10 @@ pub enum SketchConstraintKind {
         /// Exact strictly positive ratio denominator.
         denominator: Real,
     },
-    /// 2D line-segment length-difference relation.
-    ///
-    /// The retained relation is `length(longer) = length(shorter) +
-    /// difference`. Lowering emits the exact polynomial
-    /// `(A + B - d^2)^2 - 4AB == 0`, where `A = |dir(longer)|^2` and
-    /// `B = |dir(shorter)|^2`, plus `A - B - d^2 >= 0` to reject the
-    /// opposite ordering branch. This does so by keeping square roots out of the proof row while
-    /// making branch assumptions explicit.
+    /// Constrain the ordered difference of two planar segment lengths. For squared lengths `L`
+    /// and `S` and distance parameter `d`, replay requires `(L + S - d²)² = 4LS`, `L - S - d² >=
+    /// 0` and `d >= 0`. Together these select `sqrt(L) = sqrt(S) + d`, including equality at zero
+    /// difference.
     LengthDifferenceLines2 {
         /// Line expected to be longer.
         longer: SketchEntityHandle,
@@ -990,30 +946,20 @@ pub enum SketchConstraintKind {
         /// Distance entity for the exact length difference.
         difference: SketchEntityHandle,
     },
-    /// 2D line length equals a retained circular minor-arc length.
-    ///
-    /// The retained relation is `length(line) = radius * theta`, where
-    /// `theta = acos((start-center) . (end-center) / (|start-center| *
-    /// |end-center|))` is the principal unsigned endpoint angle. Lowering
-    /// emits polynomial endpoint-on-radius proof rows plus an exact symbolic
-    /// squared transcendental length row. This does so by preserving the non-algebraic nature of circular
-    /// arc length instead of hiding it behind primitive-float sweep data.
-    /// Major and oriented arc lengths require an explicit branch carrier and
-    /// are intentionally not inferred here.
+    /// Equate a planar segment length to the minor arc length. For valid endpoint radius vectors,
+    /// the principal unsigned angle lies in `[0, π]`. Replay checks both endpoint radii and
+    /// compares the squared segment length with the squared radius times the squared angle. The
+    /// angle uses a symbolic inverse cosine.
     EqualLineArcLength2 {
         /// Line whose length is compared.
         line: SketchEntityHandle,
         /// Circular arc whose minor endpoint sweep length is compared.
         arc: SketchEntityHandle,
     },
-    /// 2D line length equals a retained circular branch-aware arc length.
-    ///
-    /// The sweep branch explicitly records clockwise/counterclockwise and
-    /// minor/major intent. Lowering emits the same endpoint-on-radius proof
-    /// rows as [`SketchConstraintKind::EqualLineArcLength2`], a signed
-    /// orientation predicate for the selected branch, and a squared exact
-    /// symbolic row using either `theta` or `2*pi-theta`. This follows the exact-geometric-computation model by making the branch
-    /// decision exact replay evidence rather than hidden UI sweep state.
+    /// Compare a planar segment length with the chosen circular sweep. In addition to endpoint
+    /// incidence, replay checks the signed endpoint determinant for the requested direction. A
+    /// major sweep uses `2π − θ` and a minor sweep uses the principal unsigned angle `θ`. The
+    /// determinant test includes zero at parallel and antiparallel endpoint radii.
     EqualLineArcSweepLength2 {
         /// Line whose length is compared.
         line: SketchEntityHandle,
@@ -1022,17 +968,10 @@ pub enum SketchConstraintKind {
         /// Explicit sweep branch.
         sweep: SketchArcLengthSweep,
     },
-    /// Projected 3D line length equals a retained circular arc sweep length.
-    ///
-    /// The 3D line direction is measured in the retained workplane `U/V`
-    /// metric, then compared to a retained 2D circular arc sweep branch. The
-    /// lowered package emits the unit-quaternion guard, endpoint-on-radius
-    /// rows, a signed sweep branch predicate, and the exact symbolic
-    /// transcendental length row. This is the workplane counterpart of
-    /// [`SketchConstraintKind::EqualLineArcSweepLength2`], following the exact-geometric-computation model by making both the
-    /// projection frame and the arc sweep branch explicit replay evidence.
-    /// The workplane frame uses the unit-quaternion rotation matrix
-    /// from the unit-quaternion construction.
+    /// Compare the projected displacement of a spatial segment with a circular sweep already
+    /// expressed in the plane. Replay adds the workplane unit equation to the endpoint incidence,
+    /// selected orientation and symbolic length conditions of
+    /// [`SketchConstraintKind::EqualLineArcSweepLength2`].
     ProjectedEqualLineArcSweepLength3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -2373,6 +2312,12 @@ pub enum SketchResidualFormKind {
     ProjectedCubicBezierIncidencePolynomial,
     /// Exact projected 3D cubic-Bezier coordinate incidence proof row.
     ProjectedCubicCurveIncidencePolynomial,
+    /// Squared length of the projected direction used as a metric denominator. Replay requires
+    /// strict positivity for a ratio denominator or a supporting line used to measure distance.
+    PositiveDenominatorLengthSquared,
+    /// Unsquared distance parameter in an ordered length difference. Replay requires it to
+    /// be greater than or equal to zero.
+    NonnegativeLengthDifference,
 }
 
 /// Proof role for a retained residual form.
@@ -2972,11 +2917,8 @@ impl SketchSolveProblem {
         distance::projected_line_length_range3(self, name, workplane, line, lower, upper).handle
     }
 
-    /// Add a workplane-projected length-ratio constraint for two 3D lines.
-    ///
-    /// The retained relation lowers to a unit-workplane guard and the exact
-    /// squared projected line-length ratio polynomial after ratio-domain
-    /// validation.
+    /// Retain the ratio of two projected segment lengths. See
+    /// [`SketchConstraintKind::ProjectedLengthRatioLines3`] for the replay equations and domain.
     pub fn add_projected_length_ratio_lines3(
         &mut self,
         name: impl Into<String>,
@@ -2990,10 +2932,9 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add a workplane-projected distance-ratio constraint for two point pairs.
-    ///
-    /// Lowering validates exact ratio semantics before emitting the
-    /// unit-workplane guard and the squared projected point-pair ratio row.
+    /// Retain the ratio of two projected point-pair distances. See
+    /// [`SketchConstraintKind::ProjectedPointDistanceRatio3`] for the replay equations and
+    /// domain.
     pub fn add_projected_point_distance_ratio3(
         &mut self,
         name: impl Into<String>,
@@ -3028,11 +2969,8 @@ impl SketchSolveProblem {
         distance::equal_length_lines2(self, name, a, b).handle
     }
 
-    /// Add a retained 2D line length-ratio relation.
-    ///
-    /// The proof row compares squared lengths scaled by exact ratio terms.
-    /// Invalid negative numerator or nonpositive denominator inputs are
-    /// reported during lowering rather than hidden by squaring.
+    /// Retain the ratio of two planar segment lengths. See
+    /// [`SketchConstraintKind::LengthRatioLines2`] for the replay equations and domain.
     pub fn add_length_ratio_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3044,10 +2982,8 @@ impl SketchSolveProblem {
         distance::length_ratio_lines2(self, name, a, b, numerator, denominator).handle
     }
 
-    /// Add a retained 2D line length-difference relation.
-    ///
-    /// Lowering emits an exact squared polynomial row and an exact ordering
-    /// inequality that selects the `longer >= shorter` branch.
+    /// Retain the ordered difference of two planar segment lengths. See
+    /// [`SketchConstraintKind::LengthDifferenceLines2`] for the replay equations and domain.
     pub fn add_length_difference_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3352,10 +3288,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a workplane-projected length-difference constraint for two 3D lines.
-    ///
-    /// Lowering emits the unit-workplane guard, a square-root-free polynomial
-    /// equality, and the exact branch inequality selecting the longer line.
+    /// Retain the ordered difference of two projected segment lengths. See
+    /// [`SketchConstraintKind::ProjectedLengthDifferenceLines3`] for the replay equations and
+    /// domain.
     pub fn add_projected_length_difference_lines3(
         &mut self,
         name: impl Into<String>,
@@ -3370,11 +3305,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a workplane-projected distance-difference constraint for two point pairs.
-    ///
-    /// Lowering emits the unit-workplane guard, a square-root-free polynomial
-    /// equality, and the exact branch inequality selecting the longer
-    /// point-pair distance.
+    /// Retain the ordered difference of two projected point-pair distances. See
+    /// [`SketchConstraintKind::ProjectedPointDistanceDifference3`] for the replay equations and
+    /// domain.
     pub fn add_projected_point_distance_difference3(
         &mut self,
         name: impl Into<String>,
@@ -3389,10 +3322,8 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a workplane-projected equality between line length and point-line distance.
-    ///
-    /// Lowering emits the unit-workplane guard and the exact denominator-cleared
-    /// polynomial proof row over projected `U/V` coordinates.
+    /// Compare a projected segment length with a distance to an infinite supporting line in
+    /// the same workplane. Replay requires a nonzero projected supporting direction.
     pub fn add_projected_equal_length_point_line_distance3(
         &mut self,
         name: impl Into<String>,
@@ -5154,7 +5085,13 @@ impl SketchSolveProblem {
                             role: SketchResidualFormRole::ExactProof,
                             strategy: Some(SketchResidualStrategy::SquaredProjectedLineLengthRatio),
                             residual: parts.first_squared * denominator_squared
-                                - parts.second_squared * numerator_squared,
+                                - parts.second_squared.clone() * numerator_squared,
+                        },
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::PositiveDenominatorLengthSquared,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(SketchResidualStrategy::SquaredProjectedLineLengthRatio),
+                            residual: parts.second_squared,
                         },
                     ],
                     diagnostics,
@@ -5217,7 +5154,15 @@ impl SketchSolveProblem {
                                 SketchResidualStrategy::SquaredProjectedPointDistanceRatio,
                             ),
                             residual: parts.first_squared * denominator_squared
-                                - parts.second_squared * numerator_squared,
+                                - parts.second_squared.clone() * numerator_squared,
+                        },
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::PositiveDenominatorLengthSquared,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(
+                                SketchResidualStrategy::SquaredProjectedPointDistanceRatio,
+                            ),
+                            residual: parts.second_squared,
                         },
                     ],
                     diagnostics,
@@ -5245,7 +5190,7 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let difference_squared = difference.clone() * difference;
+                let difference_squared = difference.clone() * difference.clone();
                 let sum_minus_difference = parts.first_squared.clone()
                     + parts.second_squared.clone()
                     - difference_squared.clone();
@@ -5278,6 +5223,12 @@ impl SketchSolveProblem {
                             ),
                             residual: parts.first_squared - parts.second_squared - difference_squared,
                         },
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::NonnegativeLengthDifference,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(SketchResidualStrategy::SquaredProjectedLineLengthDifference),
+                            residual: difference,
+                        },
                     ],
                     diagnostics,
                 }
@@ -5306,7 +5257,7 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let difference_squared = difference.clone() * difference;
+                let difference_squared = difference.clone() * difference.clone();
                 let sum_minus_difference = parts.first_squared.clone()
                     + parts.second_squared.clone()
                     - difference_squared.clone();
@@ -5338,6 +5289,12 @@ impl SketchSolveProblem {
                                 SketchResidualStrategy::SquaredProjectedPointDistanceDifference,
                             ),
                             residual: parts.first_squared - parts.second_squared - difference_squared,
+                        },
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::NonnegativeLengthDifference,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(SketchResidualStrategy::SquaredProjectedPointDistanceDifference),
+                            residual: difference,
                         },
                     ],
                     diagnostics,
@@ -5381,8 +5338,16 @@ impl SketchSolveProblem {
                             strategy: Some(
                                 SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
                             ),
-                            residual: parts.length_squared * parts.distance_denominator
+                            residual: parts.length_squared * parts.distance_denominator.clone()
                                 - parts.distance_numerator,
+                        },
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::PositiveDenominatorLengthSquared,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(
+                                SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
+                            ),
+                            residual: parts.distance_denominator,
                         },
                     ],
                     diagnostics,
@@ -8201,8 +8166,18 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} projected line length ratio", constraint.name),
                     parts.first_squared * denominator_squared
-                        - parts.second_squared * numerator_squared,
+                        - parts.second_squared.clone() * numerator_squared,
                     SketchResidualStrategy::SquaredProjectedLineLengthRatio,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} positive denominator length", constraint.name),
+                    parts.second_squared,
+                    SketchResidualStrategy::SquaredProjectedLineLengthRatio,
+                    ConstraintKind::GreaterThan,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedPointDistanceRatio3 {
@@ -8251,8 +8226,18 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} projected point distance ratio", constraint.name),
                     parts.first_squared * denominator_squared
-                        - parts.second_squared * numerator_squared,
+                        - parts.second_squared.clone() * numerator_squared,
                     SketchResidualStrategy::SquaredProjectedPointDistanceRatio,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} positive denominator length", constraint.name),
+                    parts.second_squared,
+                    SketchResidualStrategy::SquaredProjectedPointDistanceRatio,
+                    ConstraintKind::GreaterThan,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedLengthDifferenceLines3 {
@@ -8271,7 +8256,7 @@ impl SketchSolveProblem {
                 ) else {
                     return;
                 };
-                let difference_squared = difference.clone() * difference;
+                let difference_squared = difference.clone() * difference.clone();
                 let sum_minus_difference = parts.first_squared.clone()
                     + parts.second_squared.clone()
                     - difference_squared.clone();
@@ -8302,6 +8287,16 @@ impl SketchSolveProblem {
                     ConstraintKind::GreaterOrEqual,
                     Real::one(),
                 );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonnegative difference", constraint.name),
+                    difference,
+                    SketchResidualStrategy::SquaredProjectedLineLengthDifference,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
+                );
             }
             SketchConstraintKind::ProjectedPointDistanceDifference3 {
                 workplane,
@@ -8326,7 +8321,7 @@ impl SketchSolveProblem {
                 ) else {
                     return;
                 };
-                let difference_squared = difference.clone() * difference;
+                let difference_squared = difference.clone() * difference.clone();
                 let sum_minus_difference = parts.first_squared.clone()
                     + parts.second_squared.clone()
                     - difference_squared.clone();
@@ -8357,6 +8352,16 @@ impl SketchSolveProblem {
                     ConstraintKind::GreaterOrEqual,
                     Real::one(),
                 );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonnegative difference", constraint.name),
+                    difference,
+                    SketchResidualStrategy::SquaredProjectedPointDistanceDifference,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
+                );
             }
             SketchConstraintKind::ProjectedEqualLengthPointLineDistance3 {
                 workplane,
@@ -8364,12 +8369,6 @@ impl SketchSolveProblem {
                 point,
                 distance_line,
             } => {
-                // This is the retained workplane analogue of the 2D
-                // line-length-to-point-line-distance relation. The projected
-                // point-line denominator is cleared before replay, so no
-                // normalized projected line or square root is part of the
-                // trusted predicate. The exact-decision discipline supplies that proof boundary;
-                // the unit-quaternion construction supplies the quaternion frame polynomial.
                 let Some(parts) = self.projected_equal_length_point_line_distance_exprs(
                     workplane,
                     length_line,
@@ -8393,8 +8392,19 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected length point-line distance", constraint.name),
-                    parts.length_squared * parts.distance_denominator - parts.distance_numerator,
+                    parts.length_squared * parts.distance_denominator.clone()
+                        - parts.distance_numerator,
                     SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonzero projected supporting line", constraint.name),
+                    parts.distance_denominator,
+                    SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
+                    ConstraintKind::GreaterThan,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedEqualPointDistancePointLineDistance3 {
@@ -8524,13 +8534,26 @@ impl SketchSolveProblem {
                 };
                 let numerator_squared = Expr::real(numerator.clone() * numerator.clone());
                 let denominator_squared = Expr::real(denominator.clone() * denominator.clone());
+                let first_squared = squared_norm2(&a);
+                let denominator_length_squared = squared_norm2(&b);
                 self.push_residual(
                     problem,
                     rows,
                     constraint,
                     constraint.name.clone(),
-                    squared_norm2(&a) * denominator_squared - squared_norm2(&b) * numerator_squared,
+                    first_squared * denominator_squared
+                        - denominator_length_squared.clone() * numerator_squared,
                     SketchResidualStrategy::SquaredLineLengthRatio,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} positive denominator length", constraint.name),
+                    denominator_length_squared,
+                    SketchResidualStrategy::SquaredLineLengthRatio,
+                    ConstraintKind::GreaterThan,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::LengthDifferenceLines2 {
@@ -8538,12 +8561,8 @@ impl SketchSolveProblem {
                 shorter,
                 difference,
             } => {
-                // For lengths l, s and difference d, the equation
-                // l = s + d can be replayed without square roots as
-                // (l^2 + s^2 - d^2)^2 - 4*l^2*s^2 == 0. The companion
-                // inequality l^2 - s^2 - d^2 >= 0 selects the intended
-                // nonnegative branch. The exact-decision discipline is the reason the branch is
-                // explicit instead of hidden in a floating proposal.
+                // Squaring loses the signs of both the length ordering and the parameter.
+                // Replay each sign separately so the equations also handle zero difference.
                 let (Some(longer), Some(shorter), Some(difference)) = (
                     self.line2_direction(longer, constraint, rows),
                     self.line2_direction(shorter, constraint, rows),
@@ -8553,7 +8572,7 @@ impl SketchSolveProblem {
                 };
                 let longer_squared = squared_norm2(&longer);
                 let shorter_squared = squared_norm2(&shorter);
-                let difference_squared = difference.clone() * difference;
+                let difference_squared = difference.clone() * difference.clone();
                 let sum_minus_difference =
                     longer_squared.clone() + shorter_squared.clone() - difference_squared.clone();
                 self.push_residual(
@@ -8571,6 +8590,16 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} longer branch", constraint.name),
                     longer_squared - shorter_squared - difference_squared,
+                    SketchResidualStrategy::SquaredLineLengthDifference,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonnegative difference", constraint.name),
+                    difference,
                     SketchResidualStrategy::SquaredLineLengthDifference,
                     ConstraintKind::GreaterOrEqual,
                     Real::one(),
