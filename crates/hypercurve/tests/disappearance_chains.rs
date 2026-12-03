@@ -8,20 +8,25 @@ use hypercurve::{
     OffsetCornerStyle2, Point2, PredicatePolicy, Real,
 };
 
+/// Require certified predicates for construction, set comparison and every subsequent offset.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Construct an exact signed rational distance with nonzero denominator.
 fn fraction(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Lift integer fixture coordinates into the exact plane.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Connect two distinct fixture points with a directed line segment.
 fn line(start: &Point2, end: &Point2) -> Curve2 {
     Curve2::from(LineSeg2::try_new(start.clone(), end.clone()).unwrap())
 }
 
+/// Join two points on a common circle along its specified oriented sweep.
 fn arc(start: &Point2, end: &Point2, center: &Point2, clockwise: bool) -> Curve2 {
     Curve2::from(
         CircularArc2::try_from_center(start.clone(), end.clone(), center.clone(), clockwise)
@@ -30,8 +35,11 @@ fn arc(start: &Point2, end: &Point2, center: &Point2, clockwise: bool) -> Curve2
 }
 
 /// A full circle as two half arcs, counterclockwise unless `clockwise`.
-fn circle(cx: i64, cy: i64, radius: i64, clockwise: bool) -> CurvePath2 {
-    let (east, west, center) = (p(cx + radius, cy), p(cx - radius, cy), p(cx, cy));
+fn circle(cx: i64, cy: i64, radius: impl Into<Real>, clockwise: bool) -> CurvePath2 {
+    let radius = radius.into();
+    let center = p(cx, cy);
+    let east = Point2::new(center.x() + &radius, center.y().clone());
+    let west = Point2::new(center.x() - &radius, center.y().clone());
     CurvePath2::try_new(vec![
         arc(&east, &west, &center, clockwise),
         arc(&west, &east, &center, clockwise),
@@ -57,6 +65,7 @@ fn square(half: i64) -> CurvePath2 {
     polygon(&[(-half, -half), (half, -half), (half, half), (-half, half)])
 }
 
+/// Reverse every edge and the path order to exchange material and hole traversal.
 fn reversed(path: &CurvePath2) -> CurvePath2 {
     support::under(&STRICT, || path.reversed())
         .unwrap()
@@ -81,6 +90,7 @@ fn rounded_square(half: &Real, distance: &Real) -> CurvePath2 {
     .unwrap()
 }
 
+/// Regularize the oriented boundary paths under the nonzero winding rule.
 fn region(paths: &[CurvePath2]) -> CurveRegion2 {
     support::under(&STRICT, || {
         CurveRegion2::try_from_boundary_paths(paths, FillRule::NonZero)
@@ -89,22 +99,26 @@ fn region(paths: &[CurvePath2]) -> CurveRegion2 {
     .into_value()
 }
 
+/// Apply a signed distance with the requested corner convention under strict predicates.
 fn offset_with(region: &CurveRegion2, distance: Real, style: &OffsetCornerStyle2) -> CurveRegion2 {
     support::under(&STRICT, || region.offset(distance, style))
         .unwrap()
         .into_value()
 }
 
+/// Use round joins for the Euclidean disk dilation or erosion in the fixture.
 fn offset(region: &CurveRegion2, distance: Real) -> CurveRegion2 {
     offset_with(region, distance, &OffsetCornerStyle2::Round)
 }
 
+/// Combine two regularized operands under strict predicates.
 fn boolean(left: &CurveRegion2, right: &CurveRegion2, op: BooleanOp) -> CurveRegion2 {
     support::under(&STRICT, || left.boolean_region(right, op))
         .unwrap()
         .into_value()
 }
 
+/// Require the regularized symmetric difference to contain no material.
 fn assert_same_set(label: &str, actual: &CurveRegion2, expected: &CurveRegion2) {
     assert!(
         boolean(actual, expected, BooleanOp::Xor).is_empty(),
@@ -158,6 +172,11 @@ fn dilation_fills_a_hole_that_erosion_does_not_restore() {
     }
     // A smaller dilation keeps a smaller concentric hole.
     let narrowed = offset(&annulus, fraction(1, 2));
+    let expected = region(&[
+        circle(0, 0, fraction(7, 2), false),
+        circle(0, 0, fraction(1, 2), true),
+    ]);
+    assert_same_set("surviving circular hole", &narrowed, &expected);
     let area = support::under(&STRICT, || narrowed.signed_area())
         .unwrap()
         .into_value()
@@ -395,6 +414,7 @@ fn invalid_offset_options_are_reported_for_empty_regions() {
     for (operand, distance) in [
         (&empty, Real::one()),
         (&empty, -Real::one()),
+        (&empty, Real::zero()),
         (&block, Real::one()),
         (&block, Real::zero()),
     ] {

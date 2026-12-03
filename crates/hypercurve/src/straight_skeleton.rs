@@ -1581,7 +1581,10 @@ impl Contour2 {
     /// Predict exact local vanish and bubble candidates for circular edges.
     ///
     /// Each candidate is the future intersection of the three consecutive
-    /// moving line or circle supports around that edge. A bubble requires a
+    /// moving line or circle supports around that edge. On a smooth single
+    /// circle, every source arc vanishes at its center at time equal to the
+    /// original radius. Repeated circle covers are invalid wavefronts. Tied
+    /// events retain source order. A bubble requires a
     /// shrinking arc with positive remaining radius, two nonconvex endpoints
     /// and at least one nonsmooth junction. Meeting at the center yields a
     /// vanish candidate. Global contacts can precede a predicted local event.
@@ -1607,6 +1610,32 @@ impl Contour2 {
     ) -> CurveResult<Classification<Vec<StraightSkeletonLocalArcEvent2>>> {
         let orientation = decided!(self.skeleton_source_orientation(policy)?, Ok);
         let count = self.segments().len();
+        if let Some(cover) = self.smooth_circle_cover(policy)? {
+            let circle = match cover {
+                Ok(circle) => circle,
+                Err(StraightSkeletonBlocker2::SelfContact) => {
+                    return Err(crate::CurveError::Topology(
+                        "a circular skeleton wavefront traverses its support more than once".into(),
+                    ));
+                }
+                Err(_) => {
+                    return Ok(Classification::Uncertain(
+                        crate::UncertaintyReason::Predicate,
+                    ));
+                }
+            };
+            let time = circle.radius_squared().sqrt()?;
+            return Ok(Classification::Decided(
+                (0..count)
+                    .map(|source_edge| StraightSkeletonLocalArcEvent2 {
+                        source_edge,
+                        time: time.clone(),
+                        point: circle.center().clone(),
+                        kind: StraightSkeletonLocalArcEventKind2::Vanish,
+                    })
+                    .collect(),
+            ));
+        }
         let mut nonconvex = Vec::with_capacity(count);
         let mut smooth = Vec::with_capacity(count);
         for vertex in 0..count {

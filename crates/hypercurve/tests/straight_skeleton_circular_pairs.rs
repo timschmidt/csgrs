@@ -4,7 +4,8 @@
 use hypercurve::{
     CircularArc2, Contour2, Curve2, CurvePath2, LineSeg2, Point2, Segment2,
     StraightSkeletonArcGeometry2, StraightSkeletonArcKind2, StraightSkeletonBlocker2,
-    StraightSkeletonNodeKind2, StraightSkeletonTrajectoryKind2, provisional,
+    StraightSkeletonLocalArcEventKind2, StraightSkeletonNodeKind2, StraightSkeletonTrajectoryKind2,
+    provisional,
 };
 use hyperreal::Real;
 
@@ -409,6 +410,14 @@ fn smooth_circle_cover_is_independent_of_arc_subdivision() {
                 assert_eq!(graph.source_edge_count(), segments.len());
                 assert!(graph.nodes().is_empty() && graph.arcs().is_empty());
                 assert_eq!(graph.maximum_time(), &Real::from(5));
+                let local = contour.straight_skeleton_local_arc_events().unwrap();
+                assert_eq!(local.len(), segments.len());
+                for (index, event) in local.iter().enumerate() {
+                    assert_eq!(event.kind(), StraightSkeletonLocalArcEventKind2::Vanish);
+                    assert_eq!(event.source_edge(), index);
+                    assert_eq!(event.time(), &Real::from(5));
+                    assert_eq!(event.point(), &center);
+                }
                 assert_eq!(evidence.event_count(), 1);
                 assert_eq!(
                     evidence.simultaneous_event_count(),
@@ -421,6 +430,14 @@ fn smooth_circle_cover_is_independent_of_arc_subdivision() {
                 );
                 assert!(evidence.skeleton().is_none());
                 assert_eq!(evidence.event_count(), 0);
+                assert!(matches!(
+                    contour.straight_skeleton_local_arc_events(),
+                    Err(hypercurve::ExactCurveError::Invalid {
+                        operation: hypercurve::CurveOperation2::StraightSkeleton,
+                        cause: hypercurve::CurveError::Topology(_),
+                        ..
+                    })
+                ));
             }
         }
     }

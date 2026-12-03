@@ -1,29 +1,29 @@
 //! Rational quadratic Bezier and conic primitives.
 //!
-//! Rational quadratics are the lowest-degree Bezier representation that can
-//! carry non-parabolic conics exactly. The homogeneous evaluation below keeps
-//! the polynomial numerator and weight denominator visible instead of
-//! flattening to sampled chords, matching the exactness model's exact geometric computation
-//! advice to preserve object structure until a certified predicate boundary;
-//! The conic weight classifier follows the rational quadratic
-//! treatment in the Bernstein and de Casteljau curve model.
+//! Three Cartesian controls and three weights define a homogeneous quadratic.
+//! Projection tests the denominator at the requested parameter. Weights classify
+//! the supporting family for noncollinear controls. A construction or replay
+//! may also supply a circle equation used by later intersection and offset queries.
 
 use std::sync::Arc;
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
 use crate::bezier_topology::exact_line_contact_relation_from_bernstein_distances;
-use crate::bezier_topology::polynomial_roots_in_unit_interval_with_endpoints;
+use crate::bezier_topology::{
+    polynomial_roots_in_unit_interval_with_endpoints, push_unique_sorted,
+};
 use crate::classify::{classify_oriented_line, is_zero, orient2_real_expr, real_sign};
 use crate::{
-    Aabb2, Axis2, BezierLineContactRelation, Classification, CubicBezier2, CurveContext,
-    CurveError, LineSeg2, LineSide, Point2, QuadraticBezier2, RationalBezier2, UncertaintyReason,
+    Aabb2, Axis2, BezierLineContactRelation, Classification, CurveContext, CurveError, LineSeg2,
+    LineSide, Point2, QuadraticBezier2, RationalBezier2, UncertaintyReason,
 };
 use hypersolve::exact_factor::quadratic_bernstein_to_power;
 
 /// Weight-discriminant class of a rational quadratic Bézier segment.
 /// For noncollinear controls with nonzero weights this identifies the family of the supporting conic.
 /// Collinear or coincident controls can give a line or point image in any class.
+/// Copying, equality and debug formatting use the discriminant class alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RationalQuadraticConicKind {
     /// Negative discriminant. A nondegenerate support is an ellipse, possibly a circle.
@@ -35,23 +35,39 @@ pub enum RationalQuadraticConicKind {
 }
 
 /// A rational quadratic Bezier segment with exact control points and weights.
+/// Cloning retains shared conic evidence. Debug formatting includes that evidence,
+/// while equality compares only the three controls and their individual weights.
 #[derive(Clone, Debug)]
 pub struct RationalQuadraticBezier2 {
+    /// Cartesian image at parameter zero.
     start: Point2,
+    /// Interior Cartesian control weighted by the middle Bernstein basis function.
     control: Point2,
+    /// Cartesian image at parameter one.
     end: Point2,
+    /// Homogeneous coefficient of (1 − t)² in the denominator.
     start_weight: Real,
+    /// Homogeneous coefficient of 2t(1 − t) in the denominator.
     control_weight: Real,
+    /// Homogeneous coefficient of t² in the denominator.
     end_weight: Real,
+    /// Proved common sign of all three weights, sufficient to exclude poles on `[0, 1]`.
     common_weight_sign: Option<RealSign>,
+    /// Retained equation of the supporting conic in x², xy, y², x, y, 1 order.
     implicit_quadratic_conic: Option<Arc<[Real; 6]>>,
+    /// Circle construction shared across charts and restrictions on the same support.
     circular_conic: Option<Arc<RationalQuadraticCircle2>>,
 }
 
+/// Exact supporting circle, optionally retaining tangencies established at construction.
+/// Clones share the contact list. Equality and debug formatting include the retained contacts.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RationalQuadraticCircle2 {
+    /// Cartesian center of the supporting circle.
     pub(crate) center: Point2,
+    /// Squared distance from the center to every point on the circle.
     pub(crate) radius_squared: Real,
+    /// Shared construction witnesses available for later incidence queries.
     pub(crate) tangent_contacts: Option<Arc<[RationalQuadraticCircleTangentContact2]>>,
 }
 
@@ -61,31 +77,51 @@ pub(crate) struct RationalQuadraticCircle2 {
 /// as a root of multiplicity at least two. The certificate belongs to the
 /// supporting circle and survives restriction and extension. Each current
 /// conic chart must independently decide whether it contains the contact.
+/// Cloning, equality and debug formatting preserve all four witness fields.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RationalQuadraticParallelCircleContact2 {
+    /// Signed parallel incident to the circle at the selected source parameter.
     pub(crate) parallel: crate::BezierParallel2,
+    /// Parameter on the parallel's source chart at the contact.
     pub(crate) parameter: Real,
+    /// Common Cartesian image on the parallel and the circle.
     pub(crate) point: Point2,
+    /// Multiplicity supplied by the construction for the circle-incidence eliminant.
     pub(crate) eliminant_root_multiplicity: u8,
 }
 
+/// A contact established directly by construction or transported by concentric scaling.
+/// Derived equality and debug formatting include the construction variant and
+/// its data. Cloning a concentric contact shares the original circle.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RationalQuadraticCircleTangentContact2 {
-    Parallel(RationalQuadraticParallelCircleContact2),
+    /// Selected tangency with a signed normal parallel.
+    Parallel(
+        /// Parameter, common point and multiplicity on the selected parallel.
+        RationalQuadraticParallelCircleContact2,
+    ),
+    /// Tangency at a known point of a line support.
     Line {
+        /// Segment carrying the tangent line.
         line: LineSeg2,
+        /// Common point on the line support and circle.
         point: Point2,
     },
     /// A noncollapsed concentric image preserves tangent parallelism at the
     /// image of each original contact. It does not assert incidence with the
     /// original line or parallel, which generally remains at another distance.
     Concentric {
+        /// Circle carrying the original tangent witnesses.
         source: Arc<RationalQuadraticCircle2>,
+        /// Signed nonzero radial scale about the common center.
         scale: Real,
     },
 }
 
 impl RationalQuadraticCircle2 {
+    /// Recover the retained contacts incident to the requested parallel. For
+    /// a concentric image, replay the source tangent, its normal side and the
+    /// signed image distance under strict comparisons. Omit unproved matches.
     pub(crate) fn parallel_tangent_contacts_for(
         &self,
         parallel: &crate::BezierParallel2,
@@ -190,6 +226,10 @@ impl RationalQuadraticCircle2 {
         })
     }
 
+    /// Look up a retained contact with the same parameterized parallel source,
+    /// scalar parameter and point, transporting the point through any retained
+    /// concentric scaling. All comparisons use the strict counterpart of the
+    /// policy. A miss leaves tangency unproved.
     pub(crate) fn has_parallel_tangent_direction_contact(
         &self,
         point: &crate::CurvePoint2,
@@ -235,6 +275,7 @@ impl RationalQuadraticCircle2 {
         })
     }
 
+    /// Expand the supporting circle equation in the order x², xy, y², x, y, 1.
     pub(crate) fn implicit_coefficients(&self) -> Arc<[Real; 6]> {
         let two = Real::from(2);
         Arc::new([
@@ -248,6 +289,9 @@ impl RationalQuadraticCircle2 {
         ])
     }
 
+    /// Map the center and retained contact geometry and multiply the squared
+    /// radius by the squared similarity scale. Parallel contacts keep their
+    /// source parameter and root multiplicity. A contact transform can fail.
     pub(crate) fn transform_similarity(
         &self,
         transform: &crate::Similarity2,
@@ -301,6 +345,8 @@ impl RationalQuadraticCircle2 {
 }
 
 impl PartialEq for RationalQuadraticBezier2 {
+    /// Compare the three Cartesian controls and their individual weights.
+    /// Conic certificates and retained weight-sign proofs do not enter equality.
     fn eq(&self, other: &Self) -> bool {
         self.start == other.start
             && self.control == other.control
@@ -312,6 +358,9 @@ impl PartialEq for RationalQuadraticBezier2 {
 }
 
 impl RationalQuadraticBezier2 {
+    /// Transform the Cartesian controls while retaining their homogeneous
+    /// weights. A retained circle supplies the transformed implicit equation
+    /// and tangent contacts. A standalone implicit equation is discarded.
     pub(crate) fn transform_similarity_with_retained_provenance(
         &self,
         transform: &crate::Similarity2,
@@ -379,6 +428,10 @@ impl RationalQuadraticBezier2 {
         )
     }
 
+    /// Construct a span with caller-certified conic and weight-sign evidence.
+    /// Reject structurally zero weights and prefer a freshly proved common
+    /// sign when available. The caller establishes incidence on each supplied
+    /// conic before attaching it here.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_new_with_common_weight_sign_and_implicit_conic(
         start: Point2,
@@ -434,10 +487,12 @@ impl RationalQuadraticBezier2 {
         }
     }
 
+    /// Borrow the retained supporting equation in x², xy, y², x, y, 1 order.
     pub(crate) fn retained_implicit_quadratic_conic(&self) -> Option<&Arc<[Real; 6]>> {
         self.implicit_quadratic_conic.as_ref()
     }
 
+    /// Borrow the certified circle and its available construction contacts.
     pub(crate) fn retained_circular_conic(&self) -> Option<&Arc<RationalQuadraticCircle2>> {
         self.circular_conic.as_ref()
     }
@@ -499,6 +554,8 @@ impl RationalQuadraticBezier2 {
         )))
     }
 
+    /// Attach or clear the supporting equation and circle on an existing span.
+    /// The caller supplies the incidence proof for these exact controls and weights.
     pub(crate) fn with_retained_conic_provenance(
         mut self,
         implicit_quadratic_conic: Option<Arc<[Real; 6]>>,
@@ -566,6 +623,7 @@ impl RationalQuadraticBezier2 {
         [&self.start_weight, &self.control_weight, &self.end_weight]
     }
 
+    /// Reuse a retained common weight sign or classify all three weights under the policy.
     pub(crate) fn common_nonzero_weight_sign(&self, policy: &CurveContext) -> Option<RealSign> {
         self.common_weight_sign
             .or_else(|| common_weight_sign_for_values(self.weights(), policy))
@@ -573,10 +631,9 @@ impl RationalQuadraticBezier2 {
 
     /// Evaluates the rational segment at affine parameter `t`.
     ///
-    /// The homogeneous numerator and denominator use the same power basis for
-    /// rational and arbitrary exact parameters. A zero denominator is a
-    /// projective boundary, so this API returns explicit uncertainty instead
-    /// of inventing an affine point.
+    /// Evaluation also accepts parameters outside the unit interval. A proved
+    /// zero denominator yields a boundary blocker. An undecided denominator
+    /// sign can prevent projection even when the parameter is in the segment.
     pub fn point_at(&self, t: Real) -> crate::ExactCurveResult<Point2> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Evaluation,
@@ -641,6 +698,9 @@ impl RationalQuadraticBezier2 {
         )
     }
 
+    /// For rational controls and parameter, conjugate the unit-end-weight denominator
+    /// when the middle weight has rational square. An unproved nonzero norm or an
+    /// unavailable division defers evaluation to ordinary homogeneous projection.
     fn point_at_quadratic_weight(&self, t: &Real, weight_squared: &Real) -> Option<Point2> {
         let one_minus_t = Real::one() - t;
         let u_squared = &one_minus_t * &one_minus_t;
@@ -671,11 +731,8 @@ impl RationalQuadraticBezier2 {
 
     /// Classifies whether `point` equals this conic at parameter `t`.
     ///
-    /// This is a parameterized predicate rather than an existential conic
-    /// solve. It first evaluates the homogeneous rational point, then certifies
-    /// affine equality through the active curve policy. Returning uncertainty
-    /// at denominator boundaries keeps projective singularities explicit in
-    /// the style advocated by the exactness model's exact geometric computation model.
+    /// Evaluate at the supplied parameter and test the squared distance to
+    /// the query point. Projection and sign blockers propagate to the caller.
     pub fn contains_point_at_parameter(
         &self,
         point: &Point2,
@@ -705,15 +762,12 @@ impl RationalQuadraticBezier2 {
             .unwrap_or(Classification::Uncertain(UncertaintyReason::RealSign))
     }
 
-    /// Returns all certified affine parameters where `point` lies on this conic.
+    /// Returns the distinct parameters in `[0, 1]` mapping to `point` in ascending order.
     ///
-    /// This is the existential point-on-conic solver for rational quadratics.
-    /// Each coordinate equation is kept in homogeneous form as
-    /// `N_axis(t) - point_axis * D(t) = 0`, so the rational structure is
-    /// preserved until exact candidate parameters are certified by
-    /// re-evaluating the conic. That follows the exactness model's requirement to keep exact
-    /// geometric objects explicit until a predicate boundary. The weighted Bernstein numerator/denominator identities follow
-    /// the rational Bezier treatment in the Bernstein and de Casteljau curve model.
+    /// Solve both homogeneous coordinate residuals and check each candidate
+    /// by affine projection. A pole or undecided comparison can block the
+    /// query. When both residuals vanish identically, parameter zero is the
+    /// representative witness for the constant image.
     pub fn parameters_for_point(&self, point: &Point2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -762,9 +816,9 @@ impl RationalQuadraticBezier2 {
     /// certified nonzero at the same parameter; denominator zeros remain
     /// explicit projective-boundary uncertainty. Contacts retain represented or
     /// algebraically isolated parameters and are labelled from exact root
-    /// multiplicity parity. This follows
-    /// the exactness model's exact geometric computation boundary. The
-    /// rational Bezier numerator/denominator identities are from the Bernstein and de Casteljau curve model.
+    /// multiplicity parity. A retained circle delegates to the general span's
+    /// circle-aware predicate. For a finite mixed-weight chart, the denominator
+    /// sign orients the crossing and the Cartesian control hull is inapplicable.
     pub(crate) fn relation_to_line_with_contacts(
         &self,
         line: &LineSeg2,
@@ -789,11 +843,15 @@ impl RationalQuadraticBezier2 {
                 Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
             };
         }
-        match self.weights_known_same_nonzero_sign(policy) {
-            Some(true) => {}
-            Some(false) => return Classification::Uncertain(UncertaintyReason::Boundary),
-            None => return Classification::Uncertain(UncertaintyReason::RealSign),
-        }
+        let (denominator_sign, control_sign) = if let Some(sign) = self.common_weight_sign {
+            (sign, sign)
+        } else {
+            let Some(signs) = decided!(pole_free_quadratic_weight_signs(self.weights(), policy))
+            else {
+                return Classification::Uncertain(UncertaintyReason::Boundary);
+            };
+            signs
+        };
         let weighted_distances = self.weighted_line_distances(line);
         if weighted_distances
             .iter()
@@ -801,18 +859,25 @@ impl RationalQuadraticBezier2 {
         {
             return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
         }
-        for side in [LineSide::Left, LineSide::Right] {
-            if self.control_points().iter().all(|point| {
-                matches!(
-                    classify_oriented_line(line.start(), line.end(), point, policy),
-                    Classification::Decided(candidate) if candidate == side
-                )
-            }) {
-                return Classification::Decided(BezierLineContactRelation::ControlHullDisjoint {
-                    side,
-                });
+        if denominator_sign == control_sign {
+            for side in [LineSide::Left, LineSide::Right] {
+                if self.control_points().iter().all(|point| {
+                    matches!(
+                        classify_oriented_line(line.start(), line.end(), point, policy),
+                        Classification::Decided(candidate) if candidate == side
+                    )
+                }) {
+                    return Classification::Decided(
+                        BezierLineContactRelation::ControlHullDisjoint { side },
+                    );
+                }
             }
         }
+        let weighted_distances = if denominator_sign == RealSign::Negative {
+            weighted_distances.map(|distance| -distance)
+        } else {
+            weighted_distances
+        };
         exact_line_contact_relation_from_bernstein_distances(weighted_distances.to_vec(), policy)
     }
 
@@ -820,10 +885,8 @@ impl RationalQuadraticBezier2 {
     ///
     /// For a rational coordinate `N(t) / D(t)`, extrema occur where
     /// `N'(t)D(t) - N(t)D'(t) = 0` and `D(t) != 0`. The cubic terms cancel for
-    /// rational quadratics, leaving an exact quadratic root problem. This keeps
-    /// the homogeneous numerator/denominator visible as recommended by the exactness model
-    ///, and follows the rational Bezier derivative identity in the Bernstein curve model
-    ///.
+    /// rational quadratics, leaving a quadratic root problem on the unit
+    /// interval. A denominator zero at a candidate yields a boundary blocker.
     pub fn axis_monotone_parameters(&self, axis: Axis2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -843,6 +906,8 @@ impl RationalQuadraticBezier2 {
         self.axis_monotone_parameters_with_basis(axis, &weight_products, &denominator, policy)
     }
 
+    /// Reuse the weight products and denominator across axes. Keep each stationary
+    /// parameter only after proving its affine projection exists.
     fn axis_monotone_parameters_with_basis(
         &self,
         axis: Axis2,
@@ -960,10 +1025,12 @@ impl RationalQuadraticBezier2 {
         crate::facts::rational_quadratic_bezier_facts(self)
     }
 
+    /// Evaluate the homogeneous weight polynomial at the supplied affine parameter.
     pub(crate) fn denominator_at(&self, t: &Real) -> Real {
         evaluate_quadratic_power_basis(self.weight_power_basis(), t)
     }
 
+    /// Bernstein controls of the signed line determinant multiplied by the denominator.
     fn weighted_line_distances(&self, line: &LineSeg2) -> [Real; 3] {
         let controls = self.control_points();
         let weights = self.weights();
@@ -974,6 +1041,7 @@ impl RationalQuadraticBezier2 {
         ]
     }
 
+    /// Ascending power coefficients of one homogeneous numerator coordinate.
     fn weighted_coordinate_power_basis(&self, axis: Axis2) -> [Real; 3] {
         quadratic_bernstein_to_power(
             [
@@ -985,6 +1053,7 @@ impl RationalQuadraticBezier2 {
         )
     }
 
+    /// Weight pairs (01, 02, 12) used to assemble either coordinate derivative.
     fn derivative_weight_products(&self) -> (Real, Real, Real) {
         (
             &self.start_weight * &self.control_weight,
@@ -993,10 +1062,13 @@ impl RationalQuadraticBezier2 {
         )
     }
 
+    /// Ascending power coefficients of the homogeneous denominator.
     fn weight_power_basis(&self) -> [Real; 3] {
         quadratic_bernstein_to_power(self.weights())
     }
 
+    /// Use retained evidence or classify each weight. A zero or opposite sign
+    /// refutes the condition. An unresolved sign returns no decision.
     fn weights_known_same_nonzero_sign(&self, policy: &CurveContext) -> Option<bool> {
         if self.common_weight_sign.is_some() {
             return Some(true);
@@ -1020,6 +1092,7 @@ impl RationalQuadraticBezier2 {
         Some(expected.is_some())
     }
 
+    /// Check both successive weight differences under the selected policy.
     fn weights_equal(&self, policy: &CurveContext) -> Option<bool> {
         [
             &self.start_weight - &self.control_weight,
@@ -1031,6 +1104,7 @@ impl RationalQuadraticBezier2 {
     }
 }
 
+/// Borrow the Cartesian component used by the selected coordinate equation.
 fn coordinate(point: &Point2, axis: Axis2) -> &Real {
     match axis {
         Axis2::X => point.x(),
@@ -1038,6 +1112,8 @@ fn coordinate(point: &Point2, axis: Axis2) -> &Real {
     }
 }
 
+/// Fuse three rational monomials when coefficients and parameter are rational.
+/// Symbolic inputs keep the quadratic Horner evaluation order.
 fn evaluate_quadratic_power_basis(
     [constant, linear, quadratic]: [Real; 3],
     parameter: &Real,
@@ -1060,12 +1136,21 @@ fn evaluate_quadratic_power_basis(
     ((&quadratic * parameter) + linear) * parameter + constant
 }
 
+/// Solutions of one homogeneous coordinate residual on the closed unit interval.
+/// Cloning and structural comparison preserve the ordered finite roots or the
+/// identity variant. Debug output exposes the same distinction.
 #[derive(Clone, Debug, PartialEq)]
 enum RationalPointRootSet {
+    /// Every parameter satisfies this coordinate equation.
     All,
-    Roots(Vec<Real>),
+    /// Finite ordered roots, including the empty set.
+    Roots(
+        /// Distinct source parameters returned by the quadratic solver.
+        Vec<Real>,
+    ),
 }
 
+/// Solve both coordinate equations before replaying the finite candidates.
 fn rational_parameters_for_point(
     curve: &RationalQuadraticBezier2,
     point: &Point2,
@@ -1076,6 +1161,8 @@ fn rational_parameters_for_point(
     rational_point_parameters_from_root_sets(curve, point, x_roots, y_roots, policy)
 }
 
+/// Use weighted control residuals to identify an identity or solve a quadratic
+/// with the original Bernstein endpoint values.
 fn rational_axis_point_root_set(
     curve: &RationalQuadraticBezier2,
     point: &Point2,
@@ -1101,6 +1188,8 @@ fn rational_axis_point_root_set(
         .map(RationalPointRootSet::Roots)
 }
 
+/// Project candidates from both axes, check the complete point and return each
+/// proved parameter once. For an identity in both axes use the start witness.
 fn rational_point_parameters_from_root_sets(
     curve: &RationalQuadraticBezier2,
     point: &Point2,
@@ -1124,7 +1213,12 @@ fn rational_point_parameters_from_root_sets(
         match curve.point_at_with_policy(candidate.clone(), policy) {
             Classification::Decided(curve_point) => {
                 match point_equal(&curve_point, point, policy) {
-                    Some(true) => parameters.push(candidate),
+                    Some(true) => {
+                        if let Err(reason) = push_unique_sorted(&mut parameters, candidate, policy)
+                        {
+                            return Classification::Uncertain(reason);
+                        }
+                    }
                     Some(false) => {}
                     None => return Classification::Uncertain(UncertaintyReason::RealSign),
                 }
@@ -1134,10 +1228,6 @@ fn rational_point_parameters_from_root_sets(
     }
     Classification::Decided(parameters)
 }
-
-impl QuadraticBezier2 {}
-
-impl CubicBezier2 {}
 
 /// Bernstein independence proves a finite rational image is constant exactly
 /// when every coefficient of X-p.x*W and Y-p.y*W vanishes. Zero homogeneous
@@ -1163,6 +1253,7 @@ pub(crate) fn point_image_from_residuals(
     }
 }
 
+/// Return a single proved nonzero sign shared by all three weights.
 fn common_weight_sign_for_values(weights: [&Real; 3], policy: &CurveContext) -> Option<RealSign> {
     let mut common = None;
     for weight in weights {
@@ -1212,18 +1303,125 @@ pub(crate) fn pole_free_quadratic_weight_signs(
     }
 }
 
+/// Decide point equality by testing the exact squared distance for zero.
 fn point_equal(a: &Point2, b: &Point2, policy: &CurveContext) -> Option<bool> {
     is_zero(&a.distance_squared(b), policy)
 }
 
+/// Regression witnesses for rational quadratic evaluation, inversion, bounds and contacts.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Build a Cartesian fixture point from exact signed integers.
     fn point(x: i32, y: i32) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Both coordinates trace 4t(1−t)/(1+2t(1−t)). Each inverse image is
+    /// distinct even though the two coordinate equations supply the same roots.
+    #[test]
+    fn point_inversion_keeps_each_parameter_once_on_a_retraced_diagonal() {
+        let zero = point(0, 0);
+        let span = RationalQuadraticBezier2::try_unit_end_weights(
+            zero.clone(),
+            point(1, 1),
+            zero.clone(),
+            Real::from(2),
+        )
+        .unwrap();
+        let check = || {
+            let query = Point2::new(r!(6 / 11), r!(6 / 11));
+            assert_eq!(
+                span.parameters_for_point(&query).unwrap(),
+                [r!(1 / 4), r!(3 / 4)]
+            );
+            assert_eq!(
+                span.parameters_for_point(&zero).unwrap(),
+                [Real::zero(), Real::one()]
+            );
+            let apex = Point2::new(r!(2 / 3), r!(2 / 3));
+            assert_eq!(span.parameters_for_point(&apex).unwrap(), [r!(1 / 2)]);
+            assert!(span.parameters_for_point(&point(1, 0)).unwrap().is_empty());
+        };
+        check();
+        crate::provisional(check).certified().unwrap();
+    }
+
+    /// The ordinate (2t−1)/W crosses y=0 upwards when W is positive.
+    /// Multiplying all weights by −1 preserves the affine direction. A mixed
+    /// chart can also touch a line strictly outside its Cartesian control hull.
+    #[test]
+    fn line_contacts_preserve_direction_and_mixed_weight_domain() {
+        use crate::{BezierLineContactKind, BezierLineCrossingDirection};
+        let axis = LineSeg2::try_new(point(-2, 0), point(3, 0)).unwrap();
+        let lower = LineSeg2::try_new(point(-2, -1), point(3, -1)).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for gauge in [-Real::one(), Real::one()] {
+                let chart = |middle: Real, ys: [i32; 3]| {
+                    RationalQuadraticBezier2::try_new(
+                        point(0, ys[0]),
+                        point(1, ys[1]),
+                        point(2, ys[2]),
+                        gauge.clone(),
+                        &gauge * middle,
+                        gauge.clone(),
+                    )
+                    .unwrap()
+                };
+                for middle in [Real::one(), r!(-1 / 2)] {
+                    let crossing = chart(middle, [-1, 0, 1]);
+                    let Classification::Decided(BezierLineContactRelation::Contacts { contacts }) =
+                        crossing.relation_to_line_with_contacts(&axis, &policy)
+                    else {
+                        panic!("a pole-free chart crosses the axis");
+                    };
+                    assert_eq!(contacts.len(), 1);
+                    assert_eq!(
+                        contacts[0]
+                            .parameter()
+                            .cmp_by_interval_with_policy(
+                                &crate::BezierParameter2::Exact(r!(1 / 2)),
+                                &policy
+                            )
+                            .unwrap(),
+                        Classification::Decided(std::cmp::Ordering::Equal)
+                    );
+                    assert_eq!(contacts[0].kind(), BezierLineContactKind::Crossing);
+                    assert_eq!(
+                        contacts[0].crossing_direction(),
+                        Some(BezierLineCrossingDirection::NegativeToPositive)
+                    );
+                }
+                let tangent = chart(r!(-1 / 2), [0, 1, 0]);
+                let Classification::Decided(BezierLineContactRelation::Contacts { contacts }) =
+                    tangent.relation_to_line_with_contacts(&lower, &policy)
+                else {
+                    panic!("the lower line touches the mixed chart at its minimum");
+                };
+                assert_eq!(contacts.len(), 1);
+                assert_eq!(
+                    contacts[0]
+                        .parameter()
+                        .cmp_by_interval_with_policy(
+                            &crate::BezierParameter2::Exact(r!(1 / 2)),
+                            &policy
+                        )
+                        .unwrap(),
+                    Classification::Decided(std::cmp::Ordering::Equal)
+                );
+                assert_eq!(contacts[0].kind(), BezierLineContactKind::Tangent);
+                assert_eq!(contacts[0].crossing_direction(), None);
+                assert_eq!(
+                    chart(-Real::one(), [-1, 0, 1]).relation_to_line_with_contacts(&axis, &policy),
+                    Classification::Uncertain(UncertaintyReason::Boundary)
+                );
+            }
+        }
+    }
+
+    /// Check both projective gauges against five exact points outside or on the control
+    /// hull and a chart with a double denominator root.
     #[test]
     fn conic_bounds_certify_mixed_weight_charts_and_reject_poles() {
         let ratio = |numerator: i8, denominator: i8| {
@@ -1281,6 +1479,8 @@ mod tests {
         }
     }
 
+    /// Check the disjoint line y=3 against a unit major arc centered at (−1, 1)
+    /// through both the native circle certificate and its promoted span.
     #[test]
     fn retained_mixed_weight_circle_decides_disjoint_line_relations() {
         let half_sqrt_two = r!(1 / 2).sqrt().unwrap();
@@ -1318,6 +1518,7 @@ mod tests {
         }
     }
 
+    /// Compare rational and radical evaluations with their independent Horner expressions.
     #[test]
     fn quadratic_power_evaluation_fuses_exact_terms_and_preserves_symbolic_horner_form() {
         let parameter = r!(1 / 3);

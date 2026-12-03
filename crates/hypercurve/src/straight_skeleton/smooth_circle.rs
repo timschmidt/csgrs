@@ -4,14 +4,13 @@ use super::*;
 use crate::CircularArc2;
 
 impl Contour2 {
-    /// Recognize a closed chain of codirected arcs sharing center and radius.
-    /// Certify that the directed chain covers the circle exactly once.
-    /// A smooth single cover yields an empty graph with final time equal to
-    /// the radius. Failed recognition falls through to other builders.
-    pub(super) fn co_circular_shape_preserving_skeleton(
+    /// For a closed contour whose arc incidences have been checked, recognize a
+    /// common oriented circle. Return its first arc for a single cover. Report
+    /// a repeated or undecidable turn to the consumer that requested the proof.
+    pub(super) fn smooth_circle_cover(
         &self,
         policy: &CurveContext,
-    ) -> CurveResult<Option<StraightSkeletonResult2>> {
+    ) -> CurveResult<Option<Result<&CircularArc2, StraightSkeletonBlocker2>>> {
         let Some(Segment2::Arc(first)) = self.segments().first() else {
             return Ok(None);
         };
@@ -29,18 +28,30 @@ impl Contour2 {
             }
             arcs.push(arc);
         }
-        let blocker = match multiple_turns(&arcs, policy)? {
-            Some(false) => None,
-            Some(true) => Some(StraightSkeletonBlocker2::SelfContact),
-            None => Some(StraightSkeletonBlocker2::UncertainSelfContact),
+        Ok(Some(match multiple_turns(&arcs, policy)? {
+            Some(false) => Ok(first),
+            Some(true) => Err(StraightSkeletonBlocker2::SelfContact),
+            None => Err(StraightSkeletonBlocker2::UncertainSelfContact),
+        }))
+    }
+
+    /// Build the branch-free graph for a smooth single cover. A repeated or
+    /// undecided cover retains its input-validation blocker.
+    pub(super) fn co_circular_shape_preserving_skeleton(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Option<StraightSkeletonResult2>> {
+        let first = match self.smooth_circle_cover(policy)? {
+            Some(Ok(first)) => first,
+            Some(Err(blocker)) => {
+                return Ok(Some(blocked_shape_preserving_evidence(
+                    self.segments().len(),
+                    StraightSkeletonStage2::InputValidation,
+                    blocker,
+                )));
+            }
+            None => return Ok(None),
         };
-        if let Some(blocker) = blocker {
-            return Ok(Some(blocked_shape_preserving_evidence(
-                arcs.len(),
-                StraightSkeletonStage2::InputValidation,
-                blocker,
-            )));
-        }
         let radius = first.radius_squared().sqrt()?;
         Ok(Some(StraightSkeletonResult2 {
             stage: StraightSkeletonStage2::Complete,

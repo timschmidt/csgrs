@@ -1147,7 +1147,9 @@ fn retain_unit_roots(roots: Vec<Real>, policy: &CurveContext) -> Classification<
     Classification::Decided(retained)
 }
 
-fn push_unique_sorted(
+/// Insert one parameter into ascending order using policy-qualified comparisons.
+/// Equal parameters share one entry. An unresolved comparison leaves the list intact.
+pub(crate) fn push_unique_sorted(
     values: &mut Vec<Real>,
     value: Real,
     policy: &CurveContext,
