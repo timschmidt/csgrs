@@ -1,3 +1,4 @@
+//! Field binding, domain, reuse and replay checks for exact-coefficient Taylor models.
 #![cfg(feature = "taylor-model")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -10,14 +11,19 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Time symbol kept separate from the authored state bindings.
 const T: SymbolId = SymbolId(10);
+/// First state coordinate in the field definition.
 const X: SymbolId = SymbolId(20);
+/// Construct the exact closed interval [a, b] scaled by 2^e.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Use independent default work counters for each unconstrained query.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Compile in the supplied binding order, then install the semantic time and state identities.
 fn make_field<const N: usize>(
     outputs: &[Expr],
     bindings: &[SymbolId],
@@ -40,6 +46,7 @@ fn make_field<const N: usize>(
     .unwrap()
 }
 
+/// Check the centered quadratic image and its vanishing remainder against the logistic polynomial.
 #[test]
 fn logistic_field_retains_source_and_certifies_the_quadratic_range() {
     let x = Expr::anonymous_symbol(X);
@@ -76,8 +83,10 @@ fn logistic_field_retains_source_and_certifies_the_quadratic_range() {
     );
 }
 
+/// Verify permuted argument slots and feed the exact subdomain image into another field.
 #[test]
 fn mixed_time_state_terms_and_native_output_composition_keep_the_binding_map() {
+    /// Second state coordinate used to permute the source bindings.
     const Y: SymbolId = SymbolId(30);
     let t = Expr::anonymous_symbol(T);
     let x = Expr::anonymous_symbol(X);
@@ -135,6 +144,7 @@ fn mixed_time_state_terms_and_native_output_composition_keep_the_binding_map() {
     );
 }
 
+/// Check empty and unit products, a guarded square root and failure at its differentiability boundary.
 #[test]
 fn empty_unit_original_guards_and_stronger_regularity_are_distinct() {
     use hyperdynamics::field::taylor::FieldTaylorError;
@@ -171,12 +181,40 @@ fn empty_unit_original_guards_and_stronger_regularity_are_distinct() {
     }
     let x = Expr::anonymous_symbol(X);
     let guarded = make_field::<1>(&[Expr::int(0) * x.clone().sqrt()], &[T, X], &[X]);
-    let request = FieldTaylorRequest {
-        time: d(0, 1, 0),
-        state: BoxN::new([d(-2, -1, 0)]).unwrap(),
-        order: 2,
+    use hypersolve::expression_program::{
+        ExpressionError, ExpressionNode, TaylorError, UnaryOperation,
     };
-    assert!(guarded.taylor_model(request, &mut budget()).is_err());
+    for (upper, entirely_negative) in [(-1, true), (1, false)] {
+        let request = FieldTaylorRequest {
+            time: d(0, 1, 0),
+            state: BoxN::new([d(-2, upper, 0)]).unwrap(),
+            order: 2,
+        };
+        let failure = guarded.taylor_model(request, &mut budget()).unwrap_err();
+        let node = match (failure, entirely_negative) {
+            (
+                FieldTaylorError::Taylor(TaylorError::Expression(ExpressionError::Enclosure {
+                    node,
+                    source: hyperinterval::IntervalError::EmptyDomain,
+                })),
+                true,
+            ) => node,
+            (
+                FieldTaylorError::Taylor(TaylorError::Expression(
+                    ExpressionError::DomainNotCertified { node },
+                )),
+                false,
+            ) => node,
+            (other, _) => panic!("unexpected square-root diagnostic on [-2, {upper}]: {other:?}"),
+        };
+        assert!(matches!(
+            guarded.identity().source().nodes[node],
+            ExpressionNode::Unary {
+                operation: UnaryOperation::Sqrt,
+                ..
+            }
+        ));
+    }
     let root = make_field::<1>(&[x.sqrt()], &[T, X], &[X]);
     let request = FieldTaylorRequest {
         time: d(0, 1, 0),
@@ -214,6 +252,7 @@ fn empty_unit_original_guards_and_stronger_regularity_are_distinct() {
     assert_eq!(zero_scalar.remaining_scalar_work(), 0);
 }
 
+/// Exercise exact admission cutoffs, cancellation and reuse under a changed precision policy.
 #[test]
 fn cumulative_budget_boundaries_cancellation_and_policy_reuse_retain_evidence() {
     use hypersolve::work_budget::CancellationToken;
@@ -329,8 +368,10 @@ fn cumulative_budget_boundaries_cancellation_and_policy_reuse_retain_evidence() 
 }
 
 #[cfg(feature = "serde")]
+/// Rebuild a model from the serialized inputs and compare its evidence across two child processes.
 #[test]
 fn fresh_process_replay_rebuilds_field_interpretation_and_remainder() {
+    /// Environment input used to reconstruct the field and request in a child process.
     const KEY: &str = "HYPERDYNAMICS_TAYLOR_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (definition, request): (FieldDefinition, FieldTaylorRequest<1>) =
@@ -384,5 +425,6 @@ fn fresh_process_replay_rebuilds_field_interpretation_and_remainder() {
 }
 
 #[cfg(feature = "serde")]
+/// Locate the native test binary or the configured WASI replay driver.
 #[path = "support/replay.rs"]
 mod replay;

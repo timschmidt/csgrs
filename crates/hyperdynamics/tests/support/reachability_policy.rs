@@ -13,17 +13,22 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Represent closed bounds in ticks of one eighth.
 fn interval(lo: i64, hi: i64) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), -3).unwrap()
 }
 
+/// Axis-aligned initial state on the constant-velocity oracle’s integer grid.
 #[derive(Clone, Copy)]
 struct Rectangle {
+    /// Lower coordinate in each axis, in eighths of a state unit.
     origin: [i64; 2],
+    /// Widths on the same grid as the origin.
     width: [i64; 2],
 }
 
 impl Rectangle {
+    /// Translate the lower corner by velocity times elapsed ticks while preserving the widths.
     fn image(self, velocity: [i64; 2], elapsed: i64) -> BoxN<DyadicInterval, 2> {
         BoxN::new(std::array::from_fn(|i| {
             let lower = self.origin[i] + velocity[i] * elapsed;
@@ -33,8 +38,10 @@ impl Rectangle {
     }
 }
 
+/// Time binding distinct from the one or two state variables.
 const TIME: SymbolId = SymbolId(2);
 
+/// Compile the derivatives and bind time and state on the supplied enclosure budget.
 fn make_field<const N: usize>(
     outputs: [Expr; N],
     budget: &mut EnclosureBudget,
@@ -56,6 +63,7 @@ fn make_field<const N: usize>(
     .unwrap()
 }
 
+/// Select temporal refinement with the high bit of the last byte, or spatial subdivision otherwise.
 pub fn check(input: [u8; 8]) {
     if input[7] & 0x80 != 0 {
         check_time_refinement(input);
@@ -64,7 +72,8 @@ pub fn check(input: [u8; 8]) {
     }
 }
 
-// State and time are in eighths; velocities are integers.
+/// Compare the partition and its time history with integer translations. State and
+/// time are in eighths, velocities are integers, and one policy limit can be shortened.
 fn check_spatial_subdivision(input: [u8; 8]) {
     let [x, y, vx, vy, shape, time, duration, mode] = input;
     let velocity = [vx, vy].map(|v| i64::from(v % 7) - 3);
@@ -228,9 +237,9 @@ fn check_spatial_subdivision(input: [u8; 8]) {
     assert!(boxes.is_empty());
 }
 
-// For x' = a*t + b, the true integral is the midpoint of the left and right
-// rectangle sums. With uniform step h their separation after elapsed time u
-// is |a|*h*u. Each of these quantities is exactly representable on our grid.
+/// Check cap halving for x′ = a·t + b. The true integral is the midpoint of the left
+/// and right rectangle sums. Their separation after elapsed time u with step h is
+/// |a|·h·u, exactly representable on the oracle grid.
 fn check_time_refinement(input: [u8; 8]) {
     let [x, drift, sign, scale, levels, start, duration, mode] = input;
     let slope: i64 = (if sign & 1 == 0 { 1 } else { -1 }) << (scale % 3);

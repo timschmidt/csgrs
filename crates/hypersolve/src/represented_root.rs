@@ -5,7 +5,9 @@
 //! [`ApproximationPolicy`] permits and records an approximate terminal.
 //! An undecided result is `Unsupported` when the representation or
 //! elimination cannot be built, `Predicate` when a sign stays undecided, and
-//! `Boundary` when a value required to be nonzero is certified zero.
+//! `Boundary` when a value required to be nonzero is certified zero. The checked
+//! tensor copies in tuple-sign queries and the nested-radical residual lift can
+//! report `StorageUnavailable` when their buffers cannot be reserved.
 
 use std::cmp::Ordering;
 
@@ -1347,7 +1349,9 @@ pub fn dense_strict_interval_sign(value: &RealInterval) -> Option<RealSign> {
     }
 }
 
-/// Encloses a dense tensor polynomial at a represented root tuple.
+/// Enclose a polynomial with one tensor axis per selected root, using its isolator
+/// or exact point witness. A missing interval can reflect failed buffer reservation
+/// for the unit output axis, invalid rank or root evidence, or inconclusive arithmetic.
 pub fn dense_polynomial_value_interval(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -1355,8 +1359,9 @@ pub fn dense_polynomial_value_interval(
     dense_tensor_interval(&dense_tensor_with_output_axis(polynomial)?, sources)
 }
 
-/// Encloses a dense tensor polynomial at a represented root tuple, rounding
-/// coefficient endpoints outward at `coefficient_precision`.
+/// Enclose the polynomial with coefficients and active source axes rounded outward
+/// at `coefficient_precision`. As in [`dense_polynomial_value_interval`], `None`
+/// leaves the reason for the missing enclosure unspecified.
 pub fn dense_polynomial_value_interval_with_coefficient_precision(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -1376,6 +1381,8 @@ pub fn dense_polynomial_value_interval_with_coefficient_precision(
 /// the source count. Stored-zero terms need no generator enclosure, and
 /// a box straddling zero encloses the nonnegative part of a used radicand.
 /// A returned box alone therefore does not establish the radicands’ domain.
+/// A missing box can also reflect a failed unit-axis reservation for a used tensor,
+/// disagreement with a supplied root witness, or inconclusive interval arithmetic.
 pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -1720,10 +1727,12 @@ fn represented_dense_nonzero(
 /// Verify r² = S at the supplied selections before a squared quotient relation is used.
 /// Reduction by each source equation may settle the residual for every conjugate.
 /// Otherwise the isolators select the sign at this tuple, including dependent roots.
+/// Only the final image fallback calls `lift_residual` to append the unit output axis.
 fn validate_nested_radical(
     discriminant: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     radical: &AlgebraicRootRepresentation,
+    lift_residual: impl FnOnce(&DenseTensorPolynomial) -> Option<DenseTensorPolynomial>,
 ) -> Classification<()> {
     let mut axes = sources.to_vec();
     axes.push(radical.clone());
@@ -1744,8 +1753,9 @@ fn validate_nested_radical(
     } else if let Some(order) = sign_at_selected_tuple(&reduced, &axes) {
         Some(order == Ordering::Equal)
     } else {
-        let Some(query) = dense_tensor_with_output_axis(&reduced) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        let Some(query) = lift_residual(&reduced) else {
+            // Appending a unit axis preserves the validated coefficient count.
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         match represented_dense_value_refined(&query, &axes) {
             Classification::Decided(value) => {
@@ -1766,7 +1776,10 @@ fn validate_nested_radical(
 /// selects the authored square-root sheet; the exact squared relation remains
 /// independent of that procedural branch choice. The signed radical must satisfy
 /// its squared equation at the supplied sources. A proved mismatch returns
-/// `Unsupported`, and an unresolved relation cannot select a quotient.
+/// `Unsupported`, and an unresolved relation cannot select a quotient. If verifying
+/// the squared relation needs a unit output axis and its buffers cannot be
+/// reserved, the result carries `StorageUnavailable`. An exhausted shared work
+/// budget takes precedence. The same inputs can be retried.
 pub fn represented_tensor_nested_ratio(
     numerator_retained: &DenseTensorPolynomial,
     numerator_candidate: &DenseTensorPolynomial,
@@ -1796,7 +1809,12 @@ pub fn represented_tensor_nested_ratio(
     }) {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
-    let agreement = validate_nested_radical(discriminant, sources, signed_radical);
+    let agreement = validate_nested_radical(
+        discriminant,
+        sources,
+        signed_radical,
+        dense_tensor_with_output_axis,
+    );
     if crate::work_budget::exhaustion().is_some() {
         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
     }
@@ -2868,4 +2886,39 @@ pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlge
         RealSign::Negative => candidate,
         RealSign::Zero => RealSign::Zero,
     }))
+}
+
+/// Refuse the final unit-axis lift for r² = x where x = √2 and r is the positive
+/// fourth root of two. The same selections must still certify the relation on retry.
+#[test]
+fn nested_radical_lift_failure_preserves_the_storage_reason_and_retries() {
+    let provenance = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let positive_root = |coefficients: &[i64]| {
+        let coefficients: Vec<_> = coefficients.iter().copied().map(Real::from).collect();
+        let Classification::Decided(root) = represented_univariate_coordinate(
+            &coefficients,
+            &Real::one(),
+            &Real::from(2),
+            &provenance,
+        ) else {
+            panic!("strictly increasing polynomial with a sign change on [1, 2]")
+        };
+        root
+    };
+    let sources = [positive_root(&[-2, 0, 1])];
+    let radical = positive_root(&[-2, 0, 0, 0, 1]);
+    let x =
+        DenseTensorPolynomial::from_axis_polynomial(2, 0, &[Real::zero(), Real::one()]).unwrap();
+    let refused = validate_nested_radical(&x, &sources, &radical, |residual| {
+        assert_eq!(residual.dimensions(), &[2, 3]);
+        None
+    });
+    assert_eq!(
+        refused,
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        validate_nested_radical(&x, &sources, &radical, dense_tensor_with_output_axis),
+        Classification::Decided(())
+    );
 }

@@ -22,18 +22,26 @@ pub struct FieldTaylorRequest<const N: usize> {
 #[derive(Clone, Debug)]
 pub enum FieldTaylorError {
     /// Original binding, resource or native carrier diagnostic.
-    Field(FieldError),
+    Field(
+        /// Binding or native box operation that prevented construction.
+        FieldError,
+    ),
     /// Original coefficient, regularity, domain or resource diagnostic.
-    Taylor(TaylorError),
+    Taylor(
+        /// Hypersolve diagnostic from building the model or enclosing a subdomain.
+        TaylorError,
+    ),
     /// A nonempty domain cannot reuse a model of an empty product.
     EmptyDomain,
 }
 impl fmt::Display for FieldTaylorError {
+    /// Identify the stage and retain the diagnostic payload in the message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "field Taylor enclosure: {self:?}")
     }
 }
 impl std::error::Error for FieldTaylorError {
+    /// Expose the underlying field or model error when available.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Field(error) => Some(error),
@@ -43,11 +51,13 @@ impl std::error::Error for FieldTaylorError {
     }
 }
 impl From<FieldError> for FieldTaylorError {
+    /// Carry a binding, materialization or resource failure from the field layer.
     fn from(error: FieldError) -> Self {
         Self::Field(error)
     }
 }
 impl From<TaylorError> for FieldTaylorError {
+    /// Preserve the model authority’s original node, input slot or budget diagnostic.
     fn from(error: TaylorError) -> Self {
         Self::Taylor(error)
     }
@@ -62,9 +72,13 @@ impl From<TaylorError> for FieldTaylorError {
 /// apply; its precision does not rewrite a previously constructed model.
 #[derive(Clone, Debug)]
 pub struct FieldTaylorModel<const N: usize> {
+    /// Field whose binding map translates physical time and state into model inputs.
     field: ExpressionField<N>,
+    /// Authored time box, state box and requested total degree.
     request: FieldTaylorRequest<N>,
+    /// Hypersolve proof for a nonempty product, including a nonempty zero-dimensional state.
     model: Option<TaylorModel>,
+    /// Cached Cartesian field image in output order, with empty and unit states preserved.
     image: IntervalVector<DyadicInterval, N>,
 }
 impl<const N: usize> FieldTaylorModel<N> {
@@ -158,6 +172,8 @@ impl<const N: usize> ExpressionField<N> {
         Ok(result)
     }
 }
+/// Charge the output lanes, verify that their count is N and construct the Cartesian image.
+/// Check cancellation before publishing the vector.
 fn vector<const N: usize>(
     values: Vec<DyadicInterval>,
     budget: &mut EnclosureBudget,

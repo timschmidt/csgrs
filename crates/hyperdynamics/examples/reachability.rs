@@ -1,3 +1,4 @@
+//! A finite endpoint cover for a uniformly translating interval.
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::EvolutionRequest,
@@ -9,6 +10,8 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
+/// Integrate x′ = 2 from [−1, 1] to time 1/2. Print the status and, on success,
+/// each endpoint box for the requested thickening of 1/2.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let time = SymbolId(0);
     let state = SymbolId(1);

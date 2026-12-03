@@ -10,6 +10,8 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Compare interval and degree-two Taylor images of x(1−x) on [0, 1] and reuse
+/// the model at x = 1/2 to verify the exact maximum 1/4.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (t, x) = (SymbolId(0), SymbolId(1));
     let v = Expr::anonymous_symbol(x);

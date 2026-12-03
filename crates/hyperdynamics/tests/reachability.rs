@@ -1,3 +1,4 @@
+//! Certified endpoint unions, retained partial histories and source-based replay.
 #![cfg(feature = "reachability")]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition, FieldError, evolution::*,
@@ -10,15 +11,19 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionError, ExpressionProgram},
     work_budget::CancellationToken,
 };
+/// Construct the closed interval [a, b] scaled by 2^e.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Start a search with the default enclosure policy.
 fn b() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Supply independent dyadic work for checking returned evidence.
 fn sb() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Compile derivatives in state order with time bound to symbol 100.
 fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     let state: Vec<_> = (0..N).map(|i| SymbolId(i as u32)).collect();
     let time = SymbolId(100);
@@ -37,6 +42,7 @@ fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     )
     .unwrap()
 }
+/// Build a half-unit horizon from zero with the supplied box and epsilon.
 fn request<const N: usize>(
     initial: BoxN<DyadicInterval, N>,
     epsilon: DyadicInterval,
@@ -50,6 +56,7 @@ fn request<const N: usize>(
         epsilon,
     }
 }
+/// Verify the split facets, attempt-to-cell bindings and accepted lane widths.
 fn check<const N: usize>(r: &ReachabilityReport<N>) {
     assert!(
         matches!(r.status(), ReachabilityStatus::Completed),
@@ -108,6 +115,7 @@ fn check<const N: usize>(r: &ReachabilityReport<N>) {
     }
 }
 #[test]
+/// Check the translated leaves, feed each into another step, and stop one attempt short.
 fn exact_constant_cover_final_allowed_contribution_and_composition() {
     let f = field::<1>(&[Expr::int(2)]);
     let req = request(BoxN::new([d(-2, 2, 0)]).unwrap(), d(1, 1, 0));
@@ -156,6 +164,7 @@ fn exact_constant_cover_final_allowed_contribution_and_composition() {
     assert_eq!(fail.attempts().len(), 6);
 }
 #[test]
+/// Require first-coordinate tie breaking and reproduce the partition from its definition.
 fn exact_partition_axis_ties_and_deterministic_source_replay() {
     let f = field::<2>(&[Expr::int(0), Expr::int(0)]);
     let req = request(BoxN::new([d(0, 2, 0), d(-1, 1, 0)]).unwrap(), d(1, 1, 0));
@@ -176,6 +185,7 @@ fn exact_partition_axis_ties_and_deterministic_source_replay() {
     assert_eq!(r.end_cover().unwrap().boxes().len(), 4);
 }
 #[test]
+/// Distinguish empty coverage, a zero-dimensional trajectory, identity and invalid requests.
 fn empty_unit_identity_and_invalid_input_precedence() {
     let f = field::<1>(&[Expr::int(0)]);
     let empty = request(BoxN::empty().unwrap(), d(0, 0, 0));
@@ -232,6 +242,7 @@ fn empty_unit_identity_and_invalid_input_precedence() {
     assert_eq!(unit.end_cover().unwrap().boxes().len(), 1);
 }
 #[test]
+/// Exercise partition limits, cancellation and resource failure before retrying.
 fn limits_cancellation_exhaustion_and_retry_remain_typed() {
     let f = field::<1>(&[Expr::int(0)]);
     let req = request(BoxN::new([d(0, 4, 0)]).unwrap(), d(1, 1, 0));
@@ -283,6 +294,7 @@ fn limits_cancellation_exhaustion_and_retry_remain_typed() {
     check(&f.reach(req, Default::default(), &mut b()));
 }
 #[test]
+/// Bound exp(1/2) by a rational series and tail and verify each stricter time cap.
 fn affine_point_accuracy_refines_time_and_keeps_every_evolution() {
     let f = field::<1>(&[Expr::anonymous_symbol(SymbolId(0))]);
     let req = request(BoxN::new([d(1, 1, 0)]).unwrap(), d(1, 1, -3));
@@ -327,6 +339,7 @@ fn affine_point_accuracy_refines_time_and_keeps_every_evolution() {
 }
 
 #[test]
+/// Enclose the exact image x/(1−x/2) for every initial leaf within 1/128.
 fn nonlinear_uncertain_cover_refines_time_and_encloses_exact_fiber_images() {
     let x = Expr::anonymous_symbol(SymbolId(0));
     let f = field::<1>(&[x.clone() * x]);
@@ -376,6 +389,7 @@ fn nonlinear_uncertain_cover_refines_time_and_encloses_exact_fiber_images() {
 }
 
 #[test]
+/// Walk every graph cutoff and selected scalar cutoffs through the final cover contribution.
 fn every_structural_cutoff_and_final_scalar_boundary_withhold_partial_cover() {
     let f = field::<1>(&[Expr::int(2)]);
     let req = request(BoxN::new([d(0, 2, 0)]).unwrap(), d(1, 1, 0));
@@ -423,7 +437,120 @@ fn every_structural_cutoff_and_final_scalar_boundary_withhold_partial_cover() {
     check(&f.reach(req, policy, &mut b()));
 }
 
+/// Recover the last completed time cap when a finer attempt runs out of segments.
+/// For x′ = t, uniform step h over [0, 1] adds exactly h to the enclosure width.
 #[test]
+fn step_limited_parent_passes_its_last_completed_duration_to_both_children() {
+    let f = field::<1>(&[Expr::anonymous_symbol(SymbolId(100))]);
+    let mut req = request(BoxN::new([d(0, 1, -2)]).unwrap(), d(5, 5, -3));
+    req.evolution.end = d(1, 1, 0);
+    let policy = ReachabilityPolicy {
+        maximum_cells: 3,
+        maximum_evolutions: 5,
+        maximum_depth: 1,
+        maximum_time_refinements: 2,
+        evolution: EvolutionOptions {
+            maximum_steps: 2,
+            ..Default::default()
+        },
+    };
+    let r = f.reach(req, policy, &mut b());
+    check(&r);
+    assert_eq!(r.attempts().len(), 5);
+    assert_eq!(r.cells()[0].children(), Some([1, 2]));
+    assert_eq!(r.cells()[0].time_refinements(), 2);
+    assert_eq!(r.cells()[0].last_attempt(), Some(2));
+    assert_eq!(r.cells()[0].end_diameter(), None);
+    for (i, cap) in [None, Some(d(1, 1, -1)), Some(d(1, 1, -2))]
+        .into_iter()
+        .enumerate()
+    {
+        let attempt = &r.attempts()[i];
+        assert_eq!(attempt.cell(), 0);
+        assert_eq!(attempt.evolution().options().maximum_step, cap);
+    }
+    let limited = r.attempts()[2].evolution();
+    assert!(matches!(
+        limited.status(),
+        EvolutionStatus::Stopped(EvolutionFailure::StepLimit { limit: 2 })
+    ));
+    assert_eq!(
+        limited.segments().last().unwrap().proposal().end,
+        d(1, 1, -1)
+    );
+    assert!(limited.end_enclosure().is_none());
+    for (i, attempt) in r.attempts()[3..].iter().enumerate() {
+        let cell = i + 1;
+        assert_eq!(attempt.cell(), cell);
+        assert_eq!(
+            attempt.evolution().options().maximum_step,
+            Some(d(1, 1, -1))
+        );
+        assert_eq!(r.cells()[cell].time_refinements(), 0);
+        assert_eq!(r.cells()[cell].end_diameter(), Some(&d(5, 5, -3)));
+    }
+    // Two half steps bound the integral by [1/4, 3/4]. Add each closed initial half.
+    let expected = [
+        BoxN::new([d(2, 7, -3)]).unwrap(),
+        BoxN::new([d(3, 8, -3)]).unwrap(),
+    ];
+    assert!(r.end_cover().unwrap().boxes().eq(expected.iter()));
+}
+
+/// A native endpoint certificate survives a failed final transport. Only the preceding
+/// carried segment is available through the composed evolution's segment iterator.
+#[test]
+fn failed_final_transport_keeps_the_native_proof_and_only_the_carried_prefix() {
+    let f = field::<1>(&[Expr::int(2)]);
+    let req = request(BoxN::new([d(0, 0, 0)]).unwrap(), d(0, 0, 0));
+    let policy = ReachabilityPolicy {
+        evolution: EvolutionOptions {
+            maximum_step: Some(d(1, 1, -2)),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut full = b();
+    let complete = f.reach(req.clone(), policy.clone(), &mut full);
+    check(&complete);
+    let total = full.policy().graph_work - full.remaining_graph_work();
+    let stopped = (0..total)
+        .rev()
+        .find_map(|graph_work| {
+            let mut short = EnclosureBudget::new(EnclosurePolicy {
+                graph_work,
+                ..full.policy()
+            });
+            let r = f.reach(req.clone(), policy.clone(), &mut short);
+            let evolution = r.attempts().first()?.evolution();
+            let [_, last] = evolution.steps() else {
+                return None;
+            };
+            (last.native().end_enclosure().is_some() && last.carried().is_none()).then_some(r)
+        })
+        .expect("a budget cutoff between the second native certificate and its transfer");
+    assert!(matches!(
+        stopped.status(),
+        ReachabilityStatus::Stopped(ReachabilityFailure::Evolution {
+            attempt: 0,
+            reason: EvolutionFailure::Field(FieldError::Expression(ExpressionError::WorkExhausted))
+        })
+    ));
+    assert!(stopped.end_cover().is_none());
+    let cell = stopped.attempts()[0].evolution();
+    assert!(cell.end_enclosure().is_none());
+    let half = BoxN::new([d(1, 1, -1)]).unwrap();
+    let one = BoxN::new([d(1, 1, 0)]).unwrap();
+    assert_eq!(cell.steps()[0].carried(), Some(&half));
+    let mut carried = cell.segments();
+    assert_eq!(carried.next().unwrap().end_enclosure(), Some(&half));
+    assert!(carried.next().is_none());
+    assert_eq!(cell.steps()[1].native().end_enclosure(), Some(&one));
+    assert_eq!(complete.end_cover().unwrap().boxes().next(), Some(&one));
+}
+
+#[test]
+/// Verify prefix continuity, outward carriage and displacement-based proposal construction.
 fn prefix_transport_is_explicit_connected_and_does_not_relabel_native_limits() {
     let f = field::<1>(&[Expr::anonymous_symbol(SymbolId(0))]);
     let req = request(BoxN::new([d(1, 1, 0)]).unwrap(), d(1, 1, -3));
@@ -518,6 +645,7 @@ fn prefix_transport_is_explicit_connected_and_does_not_relabel_native_limits() {
 }
 
 #[test]
+/// Withhold coverage for an invalid field domain or insufficient resolution on a coarse grid.
 fn domain_failure_and_coarse_grid_never_become_an_accuracy_success() {
     let x = Expr::anonymous_symbol(SymbolId(0));
     let f = field::<1>(&[Expr::int(1) / x]);
@@ -558,7 +686,9 @@ fn domain_failure_and_coarse_grid_never_become_an_accuracy_success() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Compare evidence and budgets across fresh processes and reject a malformed binding.
 fn source_request_and_policy_replay_in_fresh_processes() {
+    /// Pass the source, request and policy to a fresh test process.
     const KEY: &str = "HYPERDYNAMICS_REACHABILITY_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (source, request, policy): (
@@ -618,6 +748,7 @@ fn source_request_and_policy_replay_in_fresh_processes() {
 }
 
 #[test]
+/// Keep the unrounded growth failure alongside 2,048 outward transfers and an independent exponential bound.
 fn regridded_exponential_completes_the_growth_case_under_default_resources() {
     use hyperinterval::IntervalError;
     use hyperlattice_interval::IntervalLatticeError;
@@ -763,6 +894,7 @@ fn regridded_exponential_completes_the_growth_case_under_default_resources() {
 }
 
 #[test]
+/// Compare 512 and 1,024 transfers against the same endpoint accuracy requirement.
 fn regridded_portfolio_cap_meets_quality_while_the_coarser_control_does_not() {
     let f = field::<1>(&[Expr::anonymous_symbol(SymbolId(0))]);
     let req = request(BoxN::new([d(1, 1, 0)]).unwrap(), d(1, 1, -9));
@@ -834,5 +966,6 @@ fn regridded_portfolio_cap_meets_quality_while_the_coarser_control_does_not() {
 }
 
 #[cfg(feature = "serde")]
+/// Locate the native executable or configured WASI replay driver.
 #[path = "support/replay.rs"]
 mod replay;

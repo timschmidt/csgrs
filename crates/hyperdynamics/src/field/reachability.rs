@@ -31,7 +31,7 @@ pub struct ReachabilityRequest<const N: usize> {
 
 /// Finite deterministic cover search, sharing one enclosing arithmetic budget.
 ///
-/// These limits count retained cells, complete integration invocations and
+/// These limits count retained cells, attempted whole-cell evolutions and
 /// refinement depth. They do not bound total heap bytes or the scalar refinement
 /// excluded by `EnclosureBudget`. Every nested invocation spends the same counters.
 #[derive(Clone, Debug)]
@@ -46,10 +46,11 @@ pub struct ReachabilityPolicy {
     pub maximum_evolutions: usize,
     /// Maximum initial-box bisections along one root-to-leaf path.
     pub maximum_depth: u32,
-    /// Maximum strict step-cap halvings per cell; children inherit the refined cap.
+    /// Maximum strict step-cap halvings per cell. Each child starts its own count at zero.
     pub maximum_time_refinements: u32,
 }
 impl Default for ReachabilityPolicy {
+    /// Allow 4,095 cells, 8,192 attempts, 32 subdivision levels and 16 cap halvings per cell.
     fn default() -> Self {
         Self {
             evolution: EvolutionOptions::default(),
@@ -64,14 +65,23 @@ impl Default for ReachabilityPolicy {
 /// One retained cell in an exact closed initial-state partition.
 #[derive(Clone, Debug)]
 pub struct ReachabilityCell<const N: usize> {
+    /// Exact subset of the original initial states assigned to this node.
     initial: BoxN<DyadicInterval, N>,
+    /// Index of the cell bisected to create this node, absent at the root.
     parent: Option<usize>,
+    /// Spatial bisections from the root, independent of time refinements.
     depth: u32,
+    /// Indices installed together after both closed children and their caps are ready.
     children: Option<[usize; 2]>,
+    /// Coordinate bisected to produce the two children.
     split_axis: Option<usize>,
+    /// Most recent retained whole-cell evolution, indexed in the enclosing report.
     last_attempt: Option<usize>,
+    /// Infinity-norm diameter recorded after comparing the latest endpoint with epsilon.
     diameter: Option<DyadicInterval>,
+    /// Strict cap halvings scheduled on this node, excluding any inherited cap.
     time_refinements: u32,
+    /// Inherited or locally halved step limit for the next attempt.
     step_cap: Option<DyadicInterval>,
 }
 impl<const N: usize> ReachabilityCell<N> {
@@ -99,8 +109,8 @@ impl<const N: usize> ReachabilityCell<N> {
     pub fn last_attempt(&self) -> Option<usize> {
         self.last_attempt
     }
-    /// Exact diameter of the last completed endpoint box, when materialized.
-    /// This alone does not certify the requested accuracy or full cover.
+    /// Endpoint diameter of the latest attempt when its comparison with epsilon finished.
+    /// Recording a new attempt clears the previous value. A recorded diameter can exceed epsilon.
     pub fn end_diameter(&self) -> Option<&DyadicInterval> {
         self.diameter.as_ref()
     }
@@ -113,7 +123,9 @@ impl<const N: usize> ReachabilityCell<N> {
 /// One whole-cell search, retaining every invocation of the native authority.
 #[derive(Clone, Debug)]
 pub struct ReachabilityAttempt<const N: usize> {
+    /// Partition index shared by all retries of the same initial cell.
     cell: usize,
+    /// Source, exact whole-cell request and retained native invocations.
     evolution: ReachabilityEvolution<N>,
 }
 impl<const N: usize> ReachabilityAttempt<N> {
@@ -168,14 +180,19 @@ pub enum ReachabilityFailure {
     /// Required strict refinement could not be established.
     NonProgress,
     /// Arithmetic, structural resources, cancellation or preparation failed.
-    Preparation(EvolutionFailure),
+    Preparation(
+        /// Underlying admission or operation failure outside a retained evolution.
+        EvolutionFailure,
+    ),
 }
 impl fmt::Display for ReachabilityFailure {
+    /// Format the failed search condition with its index, limit or nested reason.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "reachability: {self:?}")
     }
 }
 impl std::error::Error for ReachabilityFailure {
+    /// Expose the original native diagnostic for failed preparation and evolution.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Preparation(e) | Self::Evolution { reason: e, .. } => Some(e),
@@ -184,21 +201,25 @@ impl std::error::Error for ReachabilityFailure {
     }
 }
 impl From<EvolutionFailure> for ReachabilityFailure {
+    /// Retain a native failure outside a recorded evolution.
     fn from(e: EvolutionFailure) -> Self {
         Self::Preparation(e)
     }
 }
 impl From<ExpressionError> for ReachabilityFailure {
+    /// Retain graph admission, work and cancellation errors during cover assembly.
     fn from(e: ExpressionError) -> Self {
         Self::Preparation(e.into())
     }
 }
 impl From<IntervalError> for ReachabilityFailure {
+    /// Preserve scalar failures while copying, measuring or refining a cell.
     fn from(e: IntervalError) -> Self {
         Self::Preparation(e.into())
     }
 }
 impl From<IntervalLatticeError> for ReachabilityFailure {
+    /// Preserve box operation failures during partitioning or state copies.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Preparation(e.into())
     }
@@ -214,19 +235,30 @@ pub enum ReachabilityStatus {
     /// Successful empty reachable set, after input validation.
     Empty,
     /// Retained attempts do not establish the full requested end cover.
-    Stopped(ReachabilityFailure),
+    Stopped(
+        /// First condition that prevented whole-request coverage.
+        ReachabilityFailure,
+    ),
 }
 
 /// Immutable source-bound reachability evidence. Rebuild source and rerun for replay.
 #[derive(Clone, Debug)]
 pub struct ReachabilityReport<const N: usize> {
+    /// Exact field definition shared by all attempts in this search.
     identity: FieldIdentity,
+    /// Original initial box, time endpoints and requested thickening.
     request: ReachabilityRequest<N>,
+    /// Spatial, temporal and attempt limits for this search.
     policy: ReachabilityPolicy,
+    /// Precision and resource configuration shared across the nested computations.
     enclosure_policy: EnclosurePolicy,
+    /// Partition in creation order, including unattempted children on a stopped search.
     cells: Vec<ReachabilityCell<N>>,
+    /// Recorded whole-cell evolutions in execution order.
     attempts: Vec<ReachabilityAttempt<N>>,
+    /// Indices of contributing cells accumulated in lower-child-first order.
     accepted: Vec<usize>,
+    /// Outcome of validating the request and covering the pending cells.
     status: ReachabilityStatus,
 }
 impl<const N: usize> ReachabilityReport<N> {
@@ -274,6 +306,7 @@ impl<const N: usize> ReachabilityReport<N> {
 /// set. Empty covers contain zero boxes; zero-dimensional unit covers contain one.
 #[derive(Clone, Copy, Debug)]
 pub struct EndCover<'a, const N: usize> {
+    /// Successful report that owns the leaf boxes and their validity evidence.
     report: &'a ReachabilityReport<N>,
 }
 impl<'a, const N: usize> EndCover<'a, N> {
@@ -303,9 +336,11 @@ impl<const N: usize> ExpressionField<N> {
     /// The widest initial coordinate is bisected, with first-axis tie breaking.
     /// Cells of initial diameter at most half epsilon first refine the exact
     /// time cap. After their time-refinement limit, nonpoint cells split again.
-    /// Children inherit the refined cap; point cells can only refine time. Every nested
-    /// integration uses the same budget, retains all rejections, and checks its
-    /// final contribution before success. No finite completion bound is promised.
+    /// A segment-limit stop on a splittable cell triggers spatial subdivision if limits permit.
+    /// Each child restarts with the first transported duration of the parent’s most recent
+    /// completed attempt, falling back to the configured maximum step. Other splits
+    /// pass on the current cap. Point cells can only refine time. All attempts share
+    /// the enclosing budget. Finite limits can stop the search before coverage.
     pub fn reach(
         &self,
         request: ReachabilityRequest<N>,
@@ -329,6 +364,8 @@ impl<const N: usize> ExpressionField<N> {
         report
     }
 
+    /// Visit cells depth first. Accept a positive-horizon leaf after the width check, schedule a
+    /// smaller cap or bisect its initial box. Preserve the attempted evolutions on failure.
     fn cover(
         &self,
         r: &mut ReachabilityReport<N>,
@@ -585,6 +622,7 @@ impl<const N: usize> ExpressionField<N> {
         Ok(ReachabilityStatus::Completed)
     }
 }
+/// Create a node before its first evolution, with zero local refinements and no endpoint.
 fn new_cell<const N: usize>(
     initial: BoxN<DyadicInterval, N>,
     parent: Option<usize>,
@@ -602,6 +640,8 @@ fn new_cell<const N: usize>(
         step_cap: None,
     }
 }
+/// Compute the greatest exact lane width, starting at zero for the zero-dimensional unit.
+/// An empty box has no diameter here. Comparisons share the caller’s arithmetic budget.
 fn diameter<const N: usize>(
     state: &BoxN<DyadicInterval, N>,
     b: &mut EnclosureBudget,

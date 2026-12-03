@@ -38447,18 +38447,100 @@ passed. The example verified its first endpoint and consumed it in a native
 step to time one half. Focused Clippy, formatting and audit-tool checks passed
 under the owner's full-check waiver.
 
+## Finite endpoint covers, Taylor field images and selected-radical storage
+
+Reviewed the public and private reachability owner and its complete test, example
+and fuzz consumers. P5, P6, P9 and P19 apply to the distinction between a native
+endpoint certificate, a transported prefix, a completed cell and an epsilon cover.
+
+- `crates/hyperdynamics/src/field/reachability.rs` and
+  `crates/hyperdynamics/src/field/reachability/transport.rs` retain the exact initial
+  partition, native attempts and outward transfers. A completed positive-duration
+  leaf reaches the requested time and passes the infinity-diameter bound. Identity
+  reuses the original set, including an interval wider than epsilon. Successful
+  empty coverage has zero boxes. On a stop, attempts remain inspectable and
+  `end_cover()` returns `None`.
+- `crates/hyperdynamics/tests/reachability.rs` now checks the actual inheritance rule
+  for x′ = t on [0, 1]. A quarter-step cap exhausts the two-segment allowance. Both
+  children restart from the parent’s earlier half-step duration and contribute the
+  analytically expected boxes [2/8, 7/8] and [3/8, 8/8]. In a second test, the
+  final native step for x′ = 2 proves x(1/2) = 1, but the graph budget stops the
+  transfer. The composed iterator exposes only the carried first segment, ending
+  at x(1/4) = 1/2, and the native report still exposes the second proof. Temporarily
+  inheriting the failed cap produced a depth stop. Removing the carriage condition
+  exposed the extra segment. Both mutations failed the corresponding new test.
+- `crates/hyperdynamics/examples/reachability.rs`,
+  `crates/hyperdynamics/tests/reachability_policy.rs`,
+  `crates/hyperdynamics/tests/support/reachability_policy.rs` and
+  `crates/hyperdynamics/fuzz/fuzz_targets/reachability_policy.rs` cover translated
+  rectangles, deterministic policy cutoffs and affine-time fields with exact
+  rectangle-sum endpoints. Checked the midpoint and outward-grid authorities in
+  `crates/hyperlattice-interval/src/subdivision.rs` and ran the six tests in
+  `crates/hyperlattice-interval/tests/dyadic_subdivision.rs`.
+- `crates/hyperdynamics/src/field/taylor.rs`,
+  `crates/hyperdynamics/tests/field_taylor_model.rs` and
+  `crates/hyperdynamics/examples/taylor_model.rs` retain the original binding order,
+  midpoint center, model grid and global remainder under subdomain reuse. Empty
+  products bypass model evaluation. Checked that 0·√x on a wholly negative box
+  preserves the native empty-domain error and that a box crossing zero preserves
+  the whole-domain refusal. Both diagnostics identify the authored square-root
+  node. The example verifies the exact range [0, 1/4] for x(1−x) on [0, 1] and
+  reuses the degree-two model at its maximum.
+
+Private all-feature Rustdoc JSON contains attached documentation for all 130
+declarations and eleven hand-written trait members in the two reachability files
+and the Taylor adapter. The 32 generated trait members have no individually
+attached prose. Private HTML passed with warnings denied under all features and
+under each adapter’s minimal feature. Rendering test-attribute-free copies
+produced documented pages for all 21 tests and both example entry points.
+The all-feature Dynamics runs passed 16 reachability tests and five Taylor
+field tests. The minimal runs passed 15 and four respectively. Both examples,
+the Hypersolve coefficient, Taylor and Jacobian trace suites, and focused Clippy
+including the standalone fuzz manifest passed.
+The host fuzz executable replayed 21 fixed eight-byte inputs. The additional 128-run
+smoke used a build without coverage instrumentation.
+
+Reviewed the finite epsilon cover, Taylor candidate and Taylor retention sections
+of `INTERVAL_REFACTOR_PROGRESS.md`. Regenerated the complete archive digests for
+346 reachability files, 314 candidate files and 333 cost-resolution files against
+`docs/evidence-archive.tsv`. The candidate’s adverse stopped-path timings and
+the retained revision’s adverse unit timing remain historical observations.
+The source and test review establishes the current field API behavior. It does
+not update the archived timing, heap or executable-layout measurements.
+
+In `crates/hypersolve/src/represented_root.rs`, verification of r² = S can need
+an extra unit output axis to materialize the residual at the selected roots.
+Appending that axis preserves the coefficient count of an already valid tensor.
+With x the positive square root of two and r its positive square root, refusing
+the lift of r² − x previously reported `Unsupported`. The regression injects a
+missing lift at that specific boundary, requires `StorageUnavailable` and retries
+the same selections with the real lift. The existing allocator integration tests
+separately refuse each actual buffer reservation. Both minimal and all-feature
+unit runs, all 108 represented-root, sign and storage integration tests, and
+Hypercurve’s selected image/quotient regression passed. Hypersolve private
+Rustdoc and Clippy passed with warnings denied.
+
+The polynomial and two-positive-root interval filters return `Option`. They can
+decline on shape, root evidence, scalar enclosure or a failed lift. Callers
+in recursive quadratic evaluation and Bezier offset sign selection use this as
+absent interval evidence. This review establishes a typed storage reason for
+the nested-radical validation fallback only.
+
+The inventory found 4,608 tracked paths and 3,016 Rust files. 1,105 paths have an
+exact ledger reference. The main-integration register remains at 114 whole-file
+reviews out of 115. Repository-wide semantic review remains open.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Qualify finite epsilon endpoint covers”. Check partition provenance, outward
-continuation and the whole-horizon completion boundary against the reachability owner.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Retain source-bound affine Taylor output forms”. Check correlated residual reuse,
+subdomain admission and budget accounting on repeated affine maps.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-For Hypersolve, trace the earlier nested-radical quotient and interval callers
-of the output-axis lift. Check which optional returns can distinguish failed
-reservations, invalid tensor shape and reached work limits before advertising
-typed storage coverage beyond the tuple-sign entry points.
+In Hypersolve, the interval filters still copy the tensor to append a unit output
+axis. Investigate whether the existing Horner evaluator can consume the original
+shape directly while preserving source-witness validation and evaluation order.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

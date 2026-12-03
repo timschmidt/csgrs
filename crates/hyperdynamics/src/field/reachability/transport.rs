@@ -8,7 +8,9 @@ use super::*;
 /// complete. The outer evolution must concatenate all prefixes to the exact end.
 #[derive(Clone, Debug)]
 pub struct ReachabilityStep<const N: usize> {
+    /// Native one-segment invocation, including its local status and any endpoint proof.
     native: EvolutionReport<N>,
+    /// Outward endpoint installed after inclusion, time progress and horizon checks succeed.
     carried: Option<BoxN<DyadicInterval, N>>,
 }
 impl<const N: usize> ReachabilityStep<N> {
@@ -29,11 +31,17 @@ impl<const N: usize> ReachabilityStep<N> {
 /// subsequent proof and in the final endpoint diameter; no loss is discarded.
 #[derive(Clone, Debug)]
 pub struct ReachabilityEvolution<const N: usize> {
+    /// Exact source bound to each native step.
     identity: FieldIdentity,
+    /// Original cell and both exact endpoints of the requested interval.
     request: EvolutionRequest<N>,
+    /// Whole-cell segment count and native cap, expansion and halving limits.
     options: EvolutionOptions,
+    /// Outward regridding precision and shared resource configuration.
     policy: EnclosurePolicy,
+    /// One record per native invocation, including a final failed search or transfer.
     steps: Vec<ReachabilityStep<N>>,
+    /// Outcome after joining admitted prefixes or encountering a stopping condition.
     status: EvolutionStatus,
 }
 impl<const N: usize> ReachabilityEvolution<N> {
@@ -57,7 +65,8 @@ impl<const N: usize> ReachabilityEvolution<N> {
     pub fn steps(&self) -> &[ReachabilityStep<N>] {
         &self.steps
     }
-    /// Certified, transported positive-duration segments in time order.
+    /// Positive-duration proofs whose endpoints passed transport, in time order. If transport
+    /// fails after certification, the native proof remains available through [`Self::steps`].
     pub fn segments(&self) -> impl Iterator<Item = &super::super::picard::PicardReport<N>> {
         self.steps
             .iter()
@@ -78,6 +87,7 @@ impl<const N: usize> ReachabilityEvolution<N> {
     }
 }
 
+/// Bind the cell request to the field and retain the native steps even if continuation fails.
 pub(super) fn integrate_cell<const N: usize>(
     field: &ExpressionField<N>,
     request: EvolutionRequest<N>,
@@ -98,6 +108,8 @@ pub(super) fn integrate_cell<const N: usize>(
     };
     r
 }
+/// Validate through the native one-segment search. Carry each certified endpoint outward
+/// and use the accepted duration as the next cap until reaching the exact end time.
 fn run<const N: usize>(
     field: &ExpressionField<N>,
     r: &mut ReachabilityEvolution<N>,
