@@ -55,19 +55,23 @@ spec.loader.exec_module(evidence)
 
 
 def require(condition, message):
+    """Reject a violated catalog or evidence condition with its diagnostic."""
     if not condition:
         raise ValueError(message)
 
 
 def nonempty(value):
+    """Accept strings containing at least one non-whitespace character."""
     return isinstance(value, str) and bool(value.strip())
 
 
 def strings(value):
+    """Check a required, nonempty list of nonblank labels."""
     return isinstance(value, list) and bool(value) and all(map(nonempty, value))
 
 
 def unique_keys(pairs):
+    """Reject duplicate keys at every level while decoding catalog objects."""
     result = {}
     for key, value in pairs:
         require(key not in result, f"duplicate JSON key: {key}")
@@ -76,10 +80,12 @@ def unique_keys(pairs):
 
 
 def load_catalog(path):
+    """Read and validate one catalog from disk."""
     return parse_catalog(path.read_bytes())
 
 
 def parse_catalog(content):
+    """Validate the schema, witness identities and stage claims of captured bytes."""
     catalog = json.loads(content, object_pairs_hook=unique_keys)
     require(isinstance(catalog, dict) and set(catalog) == {
         "schema_version", "scope", "target_domain", "unqualified_targets", "fixtures",
@@ -154,19 +160,29 @@ def command_run(command, log_path, timeout, environment):
             "log_sha256": evidence.digest_file(log_path)}
 
 
+def matches_digest(path, expected):
+    """Reopen the named input and compare its bytes. A missing or unreadable file fails."""
+    try:
+        return path.is_file() and evidence.digest_file(path) == expected
+    except OSError:
+        return False
+
+
 def registered_tests(text):
+    """Extract test paths from a terse libtest discovery transcript."""
     return {line.removesuffix(": test") for line in text.splitlines() if line.endswith(": test")}
 
 
-def witness_passed(result, output):
-    # A misspelled --exact filter exits zero with zero tests. Require one test,
-    # one summary and no ignored test, independently of the process exit code.
+def witness_passed(result, output, expected_test):
+    """Require the exact named libtest entry, a single passing summary and a clean exit."""
+    names = re.findall(r"^test ([A-Za-z_][A-Za-z0-9_:]*) \.\.\. ", output, re.MULTILINE)
     summaries = [line for line in output.splitlines() if line.startswith("test result:")]
     return (result["status"] == "exited" and result["returncode"] == 0
-            and len(summaries) == 1 and bool(SUMMARY.fullmatch(summaries[0])))
+            and names == [expected_test] and len(summaries) == 1 and bool(SUMMARY.fullmatch(summaries[0])))
 
 
 def build_binaries(rows, output, environment, timeout):
+    """Build the selected integration targets and identify their Cargo test executables."""
     targets = sorted({row["target"] for row in rows})
     command = ["cargo", "test", "--locked", "-p", "hypercurve", "--release",
                "--all-features", "--no-run", "--message-format=json"]
@@ -195,30 +211,34 @@ def build_binaries(rows, output, environment, timeout):
 
 
 def run_fixture(row, binary, registered, ignored, output, environment, expected_digest):
+    """Run one registered, enabled witness and retain its transcript and evidence status."""
     result = {"id": row["id"], "status": "unregistered", "witness": row}
     if row["test"] not in registered:
         return result
     if row["test"] in ignored:
         result["status"] = "ignored"
         return result
-    before = evidence.digest_file(binary)
-    if before != expected_digest:
+    if not matches_digest(binary, expected_digest):
         result["status"] = "binary_changed"
         return result
-    run = command_run([str(binary), row["test"], "--exact", "--nocapture", "--test-threads=1"],
-                      output / (row["id"] + ".log"), row["timeout_seconds"], environment)
-    result.update(run=run, binary_sha256=before)
-    if not binary.exists() or evidence.digest_file(binary) != before:
+    # Keep the Cargo transcript at build.log even for a fixture whose ID is "build".
+    log_name = "build.witness.log" if row["id"] == "build" else row["id"] + ".log"
+    run = command_run([str(binary), row["test"], "--exact", "--nocapture", "--test-threads=1",
+                       "--format", "pretty", "--color", "never"],
+                      output / log_name, row["timeout_seconds"], environment)
+    result.update(run=run, binary_sha256=expected_digest)
+    if not matches_digest(binary, expected_digest):
         result["status"] = "binary_changed"
     elif run["status"] != "exited":
         result["status"] = run["status"]
     else:
         result["status"] = ("witness_passed" if witness_passed(
-            run, (output / run["log"]).read_text()) else "test_failed")
+            run, (output / run["log"]).read_text(), row["test"]) else "test_failed")
     return result
 
 
 def stage_matrix(results, stable):
+    """Publish the catalog claims for each passing witness only while inputs are stable."""
     return [{"id": row["id"], "stages": {
         stage: ([claim for claim in row["witness"]["claims"] if claim["stage"] == stage]
                 if stable and row["status"] == "witness_passed" else [])
@@ -227,7 +247,9 @@ def stage_matrix(results, stable):
 
 
 def run(args):
-    catalog_path = args.catalog.resolve()
+    """Capture the inputs, execute selected witnesses and finalize the stage report."""
+    # Keep the caller's pathname, including any symlinks, for the final observation.
+    catalog_path = args.catalog.absolute()
     # One capture owns the parsed claims, digest and archived evidence.
     catalog_bytes = catalog_path.read_bytes()
     catalog_digest = hashlib.sha256(catalog_bytes).hexdigest()
@@ -305,10 +327,8 @@ def run(args):
         report["error"] = str(error)
     finally:
         after, _, _ = evidence.source_snapshot()
-        stable = (before == after and catalog_path.exists()
-                  and evidence.digest_file(catalog_path) == catalog_digest
-                  and all(binaries[target].exists()
-                          and evidence.digest_file(binaries[target]) == digest
+        stable = (before == after and matches_digest(catalog_path, catalog_digest)
+                  and all(matches_digest(binaries[target], digest)
                           for target, digest in binary_digests.items()))
         report["source_after"] = after
         report["evidence_inputs_stable"] = stable
@@ -320,6 +340,7 @@ def run(args):
 
 
 def main():
+    """Parse CLI limits and return the completed run’s exit status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     parser.add_argument("--output", type=Path, required=True)
@@ -328,6 +349,7 @@ def main():
     args = parser.parse_args()
     require(args.build_timeout > 0, "build timeout must be positive")
     def interrupt(*_):
+        """Route termination through process-group cleanup and report finalization."""
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupt)
     try:

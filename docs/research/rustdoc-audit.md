@@ -37687,10 +37687,64 @@ temporary copy with test attributes removed. Focused Clippy, all ten
 file-scope tests and all three evidence-manifest tests passed. The repository
 audit remains in progress under the session's full-check waiver.
 
+## Hypercurve polynomial probe contacts and capability evidence
+
+Reviewed the complete integration target
+`crates/hypercurve/tests/polynomial_probe_contacts.rs`, including the generated
+test registrations. Its six helpers and three witnesses have item documentation.
+The independent equations distinguish the exact boundary from interior and
+exterior points displaced by 2⁻⁸⁰ on each side. The cubic runs with tight and
+loose y bounds. Both cases run under forward and reverse traversal and both
+fill rules. The continuation witness separately checks point classifications
+and empty symmetric difference after boundary reconstruction. Reviewed the
+corresponding three rows of `crates/hypercurve/qualification/capabilities.json`
+against the assertions at each stage.
+
+Traced inconclusive probe contacts and exterior-face seeding in the arrangement
+consumer. The two forced-direction tests passed, as did all three public probe
+tests and all six rational-query guard tests. Rechecked the affine-growth
+catalog row against two sequences of 32 maps, a zero-scale image and the
+original pole. This witness bounds retained denominator degree for its own
+inputs. It supplies no total-work measurement.
+
+Reviewed `crates/hypercurve/scripts/capability_matrix.py` and
+`crates/hypercurve/scripts/test_capability_matrix.py` in full and updated the
+driver contract in `crates/hypercurve/qualification/README.md`. Reproduced
+four evidence defects before fixing them. The maintained driver tests now
+require separate Cargo and witness transcripts for a fixture named `build`,
+final byte comparison through the supplied catalog pathname, a finalized report
+when that pathname becomes a directory, and the requested test name in the
+run transcript. All 22 driver tests passed, including a namespaced witness
+with interleaved diagnostic output.
+
+Reviewed the three sign-query entry points, proof storage, budget checks and
+representation dispatch in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
+The trace records entry to the dispatcher. The depth fixture constructs a
+successful query and reads its trace before comparing against the original
+query. The former upper bound permitted 36 dispatches at depth eight. The
+fixture in `crates/hypercurve/tests/rational_point_images.rs` and its catalog
+row now record the observed counts of 1, 5, 9 and 17 at depths 0, 2, 4 and 8.
+
+The release all-feature private Rustdoc JSON inventory for
+`bezier_offset/rational_form.rs` emitted 42 named items. All 40 authored items
+carry documentation. The two derived trait members, `Clone::clone` and
+`Debug::fmt` on `PointFormSource2`, have no separately attached text. This is an
+item inventory for one configuration. The sign-query paths and arithmetic
+helpers examined here are a partial semantic review of the file.
+
+All 12 rational-point-image integration tests passed. The five selected
+capability rows passed together with stable source, catalog and binaries.
+The build and five witness log digests matched the archived files, and the
+published stages matched the selected catalog assertions. The fixture-only
+Rustdoc render included all nine polynomial probe functions after removing
+the test attributes in a temporary copy. The expanded target included all
+three test registrations. The file-scope scan read 4,606 tracked paths,
+including 3,014 Rust sources and 76 Cargo manifests.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Review: polynomial probe contacts”.
+future-work ledger at “Review: retained map ancestry and diagnostics”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

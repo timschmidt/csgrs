@@ -14549,7 +14549,7 @@
         "P19",
         "P35"
       ],
-      "domain": "Rational implicit parabola and monotone cubic regions with native closing lines; strict finite probe contact accounting.",
+      "domain": "The closed parabola cap y² ≤ x ≤ 1/4 under both fill rules and traversals.",
       "origins": [
         "authored",
         "selected_implicit"
@@ -14562,7 +14562,7 @@
         "STRICT"
       ],
       "semantics": "Unresolved and stationary probe contacts require a different certified probe; neither absence of a cross sign nor zero cross proves no winding change.",
-      "oracle": "Independent rational inequalities establish the interior points; original exact support, both winding rules and traversal directions are retained.",
+      "oracle": "Compare x with y² and 1/4 at the four rational witnesses.",
       "timeout_seconds": 180,
       "id": "parabola_interior_survives_unresolved_probe_contact",
       "test": "parabola_interior_survives_unresolved_probe_contact",
@@ -14570,7 +14570,7 @@
         {
           "stage": "classification",
           "outcome": "exact_success",
-          "assertion": "Exact Inside at the independent interior witnesses; regularization/reconstruction preserve the represented region where exercised."
+          "assertion": "The interior witness is inside. At y=1/4 the boundary and horizontal displacements of ±2^-80 are distinguished."
         }
       ]
     },
@@ -14586,7 +14586,7 @@
         "P19",
         "P35"
       ],
-      "domain": "Rational implicit parabola and monotone cubic regions with native closing lines; strict finite probe contact accounting.",
+      "domain": "The closed region below x³+2x and above y=-3 on [-1,1], with tight and loose vertical bounds, both fill rules and traversals.",
       "origins": [
         "authored",
         "selected_implicit"
@@ -14599,7 +14599,7 @@
         "STRICT"
       ],
       "semantics": "Unresolved and stationary probe contacts require a different certified probe; neither absence of a cross sign nor zero cross proves no winding change.",
-      "oracle": "Independent rational inequalities establish the interior points; original exact support, both winding rules and traversal directions are retained.",
+      "oracle": "The graph has ordinate 9/8 at x=1/2. The original interior ordinate is 1.",
       "timeout_seconds": 180,
       "id": "cubic_interior_survives_stationary_probe_crossing",
       "test": "cubic_interior_survives_stationary_probe_crossing",
@@ -14607,7 +14607,7 @@
         {
           "stage": "classification",
           "outcome": "exact_success",
-          "assertion": "Exact Inside at the independent interior witnesses; regularization/reconstruction preserve the represented region where exercised."
+          "assertion": "The interior witness is inside. At x=1/2 the boundary and vertical displacements of ±2^-80 are distinguished."
         }
       ]
     },
@@ -14644,22 +14644,22 @@
         {
           "stage": "classification",
           "outcome": "exact_success",
-          "assertion": "Exact Inside at the independent interior witnesses; regularization/reconstruction preserve the represented region where exercised."
+          "assertion": "Known interior and exterior points classify correctly on all three region views."
         },
         {
           "stage": "region_admission",
           "outcome": "exact_success",
-          "assertion": "Exact Inside at the independent interior witnesses; regularization/reconstruction preserve the represented region where exercised."
+          "assertion": "Regularization and boundary admission succeed with both fill rules and traversals."
         },
         {
           "stage": "booleans",
           "outcome": "exact_success",
-          "assertion": "Exact Inside at the independent interior witnesses; regularization/reconstruction preserve the represented region where exercised."
+          "assertion": "The rebuilt and original filled regions have empty symmetric difference."
         },
         {
           "stage": "restriction_reconstruction",
           "outcome": "exact_success",
-          "assertion": "Exact Inside at the independent interior witnesses; regularization/reconstruction preserve the represented region where exercised."
+          "assertion": "Rebuild a region from the regularized boundary paths and reclassify both witnesses."
         }
       ]
     },
@@ -14739,7 +14739,7 @@
         {
           "stage": "incidence_order",
           "outcome": "exact_success",
-          "assertion": "The retained query equals its independent original value, with successful sign dispatch counts bounded linearly in tested identity depth."
+          "assertion": "The retained query compares equal to the original x/(2+x) query. Its construction makes 1, 5, 9 and 17 polynomial-sign dispatches at depths 0, 2, 4 and 8 respectively."
         }
       ],
       "oracle": "Independent original query plus dispatch counts, rather than refinement-budget usage.",

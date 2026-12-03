@@ -3315,6 +3315,13 @@ Downstream integration and the complete pre-push matrix remain separate gates;
 this focused review increment does not assert general algebraic closure.
 
 
+The current classification fixtures also check the exact boundary and its two
+neighbors at displacement 2⁻⁸⁰. For the parabola the displacement is in x at
+y = 1/4. For the cubic it is in y at x = 1/2, with tight and loose graph bounds.
+Both traversal senses and fill rules must distinguish all three locations.
+The separate forced-direction checks exercise the probe’s inconclusive outcome.
+[Public classification and continuation witnesses](tests/polynomial_probe_contacts.rs)
+
 ## Review: affine selected-query growth (P2/P5/P18-P20/P35/P36)
 
 The first affine scale of a joint selected query y/(1+y) reproduced a
@@ -3333,6 +3340,10 @@ a total work or memory bound. Downstream and full pre-push qualification
 remain pending for the combined review changes.
 
 
+The current degree-growth witness checks the original denominator guard after
+each of the 32 maps under both offset choices. Its measurements concern the
+retained denominator degree. [Affine query guards](tests/rational_query_guards.rs)
+
 ## Review: capability catalog capture integrity (P35-P37)
 
 A deterministic rewrite after parsing reproduced a successful capability
@@ -3343,12 +3354,20 @@ catalog against the original digest. A changed catalog invalidates every
 stage claim. This does not claim a filesystem lock or detection of an
 unobserved change followed by restoration.
 
-All 17 evidence-driver tests pass, including the new capture race and the
+All 17 evidence-driver tests passed at the time of that fix, including the new capture race and the
 existing changed-catalog/binary, missing/ignored/zero-test, failed build,
 timeout and interruption controls. Source-attributed baseline and fixed
 records retain the contradictory original report. The semantic fixture
 catalog and its advertised geometry contracts are unchanged by this driver fix.
 
+
+Four additional regression cases cover a fixture ID colliding with the build
+log, retargeting a catalog symlink to different bytes, replacing the catalog
+with a directory, and a run transcript naming a different test
+from the one requested. The driver preserves both logs, rechecks the requested catalog path,
+finalizes the report when the input disappears or becomes unreadable, and
+requires the exact test name in the execution transcript. All 22 driver tests
+passed in the follow-up audit. [Evidence-driver regressions](scripts/test_capability_matrix.py)
 
 ## Review: rational-image sign traversal (P4/P5/P8-P10/P18-P20/P35/P36)
 
@@ -3373,6 +3392,11 @@ one missing-wrapper compile failure was corrected before the passing run;
 those records remain retained. Downstream and full pre-push checks are
 separate combined-review gates.
 
+
+The current regression pins all four observed dispatch counts. The trace counts
+entry into polynomial-sign dispatch during construction of each successful
+query. The subsequent exact comparison with the original query takes place
+outside that measurement. [Identity-image witness](tests/rational_point_images.rs)
 
 ## Review: retained map ancestry and diagnostics (P2/P5/P18-P20/P26/P36)
 

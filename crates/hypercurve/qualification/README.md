@@ -271,7 +271,11 @@ unchanged. This qualifies the named polynomial construction paths, not a new
 native archive format or every point-family policy transition.
 
 The driver obtains executables from Cargo's artifact messages, checks exact
-registration and ignored status, and requires one successful test summary.
+registration and ignored status, and requires the run transcript to name that
+same test and report exactly one pass. The build and each witness keep separate
+logs, including when the fixture ID is `build`. The driver parses, hashes and
+archives a single catalog capture. At completion it reopens the caller’s catalog
+path and checks the bytes against that capture.
 Missing tests, ignored tests, zero-test passes, failing builds or tests, changed
 binaries, changed catalogs and source changes cannot publish successful claims.
 The JSON report contains separate build and fixture commands/times, compiler

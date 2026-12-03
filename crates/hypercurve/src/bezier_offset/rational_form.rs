@@ -5,14 +5,20 @@ use hypersolve::bivariate_arithmetic::{
     bivariate_add, bivariate_compose, bivariate_multiply, bivariate_scale, bivariate_subtract,
 };
 
+/// A rational scalar expression over the two coordinates of one retained point.
+/// The consumer must establish that its denominator is nonzero on that selection.
 #[derive(Clone, Debug)]
 pub(crate) struct PointFormSource2 {
+    /// Point whose correlated coordinates supply the two polynomial variables.
     pub(crate) source: CurvePoint2,
+    /// Polynomial evaluated above the fraction bar at the retained point.
     pub(crate) numerator: BivariatePolynomial,
+    /// Polynomial whose zeros exclude a point from the quotient domain.
     pub(crate) denominator: BivariatePolynomial,
 }
 
 impl PointFormSource2 {
+    /// Store the source and both polynomials without evaluating the quotient or its guard.
     pub(crate) fn new(
         source: CurvePoint2,
         numerator: BivariatePolynomial,
@@ -180,6 +186,8 @@ pub(crate) fn common_point_form_sources(
     )
 }
 
+/// Subtract two source-bound quotients after aligning their points. Equal denominators
+/// are retained once. Other denominators enter the product in the result.
 fn point_form_difference(
     first: PointFormSource2,
     second: PointFormSource2,
@@ -435,6 +443,7 @@ pub(super) fn point_form_linear_combination(
     PointFormSource2::new(x.source.clone(), numerator, denominator)
 }
 
+/// Multiply the aligned numerators and denominators, propagating a failed or undecided alignment.
 fn point_form_product(
     first: PointFormSource2,
     second: PointFormSource2,
@@ -451,6 +460,8 @@ fn point_form_product(
     )
 }
 
+/// Form the two component products and align them before summing their rational forms.
+/// An undecided product or alignment propagates to the dot product.
 fn point_form_dot(
     first: &[PointFormSource2; 2],
     second: &[PointFormSource2; 2],
@@ -907,6 +918,8 @@ impl PointSignScope<'_> {
     }
 }
 
+/// Decide the sign of an original denominator at a retained point under the supplied policy.
+/// A proved zero is a pole error, and an undecided guard retains its uncertainty.
 pub(crate) fn point_rational_denominator_sign(
     source: &CurvePoint2,
     denominator: &BivariatePolynomial,
@@ -915,6 +928,8 @@ pub(crate) fn point_rational_denominator_sign(
     PointSignScope::new(policy).denominator_sign(source, denominator)
 }
 
+/// Classify the sign of a quotient at one point, sharing guard proofs for this call.
+/// The original denominator must have a decided, nonzero sign before the numerator is used.
 pub(crate) fn point_rational_form_sign(
     source: &CurvePoint2,
     numerator: &BivariatePolynomial,
@@ -924,6 +939,7 @@ pub(crate) fn point_rational_form_sign(
     PointSignScope::new(policy).rational_sign(source, numerator, denominator)
 }
 
+/// Start a fresh sign query at a retained point under the supplied policy.
 fn point_polynomial_sign(
     source: &CurvePoint2,
     polynomial: &BivariatePolynomial,
@@ -938,12 +954,16 @@ fn point_polynomial_sign(
 /// retained, and dropping the scope releases every entry. Retention follows the
 /// visited query graph, not a fixed heap-byte or total-work bound.
 struct PointSignScope<'a> {
+    /// Decision policy shared by this query and its recursive guard checks.
     policy: &'a CurveContext,
+    /// Enabled once this query encounters a rational image with repeated guard dependencies.
     memoize: bool,
+    /// Decided signs with owned source points and exact polynomial keys.
     decided: Vec<(CurvePoint2, BivariatePolynomial, RealSign)>,
 }
 
 impl<'a> PointSignScope<'a> {
+    /// Start with empty proof storage. A rational-image query enables reuse on demand.
     fn new(policy: &'a CurveContext) -> Self {
         Self {
             policy,
@@ -952,6 +972,7 @@ impl<'a> PointSignScope<'a> {
         }
     }
 
+    /// Propagate an undecided guard and reject a proved zero denominator.
     fn denominator_sign(
         &mut self,
         source: &CurvePoint2,
@@ -965,6 +986,7 @@ impl<'a> PointSignScope<'a> {
         }
     }
 
+    /// Validate the denominator first and combine its sign with the numerator sign.
     fn rational_sign(
         &mut self,
         source: &CurvePoint2,
@@ -977,6 +999,8 @@ impl<'a> PointSignScope<'a> {
             .map(|sign| product_sign(sign, denominator)))
     }
 
+    /// Reuse a decided sign for the same storage and polynomial within this policy.
+    /// Check the work budget before lookup and again before recording a new decision.
     fn polynomial_sign(
         &mut self,
         source: &CurvePoint2,
@@ -1013,6 +1037,9 @@ impl<'a> PointSignScope<'a> {
         Ok(result)
     }
 
+    /// Evaluate a polynomial in the point’s representation. Rational images validate
+    /// the retained guard before pulling back the query. The trace counts each dispatch
+    /// on entry, including one that ultimately returns uncertainty or an error.
     fn dispatch(
         &mut self,
         source: &CurvePoint2,
@@ -1127,6 +1154,8 @@ fn pullback(polynomial: &BivariatePolynomial, transform: &Similarity2) -> Bivari
     )
 }
 
+/// Construct a scalar parameter for the guarded quotient in one policy scope.
+/// A zero denominator is an error. Unresolved guard or representation decisions propagate.
 pub(crate) fn point_rational_form_parameter(
     source: &CurvePoint2,
     numerator: &BivariatePolynomial,

@@ -362,7 +362,8 @@ fn native_scalar_point_images_retry_after_actual_exhaustion() {
     }
 }
 
-/// Measures guard dispatch during query construction down a chain of at most eight identity images.
+/// Count polynomial-sign dispatches while constructing x/(2+x) at four identity-image depths.
+/// Compare each constructed query with the source only after reading the trace.
 #[test]
 #[cfg(feature = "dispatch-trace")]
 fn nested_identity_images_use_linear_successful_sign_dispatch() {
@@ -391,21 +392,11 @@ fn nested_identity_images_use_linear_successful_sign_dispatch() {
                 "point-polynomial-sign",
                 "dispatch",
             );
-            assert!(
-                count > 0,
-                "the successful sign dispatcher must be instrumented"
-            );
             counts.push((depth, count));
             assert_eq!(query.compare(&expected).unwrap(), Ordering::Equal);
         }
     }
-    eprintln!("nested identity sign dispatches: {counts:?}");
-    for (depth, count) in counts {
-        assert!(
-            count <= 4 * (depth + 1),
-            "depth {depth} used {count} successful sign dispatches"
-        );
-    }
+    assert_eq!(counts, [(0, 1), (2, 5), (4, 9), (8, 17)]);
 }
 
 /// Bounds and cross-source comparisons convert the query to a parameter by

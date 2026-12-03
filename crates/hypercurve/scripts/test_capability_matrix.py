@@ -24,7 +24,9 @@ spec.loader.exec_module(matrix)
 
 
 class MatrixEvidenceTests(unittest.TestCase):
+    """Exercise report admission with controlled Cargo and libtest transcripts."""
     def setUp(self):
+        """Copy one validated catalog row into a new per-test directory."""
         self.temporary = tempfile.TemporaryDirectory(prefix="hypercurve-matrix-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -36,6 +38,7 @@ class MatrixEvidenceTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.catalog))
 
     def reject(self, change):
+        """Apply one invalid edit and require validation to reject the resulting catalog."""
         change(self.catalog)
         self.path.write_text(json.dumps(self.catalog))
         with self.assertRaises(ValueError):
@@ -72,7 +75,15 @@ class MatrixEvidenceTests(unittest.TestCase):
             "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s",
         ]:
             with self.subTest(summary=summary):
-                self.assertFalse(matrix.witness_passed(result, summary))
+                self.assertFalse(matrix.witness_passed(result, "test witness ... ok\n" + summary, "witness"))
+
+    def test_named_witness_with_interleaved_output(self):
+        output = ("test nested::witness ... boundary diagnostic\nok\n"
+                  "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+                  "3 filtered out; finished in 0.01s")
+        result = {"status": "exited", "returncode": 0}
+        self.assertTrue(matrix.witness_passed(result, output, "nested::witness"))
+        self.assertFalse(matrix.witness_passed(result, output, "witness"))
 
     def test_blocker_witness_does_not_become_completed_geometry(self):
         witness = copy.deepcopy(self.catalog["fixtures"][0])
@@ -87,6 +98,7 @@ class MatrixEvidenceTests(unittest.TestCase):
         self.assertTrue(all(not claims for claims in matrix.stage_matrix(records, True)[0]["stages"].values()))
 
     def fake_tools(self, mode):
+        """Provide temporary build, discovery and execution commands for the selected outcome."""
         tools = self.root / "tools"
         tools.mkdir()
         binary = self.root / "fixture"
@@ -105,9 +117,20 @@ if mode == 'timeout':
 if mode == 'binary_changed':
     with Path(__file__).open('a') as stream:
         stream.write('\\n# changed after build\\n')
+if mode == 'catalog_relinked':
+    catalog = Path(os.environ['FIXTURE_CATALOG'])
+    replacement = catalog.with_suffix('.replacement')
+    replacement.write_bytes(catalog.read_bytes() + b' ')
+    catalog.unlink()
+    catalog.symlink_to(replacement)
+if mode == 'catalog_unreadable':
+    catalog = Path(os.environ['FIXTURE_CATALOG'])
+    catalog.unlink()
+    catalog.mkdir()
 if mode == 'catalog_changed':
     with Path(os.environ['FIXTURE_CATALOG']).open('a') as stream:
         stream.write('\\n')
+print('test ' + ('other' if mode == 'wrong_witness' else 'witness') + ' ... ok')
 passed = 0 if mode == 'zero' else 1
 print(f'test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s')
 sys.exit(2 if mode == 'failed' else 0)
@@ -130,6 +153,7 @@ print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': 'fixture', '
                 "PYTHONDONTWRITEBYTECODE": "1"}
 
     def invoke(self, mode):
+        """Run the actual CLI against the controlled commands and load its persisted report."""
         result = subprocess.run([sys.executable, str(DRIVER), "--catalog", str(self.path),
                                  "--output", str(self.root / "report")],
                                 env=self.fake_tools(mode), capture_output=True, text=True, timeout=30)
@@ -148,6 +172,7 @@ print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': 'fixture', '
         self.assertTrue(report["binaries"]["fixture"]["sha256"])
 
     def check_failure(self, mode, expected):
+        """Require a nonzero CLI exit, the expected fixture failure and empty stage claims."""
         result, report = self.invoke(mode)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(report["fixtures"][0]["status"], expected)
@@ -162,6 +187,9 @@ print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': 'fixture', '
 
     def test_zero_test_success_is_rejected(self):
         self.check_failure("zero", "test_failed")
+
+    def test_success_for_a_different_named_test_is_rejected(self):
+        self.check_failure("wrong_witness", "test_failed")
 
     def test_nonzero_exit_is_rejected_even_with_success_summary(self):
         self.check_failure("failed", "test_failed")
@@ -197,6 +225,35 @@ print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': 'fixture', '
         self.assertEqual(report["fixtures"][0]["witness"], json.loads(original)["fixtures"][0])
         self.assertTrue(all(not claims for claims in report["matrix"][0]["stages"].values()))
 
+    def test_fixture_named_build_preserves_both_command_logs(self):
+        self.catalog["fixtures"][0]["id"] = "build"
+        self.path.write_text(json.dumps(self.catalog))
+        result, report = self.invoke("pass")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build, witness = report["build"], report["fixtures"][0]["run"]
+        self.assertNotEqual(build["log"], witness["log"])
+        for record in (build, witness):
+            log = (self.root / "report" / record["log"]).read_bytes()
+            self.assertEqual(hashlib.sha256(log).hexdigest(), record["log_sha256"])
+
+    def test_retargeted_catalog_link_invalidates_claims(self):
+        original = self.path.with_suffix(".original")
+        self.path.rename(original)
+        self.path.symlink_to(original)
+        result, report = self.invoke("catalog_relinked")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(report["status"], "evidence_inputs_changed")
+        self.assertFalse(report["evidence_inputs_stable"])
+        self.assertEqual((self.root / "report/catalog.json").read_bytes(), original.read_bytes())
+        self.assertTrue(all(not claims for claims in report["matrix"][0]["stages"].values()))
+
+    def test_replaced_catalog_directory_finalizes_the_report(self):
+        result, report = self.invoke("catalog_unreadable")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(report["status"], "evidence_inputs_changed")
+        self.assertFalse(report["evidence_inputs_stable"])
+        self.assertTrue(all(not claims for claims in report["matrix"][0]["stages"].values()))
+
     def test_changed_catalog_invalidates_claims(self):
         result, report = self.invoke("catalog_changed")
         self.assertNotEqual(result.returncode, 0)
@@ -216,6 +273,7 @@ print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': 'fixture', '
         self.assert_child_stopped()
 
     def assert_child_stopped(self):
+        """Check that the recorded subprocess has exited or is awaiting reaping."""
         pid = (self.root / "child.pid").read_text()
         state = Path('/proc') / pid / 'stat'
         if state.exists():
