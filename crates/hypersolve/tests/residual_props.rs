@@ -1694,6 +1694,7 @@ proptest! {
         prop_assert_eq!(forms.forms[2].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
     }
 
+    /// Check unrestricted collinear parameters and the independently computed squared supporting direction.
     #[test]
     fn sketch_point_on_line_rows_replay_generated_collinear_points(
         sx in -8_i16..=8,
@@ -1721,11 +1722,14 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 2);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::PointLineIncidence));
+        prop_assert_eq!(forms.forms[1].kind, SketchResidualFormKind::PositiveDirectionLengthSquared);
+        prop_assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
+        prop_assert_eq!(forms.forms[1].residual.eval_real(context.bindings()).unwrap(), Real::from(ux * ux + uy * uy));
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 1);
+        prop_assert_eq!(forms.forms.len(), 2);
         prop_assert_eq!(forms.forms[0].kind, SketchResidualFormKind::PointLineIncidencePolynomial);
         prop_assert_eq!(forms.forms[0].role, SketchResidualFormRole::ExactProof);
         prop_assert_eq!(
@@ -3846,6 +3850,7 @@ proptest! {
         );
     }
 
+    /// Check unrestricted collinear parameters and the independently computed squared supporting direction.
     #[test]
     fn sketch_projected_point_on_line_rows_replay_identity_workplane_collinearity(
         ox in -4_i16..=4,
@@ -3898,17 +3903,20 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 2);
+        prop_assert_eq!(lowered.rows.len(), 3);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::WorkplaneUnitQuaternion));
         prop_assert_eq!(lowered.rows[1].strategy, Some(SketchResidualStrategy::ProjectedPointLineIncidence));
+        prop_assert_eq!(forms.forms[2].kind, SketchResidualFormKind::PositiveDirectionLengthSquared);
+        prop_assert_eq!(forms.forms[2].role, SketchResidualFormRole::ExactProof);
+        prop_assert_eq!(forms.forms[2].residual.eval_real(context.bindings()).unwrap(), Real::from(ux * ux + uy * uy));
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::ProjectedPointLineIncidencePolynomial
         );
-        for form in &forms.forms {
+        for form in &forms.forms[..2] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
         }

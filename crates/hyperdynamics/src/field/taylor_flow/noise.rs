@@ -15,22 +15,39 @@ pub enum FlowNoiseError {
     /// Initial time must be a nonempty exact singleton.
     NonPointTime,
     /// Original field, native arithmetic, graph or cancellation failure.
-    Field(FieldError),
+    Field(
+        /// Field-layer diagnostic with its original expression or interval cause, when present.
+        FieldError,
+    ),
     /// Original trajectory proof failure, separately retained in the attempt.
-    Flow(FlowTaylorError),
+    Flow(
+        /// Trajectory rejection returned by the Picard or Taylor step.
+        FlowTaylorError,
+    ),
     /// Original source/parameter composition failure.
-    Composition(CompositionError),
+    Composition(
+        /// Diagnostic from substituting the retained affine inputs into the endpoint program.
+        CompositionError,
+    ),
     /// Original finite polynomial regularity or remainder failure.
-    Taylor(TaylorError),
+    Taylor(
+        /// Diagnostic from enclosing the polynomial over its independent input intervals.
+        TaylorError,
+    ),
     /// Original affine projection or retained-column failure.
-    Affine(TaylorAffineError),
+    Affine(
+        /// Diagnostic from projecting the outputs or enclosing omitted noise columns.
+        TaylorAffineError,
+    ),
 }
 impl fmt::Display for FlowNoiseError {
+    /// Prefix the diagnostic with the flow stage and include its variant and payload.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "correlated flow endpoint: {self:?}")
     }
 }
 impl std::error::Error for FlowNoiseError {
+    /// Borrow the originating diagnostic. The local singleton-time check has no nested cause.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NonPointTime => None,
@@ -43,36 +60,43 @@ impl std::error::Error for FlowNoiseError {
     }
 }
 impl From<FieldError> for FlowNoiseError {
+    /// Keep the field diagnostic as the immediate error source.
     fn from(e: FieldError) -> Self {
         Self::Field(e)
     }
 }
 impl From<ExpressionError> for FlowNoiseError {
+    /// Retain the graph diagnostic inside the field error.
     fn from(e: ExpressionError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalError> for FlowNoiseError {
+    /// Retain the dyadic arithmetic diagnostic inside the field error.
     fn from(e: IntervalError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalLatticeError> for FlowNoiseError {
+    /// Retain the Cartesian enclosure diagnostic inside the field error.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<CompositionError> for FlowNoiseError {
+    /// Preserve the composition error as the immediate cause.
     fn from(e: CompositionError) -> Self {
         Self::Composition(e)
     }
 }
 impl From<TaylorError> for FlowNoiseError {
+    /// Preserve the polynomial enclosure error as the immediate cause.
     fn from(e: TaylorError) -> Self {
         Self::Taylor(e)
     }
 }
 impl From<TaylorAffineError> for FlowNoiseError {
+    /// Preserve the affine projection or noise-selection error as the immediate cause.
     fn from(e: TaylorAffineError) -> Self {
         Self::Affine(e)
     }
@@ -86,7 +110,10 @@ pub enum FlowNoiseStatus {
     /// Validated empty initial product; no trajectory existence claim.
     Empty,
     /// No correlated endpoint is published for this attempt.
-    Rejected(FlowNoiseError),
+    Rejected(
+        /// Cause available alongside any intermediate evidence in the report.
+        FlowNoiseError,
+    ),
 }
 
 /// Affine image of independent parameter intervals plus an independent residual per row.
@@ -122,9 +149,9 @@ pub struct FlowNoiseState<const N: usize> {
     evidence: Option<Arc<FlowNoiseEvidence<N>>>,
 }
 impl<const N: usize> Drop for FlowNoiseState<N> {
+    /// Iteratively release uniquely owned predecessors, stopping at the first shared
+    /// evidence record or state so other reports keep their history.
     fn drop(&mut self) {
-        // Unique history tails are released iteratively. A caller retaining any
-        // intermediate state/evidence keeps that shared suffix alive unchanged.
         let mut link = self.evidence.take();
         while let Some(evidence) = link {
             let Ok(evidence) = Arc::try_unwrap(evidence) else {
@@ -244,9 +271,15 @@ pub struct FlowNoiseRequest<const N: usize> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FlowNoiseInput {
     /// Index of a retained column in the previous state.
-    Retained(usize),
+    Retained(
+        /// Zero-based column in the preceding affine form.
+        usize,
+    ),
     /// State coordinate whose previous residual becomes a fresh independent input.
-    Residual(usize),
+    Residual(
+        /// Zero-based state row supplying the independent residual interval.
+        usize,
+    ),
 }
 
 /// Original sources and completed intermediate proofs, including failed attempts.
@@ -296,7 +329,8 @@ impl<const N: usize> FlowNoiseEvidence<N> {
     pub fn composition(&self) -> Option<&CompositionProgram> {
         self.composition.as_ref()
     }
-    /// Input coordinate meanings in the composition's binding order.
+    /// Input coordinate meanings in binding order. Earlier columns precede fresh residuals
+    /// in state-row order. A rejected attempt may retain only the prefix built before failure.
     pub fn inputs(&self) -> &[FlowNoiseInput] {
         &self.inputs
     }

@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Supporting lines in sketch incidence (2026-12-03)
+
+Planar and workplane-projected point-on-line constraints now append a
+`PositiveDirectionLengthSquared` proof form and a strict inequality after the
+collinearity equation. A segment with coincident endpoints formerly admitted
+every point. A spatial segment normal to the workplane could even pass a
+construction certificate for an unrelated projected point.
+
+Account for one additional row per incidence constraint when indexing a
+lowered sketch. The line extends beyond its endpoints in both directions.
+For coincidence with a selected point, use a point coincidence constraint.
+For the determinant alone, express its equality directly in the generic solver.
+
 ## Solver and sketch handle capacity (2026-12-03)
 
 Solver variable identifiers and sketch parameter, entity and constraint handles

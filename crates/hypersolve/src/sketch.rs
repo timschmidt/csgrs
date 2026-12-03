@@ -285,7 +285,10 @@ pub struct SketchArcOfCircle2 {
     pub radius: SketchEntityHandle,
 }
 
-/// Retained 2D cubic Bezier carrier.
+/// Four ordered planar control-point handles for a cubic Bézier polynomial.
+/// Point and derivative constraints evaluate at the supplied parameter. Add
+/// [a parameter range](SketchSolveProblem::add_parameter_range) from zero through one
+/// when the required contact must lie on the finite Bézier span.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SketchCubic2 {
     /// First control point.
@@ -298,7 +301,10 @@ pub struct SketchCubic2 {
     pub p3: SketchEntityHandle,
 }
 
-/// Retained 3D cubic Bezier carrier.
+/// Four ordered spatial control-point handles for a cubic Bézier polynomial.
+/// Point and derivative constraints evaluate at the supplied parameter. Add
+/// [a parameter range](SketchSolveProblem::add_parameter_range) from zero through one
+/// when the required contact must lie on the finite Bézier span.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SketchCubic3 {
     /// First control point.
@@ -417,7 +423,8 @@ pub enum SketchTangentOrientation {
 /// Radius-vector branch for retained 2D arc-arc tangency.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchArcTangencyBranch {
-    /// Select collinear radial vectors with a strictly positive dot product.
+    /// Select collinear radial vectors with a strictly positive dot product. Arcs on the
+    /// same circle can satisfy this branch at a shared endpoint.
     SameRadiusDirection,
     /// Select collinear radial vectors with a strictly negative dot product.
     OppositeRadiusDirection,
@@ -709,18 +716,17 @@ pub enum SketchConstraintKind {
         /// Explicit arc and point-sector branch.
         sweep: SketchArcPointSweep,
     },
-    /// Set the determinant of the point offset and line direction to zero. This tests incidence on
-    /// the supporting line when its endpoints are distinct. The row imposes no segment bounds and
-    /// vanishes for every point when the endpoints coincide.
+    /// Require a point on the infinite supporting line of a planar segment. The offset from the
+    /// start has zero determinant with the direction, whose squared length must be positive.
     PointOnLine2 {
         /// 2D point entity.
         point: SketchEntityHandle,
         /// 2D line segment entity used as the support line.
         line: SketchEntityHandle,
     },
-    /// In a unit workplane, set the determinant of the projected point offset and projected line
-    /// direction to zero. Interpreting this as supporting-line incidence requires distinct
-    /// projected endpoints. Distinct spatial endpoints alone can project to the same point.
+    /// Require the projected point to lie on the infinite line through the projected endpoints.
+    /// Replay checks the unit frame, zero UV determinant and positive squared UV direction
+    /// length. Spatial displacements normal to the plane do not contribute.
     ProjectedPointOnLine3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1672,9 +1678,9 @@ pub enum SketchResidualStrategy {
     CircleCircleTangency,
     /// Exact projected point-on-arc incidence and branch package.
     ProjectedPointArcIncidence,
-    /// Exact point-on-line collinearity proof row.
+    /// Collinearity and a strictly positive planar supporting-direction length squared.
     PointLineIncidence,
-    /// Exact workplane-projected point-on-line collinearity proof package.
+    /// Collinearity and a strictly positive supporting-direction length squared in the workplane.
     ProjectedPointLineIncidence,
     /// Squared 2D line length equality.
     SquaredLineLengthEquality,
@@ -3507,7 +3513,8 @@ impl SketchSolveProblem {
         incidence::point_on_circle(self, name, point, circle).handle
     }
 
-    /// Add a retained 2D point-on-circular-arc incidence constraint.
+    /// Require the planar point to lie on the selected oriented arc. See
+    /// [the sweep and endpoint conditions](SketchConstraintKind::PointOnArc2).
     pub fn add_point_on_arc2(
         &mut self,
         name: impl Into<String>,
@@ -3557,7 +3564,8 @@ impl SketchSolveProblem {
         tangency::circle_circle_tangent2(self, name, first, second, branch).handle
     }
 
-    /// Add a retained projected 3D point-on-2D-circular-arc incidence constraint.
+    /// Project the spatial point into the workplane and test the selected planar arc.
+    /// See [the frame and sweep conditions](SketchConstraintKind::ProjectedPointOnArc3).
     pub fn add_projected_point_on_arc3(
         &mut self,
         name: impl Into<String>,
@@ -3569,7 +3577,8 @@ impl SketchSolveProblem {
         incidence::projected_point_on_arc3(self, name, workplane, point, arc, sweep).handle
     }
 
-    /// Add a retained 2D point-on-line incidence constraint.
+    /// Require incidence on the infinite line through two distinct planar endpoints. See
+    /// [the constraint](SketchConstraintKind::PointOnLine2) for its replay conditions.
     pub fn add_point_on_line2(
         &mut self,
         name: impl Into<String>,
@@ -3579,7 +3588,8 @@ impl SketchSolveProblem {
         incidence::point_on_line2(self, name, point, line).handle
     }
 
-    /// Add a retained projected 3D point-on-line incidence constraint.
+    /// Require supporting-line incidence in a unit workplane. The line must have distinct
+    /// projected endpoints. See [the constraint](SketchConstraintKind::ProjectedPointOnLine3).
     pub fn add_projected_point_on_line3(
         &mut self,
         name: impl Into<String>,
@@ -3778,7 +3788,8 @@ impl SketchSolveProblem {
         ranges::parameter_margin(self, name, lower, upper, margin).handle
     }
 
-    /// Add a soft stay-near objective for one parameter.
+    /// Bias one parameter toward its target with a weighted soft residual. Exact replay
+    /// checks the unweighted difference as described in [the objective](SketchConstraintKind::StayNearParameter).
     pub fn add_stay_near_parameter(
         &mut self,
         name: impl Into<String>,
@@ -3789,7 +3800,9 @@ impl SketchSolveProblem {
         objective::stay_near_parameter(self, name, parameter, target, weight).handle
     }
 
-    /// Add a retained high-level sketch constraint.
+    /// Append a source constraint and return its stable index. A reference constraint produces
+    /// a diagnostic row. For a driving constraint, lowering copies `active` to its residuals
+    /// and resolves the operands required by its kind. See [batch capacity](Self::check_capacity).
     pub fn add_constraint(
         &mut self,
         name: impl Into<String>,
@@ -3814,12 +3827,9 @@ impl SketchSolveProblem {
         handle
     }
 
-    /// Attach round-trip metadata to a retained high-level constraint.
-    ///
-    /// A [`SketchRoundTripRole::ReferenceDimension`] role also marks the
-    /// constraint as reference-only so lowering records a diagnostic row rather
-    /// than an equation. This keeps displayed dimensions round-trippable
-    /// without smuggling UI annotations into the exactness boundary-style proof obligations.
+    /// Replace the metadata for an existing constraint, returning false for an unknown handle.
+    /// Assigning [the reference-dimension role](SketchRoundTripRole::ReferenceDimension) sets
+    /// the constraint's reference flag. Later metadata replacements preserve that flag.
     pub fn set_constraint_metadata(
         &mut self,
         handle: SketchConstraintHandle,
@@ -3839,8 +3849,9 @@ impl SketchSolveProblem {
     ///
     /// Parameters become generic variables in handle order, with their initial values
     /// and fixed flags. Each constraint contributes equations, inequalities or diagnostic
-    /// records. Inspect the source rows for failures and replay active rows at the candidate
-    /// to determine satisfaction.
+    /// records. Parameter-domain obligations remain on the sketch for construction preflight.
+    /// To enforce a bound at candidate replay, add an explicit [range](Self::add_parameter_range).
+    /// Inspect the source rows for lowering failures before interpreting the active residuals.
     pub fn lower_to_problem(&self) -> SketchLoweringReport {
         let mut problem = Problem::default();
         for parameter in &self.parameters {
@@ -4673,6 +4684,10 @@ impl SketchSolveProblem {
                             strategy: Some(SketchResidualStrategy::ProjectedPointLineIncidence),
                             residual: parts.incidence,
                         },
+                        direction_guard_form(
+                            &parts.direction,
+                            SketchResidualStrategy::ProjectedPointLineIncidence,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -5652,8 +5667,8 @@ impl SketchSolveProblem {
             }
             SketchConstraintKind::PointOnLine2 { point, line } => {
                 let mut diagnostics = Vec::new();
-                let Some(incidence) =
-                    self.point_line_incidence_expr(point, line, constraint, &mut diagnostics)
+                let Some((incidence, direction)) =
+                    self.point_line_incidence_exprs(point, line, constraint, &mut diagnostics)
                 else {
                     return SketchResidualFormsReport {
                         constraint: handle,
@@ -5665,12 +5680,18 @@ impl SketchSolveProblem {
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
-                    forms: vec![SketchResidualForm {
-                        kind: SketchResidualFormKind::PointLineIncidencePolynomial,
-                        role: SketchResidualFormRole::ExactProof,
-                        strategy: Some(SketchResidualStrategy::PointLineIncidence),
-                        residual: incidence,
-                    }],
+                    forms: vec![
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::PointLineIncidencePolynomial,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(SketchResidualStrategy::PointLineIncidence),
+                            residual: incidence,
+                        },
+                        direction_guard_form(
+                            &direction,
+                            SketchResidualStrategy::PointLineIncidence,
+                        ),
+                    ],
                     diagnostics,
                 }
             }
@@ -7704,12 +7725,6 @@ impl SketchSolveProblem {
                 point,
                 line,
             } => {
-                // This is the workplane counterpart of point-on-line
-                // incidence. Projection remains retained evidence: exact
-                // replay first proves the unit frame, then evaluates the
-                // unnormalized U/V cross product. This follows the exact-decision discipline
-                // exact geometric computation boundary and the unit-quaternion construction
-                // unit-quaternion frame.
                 let Some(parts) = self
                     .projected_point_line_incidence_exprs(workplane, point, line, constraint, rows)
                 else {
@@ -7729,6 +7744,14 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} projected point-line incidence", constraint.name),
                     parts.incidence,
+                    SketchResidualStrategy::ProjectedPointLineIncidence,
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting direction",
+                    squared_norm2(&parts.direction),
                     SketchResidualStrategy::ProjectedPointLineIncidence,
                 );
             }
@@ -8722,11 +8745,8 @@ impl SketchSolveProblem {
                 );
             }
             SketchConstraintKind::PointOnLine2 { point, line } => {
-                // Point-on-line incidence is a support-line collinearity row,
-                // not a segment-membership claim. The unnormalized cross
-                // product keeps degenerate-line assumptions visible to
-                // separate entity-domain preflight, under the exact-decision discipline.
-                let Some(incidence) = self.point_line_incidence_expr(point, line, constraint, rows)
+                let Some((incidence, direction)) =
+                    self.point_line_incidence_exprs(point, line, constraint, rows)
                 else {
                     return;
                 };
@@ -8736,6 +8756,14 @@ impl SketchSolveProblem {
                     constraint,
                     constraint.name.clone(),
                     incidence,
+                    SketchResidualStrategy::PointLineIncidence,
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting direction",
+                    squared_norm2(&direction),
                     SketchResidualStrategy::PointLineIncidence,
                 );
             }
@@ -11499,15 +11527,15 @@ impl SketchSolveProblem {
         })
     }
 
-    /// Resolve the planar point and two segment endpoints and form the determinant for
-    /// incidence on their supporting line.
-    fn point_line_incidence_expr(
+    /// Resolve the planar point and endpoints and return their incidence determinant and the
+    /// supporting direction used for its nondegeneracy check.
+    fn point_line_incidence_exprs(
         &self,
         point: SketchEntityHandle,
         line: SketchEntityHandle,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<Expr> {
+    ) -> Option<(Expr, [Expr; 2])> {
         let point = self.point2_coordinates(point, constraint, rows)?;
         let (start, end) = self.line2_points(line, constraint, rows)?;
         let point_delta = [
@@ -11518,7 +11546,10 @@ impl SketchSolveProblem {
             end.exprs[0].clone() - start.exprs[0].clone(),
             end.exprs[1].clone() - start.exprs[1].clone(),
         ];
-        Some(direction_cross2(&point_delta, &line_direction))
+        Some((
+            direction_cross2(&point_delta, &line_direction),
+            line_direction,
+        ))
     }
 
     /// Resolve the spatial point and line endpoints, then take the determinant of their
@@ -11549,6 +11580,7 @@ impl SketchSolveProblem {
         Some(ProjectedPointLineIncidenceExprs {
             quaternion,
             incidence: direction_cross2(&projected_point_delta, &projected_line_direction),
+            direction: projected_line_direction,
         })
     }
 
@@ -13437,6 +13469,8 @@ struct ProjectedPointLineIncidenceExprs {
     quaternion: [Expr; 4],
     /// Signed determinant of the projected point offset and line direction.
     incidence: Expr,
+    /// Endpoint displacement in UV coordinates used to prove the support exists.
+    direction: [Expr; 2],
 }
 
 /// Point-on-cubic equations in the common workplane chart.

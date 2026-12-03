@@ -163,3 +163,53 @@ fn rotating_the_frame_rechecks_each_projected_operand() {
     }
     assert!(certify_candidate(&analysis, &initial).all_satisfied());
 }
+
+/// A collapsed segment has no supporting line, even when its two handles are distinct.
+/// The query at (3, 0) lies beyond the original endpoint and remains a valid incidence.
+#[test]
+fn point_on_line_requires_a_direction_at_each_candidate() {
+    let mut sketch = SketchSolveProblem::new();
+    let start = sketch.add_point2d("start", 0.into(), 0.into());
+    let end = sketch.add_point2d("end", 1.into(), 0.into());
+    let line = sketch.add_line_segment2("line", start, end);
+    let query = sketch.add_point2d("query", 3.into(), 0.into());
+    let handle = sketch.add_point_on_line2("on supporting line", query, line);
+    check_candidate(&sketch, "end.x", 0, &[handle]);
+    check_candidate(&sketch, "end.x", -1, &[]);
+    check_candidate(&sketch, "query.y", 1, &[handle]);
+}
+
+/// A spatial line parallel to the workplane normal passes spatial degeneracy preflight
+/// but cannot supply an in-plane supporting line. Varying the query height is immaterial.
+#[test]
+fn projected_point_on_line_requires_a_direction_in_the_workplane() {
+    for x in [0, 1] {
+        let mut sketch = SketchSolveProblem::new();
+        let start = sketch.add_point3d("start", 0.into(), 0.into(), 0.into());
+        let end = sketch.add_point3d("end", x.into(), 0.into(), 4.into());
+        let normal = sketch.add_normal3d("normal", 1.into(), 0.into(), 0.into(), 0.into());
+        let plane = sketch.add_workplane("XY", start, normal);
+        let line = sketch.add_line_segment3("line", start, end);
+        let query = sketch.add_point3d("query", 3.into(), 0.into(), 7.into());
+        let h = sketch.add_projected_point_on_line3("projected incidence", plane, query, line);
+        let certificate = certify_sketch_construction(&sketch);
+        assert_eq!(certificate.is_certified(), x != 0);
+        if x == 0 {
+            assert_eq!(
+                certificate.status,
+                hypersolve::SketchConstructionCertificateStatus::ReplayRejected
+            );
+            assert_eq!(certificate.residual_replay.certified_violation_rows, 1);
+            assert!(matches!(
+                certificate.residual_replay.rows[2].status,
+                CertifiedCandidateStatus::CertifiedViolation {
+                    sign: hyperreal::RealSign::Zero,
+                    ..
+                }
+            ));
+        } else {
+            check_candidate(&sketch, "end.x", 0, &[h]);
+            check_candidate(&sketch, "query.z", -25, &[]);
+        }
+    }
+}

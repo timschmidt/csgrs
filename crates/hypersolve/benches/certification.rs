@@ -386,6 +386,7 @@ fn sketch_problem_with_point_on_arcs(row_count: usize) -> hypersolve::SketchSolv
     sketch
 }
 
+/// Build one regular planar supporting line and a collinear point per source constraint.
 fn sketch_problem_with_point_on_lines(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -2349,6 +2350,7 @@ fn sketch_problem_with_projected_point_on_arcs(row_count: usize) -> hypersolve::
     sketch
 }
 
+/// Share one workplane across spatial fixtures whose UV projections are collinear at distinct heights.
 fn sketch_problem_with_projected_point_on_lines(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {

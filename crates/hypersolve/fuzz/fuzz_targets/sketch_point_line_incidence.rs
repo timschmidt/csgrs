@@ -1,12 +1,15 @@
+//! Exercise planar and projected supporting-line incidence on exact integer data, including
+//! collapsed directions, off-line queries and operands with the wrong dimension.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchGeneratedRowStatus,
-    SketchResidualStrategy, SketchSolveProblem,
+    SketchGeneratedRowStatus, SketchResidualStrategy, SketchSolveProblem, certify_candidate,
+    context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode one signed little-endian coordinate from a validated sixteen-byte input.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
@@ -20,9 +23,7 @@ fuzz_target!(|data: &[u8]| {
     let sy = value(data, 3);
     let ux = i64::from(data[5] % 15) - 7;
     let uy = i64::from(data[6] % 15) - 7;
-    if ux == 0 && uy == 0 {
-        return;
-    }
+    let has_direction = ux != 0 || uy != 0;
     let t = i64::from(data[7] % 9) - 4;
     let off = i64::from(data[8] % 7) + 1;
     let ox = value(data, 9);
@@ -57,7 +58,7 @@ fuzz_target!(|data: &[u8]| {
         }
         sketch.add_point_on_line2("point on line", point, line);
         let lowered = sketch.lower_to_problem();
-        assert_eq!(lowered.problem.constraints.len(), 1);
+        assert_eq!(lowered.problem.constraints.len(), 2);
         assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::PointLineIncidence)
@@ -66,7 +67,7 @@ fuzz_target!(|data: &[u8]| {
             &lowered.problem.analyze(),
             &context_from_problem(&lowered.problem),
         );
-        if mode == 0 {
+        if mode == 0 && has_direction {
             assert!(certification.all_satisfied());
         } else {
             assert!(!certification.all_satisfied());
@@ -124,7 +125,7 @@ fuzz_target!(|data: &[u8]| {
     }
     sketch.add_projected_point_on_line3("projected point on line", workplane, point, line);
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 3);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -137,7 +138,7 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if mode == 3 {
+    if mode == 3 && has_direction {
         assert!(certification.all_satisfied());
     } else {
         assert!(!certification.all_satisfied());

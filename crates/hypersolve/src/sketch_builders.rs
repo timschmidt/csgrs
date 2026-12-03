@@ -771,14 +771,8 @@ pub mod incidence {
         }
     }
 
-    /// Add a 2D point-on-line incidence relation.
-    ///
-    /// Lowering emits the unnormalized exact row
-    /// `cross(point - line_start, line_end - line_start) == 0`. Segment
-    /// containment and nondegenerate-line policy remain explicit domain or
-    /// range obligations. This does so by keeping collinearity as exact replay evidence
-    /// rather than a rounded projection tolerance, and follows the geometric-constraint literature
-    /// by retaining the point/line incidence relation semantically.
+    /// Retain planar [supporting-line incidence](SketchConstraintKind::PointOnLine2).
+    /// The report identifies the source constraint and its incidence strategy.
     pub fn point_on_line2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -795,12 +789,8 @@ pub mod incidence {
         }
     }
 
-    /// Add a projected 3D point-on-line incidence relation.
-    ///
-    /// The 3D point and 3D line direction are projected through a retained
-    /// workplane and replayed by exact `U/V` collinearity. The workplane unit
-    /// guard is part of the proof package, following the exact-geometric-computation model; the retained frame uses the unit-quaternion construction's
-    /// unit-quaternion rotation matrix.
+    /// Retain [supporting-line incidence in a workplane](SketchConstraintKind::ProjectedPointOnLine3).
+    /// The unit frame and nonzero projected direction are checked during replay.
     pub fn projected_point_on_line3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

@@ -427,6 +427,7 @@ fn sketch_point_on_circle_constraints_retain_exact_and_radial_forms() {
     );
 }
 
+/// Check the original determinant, supporting-direction guard and invalid-operand diagnostic.
 #[test]
 fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -450,14 +451,14 @@ fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 2);
-    assert_eq!(lowered.rows.len(), 3);
+    assert_eq!(lowered.problem.constraints.len(), 4);
+    assert_eq!(lowered.rows.len(), 5);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::PointLineIncidence)
     );
     assert_eq!(
-        lowered.rows[2].status,
+        lowered.rows[4].status,
         SketchGeneratedRowStatus::WrongEntityKind {
             handle: distance,
             expected: "2D line segment",
@@ -468,13 +469,13 @@ fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[1].status,
+        certification.rows[2].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 1);
+    assert_eq!(forms.forms.len(), 2);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::PointLineIncidencePolynomial
@@ -485,6 +486,23 @@ fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
         Some(SketchResidualStrategy::PointLineIncidence)
     );
 
+    assert_eq!(
+        forms.forms[1].kind,
+        SketchResidualFormKind::PositiveDirectionLengthSquared
+    );
+    assert_eq!(
+        forms.forms[1].strategy,
+        Some(SketchResidualStrategy::PointLineIncidence)
+    );
+    assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
+    assert_eq!(
+        forms.forms[1].residual,
+        lowered.problem.constraints[1].residual
+    );
+    assert_eq!(
+        lowered.problem.constraints[1].kind,
+        hypersolve::ConstraintKind::GreaterThan
+    );
     let wrong_forms = sketch.residual_forms_for_constraint(wrong);
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
@@ -2778,6 +2796,7 @@ fn sketch_compatibility_fixtures_are_license_clean_and_exactly_certified() {
     }
 }
 
+/// Replace editor annotations and verify that a reference dimension stays out of candidate replay.
 #[test]
 fn sketch_round_trip_metadata_preserves_editor_fields_without_forcing_proof_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -2844,6 +2863,14 @@ fn sketch_round_trip_metadata_preserves_editor_fields_without_forcing_proof_rows
         lowered.rows[0].status,
         SketchGeneratedRowStatus::ReferenceOnly
     );
+
+    assert!(sketch.set_constraint_metadata(constraint, SketchRoundTripMetadata::default()));
+    assert!(sketch.constraints()[constraint.0 as usize].reference);
+    assert_eq!(
+        sketch.residual_forms_for_constraint(constraint).status,
+        SketchResidualFormsStatus::ReferenceOnly
+    );
+    assert!(sketch.lower_to_problem().problem.constraints.is_empty());
 }
 
 #[test]
@@ -7997,6 +8024,7 @@ fn sketch_projected_point_concentric_replays_workplane_and_center_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Check the original determinant, supporting-direction guard and invalid-operand diagnostic.
 #[test]
 fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8032,8 +8060,8 @@ fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 4);
-    assert_eq!(lowered.rows.len(), 5);
+    assert_eq!(lowered.problem.constraints.len(), 6);
+    assert_eq!(lowered.rows.len(), 7);
     assert_eq!(
         lowered.rows.last().unwrap().status,
         SketchGeneratedRowStatus::WrongEntityKind {
@@ -8054,13 +8082,13 @@ fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[4].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial
@@ -8076,6 +8104,23 @@ fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
             .all(|form| form.role == SketchResidualFormRole::ExactProof)
     );
 
+    assert_eq!(
+        forms.forms[2].kind,
+        SketchResidualFormKind::PositiveDirectionLengthSquared
+    );
+    assert_eq!(
+        forms.forms[2].strategy,
+        Some(SketchResidualStrategy::ProjectedPointLineIncidence)
+    );
+    assert_eq!(forms.forms[2].role, SketchResidualFormRole::ExactProof);
+    assert_eq!(
+        forms.forms[2].residual,
+        lowered.problem.constraints[2].residual
+    );
+    assert_eq!(
+        lowered.problem.constraints[2].kind,
+        hypersolve::ConstraintKind::GreaterThan
+    );
     let wrong_forms = sketch.residual_forms_for_constraint(wrong);
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }

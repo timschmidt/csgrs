@@ -40025,11 +40025,76 @@ both archived transcripts byte for byte. A second client used the public
 capacity diagnostic and lowered the admitted sketch. Current release evidence
 here covers those clients.
 
+## Supporting-line incidence and shared flow endpoints (3 December 2026)
+
+At `0b04f67cc` two exact witnesses failed in
+`crates/hypersolve/tests/sketch_direction_domains.rs`. Collapsing a planar
+segment at candidate replay admitted the query (3, 0) on a supposed line
+through the origin. A spatial segment from (0, 0, 0) to (0, 0, 4) even
+certified projected incidence for (3, 0, 7) in the XY workplane. Its spatial
+direction survives degeneracy preflight, but its UV direction is zero.
+
+The incidence owner in `crates/hypersolve/src/sketch.rs` now retains the
+supporting direction used in the determinant and appends a strict positivity
+row for its squared norm (P6/P11/P19). Projected incidence measures that norm
+in the same UV coordinates as the determinant. Both forms and generic
+lowering retain the source constraint and its strategy. The regular line
+remains infinite in both directions. Wrong operand kinds still report
+diagnostics before emitting equations. The migration records the row order.
+
+Followed the 52 handle-returning constructors from `add_parallel_lines2`
+through `add_stay_near_parameter` to their active driving constraints in
+`crates/hypersolve/src/sketch_builders.rs` and their lowering arms. Reviewed
+the distinctions between comparing free directions and requiring endpoint
+contact, polynomial evaluation and restricting a Bézier parameter, stationary
+C2 jets and regular G1/G2 contact, and projected and spatial incidence.
+Reviewed raw constraint insertion, metadata replacement and generic lowering.
+Replacing reference-dimension metadata preserves the reference flag. Scalar
+domains remain available to sketch preflight. Explicit range constraints
+enforce their inequalities on rebound candidate variables.
+
+The new regression pair passed on native and WASI Preview 1. Updated the
+independent squared-length expectations in `crates/hypersolve/tests/residual_props.rs`
+and the row, form, diagnostic and metadata assertions in
+`crates/hypersolve/tests/smoke.rs`. Native all-feature Hypersolve library and
+integration tests passed 1,799 cases across 105 harnesses. Four affected
+Criterion workloads in `crates/hypersolve/benches/certification.rs` passed in
+test mode. The incidence fuzz target in
+`crates/hypersolve/fuzz/fuzz_targets/sketch_point_line_incidence.rs` ran 18
+fixed inputs spanning all six modes, including zero directions. These runs
+exercise semantics without qualifying timing or fuzz coverage.
+
+The native all-feature private library inventory found attached prose on all
+1,179 sketch declarations and all 104 builder declarations. These inventories
+also contain 217 and six derived members, respectively. The affected benchmark
+fixtures and all five direction test bodies were separately rendered with the
+Cargo-built dependencies. The benchmark needed an explicit link to its own
+package library. The fuzz-target inventory exposes its module and coordinate
+decoder. Warnings-denied private HTML and affected Clippy checks passed.
+
+Reviewed cause propagation, input-coordinate identities, partially constructed
+binding evidence and predecessor destruction in
+`crates/hyperdynamics/src/field/taylor_flow/noise.rs`. The feature-only and
+all-feature private inventories each contain prose on 83 declarations and
+ten hand-written trait members. They emit 17 and 19 derived members,
+respectively. All 16 current `crates/hyperdynamics/tests/flow_noise_witness.rs`
+cases passed. The two endpoint lines from `crates/hyperdynamics/examples/flow_noise.rs`
+matched the archived MSRV and stable example outputs.
+
+Verified the 626-file archive digest for the correlated trajectory endpoint
+section of `INTERVAL_REFACTOR_PROGRESS.md`. Recounted both historical owner
+runs (153 and 164 passes) and both downstream runs (83 each). Recomputed the
+eight published timing ratios from 30 pairs per case, using the median of
+the five post-warmup observations on each side. Checked all 320 allocation
+observations, including final retention of 0, 104, 208 or 312 bytes after
+releasing the source, and the linked probes' byte and text sizes. These costs
+describe the archived implementations and workloads.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Correlated trajectory endpoints: opt-in flow-noise retained”.
-Continue the sketch source review at `SketchSolveProblem::add_parallel_lines2`.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Positive transmission interval chain: rejected at native and WASM size gates”.
+Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the generic distance forms.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
