@@ -1,0 +1,287 @@
+//! Regressions for exact degree evidence and the domain of homogeneous projection.
+
+use super::*;
+use crate::test_support::terminal_zero;
+
+/// A single certified nonzero term disproves polynomial zero in either coefficient order.
+#[test]
+fn mixed_weight_coefficients() {
+    let unknown = terminal_zero();
+    for weight in [
+        vec![unknown.clone(), real(1)],
+        vec![real(-1), unknown.clone()],
+    ] {
+        assert_eq!(is_zero_polynomial(&weight, -64), Ok(false));
+    }
+    assert_eq!(
+        is_zero_polynomial(&[real(0), unknown], -64),
+        Err((crate::resultant::ResultantInputSide::Left, 1))
+    );
+}
+
+/// For (t−1,0,t+h) against (0,uᵐ,1), the projection is (t−1)ᵐ even at the
+/// unresolved sample t=0. Exchange coordinates and operands to test both matrix blocks.
+#[test]
+fn mixed_weight_projects_a_defined_intersection() {
+    for (ordinate, expected) in [
+        (vec![real(0), real(1)], vec![real(-1), real(1)]),
+        (
+            vec![real(0), real(0), real(1)],
+            vec![real(1), real(-2), real(1)],
+        ),
+    ] {
+        let mut first = RationalParametricCurve2::new(
+            vec![real(-1), real(1)],
+            vec![real(0)],
+            vec![terminal_zero(), real(1)],
+        );
+        let mut second = RationalParametricCurve2::new(vec![real(0)], ordinate, vec![real(1)]);
+        for _ in 0..2 {
+            for (left, right, retained) in [
+                (&first, &second, CurveResultantParameter::First),
+                (&second, &first, CurveResultantParameter::Second),
+            ] {
+                let report = resultant_rational_parametric_curve_intersection(
+                    left,
+                    right,
+                    retained,
+                    CurveIntersectionResultantConfig::default(),
+                );
+                assert_eq!(report.status, CurveIntersectionResultantStatus::Constructed);
+                assert_eq!(report.resultant_coefficients, expected);
+            }
+            std::mem::swap(&mut first.x_numerator, &mut first.y_numerator);
+            std::mem::swap(&mut second.x_numerator, &mut second.y_numerator);
+        }
+    }
+}
+
+/// Either identically zero denominator invalidates the pair even when the other is undecidable.
+#[test]
+fn invalid_weight_in_either_operand() {
+    let curve = |weight| RationalParametricCurve2::new(vec![real(0)], vec![real(1)], vec![weight]);
+    let invalid = curve(real(0));
+    let unresolved = curve(terminal_zero());
+    let valid = curve(real(1));
+    for (first, second, status) in [
+        (
+            &unresolved,
+            &invalid,
+            CurveIntersectionResultantStatus::InvalidHomogeneousWeight,
+        ),
+        (
+            &invalid,
+            &unresolved,
+            CurveIntersectionResultantStatus::InvalidHomogeneousWeight,
+        ),
+        (
+            &valid,
+            &unresolved,
+            CurveIntersectionResultantStatus::UndecidedCoefficient,
+        ),
+        (
+            &unresolved,
+            &valid,
+            CurveIntersectionResultantStatus::UndecidedCoefficient,
+        ),
+    ] {
+        for retained in [
+            CurveResultantParameter::First,
+            CurveResultantParameter::Second,
+        ] {
+            let report = resultant_rational_parametric_curve_intersection(
+                first,
+                second,
+                retained,
+                CurveIntersectionResultantConfig::default(),
+            );
+            assert_eq!(report.status, status);
+            assert_eq!(report.retained_parameter, retained);
+            assert_eq!(report.eliminated_parameter, opposite_parameter(retained));
+            assert_eq!(report.degree_bound, 0);
+            assert!(report.resultant_coefficients.is_empty());
+            assert_eq!(report.resultant_error, None);
+        }
+    }
+}
+
+/// Separate pure powers witness every axis maximum even when the mixed term is unresolved.
+#[test]
+fn tensor_degree_with_unresolved_mixed_term() {
+    let mut grid = vec![vec![vec![real(0); 3]; 3]; 3];
+    grid[1][1][1] = terminal_zero();
+    grid[2][0][0] = real(1);
+    grid[0][2][0] = real(-1);
+    grid[0][0][2] = real(1);
+    let mut triple = TrivariatePolynomial::new(grid.clone());
+    assert_eq!(certified_trivariate_degree(&triple, -64), Ok(Some([2; 3])));
+    let mut tensor = vec![grid, vec![], vec![vec![vec![real(1)]]]];
+    assert_eq!(
+        certified_quadrivariate_degree(&QuadrivariatePolynomial::new(tensor.clone()), -64),
+        Ok(Some([2; 4]))
+    );
+    // Elimination against z=0 drops the unknown mixed term. Every retained
+    // pure square must still appear with its original sign and magnitude.
+    let constraint = [real(0), real(1)];
+    for axis in [
+        TrivariatePolynomialAxis::First,
+        TrivariatePolynomialAxis::Second,
+        TrivariatePolynomialAxis::Third,
+    ] {
+        let report = resultant_trivariate_polynomial_univariate_constraint(
+            &triple,
+            &constraint,
+            axis,
+            CurveIntersectionResultantConfig::default(),
+        );
+        assert_eq!(
+            report.status,
+            TrivariateConstraintResultantStatus::Constructed
+        );
+        assert_eq!(report.degree_bounds, [2, 2]);
+        let signs = match axis {
+            TrivariatePolynomialAxis::First => [-1, 1],
+            TrivariatePolynomialAxis::Second => [1, 1],
+            TrivariatePolynomialAxis::Third => [1, -1],
+        };
+        assert_eq!(
+            report.resultant.unwrap(),
+            BivariatePolynomial::new(vec![
+                vec![real(0), real(0), real(signs[1])],
+                vec![],
+                vec![real(signs[0])]
+            ])
+        );
+    }
+    let report = resultant_quadrivariate_polynomial_fourth_axis_constraint(
+        &QuadrivariatePolynomial::new(tensor.clone()),
+        &constraint,
+        CurveIntersectionResultantConfig::default(),
+    );
+    assert_eq!(
+        report.status,
+        TrivariateConstraintResultantStatus::Constructed
+    );
+    assert_eq!(report.degree_bounds, [2; 3]);
+    assert_eq!(
+        report.resultant.unwrap(),
+        TrivariatePolynomial::new(vec![
+            vec![vec![real(0), real(0), real(-1)], vec![], vec![real(1)]],
+            vec![],
+            vec![vec![real(1)]]
+        ])
+    );
+    tensor.push(vec![vec![vec![terminal_zero()]]]);
+    assert_eq!(
+        certified_quadrivariate_degree(&QuadrivariatePolynomial::new(tensor), -64),
+        Err(())
+    );
+
+    triple.coefficients[1][1].resize(4, real(0));
+    triple.coefficients[1][1][3] = terminal_zero();
+    assert_eq!(certified_trivariate_degree(&triple, -64), Err(()));
+}
+
+/// The source chart (t(t−1),0,t−1) excludes t=1 even though both cross equations vanish there.
+#[test]
+fn projective_base_point_survives_elimination() {
+    let horizontal = RationalParametricCurve2::new(
+        vec![real(0), real(-1), real(1)],
+        vec![real(0)],
+        vec![real(-1), real(1)],
+    );
+    let vertical =
+        RationalParametricCurve2::new(vec![real(2)], vec![real(0), real(1)], vec![real(1)]);
+    let project = |axis| {
+        resultant_rational_parametric_curve_intersection(
+            &horizontal,
+            &vertical,
+            axis,
+            CurveIntersectionResultantConfig::default(),
+        )
+    };
+    let t = project(CurveResultantParameter::First);
+    assert_eq!(t.status, CurveIntersectionResultantStatus::Constructed);
+    assert_eq!(t.resultant_coefficients, vec![real(2), real(-3), real(1)]);
+    assert_eq!(Real::eval_poly(&horizontal.weight, &real(1)), real(0));
+    assert_eq!(Real::eval_poly(&horizontal.weight, &real(2)), real(1));
+    assert_eq!(Real::eval_poly(&horizontal.x_numerator, &real(2)), real(2));
+    let u = project(CurveResultantParameter::Second);
+    assert_eq!(u.status, CurveIntersectionResultantStatus::Constructed);
+    assert_eq!(u.resultant_coefficients, vec![real(0)]);
+}
+
+/// Each interpolation axis needs degree+1 nodes, and their product must fit in usize.
+#[test]
+fn interpolation_grid_cardinality_overflow() {
+    assert!(interpolation_grid_exceeds_budget(
+        [usize::MAX, 0],
+        usize::MAX
+    ));
+    assert!(interpolation_grid_exceeds_budget(
+        [usize::MAX - 1, 1],
+        usize::MAX
+    ));
+    for axis in 0..3 {
+        let mut degrees = [0; 3];
+        degrees[axis] = usize::MAX;
+        assert!(interpolation_grid_exceeds_budget(degrees, usize::MAX));
+        degrees[axis] -= 1;
+        assert!(!interpolation_grid_exceeds_budget(degrees, usize::MAX));
+        degrees[(axis + 1) % 3] = 1;
+        assert!(interpolation_grid_exceeds_budget(degrees, usize::MAX));
+    }
+}
+
+/// A zero tensor has zero resultant only after admission of its root constraint.
+#[test]
+fn zero_tensor_requires_a_nonconstant_constraint() {
+    let config = CurveIntersectionResultantConfig::default();
+    let triple = TrivariatePolynomial::new(vec![vec![vec![real(0)]]]);
+    let quad = QuadrivariatePolynomial::new(vec![vec![vec![vec![real(0)]]]]);
+    for (constraint, expected) in [
+        (vec![], TrivariateConstraintResultantStatus::EmptyPolynomial),
+        (
+            vec![real(0)],
+            TrivariateConstraintResultantStatus::InvalidConstraint,
+        ),
+        (
+            vec![real(3), real(0)],
+            TrivariateConstraintResultantStatus::InvalidConstraint,
+        ),
+        (
+            vec![real(1), terminal_zero()],
+            TrivariateConstraintResultantStatus::UndecidedCoefficient,
+        ),
+        (
+            vec![real(1), real(2)],
+            TrivariateConstraintResultantStatus::Constructed,
+        ),
+    ] {
+        let four =
+            resultant_quadrivariate_polynomial_fourth_axis_constraint(&quad, &constraint, config);
+        assert_eq!(four.status, expected);
+        assert_eq!(
+            four.resultant,
+            (expected == TrivariateConstraintResultantStatus::Constructed).then(|| triple.clone())
+        );
+        for axis in [
+            TrivariatePolynomialAxis::First,
+            TrivariatePolynomialAxis::Second,
+            TrivariatePolynomialAxis::Third,
+        ] {
+            let three = resultant_trivariate_polynomial_univariate_constraint(
+                &triple,
+                &constraint,
+                axis,
+                config,
+            );
+            assert_eq!(three.status, expected);
+            assert_eq!(
+                three.resultant,
+                (expected == TrivariateConstraintResultantStatus::Constructed)
+                    .then(|| BivariatePolynomial::new(vec![vec![real(0)]]))
+            );
+        }
+    }
+}

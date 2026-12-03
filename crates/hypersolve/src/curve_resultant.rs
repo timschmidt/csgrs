@@ -1,15 +1,14 @@
-//! Exact resultant helpers for low-degree parametric curve intersections.
+//! Exact polynomial elimination for curve intersection and parameter recovery.
 //!
-//! Curve crates own topology, span subdivision, and curve-specific validity
-//! rules. This module supplies the bounded exact algebraic handoff they need:
-//! two polynomial parametric curves in power basis are substituted into
-//! `x1(t) - x2(u)` and `y1(t) - y2(u)`, the second parameter is eliminated by
-//! Sylvester resultants. Rational coefficients use a fraction-free polynomial
-//! determinant when its dimension permits; other cases use exact interpolation.
-//! This follows the elimination view of Bezier clipping while keeping the
-//! exact-computation boundary explicit: the resultant is candidate
-//! algebraic evidence, not an accepted topology event, until a downstream
-//! curve package replays it against retained geometry.
+//! The bivariate routines project two equations onto a retained parameter,
+//! recover rational lifts from cofactors, and extract common factors by exact
+//! division. The tensor routines eliminate a selected variable under polynomial
+//! constraints. Reports carry the axis order and distinguish construction from
+//! degree limits, undecided predicates, and failed arithmetic.
+//!
+//! A resultant describes the projected polynomial system. To establish a curve
+//! intersection, recover a compatible real parameter pair and check the source
+//! coordinates, original denominator guards, and both parameter domains.
 
 use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
 
@@ -18,8 +17,8 @@ use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_substitution::RationalParametricCurve2;
 use crate::integer_interpolation::primitive_integer_polynomial_gcd;
 use crate::resultant::{
-    UnivariateResultantError, resultant_exact_rational_polynomials_value,
-    resultant_univariate_polynomials, sylvester_matrix,
+    UnivariateResultantError, is_zero_polynomial, real_pow,
+    resultant_exact_rational_polynomials_value, resultant_univariate_polynomials, sylvester_matrix,
 };
 use crate::root_isolation::{
     UnivariateSturmPoint, UnivariateSturmSequence, polynomial_div_rem_borrowed_divisor,
@@ -48,7 +47,8 @@ pub struct PolynomialParametricCurve2 {
 }
 
 impl PolynomialParametricCurve2 {
-    /// Construct a 2D polynomial parametric curve in power basis.
+    /// Store both power-basis sequences as supplied. Intersection admission
+    /// requires a nonempty sequence for each coordinate, including constant zero.
     pub const fn new(x_coefficients: Vec<Real>, y_coefficients: Vec<Real>) -> Self {
         Self {
             x_coefficients,
@@ -124,6 +124,8 @@ impl BivariatePolynomial {
     }
 }
 
+/// Expand P(scale·x + offset) in ascending powers by Horner composition. An empty input
+/// stays empty and a certified structural zero scale evaluates the constant image.
 fn polynomial_affine_substitution(coefficients: &[Real], scale: &Real, offset: &Real) -> Vec<Real> {
     let Some(leading) = coefficients.last() else {
         return Vec::new();
@@ -196,6 +198,7 @@ pub enum TrivariatePolynomialAxis {
 }
 
 impl TrivariatePolynomialAxis {
+    /// Return the zero-based coefficient-tensor dimension selected by this axis.
     const fn index(self) -> usize {
         match self {
             Self::First => 0,
@@ -205,15 +208,15 @@ impl TrivariatePolynomialAxis {
     }
 }
 
-/// Final status for eliminating one trivariate axis constrained to a selected
-/// univariate algebraic root.
+/// Outcome of projecting a tensor along an axis constrained by a univariate
+/// polynomial. Selecting a particular real root requires downstream evidence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TrivariateConstraintResultantStatus {
-    /// The two-retained-axis resultant was reconstructed exactly.
+    /// The projected polynomial in the remaining axes was constructed exactly.
     Constructed,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
-    /// The trivariate polynomial or univariate constraint was empty.
+    /// The coefficient tensor or univariate constraint had no stored scalar entries.
     EmptyPolynomial,
     /// A coefficient remained unknown after bounded refinement and the strict
     /// exact predicate cascade.
@@ -253,7 +256,7 @@ pub enum TrivariateConstraintSubresultantStatus {
     Constructed,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
-    /// The trivariate polynomial or univariate constraint was empty.
+    /// The coefficient tensor or univariate constraint had no stored scalar entries.
     EmptyPolynomial,
     /// A coefficient remained unknown after bounded refinement and the strict
     /// exact predicate cascade.
@@ -398,8 +401,9 @@ pub enum BivariatePolynomialAxisFactorStatus {
 
 /// Exact common axis factors and, when needed, their primitive equation pair.
 ///
-/// Factors are stored in ascending power order and normalized to primitive
-/// integer coefficients with positive leading coefficient. A successful absent
+/// Factors are stored in ascending power order. The rational GCD path uses
+/// primitive integers with positive leading coefficient. The field GCD path
+/// returns monic factors and can retain nonrational coefficients. A successful absent
 /// factor is represented by `[1]`; factors are empty when extraction did not
 /// complete. `reduced_equations` is allocated only for
 /// [`BivariatePolynomialAxisFactorStatus::Reduced`].
@@ -488,6 +492,8 @@ pub fn saturate_rootless_bivariate_axis_factors(
     Classification::Decided(certify_rootless_axis_factors(report, bounds))
 }
 
+/// Release the reduced pair only if both closed intervals are ordered and strict Sturm
+/// variations agree at two nonroot endpoints on each axis.
 fn certify_rootless_axis_factors(
     report: BivariatePolynomialAxisFactorReport,
     bounds: [[&Real; 2]; 2],
@@ -517,6 +523,9 @@ fn certify_rootless_axis_factors(
     report.reduced_equations
 }
 
+/// Charge a new promotion and retry after independently scaling each equation. Restore
+/// both equation scales on the quotients. An inconclusive retry leaves the initial
+/// diagnosis available.
 #[cold]
 #[inline(never)]
 fn retry_bivariate_polynomial_system_axis_factors(
@@ -552,6 +561,8 @@ fn retry_bivariate_polynomial_system_axis_factors(
     Some(retried)
 }
 
+/// Compute first-axis content across both equations, divide it out, then repeat on the
+/// second axis. Publish the reduced pair only after every required quotient succeeds.
 fn extract_bivariate_polynomial_system_axis_factors_once(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -649,6 +660,8 @@ fn extract_bivariate_polynomial_system_axis_factors_once(
     }
 }
 
+/// Divide all coefficients by the lexicographically leading stored term and return its
+/// scale for reconstruction. Return None if no usable term or exact inverse is available.
 pub(crate) fn normalize_bivariate_projective_scale(
     polynomial: &BivariatePolynomial,
 ) -> Option<(BivariatePolynomial, Real)> {
@@ -669,6 +682,8 @@ pub(crate) fn normalize_bivariate_projective_scale(
     Some((canonical_exact_bivariate(coefficients), scale))
 }
 
+/// Retry normalization using one strict reciprocal of the candidate scale shared across
+/// all stored terms.
 #[cold]
 fn normalize_bivariate_projective_scale_policy_fallback(
     polynomial: &BivariatePolynomial,
@@ -688,6 +703,8 @@ fn normalize_bivariate_projective_scale_policy_fallback(
     )
 }
 
+/// Restore an equation scale by multiplying each stored coefficient, retaining its two
+/// tensor indices.
 fn scale_bivariate_in_place(polynomial: &mut BivariatePolynomial, scale: &Real) {
     for coefficient in polynomial.coefficients.iter_mut().flatten() {
         *coefficient *= scale;
@@ -700,11 +717,12 @@ pub struct CurveIntersectionResultantConfig {
     /// Fast scalar-refinement bound used before the strict exact predicate
     /// cascade is attempted for an unresolved coefficient.
     pub min_precision: i32,
-    /// Maximum retained-parameter degree this bounded helper may interpolate.
+    /// Maximum admitted projection degree on each retained axis before interpolation.
     pub max_resultant_degree: usize,
 }
 
 impl Default for CurveIntersectionResultantConfig {
+    /// Use the strict scalar refinement limit and cap the projected degree at 32.
     fn default() -> Self {
         Self {
             min_precision: hyperlimit::PredicatePolicy::MAX_REFINEMENT_PRECISION,
@@ -719,8 +737,10 @@ impl Default for CurveIntersectionResultantConfig {
 /// The result is a candidate polynomial on the other two axes. The constraint
 /// is normalized to monic form, so specializations where the trivariate
 /// polynomial drops degree retain the same resultant scale. Exact resultants
-/// are sampled on a tensor-product integer grid and reconstructed by nested
-/// Lagrange interpolation. Downstream callers must still isolate and replay
+/// are sampled with the monic constraint as the first operand on a tensor-
+/// product integer grid and reconstructed by nested
+/// Newton interpolation. A zero tensor gives zero after admission of a
+/// nonconstant constraint. Downstream callers must still isolate and replay
 /// candidate roots against the selected algebraic branches.
 /// A work budget charges one promotion after degree admission, before the
 /// interpolation grid is constructed. Exhaustion returns no resultant.
@@ -761,25 +781,6 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
             None,
         );
     }
-    let degrees = match certified_trivariate_degree(polynomial, config.min_precision) {
-        Ok(Some(degrees)) => degrees,
-        Ok(None) => {
-            return report(
-                TrivariateConstraintResultantStatus::Constructed,
-                [0, 0],
-                Some(BivariatePolynomial::new(vec![vec![Real::zero()]])),
-                None,
-            );
-        }
-        Err(()) => {
-            return report(
-                TrivariateConstraintResultantStatus::UndecidedCoefficient,
-                [0, 0],
-                None,
-                None,
-            );
-        }
-    };
     let constraint = match trim_trailing_zeroes(constraint.to_vec(), config.min_precision) {
         Ok(constraint) => constraint,
         Err(()) => {
@@ -799,6 +800,25 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
             None,
         );
     }
+    let degrees = match certified_trivariate_degree(polynomial, config.min_precision) {
+        Ok(Some(degrees)) => degrees,
+        Ok(None) => {
+            return report(
+                TrivariateConstraintResultantStatus::Constructed,
+                [0, 0],
+                Some(BivariatePolynomial::new(vec![vec![Real::zero()]])),
+                None,
+            );
+        }
+        Err(()) => {
+            return report(
+                TrivariateConstraintResultantStatus::UndecidedCoefficient,
+                [0, 0],
+                None,
+                None,
+            );
+        }
+    };
     let leading = constraint
         .last()
         .expect("a nonconstant constraint has a leading coefficient");
@@ -819,10 +839,7 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
     let constraint_degree = constraint.len() - 1;
     let degree_bounds =
         retained_axis_indices.map(|axis| constraint_degree.saturating_mul(degrees[axis]));
-    if degree_bounds
-        .into_iter()
-        .any(|degree| degree > config.max_resultant_degree)
-    {
+    if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
         return report(
             TrivariateConstraintResultantStatus::DegreeBoundExceeded,
             degree_bounds,
@@ -1091,10 +1108,7 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
     let polynomial_row_count = constraint_degree - order;
     let degree_bounds =
         retained_axis_indices.map(|axis| polynomial_row_count.saturating_mul(degrees[axis]));
-    if degree_bounds
-        .into_iter()
-        .any(|degree| degree > config.max_resultant_degree)
-    {
+    if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
         return report(
             TrivariateConstraintSubresultantStatus::DegreeBoundExceeded,
             degree_bounds,
@@ -1102,22 +1116,7 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
             None,
         );
     }
-    let Some(first_sample_count) = degree_bounds[0].checked_add(1) else {
-        return report(
-            TrivariateConstraintSubresultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
-    };
-    let Some(second_sample_count) = degree_bounds[1].checked_add(1) else {
-        return report(
-            TrivariateConstraintSubresultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
-    };
+    let [first_sample_count, second_sample_count] = degree_bounds.map(|degree| degree + 1);
 
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
         return report(
@@ -1308,10 +1307,7 @@ pub fn subresultant_trivariate_polynomial_system(
             .saturating_mul(first_degrees[axis])
             .saturating_add(second_row_count.saturating_mul(second_degrees[axis]))
     });
-    if degree_bounds
-        .into_iter()
-        .any(|degree| degree > config.max_resultant_degree)
-    {
+    if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
         return report(
             TrivariatePolynomialSystemSubresultantStatus::DegreeBoundExceeded,
             degree_bounds,
@@ -1464,25 +1460,6 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
             None,
         );
     }
-    let degrees = match certified_quadrivariate_degree(polynomial, config.min_precision) {
-        Ok(Some(degrees)) => degrees,
-        Ok(None) => {
-            return report(
-                TrivariateConstraintResultantStatus::Constructed,
-                [0, 0, 0],
-                Some(TrivariatePolynomial::new(vec![vec![vec![Real::zero()]]])),
-                None,
-            );
-        }
-        Err(()) => {
-            return report(
-                TrivariateConstraintResultantStatus::UndecidedCoefficient,
-                [0, 0, 0],
-                None,
-                None,
-            );
-        }
-    };
     let constraint = match normalized_constraint(constraint, config.min_precision) {
         Ok(Some(constraint)) => constraint,
         Ok(None) => {
@@ -1502,9 +1479,28 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
             );
         }
     };
+    let degrees = match certified_quadrivariate_degree(polynomial, config.min_precision) {
+        Ok(Some(degrees)) => degrees,
+        Ok(None) => {
+            return report(
+                TrivariateConstraintResultantStatus::Constructed,
+                [0, 0, 0],
+                Some(TrivariatePolynomial::new(vec![vec![vec![Real::zero()]]])),
+                None,
+            );
+        }
+        Err(()) => {
+            return report(
+                TrivariateConstraintResultantStatus::UndecidedCoefficient,
+                [0, 0, 0],
+                None,
+                None,
+            );
+        }
+    };
     let constraint_degree = constraint.len() - 1;
     let degree_bounds = std::array::from_fn(|axis| constraint_degree.saturating_mul(degrees[axis]));
-    if quadrivariate_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
+    if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
         return report(
             TrivariateConstraintResultantStatus::DegreeBoundExceeded,
             degree_bounds,
@@ -1703,7 +1699,7 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
     let polynomial_row_count = constraint_degree - order;
     let degree_bounds =
         std::array::from_fn(|axis| polynomial_row_count.saturating_mul(degrees[axis]));
-    if quadrivariate_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
+    if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
         return report(
             TrivariateConstraintSubresultantStatus::DegreeBoundExceeded,
             degree_bounds,
@@ -1783,6 +1779,8 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
     )
 }
 
+/// Extract the coefficient of one power of the eliminated variable, preserving the
+/// original order of the other two axes. Missing entries contribute zero.
 fn trivariate_axis_coefficient_bivariate(
     polynomial: &TrivariatePolynomial,
     eliminated_axis: TrivariatePolynomialAxis,
@@ -1826,6 +1824,9 @@ fn trivariate_axis_coefficient_bivariate(
     canonical_exact_bivariate(coefficients)
 }
 
+/// Reconstruct a power-basis polynomial from a nonempty rectangular grid on consecutive
+/// integer nodes starting at zero. Interpolate rows, then columns. Return None on shape,
+/// division, or degree failure.
 fn interpolate_rectangular_tensor_grid(
     samples: &[Vec<Real>],
     min_precision: i32,
@@ -1874,6 +1875,9 @@ fn interpolate_rectangular_tensor_grid(
     Some(canonical_exact_bivariate(coefficients))
 }
 
+/// Interpolate each trailing two-axis plane on integer nodes, then interpolate its
+/// coefficients along the first axis. Require a nonempty rectangular cube and successful
+/// exact interpolation throughout.
 fn interpolate_rectangular_tensor_cube(
     samples: &[Vec<Vec<Real>>],
     min_precision: i32,
@@ -1926,7 +1930,7 @@ pub enum CurveIntersectionResultantStatus {
     Constructed,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
-    /// At least one coordinate polynomial was empty.
+    /// A required coordinate, weight, or bivariate equation had no stored coefficients.
     EmptyCoordinatePolynomial,
     /// A coefficient remained unknown after bounded refinement and the strict
     /// exact predicate cascade.
@@ -1943,7 +1947,9 @@ pub enum CurveIntersectionResultantStatus {
 
 /// Temporary exact values used only by polynomial interpolation.
 struct PolynomialSample {
+    /// Retained-parameter node at which the ordinate was computed.
     parameter_value: Real,
+    /// Exact ordinate, including the sign and scale required by reconstruction.
     value: Real,
 }
 
@@ -2089,8 +2095,9 @@ pub struct BivariatePolynomialComponentReport {
 ///
 /// Both equations use [`BivariatePolynomial`]'s `(first, second)` coefficient
 /// order. Rational systems of modest dimension use a fraction-free polynomial
-/// determinant. Other systems use exact interpolation, skipping the finitely
-/// many specializations whose eliminated-variable degree drops. Only the
+/// determinant. Other systems interpolate exact values. For a constant fiber
+/// the diagonal determinant is its value raised to the other generic degree.
+/// For two positive degrees the samples skip certified degree drops. Only the
 /// resulting polynomial is retained. It is candidate evidence only; callers
 /// must replay isolated roots against their original equations and geometric
 /// branch conditions.
@@ -2240,6 +2247,21 @@ pub fn resultant_bivariate_polynomial_system(
                 .iter_mut()
                 .for_each(|coefficient| *coefficient = -coefficient.clone());
         }
+        // With a constant fiber the generic Sylvester matrix is diagonal.
+        // Its specialization depends only on that constant and the other
+        // fiber's generic degree, even at a degree drop of either input.
+        if first_eliminated_degree == 0 || second_eliminated_degree == 0 {
+            let value = if first_eliminated_degree == 0 {
+                real_pow(&first[0], second_eliminated_degree)
+            } else {
+                real_pow(&second[0], first_eliminated_degree)
+            };
+            samples.push(PolynomialSample {
+                parameter_value,
+                value,
+            });
+            continue;
+        }
         let (Ok(first_sample_degree), Ok(second_sample_degree)) = (
             certified_nonzero_degree(&first, config.min_precision),
             certified_nonzero_degree(&second, config.min_precision),
@@ -2324,6 +2346,8 @@ pub fn resultant_bivariate_polynomial_system(
     )
 }
 
+/// Select the integer determinant path when every stored coefficient exposes an exact
+/// rational representation.
 fn bivariate_has_only_rational_coefficients(polynomial: &BivariatePolynomial) -> bool {
     polynomial
         .coefficients
@@ -2332,36 +2356,47 @@ fn bivariate_has_only_rational_coefficients(polynomial: &BivariatePolynomial) ->
         .all(|coefficient| coefficient.exact_rational_ref().is_some())
 }
 
-// The generic coefficient builder reuses every native arithmetic and zero
-// decision, in the original order. The determinant remains integer Bareiss.
+/// Supplies ascending-power polynomial arithmetic to the generic Bézout matrix
+/// builder. The determinant stage separately clears rational row content.
 struct NativePolynomialArithmetic;
 impl crate::bareiss::DeterminantArithmetic<Vec<Real>> for NativePolynomialArithmetic {
+    /// Matrix-entry construction uses exact ring arithmetic without a fallible division.
     type Error = std::convert::Infallible;
+    /// Embed a scalar in the constant coefficient of the retained variable.
     fn constant(&mut self, value: &Real) -> Result<Vec<Real>, Self::Error> {
         Ok(vec![value.clone()])
     }
+    /// Add like powers, dropping provably zero trailing coefficients.
     fn add(&mut self, a: &Vec<Real>, b: &Vec<Real>) -> Result<Vec<Real>, Self::Error> {
         Ok(add_exact_polynomials(a, b))
     }
+    /// Convolve power coefficients for a product in the retained variable.
     fn multiply(&mut self, a: &Vec<Real>, b: &Vec<Real>) -> Result<Vec<Real>, Self::Error> {
         Ok(multiply_exact_polynomials(a, b))
     }
+    /// Multiply every stored coefficient by the supplied scalar.
     fn scale(&mut self, value: &Vec<Real>, scale: &Real) -> Result<Vec<Real>, Self::Error> {
         Ok(scale_exact_polynomial(value, scale))
     }
+    /// Reverse each coefficient sign while preserving the stored powers.
     fn negate(&mut self, value: Vec<Real>) -> Result<Vec<Real>, Self::Error> {
         Ok(value.into_iter().map(|c| -c).collect())
     }
 }
 impl crate::resultant::BezoutArithmetic<Vec<Real>> for NativePolynomialArithmetic {
+    /// Form the signed polynomial difference required by the Bézout entries.
     fn subtract(&mut self, a: &Vec<Real>, b: &Vec<Real>) -> Result<Vec<Real>, Self::Error> {
         Ok(subtract_exact_polynomials(a, b))
     }
+    /// Accept a zero matrix entry only when every coefficient has a zero proof.
     fn is_zero(&mut self, value: &Vec<Real>) -> Result<bool, Self::Error> {
         Ok(exact_polynomial_is_zero(value))
     }
 }
 
+/// Form the smaller Bézout matrix for two fibers of equal degree and correct its
+/// determinant sign to the Sylvester convention. Return None when the rational matrix
+/// path is unavailable.
 fn symbolic_bivariate_bezout_resultant(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -2392,6 +2427,9 @@ fn symbolic_bivariate_bezout_resultant(
     Some(determinant)
 }
 
+/// Lay out the two shifted coefficient blocks in descending eliminated powers. Negate
+/// both equations for the second-axis convention and compute their polynomial
+/// determinant.
 fn symbolic_bivariate_sylvester_resultant(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -2432,6 +2470,8 @@ fn symbolic_bivariate_sylvester_resultant(
     determinant_polynomial_matrix(&matrix, dimension)
 }
 
+/// Clear rational content row by row, compute the integer-polynomial determinant, and
+/// restore its signed scale. The empty determinant is one and a zero row gives zero.
 fn determinant_polynomial_matrix(matrix: &[Vec<Real>], dimension: usize) -> Option<Vec<Real>> {
     if matrix.len() != dimension.checked_mul(dimension)? {
         return None;
@@ -2684,9 +2724,7 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
                 None,
             );
         };
-        let Ok(denominator_is_zero) =
-            is_certified_zero_polynomial(&denominator, config.min_precision)
-        else {
+        let Ok(denominator_is_zero) = is_zero_polynomial(&denominator, config.min_precision) else {
             return parameter_lift_report(
                 CurveIntersectionParameterLiftStatus::UndecidedCoefficient,
                 retained_parameter,
@@ -3071,6 +3109,9 @@ pub fn parameter_component_bivariate_polynomial_system(
     )
 }
 
+/// Group full-degree specializations by their fiber GCD degree and interpolate scaled
+/// coefficients from one such group. Require exact division of both original equations
+/// before returning a component.
 #[allow(clippy::too_many_arguments)]
 fn sampled_common_fiber_component_report(
     first_equation: &BivariatePolynomial,
@@ -3182,6 +3223,9 @@ fn sampled_common_fiber_component_report(
     None
 }
 
+/// Try higher subresultants in increasing order to recover a shared fiber component.
+/// Preserve a failed determinant or division and report when the supported search finds
+/// no component.
 #[allow(clippy::too_many_arguments)]
 fn higher_nullity_component_report(
     first_equation: &BivariatePolynomial,
@@ -3258,6 +3302,9 @@ fn higher_nullity_component_report(
     )
 }
 
+/// Test rational factors of the supplied fiber polynomial before attempting its primitive
+/// implicit factor. Accept either representation only after exact division of both
+/// equations.
 fn common_fiber_component_report_from_coefficients(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -3318,6 +3365,9 @@ fn common_fiber_component_report_from_coefficients(
     )))
 }
 
+/// At terminal order use the lower-degree input fiber directly. At intermediate orders
+/// interpolate each Sylvester minor coefficient from degree-preserving samples within the
+/// configured degree bound.
 #[allow(clippy::too_many_arguments)]
 fn common_fiber_subresultant_coefficients(
     first_equation: &BivariatePolynomial,
@@ -3416,6 +3466,9 @@ fn common_fiber_subresultant_coefficients(
     Ok((coefficients, degree_bound))
 }
 
+/// Generate the two quadratic-formula numerator/denominator pairs when the discriminant
+/// has a verified polynomial square root. Subsequent division tests their common-factor
+/// status.
 fn quadratic_rational_maps(
     constant: Vec<Real>,
     linear: Vec<Real>,
@@ -3445,6 +3498,8 @@ fn quadratic_rational_maps(
     ]
 }
 
+/// Generate a repeated-root map for a cubic with certified zero discriminant, using the
+/// triple-root formula when the quadratic invariant also vanishes.
 fn repeated_cubic_rational_maps(coefficients: Vec<Vec<Real>>) -> Vec<(Vec<Real>, Vec<Real>)> {
     let [constant, linear, quadratic, cubic]: [Vec<Real>; 4] = match coefficients.try_into() {
         Ok(coefficients) => coefficients,
@@ -3522,6 +3577,8 @@ fn repeated_cubic_rational_maps(coefficients: Vec<Vec<Real>>) -> Vec<(Vec<Real>,
     }
 }
 
+/// Choose the first candidate whose linear fiber factor divides both original equations
+/// exactly. Return its reduced numerator and denominator together with both quotients.
 fn first_dividing_rational_map(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -3551,12 +3608,16 @@ fn first_dividing_rational_map(
     None
 }
 
+/// Component status and retained degree bound, with the underlying Bareiss failure when
+/// determinant construction failed.
 type ComponentConstructionError = (
     BivariatePolynomialComponentStatus,
     usize,
     Option<BareissError>,
 );
 
+/// Remove polynomial GCD content only when both divisions are exact. Keep the original
+/// numerator and denominator when normalization cannot be proved.
 fn primitive_rational_map(numerator: Vec<Real>, denominator: Vec<Real>) -> (Vec<Real>, Vec<Real>) {
     let Some(content) = polynomial_gcd(
         numerator.clone(),
@@ -3577,6 +3638,9 @@ fn primitive_rational_map(numerator: Vec<Real>, denominator: Vec<Real>) -> (Vec<
     }
 }
 
+/// Recover a candidate square root from leading powers downward, then verify its full
+/// square coefficient by coefficient. Return None when division or verification is
+/// inconclusive.
 fn exact_polynomial_square_root(mut polynomial: Vec<Real>) -> Option<Vec<Real>> {
     while polynomial.len() > 1 && polynomial.last().is_some_and(exact_real_is_zero) {
         polynomial.pop();
@@ -3612,6 +3676,7 @@ fn exact_polynomial_square_root(mut polynomial: Vec<Real>) -> Option<Vec<Real>> 
     .then_some(root)
 }
 
+/// Scale every power coefficient without changing the stored length.
 fn scale_exact_polynomial(polynomial: &[Real], scale: &Real) -> Vec<Real> {
     polynomial
         .iter()
@@ -3619,6 +3684,8 @@ fn scale_exact_polynomial(polynomial: &[Real], scale: &Real) -> Vec<Real> {
         .collect()
 }
 
+/// Subtract ascending-power coefficient sequences by adding the negated second operand
+/// with implicit zero padding.
 fn subtract_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
     add_exact_polynomials(first, &scale_exact_polynomial(second, &Real::from(-1_i8)))
 }
@@ -3666,16 +3733,14 @@ pub fn resultant_parametric_curve_intersection(
 
 /// Eliminate one parameter from a pair of homogeneous rational parametric curves.
 ///
-/// This is the rational/conic counterpart to
-/// [`resultant_parametric_curve_intersection`]. It constructs homogeneous
-/// coordinate equations
-/// `X1(t) * W2(u) - X2(u) * W1(t)` and
-/// `Y1(t) * W2(u) - Y2(u) * W1(t)`, then eliminates the other parameter by
-/// exact Sylvester resultants. The cross-multiplied form follows the standard
-/// rational Bezier model in the Bernstein/de Casteljau construction, and
-/// keeps Bezier clipping inside the exact EGC
-/// rule: denominator validity and topology are not inferred from this helper;
-/// downstream curve code must replay candidates against retained geometry.
+/// Forms the power-basis equations `X1(t) W2(u) − X2(u) W1(t)` and
+/// `Y1(t) W2(u) − Y2(u) W1(t)` and projects them onto the retained axis.
+/// An identically zero weight invalidates the input. Individual weight roots
+/// remain in the polynomial system. For example, the chart
+/// `(t(t−1), 0, t−1)` and the line `(2, u, 1)` give the candidate roots
+/// `t=1,2`. Only `t=2, u=0` has two defined affine images. Projecting onto
+/// `u` gives the zero polynomial because both equations share `t−1`.
+/// Callers must verify both original weights and domains at the recovered pair.
 pub fn resultant_rational_parametric_curve_intersection(
     first: &RationalParametricCurve2,
     second: &RationalParametricCurve2,
@@ -3695,23 +3760,21 @@ pub fn resultant_rational_parametric_curve_intersection(
             None,
         );
     }
-    let Ok(first_weight_zero) = is_certified_zero_polynomial(&first.weight, config.min_precision)
-    else {
-        return undecided_report(retained_parameter, opposite_parameter(retained_parameter));
-    };
-    let Ok(second_weight_zero) = is_certified_zero_polynomial(&second.weight, config.min_precision)
-    else {
-        return undecided_report(retained_parameter, opposite_parameter(retained_parameter));
-    };
-    if first_weight_zero || second_weight_zero {
-        return curve_resultant_report(
-            CurveIntersectionResultantStatus::InvalidHomogeneousWeight,
-            retained_parameter,
-            opposite_parameter(retained_parameter),
-            0,
-            Vec::new(),
-            None,
-        );
+    let first_zero = is_zero_polynomial(&first.weight, config.min_precision);
+    let second_zero = is_zero_polynomial(&second.weight, config.min_precision);
+    match (first_zero, second_zero) {
+        (Ok(true), _) | (_, Ok(true)) => {
+            return curve_resultant_report(
+                CurveIntersectionResultantStatus::InvalidHomogeneousWeight,
+                retained_parameter,
+                opposite_parameter(retained_parameter),
+                0,
+                Vec::new(),
+                None,
+            );
+        }
+        (Ok(false), Ok(false)) => {}
+        _ => return undecided_report(retained_parameter, opposite_parameter(retained_parameter)),
     }
 
     resultant_bivariate_polynomial_system(
@@ -3732,6 +3795,8 @@ pub fn resultant_rational_parametric_curve_intersection(
     )
 }
 
+/// Record work exhaustion with the retained axis and the known degree bound before
+/// publishing any coefficients.
 fn exhausted_resultant_report(
     retained_parameter: CurveResultantParameter,
     degree_bound: usize,
@@ -3746,6 +3811,8 @@ fn exhausted_resultant_report(
     )
 }
 
+/// Package the exact projected coefficients or the construction diagnosis with the axis
+/// order and degree bound supplied by the solver.
 fn curve_resultant_report(
     status: CurveIntersectionResultantStatus,
     retained_parameter: CurveResultantParameter,
@@ -3764,6 +3831,8 @@ fn curve_resultant_report(
     }
 }
 
+/// Keep the cofactor maps with their projection direction, degree bound, and any
+/// underlying determinant failure.
 fn parameter_lift_report(
     status: CurveIntersectionParameterLiftStatus,
     retained_parameter: CurveResultantParameter,
@@ -3782,6 +3851,8 @@ fn parameter_lift_report(
     }
 }
 
+/// Assemble the rational-map, no-component, or failure outcome with the selected
+/// projection direction and optional exact quotients.
 #[allow(clippy::too_many_arguments)]
 fn component_report(
     status: BivariatePolynomialComponentStatus,
@@ -3806,6 +3877,8 @@ fn component_report(
     }
 }
 
+/// Publish a verified bivariate common factor with both quotients and the axes used in
+/// its construction.
 fn implicit_component_report(
     retained_parameter: CurveResultantParameter,
     lifted_parameter: CurveResultantParameter,
@@ -3826,6 +3899,8 @@ fn implicit_component_report(
     }
 }
 
+/// Group terms by lifted power so each entry is a polynomial in the retained parameter.
+/// Transpose ragged input with zero padding when the first axis is retained.
 fn bivariate_fiber_coefficient_polynomials(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -3852,6 +3927,8 @@ fn bivariate_fiber_coefficient_polynomials(
     }
 }
 
+/// Divide in descending lifted powers by D(r)·l − N(r). Each quotient must exist in the
+/// retained polynomial ring and the constant remainder must vanish.
 fn divide_bivariate_by_rational_component(
     polynomial: &BivariatePolynomial,
     numerator: &[Real],
@@ -3900,6 +3977,8 @@ fn divide_bivariate_by_rational_component(
     ))
 }
 
+/// Restore a canonical first-by-second coefficient grid from polynomial coefficients
+/// indexed by lifted power.
 fn bivariate_from_fiber_coefficients(
     fibers: Vec<Vec<Real>>,
     retained_parameter: CurveResultantParameter,
@@ -3919,6 +3998,9 @@ fn bivariate_from_fiber_coefficients(
     }
 }
 
+/// Remove common retained-variable content from nonzero fiber coefficients and normalize
+/// the leading scalar. Return None when a required quotient, inverse, or nonzero
+/// component is unavailable.
 pub(crate) fn primitive_common_fiber_component(
     mut fibers: Vec<Vec<Real>>,
     retained_parameter: CurveResultantParameter,
@@ -4059,6 +4141,8 @@ pub fn divide_bivariate_polynomial_exact(
     Some(canonical_exact_bivariate(quotient))
 }
 
+/// Find the greatest exponent pair in lexicographic order whose coefficient has no zero
+/// proof. Callers performing division must still establish invertibility.
 fn leading_bivariate_term(coefficients: &[Vec<Real>]) -> Option<(usize, usize, Real)> {
     coefficients
         .iter()
@@ -4073,6 +4157,8 @@ fn leading_bivariate_term(coefficients: &[Vec<Real>]) -> Option<(usize, usize, R
         })
 }
 
+/// Add like powers with zero padding and drop trailing certified zeros while retaining a
+/// scalar coefficient for a nonempty zero sum.
 fn add_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
     let mut sum = vec![Real::zero(); first.len().max(second.len())];
     for (target, coefficient) in sum.iter_mut().zip(first) {
@@ -4087,6 +4173,8 @@ fn add_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
     sum
 }
 
+/// Convolve the two power-basis sequences and trim provably zero leading terms. An empty
+/// operand produces the zero polynomial.
 fn multiply_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
     if first.is_empty() || second.is_empty() {
         return vec![Real::zero()];
@@ -4103,6 +4191,8 @@ fn multiply_exact_polynomials(first: &[Real], second: &[Real]) -> Vec<Real> {
     product
 }
 
+/// Return the constant and linear minors of the order-one subresultant for two fibers of
+/// degree greater than one.
 fn first_subresultant_coefficients(
     first: &[Real],
     second: &[Real],
@@ -4112,6 +4202,8 @@ fn first_subresultant_coefficients(
     Ok([coefficients[0].clone(), coefficients[1].clone()])
 }
 
+/// Compute each coefficient of a positive, nonterminal subresultant as a Bareiss
+/// determinant of the corresponding shifted Sylvester minor.
 fn subresultant_coefficients(
     first: &[Real],
     second: &[Real],
@@ -4161,6 +4253,8 @@ fn subresultant_coefficients(
     Ok(coefficients)
 }
 
+/// Delete one indexed row and column from a square matrix and apply the cofactor parity
+/// to the exact Bareiss determinant.
 fn signed_cofactor(
     matrix: &[Vec<Real>],
     removed_row: usize,
@@ -4187,6 +4281,8 @@ fn signed_cofactor(
     })
 }
 
+/// Pair distinct nodes with their exact ordinates and recover a trimmed polynomial.
+/// Unequal lengths and unsuccessful interpolation give None.
 fn interpolate_parameter_values(
     parameters: &[Real],
     values: &[Real],
@@ -4206,6 +4302,8 @@ fn interpolate_parameter_values(
     interpolate_samples(&samples, min_precision).ok()
 }
 
+/// Record an unresolved coefficient before a projected degree or polynomial could be
+/// certified.
 fn undecided_report(
     retained_parameter: CurveResultantParameter,
     eliminated_parameter: CurveResultantParameter,
@@ -4220,12 +4318,17 @@ fn undecided_report(
     )
 }
 
+/// Certified coordinatewise degree of a nonzero polynomial. Different monomials can
+/// witness its two maxima.
 #[derive(Clone, Copy)]
 struct BivariateDegree {
+    /// Highest first-parameter power with a nonzero coefficient polynomial.
     first: usize,
+    /// Highest second-parameter power with a nonzero coefficient polynomial.
     second: usize,
 }
 
+/// Select the axis that is eliminated when the other parameter is retained.
 const fn opposite_parameter(parameter: CurveResultantParameter) -> CurveResultantParameter {
     match parameter {
         CurveResultantParameter::First => CurveResultantParameter::Second,
@@ -4233,6 +4336,8 @@ const fn opposite_parameter(parameter: CurveResultantParameter) -> CurveResultan
     }
 }
 
+/// Return the two degree bounds in retained-then-eliminated order for the chosen
+/// projection.
 const fn oriented_bidegree(
     degree: BivariateDegree,
     retained_parameter: CurveResultantParameter,
@@ -4243,6 +4348,7 @@ const fn oriented_bidegree(
     }
 }
 
+/// Build a status-only axis-factor report with empty factors and no quotients.
 fn axis_factor_failure(
     status: BivariatePolynomialAxisFactorStatus,
 ) -> BivariatePolynomialAxisFactorReport {
@@ -4254,6 +4360,8 @@ fn axis_factor_failure(
     }
 }
 
+/// Take the GCD across every row or column of both equations on one axis. A unit proves
+/// the remaining fibers cannot add common content.
 fn common_axis_factor(
     equations: &[&BivariatePolynomial; 2],
     parameter: CurveResultantParameter,
@@ -4293,6 +4401,8 @@ fn common_axis_factor(
     Some(factor)
 }
 
+/// Prefer a primitive integer GCD for rational inputs, then try the strict field GCD.
+/// Propagate failure to certify the required arithmetic.
 fn exact_polynomial_gcd(left: &[Real], right: &[Real]) -> Option<Vec<Real>> {
     primitive_integer_polynomial_gcd(left, right).or_else(|| {
         polynomial_gcd(
@@ -4303,6 +4413,8 @@ fn exact_polynomial_gcd(left: &[Real], right: &[Real]) -> Option<Vec<Real>> {
     })
 }
 
+/// Divide each column or row by the supplied single-variable factor and restore the
+/// original axis order only when all remainders vanish.
 fn divide_bivariate_by_axis(
     polynomial: &BivariatePolynomial,
     factor: &[Real],
@@ -4345,6 +4457,7 @@ fn divide_bivariate_by_axis(
     Some(canonical_exact_bivariate(coefficients))
 }
 
+/// Return the strict field quotient only after the full remainder has a zero proof.
 fn divide_polynomial_exact(dividend: Vec<Real>, divisor: &[Real]) -> Option<Vec<Real>> {
     let (quotient, remainder) = polynomial_div_rem_borrowed_divisor(
         dividend,
@@ -4354,6 +4467,8 @@ fn divide_polynomial_exact(dividend: Vec<Real>, divisor: &[Real]) -> Option<Vec<
     exact_polynomial_is_zero(&remainder).then_some(quotient)
 }
 
+/// Trim certified zero row tails and trailing empty rows, preserving a single stored zero
+/// for the identically zero grid.
 fn canonical_exact_bivariate(mut coefficients: Vec<Vec<Real>>) -> BivariatePolynomial {
     for row in &mut coefficients {
         while row.last().is_some_and(exact_real_is_zero) {
@@ -4369,6 +4484,8 @@ fn canonical_exact_bivariate(mut coefficients: Vec<Vec<Real>>) -> BivariatePolyn
     BivariatePolynomial::new(coefficients)
 }
 
+/// Trim certified zero row tails and trailing empty rows and planes, retaining a scalar
+/// zero tensor if all terms disappear.
 fn canonical_exact_trivariate(mut coefficients: Vec<Vec<Vec<Real>>>) -> TrivariatePolynomial {
     for plane in &mut coefficients {
         for row in plane.iter_mut() {
@@ -4389,6 +4506,8 @@ fn canonical_exact_trivariate(mut coefficients: Vec<Vec<Vec<Real>>>) -> Trivaria
     TrivariatePolynomial::new(coefficients)
 }
 
+/// Recognize a zero grid when every stored entry has a zero proof, including the empty
+/// grid.
 fn exact_bivariate_is_zero(polynomial: &BivariatePolynomial) -> bool {
     polynomial
         .coefficients
@@ -4397,6 +4516,7 @@ fn exact_bivariate_is_zero(polynomial: &BivariatePolynomial) -> bool {
         .all(exact_real_is_zero)
 }
 
+/// Convert a zero-based tensor dimension in 0..3 to the corresponding trivariate axis.
 const fn trivariate_axis_from_index(index: usize) -> TrivariatePolynomialAxis {
     match index {
         0 => TrivariatePolynomialAxis::First,
@@ -4406,6 +4526,8 @@ const fn trivariate_axis_from_index(index: usize) -> TrivariatePolynomialAxis {
     }
 }
 
+/// Detect a tensor containing no scalar entries, including nested empty rows. Explicit
+/// scalar zeros count as entries.
 fn trivariate_polynomial_is_empty(polynomial: &TrivariatePolynomial) -> bool {
     polynomial.coefficients.is_empty()
         || polynomial
@@ -4414,6 +4536,8 @@ fn trivariate_polynomial_is_empty(polynomial: &TrivariatePolynomial) -> bool {
             .all(|rows| rows.iter().all(Vec::is_empty))
 }
 
+/// Detect the absence of scalar entries at every fourth-axis row, before interpreting the
+/// tensor as an input equation.
 fn quadrivariate_polynomial_is_empty(polynomial: &QuadrivariatePolynomial) -> bool {
     polynomial.coefficients.is_empty()
         || polynomial
@@ -4422,6 +4546,8 @@ fn quadrivariate_polynomial_is_empty(polynomial: &QuadrivariatePolynomial) -> bo
             .all(|cubes| cubes.iter().all(|planes| planes.iter().all(Vec::is_empty)))
 }
 
+/// Trim a univariate constraint and make a nonconstant result monic. A constant yields no
+/// constraint and a failed degree or inverse decision yields an error.
 fn normalized_constraint(constraint: &[Real], min_precision: i32) -> Result<Option<Vec<Real>>, ()> {
     let constraint = trim_trailing_zeroes(constraint.to_vec(), min_precision)?;
     if constraint.len() <= 1 {
@@ -4440,61 +4566,88 @@ fn normalized_constraint(constraint: &[Real], min_precision: i32) -> Result<Opti
     ))
 }
 
-fn quadrivariate_grid_exceeds_budget(degree_bounds: [usize; 3], maximum_degree: usize) -> bool {
+/// Check each axis degree cap and whether the product of inclusive node counts fits in usize.
+fn interpolation_grid_exceeds_budget<const N: usize>(
+    degree_bounds: [usize; N],
+    maximum_degree: usize,
+) -> bool {
     degree_bounds
         .into_iter()
         .any(|degree| degree > maximum_degree)
         || degree_bounds
             .into_iter()
-            .try_fold(1_usize, |count, degree| count.checked_mul(degree + 1))
+            .try_fold(1_usize, |count, degree| {
+                count.checked_mul(degree.checked_add(1)?)
+            })
             .is_none()
 }
 
+/// Axis maxima of monomials whose coefficients are proved nonzero or still unresolved.
+/// Separate monomials may witness the degree on each axis.
+#[derive(Default)]
+struct TensorDegrees<const N: usize> {
+    /// Maximum powers among certified nonzero terms, absent for empty support.
+    nonzero: Option<[usize; N]>,
+    /// Maximum powers that the remaining undecided terms could contribute.
+    unresolved: Option<[usize; N]>,
+}
+
+impl<const N: usize> TensorDegrees<N> {
+    /// Fold one stored monomial into the relevant maxima after exact sign refinement.
+    fn observe(&mut self, powers: [usize; N], coefficient: &Real, min_precision: i32) {
+        let bounds = match crate::policy_division::strict_sign_after_refinement(
+            coefficient,
+            min_precision,
+        ) {
+            Some(RealSign::Zero) => return,
+            Some(RealSign::Negative | RealSign::Positive) => &mut self.nonzero,
+            None => &mut self.unresolved,
+        };
+        let maxima = bounds.get_or_insert(powers);
+        for (maximum, power) in maxima.iter_mut().zip(powers) {
+            *maximum = (*maximum).max(power);
+        }
+    }
+
+    /// Return the degrees if every possible nonzero term falls inside the proven bounds.
+    /// An empty support with all coefficients certified zero has no degree.
+    fn certified(self) -> Result<Option<[usize; N]>, ()> {
+        if let Some(possible) = self.unresolved
+            && self.nonzero.is_none_or(|known| {
+                possible
+                    .iter()
+                    .zip(known)
+                    .any(|(&power, limit)| power > limit)
+            })
+        {
+            return Err(());
+        }
+        Ok(self.nonzero)
+    }
+}
+
+/// Accumulate exact power maxima for four axes across ragged coefficient rows. An
+/// unresolved term blocks only when it can change a maximum or the zero status.
 #[inline]
 fn certified_quadrivariate_degree(
     polynomial: &QuadrivariatePolynomial,
     min_precision: i32,
 ) -> Result<Option<[usize; 4]>, ()> {
-    let mut degrees = None;
+    let mut evidence = TensorDegrees::default();
     for (first, cubes) in polynomial.coefficients.iter().enumerate() {
         for (second, planes) in cubes.iter().enumerate() {
             for (third, row) in planes.iter().enumerate() {
                 for (fourth, coefficient) in row.iter().enumerate() {
-                    match coefficient.certified_sign_until(min_precision) {
-                        CertifiedRealSign::Known {
-                            sign: RealSign::Zero,
-                            ..
-                        } => {}
-                        CertifiedRealSign::Known { .. } => {
-                            let degrees = degrees.get_or_insert([0, 0, 0, 0]);
-                            degrees[0] = degrees[0].max(first);
-                            degrees[1] = degrees[1].max(second);
-                            degrees[2] = degrees[2].max(third);
-                            degrees[3] = degrees[3].max(fourth);
-                        }
-                        CertifiedRealSign::Unknown { .. } => {
-                            match crate::policy_division::strict_sign_after_refinement_failure(
-                                coefficient,
-                            ) {
-                                Some(RealSign::Zero) => {}
-                                Some(RealSign::Negative | RealSign::Positive) => {
-                                    let degrees = degrees.get_or_insert([0, 0, 0, 0]);
-                                    degrees[0] = degrees[0].max(first);
-                                    degrees[1] = degrees[1].max(second);
-                                    degrees[2] = degrees[2].max(third);
-                                    degrees[3] = degrees[3].max(fourth);
-                                }
-                                None => return Err(()),
-                            }
-                        }
-                    }
+                    evidence.observe([first, second, third, fourth], coefficient, min_precision);
                 }
             }
         }
     }
-    Ok(degrees)
+    evidence.certified()
 }
 
+/// Extract a fixed fourth-axis power as a canonical polynomial in the first three axes,
+/// using zero where ragged rows omit that power.
 fn quadrivariate_fourth_axis_coefficient(
     polynomial: &QuadrivariatePolynomial,
     power: usize,
@@ -4518,6 +4671,8 @@ fn quadrivariate_fourth_axis_coefficient(
     )
 }
 
+/// Specialize the first three axes using shared exact powers. Return ascending fourth-
+/// axis coefficients with the original maximum row width.
 fn evaluate_quadrivariate_at_first_three_parameters(
     polynomial: &QuadrivariatePolynomial,
     first_value: &Real,
@@ -4574,47 +4729,26 @@ fn evaluate_quadrivariate_at_first_three_parameters(
     fiber
 }
 
+/// Determine the three independent degrees from certified nonzero support and the
+/// possible contributions of unresolved coefficients.
 #[inline]
 fn certified_trivariate_degree(
     polynomial: &TrivariatePolynomial,
     min_precision: i32,
 ) -> Result<Option<[usize; 3]>, ()> {
-    let mut degrees = None;
+    let mut evidence = TensorDegrees::default();
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
-                match coefficient.certified_sign_until(min_precision) {
-                    CertifiedRealSign::Known {
-                        sign: RealSign::Zero,
-                        ..
-                    } => {}
-                    CertifiedRealSign::Known { .. } => {
-                        let degrees = degrees.get_or_insert([0, 0, 0]);
-                        degrees[0] = degrees[0].max(first);
-                        degrees[1] = degrees[1].max(second);
-                        degrees[2] = degrees[2].max(third);
-                    }
-                    CertifiedRealSign::Unknown { .. } => {
-                        match crate::policy_division::strict_sign_after_refinement_failure(
-                            coefficient,
-                        ) {
-                            Some(RealSign::Zero) => {}
-                            Some(RealSign::Negative | RealSign::Positive) => {
-                                let degrees = degrees.get_or_insert([0, 0, 0]);
-                                degrees[0] = degrees[0].max(first);
-                                degrees[1] = degrees[1].max(second);
-                                degrees[2] = degrees[2].max(third);
-                            }
-                            None => return Err(()),
-                        }
-                    }
-                }
+                evidence.observe([first, second, third], coefficient, min_precision);
             }
         }
     }
-    Ok(degrees)
+    evidence.certified()
 }
 
+/// Substitute exact values for the two retained axes in their original order, leaving a
+/// univariate fiber indexed by the eliminated power.
 fn evaluate_trivariate_at_retained_parameters(
     polynomial: &TrivariatePolynomial,
     eliminated_axis: TrivariatePolynomialAxis,
@@ -4669,10 +4803,14 @@ fn evaluate_trivariate_at_retained_parameters(
     fiber
 }
 
+/// Require a zero proof for every stored coefficient. An empty sequence satisfies this
+/// test.
 fn exact_polynomial_is_zero(polynomial: &[Real]) -> bool {
     polynomial.iter().all(exact_real_is_zero)
 }
 
+/// Recognize a single coefficient stored as the exact rational one, for early termination
+/// of content extraction.
 fn exact_unit_polynomial(polynomial: &[Real]) -> bool {
     polynomial.len() == 1
         && polynomial[0]
@@ -4680,16 +4818,22 @@ fn exact_unit_polynomial(polynomial: &[Real]) -> bool {
             .is_some_and(|coefficient| coefficient.is_one())
 }
 
+/// Try structural inversion and then the strict predicate policy. Return None if the
+/// inverse cannot be certified.
 fn strict_reciprocal(value: &Real) -> Option<Real> {
     crate::policy_division::reciprocal_with_policy(value, hyperlimit::PredicatePolicy::STRICT)
 }
 
+/// Request an inverse under the strict policy after ordinary scalar division has failed,
+/// propagating an unresolved or invalid denominator.
 fn strict_reciprocal_after_inverse_failure(value: &Real) -> Option<Real> {
     hyperlimit::reciprocal_real(value, hyperlimit::PredicatePolicy::STRICT)
         .ok()?
         .value()
 }
 
+/// Try stored rational zero, certified sign refinement, then rational normal form. False
+/// also covers expressions whose zero status these methods cannot prove.
 fn exact_real_is_zero(value: &Real) -> bool {
     if let Some(coefficient) = value.exact_rational_ref() {
         return coefficient.is_zero();
@@ -4706,10 +4850,13 @@ fn exact_real_is_zero(value: &Real) -> bool {
     }
 }
 
+/// Detect an input grid without any scalar entry, including a list of empty rows.
 fn bivariate_polynomial_is_empty(polynomial: &BivariatePolynomial) -> bool {
     polynomial.coefficients.is_empty() || polynomial.coefficients.iter().all(Vec::is_empty)
 }
 
+/// Combine the two certified axis maxima. A polynomial whose coefficients all vanish has
+/// no axis degree.
 fn certified_bivariate_degree(
     polynomial: &BivariatePolynomial,
     min_precision: i32,
@@ -4723,6 +4870,8 @@ fn certified_bivariate_degree(
     }
 }
 
+/// Search rows from highest power downward. Any nonzero term witnesses its row even if
+/// another term in that row remains undecided.
 #[inline]
 fn certified_first_parameter_degree(
     polynomial: &BivariatePolynomial,
@@ -4754,6 +4903,8 @@ fn certified_first_parameter_degree(
     Ok(None)
 }
 
+/// Search columns in descending power with implicit zero padding. Fail if an unresolved
+/// highest column could change the result.
 #[inline]
 fn certified_second_parameter_degree(
     polynomial: &BivariatePolynomial,
@@ -4794,6 +4945,8 @@ fn certified_second_parameter_degree(
     Ok(None)
 }
 
+/// Find the highest certified nonzero power or establish that all coefficients vanish. An
+/// unresolved higher term prevents a degree decision.
 #[inline]
 fn certified_nonzero_degree(
     coefficients: &[Real],
@@ -4818,6 +4971,8 @@ fn certified_nonzero_degree(
     Ok(None)
 }
 
+/// Keep coefficients through the highest certified nonzero power. Canonicalize all-zero
+/// input to a single zero and fail if its degree is undecidable.
 #[inline]
 fn trim_trailing_zeroes(coefficients: Vec<Real>, min_precision: i32) -> Result<Vec<Real>, ()> {
     for (index, coefficient) in coefficients.iter().enumerate().rev() {
@@ -4835,6 +4990,8 @@ fn trim_trailing_zeroes(coefficients: Vec<Real>, min_precision: i32) -> Result<V
     Ok(vec![Real::zero()])
 }
 
+/// Resume the descending scan at the first unresolved index using strict sign decisions.
+/// Keep every lower coefficient once a leading nonzero is found.
 #[cold]
 fn trim_trailing_zeroes_strict_fallback(
     coefficients: &[Real],
@@ -4853,47 +5010,14 @@ fn trim_trailing_zeroes_strict_fallback(
     Ok(vec![Real::zero()])
 }
 
+/// Require at least one stored coefficient for each homogeneous numerator and the weight
+/// before cross multiplication.
 fn rational_curve_has_empty_polynomial(curve: &RationalParametricCurve2) -> bool {
     curve.x_numerator.is_empty() || curve.y_numerator.is_empty() || curve.weight.is_empty()
 }
 
-#[inline]
-fn is_certified_zero_polynomial(coefficients: &[Real], min_precision: i32) -> Result<bool, ()> {
-    for (index, coefficient) in coefficients.iter().enumerate() {
-        match coefficient.certified_sign_until(min_precision) {
-            CertifiedRealSign::Known {
-                sign: RealSign::Zero,
-                ..
-            } => {}
-            CertifiedRealSign::Known { .. } => return Ok(false),
-            CertifiedRealSign::Unknown { .. } => {
-                return is_certified_zero_polynomial_strict_fallback(
-                    coefficients,
-                    index,
-                    min_precision,
-                );
-            }
-        }
-    }
-    Ok(true)
-}
-
-#[cold]
-fn is_certified_zero_polynomial_strict_fallback(
-    coefficients: &[Real],
-    start: usize,
-    min_precision: i32,
-) -> Result<bool, ()> {
-    for coefficient in &coefficients[start..] {
-        match crate::policy_division::strict_sign_after_refinement(coefficient, min_precision) {
-            Some(RealSign::Zero) => {}
-            Some(RealSign::Negative | RealSign::Positive) => return Ok(false),
-            None => return Err(()),
-        }
-    }
-    Ok(true)
-}
-
+/// Form P(t) − Q(u) on the two grid axes for nonempty coordinate polynomials, combining
+/// both constant terms at the origin.
 fn parametric_coordinate_difference(first: &[Real], second: &[Real]) -> BivariatePolynomial {
     let mut coefficients = vec![vec![Real::zero(); second.len()]; first.len()];
     for (index, coefficient) in first.iter().enumerate() {
@@ -4905,6 +5029,8 @@ fn parametric_coordinate_difference(first: &[Real], second: &[Real]) -> Bivariat
     BivariatePolynomial::new(coefficients)
 }
 
+/// Form N₁(t)W₂(u) − W₁(t)N₂(u) by two exact outer products. The source weights still
+/// guard evaluation of the affine images.
 fn rational_cross_equation(
     first_coordinate: &[Real],
     first_weight: &[Real],
@@ -4927,6 +5053,8 @@ fn rational_cross_equation(
     BivariatePolynomial::new(coefficients)
 }
 
+/// Evaluate one axis by Horner substitution and return the untrimmed polynomial in the
+/// other axis, treating missing ragged entries as zero.
 fn evaluate_bivariate_at_retained_parameter(
     polynomial: &BivariatePolynomial,
     parameter: &Real,
@@ -4961,6 +5089,8 @@ fn evaluate_bivariate_at_retained_parameter(
     }
 }
 
+/// Evaluate ascending coefficients by Horner arithmetic. An empty sequence evaluates to
+/// zero.
 fn eval_univariate(coefficients: &[Real], value: &Real) -> Real {
     let mut result = Real::zero();
     for coefficient in coefficients.iter().rev() {
@@ -4979,6 +5109,8 @@ enum InterpolationFailure {
     UndecidedCoefficient,
 }
 
+/// Preserve the distinction between an unavailable divided difference and an undecidable
+/// leading coefficient in the tensor report.
 const fn trivariate_interpolation_status(
     failure: InterpolationFailure,
 ) -> TrivariateConstraintResultantStatus {
@@ -4992,6 +5124,8 @@ const fn trivariate_interpolation_status(
     }
 }
 
+/// Recover ascending coefficients from distinct nodes, then certify the interpolation
+/// degree by trimming only proved leading zeros.
 fn interpolate_samples(
     samples: &[PolynomialSample],
     min_precision: i32,
@@ -5014,6 +5148,9 @@ pub fn interpolate_integer_node_samples(values: &[Real]) -> Option<Vec<Real>> {
     interpolate_samples_untrimmed(&samples).ok()
 }
 
+/// Use Newton divided differences on the supplied nodes and restore rational ordinate
+/// content after conversion to powers. Retain trailing zeros and propagate any failed
+/// division.
 fn interpolate_samples_untrimmed(
     samples: &[PolynomialSample],
 ) -> Result<Vec<Real>, InterpolationFailure> {
@@ -5069,6 +5206,8 @@ fn interpolate_samples_untrimmed(
     Ok(result)
 }
 
+/// Multiply by x plus the supplied constant in ascending powers, reserving one extra
+/// coefficient for the Newton interpolation recurrence.
 fn multiply_by_linear_factor(polynomial: Vec<Real>, constant: Real) -> Vec<Real> {
     let mut result = vec![Real::zero(); polynomial.len() + 1];
     for (index, coefficient) in polynomial.into_iter().enumerate() {
@@ -5169,6 +5308,7 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system_complete(
 #[cfg(test)]
 mod tests {
     mod budget;
+    mod coefficient_evidence;
     mod component_budget;
     mod fixed_budget;
     mod lift_budget;
@@ -5177,6 +5317,7 @@ mod tests {
 
     use super::*;
 
+    /// Embed a signed integer as an exact scalar for coefficients and sample nodes.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
@@ -7197,7 +7338,7 @@ mod tests {
             2
         );
         assert_eq!(
-            is_certified_zero_polynomial(std::slice::from_ref(&normalized_zero), -64),
+            is_zero_polynomial(std::slice::from_ref(&normalized_zero), -64),
             Ok(true)
         );
 
@@ -7253,7 +7394,10 @@ mod tests {
             ),
             Err(())
         );
-        assert_eq!(is_certified_zero_polynomial(&[terminal], -64), Err(()));
+        assert_eq!(
+            is_zero_polynomial(&[terminal], -64),
+            Err((crate::resultant::ResultantInputSide::Left, 0))
+        );
     }
 
     #[test]

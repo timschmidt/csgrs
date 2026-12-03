@@ -40414,10 +40414,90 @@ attributes stripped in a temporary copy, documented all six emitted items.
 Owner Clippy, changed fuzz target Clippy, workspace formatting, the two audit
 checker suites and the repository budget passed under the session waiver.
 
+## Hypersolve curve-resultant admission and private Rustdoc (2026-12-03)
+
+Reviewed the elimination and interpolation helpers in
+`crates/hypersolve/src/curve_resultant.rs` and the shared zero-polynomial
+decision and scalar power in `crates/hypersolve/src/resultant.rs`. The
+owning contracts are exact coefficient arithmetic, conservative decisions,
+and typed admission failures (P1, P3, P6). The input domain includes ragged
+power-basis grids with exact real coefficients whose signs can remain
+undecided. Algebraic elimination projects candidate parameters. The original
+weights, parameter domains, and real branch selections remain necessary
+evidence for a geometric intersection.
+
+On parent `883cb991a`, regressions reproduced mixed weights reported as
+undecided despite a nonzero coefficient, an identically zero weight masked
+by an unresolved companion, and unresolved interior coefficients masking
+proven tensor degrees. The interpolation-grid helper panicked for a
+`usize::MAX` axis degree. Further public-entry tests reproduced an
+unnecessary sample-degree decision for a constant fiber and a zero tensor
+accepted under a constant constraint. The fixes share the univariate
+zero-polynomial decision, use the generic diagonal determinant for a constant
+fiber, and distinguish known tensor support from the possible exponents of
+unresolved terms. Admission checks each axis count and their product before
+interpolation. This check bounds the number of grid nodes.
+
+The seven permanent tests in
+`crates/hypersolve/src/curve_resultant/tests/coefficient_evidence.rs`
+include both parameter orders, exchanged coordinates, multiplicities one and
+two, every trivariate projection direction, the four-variable projection, and
+unresolved terms beyond a certified axis maximum. Projecting
+`(t(t−1),0,t−1)` against `(2,u,1)` gives `(t−1)(t−2)` on the first axis
+and zero on the second. The original denominator excludes the first root.
+This previously correct behavior is now explicit in the public documentation.
+
+Reviewed the documented budget witnesses and their helpers in these files.
+
+- `crates/hypersolve/src/curve_resultant/tests/budget.rs` covers projection,
+  nested charges, and the retained multiplicity in a two-stage tensor norm.
+- `crates/hypersolve/src/curve_resultant/tests/component_budget.rs` checks
+  rational and implicit factors, exact quotients, saturation, and retry.
+- `crates/hypersolve/src/curve_resultant/tests/fixed_budget.rs` exercises
+  fixed-rank tensor interpolation, terminal operand reuse, and nested limits.
+- `crates/hypersolve/src/curve_resultant/tests/lift_budget.rs` checks recovery
+  of all cofactor maps after a larger-budget retry.
+
+The all-feature expanded test harness retained Rustdoc on all 35 authored
+functions in those four modules and the new regression module. All 21 test
+functions had matching harness registrations. The production private
+Rustdoc inventories gave the following counts in both feature configurations.
+
+| Items in the curve-resultant source | With attached docs | Total |
+| --- | ---: | ---: |
+| Ordinary named declarations | 277 | 277 |
+| Authored trait implementation members | 9 | 9 |
+| Compiler-derived members | 0 | 77 |
+
+The derived members comprise 26 clones, 25 equality methods, 25 debug
+formatters and one default. The new degree accumulator's expanded default
+initializes both optional bounds to `None`. The parent all-feature inventory
+lacked docs on 93 ordinary declarations and all nine authored trait members
+in this source. Across Hypersolve, the remaining ordinary-declaration gaps
+are 705 with all features and 672 with default features disabled. The inline
+test module, other targets, and repository-wide semantic review remain open.
+
+All 674 all-feature Hypersolve library tests passed. The minimal-feature
+curve-resultant suite passed 87 tests. The final expanded coordinate and
+multiplicity fixture passed in both configurations. The downstream Hypercurve
+resultant filter passed 19 tests with dispatch tracing, including selected
+parameter replay and overlap. Owner Clippy covered the library and tests with
+warnings denied. Private HTML and both private JSON inventories built with
+warnings denied. The scope and field checker suites, workspace formatting
+and repository retention budget passed under the owner's session waiver.
+
+The historical main-integration review advanced through the rejected
+automatic affine-noise horizon controller in `INTERVAL_REFACTOR_PROGRESS.md`.
+Recomputed the 426-file, 7,717,756-byte evidence digest and four archived
+16-pair shear timing means. The two restored binary comparison records report
+byte identity. Ran the retained dispatch fixture in
+`crates/hyperdynamics/tests/flow_noise_trace.rs` with flow-noise and dispatch
+tracing enabled. Its full snapshot matched on the current revision.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Automatic affine-noise horizon candidate and retained dispatch regression”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Strict IEEE enclosures on WebAssembly”.
 Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `EqualAngleLines2` arm.
 Follow other consumers of PCB geometry as their owning modules are audited.
 

@@ -1162,8 +1162,11 @@ fn degree(polynomial: &[Real]) -> usize {
     polynomial.len().saturating_sub(1)
 }
 
+/// Decide whether every coefficient is zero. One certified nonzero suffices in
+/// any position. If only undecided and zero terms remain, return the index of
+/// the first undecided coefficient with the remainder chain's left-side tag.
 #[inline]
-fn is_zero_polynomial(
+pub(crate) fn is_zero_polynomial(
     polynomial: &[Real],
     min_precision: i32,
 ) -> Result<bool, (ResultantInputSide, usize)> {
@@ -1182,6 +1185,8 @@ fn is_zero_polynomial(
     Ok(true)
 }
 
+/// Search the remaining suffix for structural nonzero evidence, then use strict
+/// sign decisions while retaining the earliest unresolved coefficient index.
 #[cold]
 fn is_zero_polynomial_strict_fallback(
     polynomial: &[Real],
@@ -1238,7 +1243,9 @@ pub(crate) fn sylvester_matrix(left: &[Real], right: &[Real]) -> Vec<Vec<Real>> 
     matrix
 }
 
-fn real_pow(value: &Real, exponent: usize) -> Real {
+/// Raise an exact scalar to a nonnegative degree by squaring, including the
+/// empty product used by the zero-dimensional Sylvester determinant.
+pub(crate) fn real_pow(value: &Real, exponent: usize) -> Real {
     let mut result = Real::one();
     let mut base = value.clone();
     let mut remaining = exponent;

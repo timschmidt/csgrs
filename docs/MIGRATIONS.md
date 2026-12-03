@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Resultant input validity and degree evidence (2026-12-03)
+
+Hypersolve now reports `InvalidHomogeneousWeight` whenever either nonempty
+rational chart has an identically zero weight, even if the other weight has an
+undecided coefficient. A single certified nonzero coefficient establishes that
+a weight polynomial is nonzero. Individual denominator roots still require
+checks at the original parameter pair.
+
+Trivariate and quadrivariate projection can now complete when an unresolved
+term lies within every certified axis degree. A zero tensor under a constant
+constraint now gives `InvalidConstraint`, and an unresolved constraint degree
+gives `UndecidedCoefficient`. Check the status before consuming the projected
+polynomial. An unaddressable interpolation node count gives `DegreeBoundExceeded`.
+
 ## Certified Möbius decisions and root ordering (2026-12-03)
 
 Root transformation and denominator-cleared polynomial composition return

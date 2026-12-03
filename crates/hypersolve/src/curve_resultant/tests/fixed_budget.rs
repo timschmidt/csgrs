@@ -1,6 +1,9 @@
+//! Admission and terminal reuse for constrained three- and four-variable elimination.
+
 use super::*;
 use crate::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
+/// Reserve 4096 refinements and vary the algebraic promotion allowance.
 fn allowance(promotions: usize) -> WorkBudget {
     WorkBudget {
         refinements: 4096,
@@ -8,6 +11,7 @@ fn allowance(promotions: usize) -> WorkBudget {
     }
 }
 
+/// Use refinement bound −512 with the supplied projected degree cap.
 fn config(max_resultant_degree: usize) -> CurveIntersectionResultantConfig {
     CurveIntersectionResultantConfig {
         min_precision: -512,
@@ -15,6 +19,7 @@ fn config(max_resultant_degree: usize) -> CurveIntersectionResultantConfig {
     }
 }
 
+/// Construct the selected variable squared minus the sum of the other two variables.
 fn quadratic_fiber(axis: TrivariatePolynomialAxis) -> TrivariatePolynomial {
     let mut coefficients = vec![vec![vec![real(0); 3]; 3]; 3];
     for index in 0..3 {
@@ -29,6 +34,7 @@ fn quadratic_fiber(axis: TrivariatePolynomialAxis) -> TrivariatePolynomial {
     TrivariatePolynomial::new(coefficients)
 }
 
+/// Embed the selected variable cubed minus two in the trivariate grid.
 fn cubic_constraint(axis: TrivariatePolynomialAxis) -> TrivariatePolynomial {
     let mut coefficients = vec![vec![vec![real(0); 4]; 4]; 4];
     coefficients[0][0][0] = real(-2);
@@ -38,6 +44,7 @@ fn cubic_constraint(axis: TrivariatePolynomialAxis) -> TrivariatePolynomial {
     TrivariatePolynomial::new(coefficients)
 }
 
+/// Construct w²−x−y−z with w on the fourth tensor axis.
 fn quadratic_fourth_axis_fiber() -> QuadrivariatePolynomial {
     let mut coefficients = vec![vec![vec![vec![real(0); 3]; 2]; 2]; 2];
     coefficients[0][0][0][2] = real(1);
@@ -47,6 +54,8 @@ fn quadratic_fourth_axis_fiber() -> QuadrivariatePolynomial {
     QuadrivariatePolynomial::new(coefficients)
 }
 
+/// Check free degree rejection, promotion denial, exact one-unit retry, and inherited
+/// exhaustion.
 fn assert_admission<R: std::fmt::Debug + PartialEq>(
     project: impl Fn(CurveIntersectionResultantConfig) -> R,
     assert_denied: impl Fn(&R),
@@ -75,6 +84,8 @@ fn assert_admission<R: std::fmt::Debug + PartialEq>(
     );
 }
 
+/// Require terminal operand reuse to spend zero units while honoring earlier
+/// exhaustion.
 fn assert_terminal_reuse<R: std::fmt::Debug + PartialEq>(
     project: impl Fn() -> R,
     assert_denied: impl Fn(&R),
@@ -90,6 +101,8 @@ fn assert_terminal_reuse<R: std::fmt::Debug + PartialEq>(
     assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
 }
 
+/// Compare norm reports across all trivariate axes and the fourth quadrivariate axis
+/// under degree and work limits.
 #[test]
 fn fixed_rank_norms_preserve_both_retained_dimensions_on_exact_budget_retry() {
     let constraint = [real(-2), real(0), real(0), real(1)];
@@ -151,6 +164,7 @@ fn fixed_rank_norms_preserve_both_retained_dimensions_on_exact_budget_retry() {
     );
 }
 
+/// Check charges for intermediate subresultant orders and free reuse at terminal order.
 #[test]
 fn fixed_rank_subresultants_charge_interpolation_and_reuse_terminal_operands() {
     let constraint = [real(-2), real(0), real(0), real(1)];
@@ -301,6 +315,8 @@ fn fixed_rank_subresultants_charge_interpolation_and_reuse_terminal_operands() {
     });
 }
 
+/// Compose norm and remainder under one allowance and verify both reports after a two-
+/// unit retry.
 #[test]
 fn constrained_fiber_gcd_orders_cannot_reset_the_enclosing_allowance() {
     let axis = TrivariatePolynomialAxis::Third;

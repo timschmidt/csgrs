@@ -1,3 +1,5 @@
+//! Shared work accounting for common factors, rational components, and residual equations.
+
 use super::*;
 use crate::bivariate_components::{
     extract_bivariate_system_components, parameter_component_bivariate_polynomial_system_complete,
@@ -5,6 +7,8 @@ use crate::bivariate_components::{
 use crate::trivariate_arithmetic::*;
 use crate::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
+/// Give each factorization attempt 4096 refinements and an explicit promotion
+/// allowance.
 fn allowance(promotions: usize) -> WorkBudget {
     WorkBudget {
         refinements: 4096,
@@ -12,6 +16,7 @@ fn allowance(promotions: usize) -> WorkBudget {
     }
 }
 
+/// Build a ragged bivariate power grid from exact integer rows.
 fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -20,6 +25,8 @@ fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     )
 }
 
+/// Require exhaustion to leave every component and residual field empty without a
+/// determinant failure.
 fn assert_denied(report: &BivariatePolynomialComponentReport) {
     assert_eq!(
         report.status,
@@ -32,6 +39,8 @@ fn assert_denied(report: &BivariatePolynomialComponentReport) {
     assert!(report.determinant_error.is_none());
 }
 
+/// Compare complete rational and implicit component reports on both axes after an exact
+/// one-promotion retry.
 #[test]
 fn common_components_retry_complete_rational_and_implicit_evidence_on_both_axes() {
     for component in [
@@ -83,6 +92,8 @@ fn common_components_retry_complete_rational_and_implicit_evidence_on_both_axes(
     }
 }
 
+/// Track component extraction with a zero equation across nested calls sharing spent
+/// work.
 #[test]
 fn zero_equation_components_and_nested_scopes_do_not_reset_or_double_charge() {
     let zero = polynomial(&[&[0]]);
@@ -136,6 +147,8 @@ fn zero_equation_components_and_nested_scopes_do_not_reset_or_double_charge() {
     );
 }
 
+/// Force the normalized retry and multiply each residual by both recovered factors to
+/// recover the authored equation scales.
 #[test]
 fn axis_factor_extraction_and_normalized_retry_preserve_authored_residuals() {
     let first = polynomial(&[&[1, 2], &[3]]);
@@ -226,6 +239,8 @@ fn axis_factor_extraction_and_normalized_retry_preserve_authored_residuals() {
     assert_eq!(trivial.usage, Default::default());
 }
 
+/// Compare intervals excluding and containing the factor root at two after a one-
+/// promotion retry.
 #[test]
 fn rootless_axis_saturation_distinguishes_exhaustion_from_a_rootful_factor() {
     let factor = polynomial(&[&[-2], &[1]]);
@@ -252,6 +267,8 @@ fn rootless_axis_saturation_distinguishes_exhaustion_from_a_rootful_factor() {
     }
 }
 
+/// Exhaust residual construction after support discovery and require a larger retry to
+/// return both support and residuals.
 #[test]
 fn complete_component_extraction_cannot_publish_support_before_budgeted_residual_work() {
     let factor = polynomial(&[&[-2], &[1]]);
@@ -285,6 +302,8 @@ fn complete_component_extraction_cannot_publish_support_before_budgeted_residual
     assert!(actual.support.is_some());
 }
 
+/// Reconstruct the full trivariate product after retry on each factor axis and check
+/// inherited refinement exhaustion.
 #[test]
 fn trivariate_factor_normalization_discards_partial_content_and_retries_exact_division() {
     let factor = [polynomial(&[&[1, 1], &[1]]), polynomial(&[&[1]])];

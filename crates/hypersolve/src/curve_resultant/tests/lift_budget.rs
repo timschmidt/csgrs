@@ -1,6 +1,9 @@
+//! Degree continuation and shared promotion accounting for cofactor lifts.
+
 use super::*;
 use crate::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
+/// Give the lift attempt 4096 refinements and the requested promotion allowance.
 fn allowance(promotions: usize) -> WorkBudget {
     WorkBudget {
         refinements: 4096,
@@ -8,6 +11,8 @@ fn allowance(promotions: usize) -> WorkBudget {
     }
 }
 
+/// Pair u−t² with a quadratic in u whose leading coefficient optionally vanishes at
+/// t=1.
 fn equations(degree_drop: bool) -> [BivariatePolynomial; 2] {
     [
         if degree_drop {
@@ -22,6 +27,7 @@ fn equations(degree_drop: bool) -> [BivariatePolynomial; 2] {
     ]
 }
 
+/// Check that denied interpolation publishes no maps or determinant failure.
 fn assert_denied(report: &CurveIntersectionParameterLiftReport) {
     assert_eq!(
         report.status,
@@ -31,6 +37,8 @@ fn assert_denied(report: &CurveIntersectionParameterLiftReport) {
     assert!(report.determinant_error.is_none());
 }
 
+/// Compare every cofactor map with the uncapped report after a one-promotion retry,
+/// including a degree-drop fixture.
 #[test]
 fn cofactor_lifts_share_degree_continuation_and_retry_every_exact_map() {
     for degree_drop in [false, true] {
@@ -80,6 +88,8 @@ fn cofactor_lifts_share_degree_continuation_and_retry_every_exact_map() {
     }
 }
 
+/// Project both axes across nested scopes and check that an earlier exhaustion reaches
+/// the lift report.
 #[test]
 fn cofactor_lifts_cannot_reset_an_enclosing_allowance_or_escape_prior_exhaustion() {
     let [first, second] = equations(true);
