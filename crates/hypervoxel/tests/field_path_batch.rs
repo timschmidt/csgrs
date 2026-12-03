@@ -66,7 +66,7 @@ fn field_aggregate_unions_certified_side_table_bounds() {
     assert!(facts.certified_field_bounds_ready);
     let interval = facts.interval.as_ref().unwrap();
     assert_eq!(interval.lower, rf(1, 4));
-    let ball = interval.enclosing_ball();
+    let ball = interval.enclosing_ball().unwrap();
     assert_eq!(ball.center, rf(3, 4));
     assert_eq!(ball.radius, rf(1, 2));
     assert_eq!(facts.missing_records, 0);
@@ -175,9 +175,41 @@ fn field_aggregate_reports_missing_records_and_bounds_as_unknown() {
     assert!(query.missing_bounds.contains(&FieldSampleId(1)));
     assert!(query.missing_records.contains(&FieldSampleId(2)));
     assert!(!query.is_fully_resolved());
+
+    for (x, id) in [(3, 1), (4, 2), (5, 3)] {
+        grid.set(
+            VoxelAddress::new(3, [x, 1, 1]).unwrap(),
+            VoxelCell::field_sample(FieldSampleId(id)),
+        )
+        .unwrap();
+    }
+    side_tables.insert_field_sample(
+        FieldSampleId(3),
+        FieldSampleRecord {
+            label: "bounded".into(),
+            lower: Some(r(-1)),
+            upper: Some(r(2)),
+        },
+    );
+    let partial = FieldAggregateFacts::from_grid(&grid, &side_tables).unwrap();
+    assert_eq!(partial.sample_cell_count, 5);
+    assert_eq!(partial.sample_ids.len(), 3);
+    assert_eq!((partial.missing_bounds, partial.missing_records), (2, 2));
+    assert_eq!(
+        partial.interval,
+        Some(CertifiedFieldInterval {
+            lower: r(-1),
+            upper: r(2)
+        })
+    );
+    assert_eq!(partial.certainty, AggregateCertainty::Unknown);
+    assert!(!partial.certified_field_bounds_ready);
+    let query = query_field_samples(&grid, &side_tables);
+    assert_eq!(query.missing_bounds.len(), 1);
+    assert_eq!(query.missing_records.len(), 1);
 }
 
-/// Require the typed ordering failure for an inverted pair of field bounds.
+/// A proved inversion in the side table is malformed field data.
 #[test]
 fn inverted_field_interval_is_rejected_before_it_can_certify_grid_state() {
     let mut grid = SparseVoxelGrid::new(frame());
@@ -198,8 +230,8 @@ fn inverted_field_interval_is_rejected_before_it_can_certify_grid_state() {
 
     assert!(matches!(
         FieldAggregateFacts::from_grid(&grid, &side_tables),
-        Err(HypervoxelError::UnknownScalarOrdering {
-            field: "inverted field interval"
+        Err(HypervoxelError::InvalidFieldEnvelope {
+            reason: "inverted component interval"
         })
     ));
 }

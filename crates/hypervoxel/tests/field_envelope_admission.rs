@@ -1,9 +1,12 @@
+//! Endpoint order, component shape and composition of scalar, vector and tensor field bounds.
+
 use hyperreal::Real;
 use hypervoxel::{
     AggregateCertainty, CertifiedFieldInterval, CertifiedTensorInterval, CertifiedVectorInterval,
     FieldEnvelopeFacts, HypervoxelError,
 };
 
+/// Construct integer endpoints directly so malformed public inputs reach the consuming operation.
 fn interval(lower: i64, upper: i64) -> CertifiedFieldInterval {
     CertifiedFieldInterval {
         lower: lower.into(),
@@ -11,12 +14,14 @@ fn interval(lower: i64, upper: i64) -> CertifiedFieldInterval {
     }
 }
 
+/// Error shared by the field consumers when endpoint order is provably reversed.
 fn inverted_error() -> HypervoxelError {
     HypervoxelError::InvalidFieldEnvelope {
         reason: "inverted component interval",
     }
 }
 
+/// Reject an inverted vector component even when an earlier hull already contains both endpoints.
 #[test]
 fn reversed_vector_component_is_not_certified() {
     let vector = CertifiedVectorInterval {
@@ -35,6 +40,7 @@ fn reversed_vector_component_is_not_certified() {
     );
 }
 
+/// Reject an inverted tensor cell both as a seed and after a compatible valid tensor.
 #[test]
 fn reversed_tensor_component_is_not_certified() {
     let tensor = CertifiedTensorInterval {
@@ -57,6 +63,7 @@ fn reversed_tensor_component_is_not_certified() {
     );
 }
 
+/// Check missing, excess and overflowing tensor extents before indexing component storage.
 #[test]
 fn missing_tensor_components_are_not_certified() {
     for (rows, cols, count) in [(2, 2, 1), (1, 1, 2), (0, 2, 1), (usize::MAX, 2, 0)] {
@@ -74,6 +81,7 @@ fn missing_tensor_components_are_not_certified() {
     }
 }
 
+/// Invalid endpoints must remain visible when vector dimensions or tensor shapes also differ.
 #[test]
 fn incompatible_shapes_do_not_hide_invalid_components() {
     let valid = CertifiedVectorInterval {
@@ -102,6 +110,8 @@ fn incompatible_shapes_do_not_hide_invalid_components() {
     );
 }
 
+/// The finite scalar comparison budget cannot settle this sine identity. Neither the vector
+/// hull, scalar ball nor field-sample aggregate may publish ordered bounds without a proof.
 #[test]
 fn undecided_component_order_remains_explicit() {
     // The existing affine-enclosure regression uses this exact sine identity
@@ -122,8 +132,33 @@ fn undecided_component_order_remains_explicit() {
             field: "vector/tensor component order"
         })
     );
+    assert_eq!(
+        vector.components[0].enclosing_ball(),
+        Err(HypervoxelError::UnknownScalarOrdering {
+            field: "field ball interval"
+        })
+    );
+    let id = hypervoxel::FieldSampleId(1);
+    let mut table = hypervoxel::VoxelSideTables::default();
+    table.insert_field_sample(
+        id,
+        hypervoxel::FieldSampleRecord {
+            label: "unresolved order".into(),
+            lower: Some(vector.components[0].lower.clone()),
+            upper: Some(Real::zero()),
+        },
+    );
+    let cell = hypervoxel::VoxelCell::field_sample(id);
+    assert_eq!(
+        hypervoxel::FieldAggregateFacts::from_cells([&cell], &table),
+        Err(HypervoxelError::UnknownScalarOrdering {
+            field: "field interval"
+        })
+    );
 }
 
+/// Compare 225 component hulls with integer minima and maxima and consume each result
+/// as the input to another vector and tensor aggregation.
 #[test]
 fn independent_integer_hulls_remain_valid_subsequent_operands() {
     let mut cases = 0;
@@ -164,6 +199,7 @@ fn independent_integer_hulls_remain_valid_subsequent_operands() {
     assert_eq!(cases, 225);
 }
 
+/// Distinguish an empty input sequence from an observed vector or tensor with no components.
 #[test]
 fn zero_dimensional_envelopes_and_absent_envelopes_remain_distinct() {
     let absent = FieldEnvelopeFacts::from_envelopes([], []).unwrap();
@@ -185,6 +221,7 @@ fn zero_dimensional_envelopes_and_absent_envelopes_remain_distinct() {
     }
 }
 
+/// Edit an admitted vector into an invalid interval, then repair it and retry on the same object.
 #[test]
 fn source_mutation_requires_new_validation_and_failure_preserves_input() {
     let mut vector = CertifiedVectorInterval {
@@ -208,4 +245,20 @@ fn source_mutation_requires_new_validation_and_failure_preserves_input() {
             .unwrap()
             .certified_envelope_ready
     );
+}
+
+/// Reconstruct each endpoint from the ball, then invert the interval and retry after a
+/// singleton repair. Every call must check the current public fields.
+#[test]
+fn enclosing_ball_rechecks_public_bounds() {
+    let mut bounds = interval(-2, 1);
+    let ball = bounds.enclosing_ball().unwrap();
+    assert_eq!(&ball.center - &ball.radius, bounds.lower);
+    assert_eq!(&ball.center + &ball.radius, bounds.upper);
+    bounds.lower = 2.into();
+    assert_eq!(bounds.enclosing_ball(), Err(inverted_error()));
+    bounds.upper = bounds.lower.clone();
+    let point = bounds.enclosing_ball().unwrap();
+    assert_eq!(point.center, bounds.lower);
+    assert_eq!(point.radius, Real::zero());
 }

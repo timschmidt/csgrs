@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Checked Hypervoxel field balls (2026-12-03)
+
+`CertifiedFieldInterval::enclosing_ball()` now returns
+`HypervoxelResult<CertifiedFieldBall>`. Use `interval.enclosing_ball()?` to
+propagate a failed order check. Ordered endpoints give the same exact midpoint
+and half-width, including zero radius for a singleton. The method rechecks
+the public endpoints on every call.
+
+A proved inversion in a scalar field-sample record now yields
+`HypervoxelError::InvalidFieldEnvelope` when building an aggregate, as it
+does for vector and tensor components. An unresolved comparison still yields
+`HypervoxelError::UnknownScalarOrdering`.
+
 ## Represented-root comparisons and coordinate ownership (2026-12-03)
 
 Direct, refinement and difference comparisons in Hypersolve now report

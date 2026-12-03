@@ -15,7 +15,8 @@ use crate::{
     VoxelCell, VoxelPayload, VoxelSideTables,
 };
 
-/// Certified scalar interval accumulated from field-sample records.
+/// Closed scalar bounds for one field component. Aggregate constructors certify the endpoint
+/// order. Callers can also construct or edit the endpoints directly.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedFieldInterval {
     /// Certified lower bound.
@@ -24,12 +25,13 @@ pub struct CertifiedFieldInterval {
     pub upper: Real,
 }
 
-/// Certified scalar ball derived from an interval.
+/// Scalar midpoint and radius. [`CertifiedFieldInterval::enclosing_ball`] establishes
+/// a nonnegative radius from ordered bounds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedFieldBall {
     /// Exact ball center.
     pub center: Real,
-    /// Exact non-negative radius.
+    /// Exact radius. Direct construction or mutation must preserve nonnegativity.
     pub radius: Real,
 }
 
@@ -52,16 +54,28 @@ pub struct CertifiedTensorInterval {
 }
 
 impl CertifiedFieldInterval {
-    /// Returns the exact midpoint/radius ball enclosing this interval.
+    /// Return the exact midpoint and half-width after checking the current endpoints.
+    /// A singleton has radius zero. Inverted bounds yield
+    /// [`HypervoxelError::InvalidFieldEnvelope`]. An unresolved comparison at the
+    /// field precision limit yields [`HypervoxelError::UnknownScalarOrdering`].
     ///
-    /// Interval-to-ball conversion is a certified enclosure transform: it does
-    /// not interpret the scalar as a physical law, and it never samples the
-    /// value as a primitive float.
-    pub fn enclosing_ball(&self) -> CertifiedFieldBall {
+    /// ```
+    /// use hypervoxel::{CertifiedFieldInterval, HypervoxelResult};
+    ///
+    /// # fn main() -> HypervoxelResult<()> {
+    /// let interval = CertifiedFieldInterval { lower: (-1).into(), upper: 3.into() };
+    /// let ball = interval.enclosing_ball()?;
+    /// assert_eq!(&ball.center - &ball.radius, interval.lower);
+    /// assert_eq!(&ball.center + &ball.radius, interval.upper);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn enclosing_ball(&self) -> HypervoxelResult<CertifiedFieldBall> {
+        validate_field_bounds(&self.lower, &self.upper, "field ball interval")?;
         let half = Real::from(hyperreal::Rational::fraction(1, 2).unwrap());
         let center = (&self.lower + &self.upper) * &half;
         let radius = (&self.upper - &self.lower) * &half;
-        CertifiedFieldBall { center, radius }
+        Ok(CertifiedFieldBall { center, radius })
     }
 }
 
@@ -78,11 +92,12 @@ pub struct FieldAggregateFacts {
     pub has_field_samples: bool,
     /// Distinct sample IDs observed.
     pub sample_ids: BTreeSet<FieldSampleId>,
-    /// Union interval when every referenced sample has certified bounds.
+    /// Interval hull of records with both bounds present, or `None` if no record contributed.
+    /// When samples are missing, this hull covers only the contributing records.
     pub interval: Option<CertifiedFieldInterval>,
-    /// Number of referenced sample IDs without side-table records.
+    /// Number of field-sample cells whose ID has no side-table record. Repeated references count separately.
     pub missing_records: usize,
-    /// Number of records with absent lower or upper bounds.
+    /// Number of field-sample cells whose record lacks either endpoint. Repeated references count separately.
     pub missing_bounds: usize,
     /// Certainty of the aggregate interval.
     pub certainty: AggregateCertainty,
@@ -109,9 +124,9 @@ pub struct FieldEnvelopeFacts {
     /// vector/tensor field has a certified envelope. This flag keeps an empty
     /// iterator from being promoted into object evidence.
     pub has_envelopes: bool,
-    /// Union of vector component intervals when dimensions are consistent.
+    /// Componentwise hull of vectors matching the first vector's dimension, when any vector was supplied.
     pub vector_interval: Option<CertifiedVectorInterval>,
-    /// Union of tensor component intervals when shapes are consistent.
+    /// Componentwise hull of tensors matching the first tensor's shape, when any tensor was supplied.
     pub tensor_interval: Option<CertifiedTensorInterval>,
     /// Number of envelopes with incompatible vector dimensions or tensor shapes.
     pub incompatible_shapes: usize,
@@ -215,7 +230,9 @@ impl FieldSampleQuery {
 }
 
 impl FieldAggregateFacts {
-    /// Builds field aggregate facts from cells and side tables.
+    /// Accumulate the interval hull over complete field-sample records, checking each pair of
+    /// endpoints. Missing records or bounds qualify the aggregate as unknown. A proved inversion
+    /// is an invalid envelope, and an unresolved comparison returns an ordering error.
     pub fn from_cells<'a>(
         cells: impl IntoIterator<Item = &'a VoxelCell>,
         side_tables: &VoxelSideTables,
@@ -240,11 +257,7 @@ impl FieldAggregateFacts {
                 missing_bounds += 1;
                 continue;
             };
-            if certified_cmp(lower, upper, "field interval")? == Ordering::Greater {
-                return Err(HypervoxelError::UnknownScalarOrdering {
-                    field: "inverted field interval",
-                });
-            }
+            validate_field_bounds(lower, upper, "field interval")?;
 
             match &mut interval {
                 Some(current) => {
@@ -294,7 +307,8 @@ impl FieldAggregateFacts {
     }
 }
 
-/// Queries field-sample references over explicitly stored sparse cells.
+/// Collect distinct field-sample IDs and check record and endpoint presence over explicitly
+/// stored cells. Endpoint order is checked when constructing [`FieldAggregateFacts`].
 pub fn query_field_samples(
     grid: &SparseVoxelGrid,
     side_tables: &VoxelSideTables,
@@ -324,6 +338,7 @@ pub fn query_field_samples(
     }
 }
 
+/// Request certified order down to dyadic precision −128 and retain the comparison context on failure.
 fn certified_cmp(left: &Real, right: &Real, field: &'static str) -> HypervoxelResult<Ordering> {
     match left.certified_cmp_until(right, -128) {
         CertifiedRealOrdering::Known { ordering, .. } => Ok(ordering),
@@ -333,22 +348,30 @@ fn certified_cmp(left: &Real, right: &Real, field: &'static str) -> HypervoxelRe
     }
 }
 
-fn validate_components(components: &[CertifiedFieldInterval]) -> HypervoxelResult<()> {
-    for component in components {
-        if certified_cmp(
-            &component.lower,
-            &component.upper,
-            "vector/tensor component order",
-        )? == Ordering::Greater
-        {
-            return Err(HypervoxelError::InvalidFieldEnvelope {
-                reason: "inverted component interval",
-            });
-        }
+/// Admit a closed field interval after proving its lower bound is at most its upper bound.
+fn validate_field_bounds(lower: &Real, upper: &Real, field: &'static str) -> HypervoxelResult<()> {
+    if certified_cmp(lower, upper, field)? == Ordering::Greater {
+        return Err(HypervoxelError::InvalidFieldEnvelope {
+            reason: "inverted component interval",
+        });
     }
     Ok(())
 }
 
+/// Check all components before admitting the shape to its aggregate.
+fn validate_components(components: &[CertifiedFieldInterval]) -> HypervoxelResult<()> {
+    for component in components {
+        validate_field_bounds(
+            &component.lower,
+            &component.upper,
+            "vector/tensor component order",
+        )?;
+    }
+    Ok(())
+}
+
+/// Extend the hull of equal-shaped, validated components. The caller discards the local
+/// aggregate if either endpoint comparison is unresolved.
 fn merge_components(
     current: &mut [CertifiedFieldInterval],
     next: &[CertifiedFieldInterval],

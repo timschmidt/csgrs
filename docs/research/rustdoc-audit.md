@@ -41527,10 +41527,50 @@ existing manifest warnings for Hypercurve's optional comparative benchmark
 dependencies. Formatting and the 15 audit-tool tests passed. The repository
 inventory observed 4,643 tracked paths, including 3,050 Rust files.
 
+## Hypervoxel field interval admission and ball conversion (2026-12-03)
+
+Reviewed the scalar, vector and tensor records, hull accumulation, grid queries
+and comparison helpers in `crates/hypervoxel/src/field.rs`. The current vector
+and tensor path validates public fields before constructing even the first
+hull. Scalar ball conversion lacked that check. The original method returned
+a radius of −1/2 for public bounds 2 and 1. It now checks the same endpoint
+invariant as vector and tensor admission before returning the exact midpoint
+and half-width. The public signature is fallible. Inverted bounds give
+`InvalidFieldEnvelope` and an unresolved comparison gives
+`UnknownScalarOrdering`. Scalar side-table aggregation uses the same
+distinction. Its hull can contain partial information when records are
+missing. Its two missing counts measure cell references, while the separate
+presence query counts distinct IDs.
+
+The cases in `crates/hypervoxel/tests/field_envelope_admission.rs` exercise
+ball reconstruction, mutation, a singleton retry and an undecidable scalar
+identity at all three consumers. The mixed side-table fixture in
+`crates/hypervoxel/tests/field_path_batch.rs` verifies the hull of the single
+contributing record among five references, its unknown certainty and the
+different per-cell and per-ID counts. The public method example composes the
+result with endpoint reconstruction. Private all-feature host Rustdoc JSON
+attaches docs to all 46 ordinary declarations in the field module. It also
+emits 22 derived members.
+
+Continued the historical progress review through the interval rounding and
+resource boundary section. Recomputed the 904-file voxel-envelope manifest
+and 177-file rounding-boundary manifest. The historical native consumer
+exceeded its executable and named-code caps by 368 and 325 bytes under both
+comparisons. The separate interval record reported 4,695 of 4,740 lines and
+9,333 of 9,891 regions covered, with no instrumented branches. The production
+trigonometry executable had identical bytes in its controls. These measurements
+refer to the archived source and toolchains.
+
+The all-feature Hypervoxel run passed eight library tests, nine envelope tests
+and 17 field and path tests. Both integration suites also passed on 32-bit
+WASI Preview 1. The public ball example compiled and ran. The HyperSDF voxel
+enclosure and frame suites passed all 23 tests. The Hypervoxel private HTML
+build, all-feature all-target Clippy and nested-workspace formatting passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: envelope result ownership rejected above its native code cap”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-17 UTC: Jacobian context bug reproduced; repairs rejected on stack”.
 Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `CubicLineTangent2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
