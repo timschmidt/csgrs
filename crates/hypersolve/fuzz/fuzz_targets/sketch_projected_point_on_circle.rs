@@ -1,3 +1,4 @@
+//! Check positive-radius incidence at varying heights in a translated XY frame.
 #![no_main]
 
 use hyperreal::Real;
@@ -48,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 3);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)

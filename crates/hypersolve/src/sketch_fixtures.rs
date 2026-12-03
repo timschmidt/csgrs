@@ -185,7 +185,7 @@ fn constraint_coverage_2d_fixture() -> SketchCompatibilityFixture {
         kind: SketchCompatibilityFixtureKind::ConstraintCoverage2D,
         source: "Hyper-authored 2D SolveSpace-style constraint fixture",
         sketch,
-        expected_generated_rows: 6,
+        expected_generated_rows: 7,
     }
 }
 

@@ -20,7 +20,10 @@ use crate::{CircuitError, CircuitParameter, ComponentId, LinearMnaSystem, MnaUnk
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResidualInputKind {
     /// Net voltage or branch current, retaining the original MNA identity.
-    Unknown(MnaUnknown),
+    Unknown(
+        /// Net or branch whose value occupies this input slot.
+        MnaUnknown,
+    ),
     /// Component parameter with nominal value, units and authored provenance.
     /// Its admitted interval is supplied on each enclosure query; a restricted
     /// operating region need not contain the nominal value.
@@ -45,9 +48,15 @@ pub struct ResidualInput {
 #[derive(Clone, Debug)]
 pub enum ResidualError {
     /// Original circuit validation failure (including malformed dense MNA shape).
-    Circuit(CircuitError),
+    Circuit(
+        /// Validation error from the MNA snapshot.
+        CircuitError,
+    ),
     /// Original graph, domain, regularity, native arithmetic or resource failure.
-    Expression(ExpressionError),
+    Expression(
+        /// Cause returned by the source graph or its interval evaluator.
+        ExpressionError,
+    ),
     /// Metadata count differs from the source input or output count.
     MetadataCount {
         /// True for input metadata; false for equation labels.
@@ -74,11 +83,13 @@ pub enum ResidualError {
     },
 }
 impl fmt::Display for ResidualError {
+    /// Format the variant and its fields with the circuit residual context.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "circuit residual: {self:?}")
     }
 }
 impl std::error::Error for ResidualError {
+    /// Expose the original circuit or expression error when a lower layer failed.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Circuit(error) => Some(error),
@@ -88,15 +99,20 @@ impl std::error::Error for ResidualError {
     }
 }
 impl From<ExpressionError> for ResidualError {
+    /// Preserve the graph failure for callers inspecting the error chain.
     fn from(error: ExpressionError) -> Self {
         Self::Expression(error)
     }
 }
 
+/// Bind the generated derivative program to the circuit identities used to interpret its rows and columns.
 #[derive(Debug)]
 struct ResidualData {
+    /// Exact source together with derivatives demanded for every input in binding order.
     jacobian: JacobianProgram,
+    /// Validated unknown or component parameter associated with each source symbol.
     inputs: Vec<ResidualInput>,
+    /// Authored labels for the residual outputs, in row order.
     equations: Vec<String>,
 }
 
@@ -108,7 +124,10 @@ struct ResidualData {
 /// and cached derivatives are not proof. Metadata is an authored association, not
 /// certification that external circuit equations or units were authored correctly.
 #[derive(Clone, Debug)]
-pub struct CircuitResidualProgram(Arc<ResidualData>);
+pub struct CircuitResidualProgram(
+    /// Shared immutable association retained by every enclosure issued for this program.
+    Arc<ResidualData>,
+);
 impl CircuitResidualProgram {
     /// Associate a validated source with ordered circuit input and equation metadata.
     ///
@@ -196,8 +215,8 @@ impl CircuitResidualProgram {
     ///
     /// Uses Hypersolve's sufficient full-domain continuity/C1 checks. Conservative
     /// guard failure does not prove the actual function undefined. `precision` is
-    /// grid spacing, not a final-width target. Native arithmetic uses `arithmetic`;
-    /// graph and adapter traversal share `graph`. No partial certificate is published
+    /// the base-two exponent of the outward rounding grid. Native arithmetic uses `arithmetic`.
+    /// Expression and adapter traversal share `graph`. No partial certificate is published
     /// on failure, and failed attempts do not change this source or cache a decision.
     pub fn enclose(
         &self,
@@ -245,7 +264,7 @@ pub enum ResidualDisposition {
     Empty,
     /// This residual excludes zero throughout the product, proving no common root.
     Excluded {
-        /// Equation index in the retained circuit metadata.
+        /// Index of the first residual in equation order whose enclosure omits zero.
         equation: usize,
     },
     /// No residual excludes zero. This does not prove a root exists or is unique.
@@ -255,8 +274,11 @@ pub enum ResidualDisposition {
 /// Circuit metadata and lower-layer full-domain residual/Jacobian proof.
 #[derive(Clone, Debug)]
 pub struct CircuitResidualEnclosure {
+    /// Handle to the source and circuit identities used by this query.
     circuit: CircuitResidualProgram,
+    /// Full-domain ranges and their derivative evidence over the supplied arguments.
     evidence: RegularJacobianEnclosure,
+    /// Result of scanning residuals in equation order after successful enclosure.
     disposition: ResidualDisposition,
 }
 impl CircuitResidualEnclosure {

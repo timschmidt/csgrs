@@ -76,14 +76,21 @@ fn sketch_problem_lowers_semantic_constraints_to_exact_replay_rows() {
 
     assert!(report.all_generated());
     assert_eq!(report.problem.variables.len(), 7);
-    assert_eq!(report.problem.constraints.len(), 5);
+    assert_eq!(report.problem.constraints.len(), 6);
     assert_eq!(
         report
             .rows
             .iter()
             .map(|row| row.constraint)
             .collect::<Vec<_>>(),
-        vec![coincidence, coincidence, length, horizontal, incidence]
+        vec![
+            coincidence,
+            coincidence,
+            length,
+            horizontal,
+            incidence,
+            incidence
+        ]
     );
     assert_eq!(
         report.rows[2].strategy,
@@ -239,6 +246,7 @@ fn sketch_family_builders_report_strategy_and_lower_to_matching_rows() {
             length.handle,
             horizontal.handle,
             incidence.handle,
+            incidence.handle,
         ]
     );
     assert_eq!(
@@ -385,7 +393,7 @@ fn sketch_point_on_circle_constraints_retain_exact_and_radial_forms() {
 
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::SquaredCircleIncidencePolynomial
@@ -2749,7 +2757,7 @@ fn compatibility_entity_catalog_arc_is_on_its_circle() {
     fixture
         .sketch
         .add_point_on_circle("end on circle", arc.end, circle);
-    assert!(replay_sketch_compatibility_fixture(&fixture).is_certified_fixture(2));
+    assert!(replay_sketch_compatibility_fixture(&fixture).is_certified_fixture(4));
 }
 
 #[test]
@@ -7816,7 +7824,7 @@ fn sketch_projected_point_on_circle_replays_workplane_and_incidence_rows() {
     );
 
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 4);
+    assert_eq!(lowered.problem.constraints.len(), 6);
     assert_eq!(
         lowered
             .rows
@@ -7826,7 +7834,7 @@ fn sketch_projected_point_on_circle_replays_workplane_and_incidence_rows() {
                     || row.strategy == Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
             })
             .count(),
-        4
+        6
     );
     assert_eq!(
         lowered.rows.last().unwrap().status,
@@ -7845,13 +7853,13 @@ fn sketch_projected_point_on_circle_replays_workplane_and_incidence_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[4].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial

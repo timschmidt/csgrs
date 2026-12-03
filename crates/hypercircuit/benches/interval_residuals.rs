@@ -8,21 +8,39 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
-use std::{hint::black_box, time::Instant};
+use std::{
+    hint::black_box,
+    time::{Duration, Instant},
+};
+/// Start a fresh graph budget with 100,000 stage entries and ten million work units.
 fn g() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Allow up to 4,096 magnitude bits per arithmetic stage and 100 million cumulative work units.
 fn a() -> DyadicBudget {
     DyadicBudget::new(4096, 100_000_000)
 }
+/// Construct the closed interval between the two integer endpoints scaled by the given power of two.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Format both nanosecond fields from the same completed trial. The caller supplies a positive iteration count.
+fn timing_row(mode: &str, iterations: u32, duration: Duration) -> String {
+    let total = duration.as_nanos();
+    let per_operation = total / u128::from(iterations);
+    format!("{mode}: iterations={iterations} total_ns={total} ns_per_operation={per_operation}")
+}
+
+/// Check the complete resistor enclosure, then time preparation, prepared queries and their combination separately.
 fn main() {
     let iterations: u32 = std::env::var("CIRCUIT_RESIDUAL_ITERATIONS")
         .map(|v| v.parse().unwrap())
         .unwrap_or(2_000);
     assert!(iterations > 0);
+    assert_eq!(
+        timing_row("prepare", 2, Duration::from_nanos(7)),
+        "prepare: iterations=2 total_ns=7 ns_per_operation=3"
+    );
     let v = Expr::anonymous_symbol(SymbolId(9));
     let r = Expr::anonymous_symbol(SymbolId(2));
     let source = ExpressionProgram::compile(
@@ -116,10 +134,6 @@ fn main() {
                 drop(black_box(result));
             }
         }
-        println!(
-            "{mode}: iterations={iterations} total_ns={} ns_per_operation={}",
-            start.elapsed().as_nanos(),
-            start.elapsed().as_nanos() / u128::from(iterations)
-        );
+        println!("{}", timing_row(mode, iterations, start.elapsed()));
     }
 }

@@ -39357,10 +39357,79 @@ declarations of 1,167/1,167 for the sketch owner, 104/104 for the builders and
 without attached local prose number 237, six and three. Repository-wide
 semantic review and configuration coverage remain open.
 
+## Circle incidence, candidate rows and circuit residual enclosures (3 December 2026)
+
+On `856f99ce7`, a query displaced by (3, 4) from a circle center passed
+candidate replay after rebinding radius 5 to −5. An authored radius of −5
+also received a construction certificate. With a spatial center in a planar
+circle the diagnostic attributed the dimension error to the valid query.
+
+Hypersolve owns the residual and operand diagnostics (P6, P11, P19).
+The squared equation and the unsquared radius sign now travel together.
+The projected constraint checks both in workplane coordinates after the frame
+check. Candidate replay at zero radius selects the center. Construction
+preflight separately classifies the collapsed circle as degenerate.
+
+| Reviewed scope | Evidence |
+| --- | --- |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/src/sketch_builders.rs` | Traced planar and projected circle incidence from the builders through operand resolution, proof forms, lowering and replay. Planar proposal position and projected frame order are preserved. Continue the sketch review at `PointOnArc2`. |
+| `crates/hypersolve/src/model.rs` | Whole file. Checked variable and symbol identity, inclusive update bounds, the five unweighted sign relations, weighted proposals, source row indexing and structural analysis against their consumers. The append helper assumes the new variable index fits in 32 bits. |
+| `crates/hypersolve/tests/sketch_circle_incidence_domains.rs` | Whole file. Tests check negative source and rebound radii, replay after restoring the source, zero radius on and off center, projected height independence, and the handle on invalid planar input. |
+| `crates/hypersolve/src/sketch_fixtures.rs`, `crates/hypersolve/tests/smoke.rs` and `crates/hypersolve/tests/residual_props.rs` | Checked the affected compatibility fixtures, row ordering, independent integer radius values, squared equations and retained proposals. The built-in five-constraint planar fixture now has seven proof rows. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_circle.rs` | Whole file. Checked its signed integer decoder, absolute positive radius, translated workplane, frame, point projection, proof form and candidate replay. Ran three fixed packets including signed 16-bit extrema. |
+| `crates/hypercircuit/src/residual.rs` | Whole file. Checked identity and slot validation, immutable source and metadata retention, dense MNA construction, budget charging, error chaining and the first residual whose interval excludes zero. A zero-containing enclosure leaves existence unresolved. |
+| `crates/hypercircuit/tests/interval_residuals.rs` | Whole file. Checked analytic derivatives and exact corner values, stamp order, empty products, source reconstruction, guards, algebraic coefficients, measured final-work cutoff, cancellation, retry and zero-dispatch getters. A new three-equation case checks exclusion at a nonzero row index. |
+| `crates/hypercircuit/benches/interval_residuals.rs` | Whole file. A one-iteration preparation trial printed 78,991 ns total and 79,316 ns per operation because it read the clock twice. The reporting function now accepts one duration. The seven-nanosecond fixture checks integer division and all three emitted rows agreed with their totals in a seven-iteration run. |
+
+Verified the circuit residual archive at
+`861b707f7313f24c54b1f77c7e6703c910575217` against its tracked manifest
+(88 files, 1,485,121 bytes). The three 10,000-iteration trial logs give
+7,245–7,262 ns for preparation, 14,808–14,845 ns for a prepared query and
+27,287–27,305 ns for preparation plus query, using the published integer
+means. The observer reports zero incremental live bytes after each drop and
+101 graph and 21,676 native work units for the retained query. These are
+historical measurements.
+
+The all-feature private compiler inventory reports attached documentation on
+1,171/1,171 sketch declarations, 104/104 builder declarations, 28/28 fixture
+declarations, 33/33 model declarations and 51/51 circuit residual declarations.
+The three authored circuit trait methods also carry docs. Compiler-derived
+members without attached prose total 237, 6, 7, 17 and 17 respectively.
+
+Across the complete host all-feature libraries, Hypersolve has attached prose
+on 5,561 of 6,635 declarations and 100 of 196 authored trait members.
+Hypercircuit has 5,415 of 8,732 and 8 of 144 respectively. Compiler-derived
+members are counted separately. The largest remaining declaration gaps in
+these inventories are 144 in `crates/hypersolve/src/algebraic_fiber.rs` and
+328 in `crates/hypercircuit/src/authoring.rs`. These item counts identify
+remaining work. They do not measure completed semantic review.
+
+Locked offline Cargo metadata resolved 71 of the 76 indexed manifests into
+39 workspaces and 1,394 targets, including 803 integration-test targets.
+Read the five remaining manifests and checked their source entry points.
+The native measurement harness adds a library, two probes and two tests.
+The native FOC harness adds a library, three probes and two tests. Each has
+a separate Wasm library, and the OpenSCAD worker adds a binary. These 14
+targets remain in scope. Their external sibling dependencies were absent
+from this checkout.
+
+Native checks passed 217 smoke tests, 131 properties, four circle regressions,
+seven preflight cases, nine tests of residual certainty and numerical proposals,
+137 sketch benchmark callbacks, and the dispatch trace. Circuit tests passed
+all twelve all-feature cases, including child-process reconstruction, and
+eleven with only interval residuals enabled. WASI Preview 1 passed the four
+circle and eleven circuit cases. The host supplied the definition payload to
+the WASI replay process. Focused Clippy, warning-denied private docs and
+fixed-input projected-circle fuzz replay passed. Inspected private HTML for the
+model, circle proof forms, circuit metadata and all 30 top-level functions in
+the two regression suites and the circuit benchmark. The supporting-target
+renders used Cargo’s dependency and feature arguments with test attributes
+removed in scratch copies.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Circuit residual/Jacobian consumer”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Continuous point-mass flow consumer”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

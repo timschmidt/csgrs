@@ -691,11 +691,10 @@ pub mod incidence {
         }
     }
 
-    /// Add a point-on-circle relation represented by squared incidence.
+    /// Require the distance between a planar point and circle center to equal the retained radius.
     ///
-    /// The squared-radius residual avoids introducing a square root into the
-    /// proof obligation; nonnegative-radius policy remains an explicit domain
-    /// or sketch constraint instead of a hidden tolerance test.
+    /// [`SketchConstraintKind::PointOnCircle`] replays the squared-distance equation and
+    /// checks the unsquared radius sign. At radius zero, only the center satisfies both rows.
     pub fn point_on_circle(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -735,13 +734,11 @@ pub mod incidence {
         }
     }
 
-    /// Add a projected 3D point-on-2D-circle incidence relation.
+    /// Require a spatial point’s workplane projection to lie on a planar circle.
     ///
-    /// The 3D point is projected through the retained workplane origin and
-    /// unit frame before replaying the exact 2D circle incidence row. This is
-    /// a 3D/workplane incidence package, not a sampled projection: the
-    /// workplane unit guard is part of the proof boundary in the exact sense, and
-    /// the axes follow the unit-quaternion rotation matrix.
+    /// [`SketchConstraintKind::ProjectedPointOnCircle3`] checks the workplane’s unit quaternion,
+    /// projects relative to its origin and checks planar distance and the unsquared radius sign.
+    /// Displacement normal to the plane leaves membership unchanged.
     pub fn projected_point_on_circle3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

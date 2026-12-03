@@ -1,3 +1,4 @@
+//! Verify circuit identity, residual and derivative bounds, and explicit failures on dyadic domains.
 #![cfg(feature = "interval-residuals")]
 use hypercircuit::{
     CircuitError, CircuitParameter, ComponentId, LinearMnaSystem, LinearStamp, MnaUnknown, NetId,
@@ -14,24 +15,30 @@ use hypersolve::{
     work_budget::CancellationToken,
 };
 
+/// Start a fresh graph budget with 100,000 stage entries and ten million work units.
 fn g() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Allow up to 4,096 magnitude bits per arithmetic stage and 100 million cumulative work units.
 fn a() -> DyadicBudget {
     DyadicBudget::new(4096, 100_000_000)
 }
+/// Construct the closed interval between the two integer endpoints scaled by the given power of two.
 fn d(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
 }
+/// Construct the validated net identity used by a fixture.
 fn net(name: &str) -> NetId {
     NetId::new(name).unwrap()
 }
+/// Associate a source symbol with the voltage of the named net.
 fn unknown(symbol: u32, name: &str) -> ResidualInput {
     ResidualInput {
         symbol: SymbolId(symbol),
         kind: ResidualInputKind::Unknown(MnaUnknown::NetVoltage(net(name))),
     }
 }
+/// Bind the named resistance parameter on R1 with its nominal value, unit and supplier attribution.
 fn parameter(symbol: u32, name: &str) -> ResidualInput {
     ResidualInput {
         symbol: SymbolId(symbol),
@@ -46,9 +53,11 @@ fn parameter(symbol: u32, name: &str) -> ResidualInput {
         },
     }
 }
+/// Compile residual outputs with the caller’s explicit binding order.
 fn source(outputs: &[Expr], bindings: &[SymbolId]) -> ExpressionProgram {
     ExpressionProgram::compile(outputs, bindings, &mut g()).unwrap()
 }
+/// Build the residual V/R − 1 with the voltage bound before the uncertain resistance.
 fn resistor() -> CircuitResidualProgram {
     // Intentionally unsorted source bindings: V and R, never inferred from ids.
     let v = Expr::anonymous_symbol(SymbolId(9));
@@ -62,6 +71,7 @@ fn resistor() -> CircuitResidualProgram {
     .unwrap()
 }
 
+/// Check exact corner derivatives and containment of the analytical derivative range on a resistance box.
 #[test]
 fn tolerance_source_has_independent_residual_derivatives_and_no_false_root_claim() {
     let program = resistor();
@@ -121,6 +131,7 @@ fn tolerance_source_has_independent_residual_derivatives_and_no_false_root_claim
     }
 }
 
+/// Compare singleton enclosures with exact point replay and mutate the original system after issuing the snapshot.
 #[test]
 fn mna_lowering_retains_exact_equations_unknown_order_and_snapshot_identity() {
     let stamps = [LinearStamp::Conductance {
@@ -170,6 +181,7 @@ fn mna_lowering_retains_exact_equations_unknown_order_and_snapshot_identity() {
     );
 }
 
+/// Stamp five device families together and check the resulting affine residuals and constant Jacobian.
 #[test]
 fn all_linear_stamp_families_share_existing_mna_authority() {
     use hypercircuit::BranchId;
@@ -250,6 +262,7 @@ fn all_linear_stamp_families_share_existing_mna_authority() {
     );
 }
 
+/// Differentiate repeated uses of the same resistance, then enclose the generated derivative program as a new source.
 #[test]
 fn parameter_occurrences_share_one_symbol_and_generated_source_is_consumable() {
     let r = Expr::anonymous_symbol(SymbolId(2));
@@ -304,6 +317,7 @@ fn parameter_occurrences_share_one_symbol_and_generated_source_is_consumable() {
     );
 }
 
+/// Reject mismatched slots, duplicate identities, malformed matrices and incorrect argument counts at their owning layer.
 #[test]
 fn invalid_metadata_and_mna_shapes_do_not_become_empty_success() {
     let raw = source(&[Expr::int(1)], &[SymbolId(9), SymbolId(2)]);
@@ -384,6 +398,7 @@ fn invalid_metadata_and_mna_shapes_do_not_become_empty_success() {
     ));
 }
 
+/// Check empty inputs, a zero-dimensional domain, and systems with zero rows or a constant inconsistent equation.
 #[test]
 fn empty_unit_and_zero_equation_products_remain_distinct() {
     let report = resistor()
@@ -452,6 +467,7 @@ fn empty_unit_and_zero_equation_products_remain_distinct() {
     );
 }
 
+/// Exercise the quotient pole and logarithm domain boundary and check the inverse diode law at regular inputs.
 #[test]
 fn nonlinear_guards_and_typed_causes_survive() {
     use std::error::Error;
@@ -506,6 +522,7 @@ fn nonlinear_guards_and_typed_causes_survive() {
     );
 }
 
+/// Exercise stage and work limits, including the final charge, then retry the unchanged source after cancellation.
 #[test]
 fn graph_native_limits_cancellation_and_retry_preserve_original_source() {
     let program = resistor();
@@ -554,8 +571,10 @@ fn graph_native_limits_cancellation_and_retry_preserve_original_source() {
     );
 }
 
+/// Send exact matrix and interval data to a child that rebuilds the enclosure and rejects a malformed graph output.
 #[test]
 fn definitions_rebuild_in_a_fresh_process_without_live_evidence() {
+    /// Carries the four signed integers used by the replay child.
     const MARKER: &str = "HYPERCIRCUIT_RESIDUAL_REPLAY_CHILD";
     if let Some(payload) = std::env::var_os(MARKER) {
         // Fixture wire format: exact signed-integer A,b and dyadic endpoints.
@@ -612,6 +631,7 @@ fn definitions_rebuild_in_a_fresh_process_without_live_evidence() {
     );
 }
 
+/// Read all retained evidence under dispatch tracing and check that the getters issue zero scalar decisions.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn proof_getters_preserve_zero_dispatch() {
@@ -630,6 +650,7 @@ fn proof_getters_preserve_zero_dispatch() {
     assert!(hyperreal::dispatch_trace::snapshot().is_empty());
 }
 
+/// Enclose a positive square-root coefficient, verify its defining square bounds and retry construction with fresh work.
 #[test]
 fn construction_cutoffs_and_algebraic_coefficients_keep_exact_source() {
     let root = Real::from(2).sqrt().unwrap();
@@ -683,5 +704,23 @@ fn construction_cutoffs_and_algebraic_coefficients_keep_exact_source() {
             .source()
             .definition(),
         program.source().definition()
+    );
+}
+
+/// Pick the first excluding residual in source output order, even when later equations also exclude zero.
+#[test]
+fn exclusion_identifies_the_first_inconsistent_equation() {
+    let program = CircuitResidualProgram::new(
+        source(&[Expr::int(0), Expr::int(-1), Expr::int(2)], &[]),
+        vec![],
+        vec!["identity".into(), "negative".into(), "positive".into()],
+        &mut g(),
+    )
+    .unwrap();
+    let report = program.enclose(&[], -16, &mut g(), &mut a()).unwrap();
+    assert_eq!(report.residuals(), &[d(0, 0, 0), d(-1, -1, 0), d(2, 2, 0)]);
+    assert_eq!(
+        report.disposition(),
+        ResidualDisposition::Excluded { equation: 1 }
     );
 }

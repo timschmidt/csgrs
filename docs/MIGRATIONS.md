@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Circle incidence at a sketch candidate (2026-12-03)
+
+Regenerate lowered problems and certificates that place a planar or projected
+point on a circle. Both constraints now check the unsquared radius after the
+squared-distance equation. A negative radius fails even when its magnitude
+equals the distance. Previously, callers had to impose the sign separately.
+Models that intentionally compare squared magnitudes can express that relation
+as an explicit polynomial equality. The planar radial-distance proposal keeps its position
+between the two proof forms. The projected unit-frame check remains first.
+
+At zero radius, candidate replay accepts exactly the center in the measured
+plane. Construction preflight still reports a degenerate circle. A planar
+circle with a spatial center now identifies that center in the diagnostic.
+
 ## Regular mirror axes in sketch reflection (2026-12-03)
 
 Regenerate lowered problems and certificates for planar and workplane-projected

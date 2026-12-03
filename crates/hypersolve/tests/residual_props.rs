@@ -1660,15 +1660,15 @@ proptest! {
         let mut sketch = SketchSolveProblem::new();
         let center = sketch.add_point2d("center", Real::from(cx), Real::from(cy));
         let point = sketch.add_point2d("point", Real::from(cx + dx), Real::from(cy + dy));
-        let radius = sketch.add_distance("radius", Real::from(radius));
-        let circle = sketch.add_circle2("circle", center, radius);
+        let radius_entity = sketch.add_distance("radius", Real::from(radius));
+        let circle = sketch.add_circle2("circle", center, radius_entity);
         let handle = sketch.add_point_on_circle("point on circle", point, circle);
 
         let forms = sketch.residual_forms_for_constraint(handle);
         let context = context_from_problem(&sketch.lower_to_problem().problem);
 
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[0].kind,
             SketchResidualFormKind::SquaredCircleIncidencePolynomial
@@ -1687,6 +1687,8 @@ proptest! {
             forms.forms[1].residual.eval_real(context.bindings()).unwrap(),
             Real::zero()
         );
+        prop_assert_eq!(forms.forms[2].kind, SketchResidualFormKind::NonnegativeCircleRadius);
+        prop_assert_eq!(forms.forms[2].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
     }
 
     #[test]
@@ -3727,22 +3729,22 @@ proptest! {
             sketch.add_projected_point_on_circle3("projected point on circle", workplane, point, circle);
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 2);
+        prop_assert_eq!(lowered.rows.len(), 3);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::WorkplaneUnitQuaternion));
         prop_assert_eq!(lowered.rows[1].strategy, Some(SketchResidualStrategy::ProjectedSquaredIncidence));
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::ProjectedCircleIncidencePolynomial
         );
+        prop_assert_eq!(forms.forms[2].kind, SketchResidualFormKind::NonnegativeCircleRadius);
+        prop_assert_eq!(forms.forms[2].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
     }
 
     #[test]

@@ -646,9 +646,11 @@ pub enum SketchConstraintKind {
         /// Second point of the second projected distance.
         d: SketchEntityHandle,
     },
-    /// Project the spatial point relative to the workplane origin and subtract the retained planar
-    /// circle center. Lowering checks the unit frame and equates the squared length of that offset
-    /// to the squared circle radius.
+    /// Require a spatial point’s workplane projection to lie on a planar circle.
+    ///
+    /// Replay checks the unit frame, squared distance in U/V coordinates and nonnegative
+    /// source radius. Height above the workplane is unrestricted. At zero radius the projected
+    /// point must coincide with the center, and the circle is degenerate in preflight.
     ProjectedPointOnCircle3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1484,7 +1486,11 @@ pub enum SketchConstraintKind {
         /// Workplane used as the mirror plane.
         workplane: SketchEntityHandle,
     },
-    /// Point-on-circle incidence using squared radius residual.
+    /// Require the distance between a planar point and circle center to equal the retained radius.
+    ///
+    /// Replay checks the squared-distance equation and the nonnegative unsquared radius.
+    /// At radius zero only the center satisfies the distance relation. Construction preflight
+    /// separately classifies the zero-radius circle as degenerate.
     PointOnCircle {
         /// Point entity.
         point: SketchEntityHandle,
@@ -1682,7 +1688,7 @@ pub enum SketchResidualStrategy {
     SquaredProjectedEqualPointLineDistances,
     /// Exact projected 3D line length to retained arc sweep length package.
     ProjectedLineArcSweepLength,
-    /// Squared projected point-on-circle incidence.
+    /// Workplane circle membership via squared distance and the unsquared radius sign.
     ProjectedSquaredIncidence,
     /// Exact projected 3D line/circle tangency package.
     ProjectedLineCircleTangency,
@@ -1716,7 +1722,7 @@ pub enum SketchResidualStrategy {
     Concentricity,
     /// Exact workplane-projected 3D point to circle/arc center equality package.
     ProjectedConcentricity,
-    /// Incidence represented as a squared-distance polynomial.
+    /// Planar circle membership via squared distance and the unsquared radius sign.
     SquaredIncidence,
     /// Exact point-on-arc incidence and branch package.
     PointArcIncidence,
@@ -2128,6 +2134,8 @@ pub enum SketchResidualFormKind {
     PositiveArcRadius,
     /// Product of the two line-pair dot products. Ordinary angle equality requires a nonnegative sign.
     NonnegativeAngleDotProduct,
+    /// Unsquared circle radius. Distance membership requires this value to be nonnegative.
+    NonnegativeCircleRadius,
 }
 
 /// Proof role for a retained residual form.
@@ -3459,7 +3467,9 @@ impl SketchSolveProblem {
         symmetry::symmetric_workplane3(self, name, a, b, workplane).handle
     }
 
-    /// Add a point-on-circle incidence constraint.
+    /// Require the distance between a planar point and circle center to equal the retained radius.
+    ///
+    /// See [`SketchConstraintKind::PointOnCircle`] for the domain and proof rows.
     pub fn add_point_on_circle(
         &mut self,
         name: impl Into<String>,
@@ -3480,7 +3490,9 @@ impl SketchSolveProblem {
         incidence::point_on_arc2(self, name, point, arc, sweep).handle
     }
 
-    /// Add a retained projected 3D point-on-2D-circle incidence constraint.
+    /// Require a spatial point’s workplane projection to lie on a planar circle.
+    ///
+    /// See [`SketchConstraintKind::ProjectedPointOnCircle3`] for the domain and proof rows.
     pub fn add_projected_point_on_circle3(
         &mut self,
         name: impl Into<String>,
@@ -4481,6 +4493,10 @@ impl SketchSolveProblem {
                             strategy: Some(SketchResidualStrategy::ProjectedSquaredIncidence),
                             residual: parts.incidence,
                         },
+                        circle_radius_form(
+                            parts.radius,
+                            SketchResidualStrategy::ProjectedSquaredIncidence,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -5505,7 +5521,8 @@ impl SketchSolveProblem {
             }
             SketchConstraintKind::PointOnCircle { point, circle } => {
                 let mut diagnostics = Vec::new();
-                let Some(point) = self.point_coordinates(point, constraint, &mut diagnostics)
+                let Some((point_center_squared, radius)) =
+                    self.circle_incidence_terms(point, circle, constraint, &mut diagnostics)
                 else {
                     return SketchResidualFormsReport {
                         constraint: handle,
@@ -5514,50 +5531,7 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let Some(circle_entity) = self.entity(circle) else {
-                    diagnostics.push(missing_entity_row(constraint, circle));
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
-                };
-                let SketchEntityKind::Circle2(circle) = &circle_entity.kind else {
-                    diagnostics.push(wrong_entity_row(constraint, circle_entity.handle, "circle"));
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
-                };
-                let (Some(center), Some(radius)) = (
-                    self.point_coordinates(circle.center, constraint, &mut diagnostics),
-                    self.distance_expr(circle.radius, constraint, &mut diagnostics),
-                ) else {
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
-                };
-                if point.len() != 2 || center.len() != 2 {
-                    diagnostics.push(wrong_entity_row(
-                        constraint,
-                        point.handle,
-                        "2D point compatible with circle",
-                    ));
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
-                }
                 let radius_squared = radius.clone() * radius.clone();
-                let point_center_squared = squared_distance(&point.exprs, &center.exprs);
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -5572,8 +5546,9 @@ impl SketchSolveProblem {
                             kind: SketchResidualFormKind::CircleRadialDistanceProposal,
                             role: SketchResidualFormRole::ProposalOnly,
                             strategy: None,
-                            residual: point_center_squared.sqrt() - radius,
+                            residual: point_center_squared.sqrt() - radius.clone(),
                         },
+                        circle_radius_form(radius, SketchResidualStrategy::SquaredIncidence),
                     ],
                     diagnostics,
                 }
@@ -7475,6 +7450,16 @@ impl SketchSolveProblem {
                     constraint.name.clone(),
                     parts.incidence,
                     SketchResidualStrategy::ProjectedSquaredIncidence,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonnegative radius", constraint.name),
+                    parts.radius,
+                    SketchResidualStrategy::ProjectedSquaredIncidence,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedPointConcentric3 {
@@ -10359,40 +10344,30 @@ impl SketchSolveProblem {
                 }
             }
             SketchConstraintKind::PointOnCircle { point, circle } => {
-                let Some(point) = self.point_coordinates(point, constraint, rows) else {
+                let Some((distance_squared, radius)) =
+                    self.circle_incidence_terms(point, circle, constraint, rows)
+                else {
                     return;
                 };
-                let Some(circle) = self.entity(circle) else {
-                    rows.push(missing_entity_row(constraint, circle));
-                    return;
-                };
-                let SketchEntityKind::Circle2(circle) = &circle.kind else {
-                    rows.push(wrong_entity_row(constraint, circle.handle, "circle"));
-                    return;
-                };
-                let (Some(center), Some(radius)) = (
-                    self.point_coordinates(circle.center, constraint, rows),
-                    self.distance_expr(circle.radius, constraint, rows),
-                ) else {
-                    return;
-                };
-                if point.len() != 2 || center.len() != 2 {
-                    rows.push(wrong_entity_row(
-                        constraint,
-                        point.handle,
-                        "2D point compatible with circle",
-                    ));
-                    return;
-                }
-                let residual =
-                    squared_distance(&point.exprs, &center.exprs) - radius.clone() * radius;
+                let residual = distance_squared - radius.clone() * radius.clone();
+                let strategy = SketchResidualStrategy::SquaredIncidence;
                 self.push_residual(
                     problem,
                     rows,
                     constraint,
                     constraint.name.clone(),
                     residual,
-                    SketchResidualStrategy::SquaredIncidence,
+                    strategy,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonnegative radius", constraint.name),
+                    radius,
+                    strategy,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::PointOnArc2 { point, arc, sweep } => {
@@ -11018,8 +10993,45 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Resolve the planar query, circle, center and distance in source order.
+    /// Return squared center distance and the original signed radius expression.
+    fn circle_incidence_terms(
+        &self,
+        point: SketchEntityHandle,
+        circle: SketchEntityHandle,
+        constraint: &SketchConstraint,
+        rows: &mut Vec<SketchGeneratedRow>,
+    ) -> Option<(Expr, Expr)> {
+        let point = self.point_coordinates(point, constraint, rows)?;
+        let Some(entity) = self.entity(circle) else {
+            rows.push(missing_entity_row(constraint, circle));
+            return None;
+        };
+        let SketchEntityKind::Circle2(circle) = &entity.kind else {
+            rows.push(wrong_entity_row(constraint, entity.handle, "circle"));
+            return None;
+        };
+        let (Some(center), Some(radius)) = (
+            self.point_coordinates(circle.center, constraint, rows),
+            self.distance_expr(circle.radius, constraint, rows),
+        ) else {
+            return None;
+        };
+        for operand in [&point, &center] {
+            if operand.len() != 2 {
+                rows.push(wrong_entity_row(
+                    constraint,
+                    operand.handle,
+                    "2D point compatible with circle",
+                ));
+                return None;
+            }
+        }
+        Some((squared_distance(&point.exprs, &center.exprs), radius))
+    }
+
     /// Project the point relative to the origin, then subtract the circle center and form the
-    /// squared-radius residual.
+    /// squared-distance residual. Retain the frame and unsquared radius for their separate guards.
     fn projected_point_circle_incidence_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11054,7 +11066,8 @@ impl SketchSolveProblem {
             projected[1].clone() - center[1].clone(),
         ];
         Some(ProjectedPointCircleIncidenceExprs {
-            incidence: squared_norm2(&offset) - radius.clone() * radius,
+            incidence: squared_norm2(&offset) - radius.clone() * radius.clone(),
+            radius,
             quaternion,
         })
     }
@@ -12973,6 +12986,16 @@ impl SketchSolveProblem {
     }
 }
 
+/// Retain the sign check lost when squaring a radius for distance membership.
+fn circle_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchResidualForm {
+    SketchResidualForm {
+        kind: SketchResidualFormKind::NonnegativeCircleRadius,
+        role: SketchResidualFormRole::ExactProof,
+        strategy: Some(strategy),
+        residual: radius,
+    }
+}
+
 /// Expose the unsquared arc radius that must be strictly positive at replay.
 fn positive_arc_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchResidualForm {
     SketchResidualForm {
@@ -13198,6 +13221,8 @@ struct ProjectedPointCircleIncidenceExprs {
     quaternion: [Expr; 4],
     /// Squared workplane distance to the circle center minus squared radius.
     incidence: Expr,
+    /// Unsquared source radius used by the nonnegative distance check.
+    radius: Expr,
 }
 
 /// Coordinate residuals for aligning a spatial point with a planar center.
