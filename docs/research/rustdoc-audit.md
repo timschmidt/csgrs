@@ -38052,18 +38052,120 @@ Formatting, strict Clippy for the affected Hypersolve, Hypercurve and
 HyperBRep targets, both audit-script test suites and the tracked-file budget
 passed. Validation used the owner's focused-check waiver.
 
+## Selected-tuple signs, circular wavefronts and rational quadratic incidence (2–3 December 2026)
+
+Hypersolve owns signs of polynomial images of represented roots and the
+certainty consumed by each policy (P2, P6, P8, P9 and P19). On
+`66e1416ae`, the public refinement entry could enclose x²−2 at x=√2
+and then certify a positive sign by promoting a different tensor. It now
+checks the lifted shape, source count and coefficient identity before either
+decision. The regression exercises both a mismatched image and missing axes.
+
+An exactly represented source point can stay fixed while its outward dyadic
+enclosure narrows. The sign tests use x²−2±2⁻¹⁰⁰x at x=√2 under STRICT,
+the preliminary strict pass and the permitted approximate replay. Each
+separates without consuming an approximation. For 2⁻⁷⁵⁰x, STRICT replays
+the selected point when interval refinement stops. An exhausted refinement
+previously reported predicate uncertainty, and a refused single-root
+authority could fall through to a positive result. The public borrowed and
+owned entries preserve resource refusals. The regressions distinguish storage
+and work failures, check that a denied scope cannot publish structural zero,
+inspect observations and retry with fresh resources.
+
+The Hypercurve local and global event queries both blocked on a certified
+smooth circle because the coincident moving cones have no isolated triple
+intersection. Both queries now share the graph’s single-cover proof. The
+global query returns an empty contact list through collapse. On a
+radius-five circle centered at (2, −3), the predictor returns one vanish
+record per source in original order, all with time five and that center.
+The tests use both traversals, unequal angular subdivision, two arcs and a
+whole circle. Three repeated-cover fixtures distinguish self-contact from an
+undecided predicate. The parent straight-skeleton file remains partially
+reviewed. This increment traced source orientation, trajectory and event
+queries, moving supports, liveness and the convex mixed scheduler.
+
+Whole-file review of `crates/hypercurve/src/rational_bezier.rs` covered
+homogeneous controls, circle evidence, concentric and similarity transport,
+poles, line contacts, extrema, bounds and point inversion. The retraced
+diagonal with middle weight two returned [¼, ¾, ¼, ¾] for (6/11, 6/11).
+Both coordinate equations have those same two roots. The public query now
+uses the polynomial quadratic's ordered insertion authority. Tests distinguish
+two preimages, a double root, two endpoints and an absent point. The contract
+also records the start witness for a constant image.
+
+The line predicate consumed by region winding reported a downward crossing
+for an upward crossing under a negative homogeneous gauge. The native path
+now orients its incidence polynomial by the certified denominator sign. For
+mixed weights it uses the quadratic pole-free test and skips the Cartesian
+control-hull exclusion. Both gauges yield the same upward crossing at ½.
+A second chart touches y=−1 at ½ outside the control hull. Changing its
+middle weight to give a double denominator root produces a boundary blocker.
+The fixtures check the parameter, kind and direction under both policies.
+
+Whole-file review of `crates/hypercurve/tests/disappearance_chains.rs`
+covered the authored boundaries, operations and exact set comparisons. The
+surviving annulus now checks both radii, 7/2 and 1/2, alongside its area.
+The invalid miter fixture also covers zero distance on an empty operand.
+The three historical archives for hole dilation, endpoint cusps and SVG
+circle replay matched the manifest across 55 files. Tag 31 replay requires
+positive squared radius and the five homogeneous quartic residuals.
+
+The interval ledger review reached the owned expression program. Its two
+archived records matched all 171 files. Whole-file review of
+`crates/hypersolve/tests/symbolic_power_boundary.rs` covered three derivatives
+at ten exponents and typed conversion failure at slope 2²⁰⁴⁸. A formal
+derivative can have a wider evaluation domain than its source. The source-bound
+Jacobian fixture separately checks original guards on identically zero partials.
+The expression-program receiver validates decoded references and returns the
+exact result and a dyadic enclosure for comparison by its parent.
+
+### Validation
+
+The Hypersolve revisions passed 28 tensor-sign and 76 represented-root
+cases, 14 owned expression-program cases, five symbolic-power boundary cases
+and the source-bound Jacobian guard. The 28 tensor-sign cases also passed
+with default features disabled. The public smooth-circle fixture passed in
+both feature configurations. The native rational quadratic suite passed
+five cases, its companion family suite passed 26, and both downstream
+winding fixtures passed. The five SVG circle-certificate cases include
+rejection of a certificate inconsistent with its control polygon. The release
+runs also passed 73 skeleton unit cases, ten polynomial point-location
+cases, nine polynomial projection cases and both rational quadratic doctests. All
+11 disappearance chains, five circular-pair and 14 radical skeleton cases
+passed in release, as did the replayed-circle collapse and interior-cusp
+controls. A unit-test filter for point location selected zero cases. The
+two named winding fixtures and the ten public point-location cases supplied
+the downstream checks. Formatting, strict Clippy, 15 audit-script tests and
+the tracked-file budget passed under the owner's focused-check waiver.
+
+Warning-denied private Rustdoc built for both crates under all features and
+with default features disabled. The all-feature library JSON for
+`rational_bezier.rs` contained 94 documented authored items and 17 generated
+trait members without separate prose. The owning type pages explain those
+derives. The smooth-circle module had six documented declarations. The
+straight-skeleton parent had 400 documented authored items and 97 generated
+members. The remaining parent review concerns implementation semantics.
+Temporary harness copies rendered all 49 registered test functions in
+`represented_root_signs`, `symbolic_power_boundary`,
+`straight_skeleton_circular_pairs` and `disappearance_chains`. Each
+registration matched a source declaration and a documented function page. The inventory found 4,606 tracked files, 3,014 Rust files and 76 Cargo
+manifests. It matched 1,066 paths to an exact ledger reference. References
+can also describe partial review. Of the 115 main-integration files, 112
+have a recorded whole-file review.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Dilation of regions with holes”.
+future-work ledger at “Exact replay of retained Bezier ranges”.
 Resume the interval progress ledger
-at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
+at “Enclose owned expressions without weakening source guards”. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-In Hypersolve, continue the represented-root review at dense tuple sign
-refinement, policy observation and the callers supplying the selected-algebra
-context. Cross-check the exact and approximate sign paths against their receipts.
+In Hypersolve, continue the represented-root review at positive-radical sum
+signs and projected-zero decisions, including subordinate resource refusals and
+policy observations across both components. Check container reservation failures
+in the tensor clone and output-axis lift separately from a refused root authority.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

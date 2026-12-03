@@ -3842,11 +3842,14 @@ SHA-256 `c614c3ad18e784cb1f82867124ddc401e19ac475f554f82d284774bb9eed5dc3`.
 
 Open: holes that are neither circular nor convex polygonal, and curved
 non-circular holes, take the slower band route even when they survive; their
-cost on larger workloads is unmeasured. Disappearance chains through Bezier,
-conic and implicit holes, and invalid operands other than offset options
-paired with empty regions, are not yet in the corpus. Invalid offset options
-on canonical empty regions and an island meeting its shrinking hole
-(`island_meets_its_shrinking_hole`) now are.
+cost on larger workloads is unmeasured. The ellipse above supplies a
+conic-hole disappearance chain. Broader Bézier and implicit-hole families
+remain open. The annulus fixture checks the exact surviving outer and inner
+radii as well as area. The corpus also covers invalid miter options on
+canonical empty regions at positive, negative and zero distance, and an
+island meeting its shrinking hole (`island_meets_its_shrinking_hole`).
+Pairing other invalid operands with an empty region remains a separate
+coverage obligation.
 
 ## Exact replay of retained Bezier ranges (2026-10-31)
 
