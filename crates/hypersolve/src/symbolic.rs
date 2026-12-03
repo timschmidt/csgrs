@@ -341,6 +341,12 @@ impl Expr {
         }
     }
 
+    /// Build a formal partial derivative with respect to the supplied symbol.
+    /// Evaluate it on the differentiable domain of the original expression.
+    /// The resulting tree alone need not encode that domain. For example, the
+    /// derivative of a logarithm can evaluate at a negative argument.
+    /// Negative powers at the minimum stored exponent retain the nonzero-base
+    /// guard through division. Traversal is recursive and can grow the tree.
     pub fn derivative(&self, symbol: SymbolId) -> Self {
         match self {
             Self::Constant(_) => Self::zero(),

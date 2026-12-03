@@ -512,6 +512,8 @@ impl ApproximationPolicy for Policy {
 pub enum Authority {
     /// Declines every query, leaving the decision to Hypersolve.
     Defer,
+    /// Returns a typed resource refusal from the specialized authority.
+    Refuse(UncertaintyReason),
     /// Fails with a typed context error.
     Fail,
 }
@@ -635,6 +637,7 @@ impl SelectedAlgebraContext for Context {
         self.authority_calls.set(self.authority_calls.get() + 1);
         match self.authority {
             Authority::Defer => Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
+            Authority::Refuse(reason) => Ok(Classification::Uncertain(reason)),
             Authority::Fail => Err(ContextError::Authority),
         }
     }

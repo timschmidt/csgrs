@@ -316,6 +316,100 @@ fn orders_against_exact_reals() {
 
 // Dense tuple signs by refinement.
 
+/// The image used for promotion must represent the same polynomial as the
+/// interval sign test. The selected root of x²−2 has zero residual.
+#[test]
+fn refinement_contract_rejects_an_unrelated_image_and_missing_axes() {
+    let polynomial = on_axis(1, 0, ints(&[-2, 0, 1]));
+    let wrong_image = tensor(&[3, 1], ints(&[1, 0, 0]));
+    let value = dense_tensor_with_output_axis(&polynomial).unwrap();
+    for mode in [
+        Mode::Strict,
+        Mode::StrictPassOfApproximate,
+        Mode::Approximate,
+    ] {
+        let policy = Policy::new(mode);
+        for (image, sources) in [(&wrong_image, vec![sqrt2()]), (&value, vec![])] {
+            assert_eq!(
+                dense_tuple_sign_by_refinement(&polynomial, image, &sources, &policy),
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            );
+            assert_eq!(policy.observed.get(), 0);
+        }
+    }
+}
+
+/// A denied promotion or source refinement must not publish a sign or consume
+/// the 512-step equality terminal. Both signs and receipts recover on retry.
+#[test]
+fn refinement_contract_preserves_exhaustion_and_retry() {
+    use hypersolve::work_budget::{self, WorkBudget};
+    let polynomial = on_axis(1, 0, ints(&[-2, 0, 1]));
+    let value = dense_tensor_with_output_axis(&polynomial).unwrap();
+    let sources = [sqrt2()];
+    for mode in [
+        Mode::Strict,
+        Mode::StrictPassOfApproximate,
+        Mode::Approximate,
+    ] {
+        let policy = Policy::new(mode);
+        let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                dense_tuple_sign_by_refinement(&polynomial, &value, &sources, &policy),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert!(denied.result.is_err());
+        assert_eq!(policy.observed.get(), 0);
+    }
+    assert_eq!(
+        dense_tuple_sign_by_refinement(&polynomial, &value, &sources, &Policy::new(Mode::Strict)),
+        Classification::Decided(RealSign::Zero)
+    );
+}
+
+/// At a fixed x=√2, x²−2±2⁻¹⁰⁰x has a certified nonzero sign once the
+/// dyadic input enclosures narrow. This also holds in the preliminary strict pass.
+#[test]
+fn refinement_contract_tries_finer_precision_at_a_fixed_source() {
+    let sources = [exact(&sqrt(2))];
+    for sign in [-1, 1] {
+        let coefficient = int(sign) * int(2).powi_i64(-100).unwrap();
+        let polynomial = on_axis(1, 0, vec![int(-2), coefficient, int(1)]);
+        let value = dense_tensor_with_output_axis(&polynomial).unwrap();
+        for mode in [
+            Mode::StrictPassOfApproximate,
+            Mode::Strict,
+            Mode::Approximate,
+        ] {
+            let policy = Policy::new(mode);
+            assert_eq!(
+                dense_tuple_sign_by_refinement(&polynomial, &value, &sources, &policy),
+                Classification::Decided(if sign < 0 {
+                    RealSign::Negative
+                } else {
+                    RealSign::Positive
+                })
+            );
+            assert_eq!(policy.observed.get(), 0);
+        }
+    }
+}
+
+/// STRICT can substitute a fixed algebraic point when the interval still
+/// straddles zero at 512 bits. Here the residual is exactly 2⁻⁷⁵⁰√2.
+#[test]
+fn refinement_contract_strict_keeps_the_fixed_point_beyond_512_bits() {
+    let polynomial = on_axis(1, 0, vec![int(-2), int(2).powi_i64(-750).unwrap(), int(1)]);
+    let value = dense_tensor_with_output_axis(&polynomial).unwrap();
+    let policy = Policy::new(Mode::Strict);
+    assert_eq!(
+        dense_tuple_sign_by_refinement(&polynomial, &value, &[exact(&sqrt(2))], &policy),
+        Classification::Decided(RealSign::Positive)
+    );
+    assert_eq!(policy.observed.get(), 0);
+}
+
 /// Check one- and two-source polynomial signs, including exact zeros and an
 /// approximate policy with no consumed terminal.
 #[test]
@@ -431,6 +525,43 @@ fn tuple_signs_at_unrefinable_exact_sources() {
 }
 
 // Dense polynomial tuple signs through a selected-algebra context.
+
+/// Both entry points preserve a one-root authority's resource refusal. An
+/// already exhausted operation also stops before a constant-zero shortcut.
+#[test]
+fn tuple_authority_resource_refusals_are_terminal() {
+    use hypersolve::work_budget::{self, WorkBudget, WorkKind};
+    let sources = [sqrt2()];
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        let context = Context::new(Mode::Approximate, Authority::Refuse(reason), false);
+        assert_eq!(
+            dense_polynomial_tuple_sign(&x(), &sources, &context).unwrap(),
+            Classification::Uncertain(reason)
+        );
+        assert_eq!(
+            dense_polynomial_tuple_sign_owned(x(), &sources, &context).unwrap(),
+            Classification::Uncertain(reason)
+        );
+        assert_eq!(context.authority_calls.get(), 2);
+        assert_eq!(context.policy.observed.get(), 0);
+    }
+    let context = Context::strict();
+    let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+        assert!(work_budget::consume(WorkKind::RootRefinement, 1).is_err());
+        assert_eq!(
+            dense_polynomial_tuple_sign(&c(0), &sources, &context).unwrap(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(
+        dense_polynomial_tuple_sign(&c(0), &sources, &context).unwrap(),
+        Classification::Decided(RealSign::Zero)
+    );
+}
 
 /// Verify modular reduction, equal-root axis collapse, point substitution and typed
 /// shape or coefficient failures.

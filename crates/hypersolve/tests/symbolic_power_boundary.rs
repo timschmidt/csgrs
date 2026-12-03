@@ -1,11 +1,11 @@
+//! Integer-power derivatives at the exponent limits and their binary64 Jacobian proposals.
+
 use hyperreal::{Problem, Real};
 use hypersolve::{Expr, ExprEvalError, SymbolId};
 use std::collections::HashMap;
 
-// Independent homogeneity accounting uses a wider exponent than Expr's storage.
-// It never materializes x raised to an enormous integer. These witnesses are
-// monomials on x != 0; zero factors are ignored only for this degree calculation,
-// not for evaluation or domain validation.
+/// Recover the monomial degree in i128 without raising a scalar to an extreme
+/// power. A zero term supplies no degree. Evaluation separately checks its domain.
 fn degree(expression: &Expr, symbol: SymbolId) -> Option<i128> {
     match expression {
         Expr::Constant(value) => (value != &Real::zero()).then_some(0),
@@ -30,6 +30,8 @@ fn degree(expression: &Expr, symbol: SymbolId) -> Option<i128> {
     }
 }
 
+/// Differentiate ten integer powers three times and compare the degree and
+/// the coefficient at x=1 with the falling-factorial formula.
 #[test]
 fn power_rule_covers_both_integer_boundaries_and_repeated_derivatives() {
     let symbol = SymbolId(0);
@@ -48,6 +50,8 @@ fn power_rule_covers_both_integer_boundaries_and_repeated_derivatives() {
     }
 }
 
+/// Check two derivatives of (2x−1) raised to the minimum exponent, including
+/// the excluded midpoint and the missing binding in an unrelated partial.
 #[test]
 fn minimum_power_chain_rule_preserves_nonzero_domain_and_failure() {
     let x = SymbolId(0);
@@ -82,6 +86,7 @@ fn minimum_power_chain_rule_preserves_nonzero_domain_and_failure() {
     }
 }
 
+/// Both dense adapters must represent the exact minimum-exponent slope at unity.
 #[test]
 fn dense_jacobian_consumes_minimum_power_derivative() {
     use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
@@ -105,6 +110,7 @@ fn dense_jacobian_consumes_minimum_power_derivative() {
     );
 }
 
+/// A slope of 2²⁰⁴⁸ must propagate the conversion failure through both adapters.
 #[test]
 fn unrepresentable_dense_jacobian_is_a_typed_failure() {
     use hypersolve::eval::EvalError;
@@ -132,6 +138,8 @@ fn unrepresentable_dense_jacobian_is_a_typed_failure() {
     }
 }
 
+/// The derivative of x¹ is defined at zero, while the domains of a logarithm
+/// and a square-root derivative still constrain the corresponding compositions.
 #[test]
 fn identity_power_derivative_accepts_zero_and_retains_base_guards() {
     let symbol = SymbolId(0);

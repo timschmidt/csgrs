@@ -1553,8 +1553,12 @@ pub fn represented_policy_sign(
 /// by refining the source isolators.
 ///
 /// `value` is `polynomial` with an appended unit output axis. Each refinement
-/// first tries a certified tensor-interval sign. STRICT continues through
-/// complete algebraic tensor images without a refinement limit; an
+/// first tries a certified tensor-interval sign. Fixed sources still admit
+/// tighter dyadic bounds through the 512-step round. STRICT can continue past
+/// that round while the source isolators progress. When they stop progressing
+/// it also tries exact point substitution and a remaining singleton-root sign.
+/// A reached work limit yields
+/// budget exhaustion before a terminal sign can be consumed. An
 /// `APPROXIMATE_512` operation stops at 512 refinement steps, where it either
 /// consumes the approximate terminal or, inside a strict pass, reports the
 /// sign as undecided for the outer replay.
@@ -1564,58 +1568,57 @@ pub fn dense_tuple_sign_by_refinement(
     sources: &[AlgebraicRootRepresentation],
     policy: &impl ApproximationPolicy,
 ) -> Classification<RealSign> {
-    if !sources_replay_strictly(sources) {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    if polynomial.dimensions().len() != sources.len()
+        || value.dimensions().split_last() != Some((&1, polynomial.dimensions()))
+        || !sources_replay_strictly(sources)
+    {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
+    // Both representations drive decisions. Copies from the normal lifting
+    // path agree structurally. Independently built coefficients may need a
+    // scalar proof before the image can stand for the requested polynomial.
+    for (source, lifted) in polynomial.coefficients().iter().zip(value.coefficients()) {
+        if source != lifted {
+            match strict_compare_reals(source, lifted) {
+                Some(Ordering::Equal) => {}
+                Some(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+                None => return Classification::Uncertain(UncertaintyReason::Predicate),
+            }
+        }
     }
     let mut previous = None;
     let mut refinement_steps = 0_usize;
     let mut two_root_proof_attempted = false;
-    let next_refinement_steps = |steps: usize| match steps {
-        0 => Some(4),
-        4 => Some(8),
-        8 => Some(16),
-        16 => Some(32),
-        32 => Some(64),
-        64 => Some(128),
-        128 => Some(256),
-        256 => Some(512),
-        steps => steps.checked_mul(2),
-    };
     loop {
         let refined = sources
             .iter()
             .map(|source| refined_represented_root(source, refinement_steps))
             .collect::<Vec<_>>();
+        if crate::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
         let progressed = previous.as_ref() != Some(&refined);
-        previous = Some(refined.clone());
-        if !progressed && refinement_steps < 512 {
-            refinement_steps = next_refinement_steps(refinement_steps)
-                .expect("the bounded refinement schedule cannot overflow");
-            continue;
-        }
-        if !progressed && !policy.permits_approximate_512() {
-            return Classification::Uncertain(UncertaintyReason::Predicate);
-        }
         let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
         let coefficient_precision = -coefficient_bits;
-        if let Some(sign) = dense_polynomial_value_interval_with_coefficient_precision(
-            polynomial,
+        if !progressed && refinement_steps <= 64 {
+            // The last attempt already used the same sources and 64-bit bounds.
+            refinement_steps *= 2;
+            continue;
+        }
+        let enclosure = dense_tensor_interval_with_coefficient_precision(
+            value,
             &refined,
-            coefficient_precision,
-        )
-        .as_ref()
-        .and_then(dense_strict_interval_sign)
-        {
+            Some(coefficient_precision),
+        );
+        if let Some(sign) = enclosure.as_ref().and_then(dense_strict_interval_sign) {
             return Classification::Decided(sign);
         }
         let bounded_terminal = policy.selects_approximate_512() && refinement_steps == 512;
-        let approximate_terminal = policy.permits_approximate_512() && bounded_terminal;
-        // APPROXIMATE_512 already performs the certified tensor interval test
-        // above at every refinement, including its 512-bit terminal. Building
-        // a global tensor image cannot strengthen that policy's terminal
-        // equality interpretation and would duplicate an exact elimination in
-        // both the preliminary strict pass and the outer approximate replay.
-        // STRICT alone retains the complete algebraic-image authority.
+        // Both passes of APPROXIMATE_512 use interval certification through
+        // the terminal. STRICT can additionally promote the algebraic image.
         // Two independently selected roots admit a Sturm-Tarski proof in the
         // local field of one of them, which settles even an exact zero
         // without the global tensor image below. Try it once, at the first
@@ -1625,9 +1628,12 @@ pub fn dense_tuple_sign_by_refinement(
             && let [_, _] = sources
         {
             two_root_proof_attempted = true;
-            if let Some(sign) =
-                crate::algebraic_fiber::dense_sign_at_two_selected_roots(polynomial, sources)
-            {
+            let sign =
+                crate::algebraic_fiber::dense_sign_at_two_selected_roots(polynomial, sources);
+            if crate::work_budget::exhaustion().is_some() {
+                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            }
+            if let Some(sign) = sign {
                 return Classification::Decided(match sign {
                     Ordering::Less => RealSign::Negative,
                     Ordering::Equal => RealSign::Zero,
@@ -1635,49 +1641,56 @@ pub fn dense_tuple_sign_by_refinement(
                 });
             }
         }
-        let represented = if policy.selects_approximate_512() {
-            Classification::Uncertain(UncertaintyReason::Predicate)
-        } else {
-            represented_dense_value_with_coefficient_precision(
+        if !policy.selects_approximate_512() {
+            match represented_dense_value_with_coefficient_precision(
                 value,
                 &refined,
                 coefficient_precision,
-            )
-        };
-        if let Classification::Decided(represented) = &represented
-            && let Some(sign) = represented_strict_sign(represented)
-        {
-            return Classification::Decided(sign);
-        }
-        if represented == Classification::Uncertain(UncertaintyReason::Unsupported) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
-        if approximate_terminal {
-            return match represented {
-                Classification::Decided(represented) => {
-                    represented_policy_sign(&represented, policy)
+            ) {
+                Classification::Decided(image) => {
+                    let sign = represented_strict_sign(&image);
+                    if crate::work_budget::exhaustion().is_some() {
+                        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+                    }
+                    if let Some(sign) = sign {
+                        return Classification::Decided(sign);
+                    }
                 }
-                Classification::Uncertain(_) => {
-                    policy.observe_approximate_512();
-                    Classification::Decided(RealSign::Zero)
+                Classification::Uncertain(reason)
+                    if reason.is_resource_failure() || reason == UncertaintyReason::Unsupported =>
+                {
+                    return Classification::Uncertain(reason);
                 }
-            };
+                Classification::Uncertain(_) => {}
+            }
+        }
+        if bounded_terminal && policy.permits_approximate_512() && enclosure.is_some() {
+            policy.observe_approximate_512();
+            return Classification::Decided(RealSign::Zero);
         }
         if bounded_terminal {
-            // This is the preliminary certified pass of an APPROXIMATE_512
-            // operation. Preserve its strict uncertainty so the outer policy
-            // replay can consume the terminal; never continue this selected
-            // policy into an unbounded exact promotion.
             return Classification::Uncertain(UncertaintyReason::Predicate);
         }
-        refinement_steps = match next_refinement_steps(refinement_steps) {
-            Some(next) => next,
-            None => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        if !progressed && refinement_steps >= 512 {
+            let order = crate::root_sign::sign_at_selected_tuple(polynomial, &refined);
+            if crate::work_budget::exhaustion().is_some() {
+                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            }
+            return match order {
+                Some(Ordering::Less) => Classification::Decided(RealSign::Negative),
+                Some(Ordering::Equal) => Classification::Decided(RealSign::Zero),
+                Some(Ordering::Greater) => Classification::Decided(RealSign::Positive),
+                None => Classification::Uncertain(UncertaintyReason::Predicate),
+            };
+        }
+        previous = Some(refined);
+        refinement_steps = if refinement_steps == 0 {
+            4
+        } else if let Some(next) = refinement_steps.checked_mul(2) {
+            next
+        } else {
+            return Classification::Uncertain(UncertaintyReason::Predicate);
         };
-        assert!(
-            !(policy.selects_approximate_512() && refinement_steps > 512),
-            "APPROXIMATE_512 cannot refine past its terminal"
-        );
     }
 }
 
@@ -2321,18 +2334,29 @@ pub fn dense_polynomial_tuple_sign<C: SelectedAlgebraContext>(
 
 /// The sign of an owned dense tensor polynomial at a selected root tuple:
 /// affine source collapse and reduction, structural zero, multi-source point
-/// substitution, the context's single-root authority, then refinement.
+/// substitution, the context's single-root authority, then refinement. Resource
+/// refusals from the authority end the query and preserve the reason for retry.
 #[track_caller]
 pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
     polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let Some((polynomial, sources)) =
         dense_substitute_affinely_related_sources(polynomial, sources)
     else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let Some(polynomial) = dense_reduce_selected_tuple_relations(polynomial, &sources)
         .map(DenseTensorPolynomial::compact_coefficients)
     else {
@@ -2361,7 +2385,15 @@ pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
     }
     if let [source] = sources.as_slice() {
         let result = policy.univariate_sign_at_root(polynomial.coefficients(), source)?;
-        if result.is_decided() || policy.has_bounded_exact_predicate_budget() {
+        if crate::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        if result.is_decided()
+            || matches!(result, Classification::Uncertain(reason) if reason.is_resource_failure())
+            || policy.has_bounded_exact_predicate_budget()
+        {
             return Ok(result);
         }
     }
