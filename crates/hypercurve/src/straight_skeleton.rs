@@ -1610,20 +1610,7 @@ impl Contour2 {
     ) -> CurveResult<Classification<Vec<StraightSkeletonLocalArcEvent2>>> {
         let orientation = decided!(self.skeleton_source_orientation(policy)?, Ok);
         let count = self.segments().len();
-        if let Some(cover) = self.smooth_circle_cover(policy)? {
-            let circle = match cover {
-                Ok(circle) => circle,
-                Err(StraightSkeletonBlocker2::SelfContact) => {
-                    return Err(crate::CurveError::Topology(
-                        "a circular skeleton wavefront traverses its support more than once".into(),
-                    ));
-                }
-                Err(_) => {
-                    return Ok(Classification::Uncertain(
-                        crate::UncertaintyReason::Predicate,
-                    ));
-                }
-            };
+        if let Some(circle) = decided!(self.smooth_circle_for_event_query(policy)?, Ok) {
             let time = circle.radius_squared().sqrt()?;
             return Ok(Classification::Decided(
                 (0..count)
@@ -1927,7 +1914,8 @@ impl Contour2 {
     /// splits and squeezes on the initial wavefront through the earliest
     /// local edge collapse, circle disappearance or splice, including ties.
     /// Each such candidate must reach the strict interior of the tracked
-    /// target edge (both edges for a squeeze).
+    /// target edge (both edges for a squeeze). A smooth circle has no such
+    /// contacts before or at collapse. A repeated circle cover is invalid.
     pub fn straight_skeleton_global_contact_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
@@ -1949,6 +1937,9 @@ impl Contour2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonGlobalContactEvent2>>> {
         let orientation = decided!(self.skeleton_source_orientation(policy)?, Ok);
+        if decided!(self.smooth_circle_for_event_query(policy)?, Ok).is_some() {
+            return Ok(Classification::Decided(Vec::new()));
+        }
         let supports = self
             .segments()
             .iter()

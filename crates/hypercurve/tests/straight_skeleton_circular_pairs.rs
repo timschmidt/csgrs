@@ -412,6 +412,12 @@ fn smooth_circle_cover_is_independent_of_arc_subdivision() {
                 assert_eq!(graph.maximum_time(), &Real::from(5));
                 let local = contour.straight_skeleton_local_arc_events().unwrap();
                 assert_eq!(local.len(), segments.len());
+                assert!(
+                    contour
+                        .straight_skeleton_global_contact_events()
+                        .unwrap()
+                        .is_empty()
+                );
                 for (index, event) in local.iter().enumerate() {
                     assert_eq!(event.kind(), StraightSkeletonLocalArcEventKind2::Vanish);
                     assert_eq!(event.source_edge(), index);
@@ -430,14 +436,21 @@ fn smooth_circle_cover_is_independent_of_arc_subdivision() {
                 );
                 assert!(evidence.skeleton().is_none());
                 assert_eq!(evidence.event_count(), 0);
-                assert!(matches!(
-                    contour.straight_skeleton_local_arc_events(),
-                    Err(hypercurve::ExactCurveError::Invalid {
-                        operation: hypercurve::CurveOperation2::StraightSkeleton,
-                        cause: hypercurve::CurveError::Topology(_),
-                        ..
-                    })
-                ));
+                for result in [
+                    contour.straight_skeleton_local_arc_events().map(|_| ()),
+                    contour
+                        .straight_skeleton_global_contact_events()
+                        .map(|_| ()),
+                ] {
+                    assert!(matches!(
+                        result,
+                        Err(hypercurve::ExactCurveError::Invalid {
+                            operation: hypercurve::CurveOperation2::StraightSkeleton,
+                            cause: hypercurve::CurveError::Topology(_),
+                            ..
+                        })
+                    ));
+                }
             }
         }
     }
