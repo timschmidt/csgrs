@@ -840,13 +840,18 @@ pub fn represented_affine_tensor_basis(
     Some((sources, polynomials))
 }
 
-/// Exact represented tensor nested interval over represented algebraic roots.
+/// Enclose A + B·r over the selected source intervals and the signed radical interval.
+/// Both tensors need a trailing unit output axis. All inputs need valid local root
+/// evidence, including r when B vanishes. This interval operation takes no discriminant.
 pub fn represented_tensor_nested_interval(
     retained: &DenseTensorPolynomial,
     candidate: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     signed_radical: &AlgebraicRootRepresentation,
 ) -> Option<RealInterval> {
+    if !signed_radical.has_valid_local_evidence() {
+        return None;
+    }
     let retained = dense_tensor_interval(retained, sources)?;
     let candidate = dense_tensor_interval(candidate, sources)?;
     let radical = RealInterval {
@@ -1663,10 +1668,56 @@ fn represented_dense_nonzero(
     represented_value_nonzero(represented_dense_value_refined(polynomial, sources))
 }
 
+/// Verify r² = S at the supplied selections before a squared quotient relation is used.
+/// Reduction by each source equation may settle the residual for every conjugate.
+/// Otherwise the isolators select the sign at this tuple, including dependent roots.
+fn validate_nested_radical(
+    discriminant: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    radical: &AlgebraicRootRepresentation,
+) -> Classification<()> {
+    let mut axes = sources.to_vec();
+    axes.push(radical.clone());
+    // The discriminant's trailing unit axis can serve as the radical variable.
+    let Some(residual) = DenseTensorPolynomial::from_axis_polynomial(
+        axes.len(),
+        sources.len(),
+        &[Real::zero(), Real::zero(), Real::one()],
+    )
+    .and_then(|square| square.subtract(discriminant)) else {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    };
+    let reduced =
+        dense_reduce_selected_tuple_relations(residual.clone(), &axes).unwrap_or(residual);
+    let coefficients = reduced.coefficients();
+    let agrees = if coefficients[1..].iter().all(Real::definitely_zero) {
+        strict_real_sign(&coefficients[0]).map(|sign| sign == RealSign::Zero)
+    } else if let Some(order) = sign_at_selected_tuple(&reduced, &axes) {
+        Some(order == Ordering::Equal)
+    } else {
+        let Some(query) = dense_tensor_with_output_axis(&reduced) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        match represented_dense_value_refined(&query, &axes) {
+            Classification::Decided(value) => {
+                represented_strict_sign(&value).map(|sign| sign == RealSign::Zero)
+            }
+            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
+        }
+    };
+    match agrees {
+        Some(true) => Classification::Decided(()),
+        Some(false) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        None => Classification::Uncertain(UncertaintyReason::Predicate),
+    }
+}
+
 /// Materializes `(A + branch*B*sqrt(S)) / (C + branch*D*sqrt(S))`
 /// from one retained tensor authority. The supplied signed radical interval
 /// selects the authored square-root sheet; the exact squared relation remains
-/// independent of that procedural branch choice.
+/// independent of that procedural branch choice. The signed radical must satisfy
+/// its squared equation at the supplied sources. A proved mismatch returns
+/// `Unsupported`, and an unresolved relation cannot select a quotient.
 pub fn represented_tensor_nested_ratio(
     numerator_retained: &DenseTensorPolynomial,
     numerator_candidate: &DenseTensorPolynomial,
@@ -1676,6 +1727,9 @@ pub fn represented_tensor_nested_ratio(
     sources: &[AlgebraicRootRepresentation],
     signed_radical: &AlgebraicRootRepresentation,
 ) -> Classification<AlgebraicRootRepresentation> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     if !sources_replay_strictly(sources) || !signed_radical.has_valid_local_evidence() {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
@@ -1692,6 +1746,13 @@ pub fn represented_tensor_nested_ratio(
         polynomial.dimensions().len() != rank || polynomial.dimensions().last() != Some(&1)
     }) {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
+    let agreement = validate_nested_radical(discriminant, sources, signed_radical);
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    if let Classification::Uncertain(reason) = agreement {
+        return Classification::Uncertain(reason);
     }
     // With no retained tensor axes this is exactly an ordinary Mobius image
     // of the already represented signed radical. Reuse the complete quotient

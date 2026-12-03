@@ -14759,7 +14759,7 @@
         "P26",
         "P36"
       ],
-      "domain": "All 128/512 retained translation prefixes of x=2,y^3=2, with 4/8/16-span native SVG replay.",
+      "domain": "A selected (2, ∛2) point under horizontal translation and scaling, all translation prefixes at depths 128 and 512, and native SVG replay of 4, 8 and 16 oriented spans.",
       "origins": [
         "authored",
         "generated"
@@ -14771,17 +14771,17 @@
       "policies": [
         "STRICT"
       ],
-      "semantics": "Immutable map applications share ancestry; source authority and map order remain exact. Cleanup is iterative over uniquely owned ancestry.",
+      "semantics": "Immutable map applications share ancestry; source authority and map order remain exact. Cleanup is iterative over uniquely owned ancestry. The witness drops every retained prefix on a 128 KiB stack.",
       "claims": [
         {
           "stage": "transforms",
           "outcome": "exact_success",
-          "assertion": "Independent x=n+2 and y^3=2 relations hold, with measured live heap bytes and allocations bounded linearly on the named sizes."
+          "assertion": "The final prefixes satisfy x=n+2 and y³=2. Both live requested bytes and blocks are positive and grow by at most a factor of six from 128 to 512 prefixes. Reversing translation and scaling gives x=5 instead of x=6."
         },
         {
           "stage": "exact_replay",
           "outcome": "exact_success",
-          "assertion": "Named native exports replay deterministically; retained prefix cleanup completes on a 128 KiB stack."
+          "assertion": "At 4, 8 and 16 spans, native replay preserves one path of oriented lines. Each reloaded endpoint satisfies its integer abscissa and y³=2, and the document re-exports byte for byte."
         }
       ],
       "oracle": "Independent algebraic relations, actual live allocator bytes/counts and native byte comparison; no arbitrary-workload memory bound.",
@@ -14824,10 +14824,10 @@
         {
           "stage": "exact_replay",
           "outcome": "exact_success",
-          "assertion": "A larger retry succeeds; independent interior membership survives native replay."
+          "assertion": "A larger retry succeeds. Interior, boundary and exterior points in both cubic lobes classify correctly before and after native replay."
         }
       ],
-      "oracle": "Reached budget receipt and exact cubic interior coordinates.",
+      "oracle": "Reached root-refinement receipts and the exact cubic coordinates at t=1/4 and 3/4.",
       "timeout_seconds": 180
     },
     {

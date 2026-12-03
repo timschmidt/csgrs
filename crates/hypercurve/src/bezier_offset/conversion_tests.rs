@@ -41316,6 +41316,43 @@ fn parallel_pair_tangent_replay_selects_norm_magnitude_and_direction() {
     }
 }
 
+/// The represented circle contact consumes its radical relation before classifying an endpoint.
+#[test]
+fn represented_circle_contact_requires_its_selected_discriminant() {
+    let constant =
+        |n: i32| DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::from(n)]).unwrap();
+    let radial = [constant(1), constant(0)];
+    let zero = [constant(0), constant(0)];
+    let radical = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let locate = |discriminant: i32| {
+        represented_tensor_circle_contact_location_parameter(
+            &radial,
+            &zero,
+            &radial,
+            &constant(1),
+            &constant(discriminant),
+            &[],
+            &radical,
+            &Real::one(),
+            &Real::one(),
+            &Real::one(),
+        )
+        .unwrap()
+    };
+    assert!(matches!(
+        locate(2),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    ));
+    let Classification::Decided(Some((
+        BezierAlgebraicCuspSemicircleContactLocation2::Start,
+        parameter,
+    ))) = locate(1)
+    else {
+        panic!("the positive unit radial must select the start endpoint");
+    };
+    assert_eq!(parameter, BezierParameter2::Exact(Real::zero()));
+}
+
 #[test]
 fn analytic_tangent_unit_direction_cancels_shared_point_fields() {
     let parameter = algebraic_parameter(vec![Real::from(-1), Real::zero(), Real::from(2)]);

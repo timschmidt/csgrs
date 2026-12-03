@@ -112,7 +112,8 @@ pub struct SelectedPolynomialField(
 );
 
 impl std::fmt::Debug for SelectedPolynomialField {
-    /// Report storage size and selection flags without traversing parent fields.
+    /// Report the field kind. For an extension, include the defining coefficient count,
+    /// whether the selected interval records an exact root, and whether it retains an origin.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut debug = f.debug_struct("SelectedPolynomialField");
         match self.0.as_ref() {

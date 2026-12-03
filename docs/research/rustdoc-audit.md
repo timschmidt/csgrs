@@ -37741,18 +37741,96 @@ the test attributes in a temporary copy. The expanded target included all
 three test registrations. The file-scope scan read 4,606 tracked paths,
 including 3,014 Rust sources and 76 Cargo manifests.
 
+## Retained map ancestry, isolation work and nested radical validation
+
+Reviewed all of `crates/hypercurve/tests/polynomial_map_sharing.rs`, including
+the system allocator wrapper, the live-byte and live-block observation window,
+the selected cube root and the native SVG round trip. The process measures
+requested storage while holding every prefix. Its counters exclude allocator
+overhead. Reproduced the recorded heap samples and 4,828/8,253/15,110-byte
+exports. Added independent coordinate checks after reload for the start and
+end of every oriented line. Noncommuting scale and translation distinguish
+the order of map applications, and equivalent independently allocated prefixes
+exercise structural equality. Updated the corresponding qualification row.
+
+Rechecked the two bounded diagnostic renderers in
+`crates/hypersolve/src/selected_polynomial_field.rs` against
+`crates/hypersolve/tests/selected_polynomial_join_retention.rs`. The field
+reports the stored defining coefficient count. The value reports its field
+and coordinate shape. The bounded writer checks these fields and refuses
+output beyond 2,048 bytes. The four current field/value samples were 113/194
+bytes at depths zero through three. The constructive square relations still
+hold. Rechecked `crates/hypersolve/tests/ordered_field_sturm_reuse.rs` and the
+complete isolator’s quotient restart. The preparation and subdivision pairs
+were (1,8), (2,17), (2,17) for degrees 2, 3, 6. The witness now requires those
+counts, the distinct-root count on every interval and coincident bounds on
+each exact root.
+
+Reviewed all of `crates/hypercurve/tests/svg_arrangement_errors.rs`. The cubic
+path has abscissas 15/32 and 81/32 at parameters 1/4 and 3/4. The two lobes
+are symmetric about (3/2,0). Native replay preserves the six independently
+classified locations. Budgets of zero and one refinement return a typed
+root-refinement receipt. The identity-transform triangle retains exact
+closure and empty symmetric difference after reload.
+
+### Nested quotients of represented roots
+
+On `b1795895b`, `represented_tensor_nested_ratio` accepted a signed √2
+alongside the unrelated discriminant 3. With no tensor sources the returned
+root satisfied z²=2. With source x=√3 and discriminant x² the returned root
+satisfied z²=3 for the same proposed signed radical. Each supplied root’s local
+evidence was valid. Neither pointwise relation justified accepting the pair.
+The public nested interval evaluator also returned bounds from stale and
+non-singleton radical evidence.
+
+In `crates/hypersolve/src/represented_root.rs` the quotient now tests the
+residual r²−S at the selected tuple before using either quotient algorithm.
+A constant remainder can decide all conjugates. Otherwise a selected-root
+sign or a selected tensor image supplies the proof. Reached budget exhaustion
+propagates to the caller. The interval operation validates r alongside the
+other supplied selections. Its inputs describe A+B·r and contain no S.
+These checks use the existing upstream-isolated-root contract.
+
+The regressions in `crates/hypersolve/tests/represented_roots.rs` cover both
+signs, discriminants on different conjugates, stale local evidence, invalid
+root counts, actual exhaustion and retry. The positive and negative fourth
+roots of two satisfy the relation at x=√2 and fail it at x=−√2.
+The direct semicircle contact consumer in
+`crates/hypercurve/src/bezier_offset/represented.rs` combines the two
+quotient classifications before deciding an endpoint.
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` exercises that
+boundary using a valid unit radial and a mismatched discriminant.
+
+### Validation
+
+Release all-feature Hypersolve tests passed 71 represented-root, 19 sign,
+13 selected-join and 7 ordered-field Sturm cases. Five Hypercurve integration
+targets passed 79 tests. Both SVG arrangement tests and all three csgrs
+SVG adapter tests passed. The direct semicircle rejection and analytic
+unit-direction tests passed, as did the map-prefix witness with default
+features disabled. Three executable capability rows passed with stable
+inputs, matching archived log hashes and their declared stage claims.
+
+Built private Rustdoc for Hypercurve and Hypersolve with warnings denied.
+Inspected the public nested interval and quotient pages and the private
+residual validator. Compared the compiler-generated test registrations with
+94 source tests across five integration targets and checked their rendered
+function pages using temporary copies with test attributes removed. The two
+map and SVG targets now document their helper functions as well. The broader
+repository file and configuration audit remains open.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Review: retained map ancestry and diagnostics”.
+future-work ledger at “Review: quotient and oblique displacement compositions”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
 In Hypersolve, continue the represented-root review at the multi-radical sign
-and quotient proofs, including agreement of supplied discriminants, signed
-radicals and tensor output relations. Trace failure reasons through their callers.
+proofs and the tensor output-relation selection contract. Trace reached budget
+receipts through the independent and correlated chord-unit-direction fallbacks.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

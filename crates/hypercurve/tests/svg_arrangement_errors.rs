@@ -1,9 +1,15 @@
+//! Exact SVG arrangement failure, retry and geometric endpoint closure through native replay.
 #![cfg(feature = "svg")]
 use hypercurve::*;
-use hypersolve::work_budget::{WorkBudget, with_budget};
+use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+
+/// Make a rational query coordinate with a nonzero integer denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+
+/// Deny cubic arrangement at two refinement limits, then classify the two lobes
+/// from the cubic equation before and after native replay with a sufficient budget.
 #[test]
 fn svg_region_arrangement_preserves_typed_exhaustion_and_retry() {
     let text = "<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0 C0 3 3 -3 3 0 Z'/></svg>";
@@ -22,6 +28,7 @@ fn svg_region_arrangement_preserves_typed_exhaustion_and_retry() {
             },
         );
         let reached = denied.result.unwrap_err();
+        assert_eq!(reached.kind(), WorkKind::RootRefinement);
         assert_eq!(reached.limit(), u64::try_from(limit).unwrap());
         assert_eq!(reached.used(), u64::try_from(limit).unwrap());
         assert!(reached.requested() > 0);
@@ -36,17 +43,28 @@ fn svg_region_arrangement_preserves_typed_exhaustion_and_retry() {
     let geometry = retry.result.unwrap().unwrap();
     // The cubic has x(1/4)=15/32, y(1/4)=27/32 and strictly
     // increasing x in (0,1); halfway to the closing chord lies inside.
-    let inside = Point2::new(q(15, 32), q(27, 64)).into();
-    assert_eq!(
-        geometry.region().classify_point(&inside).unwrap(),
-        RegionPointLocation::Inside
-    );
+    // At t=3/4 the other lobe is its reflection through (3/2, 0).
     let replay = import_svg_document(&export_svg_document(&geometry).unwrap()).unwrap();
-    assert_eq!(
-        replay.region().classify_point(&inside).unwrap(),
-        RegionPointLocation::Inside
-    );
+    for region in [geometry.region(), replay.region()] {
+        for (x, sign) in [(q(15, 32), 1), (q(81, 32), -1)] {
+            for (y, expected) in [
+                (q(sign * 27, 64), RegionPointLocation::Inside),
+                (q(sign * 27, 32), RegionPointLocation::Boundary),
+                (q(sign * 28, 32), RegionPointLocation::Outside),
+            ] {
+                assert_eq!(
+                    region
+                        .classify_point(&Point2::new(x.clone(), y).into())
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
+    }
 }
+
+/// Close a triangle with structurally different, coincident endpoints. Require
+/// a known interior point and empty symmetric difference after native SVG replay.
 #[test]
 fn identity_similarity_endpoint_retains_geometric_svg_closure() {
     let start: CurvePoint2 = Point2::from_values(0, 0).into();

@@ -3430,6 +3430,15 @@ remains recorded. Downstream integration, archive graph depth and full
 pre-push qualification remain separate gates.
 
 
+The current release witness reproduced 67,600/270,352 live requested bytes
+and 1,153/4,609 blocks. It checks both orders of a noncommuting translation
+and scale, and verifies both endpoints of every reloaded line against x=n+2
+and y³=2 at the three archive sizes. The current diagnostic lengths are
+113/194 bytes at depths zero through three. The regression checks the field
+kind, defining coefficient count and value coordinate shape within the
+2,048-byte limit. [Map sharing](tests/polynomial_map_sharing.rs) and
+[selected-field diagnostics](../hypersolve/tests/selected_polynomial_join_retention.rs)
+
 ## Review: prepared ordered-field Sturm counts (P2/P4-P6/P8/P10/P35/P36)
 
 Complete isolation rebuilt its signed remainder sequence 9, 19 and 19 times
@@ -3455,6 +3464,12 @@ for Hypersolve, Hypercurve and HyperBRep on MSRV 1.95.0. Tests used release,
 all features and Rust 1.98.1. Full pre-push qualification remains pending.
 
 
+The degree-two, degree-three and degree-six regressions now assert the
+subdivision counts alongside the preparation counts. Each selector must
+report exactly one distinct root, including the repeated-root case. A
+reported exact root must equal both interval endpoints.
+[Prepared-chain isolation witness](../hypersolve/tests/ordered_field_sturm_reuse.rs)
+
 ## Review: typed SVG arrangement failures (P6/P12/P14/P18-P20/P26/P35)
 
 A cubic-cap import under actually reached zero/one root-refinement limits
@@ -3473,6 +3488,12 @@ No structural-closure implementation was changed. Fourteen focused SVG and
 adapter cases pass, alongside the broader 155-check solver/SVG run described
 above. Final combined downstream and pre-push qualification remains pending.
 
+
+The cubic import regression now checks the denied work kind and classifies
+both lobes before and after native replay. At parameters 1/4 and 3/4 the
+graph, a point halfway to the closing chord, and a point beyond the graph
+give independent boundary, interior and exterior checks.
+[SVG arrangement witnesses](tests/svg_arrangement_errors.rs)
 
 ## Review: quotient and oblique displacement compositions (P2/P6/P8/P9/P15/P18-P20/P26/P35)
 

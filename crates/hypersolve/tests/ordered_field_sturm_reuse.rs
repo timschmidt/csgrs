@@ -75,11 +75,10 @@ fn evaluate(c: &[Real], x: &Real) -> Real {
 /// Checks one preparation per deflation stage while selecting all ordered roots.
 #[test]
 fn complete_isolation_prepares_one_chain_per_temporary_polynomial() {
-    let mut samples = Vec::new();
-    for (coefficients, lower, expected_roots, expected_chains) in [
-        (vec![-2, 0, 1], 1, 1, 1),
-        (vec![0, -2, 0, 1], -2, 3, 2),
-        (vec![0, 0, 4, 0, -4, 0, 1], -2, 3, 2),
+    for (coefficients, lower, expected_roots, expected_chains, expected_steps) in [
+        (vec![-2, 0, 1], 1, 1, 1, 8),
+        (vec![0, -2, 0, 1], -2, 3, 2, 17),
+        (vec![0, 0, 4, 0, -4, 0, 1], -2, 3, 2, 17),
     ] {
         let original = polynomial(&coefficients);
         let mut field = Field::default();
@@ -100,8 +99,10 @@ fn complete_isolation_prepares_one_chain_per_temporary_polynomial() {
             vec![-&positive, Real::zero(), positive]
         };
         for (interval, expected) in result.intervals.iter().zip(expected) {
+            assert_eq!(interval.distinct_root_count, 1);
             if let Some(root) = &interval.exact_root {
                 assert_eq!(root, &expected);
+                assert_eq!((&interval.lower, &interval.upper), (root, root));
                 assert_eq!(root, &Real::zero());
                 assert!(evaluate(&original, root).definitely_zero());
             } else {
@@ -111,20 +112,15 @@ fn complete_isolation_prepares_one_chain_per_temporary_polynomial() {
                 assert!(interval.lower < expected && expected < interval.upper);
             }
         }
-        samples.push((
-            coefficients.len() - 1,
-            preparations,
-            expected_chains,
-            result.subdivision_steps,
-        ));
+        assert_eq!(
+            preparations, expected_chains,
+            "chain preparations for {coefficients:?}"
+        );
+        assert_eq!(
+            result.subdivision_steps, expected_steps,
+            "subdivisions for {coefficients:?}"
+        );
     }
-    eprintln!("complete isolation (degree, preparations, expected, subdivisions): {samples:?}");
-    assert!(
-        samples
-            .iter()
-            .all(|(_, actual, expected, _)| actual == expected),
-        "each temporary polynomial needs one prepared chain: {samples:?}"
-    );
 }
 /// Exercises shared refinement exhaustion and a separate local elimination limit.
 #[test]

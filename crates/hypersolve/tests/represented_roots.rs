@@ -608,6 +608,26 @@ fn nested_intervals_combine_the_retained_and_radical_parts() {
     );
 }
 
+/// An invalid radical selection cannot supply an interval even when its multiplier vanishes.
+#[test]
+fn nested_intervals_reject_stale_and_nonunit_radical_evidence() {
+    let mut stale = sqrt2();
+    stale.interval.exact_root = Some(int(1));
+    for invalid in [stale, non_unit_root()] {
+        for multiplier in [0, 1] {
+            assert!(
+                represented_tensor_nested_interval(
+                    &constant(1, int(2)),
+                    &constant(1, int(multiplier)),
+                    &[],
+                    &invalid,
+                )
+                .is_none()
+            );
+        }
+    }
+}
+
 // Orders, signs and equality.
 
 /// Compare selected conjugates and different equations for the same scalar under
@@ -1515,6 +1535,94 @@ fn nested_ratios_without_tensor_axes_are_mobius_images_of_the_radical() {
         &sqrt2(),
     ));
     assert_selects(&image, &((int(1) + sqrt(2)) / int(2)).unwrap());
+}
+
+/// A locally valid signed root must square to the supplied discriminant at the selected tuple.
+/// Overlapping isolators alone cannot certify that identity.
+#[test]
+fn nested_ratio_rejects_an_unrelated_signed_radical() {
+    for sources in [vec![sqrt3()], vec![]] {
+        let dimensions = vec![1; sources.len() + 1];
+        let zero = tensor(&dimensions, ints(&[0]));
+        let one = tensor(&dimensions, ints(&[1]));
+        let three = if sources.is_empty() {
+            tensor(&dimensions, ints(&[3]))
+        } else {
+            tensor(&[3, 1], ints(&[0, 0, 1]))
+        };
+        for radical in [sqrt2(), negative_sqrt2()] {
+            let result = represented_tensor_nested_ratio(
+                &zero, &one, &one, &zero, &three, &sources, &radical,
+            );
+            assert!(
+                matches!(
+                    result,
+                    Classification::Uncertain(UncertaintyReason::Unsupported)
+                ),
+                "accepted inconsistent radical with {} tensor axes: {result:?}",
+                sources.len()
+            );
+        }
+    }
+}
+
+/// Select either real fourth root of two using a discriminant equal to the positive √2.
+/// Its negative conjugate has the same defining polynomial and must be rejected.
+#[test]
+fn nested_ratio_validates_the_discriminant_at_the_selected_conjugate() {
+    let x = tensor(&[2, 1], ints(&[0, 1]));
+    let zero = tensor(&[1, 1], ints(&[0]));
+    let one = tensor(&[1, 1], ints(&[1]));
+    let expected = sqrt(2).sqrt().unwrap();
+    for (lower, upper, value) in [(1, 2, expected.clone()), (-2, -1, -expected)] {
+        let radical = root(&[-2, 0, 0, 0, 1], int(lower), int(upper));
+        let image = decided(represented_tensor_nested_ratio(
+            &zero,
+            &one,
+            &one,
+            &zero,
+            &x,
+            &[sqrt2()],
+            &radical,
+        ));
+        assert_selects_root_of(&image, &value, &[-2, 0, 0, 0, 1]);
+        assert_eq!(
+            uncertain(represented_tensor_nested_ratio(
+                &zero,
+                &one,
+                &one,
+                &zero,
+                &x,
+                &[negative_sqrt2()],
+                &radical,
+            )),
+            UncertaintyReason::Unsupported
+        );
+    }
+}
+
+/// Exhausting the shared refinement budget cannot publish a quotient. Retry the same
+/// selections outside the exhausted scope, on the positive real fourth-root sheet.
+#[test]
+fn nested_ratio_discriminant_validation_preserves_exhaustion_and_retry() {
+    let radical = root(&[-2, 0, 0, 0, 1], int(1), int(2));
+    let x = tensor(&[2, 1], ints(&[0, 1]));
+    let zero = constant(2, int(0));
+    let one = constant(2, int(1));
+    let sources = [sqrt2()];
+    let quotient =
+        || represented_tensor_nested_ratio(&zero, &one, &one, &zero, &x, &sources, &radical);
+    let exhausted = work_budget::with_budget(WorkBudget::ZERO, || {
+        assert_eq!(uncertain(quotient()), UncertaintyReason::BudgetExhausted);
+    });
+    let denied = exhausted.result.unwrap_err();
+    assert_eq!((denied.limit(), denied.used()), (0, 0));
+    assert!(denied.requested() > 0);
+    assert_selects_root_of(
+        &decided(quotient()),
+        &sqrt(2).sqrt().unwrap(),
+        &[-2, 0, 0, 0, 1],
+    );
 }
 
 /// Verify both radical sheets and a nonconstant quotient using the selected √3.

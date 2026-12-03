@@ -4,12 +4,18 @@ use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
+/// Delegate to the system allocator and count live requested heap bytes and blocks process-wide.
+/// This integration binary has one test, so another witness cannot overlap the measured window.
 struct CountingAllocator;
+/// Install the counter for the entire test binary, including library allocations.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
+/// Sum of requested sizes for currently live blocks, excluding allocator overhead.
 static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
+/// Number of allocations still outstanding at the observation point.
 static LIVE_BLOCKS: AtomicIsize = AtomicIsize::new(0);
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the requested layout only when the system allocator supplies a block.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
@@ -18,11 +24,13 @@ unsafe impl GlobalAlloc for CountingAllocator {
         }
         p
     }
+    /// Remove the original layout and block before forwarding the deallocation.
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         LIVE_BYTES.fetch_sub(layout.size() as isize, Ordering::Relaxed);
         LIVE_BLOCKS.fetch_sub(1, Ordering::Relaxed);
         unsafe { System.dealloc(p, layout) };
     }
+    /// Apply the size difference on success. A failed resize leaves the old block live.
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let new = unsafe { System.realloc(p, layout, size) };
         if !new.is_null() {
@@ -31,6 +39,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
         new
     }
 }
+/// Read integer rows as coefficients in ascending powers of x and then y.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -38,6 +47,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Select (2, ∛2) by isolating the positive ordinate of y³ − x on [1, 2].
 fn source() -> CurvePoint2 {
     CurvePointDefinition2::PolynomialFiber {
         equation: polynomial(&[&[0, 0, 0, 1], &[-1]]),
@@ -52,16 +62,70 @@ fn source() -> CurvePoint2 {
     .into_point()
     .unwrap()
 }
+/// Translate the abscissa by one with constant denominator one.
 fn translation() -> RationalMap2 {
     RationalMap2::new(
         [polynomial(&[&[1], &[1]]), polynomial(&[&[0, 1]])],
         polynomial(&[&[1]]),
     )
 }
+/// Prove x equals the expected integer and y equals the unique real root of y³ − 2.
+fn check_coordinates(point: &CurvePoint2, x: usize) {
+    assert_eq!(
+        point
+            .affine_form(1.into(), 0.into(), 0.into())
+            .compare_to_real(&Real::from(x as u64))
+            .unwrap(),
+        std::cmp::Ordering::Equal
+    );
+    assert_eq!(
+        point
+            .rational_form(polynomial(&[&[-2, 0, 0, 1]]), polynomial(&[&[1]]))
+            .unwrap()
+            .compare_to_real(&Real::zero())
+            .unwrap(),
+        std::cmp::Ordering::Equal
+    );
+}
+
+/// Distinguish the two orders of translation and scaling, and exercise shared and
+/// independently allocated map prefixes in structural comparisons.
+fn check_map_order(source: &CurvePoint2, translate: &RationalMap2) {
+    let scale = RationalMap2::new(
+        [polynomial(&[&[0], &[2]]), polynomial(&[&[0, 1]])],
+        polynomial(&[&[1]]),
+    );
+    let translated = source.rational_image(translate).unwrap();
+    let translated_then_scaled = translated.rational_image(&scale).unwrap();
+    let scaled_then_translated = source
+        .rational_image(&scale)
+        .unwrap()
+        .rational_image(translate)
+        .unwrap();
+    check_coordinates(&translated_then_scaled, 6);
+    check_coordinates(&scaled_then_translated, 5);
+    assert_ne!(translated_then_scaled, scaled_then_translated);
+    assert_eq!(
+        translated_then_scaled,
+        translated.rational_image(&scale).unwrap()
+    );
+    assert_eq!(
+        translated_then_scaled,
+        source
+            .rational_image(translate)
+            .unwrap()
+            .rational_image(&scale)
+            .unwrap()
+    );
+}
+
+/// Retain every translation prefix, compare heap deltas at two depths and release
+/// the points on a 128 KiB stack. With SVG enabled, check every reloaded oriented segment.
 #[test]
 fn retained_polynomial_map_prefix_allocations_grow_linearly() {
     let source = source();
     let map = translation();
+    check_map_order(&source, &map);
     drop(source.rational_image(&map).unwrap());
     let mut samples = Vec::new();
     for count in [128_usize, 512] {
@@ -76,19 +140,7 @@ fn retained_polynomial_map_prefix_allocations_grow_linearly() {
         let retained_blocks = LIVE_BLOCKS.load(Ordering::Relaxed) - blocks;
         samples.push((count, retained_bytes, retained_blocks));
         let last = points.last().unwrap();
-        assert_eq!(
-            last.affine_form(1.into(), 0.into(), 0.into())
-                .compare_to_real(&Real::from((count + 2) as u64))
-                .unwrap(),
-            std::cmp::Ordering::Equal
-        );
-        assert_eq!(
-            last.rational_form(polynomial(&[&[-2, 0, 0, 1]]), polynomial(&[&[1]]))
-                .unwrap()
-                .compare_to_real(&Real::zero())
-                .unwrap(),
-            std::cmp::Ordering::Equal
-        );
+        check_coordinates(last, count + 2);
         std::thread::Builder::new()
             .stack_size(128 * 1024)
             .spawn(move || drop(points))
@@ -111,11 +163,18 @@ fn retained_polynomial_map_prefix_allocations_grow_linearly() {
             vec![hypercurve::CurvePath2::try_new(curves).unwrap()],
         );
         let text = hypercurve::export_svg_document(&geometry).unwrap();
-        assert_eq!(
-            hypercurve::export_svg_document(&hypercurve::import_svg_document(&text).unwrap())
-                .unwrap(),
-            text
-        );
+        let replay = hypercurve::import_svg_document(&text).unwrap();
+        assert!(replay.region().is_empty() && replay.wires().is_empty());
+        let [path] = replay.paths() else {
+            panic!("expected one retained open path");
+        };
+        assert_eq!(path.curves().len(), count);
+        for (index, segment) in path.curves().iter().enumerate() {
+            assert_eq!(segment.family(), hypercurve::CurveFamily2::Line);
+            check_coordinates(&segment.start(), index + 2);
+            check_coordinates(&segment.end(), index + 3);
+        }
+        assert_eq!(hypercurve::export_svg_document(&replay).unwrap(), text);
         eprintln!(
             "retained map prefix wire: {count} spans, {} bytes",
             text.len()
@@ -129,7 +188,11 @@ fn retained_polynomial_map_prefix_allocations_grow_linearly() {
         }
     }
     eprintln!("retained map prefixes (count, bytes, allocations): {samples:?}");
-    assert!(samples[0].1 > 0 && samples[0].2 > 0);
+    assert!(
+        samples
+            .iter()
+            .all(|(_, bytes, blocks)| *bytes > 0 && *blocks > 0)
+    );
     assert!(
         samples[1].1 <= 6 * samples[0].1,
         "four times as many retained prefixes must not require quadratic heap bytes: {samples:?}"

@@ -736,42 +736,56 @@ fn replay_preserves_valid_negative_native_and_polynomial_denominators() {
     cube_is(&again[2], -2);
 }
 
-/// Count diagnostic bytes and interrupt formatting on crossing the fixture limit.
+/// Retain at most the fixture’s byte limit, signalling a formatting error on overflow.
 struct BoundedDebug {
-    /// Total bytes offered, including the chunk that crossed the limit.
-    bytes: usize,
+    /// Accepted UTF-8 diagnostic text, limited before each append.
+    text: String,
     /// Largest accepted byte count for one rendering.
     limit: usize,
 }
 impl std::fmt::Write for BoundedDebug {
-    /// Accumulate the UTF-8 byte length before deciding whether formatting may continue.
+    /// Reject the first chunk that would exceed the byte limit without retaining it.
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
-        self.bytes += text.len();
-        if self.bytes > self.limit {
+        if text.len() > self.limit - self.text.len() {
             Err(std::fmt::Error)
         } else {
+            self.text.push_str(text);
             Ok(())
         }
     }
 }
-/// Return the number of diagnostic bytes offered and whether formatting completed within 2048 bytes.
-fn diagnostic_size(value: &impl std::fmt::Debug) -> (usize, bool) {
+/// Require formatting to finish within 2048 UTF-8 bytes before inspecting the reported shape.
+fn bounded_diagnostic(value: &impl std::fmt::Debug) -> String {
     let mut writer = BoundedDebug {
-        bytes: 0,
+        text: String::new(),
         limit: 2048,
     };
-    let completed = std::fmt::write(&mut writer, format_args!("{value:?}")).is_ok();
-    (writer.bytes, completed)
+    std::fmt::write(&mut writer, format_args!("{value:?}"))
+        .expect("diagnostic exceeded 2048 bytes");
+    writer.text
 }
 /// Bound diagnostic size at four tower depths while independently checking each square-root relation.
 #[test]
 fn shared_selected_field_and_value_diagnostics_are_shallow() {
     let context = TestContext::strict();
     let mut field = root(2);
+    let base = field.parent().unwrap();
+    assert!(bounded_diagnostic(base).contains("kind: \"recursive\""));
+    let base_value = bounded_diagnostic(&base.constant(real(2)).unwrap());
+    assert_eq!(base_value.matches("kind: \"recursive\"").count(), 2);
     let mut samples = Vec::new();
     for depth in 0..=3 {
         let generator = field.generator().unwrap();
-        samples.push((depth, diagnostic_size(&field), diagnostic_size(&generator)));
+        let field_text = bounded_diagnostic(&field);
+        let value_text = bounded_diagnostic(&generator);
+        assert!(field_text.contains("kind: \"extension\""));
+        // The base polynomial is cubic, and each dependent square root has a quadratic equation.
+        let coefficient_count = if depth == 0 { 4 } else { 3 };
+        assert!(field_text.contains(&format!("defining_coefficients: {coefficient_count}")));
+        assert!(value_text.contains(&field_text));
+        assert!(value_text.contains("numerator_terms: 2"));
+        assert!(value_text.contains("denominator_terms: 1"));
+        samples.push((depth, field_text.len(), value_text.len()));
         if depth != 3 {
             let coefficients = vec![
                 generator.scale(&real(-1)).unwrap(),
@@ -795,13 +809,7 @@ fn shared_selected_field_and_value_diagnostics_are_shallow() {
             );
         }
     }
-    eprintln!(
-        "selected diagnostics (depth, field(bytes,complete), value(bytes,complete)): {samples:?}"
-    );
-    assert!(
-        samples.iter().all(|(_, f, v)| f.1 && v.1),
-        "shared tower diagnostics must stay bounded: {samples:?}"
-    );
+    eprintln!("selected diagnostics (depth, field bytes, value bytes): {samples:?}");
 }
 
 /// Replay a divisor invertible only at the selected root, use its quotient in a new selection
