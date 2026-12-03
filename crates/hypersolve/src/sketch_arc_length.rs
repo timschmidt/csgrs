@@ -92,11 +92,10 @@ pub(crate) fn line_arc_length_exprs(
 /// - counterclockwise major: `-(s x e) >= 0`, angle `2*pi - theta`;
 /// - clockwise major: `s x e >= 0`, angle `2*pi - theta`.
 ///
-/// The signed branch row is not redundant metadata. It is the exact replay
-/// evidence for the semantic branch, following the exact requirement that branch
-/// decisions stay reportable instead of being folded into a numerical solver
-/// proposal. The transcendental row stays explicit because circular sweep
-/// length is not generally an algebraic predicate.
+/// Collinear endpoint vectors satisfy every orientation row. The endpoint
+/// equations and positive radius then give either a half turn in both sizes,
+/// or zero minor angle and a full major turn. The length equality retains the
+/// inverse cosine for replay on the candidate.
 pub(crate) fn line_arc_sweep_length_exprs(
     center: &[Expr; 2],
     start: &[Expr; 2],
@@ -120,7 +119,7 @@ pub(crate) fn line_arc_sweep_length_exprs(
         theta
     };
     let signed_cross = cross2(&start_radius, &end_radius);
-    let sweep_branch = if sweep.requires_positive_cross() {
+    let sweep_branch = if sweep.requires_nonnegative_cross() {
         signed_cross
     } else {
         Expr::zero() - signed_cross

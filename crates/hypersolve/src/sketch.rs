@@ -441,7 +441,12 @@ pub enum SketchCircleTangencyBranch {
     Internal,
 }
 
-/// Explicit retained branch for circular arc-length constraints.
+/// Select the traversal and length measured between two radii of a circle.
+///
+/// The minor angle lies in [0, π] and the major angle is its full-turn
+/// complement. At antipodal endpoints all four lengths are π times the
+/// radius. At coincident endpoints minor length is zero and major length is
+/// one circumference. Construction preflight separately checks degeneracy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchArcLengthSweep {
     /// Counterclockwise minor sweep from start radius to end radius.
@@ -460,9 +465,17 @@ impl SketchArcLengthSweep {
         matches!(self, Self::CounterClockwiseMajor | Self::ClockwiseMajor)
     }
 
-    /// Return true when branch replay requires `(start-center) x (end-center) >= 0`.
-    pub const fn requires_positive_cross(self) -> bool {
+    /// Select the inclusive orientation test on the ordered start and end radii.
+    /// A true result requires their determinant to be nonnegative. A false
+    /// result requires it to be nonpositive. Either admits collinear radii.
+    pub const fn requires_nonnegative_cross(self) -> bool {
         matches!(self, Self::CounterClockwiseMinor | Self::ClockwiseMajor)
+    }
+
+    /// Original spelling of [`Self::requires_nonnegative_cross`].
+    #[deprecated(since = "0.4.0", note = "use requires_nonnegative_cross")]
+    pub const fn requires_positive_cross(self) -> bool {
+        self.requires_nonnegative_cross()
     }
 }
 
@@ -2897,7 +2910,8 @@ impl SketchSolveProblem {
     }
 
     /// Add a retained relation equating a 2D line length to an explicit
-    /// circular arc sweep length.
+    /// circular arc sweep length. Candidate replay checks both endpoints against
+    /// the positive radius and applies the orientation test of [`SketchArcLengthSweep`].
     pub fn add_equal_line_arc_sweep_length2(
         &mut self,
         name: impl Into<String>,
@@ -2909,7 +2923,9 @@ impl SketchSolveProblem {
     }
 
     /// Add a retained relation equating a projected 3D line length to an
-    /// explicit circular arc sweep length.
+    /// explicit circular arc sweep length. The arc is expressed in workplane
+    /// coordinates. Replay checks the unit frame and measures the component of
+    /// the segment parallel to that plane.
     pub fn add_projected_equal_line_arc_sweep_length3(
         &mut self,
         name: impl Into<String>,
