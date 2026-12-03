@@ -38647,6 +38647,41 @@ all 86 files and 50,707,255 bytes. The provider-error archive matched all
 the 67-case confirmation record. The latter retained 61 adverse timing
 comparisons. Neither rejected experiment introduced a current API.
 
+## Decided bounds on the degree-fifteen parallel point (3 December 2026)
+
+In `crates/hypercurve/src/bezier_offset/conversion_tests.rs`, the selected
+degree-nine fiber fixture projects a point of a degree-fifteen Bézier parallel
+under both geometry policies. The final assertion compared each coordinate
+isolator with a separately refined box. Its four comparisons accepted an
+undecided order because each ruled out only one ordering. Each now requires
+a decided non-strict inequality using STRICT. This proves coordinate-wise
+overlap. The existing checks for certified projection, polynomial degree and
+positive sheet remain separate.
+
+On the final release build, the selected high-degree case passed under both
+policies in 1,220 seconds. The other conversion cases had 626 passes and seven
+existing ignores. The corrected precision case also passed in isolation.
+Clippy passed with warnings denied. The superseded debug run was stopped
+during the high-degree case after 625 passes and the already reproduced
+point-witness fixture failure.
+
+The host all-feature private inventories also expose open work across the two
+libraries. Counts below are items with attached Rustdoc divided by emitted
+items whose span belongs to the crate’s own `src/` tree. These count compiler
+items, including macro expansions visible at those spans. Function-local
+items, standalone targets and semantic review require separate checks.
+
+| Crate | Declarations | Handwritten trait implementation members | Derived trait members |
+| --- | ---: | ---: | ---: |
+| Hypersolve | 5,132 / 6,626 | 88 / 196 | 0 / 1,491 |
+| Hyperdynamics | 1,022 / 1,129 | 81 / 136 | 0 / 282 |
+
+Largest declaration gaps in those inventories include
+`crates/hypersolve/src/sketch.rs` (273), `crates/hypersolve/src/algebraic_fiber.rs`
+(144), `crates/hyperdynamics/src/field/sensitivity.rs` (44) and
+`crates/hyperdynamics/src/field/taylor_flow/adaptive.rs` (25).
+Derived members can inherit text from their traits.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume

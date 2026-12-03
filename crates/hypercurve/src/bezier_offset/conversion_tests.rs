@@ -46314,6 +46314,8 @@ fn correlated_degree_fifteen_selected_square_speed_points_reduce_locally() {
     }
 }
 
+/// Project both coordinates of the degree-fifteen parallel point under each
+/// policy and require decided overlap with the independently refined point box.
 #[test]
 fn correlated_degree_fifteen_nonsquare_speed_points_project_final_images() {
     let half = r!(1 / 2);
@@ -46360,22 +46362,26 @@ fn correlated_degree_fifteen_nonsquare_speed_points_project_final_images() {
         let Classification::Decided(bounds) = point.conservative_bounds_refined(64, &policy) else {
             panic!("the retained point bounds must converge");
         };
-        assert_ne!(
-            compare_reals(&x.interval.upper, bounds.min().x(), &CurveContext::STRICT,),
-            Some(std::cmp::Ordering::Less)
-        );
-        assert_ne!(
-            compare_reals(&x.interval.lower, bounds.max().x(), &CurveContext::STRICT,),
-            Some(std::cmp::Ordering::Greater)
-        );
-        assert_ne!(
-            compare_reals(&y.interval.upper, bounds.min().y(), &CurveContext::STRICT,),
-            Some(std::cmp::Ordering::Less)
-        );
-        assert_ne!(
-            compare_reals(&y.interval.lower, bounds.max().y(), &CurveContext::STRICT,),
-            Some(std::cmp::Ordering::Greater)
-        );
+        for (axis, image, lower, upper) in [
+            ("x", &x.interval, bounds.min().x(), bounds.max().x()),
+            ("y", &y.interval, bounds.min().y(), bounds.max().y()),
+        ] {
+            use std::cmp::Ordering;
+            assert!(
+                matches!(
+                    compare_reals(&image.upper, lower, &CurveContext::STRICT),
+                    Some(Ordering::Equal | Ordering::Greater)
+                ),
+                "{axis} image upper endpoint must reach the point box"
+            );
+            assert!(
+                matches!(
+                    compare_reals(&image.lower, upper, &CurveContext::STRICT),
+                    Some(Ordering::Equal | Ordering::Less)
+                ),
+                "{axis} image lower endpoint must reach the point box"
+            );
+        }
     }
 }
 
