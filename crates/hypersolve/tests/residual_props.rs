@@ -6267,7 +6267,7 @@ proptest! {
                 radius: Real::zero(),
             }],
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
-        );
+        ).unwrap();
 
         prop_assert_eq!(report.examined_rows, 1);
         prop_assert_eq!(report.certified_rows, 1);

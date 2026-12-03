@@ -10569,7 +10569,8 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
             radius: real(1),
         }],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.examined_rows, 1);
     assert_eq!(report.certified_rows, 1);
@@ -10595,7 +10596,8 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
             radius: real(1),
         }],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
     assert_eq!(
         singular_report.rows[0].status,
         hypersolve::QuadraticKrawczykStatus::SingularOrUnsupportedDerivative
@@ -10615,7 +10617,8 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
             radius: real(1),
         }],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
     assert_eq!(
         far_report.rows[0].status,
         hypersolve::QuadraticKrawczykStatus::ImageOutsideBox

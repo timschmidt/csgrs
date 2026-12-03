@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Univariate quadratic evidence (2026-12-03)
+
+`UnivariateQuadraticAlphaRow::residual` and `derivative` are now
+`Option<Real>`. An unbound symbol leaves both absent. At a stationary root,
+the alpha report distinguishes a proved double root, an identically zero
+polynomial, and undecided multiplicity. Exhaustive matches must handle
+`UnivariateQuadraticAlphaStatus::IdenticallyZeroPolynomial`.
+
+`certify_univariate_quadratic_krawczyk_box` now returns
+`Result<QuadraticKrawczykReport, QuadraticIntervalError>`. Handle
+`NegativeVariableRadius` and `UnknownVariableRadiusSign` on the error
+before iterating rows. Previously the report attached either failure to a
+synthetic row at index zero. A valid empty problem returns an empty report.
+
+The row’s `symbol`, `candidate`, `radius`, `residual`, and `derivative`
+fields are optional. Every returned row has a real source constraint index.
+An inapplicable row has no selected univariate symbol. A missing center or
+radius retains the other supplied value. Both measurements are present once
+the polynomial has been evaluated, including at a singular derivative.
+
+## Batch predicate schedule capacity (2026-12-03)
+
+Exhaustive matches on `BatchPredicateScheduleError` must handle
+`CapacityUnavailable` if the requested item count overflows or the scheduler
+cannot reserve the required storage. With a positive chunk size, zero active
+rows or zero candidates yields a complete empty schedule. The report retains
+both input counts.
+
 ## Residual-ball row selection (2026-12-03)
 
 `certify_candidate_with_residual_balls` now returns

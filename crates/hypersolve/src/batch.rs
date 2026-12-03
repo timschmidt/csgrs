@@ -1,13 +1,5 @@
-//! Deterministic batched candidate certification.
-//!
-//! Large sketches often produce several independent candidate assignments:
-//! dragged positions, branch choices, direct algebraic proposals, or lossy
-//! iteration snapshots. This module batches exact residual replay while keeping
-//! the final report order deterministic. It does not introduce a primitive
-//! floating acceptance threshold or hide failed rows. That follows the exact
-//! Exact Geometric Computation boundary: proposal generation may be batched or
-//! parallelized, but certified residual facts decide acceptance.
-//! the exact-geometric-computation model.
+//! Replay independent candidate bindings in input order, retaining per-row evidence.
+//! The scheduling API separately materializes ordered chunks of active source indices.
 
 use crate::analysis::ProblemAnalysis;
 use crate::certification::{
@@ -21,6 +13,8 @@ use crate::eval::EvaluationContext;
 pub enum BatchPredicateScheduleError {
     /// Work items must contain at least one active source row.
     ZeroRowsPerWorkItem,
+    /// The item count overflowed or storage for the complete schedule could not be reserved.
+    CapacityUnavailable,
 }
 
 /// Configuration for deterministic candidate-row work scheduling.
@@ -31,6 +25,7 @@ pub struct BatchPredicateScheduleConfig {
 }
 
 impl Default for BatchPredicateScheduleConfig {
+    /// Place each active source row in its own work item.
     fn default() -> Self {
         Self {
             max_rows_per_work_item: 1,
@@ -40,11 +35,8 @@ impl Default for BatchPredicateScheduleConfig {
 
 /// One deterministic candidate-row work item.
 ///
-/// This is a scheduling report, not proof evidence. It describes independent
-/// exact replay work that may be executed sequentially or in parallel, but the
-/// final candidate acceptance still comes from row certification. That
-/// separation follows the exact-geometric-computation model:
-/// scheduling is implementation detail, exact predicates decide truth.
+/// Identifies an ordered slice of source constraints for one candidate. Each work
+/// item owns its indices, so the schedule can outlive the borrowed analysis.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BatchPredicateWorkItem {
     /// Stable work-item ordinal.
@@ -78,11 +70,11 @@ impl BatchPredicateScheduleReport {
 /// Batch-level status for one candidate replay.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BatchCandidateStatus {
-    /// Every active row was certified satisfied.
+    /// At least one active row was present and all were certified satisfied.
     Certified,
-    /// At least one active row was certified violated.
+    /// A certified violation was found and no row failed domain evaluation.
     Rejected,
-    /// No row was proved violated, but at least one row remained uncertain.
+    /// Replay has no active rows, or unresolved evidence remains without a violation or domain failure.
     Unknown,
     /// At least one row failed during exact expression/domain evaluation.
     DomainFailure,
@@ -194,10 +186,10 @@ pub fn certify_candidate_batch_with_config(
 
 /// Build a deterministic candidate/row work schedule for exact replay.
 ///
-/// The schedule chunks active source constraints for each candidate. It is
-/// intentionally separate from [`certify_candidate_batch_with_config`] so a
-/// parallel backend can consume the same stable work list without changing the
-/// certification report shape or using primitive-float acceptance shortcuts.
+/// Emit chunks in candidate order and active source order. A zero chunk size is always
+/// invalid. With zero candidates or zero active rows, the report has no work items.
+/// Each nonempty schedule stores a copy of every active index per candidate. Count
+/// overflow and failed storage reservations return an error before publishing a schedule.
 pub fn schedule_candidate_batch_predicates(
     analysis: &ProblemAnalysis<'_>,
     candidate_count: usize,
@@ -207,32 +199,56 @@ pub fn schedule_candidate_batch_predicates(
         return Err(BatchPredicateScheduleError::ZeroRowsPerWorkItem);
     }
 
-    let active_rows = analysis
-        .constraints()
-        .iter()
-        .enumerate()
-        .filter_map(|(source_constraint, facts)| facts.active.then_some(source_constraint))
-        .collect::<Vec<_>>();
+    let active_row_count = analysis.facts().active_constraint_count;
+    let mut report = BatchPredicateScheduleReport {
+        candidate_count,
+        active_row_count,
+        max_rows_per_work_item: config.max_rows_per_work_item,
+        work_items: Vec::new(),
+    };
+    if active_row_count == 0 || candidate_count == 0 {
+        return Ok(report);
+    }
+    let unavailable = BatchPredicateScheduleError::CapacityUnavailable;
+    let item_count = active_row_count
+        .div_ceil(config.max_rows_per_work_item)
+        .checked_mul(candidate_count)
+        .ok_or(unavailable)?;
+    report
+        .work_items
+        .try_reserve_exact(item_count)
+        .map_err(|_| unavailable)?;
 
-    let mut work_items = Vec::new();
+    let mut active_rows = Vec::new();
+    active_rows
+        .try_reserve_exact(active_row_count)
+        .map_err(|_| unavailable)?;
+    active_rows.extend(
+        analysis
+            .constraints()
+            .iter()
+            .enumerate()
+            .filter_map(|(source_constraint, facts)| facts.active.then_some(source_constraint)),
+    );
     for candidate_index in 0..candidate_count {
         for chunk in active_rows.chunks(config.max_rows_per_work_item) {
-            work_items.push(BatchPredicateWorkItem {
-                work_index: work_items.len(),
+            let mut source_constraints = Vec::new();
+            source_constraints
+                .try_reserve_exact(chunk.len())
+                .map_err(|_| unavailable)?;
+            source_constraints.extend_from_slice(chunk);
+            report.work_items.push(BatchPredicateWorkItem {
+                work_index: report.work_items.len(),
                 candidate_index,
-                source_constraints: chunk.to_vec(),
+                source_constraints,
             });
         }
     }
-
-    Ok(BatchPredicateScheduleReport {
-        candidate_count,
-        active_row_count: active_rows.len(),
-        max_rows_per_work_item: config.max_rows_per_work_item,
-        work_items,
-    })
+    Ok(report)
 }
 
+/// Retain each failure’s source index and classify the candidate in domain-failure,
+/// violation, unresolved, then certified order. An empty replay is unresolved.
 fn replay_from_certification(
     candidate_index: usize,
     certification: CandidateCertificationReport,
@@ -290,6 +306,7 @@ fn replay_from_certification(
     }
 }
 
+/// Deterministic ordering, empty domains, invalid capacities, and generated schedule coverage.
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -298,6 +315,7 @@ mod tests {
     use crate::{Constraint, Expr, Problem, SymbolId};
     use hyperreal::Real;
 
+    /// Mark the middle row in each three-row group inactive, preserving source-index gaps.
     fn problem_with_rows(row_count: usize) -> Problem {
         let x = Expr::symbol(SymbolId(0), "x");
         let mut problem = Problem::default();
@@ -310,6 +328,7 @@ mod tests {
         problem
     }
 
+    /// Check candidate-major chunks that skip inactive rows and retain a final short chunk.
     #[test]
     fn predicate_schedule_chunks_active_rows_deterministically() {
         let problem = problem_with_rows(5);
@@ -333,6 +352,45 @@ mod tests {
         assert_eq!(schedule.work_items[2].source_constraints, vec![0, 2]);
     }
 
+    /// Even a maximal candidate count has no work when every source constraint is inactive.
+    #[test]
+    fn empty_active_set_needs_no_candidate_iteration() {
+        let mut problem = problem_with_rows(3);
+        for row in &mut problem.constraints {
+            row.active = false;
+        }
+        let report = schedule_candidate_batch_predicates(
+            &problem.analyze(),
+            usize::MAX,
+            BatchPredicateScheduleConfig::default(),
+        )
+        .unwrap();
+        assert!(report.work_items.is_empty());
+        assert_eq!(report.candidate_count, usize::MAX);
+        assert_eq!(report.active_row_count, 0);
+    }
+
+    /// One active row overflows vector capacity, and several also overflow the item count.
+    /// Both requests fail before any work is published and a smaller retry still succeeds.
+    #[test]
+    fn unrepresentable_schedules_return_a_capacity_error() {
+        for source_count in [1, 3] {
+            let problem = problem_with_rows(source_count);
+            let analysis = problem.analyze();
+            let config = BatchPredicateScheduleConfig::default();
+            assert_eq!(
+                schedule_candidate_batch_predicates(&analysis, usize::MAX, config),
+                Err(BatchPredicateScheduleError::CapacityUnavailable)
+            );
+            let retry = schedule_candidate_batch_predicates(&analysis, 1, config).unwrap();
+            assert_eq!(
+                retry.work_items.len(),
+                analysis.facts().active_constraint_count
+            );
+        }
+    }
+
+    /// A chunk size of zero has no valid partition and returns a typed configuration error.
     #[test]
     fn predicate_schedule_rejects_zero_sized_chunks() {
         let problem = problem_with_rows(1);
@@ -352,6 +410,7 @@ mod tests {
     }
 
     proptest! {
+        /// Every active source index appears once per candidate in source order.
         #[test]
         fn generated_predicate_schedules_cover_every_active_row_per_candidate(
             row_count in 0_usize..32,

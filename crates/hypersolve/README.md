@@ -524,13 +524,21 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   uniqueness evidence.
 - The quadratic alpha report requires a proved zero residual and a proved
   nonzero derivative for `ExactSimpleRoot`. With a zero residual and an
-  unresolved derivative, both predicate policies return `Undecided`.
+  unresolved derivative, both predicate policies return `Undecided`. An
+  unbound center leaves both point measurements absent. A stationary root is
+  double only if the quadratic coefficient is provably nonzero. Exact
+  cancellation to the zero polynomial has its own status.
 - Univariate and multivariate quadratic Krawczyk reports require certified
   containment and contraction comparisons under both predicate policies.
+  Handle the univariate certifier’s radius-validation error before reading
+  row evidence. Each active source row retains only the inputs and measurements
+  available for its attempt.
   Affine Krawczyk reports likewise use only certified comparisons for pivot
   selection, elimination and containment. [Affected comparisons and examples](../../docs/research/interval-box-proof-scope.md#krawczyk-containment-contraction-and-elimination)
-- `certify_candidate_batch` and `schedule_candidate_batch_predicates` reuse
-  predicate schedules across candidates.
+- `certify_candidate_batch` replays candidates in input order.
+  `schedule_candidate_batch_predicates` separately lists the active source
+  indices for each candidate in configurable chunks. A zero chunk size or a
+  schedule too large to store produces a typed error.
 - `replay_dense_linear_residuals` is the shared policy-explicit exact replay
   helper for domain crates that generate small dense systems. Its residuals
   are retained once, while row evidence records sign and certainty without

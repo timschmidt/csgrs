@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 
 include!("support/hidden_positive.rs");
 
+/// Check translated radical roots under sign changes, scaling, and both sides of the strict contraction boundary.
 #[test]
 fn algebraic_center_and_radius_preserve_the_signed_derivative_and_original_equation() {
     for (n, translation, scale) in [(2, 0, 1_i64), (3, -5, -2), (5, 4, 3)] {
@@ -44,28 +45,29 @@ fn algebraic_center_and_radius_preserve_the_signed_derivative_and_original_equat
                 for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
                     let report = certify_univariate_quadratic_krawczyk_box(
                         &analysis, &context, &bounds, policy,
-                    );
+                    )
+                    .unwrap();
                     assert_eq!(report.rows.len(), 1);
                     assert_eq!(report.examined_rows, 1);
                     assert_eq!(report.certified_rows, usize::from(quarters < 4));
                     let row = &report.rows[0];
                     assert_eq!(row.status, expected, "{n} {scale} {sign} {quarters}");
-                    assert_eq!((row.constraint_index, row.symbol), (0, symbol));
+                    assert_eq!((row.constraint_index, row.symbol), (0, Some(symbol)));
                     let step = row.step.as_ref().unwrap();
                     let mut replay = EvaluationContext::default();
-                    replay.bind(symbol, &row.candidate + step);
+                    replay.bind(symbol, row.candidate.as_ref().unwrap() + step);
                     let replayed = original.eval_real(replay.bindings()).unwrap();
                     // The independent values use the factored source and the known
                     // root. A translated radical can need a proof of equality even
                     // when the computed residual has no structural zero flag.
                     for (field, actual, expected) in [
-                        ("center", &row.candidate, center.clone()),
-                        ("radius", &row.radius, radius.clone()),
-                        ("residual", &row.residual, Real::zero()),
+                        ("center", row.candidate.as_ref().unwrap(), center.clone()),
+                        ("radius", row.radius.as_ref().unwrap(), radius.clone()),
+                        ("residual", row.residual.as_ref().unwrap(), Real::zero()),
                         ("step", step, Real::zero()),
                         (
                             "derivative",
-                            &row.derivative,
+                            row.derivative.as_ref().unwrap(),
                             Real::from(2 * scale * sign) * &root,
                         ),
                         (
@@ -103,6 +105,7 @@ fn algebraic_center_and_radius_preserve_the_signed_derivative_and_original_equat
     }
 }
 
+/// Build one equation x² + x + c per supplied constant at the common center zero.
 fn quadratic_rows(constants: &[Real]) -> Problem {
     let mut problem = Problem::default();
     let x = Expr::anonymous_symbol(problem.add_variable("x", Real::zero()).into());
@@ -115,6 +118,7 @@ fn quadratic_rows(constants: &[Real]) -> Problem {
     problem
 }
 
+/// A hidden positive residual at the only point in a box must block certification for the mixed batch.
 #[test]
 fn a_rootless_point_row_cannot_certify_the_batch() {
     let c = hidden_positive();
@@ -136,7 +140,8 @@ fn a_rootless_point_row_cannot_certify_the_batch() {
     }];
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
         let report =
-            certify_univariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy);
+            certify_univariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy)
+                .unwrap();
         assert_eq!(report.rows.len(), 3);
         assert_eq!(report.rows[1].status, Status::Undecided);
         assert_eq!((report.examined_rows, report.certified_rows), (3, 2));
@@ -150,6 +155,7 @@ fn a_rootless_point_row_cannot_certify_the_batch() {
     }
 }
 
+/// Check equality at the half-unit contraction boundary and unresolved comparison just below it.
 #[test]
 fn strict_contraction_distinguishes_the_boundary_from_an_unresolved_radius() {
     let p = quadratic_rows(&[Real::zero()]);
@@ -168,7 +174,8 @@ fn strict_contraction_distinguishes_the_boundary_from_an_unresolved_radius() {
         }];
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let report =
-                certify_univariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy);
+                certify_univariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy)
+                    .unwrap();
             assert_eq!(report.rows[0].status, expected);
             assert_eq!(
                 report.certified_rows,
@@ -179,6 +186,7 @@ fn strict_contraction_distinguishes_the_boundary_from_an_unresolved_radius() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Keep the four rational comparisons used by the certified point-box path.
 #[test]
 fn rational_point_keeps_the_certified_comparison_sequence() {
     use hyperreal::dispatch_trace;
@@ -192,7 +200,7 @@ fn rational_point_keeps_the_certified_comparison_sequence() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         dispatch_trace::reset();
         let report = dispatch_trace::with_recording(|| {
-            certify_univariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy)
+            certify_univariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy).unwrap()
         });
         assert!(report.all_examined_rows_certified());
         let trace = dispatch_trace::take_trace();
@@ -203,5 +211,124 @@ fn rational_point_keeps_the_certified_comparison_sequence() {
             .map(|e| (e.path, e.count))
             .collect();
         assert_eq!(counts, [("exact-rational", 4)]);
+    }
+}
+
+/// Radius validation precedes the row loop, even when there are no source constraints.
+#[test]
+fn invalid_box_cannot_create_a_constraint_in_an_empty_problem() {
+    let p = Problem::default();
+    let bounds = [VariableBall {
+        symbol: SymbolId(19),
+        radius: (-1).into(),
+    }];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let report = certify_univariate_quadratic_krawczyk_box(
+            &p.analyze(),
+            &EvaluationContext::default(),
+            &bounds,
+            policy,
+        )
+        .unwrap_err();
+        assert_eq!(
+            report,
+            hypersolve::QuadraticIntervalError::NegativeVariableRadius {
+                symbol: SymbolId(19)
+            }
+        );
+        let empty = certify_univariate_quadratic_krawczyk_box(
+            &p.analyze(),
+            &EvaluationContext::default(),
+            &[],
+            policy,
+        )
+        .unwrap();
+        assert_eq!(empty.examined_rows, 0);
+        assert!(empty.rows.is_empty());
+        assert!(!empty.all_examined_rows_certified());
+    }
+}
+
+/// Keep the supplied radius even when the center is absent, and distinguish a missing
+/// radius from a supplied point box when retrying the same problem.
+#[test]
+fn incomplete_box_rows_only_report_available_evidence() {
+    let p = quadratic_rows(&[Real::zero()]);
+    let analysis = p.analyze();
+    let symbol = SymbolId(0);
+    let bounds = [VariableBall {
+        symbol,
+        radius: 2.into(),
+    }];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let report = certify_univariate_quadratic_krawczyk_box(
+            &analysis,
+            &EvaluationContext::default(),
+            &bounds,
+            policy,
+        )
+        .unwrap();
+        let row = &report.rows[0];
+        assert_eq!(row.status, Status::UnboundCandidateSymbol { symbol });
+        assert_eq!(row.candidate, None);
+        assert_eq!(row.radius, Some(2.into()));
+        let mut ctx = EvaluationContext::default();
+        ctx.bind(symbol, 3.into());
+        let report =
+            certify_univariate_quadratic_krawczyk_box(&analysis, &ctx, &[], policy).unwrap();
+        let row = &report.rows[0];
+        assert_eq!(row.status, Status::MissingVariableRadius { symbol });
+        assert_eq!(row.candidate, Some(3.into()));
+        assert_eq!(row.radius, None);
+        assert_eq!(row.residual, None);
+        assert_eq!(row.derivative, None);
+    }
+}
+
+/// Non-equalities and unsupported equations keep their source indices, with no invented
+/// univariate symbol or measurements. Inactive rows contribute no report entry.
+#[test]
+fn inapplicable_rows_retain_only_their_source_provenance() {
+    let mut p = quadratic_rows(&[0.into(), 1.into()]);
+    p.constraints[0].active = false;
+    p.constraints[1].kind = hypersolve::ConstraintKind::GreaterThan;
+    p.add_constraint(Constraint::equality(
+        "cubic",
+        Expr::anonymous_symbol(SymbolId(0)).powi(3),
+    ));
+    let report = certify_univariate_quadratic_krawczyk_box(
+        &p.analyze(),
+        &context_from_problem(&p),
+        &[VariableBall {
+            symbol: SymbolId(0),
+            radius: Real::zero(),
+        }],
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    assert_eq!((report.certified_rows, report.examined_rows), (0, 2));
+    assert_eq!(report.rows.len(), 2);
+    for (row, (index, status)) in report.rows.iter().zip([
+        (
+            1,
+            Status::NonEqualityRow {
+                constraint_index: 1,
+            },
+        ),
+        (
+            2,
+            Status::NonQuadraticRow {
+                constraint_index: 2,
+            },
+        ),
+    ]) {
+        assert_eq!((row.constraint_index, &row.status), (index, &status));
+        assert_eq!(row.symbol, None);
+        assert_eq!(row.candidate, None);
+        assert_eq!(row.radius, None);
+        assert_eq!(row.residual, None);
+        assert_eq!(row.derivative, None);
+        assert!(row.step.is_none() && row.remainder_radius.is_none());
+        assert!(row.contraction_numerator.is_none() && row.contraction_denominator.is_none());
     }
 }

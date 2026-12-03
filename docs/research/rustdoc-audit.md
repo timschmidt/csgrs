@@ -40765,11 +40765,92 @@ microstep outcomes for 2,048 axis, step and fraction combinations. Checked
 the two saved-corpus outcome tables and the bounded campaign invocation counts
 against the original logs. These are historical host measurements.
 
+## Univariate quadratic evidence and batch schedule capacity (3 December 2026)
+
+Reviewed `crates/hypersolve/src/alpha.rs` against polynomial extraction,
+center evaluation, and both predicate policies. On the parent revision an
+unbound variable produced zero as its reported residual and derivative. Both
+are now absent. Binding the same variable to zero or −3 yields the actual
+values of x² and 2x. A second witness, (x² + x) − x² − x, retained a quadratic
+source form but had zero coefficients. The parent reported a double root at
+x = 3. Once residual and derivative vanish, multiplicity two also requires a
+certified nonzero quadratic coefficient. A proved zero coefficient gives
+`IdenticallyZeroPolynomial`, and an undecided coefficient leaves multiplicity
+unresolved. The tests in `crates/hypersolve/tests/alpha_proof_classification.rs`
+also retain the inclusive 1/8 bound and the simple-root case.
+
+In `crates/hypersolve/src/interval.rs`, an invalid variable radius on a
+problem with zero constraints used to manufacture constraint index zero,
+symbol zero and four zero-valued measurements. An omitted binding or radius
+also supplied zeros for unavailable evidence. Radius validation now returns
+its typed error before row examination. Rows carry optional symbol, center,
+radius, residual and derivative. Both singular and regular evaluated centers
+retain their actual signed derivative. The public doctest exercises a missing
+binding and valid retry. Reviewed the scalar and coupled bound helpers,
+affine and quadratic row refinements, prepared matrix solves, and the
+elimination and contraction tests. The scalar proof path still takes four
+certified comparisons on its rational point control.
+
+Reviewed `crates/hypersolve/tests/krawczyk_univariate_algebraic.rs`,
+`crates/hypersolve/tests/interval_box_radius.rs`,
+`crates/hypersolve/tests/krawczyk_certificates.rs`, and the integer oracle in
+`crates/hypersolve/tests/support/krawczyk_oracle.rs`. The oracle checks all
+three solvers using factored roots, quarter-unit boxes and exact integer
+expectations. Both release tests passed. Inspected the eight-byte entry in
+`crates/hyperinterval/fuzz/fuzz_targets/krawczyk_certificates.rs` and replayed
+all seven stored packets. Updated the property, smoke and certification
+benchmark callers. The API transitions are recorded in
+`crates/hypersolve/README.md` and `docs/MIGRATIONS.md`.
+
+Reviewed `crates/hypersolve/src/batch.rs` from candidate replay and failure
+ordering through schedule construction and the generated schedule tests. A
+bounded run of the prior scheduler timed out with all source rows inactive
+and a candidate count of usize::MAX. The output contains zero items.
+The scheduler now returns the empty schedule directly, checks the product
+of the candidate and chunk counts, and reserves its vectors fallibly.
+Regression tests cover both item-count overflow and a count whose vector
+layout exceeds capacity, followed by a small successful retry. Work items
+remain in candidate and source order. These checks impose no configurable
+total-work or resident-memory budget.
+
+Finished reviewing the final four contact arms and fallback of
+`SketchSolveProblem::residual_forms_for_constraint` in
+`crates/hypersolve/src/sketch.rs`, together with their lowering and expression
+builders. In `crates/hypersolve/tests/sketch_arc_line_domains.rs` the new
+translated YZ fixture selects both end handles. It has local radius (3,4),
+inward line direction (8,−6), and clockwise orientation value 50. Normal
+displacement and a change to the other arc end preserve this local contact.
+Changing the workplane origin or reversing the projected segment fails the
+appropriate individual row. Reviewed all of
+`crates/hypersolve/src/sketch_certificates.rs`,
+`crates/hypersolve/src/sketch_failed_constraints.rs`, and
+`crates/hypersolve/src/branches.rs`: current-value preflight and replay,
+source-index joins, rank-only diagnostics, and per-row candidate construction
+with whole-system replay.
+
+Both host private inventories contain documentation on all ordinary declarations
+in alpha (33), interval (181), batch (41), sketch certificates (32), sketch
+failed constraints (29) and direct branches (25). The interval and batch
+modules also document their explicitly implemented trait members. Compiler
+derives are counted separately. The crate has 626 ordinary gaps with all
+features and 593 with defaults disabled, down from 659 and 626 respectively.
+The 678 library tests passed. Fifteen scalar, box and arc tests and five batch
+schedule tests passed on WASI Preview 1.
+
+Checked four more sections of `INTERVAL_REFACTOR_PROGRESS.md` against the
+73-file static-product, 96-file adapter attribution, 66-file generic
+construction, and 70-file interval boundary archives. All four listing digests
+matched. Compared the native and WASM byte counts and restoration hashes in the
+recorded builds. The coverage record counts 4,688 of 4,740 production lines
+and 494 of 494 reported functions. These are archived instrumentation results.
+The current `crates/hyperinterval/tests/boundary_composition.rs` and
+`crates/hyperinterval/tests/rational.rs` targets passed all thirteen tests.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: reject static-arity machine interval products”.
-Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `ArcLineTangent2` arm.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: require DRC smoke fixtures and reproduce the native CPU blocker”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with reference-only lowering and `PointsCoincident`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

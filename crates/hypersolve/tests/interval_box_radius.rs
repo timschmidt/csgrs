@@ -1,3 +1,5 @@
+//! Validate supplied variable radii before certifying a point or returning box evidence.
+
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, compare_reals};
 use hyperreal::Real;
 use hypersolve::{
@@ -8,8 +10,7 @@ use hypersolve::{
     context_from_problem,
 };
 
-// sin(e+1) - sin(e)cos(1) - cos(e)sin(1) = 0.
-// The shift survives exactly and lies below the terminal precision.
+/// Subtract 2⁻²⁰⁴⁸ from the exact zero given by the sine addition identity at e and one.
 fn hidden_negative() -> Real {
     (Real::e() + Real::one()).sin()
         - Real::e().sin() * Real::one().cos()
@@ -17,6 +18,7 @@ fn hidden_negative() -> Real {
         - Real::from(2).powi_i64(-2048).unwrap()
 }
 
+/// A rounded zero cannot admit a negative radius. Every box package must allow a valid retry.
 #[test]
 fn terminal_zero_cannot_validate_a_negative_box_radius() {
     let mut problem = Problem::default();
@@ -88,12 +90,12 @@ fn terminal_zero_cannot_validate_a_negative_box_radius() {
     }
 }
 
+/// All three Krawczyk packages must preserve uncertainty about the radius sign.
 #[test]
 fn krawczyk_packages_validate_the_box_before_using_a_radius() {
     use hypersolve::{
-        AffineKrawczykStatus, MultivariateQuadraticKrawczykStatus, QuadraticKrawczykStatus,
-        certify_affine_krawczyk_box, certify_multivariate_quadratic_krawczyk_box,
-        certify_univariate_quadratic_krawczyk_box,
+        AffineKrawczykStatus, MultivariateQuadraticKrawczykStatus, certify_affine_krawczyk_box,
+        certify_multivariate_quadratic_krawczyk_box, certify_univariate_quadratic_krawczyk_box,
     };
     let symbol = SymbolId(0);
     let x = Expr::anonymous_symbol(symbol);
@@ -115,14 +117,10 @@ fn krawczyk_packages_validate_the_box_before_using_a_radius() {
         let multivariate =
             certify_multivariate_quadratic_krawczyk_box(&q, &context, &bounds, policy);
         assert_eq!(
-            (
-                linear.status,
-                &univariate.rows[0].status,
-                multivariate.status
-            ),
+            (linear.status, univariate.unwrap_err(), multivariate.status),
             (
                 AffineKrawczykStatus::UnknownVariableRadiusSign { symbol },
-                &QuadraticKrawczykStatus::UnknownVariableRadiusSign { symbol },
+                QuadraticIntervalError::UnknownVariableRadiusSign { symbol },
                 MultivariateQuadraticKrawczykStatus::UnknownVariableRadiusSign { symbol }
             )
         );

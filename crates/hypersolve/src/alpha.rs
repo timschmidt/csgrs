@@ -1,14 +1,9 @@
-//! Alpha-theory style certificates for polynomial solver rows.
+//! Per-row Newton basin certificates for retained univariate quadratic equalities.
 //!
-//! This module is intentionally narrow. It does not try to make `hypersolve`
-//! a computer algebra system; it consumes the retained
-//! [`UnivariateQuadraticResidual`](crate::UnivariateQuadraticResidual)
-//! package and proves a conservative Newton basin condition with exact
-//! `Real` arithmetic. The trust boundary follows the exact-geometric-computation model: numerical iteration may
-//! propose a point, while exact replay and proof-producing filters decide what
-//! is accepted. The Newton-basin shape follows Smale's alpha theory; see
-//! alpha theory of Disciplines: New Directions in Pure, Applied, and Computational
-//! Mathematics*, Springer, 1986.
+//! At a regular center the test compares eight times the absolute residual times
+//! the absolute quadratic coefficient with the squared derivative. A successful
+//! bound certifies Newton convergence for that row. Different rows may converge
+//! to different roots. All comparisons require certified decisions.
 
 use std::cmp::Ordering;
 
@@ -29,10 +24,10 @@ pub struct UnivariateQuadraticAlphaRow {
     pub name: String,
     /// Solver symbol used by the quadratic form.
     pub symbol: SymbolId,
-    /// Exact residual value at the candidate center.
-    pub residual: Real,
-    /// Exact derivative `2*a*x + b` at the candidate center.
-    pub derivative: Real,
+    /// Exact residual at the supplied center, absent for an unbound symbol.
+    pub residual: Option<Real>,
+    /// Signed derivative `2*a*x + b` at the supplied center, absent for an unbound symbol.
+    pub derivative: Option<Real>,
     /// Exact numerator `|f(x)|*|a|` of the conservative alpha bound.
     pub alpha_numerator: Option<Real>,
     /// Exact denominator `|f'(x)|^2` of the conservative alpha bound.
@@ -56,6 +51,9 @@ pub enum UnivariateQuadraticAlphaStatus {
     /// The candidate is an exact multiple root, so Newton uniqueness from a
     /// nonzero derivative is not available.
     ExactMultipleRoot,
+    /// Both the residual and derivative vanish and the quadratic coefficient is zero.
+    /// The retained polynomial vanishes everywhere.
+    IdenticallyZeroPolynomial,
     /// The derivative is certified zero while the residual is not.
     ZeroDerivative,
     /// Exact replay could not bind the row's symbol.
@@ -123,8 +121,8 @@ pub fn certify_univariate_quadratic_alpha(
                 constraint_index,
                 name: constraint.name.clone(),
                 symbol: quadratic.symbol(),
-                residual: Real::zero(),
-                derivative: Real::zero(),
+                residual: None,
+                derivative: None,
                 alpha_numerator: None,
                 alpha_denominator: None,
                 status: UnivariateQuadraticAlphaStatus::UnboundCandidateSymbol {
@@ -145,8 +143,8 @@ pub fn certify_univariate_quadratic_alpha(
             constraint_index,
             name: constraint.name.clone(),
             symbol: quadratic.symbol(),
-            residual,
-            derivative,
+            residual: Some(residual),
+            derivative: Some(derivative),
             alpha_numerator: status_and_bound.alpha_numerator,
             alpha_denominator: status_and_bound.alpha_denominator,
             status: status_and_bound.status,
@@ -162,12 +160,17 @@ pub fn certify_univariate_quadratic_alpha(
     }
 }
 
+/// Classification with the two sides of the alpha ratio when available.
 struct AlphaBoundClassification {
+    /// Decision for this center and coefficient triple.
     status: UnivariateQuadraticAlphaStatus,
+    /// Absolute residual times absolute quadratic coefficient when computed.
     alpha_numerator: Option<Real>,
+    /// Squared center derivative when computed.
     alpha_denominator: Option<Real>,
 }
 
+/// Classify stationary and exact roots before comparing the cross-multiplied alpha bound.
 fn classify_alpha_bound(
     residual: &Real,
     derivative: &Real,
@@ -185,7 +188,12 @@ fn classify_alpha_bound(
     use UnivariateQuadraticAlphaStatus as Status;
     match (residual_order, derivative_order) {
         (Some(Ordering::Equal), Some(Ordering::Equal)) => {
-            return alpha_status(Status::ExactMultipleRoot);
+            let status = match compare_reals(quadratic, &Real::zero(), policy).value() {
+                Some(Ordering::Equal) => Status::IdenticallyZeroPolynomial,
+                Some(Ordering::Less | Ordering::Greater) => Status::ExactMultipleRoot,
+                None => Status::Undecided,
+            };
+            return alpha_status(status);
         }
         (Some(Ordering::Equal), None) | (None, Some(Ordering::Equal)) => {
             return alpha_status(Status::Undecided);
@@ -220,6 +228,7 @@ fn classify_alpha_bound(
     }
 }
 
+/// Return an early decision for which the ratio terms were not formed.
 fn alpha_status(status: UnivariateQuadraticAlphaStatus) -> AlphaBoundClassification {
     AlphaBoundClassification {
         status,

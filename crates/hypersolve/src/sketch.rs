@@ -272,7 +272,8 @@ pub struct SketchCircle2 {
     pub radius: SketchEntityHandle,
 }
 
-/// Retained 2D circular-arc carrier.
+/// Planar center, endpoint and radius references. Endpoint contact constrains the selected end.
+/// A relation that needs the arc sweep supplies its branch and endpoint obligations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SketchArcOfCircle2 {
     /// Center point entity.
@@ -1989,35 +1990,35 @@ pub enum SketchResidualFormKind {
     TangentCrossProductPredicate,
     /// Tangent dot product required to be strictly positive for the same orientation.
     TangentDotProductPredicate,
-    /// Exact selected arc endpoint-on-radius proof row for arc-line tangency.
+    /// Squared center-to-selected-endpoint length minus the squared arc radius.
     ArcLineTangentEndpointRadiusPolynomial,
-    /// Exact selected endpoint coordinate-incidence proof row for arc-line tangency.
+    /// One coordinate of the selected line endpoint minus the arc endpoint, in x then y order.
     ArcLineTangentEndpointIncidencePolynomial,
-    /// Exact radius/tangent perpendicularity proof row for arc-line tangency.
+    /// Dot product of the outward radius and the direction from the selected line endpoint to its opposite.
     ArcLineTangentRadiusPerpendicularPolynomial,
     /// Signed radial-vector cross outgoing-line-tangent product. Replay requires strict positivity.
     ArcLineTangentOrientationPredicate,
-    /// Exact selected arc endpoint-on-radius row for projected arc-line tangency.
+    /// Squared planar center-to-endpoint length minus the squared arc radius.
     ProjectedArcLineTangentEndpointRadiusPolynomial,
-    /// Exact projected endpoint incidence row for projected arc-line tangency.
+    /// U then V component of the projected line endpoint relative to the plane origin, minus the arc endpoint.
     ProjectedArcLineTangentEndpointIncidencePolynomial,
-    /// Exact projected radius/tangent perpendicularity row for projected arc-line tangency.
+    /// Dot product of the outward planar radius and the projected end-to-opposite-end direction.
     ProjectedArcLineTangentRadiusPerpendicularPolynomial,
     /// Signed radial-vector cross projected-line-tangent product. Replay requires strict positivity.
     ProjectedArcLineTangentOrientationPredicate,
-    /// Exact selected endpoint-on-radius row for projected 3D cubic/arc tangency.
+    /// Squared planar center-to-endpoint length minus the squared arc radius.
     ProjectedArcCubicCurveTangentEndpointRadiusPolynomial,
-    /// Exact projected cubic point/arc endpoint incidence row.
+    /// One component of projected cubic position minus arc endpoint, in U then V order.
     ProjectedArcCubicCurveTangentEndpointIncidencePolynomial,
-    /// Exact projected radius/cubic derivative perpendicularity row.
+    /// Dot product of the planar center-to-endpoint vector and projected first derivative.
     ProjectedArcCubicCurveTangentRadiusPerpendicularPolynomial,
     /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ProjectedArcCubicCurveTangentOrientationPredicate,
-    /// Exact selected endpoint-on-radius row for projected 3D cubic/arc second-order contact.
+    /// Squared planar center-to-endpoint length minus the squared arc radius.
     ProjectedArcCubicCurveSecondOrderEndpointRadiusPolynomial,
-    /// Exact projected cubic point/arc endpoint incidence row for second-order contact.
+    /// One component of projected cubic position minus arc endpoint, in U then V order.
     ProjectedArcCubicCurveSecondOrderEndpointIncidencePolynomial,
-    /// Exact projected radius/cubic derivative perpendicularity row for second-order contact.
+    /// Dot product of the planar center-to-endpoint vector and projected first derivative.
     ProjectedArcCubicCurveSecondOrderRadiusPerpendicularPolynomial,
     /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ProjectedArcCubicCurveSecondOrderOrientationPredicate,
@@ -12029,8 +12030,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Resolve the chosen planar endpoints and inward line direction for contact with the selected
-    /// traversal of the circular arc.
+    /// Resolve the selected arc endpoint and line endpoint. Compare their positions and apply the
+    /// requested orientation to the direction from the selected line endpoint to the opposite one.
     fn arc_line_tangent_exprs(
         &self,
         arc: SketchEntityHandle,
@@ -12130,8 +12131,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Evaluate the spatial cubic in the workplane chart through second order and compare with the
-    /// selected arc endpoint and traversal.
+    /// Evaluate the spatial cubic in workplane coordinates through second order. Compare with the
+    /// selected arc endpoint using the orientation supplied by the constraint.
     fn projected_arc_cubic_curve_second_order_contact_exprs(
         &self,
         workplane: SketchEntityHandle,

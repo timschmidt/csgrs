@@ -7786,6 +7786,7 @@ fn certification(c: &mut Criterion) {
                 }],
                 hyperlimit::PredicatePolicy::APPROXIMATE_512,
             )
+            .unwrap()
         })
     });
     c.bench_function("certify_multivariate_quadratic_interval_rows", |b| {

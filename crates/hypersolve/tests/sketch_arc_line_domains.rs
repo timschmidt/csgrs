@@ -89,3 +89,44 @@ fn replay_requires_a_positive_radius_at_the_selected_endpoint() {
         );
     }
 }
+
+/// Project an end-to-start line into a translated YZ frame. Contact at the selected
+/// arc end uses its radius and the outward radial direction independently of the other end.
+#[test]
+fn translated_yz_contact_measures_the_selected_end_and_inward_segment_direction() {
+    let mut s = SketchSolveProblem::new();
+    let center = s.add_point2d("center", 2.into(), (-1).into());
+    let start = s.add_point2d("start", 2.into(), 4.into());
+    let end = s.add_point2d("end", 5.into(), 3.into());
+    let radius = s.add_distance("radius", 5.into());
+    let arc = s.add_arc_of_circle2("arc", center, start, end, radius);
+    let origin = s.add_point3d("origin", 7.into(), 11.into(), 13.into());
+    let half = hyperreal::Real::new(hyperreal::Rational::fraction(1, 2).unwrap());
+    let q = s.add_normal3d("frame", half.clone(), half.clone(), half.clone(), half);
+    let plane = s.add_workplane("YZ", origin, q);
+    // Local endpoint (5,3), radial (3,4), and clockwise direction (8,-6).
+    let tip = s.add_point3d("tip", (-8).into(), 24.into(), 10.into());
+    let point = s.add_point3d("point", 30.into(), 16.into(), 16.into());
+    let segment = s.add_line_segment3("segment", tip, point);
+    let handle = s.add_projected_arc_line_tangent3(
+        "contact",
+        plane,
+        arc,
+        SketchArcEndpoint::End,
+        segment,
+        SketchLineEndpoint::End,
+        SketchTangentOrientation::Clockwise,
+    );
+    let lowered = s.lower_to_problem();
+    let ctx = hypersolve::context_from_problem(&lowered.problem);
+    let values: Vec<_> = s
+        .residual_forms_for_constraint(handle)
+        .forms
+        .iter()
+        .map(|form| form.residual.eval_real(ctx.bindings()).unwrap())
+        .collect();
+    assert_eq!(values, [0, 0, 0, 0, 0, 50, 5].map(hyperreal::Real::from));
+    sketch_contact::check_replay(&s, handle, &[("origin.y", 12)], &[2]);
+    sketch_contact::check_replay(&s, handle, &[("start.y", 1), ("point.x", 100)], &[]);
+    sketch_contact::check_replay(&s, handle, &[("tip.y", 8), ("tip.z", 22)], &[5]);
+}

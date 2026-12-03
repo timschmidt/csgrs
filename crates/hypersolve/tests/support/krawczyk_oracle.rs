@@ -10,28 +10,41 @@ use hypersolve::{
     context_from_problem,
 };
 
+/// Construct a small exact oracle fraction with a nonzero signed denominator.
 fn ratio(n: i64, d: i64) -> Real {
     Real::from(Rational::fraction(n * d.signum(), d.unsigned_abs()).unwrap())
 }
 
+/// Two factored roots, a coordinate change, and a closed box decoded from one test packet.
 struct Case {
+    /// Integer world coordinates at which the equations are evaluated.
     center: [i64; 2],
-    radii: [i64; 2], // quarter units
+    /// Axis half-widths in quarter units, in x then y order.
+    radii: [i64; 2],
+    /// Shear in the coordinate u = x + s*y.
     s: i64,
+    /// Slope used to recover y from u along the linear equation.
     k: i64,
+    /// First root in the sheared coordinate.
     p: i64,
+    /// Second root, possibly equal to the first.
     q: i64,
+    /// World y coordinate at the first root.
     y0: i64,
+    /// Invertible two-by-two integer matrix mixing the source equations.
     rows: [[i64; 2]; 2],
+    /// Supply the y ball first to test lookup by symbol.
     reverse_bounds: bool,
 }
 
 impl Case {
+    /// Recover world coordinates from a root of the factored first equation.
     fn root(&self, u: i64) -> [i64; 2] {
         let y = self.y0 + self.k * (u - self.p);
         [u - self.s * y, y]
     }
 
+    /// Test the recovered root against both inclusive integer-scaled half-widths.
     fn inside(&self, u: i64) -> bool {
         self.root(u)
             .into_iter()
@@ -39,6 +52,7 @@ impl Case {
             .all(|(i, x)| 4 * (x - self.center[i]).abs() <= self.radii[i])
     }
 
+    /// Construct the two mixed source equations, selecting either the affine factor or full quadratic.
     fn system(&self, quadratic: bool) -> Problem {
         let mut problem = Problem::default();
         let x =
@@ -63,6 +77,7 @@ impl Case {
     }
 }
 
+/// Decode the eight bytes into bounded signed coefficients and exercise all three box certificates.
 pub fn check(bytes: [u8; 8]) {
     let [x, y, shear, slope, offset, gap, widths, mode] = bytes;
     let center = [x, y].map(|x| i64::from(x as i8));
@@ -102,8 +117,10 @@ pub fn check(bytes: [u8; 8]) {
     check_coupled(&case, u, &balls);
 }
 
+/// Check both solver policies against the same independent integer expectations.
 const POLICIES: [PredicatePolicy; 2] = [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512];
 
+/// Compare the exact affine step to the known first root, including the first excluded coordinate.
 fn check_affine(c: &Case, balls: &[VariableBall]) {
     let p = c.system(false);
     let analysis = p.analyze();
@@ -127,6 +144,7 @@ fn check_affine(c: &Case, balls: &[VariableBall]) {
     }
 }
 
+/// Cross-multiply the containment and contraction tests for (u−p)(u−q), checking every available bound.
 fn check_univariate(c: &Case, u: i64) {
     let mut problem = Problem::default();
     let symbol: SymbolId = problem.add_variable("u", Real::from(u)).into();
@@ -155,13 +173,14 @@ fn check_univariate(c: &Case, u: i64) {
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);
     for policy in POLICIES {
-        let report = certify_univariate_quadratic_krawczyk_box(&analysis, &context, &balls, policy);
+        let report =
+            certify_univariate_quadratic_krawczyk_box(&analysis, &context, &balls, policy).unwrap();
         assert_eq!(report.examined_rows, 1);
         assert_eq!(report.rows.len(), 1);
         let row = &report.rows[0];
         assert_eq!(row.status, expected);
-        assert_eq!(row.residual, Real::from(residual));
-        assert_eq!(row.derivative, Real::from(derivative));
+        assert_eq!(row.residual, Some(Real::from(residual)));
+        assert_eq!(row.derivative, Some(Real::from(derivative)));
         assert_eq!(
             report.all_examined_rows_certified(),
             expected == Uni::CertifiedUniqueRoot
@@ -188,6 +207,7 @@ fn check_univariate(c: &Case, u: i64) {
     }
 }
 
+/// Use the integer adjugate and known roots to check both mixed residuals and coordinate image bounds.
 fn check_coupled(c: &Case, u: i64, balls: &[VariableBall]) {
     let derivative = 2 * u - c.p - c.q;
     let residual = (u - c.p) * (u - c.q);

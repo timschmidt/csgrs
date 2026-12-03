@@ -1,11 +1,8 @@
-//! Exact branch enumeration reports.
+//! Construct roots of individual retained univariate quadratic equality rows.
 //!
-//! Direct algebraic construction is useful for sketches with symmetric or
-//! ambiguous solutions, but it is not by itself a proof of a solver decision.
-//! This module keeps the exact construction/proof split explicit: every direct
-//! branch generated from a retained univariate quadratic row is replayed
-//! through exact residual certification before it can be treated as certified.
-//!
+//! Each candidate replaces only the source symbol in a clone of the base bindings.
+//! Exact replay checks every active constraint, including inequalities. Roots from
+//! different source rows have separate records even when their values agree.
 
 use hyperreal::Real;
 
@@ -21,7 +18,7 @@ use crate::symbolic::SymbolId;
 /// Branch-level status for one direct univariate quadratic row or root.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExactBranchStatus {
-    /// The source row does not currently have a retained direct quadratic form.
+    /// The equality lacks a retained univariate quadratic form, or its leading coefficient is structurally zero.
     UnsupportedRow,
     /// The leading coefficient sign could not be certified structurally.
     UnsupportedCoefficientSign,
@@ -46,7 +43,7 @@ pub struct ExactSolutionBranch {
     pub constraint_index: usize,
     /// Solver symbol solved by the source row, when the row exposed one.
     pub symbol: Option<SymbolId>,
-    /// Root ordinal within the source row, if a root candidate exists.
+    /// Zero-based position in the direct constructor’s output for this source row.
     pub root_index: Option<usize>,
     /// Exact root value, if a root candidate exists.
     pub root: Option<Real>,
@@ -63,7 +60,7 @@ pub struct ExactBranchEnumerationReport {
     pub branches: Vec<ExactSolutionBranch>,
     /// Number of root candidates that replayed as exact solutions.
     pub certified_branches: usize,
-    /// Number of root candidates rejected by exact replay.
+    /// Number of candidates with at least one violated, unresolved, or unevaluable active row.
     pub rejected_branches: usize,
     /// Number of active equality rows that cannot enter this direct brancher.
     pub unsupported_rows: usize,

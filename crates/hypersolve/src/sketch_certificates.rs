@@ -1,13 +1,9 @@
-//! Sketch construction certificate manifests.
+//! Preflight checks, lowering diagnostics and exact point replay for a retained sketch.
 //!
-//! Downstream geometry and simulation crates should not have to infer whether a
-//! solved sketch is trustworthy from primitive coordinates alone. This module
-//! bundles the current exact proof surfaces for a retained sketch: semantic
-//! preflight checks, residual lowering provenance, exact residual replay, and
-//! round-trip metadata/proposal traces. The design follows the exact
-//! construction/proof boundary: a construction record is useful only when the
-//! attached certificates say what was proved and what remains unsupported. See
-//! the exact-geometric-computation model.
+//! A successful report covers the attached obligations at the current parameter values.
+//! Endpoint contact can certify just the selected end of an arc. A relation requiring a
+//! sweep or both endpoint incidences supplies those obligations separately. The certificate
+//! records metadata for every retained object, including ones that contribute no equation.
 
 use crate::certification::{CandidateCertificationReport, certify_candidate};
 use crate::eval::context_from_problem;
@@ -58,11 +54,11 @@ pub struct SketchConstructionTraceCounts {
     /// Number of exact replay rows that explicitly carry lossy-adapter-only
     /// non-certificates.
     pub lossy_adapter_only_replay_rows: usize,
-    /// Predicate replay rows currently attached to this construction.
+    /// Reserved for separate predicate replay records. The construction builder sets this count to zero.
     pub predicate_replay_rows: usize,
-    /// Interval/Krawczyk uniqueness reports currently attached.
+    /// Reserved for interval uniqueness reports. The construction builder attaches none.
     pub interval_uniqueness_reports: usize,
-    /// Algebraic-root object references currently attached.
+    /// Reserved for algebraic-root references. The construction builder attaches none.
     pub algebraic_root_references: usize,
 }
 
@@ -88,7 +84,7 @@ pub struct SketchConstructionCertificate {
 }
 
 impl SketchConstructionCertificate {
-    /// Returns true when all attached proof surfaces certify the construction.
+    /// Read the stored overall verdict. Editing a public report field does not rerun preflight or replay.
     pub fn is_certified(&self) -> bool {
         self.status == SketchConstructionCertificateStatus::Certified
     }

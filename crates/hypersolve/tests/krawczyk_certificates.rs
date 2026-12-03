@@ -1,6 +1,9 @@
+//! Exercise the same independent box oracle on a parameter grid and saved eight-byte inputs.
+
 #[path = "support/krawczyk_oracle.rs"]
 mod oracle;
 
+/// Vary shear, root separation, widths, equation mixing, and center offset in combination.
 #[test]
 fn factored_roots_and_mixed_rows_certify_the_same_original_system() {
     for shear in [1, 2, 4] {
@@ -16,6 +19,7 @@ fn factored_roots_and_mixed_rows_certify_the_same_original_system() {
     }
 }
 
+/// Replay all seven stored packets through the affine, scalar quadratic, and coupled quadratic paths.
 #[test]
 fn retained_solver_inputs_replay_under_both_policies() {
     for input in [
