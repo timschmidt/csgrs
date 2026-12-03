@@ -311,14 +311,23 @@ impl<'a> ProblemAnalysis<'a> {
     /// terms. Replay the original tree if a missing binding affects coefficient evaluation
     /// so that the source operand supplies the diagnostic.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if `constraint_index` is outside the source constraint table.
+    /// Returns [`EvalError::MissingConstraint`] for an index outside the source table.
+    /// Expression replay errors retain the source operand diagnostic.
     pub fn evaluate_constraint_residual(
         &self,
         constraint_index: usize,
         context: &EvaluationContext,
     ) -> Result<hyperreal::Real, EvalError> {
+        let constraint =
+            self.problem
+                .constraints
+                .get(constraint_index)
+                .ok_or(EvalError::MissingConstraint {
+                    constraint_index,
+                    constraint_count: self.problem.constraints.len(),
+                })?;
         let bindings = context.bindings();
         if let Some(affine) = &self.affine_residuals[constraint_index] {
             match affine.eval_real(&self.problem.variables, bindings) {
@@ -335,9 +344,7 @@ impl<'a> ProblemAnalysis<'a> {
         {
             return Ok(quadratic.eval_real(&self.problem.variables, bindings)?);
         }
-        Ok(self.problem.constraints[constraint_index]
-            .residual
-            .eval_real(bindings)?)
+        Ok(constraint.residual.eval_real(bindings)?)
     }
 
     /// Replay the active source rows in order, aborting on the first evaluation error.

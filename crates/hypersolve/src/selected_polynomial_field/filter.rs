@@ -1,11 +1,19 @@
-//! A conservative filter over retained selectors; exact values stay authoritative.
+//! Enclose rational functions over selected real roots to prove a nonzero sign.
+//!
+//! At the top level, the stored positive denominator reduces the sign query
+//! to its numerator. Coefficients from ancestor fields still require enclosures
+//! of their full quotients. An inconclusive enclosure leaves the selected-root
+//! sign procedure available. Each attempt owns its memo tables.
 
 use super::*;
 use crate::RealInterval;
 use std::collections::HashMap;
 
+/// Enclosures from the original selectors, keyed by live value allocation for one query.
 type Memo = HashMap<*const ValueData, Option<RealInterval>>;
 
+/// Evaluate ascending-power coefficients by interval Horner evaluation. The
+/// empty polynomial encloses zero. Propagate any unavailable coefficient or product.
 fn polynomial(
     coefficients: &[SelectedPolynomialValue],
     argument: &RealInterval,
@@ -21,6 +29,9 @@ fn polynomial(
     Some(value)
 }
 
+/// Bound a recursive scalar with zero refinement steps, or evaluate both
+/// polynomials of a quotient over the original selector. Division needs an
+/// interval separated from zero. Shared coefficient nodes reuse the same bounds.
 fn enclose(value: &SelectedPolynomialValue, memo: &mut Memo) -> Option<RealInterval> {
     let key = Arc::as_ptr(&value.0);
     if let Some(bounds) = memo.get(&key) {
@@ -52,6 +63,8 @@ fn enclose(value: &SelectedPolynomialValue, memo: &mut Memo) -> Option<RealInter
 }
 
 impl SelectedPolynomialValue {
+    /// Check whether every defining and numerator coefficient has a represented
+    /// exact rational witness. This lets strict sign replay skip speculative refinement.
     pub(super) fn has_rational_sign_coefficients(&self) -> bool {
         let (FieldData::Extension { defining, .. }, Coordinates::Extension { numerator, .. }) =
             (self.field().0.as_ref(), &self.0.coordinates)
@@ -67,6 +80,8 @@ impl SelectedPolynomialValue {
         })
     }
 
+    /// Return a strict sign when the numerator enclosure over the original
+    /// selector lies wholly on one side of zero.
     pub(super) fn sign_from_selection_bounds(&self) -> Option<RealSign> {
         let (FieldData::Extension { interval, .. }, Coordinates::Extension { numerator, .. }) =
             (self.field().0.as_ref(), &self.0.coordinates)
@@ -86,15 +101,19 @@ impl SelectedPolynomialValue {
     }
 }
 
-// All memo keys borrow the immutable field/value graph owned by the query.
-// They identify proof inputs for this call, never mathematical equality, and
-// no failed interval attempt survives a retry under a larger resource budget.
+/// Memo tables for a single refinement attempt. Keys combine the allocation
+/// kept alive by the input graph with the requested step count. Dropping this
+/// filter discards the attempt's intermediate enclosures.
 #[derive(Default)]
 struct RefinedFilter {
+    /// Enclosures of complete value quotients or recursive scalars at a given depth of refinement.
     values: HashMap<(*const ValueData, usize), Option<RealInterval>>,
+    /// Generator intervals obtained for a field selection and step count.
     fields: HashMap<(*const FieldData, usize), Option<RealInterval>>,
 }
 
+/// Enclose a polynomial from already bounded coefficients by Horner evaluation
+/// on the argument interval. An unavailable product stops the filter.
 fn interval_polynomial(
     coefficients: &[RealInterval],
     argument: &RealInterval,
@@ -110,6 +129,7 @@ fn interval_polynomial(
 }
 
 impl RefinedFilter {
+    /// Collect enclosures in ascending-power order, stopping at the first unavailable value.
     fn coefficients(
         &mut self,
         values: &[SelectedPolynomialValue],
@@ -121,6 +141,11 @@ impl RefinedFilter {
             .collect()
     }
 
+    /// Enclose the selected generator. A monic linear relation uses the negated
+    /// constant enclosure. For higher degrees, bisect only a certified sign
+    /// bracket, consuming one root-refinement work unit per attempted midpoint.
+    /// An undecided midpoint retains the bracket. Coefficients use at most 256
+    /// parent steps, doubling the requested count up to that cap.
     fn field(&mut self, field: &SelectedPolynomialField, steps: usize) -> Option<RealInterval> {
         let key = (Arc::as_ptr(&field.0), steps);
         if let Some(bounds) = self.fields.get(&key) {
@@ -180,6 +205,9 @@ impl RefinedFilter {
         Some(bounds)
     }
 
+    /// Enclose a recursive scalar or evaluate the extension quotient using the
+    /// refined generator and coefficient enclosures. Division can remain unavailable
+    /// even when the denominator is known to be positive at the selected point.
     fn value(&mut self, value: &SelectedPolynomialValue, steps: usize) -> Option<RealInterval> {
         let key = (Arc::as_ptr(&value.0), steps);
         if let Some(bounds) = self.values.get(&key) {
@@ -206,6 +234,8 @@ impl RefinedFilter {
 }
 
 impl SelectedPolynomialValue {
+    /// Attempt to separate the numerator from zero using a fresh refined generator
+    /// enclosure. The strict sign caller checks the shared work budget after the attempt.
     pub(super) fn sign_from_refined_selection_bounds(&self, steps: usize) -> Option<RealSign> {
         let Coordinates::Extension { numerator, .. } = &self.0.coordinates else {
             return None;

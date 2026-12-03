@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Active masks, quadratic candidates and source replay (2026-12-03)
+
+`audit_active_mask` returns `Result<ActiveSetAuditReport, ActiveMaskLengthError>`.
+Propagate the error or inspect its `supplied` and `expected` flag counts.
+A matching empty mask and problem still give an empty audit.
+`ActiveSetAuditReport::has_certified_problem()` requires a proved mask mismatch
+or residual violation. Callers that also stop on replay errors must inspect
+`domain_failure_rows`.
+`ProblemAnalysis::evaluate_constraint_residual` returns
+`EvalError::MissingConstraint { constraint_index, constraint_count }` when
+the source index is out of range.
+
+Quadratic regeneration now binds each symbol once per candidate. For that
+symbol the generator is the equality with the fewest roots, with source order
+breaking ties. Use `assignments` for the actual bindings and `direct_solutions`
+for all extracted source rows. The candidate limit applies to the product over
+distinct symbols. Exhaustive status matches must handle
+`NoRealRoots { constraint_index }` for a proved empty row and
+`CandidateStorageUnavailable` if the candidate report vector cannot be reserved.
+`NoCandidates` means no applicable quadratic equality was extracted.
+
 ## Univariate quadratic evidence (2026-12-03)
 
 `UnivariateQuadraticAlphaRow::residual` and `derivative` are now

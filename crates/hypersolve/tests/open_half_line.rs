@@ -3,9 +3,9 @@
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::{
-    ActiveSetRowStatus, CandidateResidualBall, Constraint, ConstraintKind, Expr, Problem, SymbolId,
-    audit_active_mask, certify_candidate, certify_candidate_with_residual_balls,
-    context_from_problem,
+    ActiveMaskLengthError, ActiveSetRowStatus, CandidateResidualBall, Constraint, ConstraintKind,
+    Expr, Problem, SymbolId, audit_active_mask, certify_candidate,
+    certify_candidate_with_residual_balls, context_from_problem,
 };
 
 /// Rebind on either side of zero and at zero under both active masks and ball policies.
@@ -44,7 +44,8 @@ fn strict_and_closed_rows_replay_current_bindings_and_active_masks() {
                 assert_eq!(ball.has_certified_violation(), !inside);
             }
             for active in [false, true] {
-                let audit = audit_active_mask(&analysis, &context, &[active], Default::default());
+                let audit =
+                    audit_active_mask(&analysis, &context, &[active], Default::default()).unwrap();
                 assert_eq!(
                     matches!(
                         audit.rows[0].status,
@@ -85,5 +86,34 @@ fn point_ball_cannot_turn_an_unresolved_strict_sign_into_a_violation() {
                     || (ball.all_satisfied() == inside && ball.has_certified_violation() != inside)
             );
         }
+    }
+}
+
+/// Check short and long masks before replay, then retry with the exact source dimensions.
+#[test]
+fn invalid_mask_length_is_a_problem_error() {
+    let mut problem = Problem::default();
+    for expected in 0..=1 {
+        let analysis = problem.analyze();
+        let context = context_from_problem(&problem);
+        for supplied in 0..=2 {
+            let result = audit_active_mask(
+                &analysis,
+                &context,
+                &vec![true; supplied],
+                Default::default(),
+            );
+            if expected == supplied {
+                let audit = result.unwrap();
+                assert_eq!(audit.rows.len(), expected);
+                assert_eq!(audit.consistent_rows, expected);
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    ActiveMaskLengthError { supplied, expected }
+                );
+            }
+        }
+        problem.add_constraint(Constraint::equality("zero", Expr::zero()));
     }
 }

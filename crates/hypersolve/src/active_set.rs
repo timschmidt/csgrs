@@ -1,14 +1,12 @@
 //! Exact active-set audits for solver candidates.
 //!
-//! Active-set methods are useful proposal strategies, but the active mask is
-//! not proof. This module audits the caller's active/inactive constraint flags
-//! by replaying every residual exactly and certifying the signed residual
-//! status before accepting the mask. Equality and soft rows are expected to be
-//! active. Inequalities are expected to be active exactly when binding and
-//! inactive exactly when strictly satisfied. Violations are reported regardless
-//! of the mask. This keeps active-set decisions inside the exact decision
-//! boundary; see the exact-geometric-computation model. The active-set terminology follows
-//! the standard nonlinear-programming/KKT convention; see standard nonlinear-optimization methods.
+//! Replay the candidate's signed residual at every source row. Equalities and
+//! soft rows require an active flag and zero residual for certification. A
+//! closed inequality binds at zero. An open inequality excludes zero and can
+//! only certify an inactive, strictly feasible row. Unknown signs and replay
+//! failures retain their own outcomes.
+
+use std::collections::HashMap;
 
 use hyperreal::{CertifiedRealSign, Real, RealSign, RealSignCertificate};
 
@@ -206,7 +204,7 @@ pub struct ActiveSetUpdateReport {
 /// Final status for an exact active-set update loop.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ActiveSetLoopStatus {
-    /// The loop reached a mask whose rows are all certified consistent.
+    /// The mask is a fixed point of the update policy, including the empty mask.
     Stable,
     /// A row certified the candidate infeasible.
     RejectedCandidate,
@@ -230,6 +228,7 @@ pub struct ActiveSetLoopConfig {
 }
 
 impl Default for ActiveSetLoopConfig {
+    /// Allow eight mask updates using the default sign-certification controls.
     fn default() -> Self {
         Self {
             certification: CandidateCertificationConfig::default(),
@@ -270,7 +269,7 @@ pub enum ActiveSetAffineRegenerationStatus {
     InvalidActiveMask,
     /// Exact direct affine solving could not produce a complete candidate.
     DirectSolveFailed,
-    /// The regenerated candidate produced a certified residual violation.
+    /// Replay found a violated row or a mask inconsistent with the candidate.
     RejectedCandidate,
     /// Exact replay left at least one row undecided.
     Unknown,
@@ -280,14 +279,9 @@ pub enum ActiveSetAffineRegenerationStatus {
 
 /// Exact affine candidate regeneration report.
 ///
-/// This is the first candidate-regeneration layer above active-mask updates.
-/// It clones the source problem, applies the caller-supplied active mask, solves
-/// the resulting active affine equality system through
-/// [`crate::solve_direct_affine_system`], then audits the regenerated candidate
-/// against the original problem and mask. This is intentionally affine-only:
-/// standard nonlinear-optimization methods, describe active-set iteration
-/// as a mask-driven candidate-generation process; the exactness boundary requires the regenerated candidate and mask to be
-/// replayed at an exact-computation boundary before trust.
+/// Solve the supplied active affine equality subsystem and audit the resulting
+/// bindings against all original constraints, including inactive inequalities.
+/// The report retains the direct solver's failure or its candidate and row audit.
 #[derive(Clone, Debug)]
 pub struct ActiveSetAffineRegenerationReport {
     /// Final regeneration status.
@@ -313,6 +307,7 @@ pub struct ActiveSetQuadraticRegenerationConfig {
 }
 
 impl Default for ActiveSetQuadraticRegenerationConfig {
+    /// Allow up to 32 complete root assignments with default sign certification.
     fn default() -> Self {
         Self {
             certification: CandidateCertificationConfig::default(),
@@ -331,8 +326,15 @@ pub enum ActiveSetQuadraticRegenerationStatus {
     InvalidActiveMask,
     /// Direct quadratic solving failed before candidates could be generated.
     DirectSolveFailed,
-    /// No active univariate quadratic row produced roots.
+    /// Direct extraction found no applicable active quadratic equality.
     NoCandidates,
+    /// An active quadratic equality has no real root.
+    NoRealRoots {
+        /// First source row for which direct extraction proved the root set empty.
+        constraint_index: usize,
+    },
+    /// The root product fits the count limit but candidate report storage could not be reserved.
+    CandidateStorageUnavailable,
     /// Root combinations exceeded the configured exact enumeration budget.
     CandidateLimitExceeded,
     /// Every generated candidate had a certified residual violation or mask
@@ -408,26 +410,23 @@ impl ActiveSetUpdateReport {
 }
 
 impl ActiveSetAuditReport {
-    /// Returns true when every row has a certified consistent active-set state.
+    /// Returns true for a nonempty audit when every row is certified consistent.
     pub fn all_consistent(&self) -> bool {
         !self.rows.is_empty() && self.consistent_rows == self.rows.len()
     }
 
-    /// Returns true when any mask mismatch or violation was proved.
+    /// Reports a proved mask mismatch or residual violation. Inspect
+    /// [`Self::domain_failure_rows`] for errors that prevented residual replay.
     pub fn has_certified_problem(&self) -> bool {
-        self.mask_mismatch_rows > 0 || self.violation_rows > 0 || self.domain_failure_rows > 0
+        self.mask_mismatch_rows > 0 || self.violation_rows > 0
     }
 }
 
 /// Propose an exact active-set mask update from candidate replay.
 ///
-/// This is still not an active-set solver. It is the policy layer that turns
-/// exact audit rows into a next-mask proposal: inactive required rows and
-/// missed binding inequalities activate, superfluous active inequalities
-/// deactivate, consistent rows keep their current flag, and certified
-/// violations reject the candidate. That mirrors the active-set/KKT
-/// terminology in standard nonlinear-optimization methods, while following the exact-geometric-computation model
-/// rule that only certified residual signs may drive branching.
+/// At the fixed candidate, activate missing required rows and binding closed
+/// inequalities. Deactivate strictly feasible inequalities. A violation, an
+/// undecided sign, or a replay failure prevents publication of a complete mask.
 pub fn propose_active_set_update(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -443,9 +442,9 @@ pub fn propose_active_set_update(
 /// applies the same update policy used by [`propose_active_set_update`].
 /// Certified missed bindings activate, certified superfluous inequalities
 /// deactivate, and certified violations stop the loop as infeasible evidence.
-/// This is the smallest solver-loop layer over the exact mask policy: it
-/// follows the active-set/KKT iteration idea described by standard nonlinear-optimization methods, while preserving the exact-geometric-computation model boundary that exact reports, not
-/// floating tolerances, drive every branch.
+/// The candidate bindings stay fixed across iterations. A stable empty mask
+/// is a fixed point with no row certificates. At the iteration limit the
+/// report includes the most recently proposed mask.
 pub fn run_active_set_update_loop(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -561,7 +560,7 @@ pub fn regenerate_active_set_affine_candidate(
     for assignment in &direct_solve.assignments {
         candidate.bind(assignment.symbol, assignment.value.clone());
     }
-    let audit = audit_active_mask(analysis, &candidate, active_mask, config);
+    let audit = audit_valid_active_mask(analysis, &candidate, active_mask, config);
     let status = if audit.violation_rows > 0 {
         ActiveSetAffineRegenerationStatus::RejectedCandidate
     } else if audit.domain_failure_rows > 0 {
@@ -585,16 +584,16 @@ pub fn regenerate_active_set_affine_candidate(
 
 /// Regenerate exact nonlinear candidates from active univariate quadratics.
 ///
-/// This is the nonlinear companion to
-/// [`regenerate_active_set_affine_candidate`]. It applies the caller's active
-/// mask to a cloned problem, extracts active univariate quadratic equality
-/// rows with [`crate::solve_direct_univariate_quadratic_equalities`], and
-/// enumerates exact root assignments into `base_context`. Every generated
-/// candidate is audited against the original problem and supplied mask before
-/// it can be reported as certified. The method follows the SolveSpace-style
-/// soluble-alone preprocessing idea while preserving the exact EGC rule: exact
-/// construction is only proposal evidence until replay certifies it.
-/// the exact-geometric-computation model, and standard nonlinear-optimization methods, for the active-set/proposal boundary.
+/// Extract the active univariate equalities with
+/// [`crate::solve_direct_univariate_quadratic_equalities`]. A proved empty root
+/// set rules out any joint solution. Otherwise use one generator per symbol,
+/// choosing the row with the fewest roots and breaking ties by source order.
+/// The report retains every extracted row and its roots.
+///
+/// Enumerate symbols in first-occurrence order, varying the last symbol fastest.
+/// Each assignment replaces that symbol's base binding in a fresh candidate.
+/// Replay every source row against the supplied mask before certifying a candidate.
+/// `max_candidates` bounds the number of complete assignments before replay.
 pub fn regenerate_active_set_quadratic_candidates(
     analysis: &ProblemAnalysis<'_>,
     base_context: &EvaluationContext,
@@ -628,44 +627,82 @@ pub fn regenerate_active_set_quadratic_candidates(
             };
         }
     };
-    let root_sets = direct_solutions
-        .iter()
-        .filter(|solution| !solution.roots.is_empty())
-        .collect::<Vec<_>>();
-    if root_sets.is_empty() {
-        return ActiveSetQuadraticRegenerationReport {
-            status: ActiveSetQuadraticRegenerationStatus::NoCandidates,
-            active_mask: active_mask.to_vec(),
-            direct_solutions,
-            direct_error: None,
-            candidates: Vec::new(),
-        };
-    }
-    let candidate_count = root_sets.iter().try_fold(1usize, |count, solution| {
-        count.checked_mul(solution.roots.len())
-    });
-    if candidate_count.is_none_or(|count| count > config.max_candidates) {
-        return ActiveSetQuadraticRegenerationReport {
-            status: ActiveSetQuadraticRegenerationStatus::CandidateLimitExceeded,
-            active_mask: active_mask.to_vec(),
-            direct_solutions,
-            direct_error: None,
-            candidates: Vec::new(),
-        };
+    let mut report = ActiveSetQuadraticRegenerationReport {
+        status: ActiveSetQuadraticRegenerationStatus::NoCandidates,
+        active_mask: active_mask.to_vec(),
+        direct_solutions,
+        direct_error: None,
+        candidates: Vec::new(),
+    };
+    if report.direct_solutions.is_empty() {
+        return report;
     }
 
-    let mut candidates = Vec::new();
-    enumerate_quadratic_candidate_assignments(
-        analysis,
-        base_context,
-        active_mask,
-        config.certification,
-        &root_sets,
-        0,
-        Vec::new(),
-        &mut candidates,
-    );
-    let status = if candidates
+    let mut generators: Vec<&DirectQuadraticSolution> = Vec::new();
+    let mut positions: HashMap<SymbolId, usize> = HashMap::new();
+    for solution in &report.direct_solutions {
+        if solution.roots.is_empty() {
+            report.status = ActiveSetQuadraticRegenerationStatus::NoRealRoots {
+                constraint_index: solution.constraint_index,
+            };
+            return report;
+        }
+        if let Some(&position) = positions.get(&solution.symbol) {
+            if solution.roots.len() < generators[position].roots.len() {
+                generators[position] = solution;
+            }
+        } else {
+            positions.insert(solution.symbol, generators.len());
+            generators.push(solution);
+        }
+    }
+    let product = generators.iter().try_fold(1usize, |count, solution| {
+        count.checked_mul(solution.roots.len())
+    });
+    let Some(count) = product.filter(|&count| count <= config.max_candidates) else {
+        report.status = ActiveSetQuadraticRegenerationStatus::CandidateLimitExceeded;
+        return report;
+    };
+    let candidates = &mut report.candidates;
+    if candidates.try_reserve_exact(count).is_err() {
+        report.status = ActiveSetQuadraticRegenerationStatus::CandidateStorageUnavailable;
+        return report;
+    }
+    for ordinal in 0..count {
+        let mut candidate = base_context.clone();
+        let mut assignments = Vec::with_capacity(generators.len());
+        let mut stride = count;
+        for generator in &generators {
+            stride /= generator.roots.len();
+            let root_index = (ordinal / stride) % generator.roots.len();
+            let value = &generator.roots[root_index];
+            candidate.bind(generator.symbol, value.clone());
+            assignments.push(ActiveSetQuadraticRootAssignment {
+                constraint_index: generator.constraint_index,
+                symbol: generator.symbol,
+                root_index,
+                value: value.clone(),
+            });
+        }
+        let audit =
+            audit_valid_active_mask(analysis, &candidate, active_mask, config.certification);
+        let status = if audit.all_consistent() {
+            ActiveSetQuadraticCandidateStatus::Certified
+        } else if audit.domain_failure_rows > 0 {
+            ActiveSetQuadraticCandidateStatus::DomainFailure
+        } else if audit.unknown_rows > 0 {
+            ActiveSetQuadraticCandidateStatus::Unknown
+        } else {
+            ActiveSetQuadraticCandidateStatus::Rejected
+        };
+        candidates.push(ActiveSetQuadraticCandidateReport {
+            assignments,
+            candidate,
+            audit,
+            status,
+        });
+    }
+    report.status = if candidates
         .iter()
         .any(|candidate| candidate.status == ActiveSetQuadraticCandidateStatus::Certified)
     {
@@ -684,21 +721,13 @@ pub fn regenerate_active_set_quadratic_candidates(
         ActiveSetQuadraticRegenerationStatus::RejectedCandidate
     };
 
-    ActiveSetQuadraticRegenerationReport {
-        status,
-        active_mask: active_mask.to_vec(),
-        direct_solutions,
-        direct_error: None,
-        candidates,
-    }
+    report
 }
 
 /// Audit every source constraint against its supplied active flag.
 ///
-/// This does not choose a new active set and does not run an active-set solver.
-/// It is a proof-producing boundary for an active mask produced elsewhere:
-/// exact residual replay certifies whether the mask is consistent, mismatched,
-/// violated, or undecidable.
+/// Read flags from the analyzed problem. Each row retains its source index,
+/// normalized residual when available, and the evidence for its classification.
 pub fn audit_active_set(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -710,47 +739,65 @@ pub fn audit_active_set(
         .iter()
         .map(|constraint| constraint.active)
         .collect::<Vec<_>>();
-    audit_active_mask(analysis, context, &active_mask, config)
+    audit_valid_active_mask(analysis, context, &active_mask, config)
 }
 
-/// Audit every source constraint against an explicit active mask.
+/// An explicit mask must supply one flag for each source constraint, including inactive rows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActiveMaskLengthError {
+    /// Number of flags passed by the caller.
+    pub supplied: usize,
+    /// Number of constraints in the analyzed problem.
+    pub expected: usize,
+}
+
+impl std::fmt::Display for ActiveMaskLengthError {
+    /// Report both input dimensions so a caller can locate an outdated mask.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "received {} active flags for {} constraints",
+            self.supplied, self.expected
+        )
+    }
+}
+
+impl std::error::Error for ActiveMaskLengthError {}
+
+/// Replay every constraint using caller-supplied flags in source order.
 ///
-/// This is the non-mutating companion to [`audit_active_set`]. The supplied
-/// mask must have one entry per source constraint; otherwise every row is
-/// reported as a domain failure because no exact row-to-mask relationship can
-/// be established.
+/// # Errors
+///
+/// Returns [`ActiveMaskLengthError`] before replay when the number of flags
+/// differs from the number of source rows. Two empty inputs give an empty audit.
 pub fn audit_active_mask(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     active_mask: &[bool],
     config: CandidateCertificationConfig,
-) -> ActiveSetAuditReport {
-    if active_mask.len() != analysis.problem().constraints.len() {
-        return ActiveSetAuditReport {
-            rows: analysis
-                .problem()
-                .constraints
-                .iter()
-                .enumerate()
-                .map(|(constraint_index, constraint)| ActiveSetAuditRow {
-                    constraint_index,
-                    name: constraint.name.clone(),
-                    kind: constraint.kind,
-                    active: false,
-                    signed_residual: None,
-                    status: ActiveSetRowStatus::DomainFailure {
-                        message: "active mask length does not match constraint count".to_owned(),
-                    },
-                })
-                .collect(),
-            consistent_rows: 0,
-            mask_mismatch_rows: 0,
-            violation_rows: 0,
-            unknown_rows: 0,
-            domain_failure_rows: analysis.problem().constraints.len(),
-        };
+) -> Result<ActiveSetAuditReport, ActiveMaskLengthError> {
+    let expected = analysis.problem().constraints.len();
+    if active_mask.len() != expected {
+        return Err(ActiveMaskLengthError {
+            supplied: active_mask.len(),
+            expected,
+        });
     }
+    Ok(audit_valid_active_mask(
+        analysis,
+        context,
+        active_mask,
+        config,
+    ))
+}
 
+/// Replay a mask already sized to the source table and count each outcome once.
+fn audit_valid_active_mask(
+    analysis: &ProblemAnalysis<'_>,
+    context: &EvaluationContext,
+    active_mask: &[bool],
+    config: CandidateCertificationConfig,
+) -> ActiveSetAuditReport {
     let mut rows = Vec::with_capacity(analysis.problem().constraints.len());
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
         let active = active_mask[constraint_index];
@@ -804,73 +851,18 @@ pub fn audit_active_mask(
     }
 }
 
+/// Compute the next mask for a loop iteration whose input length is already validated.
 fn propose_active_mask_update(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     active_mask: &[bool],
     config: CandidateCertificationConfig,
 ) -> ActiveSetUpdateReport {
-    let audit = audit_active_mask(analysis, context, active_mask, config);
+    let audit = audit_valid_active_mask(analysis, context, active_mask, config);
     active_set_update_report_from_audit(audit)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn enumerate_quadratic_candidate_assignments(
-    analysis: &ProblemAnalysis<'_>,
-    base_context: &EvaluationContext,
-    active_mask: &[bool],
-    certification: CandidateCertificationConfig,
-    root_sets: &[&DirectQuadraticSolution],
-    root_set_index: usize,
-    assignments: Vec<ActiveSetQuadraticRootAssignment>,
-    candidates: &mut Vec<ActiveSetQuadraticCandidateReport>,
-) {
-    if root_set_index == root_sets.len() {
-        let mut candidate = base_context.clone();
-        for assignment in &assignments {
-            candidate.bind(assignment.symbol, assignment.value.clone());
-        }
-        let audit = audit_active_mask(analysis, &candidate, active_mask, certification);
-        let status = if audit.all_consistent() {
-            ActiveSetQuadraticCandidateStatus::Certified
-        } else if audit.domain_failure_rows > 0 {
-            ActiveSetQuadraticCandidateStatus::DomainFailure
-        } else if audit.unknown_rows > 0 {
-            ActiveSetQuadraticCandidateStatus::Unknown
-        } else {
-            ActiveSetQuadraticCandidateStatus::Rejected
-        };
-        candidates.push(ActiveSetQuadraticCandidateReport {
-            assignments,
-            candidate,
-            audit,
-            status,
-        });
-        return;
-    }
-
-    let solution = root_sets[root_set_index];
-    for (root_index, root) in solution.roots.iter().enumerate() {
-        let mut next_assignments = assignments.clone();
-        next_assignments.push(ActiveSetQuadraticRootAssignment {
-            constraint_index: solution.constraint_index,
-            symbol: solution.symbol,
-            root_index,
-            value: root.clone(),
-        });
-        enumerate_quadratic_candidate_assignments(
-            analysis,
-            base_context,
-            active_mask,
-            certification,
-            root_sets,
-            root_set_index + 1,
-            next_assignments,
-            candidates,
-        );
-    }
-}
-
+/// Count the per-row actions and collect a complete proposal only if each row supplies a flag.
 fn active_set_update_report_from_audit(audit: ActiveSetAuditReport) -> ActiveSetUpdateReport {
     let rows = audit
         .rows
@@ -919,6 +911,7 @@ fn active_set_update_report_from_audit(audit: ActiveSetAuditReport) -> ActiveSet
     }
 }
 
+/// Translate one replay outcome into an action while retaining its source row and sign evidence.
 fn active_set_update_row(row: &ActiveSetAuditRow) -> ActiveSetUpdateRow {
     let (action, proposed_active) = match &row.status {
         ActiveSetRowStatus::RequiredActiveSatisfied { .. }
@@ -951,6 +944,7 @@ fn active_set_update_row(row: &ActiveSetAuditRow) -> ActiveSetUpdateRow {
     }
 }
 
+/// Decide the normalized sign within the precision floor, then check the row kind and mask flag.
 fn classify_active_set_row(
     kind: ConstraintKind,
     active: bool,
@@ -992,6 +986,7 @@ fn classify_active_set_row(
     }
 }
 
+/// Negate lower-bound residuals so that a positive sign violates either inequality convention.
 fn normalize_residual(value: Real, kind: ConstraintKind) -> Real {
     match kind {
         ConstraintKind::Equality | ConstraintKind::LessOrEqual | ConstraintKind::Soft => value,
@@ -999,6 +994,7 @@ fn normalize_residual(value: Real, kind: ConstraintKind) -> Real {
     }
 }
 
+/// Exact fixtures for audit actions, iteration, direct generation and full-source replay.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1006,10 +1002,12 @@ mod tests {
     use crate::symbolic::{Expr, SymbolId};
     use proptest::prelude::*;
 
+    /// Embed a signed fixture integer exactly in the scalar domain.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Replay an active zero upper bound and an inactive strictly feasible upper bound.
     #[test]
     fn active_set_audit_accepts_binding_and_inactive_strict_inequalities() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1042,6 +1040,7 @@ mod tests {
         ));
     }
 
+    /// Distinguish the three mask errors from a violated inequality at the same candidate.
     #[test]
     fn active_set_audit_reports_mask_mismatches_and_violations() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1090,6 +1089,7 @@ mod tests {
         ));
     }
 
+    /// Check both mask repairs and a retained equality against the original source flags.
     #[test]
     fn active_set_update_proposes_exact_mask_repairs_without_mutation() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1121,6 +1121,7 @@ mod tests {
         assert!(problem.constraints[1].active);
     }
 
+    /// A violated lower bound prevents any complete mask proposal.
     #[test]
     fn active_set_update_rejects_violated_candidate_instead_of_repairing() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1145,6 +1146,7 @@ mod tests {
         );
     }
 
+    /// Repair two flags on the first iteration and certify the repaired mask on the second.
     #[test]
     fn active_set_loop_stabilizes_mask_without_mutating_problem() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1173,6 +1175,7 @@ mod tests {
         assert!(problem.constraints[1].active);
     }
 
+    /// Check that invalid dimensions and infeasibility both leave the final mask absent.
     #[test]
     fn active_set_loop_rejects_bad_masks_and_violated_candidates() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1200,6 +1203,7 @@ mod tests {
         assert_eq!(rejected.final_mask, None);
     }
 
+    /// Recover (3, 2) from a sum and difference, then replay the inactive upper bound.
     #[test]
     fn affine_regeneration_solves_masked_active_equalities_and_audits_candidate() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1235,6 +1239,7 @@ mod tests {
         assert!(report.audit.as_ref().unwrap().all_consistent());
     }
 
+    /// Distinguish invalid mask length from a direct solve blocked by an active inequality.
     #[test]
     fn affine_regeneration_reports_bad_masks_and_non_affine_active_sets() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1273,6 +1278,7 @@ mod tests {
         ));
     }
 
+    /// Check that a nonnegative inequality accepts +2 and rejects −2 for the same quadratic.
     #[test]
     fn quadratic_regeneration_enumerates_roots_and_audits_active_mask() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1318,6 +1324,7 @@ mod tests {
         }));
     }
 
+    /// Exercise the mask, empty-real-root and product-limit exits before candidate replay.
     #[test]
     fn quadratic_regeneration_reports_invalid_masks_no_roots_and_limits() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -1348,7 +1355,9 @@ mod tests {
         );
         assert_eq!(
             no_roots.status,
-            ActiveSetQuadraticRegenerationStatus::NoCandidates
+            ActiveSetQuadraticRegenerationStatus::NoRealRoots {
+                constraint_index: 0
+            }
         );
 
         let mut two_quadratics = Problem::default();
@@ -1381,6 +1390,7 @@ mod tests {
     }
 
     proptest::proptest! {
+        /// Compare each mask decision with the independent ordering of the generated integer.
         #[test]
         fn generated_less_equal_active_masks_follow_exact_sign(
             residual in -64_i16..=64,
@@ -1420,6 +1430,7 @@ mod tests {
             }
         }
 
+        /// Replay two independent generated integer assignments through the affine solve and mask audit.
         #[test]
         fn generated_affine_regeneration_solves_two_variable_systems(
             x_value in -32_i16..=32,
@@ -1455,6 +1466,7 @@ mod tests {
             prop_assert!(report.audit.as_ref().unwrap().all_consistent());
         }
 
+        /// Replay opposite nonzero integer roots and verify which one satisfies the inactive bound.
         #[test]
         fn generated_quadratic_regeneration_selects_nonnegative_root(
             root in 1_i16..=32,

@@ -1644,9 +1644,9 @@ pub enum SketchResidualStrategy {
     CoordinateEquality,
     /// Equate squared separation to the squared target, admitting either target sign.
     SquaredDistance,
-    /// Squared Euclidean distance inequality for bounded-distance constraints.
+    /// Compare squared point separation to each supplied squared bound, lower row first.
     BoundedSquaredDistance,
-    /// Squared projected-distance inequality for bounded projected-distance constraints.
+    /// Compare squared in-plane separation to a supplied squared bound after the frame guard.
     BoundedSquaredProjectedDistance,
     /// Require the projection frame’s quaternion to have squared norm one.
     WorkplaneUnitQuaternion,
@@ -7271,7 +7271,7 @@ impl SketchSolveProblem {
     }
 
     /// Emit generic rows and provenance in source order for one sketch constraint. An explicit
-    /// reference dimension contributes only its diagnostic row.
+    /// reference dimension contributes only its diagnostic row, before entity or parameter lookup.
     fn lower_constraint(
         &self,
         constraint: &SketchConstraint,
@@ -7399,12 +7399,8 @@ impl SketchSolveProblem {
                 ref lower,
                 ref upper,
             } => {
-                // This is the exact workplane-projected counterpart of
-                // bounded point distance. Validate the retained bounds before
-                // squaring, then replay the workplane unit predicate and
-                // projected squared-distance inequalities. This keeps the exact
-                // exact predicate boundary explicit and avoids accepting a
-                // negative or inverted range by accident.
+                // Validate bounds before squaring. Even a range with neither bound
+                // checks source handles before emitting its reference-only diagnostic.
                 if !validate_distance_bounds_with_strategy(
                     constraint,
                     lower.as_ref(),
@@ -7469,12 +7465,8 @@ impl SketchSolveProblem {
                 b,
                 distance,
             } => {
-                // This is the exact workplane-projected distance package.
-                // the exact-geometric-computation model is the
-                // reason the retained workplane emits its unit-frame guard as
-                // a proof row instead of letting a proposal engine normalize
-                // the quaternion with primitive floats. The `U/V` axes are the
-                // polynomial unit-quaternion frame from the unit-quaternion construction.
+                // The projected expression uses the polynomial quaternion frame.
+                // Emit its unit-norm guard alongside the squared distance equation.
                 let Some(parts) = self
                     .projected_point_distance_exprs(workplane, a, b, distance, constraint, rows)
                 else {

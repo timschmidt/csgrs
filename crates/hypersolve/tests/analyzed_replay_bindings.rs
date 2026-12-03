@@ -67,3 +67,52 @@ fn affine_candidate_uses_only_referenced_bindings() {
         2
     );
 }
+
+/// Source ordinals outside the table must fail without disrupting replay of an inactive row.
+#[test]
+fn absent_source_constraint_returns_an_evaluation_error() {
+    let mut problem = Problem::default();
+    let context = EvaluationContext::default();
+    assert!(matches!(
+        problem.analyze().evaluate_constraint_residual(0, &context),
+        Err(EvalError::MissingConstraint {
+            constraint_index: 0,
+            constraint_count: 0
+        })
+    ));
+    let mut row = Constraint::equality("inactive", Expr::int(17));
+    row.active = false;
+    problem.add_constraint(row);
+    let analysis = problem.analyze();
+    for missing in [1, usize::MAX] {
+        assert!(
+            matches!(analysis.evaluate_constraint_residual(missing, &context), Err(EvalError::MissingConstraint { constraint_index, constraint_count: 1 }) if constraint_index == missing)
+        );
+        assert_eq!(
+            analysis.evaluate_constraint_residual(0, &context).unwrap(),
+            Real::from(17)
+        );
+    }
+}
+
+/// Missing input prevents replay. Binding the symbol permits replay to prove a violation or certify the mask.
+#[test]
+fn missing_binding_is_not_a_certified_mask_or_residual_failure() {
+    let mut problem = Problem::default();
+    let x = SymbolId::from(problem.add_variable("x", Real::zero()));
+    problem.add_constraint(Constraint::equality("origin", Expr::anonymous_symbol(x)));
+    let analysis = problem.analyze();
+    let mut context = EvaluationContext::default();
+    let missing = audit_active_set(&analysis, &context, Default::default());
+    assert_eq!(missing.domain_failure_rows, 1);
+    assert!(!missing.all_consistent());
+    assert!(!missing.has_certified_problem());
+    context.bind(x, Real::one());
+    let violated = audit_active_set(&analysis, &context, Default::default());
+    assert_eq!(violated.violation_rows, 1);
+    assert!(violated.has_certified_problem());
+    context.bind(x, Real::zero());
+    let satisfied = audit_active_set(&analysis, &context, Default::default());
+    assert!(satisfied.all_consistent());
+    assert!(!satisfied.has_certified_problem());
+}

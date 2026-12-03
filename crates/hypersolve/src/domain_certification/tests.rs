@@ -1,6 +1,10 @@
+//! Domain preflight across exact boundaries, qualified comparisons and nested operand failures.
+
 use super::*;
 use crate::{Constraint, Expr, context_from_problem};
 
+/// Pair an operation at its domain boundary with its independent mathematical validity.
+/// The symbolic zero controls terminal fallback and tiny perturbations test its resolution.
 fn boundary(case: usize, exact_control: bool) -> (Expr, bool) {
     let zero = if exact_control {
         Real::zero()
@@ -35,6 +39,7 @@ fn boundary(case: usize, exact_control: bool) -> (Expr, bool) {
     (expression, valid)
 }
 
+/// Switch from strict to approximate and back on the same operands, checking receipts and dispatch.
 #[test]
 fn approximate_domain_answers_retain_receipts_through_policy_transitions() {
     for case in 0..12 {
@@ -104,6 +109,7 @@ fn approximate_domain_answers_retain_receipts_through_policy_transitions() {
     }
 }
 
+/// Exact rational controls decide all twelve witnesses under either policy.
 #[test]
 fn exact_domain_boundaries_remain_certified_under_both_policies() {
     for case in 0..12 {
@@ -132,6 +138,7 @@ fn exact_domain_boundaries_remain_certified_under_both_policies() {
     }
 }
 
+/// Check postorder paths, skipped inactive input and both kinds of operand evaluation failure.
 #[test]
 fn nested_domain_reports_keep_source_order_failures_and_qualifications() {
     let mut problem = Problem::default();

@@ -38,7 +38,7 @@ pub enum SketchUnitToleranceStatus {
     UnitOnly,
     /// A nonnegative exact tolerance was declared with a source unit.
     CertifiedDeclaredTolerance,
-    /// A tolerance was declared without a source unit.
+    /// A certified nonnegative tolerance has no source unit label.
     ToleranceWithoutUnit,
     /// The declared tolerance was proved negative.
     CertifiedInvalidNegativeTolerance,
@@ -69,7 +69,7 @@ pub struct SketchUnitToleranceRow {
     pub constraint: Option<SketchConstraintHandle>,
     /// Source object name.
     pub name: String,
-    /// Retained source unit label.
+    /// Verbatim source unit label. The audit checks presence without interpreting the unit.
     pub source_unit: Option<String>,
     /// Retained exact tolerance value.
     pub declared_tolerance: Option<Real>,
@@ -99,7 +99,7 @@ impl SketchUnitToleranceReport {
     }
 }
 
-/// Audit retained unit/tolerance metadata with the default predicate policy.
+/// Audit source metadata using the certified stages of [`PredicatePolicy::APPROXIMATE_512`].
 pub fn audit_sketch_unit_tolerances(sketch: &SketchSolveProblem) -> SketchUnitToleranceReport {
     audit_sketch_unit_tolerances_with_policy(sketch, PredicatePolicy::APPROXIMATE_512)
 }

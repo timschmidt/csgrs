@@ -52,6 +52,13 @@ pub struct ResidualEvaluation {
 /// Failure replaying a symbolic expression or building a dense proposal.
 #[derive(Clone, Debug)]
 pub enum EvalError {
+    /// A requested source row lies outside the analyzed problem.
+    MissingConstraint {
+        /// Requested zero-based index, including inactive rows in the numbering.
+        constraint_index: usize,
+        /// Number of source rows available for replay.
+        constraint_count: usize,
+    },
     /// The expression could not be evaluated with the supplied bindings.
     Expr(
         /// Original failure reported by expression replay.

@@ -1,15 +1,11 @@
 //! Candidate-domain certification for residual expressions.
 //!
-//! Exact replay should fail loudly when a candidate leaves the mathematical
-//! domain of a residual, but callers often need that information before asking
-//! for a scalar value. This module walks residual expression trees and reports
-//! proof-bearing domain checks for division, negative powers, square roots,
-//! logarithms, inverse circular functions, and inverse hyperbolic functions.
-//! The checks use exact `Real` comparisons through `hyperlimit`, preserving
-//! the rule that decisions consume certified facts or return
-//! explicit uncertainty. The interval/domain separation also follows Moore's
-//! interval-analysis discipline: domain validity is a precondition
-//! certificate, not a residual tolerance.
+//! Inspect active expressions for restricted operands before checking residual
+//! signs. Each check identifies the source constraint and operand path. Exact
+//! comparisons can certify validity or a violation. A policy-authorized
+//! approximation records its decision and stage separately from proofs.
+//! A domain report concerns the emitted operand conditions. Replay of the
+//! complete residual still requires its symbol bindings and arithmetic.
 
 use std::cmp::Ordering;
 
@@ -63,7 +59,7 @@ pub enum DomainCheckStatus {
         /// Predicate stage that supplied the approximate decision.
         stage: Escalation,
     },
-    /// The exact comparison was not decidable under the supplied policy.
+    /// The comparison remained unresolved under the supplied policy.
     Unknown,
     /// A required candidate symbol was not bound.
     UnboundSymbol {
@@ -106,7 +102,7 @@ pub struct DomainCheck {
     pub constraint_index: usize,
     /// Constraint name copied for diagnostics.
     pub constraint_name: String,
-    /// Stable expression path using node labels and child indices.
+    /// Operand path from `$` using `.left`, `.right`, `.base` and `.arg`.
     pub expression_path: String,
     /// Checked domain condition.
     pub kind: DomainCheckKind,
@@ -134,7 +130,7 @@ pub struct CandidateDomainReport {
 }
 
 impl CandidateDomainReport {
-    /// Returns true when every emitted check has a validity proof.
+    /// Returns true for a nonempty check list when every entry has a validity proof.
     pub fn all_checks_certified_valid(&self) -> bool {
         !self.checks.is_empty() && self.certified_valid_checks == self.checks.len()
     }
@@ -216,6 +212,7 @@ pub fn certify_candidate_domains(
     }
 }
 
+/// Visit children left to right before checking the enclosing operation. Paths identify operand occurrences, including repeated subexpressions.
 fn collect_domain_checks(
     expression: &Expr,
     path: &str,
@@ -450,6 +447,7 @@ fn collect_domain_checks(
     }
 }
 
+/// Replay the operand once at the supplied bindings and record either its value and domain decision or its evaluation failure.
 #[allow(clippy::too_many_arguments)]
 fn push_value_check(
     operand_expression: &Expr,
@@ -486,6 +484,7 @@ fn push_value_check(
     });
 }
 
+/// Apply the domain condition for this operation and preserve the predicate stage of an approximate decision.
 fn classify_domain_value(
     value: &Real,
     kind: DomainCheckKind,
@@ -537,6 +536,7 @@ fn classify_domain_value(
     }
 }
 
+/// Map an ordering to acceptance, preserving the decision certainty and stage or the unresolved comparison.
 fn domain_comparison(
     outcome: PredicateOutcome<Ordering>,
     accepts: impl FnOnce(Ordering) -> bool,
@@ -551,6 +551,7 @@ fn domain_comparison(
     }
 }
 
+/// Compare with both −1 and +1 in order and combine the inclusive endpoint decisions.
 fn classify_closed_unit_interval(value: &Real, policy: PredicatePolicy) -> PredicateOutcome<bool> {
     let lower = domain_comparison(compare_reals(value, &(-Real::one()), policy), |order| {
         order != Ordering::Less
@@ -561,6 +562,7 @@ fn classify_closed_unit_interval(value: &Real, policy: PredicatePolicy) -> Predi
     lower.and(upper)
 }
 
+/// Compare with both −1 and +1 in order and combine the strict endpoint decisions.
 fn classify_open_unit_interval(value: &Real, policy: PredicatePolicy) -> PredicateOutcome<bool> {
     let lower = domain_comparison(compare_reals(value, &(-Real::one()), policy), |order| {
         order == Ordering::Greater

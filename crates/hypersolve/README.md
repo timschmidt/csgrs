@@ -569,6 +569,10 @@ comparison.
   `regenerate_active_set_affine_candidate`,
   `regenerate_active_set_quadratic_candidates`, and
   `run_active_set_update_loop` make active-mask changes auditable.
+  Pass one flag per source row to `audit_active_mask`, including inactive rows.
+  Quadratic regeneration enumerates one root per distinct symbol and retains
+  every directly solved equality by source index. When an active quadratic
+  has no real roots, the report identifies that row before candidate budgeting.
 - Failed-constraint search reports identify single, pair, and bounded set
   removals without silently weakening the source model.
 

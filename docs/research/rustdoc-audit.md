@@ -40846,11 +40846,101 @@ and 494 of 494 reported functions. These are archived instrumentation results.
 The current `crates/hyperinterval/tests/boundary_composition.rs` and
 `crates/hyperinterval/tests/rational.rs` targets passed all thirteen tests.
 
+## Active-set evidence and selected-field sign filters (3 December 2026)
+
+On `3aabbdcc6`, two active copies of x² = 1 generated four proposals. Each
+proposal retained two assignments to x, although only its last binding could
+reach replay. Pairing x² = 1 with y² = −1 at a zero candidate limit reported
+exhaustion after discarding the empty factor. These are Hypersolve provenance,
+failure and count-limit obligations under P6, P19, P35 and P37.
+
+Reviewed all of `crates/hypersolve/src/active_set.rs` from normalized signs
+through mask updates, candidate construction, status precedence and the
+generated test cases. Quadratic regeneration now chooses one generator for
+each symbol and keeps every direct source solution. Any common solution must
+satisfy the row with the fewest roots. All original constraints and flags are
+replayed at each assignment. The first source index breaks generator ties.
+The result distinguishes an inapplicable system, a directly proved empty real
+root set, an exceeded product limit and an unavailable candidate-vector
+reservation. The count limit applies to complete proposals. It supplies
+no total memory or coefficient-growth bound.
+
+`crates/hypersolve/tests/active_quadratic_assignments.rs` checks the original
+failures, generator selection in both source orders, disjoint and intersecting
+root sets, independent-symbol order and retained base bindings. The capacity
+cases use the host or guest pointer width to distinguish a representable root
+product whose vector cannot fit from a product exceeding usize::MAX.
+
+Reproduced three further public API failures. A nonempty explicit mask on an
+empty problem returned an ordinary empty audit. An absent source row panicked
+in the first coefficient table access. An unbound source operand counted as a
+certified problem. `audit_active_mask` now reports both dimensions before replay.
+`ProblemAnalysis::evaluate_constraint_residual` checks the original table and
+reports the requested index and its length. A mask or residual failure needs
+positive evidence for `has_certified_problem()`. The replay failure remains
+in the row and its own counter. Reviewed the affected entry points in
+`crates/hypersolve/src/analysis.rs`, `crates/hypersolve/src/eval.rs` and the
+crate root. The short, long and empty masks, valid retries, inactive source
+replay and missing versus violated cases are permanent tests in
+`crates/hypersolve/tests/open_half_line.rs` and
+`crates/hypersolve/tests/analyzed_replay_bindings.rs`. The public transitions
+are recorded in `docs/MIGRATIONS.md`.
+
+Reviewed `crates/hypersolve/src/domain_certification.rs`,
+`crates/hypersolve/src/domain_certification/tests.rs` and
+`crates/hypersolve/src/sketch_units.rs`. Domain checks visit each operand
+occurrence in postorder and preserve missing bindings, arithmetic failures and
+qualified terminal decisions. The sketch unit audit uses certified comparisons
+and preserves each source label verbatim. Reviewed the complete selected-root
+filter in `crates/hypersolve/src/selected_polynomial_field/filter.rs` and its
+strict-sign and separated-sign callers. The top-level numerator uses the
+proved positive denominator. Nested coefficient quotients require a usable
+denominator enclosure. Bisection consumes a refinement unit per attempted
+midpoint. The query-local memo uses live source and field allocations.
+All 21 tests in the selected polynomial bounds and field targets passed.
+
+Advanced the sequential review of `SketchSolveProblem::lower_constraint`
+through explicit reference dimensions, coordinate coincidence, ordinary and
+projected point distances and both distance range arms. The added
+`crates/hypersolve/tests/sketch_point_distance_forms.rs` case uses three
+signed coordinate differences (−3, 4, −12), an invalid handle in a reference
+dimension and an active distance of 13. It checks driving and inactive
+source ordinals even though the three constraints share a label.
+
+Both host private Rustdoc inventories document all ordinary declarations
+in active sets (150), domain certification (51), sketch units (34) and the
+selected-field filter (14). The three manually implemented active-set trait
+members also have attached prose. All-feature ordinary gaps fell from 626
+to 601 and no-default gaps from 593 to 568. Checked the rendered public
+errors, generator selection, private traversal and refinement docs.
+The four edited integration test targets also built private JSON using the
+owning library metadata from the matching Cargo check. Each inventory emits
+its crate module only. The four expanded harnesses contain all sixteen
+authored tests, checked separately against the source.
+The 678 library tests and 55 focused integration tests passed with all
+features. Twelve mask, binding and regeneration tests passed with defaults
+disabled. All sixteen selected WASI Preview 1 tests passed, including the
+32-bit capacity boundaries. Replayed six fixed inputs through the quadratic
+regeneration fuzz target. Hypersolve Clippy covered tests and benches with
+warnings denied.
+
+Read four more sections of `INTERVAL_REFACTOR_PROGRESS.md`. Verified the
+49-file DRC fixture archive, 13-file arrangement profile, 533-file rejected
+arc promotion and 91-file typed-fraction experiment against the manifest.
+The archived KiCad smoke ran for 127.134745903 worker seconds against a
+120-second limit. The 63 profile samples have overlapping inclusive counts.
+Recomputed the 20 sparse-arc paired timings from individual logs. Nineteen
+pairs regressed, with median candidate/baseline ratio 1.0170898908727681.
+The recorded typed-fraction candidate grew by 336 native bytes and 502 WASM
+bytes. Both restored artifact hashes match their baselines, as do the three
+profile transcripts. The current two DRC fixture availability and extraction
+tests passed. These are historical performance observations.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: require DRC smoke fixtures and reproduce the native CPU blocker”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with reference-only lowering and `PointsCoincident`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: retained machine interval ownership rejected on complete-consumer size”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedPointRadiusEquality3`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

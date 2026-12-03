@@ -171,3 +171,52 @@ fn distance_proposals_retain_the_signed_target() {
         );
     }
 }
+
+/// Three inactive coincidence rows retain their source handle across a reference-only row
+/// and an active squared-distance equation with the same label.
+#[test]
+fn spatial_coincidence_preserves_signed_axes_and_source_ordinals() {
+    use hypersolve::SketchConstraintKind::PointsCoincident;
+
+    let mut sketch = SketchSolveProblem::new();
+    let a = sketch.add_point3d("a", 1.into(), 9.into(), 2.into());
+    let b = sketch.add_point3d("b", 4.into(), 5.into(), 14.into());
+    let coincidence = sketch.add_constraint("gap", PointsCoincident { a, b }, false, false);
+    let missing = SketchEntityHandle(u32::MAX);
+    let reference = sketch.add_constraint("gap", PointsCoincident { a: missing, b }, true, true);
+    let distance = sketch.add_distance("length", 13.into());
+    let driving = sketch.add_point_point_distance("gap", a, b, distance);
+    let lowering = sketch.lower_to_problem();
+    let analysis = lowering.problem.analyze();
+    let context = context_from_problem(&lowering.problem);
+    assert_eq!(lowering.rows.len(), 5);
+    assert_eq!(lowering.problem.constraints.len(), 4);
+    for (i, difference) in [-3, 4, -12].into_iter().enumerate() {
+        let row = &lowering.rows[i];
+        assert_eq!(row.constraint, coincidence);
+        assert_eq!(row.residual_index, Some(i));
+        assert_eq!(
+            row.strategy,
+            Some(SketchResidualStrategy::CoordinateEquality)
+        );
+        assert!(!lowering.problem.constraints[i].active);
+        assert_eq!(
+            analysis.evaluate_constraint_residual(i, &context).unwrap(),
+            Real::from(difference)
+        );
+    }
+    let skipped = &lowering.rows[3];
+    assert_eq!(skipped.constraint, reference);
+    assert_eq!(skipped.status, SketchGeneratedRowStatus::ReferenceOnly);
+    assert_eq!((skipped.residual_index, skipped.strategy), (None, None));
+    assert_eq!(lowering.rows[4].constraint, driving);
+    assert_eq!(lowering.rows[4].residual_index, Some(3));
+    assert!(lowering.problem.constraints[3].active);
+    assert_eq!(
+        analysis.evaluate_constraint_residual(3, &context).unwrap(),
+        Real::zero()
+    );
+    let replay = certify_candidate(&analysis, &context);
+    assert_eq!(replay.certified_satisfied_rows, 1);
+    assert!(replay.all_satisfied());
+}
