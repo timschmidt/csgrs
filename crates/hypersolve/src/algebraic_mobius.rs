@@ -390,7 +390,7 @@ fn transform_mobius_after_ownership_refinement(
 }
 
 /// Evaluate the fraction at the stored point witness. Rational inputs admit
-/// direct division; other coefficients require a decided denominator sign.
+/// direct division. Other coefficients require a decided denominator sign.
 #[allow(clippy::too_many_arguments)]
 fn transform_exact_point_mobius(
     root: &AlgebraicRootRepresentation,
@@ -1302,7 +1302,8 @@ mod tests {
         assert!(root.is_valid());
     }
 
-    /// Reflect an interval with an excluded root and a second interval with an owned endpoint root; verify the selected images.
+    /// Reflect an interval with an excluded endpoint root and another with an owned
+    /// endpoint root, then verify both selected images.
     #[test]
     fn decreasing_mobius_transform_excludes_a_foreign_source_endpoint_root() {
         let source = AlgebraicRootRepresentation {

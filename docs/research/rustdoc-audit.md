@@ -40243,11 +40243,182 @@ Clippy checks, workspace and fuzz formatting, both audit checker suites and the
 repository budget passed. Feature-isolated native runs also exercised fixed
 arithmetic and dyadic import with float proposals enabled.
 
+## Möbius images, arc sweeps and Hypersolve fuzz documentation (2026-12-03)
+
+P1, P4, P6, P8, P12 and P37. In
+`crates/hypersolve/src/algebraic_mobius.rs`, the determinant of the map
+x ↦ εx is ε, where ε is a sine-addition identity plus 2⁻⁸¹⁹². On the target
+revision, a terminal comparison rounded it to zero. The transformation reported
+`NonInvertible`, and composing the polynomial 1 + εx with the identity returned
+just its constant coefficient. Both regressions failed on the original decision
+paths. Both public entry points now use the certified portion of the caller's
+policy. The tests warm the terminal decision first and allow a future certified
+nonzero decision to complete the construction. An undecided coefficient trim
+returns `None`. An undecided determinant returns `Undecided`.
+
+The same witness exposed a separate correctness error in
+`crates/hypersolve/src/algebraic.rs`. All three public root comparisons
+reported `Compared(Equal)` on the distinct points ε and zero. Their ordering
+reports also carry no approximation receipt. Direct comparison, alternating
+refinement and difference construction now use certified decisions throughout.
+The shared fixture in `crates/hypersolve/src/test_support.rs` exercises both
+operand orders under strict and approximate-terminal policies. The final
+65 algebraic tests passed, including the existing common-root and endpoint
+ownership controls. The Hypercurve imported-root comparison passed.
+
+Public root validation also accepted the reversed interval [ε, 0] as valid.
+Membership checks could classify an unresolved endpoint comparison as a
+proved witness exclusion. The validator now checks interval order, point
+membership and polynomial replay under a certified-only policy. The regression
+exercises four payloads under both policies, including a genuine in-range
+witness whose separation from a bound may be undecided. A definite
+contradiction retains its specific validation status.
+
+The interval-image property previously carried the polynomial x² − 2 into
+arbitrary positive intervals. A strict Sturm recount found zero roots in the
+minimized interval (3, 4]. The generator now uses x² − (lower² + 1), preserves
+the original width and map domains, and recounts both the source and the image.
+A deterministic negative-reciprocal case checks 1 − 10y² and the two negative
+image bounds. A separate composition test covers the homogeneous degree supplied
+by padded coefficient vectors. Source payload replay still relies on the
+upstream isolation count for a positive-width interval without a point witness.
+
+The 48 named declarations emitted for the Möbius module have documentation
+in both minimal and all-feature private builds. Reviewed determinant, pole,
+ownership, witness, polynomial and interval paths, and the distinction between
+a pole and an unresolved denominator range. Source documentation also covers
+the unit and generated property witnesses.
+
+In `crates/hypersolve/src/sketch.rs`, reviewed the nine consecutive residual
+form arms from principal arc length through projected spatial cubic incidence.
+Checked their source resolution, row order, frame and radius guards, and the
+polynomial extension of cubic incidence. `crates/hypersolve/src/sketch_arc_length.rs`
+retains an inclusive orientation row. The public selector now names the
+nonnegative cross product, with a forwarding deprecation for the old spelling.
+`crates/hypersolve/tests/sketch_arc_length_radius.rs` checks all four sweep
+selections using perpendicular radius-five vectors. Under endpoint reversal,
+only the orientation row fails. This holds for an ordinary segment and for a
+segment projected into the YZ plane with nonzero normal displacement.
+
+In `crates/hypersolve/src/real_interval.rs`, checked the integer square-root
+kernel against the downstream interval image. On three grids the scaled
+radicand is 17/16. Although its integer quotient is a perfect square, its
+nonzero division remainder requires a distinct upper grid point. The two
+root-kernel tests, 17 interval integration cases and the signed-surd coefficient
+consumer passed.
+
+### Fuzz target source reviews
+
+Reviewed the following target bodies, input domains, failure expectations and
+helpers. The six sketch harnesses sharing the new row checker require a
+certified violation on the displaced row and proof of every other row.
+Previously all six accepted any unsuccessful replay. The planar-control
+projected cubic now exercises V as well as U. The projected length harness
+preserves the original opposed offsets and also compares unequal spatial
+lengths with equal projections. The Möbius fuzzer now requires exact success
+for each regular integer witness and distinguishes a singular matrix from a pole.
+
+Root images and comparison
+
+- `crates/hypersolve/fuzz/fuzz_targets/algebraic_binary.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/algebraic_difference_comparison.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/algebraic_mobius.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/algebraic_polynomial_image.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/algebraic_rational_image.rs`
+
+Curve and scalar arithmetic
+
+- `crates/hypersolve/fuzz/fuzz_targets/curve_substitution.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/curve_resultant.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/bivariate_vertical_components.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/support/vertical_components.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/dense_bareiss_multi_rhs.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/hyperreal_representations.rs`
+
+Solver preprocessing and diagnostics
+
+- `crates/hypersolve/fuzz/fuzz_targets/active_set_quadratic_regeneration.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/modified_newton_bounded_quadratic_seed.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/modified_newton_bounded_substitution_seed.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/failed_constraint_minimal_removals.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_failed_constraints.rs`
+
+Cubic incidence
+
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_point_on_cubic.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_cubic.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_cubic_curve.rs`
+
+Centers, radii and row certification
+
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_concentric.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_concentric.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_radius_equality.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_radius_equality.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/support/sketch_replay.rs`
+
+Projected distances and lengths
+
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_distance.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_distance_range.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_length.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_point_distances.rs`
+- `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_length_range.rs`
+
+Explicit all-feature private Rustdoc JSON builds of all 69 registered fuzz
+binaries found documentation on all 156 emitted named declarations, counting
+shared modules per binary. The two derived methods on the packet type inherit
+their trait contracts. The fuzz engine entry points are supplied by libFuzzer's
+macro. The Hypersolve **library** inventory still has 801 undocumented
+declarations with all features and 768 with default features disabled.
+Test-only items and other targets require separate source review.
+
+The 27 edited fuzz targets replayed 690 fixed packets, including short packets,
+all sketch modes and extrapolated cubic parameters. Three additional Möbius
+packets exercised the singular matrix, pole and regular point cases explicitly.
+AddressSanitizer campaigns completed 234,078 Möbius runs and 1,632 spatial
+cubic projection runs without a finding. Native tests passed for all four
+sweep choices. WASI Preview 1 executed ten distinct focused regressions covering
+sweeps, interval square roots, root order and validation, polynomial degree
+and Möbius images. The three affected library files for arc length and interval roots
+exposed 1,185, 16 and 23 documented declarations in both feature configurations.
+
+### Historical evidence and downstream checks
+
+Reviewed the rejected one-sided root migration and native workspace qualification
+in `INTERVAL_REFACTOR_PROGRESS.md`. Recomputed the 47-file root archive digest
+and compared twelve cases in three byte-identical 4,506-byte transcripts.
+The restored executable digest matches baseline. The rejected binary grew
+72 bytes. Recomputed both the LFS-pointer and hydrated 137-file qualification
+digests. The archived Hypersolve retry recorded 54,802 of 63,329 production
+lines and 4,427 harness passes across configurations. The archived DRC
+candidate still exceeded its 120-second worker CPU limit and grew 392 bytes.
+These are historical measurements.
+
+Read the current benchmark catalog assertions in
+`crates/hypersolve/benches/support/benchmark_report.rs` and exercised the
+twelve-suite catalog. In
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+documented the partitioned cyclic-adjacency witness. It passed with dispatch
+tracing under both policies. The homogeneous-control fresh-process replay
+also passed. These two reviews cover the named witnesses in their owning files.
+
+All 667 Hypersolve library tests passed with all features after the validation
+repair. The minimal-feature root validation regression also passed. The
+release-mode Hypercurve projective filter completed 51 cases, including nested
+chamfer and fillet replay. This replaced a superseded pre-fix debug run.
+The final Hypercurve imported-root and chart-composition controls both passed.
+Private library HTML built with warnings denied. A supplemental private render
+of the arc sweep integration test and its replay helper, with the three test
+attributes stripped in a temporary copy, documented all six emitted items.
+Owner Clippy, changed fuzz target Clippy, workspace formatting, the two audit
+checker suites and the repository budget passed under the session waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “One-sided rational square-root migration: rejected”.
-Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `EqualLineArcLength2` arm.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Automatic affine-noise horizon candidate and retained dispatch regression”.
+Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `EqualAngleLines2` arm.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

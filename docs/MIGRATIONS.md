@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Certified Möbius decisions and root ordering (2026-12-03)
+
+Root transformation and denominator-cleared polynomial composition return
+exact evidence without a terminal approximation receipt. When the caller
+allows an approximate terminal comparison, these two operations now use the
+certified part of that policy for their decisions. A determinant too small
+to distinguish from zero at terminal precision could previously report
+`NonInvertible` even when the map was invertible. An unproved determinant
+now yields `Undecided`. Composition returns `None` if it cannot establish
+the output degree. Previously it could discard a nonzero leading term.
+
+The direct, refined and difference-based represented-root comparisons also
+require certified ordering decisions. Two exact point witnesses separated by
+less than terminal precision could previously compare equal. Callers should
+inspect the comparison status when its ordering is absent.
+
+Represented-root validation now requires certified bounds and point-witness
+checks. A reversed interval could previously appear valid when its endpoints
+rounded together. An unresolved witness-containment test gives `Undecided`.
+A proved exclusion still gives `WitnessOutsideInterval`.
+
+## Inclusive arc sweep orientation (2026-12-03)
+
+Use `SketchArcLengthSweep::requires_nonnegative_cross` to select the
+orientation test. The deprecated `requires_positive_cross` forwards to it
+for the transition release. Both return true for counterclockwise minor and
+clockwise major sweeps. Either orientation test admits a zero determinant.
+
 ## Sketch distance range forms (2026-12-03)
 
 `residual_forms_for_constraint` now exposes the inclusive bounds on ordinary

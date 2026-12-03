@@ -453,10 +453,12 @@ pub fn strict_signs_are_opposite(first: Option<RealSign>, second: Option<RealSig
     )
 }
 
-/// Rounds `sqrt(value)` outward to the dyadic grid `2^precision` for a
-/// nonnegative exact rational, using one integer square root instead of a
-/// symbolic radical whose structural analysis dominates repeated interval
-/// refinement. Returns `None` for a negative value or a positive exponent.
+/// Round a nonnegative rational square root down (`lower`) or up to a
+/// multiple of `2^precision`. The integer root of the scaled quotient is
+/// exact only if its square equals the quotient and the division was exact.
+/// Returns `None` for negative input, a positive exponent, or a shift count
+/// that cannot fit in `usize`. Temporary integer sizes grow with the input
+/// and requested precision.
 fn rational_dyadic_square_root_bound(
     value: &HyperRational,
     precision: i32,
@@ -522,5 +524,26 @@ mod square_root_tests {
             root.upper,
             Real::new(HyperRational::new(3) / HyperRational::new(2))
         );
+    }
+
+    /// The scaled integer quotient can be a perfect square while the rational
+    /// radicand lies strictly above it. Check the neighboring grid points
+    /// through the interval consumer at unit and fractional spacing.
+    #[test]
+    fn square_quotient_with_remainder_rounds_upper_endpoint_up() {
+        for precision in [0, -1, -4] {
+            let scale = HyperRational::new(1 << -precision);
+            let value = HyperRational::new(17) / (HyperRational::new(16) * &scale * &scale);
+            let interval = RealInterval {
+                lower: Real::new(value.clone()),
+                upper: Real::new(value.clone()),
+            };
+            let root = interval.nonnegative_square_root(Some(precision)).unwrap();
+            let low = HyperRational::new(1) / &scale;
+            let high = HyperRational::new(2) / &scale;
+            assert!(&low * &low < value && value < &high * &high);
+            assert_eq!(root.lower, Real::new(low));
+            assert_eq!(root.upper, Real::new(high));
+        }
     }
 }

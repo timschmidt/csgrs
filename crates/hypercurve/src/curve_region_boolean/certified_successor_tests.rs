@@ -6617,6 +6617,10 @@ fn square_region(min_x: i8, min_y: i8, max_x: i8, max_y: i8) -> CurveRegion2 {
     .into_value()
 }
 
+/// Compare every ordered carrier pair with an explicit cycle-edge list in
+/// four operand/loop partitions, including singleton and wraparound edges.
+/// Reversing storage preserves adjacency. With tracing enabled neither
+/// predicate policy may dispatch numeric arithmetic during the comparison.
 #[test]
 fn authored_carrier_adjacency_matches_partitioned_cycles_without_numeric_dispatch() {
     for policy in [
@@ -6701,6 +6705,7 @@ fn authored_carrier_adjacency_matches_partitioned_cycles_without_numeric_dispatc
     }
 }
 
+/// Place a point on the half-unit grid using signed integer grid coordinates.
 fn half_point(x: i8, y: i8) -> Point2 {
     let half = (Real::one() / Real::from(2_i8)).expect("nonzero denominator");
     Point2::new(Real::from(x) * &half, Real::from(y) * &half)
