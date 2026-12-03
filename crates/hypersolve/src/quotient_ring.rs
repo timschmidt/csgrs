@@ -2,27 +2,36 @@
 //! multiplication matrices.
 //!
 //! For `y = numerator(x) / denominator(x)` and the roots of `source`, the
-//! image values are the roots of `det(N - y*D)`, where `N` and `D` multiply by
-//! the numerator and denominator in `Q[x] / (source)`.
+//! pencil determinant `det(N - y D)` is the product of the factors
+//! `numerator(a) - y denominator(a)` over source roots `a`, counted with
+//! multiplicity. Each root with a nonzero denominator contributes its finite
+//! image. A common zero of source, numerator and denominator annihilates the
+//! determinant. Callers selecting an image retain the original pole guards.
 
 use hyperreal::{Rational as HyperRational, Real, RealSign};
 
 use crate::exact_factor::checked_binomial;
 
+/// Largest source degree admitted by the multiplication-matrix constructor.
 const MAX_QUOTIENT_RING_RATIONAL_IMAGE_DEGREE: usize = 12;
 
+/// Closed rational enclosure for one matrix entry or determinant coefficient.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct CertifiedRationalInterval {
+    /// Inclusive lower endpoint.
     lower: HyperRational,
+    /// Inclusive upper endpoint, at least the lower endpoint.
     upper: HyperRational,
 }
 
 impl CertifiedRationalInterval {
+    /// Additive identity for a fresh determinant coefficient.
     fn zero() -> Self {
         Self::point(HyperRational::zero())
     }
 
+    /// Enclose an exact rational as a singleton.
     fn point(value: HyperRational) -> Self {
         Self {
             lower: value.clone(),
@@ -30,11 +39,13 @@ impl CertifiedRationalInterval {
         }
     }
 
+    /// Accumulate a Minkowski sum by adding corresponding endpoints.
     fn add_assign(&mut self, other: &Self) {
         self.lower = &self.lower + &other.lower;
         self.upper = &self.upper + &other.upper;
     }
 
+    /// Enclose all differences by pairing each endpoint with the opposite endpoint.
     fn subtract(&self, other: &Self) -> Self {
         Self {
             lower: &self.lower - &other.upper,
@@ -42,11 +53,13 @@ impl CertifiedRationalInterval {
         }
     }
 
+    /// Accumulate a negative term using the upper subtrahend for the new lower bound.
     fn subtract_assign(&mut self, other: &Self) {
         self.lower = &self.lower - &other.upper;
         self.upper = &self.upper - &other.lower;
     }
 
+    /// Scale the interval, reversing endpoint order for a negative multiplier.
     fn multiply_scalar(&self, scalar: &HyperRational) -> Self {
         if scalar >= &HyperRational::zero() {
             Self {
@@ -61,6 +74,7 @@ impl CertifiedRationalInterval {
         }
     }
 
+    /// Bound independent products using the endpoint extrema selected by operand signs.
     fn multiply(&self, other: &Self) -> Self {
         let zero = HyperRational::zero();
         if self.lower >= zero {
@@ -127,6 +141,7 @@ impl CertifiedRationalInterval {
         }
     }
 
+    /// Certify strict positivity, strict negativity or singleton zero. A wider interval touching zero gives no sign.
     fn sign(&self) -> Option<RealSign> {
         if self.lower > HyperRational::zero() {
             Some(RealSign::Positive)
@@ -140,9 +155,8 @@ impl CertifiedRationalInterval {
     }
 }
 
-/// Multiplication matrices of a rational map `numerator / denominator` in the
-/// quotient ring `Q[x] / (source)`, whose characteristic data determine the
-/// map's image over every root of `source`.
+/// Multiplication matrices of a rational map `numerator / denominator` in the power
+/// basis modulo the supplied source. Coefficients may be nonrational exact reals.
 pub struct QuotientRingRationalMapMatrices {
     /// Degree of the source polynomial and matrix dimension.
     pub degree: usize,
@@ -153,7 +167,10 @@ pub struct QuotientRingRationalMapMatrices {
 }
 
 /// Builds the quotient-ring multiplication matrices of `numerator /
-/// denominator` modulo `source`, for sources of bounded positive degree.
+/// denominator` modulo `source` from ascending power coefficients. Supply a source
+/// of degree 1 through 12 with a nonzero final coefficient and nonempty map
+/// polynomials. Returns `None` on invalid shape or failed scalar division.
+/// The denominator matrix may be singular. The caller checks poles at selected roots.
 pub fn quotient_ring_rational_map_matrices(
     source: &[Real],
     numerator: &[Real],
@@ -168,7 +185,11 @@ pub fn quotient_ring_rational_map_matrices(
         return None;
     }
     let leading = source.last()?;
-    let inverse_leading = (!leading.structural_facts().exact_rational)
+    let facts = leading.structural_facts();
+    if facts.sign == Some(RealSign::Zero) {
+        return None;
+    }
+    let inverse_leading = (!facts.exact_rational)
         .then(|| leading.inverse_ref())
         .transpose()
         .ok()?;
@@ -183,6 +204,8 @@ pub fn quotient_ring_rational_map_matrices(
     })
 }
 
+/// Column `j` contains the ascending coefficients of `x^j relation mod source`.
+/// Reuse a supplied reciprocal or divide each eliminated coefficient by the source lead.
 fn quotient_multiplication_matrix(
     source: &[Real],
     relation: &[Real],
@@ -216,13 +239,23 @@ fn quotient_multiplication_matrix(
 
 /// Encloses the local Bernstein coefficients of `det(N - y*D)` for `y` in
 /// `[lower, upper]` from rational enclosures of the matrices at `precision`,
-/// returning their certified signs and the sign of the leading power.
+/// returning signs in Bernstein index order and the sign of the highest power of
+/// `t` after substituting `y = lower + (upper - lower) t`. Both arrays must
+/// contain exactly `degree²` entries. Returns `None` for malformed dimensions,
+/// an unrepresentable or refused subset-table allocation, unavailable enclosures,
+/// unresolved signs, or a vanishing highest power.
+/// Subset expansion uses up to `2^degree` states. The precision argument controls
+/// scalar enclosure width and supplies no total work or memory budget.
 pub fn determinant_local_bernstein_signs_from_enclosures(
     matrices: &QuotientRingRationalMapMatrices,
     lower: &HyperRational,
     upper: &HyperRational,
     precision: i32,
 ) -> Option<(Vec<RealSign>, RealSign)> {
+    let entries = matrices.degree.checked_mul(matrices.degree)?;
+    if matrices.numerator.len() != entries || matrices.denominator.len() != entries {
+        return None;
+    }
     let enclose = |value: &Real| {
         value
             .certified_rational_interval(precision)
@@ -253,7 +286,9 @@ pub fn determinant_local_bernstein_signs_from_enclosures(
         .collect::<Vec<_>>();
 
     let state_count = 1_usize.checked_shl(u32::try_from(matrices.degree).ok()?)?;
-    let mut partials = vec![None; state_count];
+    let mut partials = Vec::new();
+    partials.try_reserve_exact(state_count).ok()?;
+    partials.resize_with(state_count, || None);
     partials[0] = Some(vec![CertifiedRationalInterval::point(HyperRational::one())]);
     for mask in 0..state_count {
         let row = usize::try_from(mask.count_ones()).ok()?;
@@ -306,10 +341,65 @@ pub fn determinant_local_bernstein_signs_from_enclosures(
     Some((signs, leading_power_sign))
 }
 
+/// Independent interval-product oracle and invalid input regressions.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Constant maps need no reduction, but their source must still have its declared degree.
+    #[test]
+    fn constant_maps_require_a_nonzero_leading_source_coefficient() {
+        let unit = [Real::one()];
+        for source in [[Real::one(), Real::zero()], [Real::zero(), Real::zero()]] {
+            assert!(quotient_ring_rational_map_matrices(&source, &unit, &unit).is_none());
+        }
+        let valid = quotient_ring_rational_map_matrices(&[Real::zero(), Real::one()], &unit, &unit);
+        assert!(valid.is_some());
+    }
+
+    /// A malformed public matrix pair must decline certification before indexing either array.
+    #[test]
+    fn determinant_requires_two_square_matrices_of_the_declared_dimension() {
+        for (numerator, denominator) in [(0, 1), (1, 0), (2, 1), (1, 2), (2, 2)] {
+            let matrices = QuotientRingRationalMapMatrices {
+                degree: 1,
+                numerator: vec![Real::one(); numerator],
+                denominator: vec![Real::one(); denominator],
+            };
+            assert_eq!(
+                determinant_local_bernstein_signs_from_enclosures(
+                    &matrices,
+                    &HyperRational::zero(),
+                    &HyperRational::one(),
+                    -16,
+                ),
+                None
+            );
+        }
+    }
+
+    /// The entries of this pencil fit in memory, but the subset table cannot fit
+    /// in an address space of this width.
+    #[test]
+    fn determinant_declines_unrepresentable_subset_storage() {
+        let degree = usize::BITS as usize - 1;
+        let matrices = QuotientRingRationalMapMatrices {
+            degree,
+            numerator: vec![Real::one(); degree * degree],
+            denominator: vec![Real::one(); degree * degree],
+        };
+        assert_eq!(
+            determinant_local_bernstein_signs_from_enclosures(
+                &matrices,
+                &HyperRational::zero(),
+                &HyperRational::one(),
+                -16,
+            ),
+            None
+        );
+    }
+
+    /// Compare each sign combination and integer scalar against the four exact endpoint products.
     #[test]
     fn certified_rational_interval_sign_products_match_four_corner_enclosure() {
         for first_lower in -3_i64..=3 {

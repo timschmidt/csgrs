@@ -314,3 +314,91 @@ fn unresolved_endpoint_order_identifies_the_pair_before_geometry_lookup() {
         SketchGeneratedRowStatus::UnresolvedExactBound
     );
 }
+
+/// Project a 3-4-5 segment and a length-two segment into a translated YZ frame.
+/// The squared difference equation admits their sum as a root. Only the longer-branch
+/// inequality rejects that root, while the squared radius accepts either sign.
+#[test]
+fn projected_segment_metrics_replay_the_selected_difference_branch() {
+    use hypersolve::{ConstraintKind, context_from_problem};
+
+    let mut sketch = SketchSolveProblem::new();
+    let origin = sketch.add_point3d("origin", 10.into(), 20.into(), 30.into());
+    let half = Real::from(hyperreal::Rational::fraction(1, 2).unwrap());
+    let normal = sketch.add_normal3d("frame", half.clone(), half.clone(), half.clone(), half);
+    let frame = sketch.add_workplane("YZ", origin, normal);
+    let a = sketch.add_point3d("a", 100.into(), 23.into(), 34.into());
+    let b = sketch.add_point3d("b", (-50).into(), 22.into(), 30.into());
+    let long = sketch.add_line_segment3("long", origin, a);
+    let short = sketch.add_line_segment3("short", b, origin);
+    let center = sketch.add_point2d("center", 0.into(), 0.into());
+    let radius = sketch.add_distance("signed radius", (-5).into());
+    let circle = sketch.add_circle2("circle", center, radius);
+    let magnitude =
+        sketch.add_projected_line_radius_equality3("radius magnitude", frame, long, circle);
+    let range = sketch.add_projected_line_length_range3(
+        "inclusive",
+        frame,
+        long,
+        Some(5.into()),
+        Some(5.into()),
+    );
+    let ratio = sketch.add_projected_length_ratio_lines3(
+        "length ratio",
+        frame,
+        long,
+        short,
+        5.into(),
+        2.into(),
+    );
+    let delta = sketch.add_distance("difference", 3.into());
+    let difference =
+        sketch.add_projected_length_difference_lines3("difference", frame, long, short, delta);
+    assert!(certify_sketch_construction(&sketch).is_certified());
+    let sum = sketch.add_distance("sum", 7.into());
+    let wrong =
+        sketch.add_projected_length_difference_lines3("extraneous root", frame, long, short, sum);
+    let lowered = sketch.lower_to_problem();
+    let candidate = context_from_problem(&lowered.problem);
+    let eq = ConstraintKind::Equality;
+    let ge = ConstraintKind::GreaterOrEqual;
+    for (handle, expected) in [
+        (magnitude, vec![(eq, 0), (eq, 0)]),
+        (
+            range,
+            vec![(eq, 0), (ge, 0), (ConstraintKind::LessOrEqual, 0)],
+        ),
+        (
+            ratio,
+            vec![(eq, 0), (eq, 0), (ConstraintKind::GreaterThan, 4)],
+        ),
+        (difference, vec![(eq, 0), (eq, 0), (ge, 12), (ge, 3)]),
+        (wrong, vec![(eq, 0), (eq, 0), (ge, -28), (ge, 7)]),
+    ] {
+        let report = sketch.residual_forms_for_constraint(handle);
+        assert_eq!(report.status, SketchResidualFormsStatus::Generated);
+        let rows: Vec<_> = lowered
+            .rows
+            .iter()
+            .filter(|row| row.constraint == handle)
+            .collect();
+        assert_eq!(rows.len(), expected.len());
+        assert_eq!(report.forms.len(), expected.len());
+        for ((row, form), (kind, value)) in rows.into_iter().zip(report.forms).zip(expected) {
+            let replay = &lowered.problem.constraints[row.residual_index.unwrap()];
+            assert_eq!(replay.kind, kind);
+            for expression in [form.residual, replay.residual.clone()] {
+                assert_eq!(
+                    expression.eval_real(candidate.bindings()).unwrap(),
+                    Real::from(value)
+                );
+            }
+        }
+    }
+    let rejected = certify_sketch_construction(&sketch);
+    assert_eq!(
+        rejected.status,
+        SketchConstructionCertificateStatus::ReplayRejected
+    );
+    assert_eq!(rejected.residual_replay.certified_violation_rows, 1);
+}

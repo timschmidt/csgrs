@@ -23,26 +23,34 @@ pub struct OrderedFieldResultantPerturbation<C> {
     pub coefficient_operations: usize,
 }
 
-// K[z] embeds in the ordered field K(z), ordered at positive infinity.
-// Only ring operations are needed. Reuse the determinant's polynomial
-// arithmetic; no new multiplication or elimination kernel lives here.
-struct PolynomialField<'a, F>(&'a mut F);
+/// Arithmetic on polynomials in the formal perturbation z. The sign of the
+/// highest nonzero coefficient orders them as elements of K(z) at positive infinity.
+struct PolynomialField<'a, F>(
+    /// Base field that performs and accounts for operations on coefficients of z.
+    &'a mut F,
+);
 impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<Vec<C>>
     for PolynomialField<'_, F>
 {
+    /// Wrap a base-field failure or an arithmetic storage or work-scope failure.
     type Error = ArithmeticError<F::Error>;
+    /// Represent a known zero by the empty polynomial. Lift other scalars through the base context.
     fn constant(&mut self, value: &Real) -> Result<Vec<C>, Self::Error> {
         PolynomialArithmetic(self.0).constant(value)
     }
+    /// Add coefficients of matching powers using the shared polynomial arithmetic.
     fn add(&mut self, a: &Vec<C>, b: &Vec<C>) -> Result<Vec<C>, Self::Error> {
         PolynomialArithmetic(self.0).add(a, b)
     }
+    /// Multiply the two ascending power series as finite polynomials.
     fn multiply(&mut self, a: &Vec<C>, b: &Vec<C>) -> Result<Vec<C>, Self::Error> {
         PolynomialArithmetic(self.0).multiply(a, b)
     }
+    /// Apply the real scale to each coefficient through the base field.
     fn scale(&mut self, value: &Vec<C>, scale: &Real) -> Result<Vec<C>, Self::Error> {
         PolynomialArithmetic(self.0).scale(value, scale)
     }
+    /// Scan downward to the first nonzero coefficient, checking cancellation at each power.
     fn sign(&mut self, value: &Vec<C>) -> Result<Ordering, Self::Error> {
         for coefficient in value.iter().rev() {
             check()?;
@@ -53,6 +61,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContex
         }
         Ok(Ordering::Equal)
     }
+    /// Stop at the highest unresolved or nonzero coefficient. An unresolved sign remains undecided.
     fn sign_if_separated(&mut self, value: &Vec<C>) -> Result<Option<Ordering>, Self::Error> {
         for coefficient in value.iter().rev() {
             check()?;
@@ -66,9 +75,11 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContex
         }
         Ok(Some(Ordering::Equal))
     }
+    /// Retain the formal coefficients and their exact common scale.
     fn normalize_positive_scale(&mut self, _: &mut [Vec<C>]) {}
 }
 
+/// Unwrap a counted field error and preserve storage or work-scope failures from polynomial arithmetic.
 fn arithmetic_error<E>(error: ArithmeticError<Error<E>>) -> Error<E> {
     match error {
         ArithmeticError::Context(error) => error,
@@ -77,6 +88,7 @@ fn arithmetic_error<E>(error: ArithmeticError<Error<E>>) -> Error<E> {
     }
 }
 
+/// Translate the lifted resultant error back to the original coefficient field, retaining limits and required sizes.
 fn nested_error<E>(error: Error<ArithmeticError<Error<E>>>) -> Error<E> {
     match error {
         Error::Coefficient(error) => arithmetic_error(error),

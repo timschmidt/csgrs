@@ -23,10 +23,10 @@ const PRIMES: [u64; 4] = [
 /// Outcome of a modular coprimality test.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModularCoprimality {
-    /// A good prime certified that the polynomials share no nonconstant factor.
+    /// A nonzero constant operand or a constant gcd at a good prime proves coprimality.
     Coprime,
-    /// Every good prime found a nonconstant common factor. The polynomials
-    /// very likely share a factor, but this is not a certificate.
+    /// At least one prime preserved both degrees, and every such trial found a
+    /// nonconstant gcd. The exact gcd over the rationals remains unknown.
     CommonFactorLikely,
     /// The inputs are not all exact rationals, a polynomial is zero, or no
     /// tested prime was good; no conclusion.
@@ -106,8 +106,16 @@ pub(crate) fn algebraic_extension_polynomials_certainly_coprime(
             .unwrap_or(0)
     };
     // deg_x Res_y(A, B) <= deg_y(A) deg_x(B) + deg_y(B) deg_x(A).
-    let degree_bound =
-        (first.len() - 1) * x_degree(&second) + (second.len() - 1) * x_degree(&first);
+    let Some(degree_bound) = (first.len() - 1)
+        .checked_mul(x_degree(&second))
+        .and_then(|left| {
+            (second.len() - 1)
+                .checked_mul(x_degree(&first))?
+                .checked_add(left)
+        })
+    else {
+        return false;
+    };
     for prime in SMALL_PRIMES {
         let Some(defining) = reduce_all(&defining, prime) else {
             continue;
@@ -152,6 +160,9 @@ fn interpolated_resultant(
 ) -> Option<Vec<u64>> {
     let first_lead = first.last()?;
     let second_lead = second.last()?;
+    if u64::try_from(degree_bound).ok()? >= prime {
+        return None;
+    }
     let mut points = Vec::with_capacity(degree_bound + 1);
     let mut value = 0_u64;
     while points.len() <= degree_bound {
@@ -196,7 +207,7 @@ fn univariate_resultant(mut first: Vec<u64>, mut second: Vec<u64>, prime: u64) -
             return 0;
         }
         let remainder_degree = remainder.len() - 1;
-        if (first_degree * second_degree) % 2 == 1 {
+        if first_degree % 2 == 1 && second_degree % 2 == 1 {
             result = (prime - result) % prime;
         }
         result = mul(
@@ -213,6 +224,7 @@ fn univariate_resultant(mut first: Vec<u64>, mut second: Vec<u64>, prime: u64) -
     }
 }
 
+/// Euclidean remainder over the prime field. The divisor must have a nonzero last coefficient.
 fn remainder(dividend: &[u64], divisor: &[u64], prime: u64) -> Vec<u64> {
     let mut left = dividend.to_vec();
     let lead_inverse = inverse(*divisor.last().expect("nonzero divisor"), prime);
@@ -236,6 +248,7 @@ fn remainder(dividend: &[u64], divisor: &[u64], prime: u64) -> Vec<u64> {
     left
 }
 
+/// Raise a residue to an unsigned power modulo the prime by repeated squaring.
 fn power(mut base: u64, mut exponent: u64, prime: u64) -> u64 {
     let mut result = 1;
     while exponent > 0 {
@@ -280,12 +293,12 @@ fn interpolate(points: &[(u64, u64)], prime: u64) -> Vec<u64> {
     result
 }
 
-/// Primes near `2^15`, small enough to search for roots of a minimal
-/// polynomial directly and large enough that unlucky primes are rare.
+/// Prime fields used to interpolate the resultant while preserving both input degrees.
 const SMALL_PRIMES: [u64; 8] = [
     32_749, 32_719, 32_717, 32_713, 32_707, 32_693, 32_687, 32_653,
 ];
 
+/// Borrow the rational coefficients of each power of y, trimming zeros in x independently.
 fn exact_nested(polynomial: &[Vec<Real>]) -> Option<Vec<Vec<&Rational>>> {
     polynomial
         .iter()
@@ -293,6 +306,7 @@ fn exact_nested(polynomial: &[Vec<Real>]) -> Option<Vec<Vec<&Rational>>> {
         .collect()
 }
 
+/// Reduce signed rational coefficients modulo the prime, declining any noninvertible denominator.
 fn reduce_all(coefficients: &[&Rational], prime: u64) -> Option<Vec<u64>> {
     coefficients
         .iter()
@@ -315,6 +329,7 @@ fn reduce_all(coefficients: &[&Rational], prime: u64) -> Option<Vec<u64>> {
         .collect()
 }
 
+/// Reduce each coefficient polynomial in x and preserve its position among the powers of y.
 fn reduce_nested(polynomial: &[Vec<&Rational>], prime: u64) -> Option<Vec<Vec<u64>>> {
     polynomial
         .iter()
@@ -322,6 +337,7 @@ fn reduce_nested(polynomial: &[Vec<&Rational>], prime: u64) -> Option<Vec<Vec<u6
         .collect()
 }
 
+/// Evaluate ascending coefficients in the prime field by descending Horner steps.
 fn evaluate(coefficients: &[u64], at: u64, prime: u64) -> u64 {
     coefficients
         .iter()
@@ -331,6 +347,7 @@ fn evaluate(coefficients: &[u64], at: u64, prime: u64) -> u64 {
         })
 }
 
+/// Borrow stored rational coefficients and drop trailing exact zeros. A nonrational entry declines the filter.
 fn exact_trimmed(coefficients: &[Real]) -> Option<Vec<&Rational>> {
     let mut exact = coefficients
         .iter()
@@ -345,6 +362,7 @@ fn exact_trimmed(coefficients: &[Real]) -> Option<Vec<&Rational>> {
     Some(exact)
 }
 
+/// Project an unsigned integer to its canonical residue below the prime.
 fn residue(value: &BigUint, prime: u64) -> u64 {
     (value % prime)
         .to_u64()
@@ -373,10 +391,12 @@ fn reduce(coefficients: &[&Rational], prime: u64) -> Option<Vec<u64>> {
     (*reduced.last()? != 0).then_some(reduced)
 }
 
+/// Multiply residues in a double-width accumulator before reducing to the prime field.
 fn mul(left: u64, right: u64, prime: u64) -> u64 {
     ((u128::from(left) * u128::from(right)) % u128::from(prime)) as u64
 }
 
+/// Invert a nonzero residue by Fermat’s little theorem for prime moduli.
 fn inverse(value: u64, prime: u64) -> u64 {
     // Fermat: value^(p-2) for prime p and nonzero value.
     let (mut base, mut exponent, mut result) = (value, prime - 2, 1);
@@ -390,6 +410,7 @@ fn inverse(value: u64, prime: u64) -> u64 {
     result
 }
 
+/// Remove high zero coefficients in place. The zero polynomial becomes empty.
 fn trim(polynomial: &mut Vec<u64>) {
     while polynomial.last() == Some(&0) {
         polynomial.pop();
@@ -425,10 +446,12 @@ fn gcd_degree(mut left: Vec<u64>, mut right: Vec<u64>, prime: u64) -> usize {
     left.len().saturating_sub(1)
 }
 
+/// Coprimality witnesses over the rationals and selected algebraic extensions.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Build ascending exact integer coefficients for a test polynomial.
     fn polynomial(coefficients: &[i64]) -> Vec<Real> {
         coefficients
             .iter()
@@ -436,6 +459,41 @@ mod tests {
             .collect()
     }
 
+    /// Over F₃ the resultant of y − x and y + 1 is x + 1. The three field
+    /// elements suffice for a quadratic bound, and a fourth distinct sample cannot exist.
+    #[test]
+    fn interpolation_requires_enough_distinct_field_elements() {
+        let first = [vec![0, 2], vec![1]];
+        let second = [vec![1], vec![1]];
+        assert_eq!(
+            interpolated_resultant(&first, &second, 2, 3),
+            Some(vec![1, 1, 0])
+        );
+        for bound in [3, usize::MAX] {
+            assert_eq!(interpolated_resultant(&first, &second, bound, 3), None);
+        }
+    }
+
+    /// At x = 1, both polynomials have a factor y. Their resultant has degree
+    /// 2^32 in x, which would alias a constant if its interpolation bound wrapped.
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn extension_resultant_degree_does_not_wrap_to_a_constant() {
+        let degree = 1 << 16;
+        let mut first = vec![Vec::new(); degree + 1];
+        first[degree] = polynomial(&[1]);
+        let mut constant = vec![Real::zero(); degree + 1];
+        constant[0] = Real::from(-1);
+        constant[degree] = Real::one();
+        let second = [constant, polynomial(&[1])];
+        assert!(!algebraic_extension_polynomials_certainly_coprime(
+            &first,
+            &second,
+            &polynomial(&[-1, 1]),
+        ));
+    }
+
+    /// Quadratics with disjoint rational roots admit a modular coprimality proof.
     #[test]
     fn distinct_linear_factors_are_certified_coprime() {
         // (x - 1)(x - 2) and (x - 3)(x + 5)
@@ -448,6 +506,7 @@ mod tests {
         );
     }
 
+    /// Scaling by one third preserves a common rational factor at every good prime.
     #[test]
     fn a_shared_factor_is_never_certified_coprime() {
         // (x - 1)(x - 2) and (x - 1)(x + 7), with rational scaling.
@@ -461,6 +520,7 @@ mod tests {
         );
     }
 
+    /// Both an irrational input and a padded zero polynomial decline the rational filter.
     #[test]
     fn irrational_or_zero_inputs_are_inconclusive() {
         let irrational = vec![Real::from(2).sqrt().unwrap(), Real::one()];
@@ -474,6 +534,7 @@ mod tests {
         );
     }
 
+    /// Build the y-coefficients as polynomials in the extension generator.
     fn over_sqrt_two(coefficients: &[&[i64]]) -> Vec<Vec<Real>> {
         coefficients
             .iter()
@@ -481,6 +542,7 @@ mod tests {
             .collect()
     }
 
+    /// The two distinct conjugates of the square root of two define coprime linear factors.
     #[test]
     fn conjugate_linear_factors_over_sqrt_two_are_certified_coprime() {
         // y - alpha and y + alpha with alpha^2 = 2.
@@ -491,6 +553,7 @@ mod tests {
         ));
     }
 
+    /// A linear factor at the selected root must survive the extension-field filter.
     #[test]
     fn a_shared_extension_factor_is_never_certified_coprime() {
         // y - alpha divides y^2 - 2 over Q(sqrt 2).
@@ -501,6 +564,7 @@ mod tests {
         ));
     }
 
+    /// Check common and disjoint fibers across both factors of a reducible defining polynomial.
     #[test]
     fn a_reducible_defining_polynomial_never_certifies_a_shared_factor() {
         // defining = (x^2 - 2)(x - 3); if alpha = 3 then y - alpha and y - 3
@@ -519,6 +583,7 @@ mod tests {
         ));
     }
 
+    /// A nonzero constant with a nonzero linear operand certifies coprimality directly.
     #[test]
     fn nonzero_constants_are_coprime_to_everything() {
         assert_eq!(

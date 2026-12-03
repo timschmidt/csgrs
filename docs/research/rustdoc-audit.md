@@ -41085,11 +41085,88 @@ incidence tests passed. Private Rustdoc and all-feature Hypersolve Clippy over
 tests and benches passed with warnings denied. Checked the rendered integer
 module, exact quotient, reconstruction and interpolation pages.
 
+## Modular coprimality, quotient-ring determinants and projected lengths (3 December 2026)
+
+Reviewed all of `crates/hypersolve/src/modular_gcd.rs`,
+`crates/hypersolve/src/quotient_ring.rs`,
+`crates/hypersolve/src/root_sign/endpoints.rs` and
+`crates/hypersolve/src/ordered_field_resultant/pencil.rs` under
+P1/P3/P5/P6/P12–P15. Checked coefficient order, source degree, sign
+certificates, field errors, root multiplicity, formal perturbation terms and
+the scope of the storage and coefficient-operation bounds. The modular
+filter feeds selected-fiber common-root decisions. The quotient-ring
+determinant feeds Hypercurve rational Bézier parameter image isolation.
+
+On `58324988a` a 32-bit modular degree could wrap and certify disjoint
+factors incorrectly. For n = 65,536, take A = yⁿ, B = y + xⁿ − 1 and the
+defining polynomial x − 1. At the selected root x = 1 both inputs contain
+the factor y. Their resultant has degree n² = 2³² in x. The old filter
+sampled only at x = 0 and certified coprimality. Reproduced the wrong
+answer using the original module on WASI Preview 1 with overflow checks
+disabled. The maintained target-specific regression checks the original
+shared factor. Degree arithmetic now declines an unrepresentable bound,
+and the Euclidean sign uses the parities of the individual degrees. A
+three-element prime-field fixture exercises the last feasible sample count
+and the former overflow at the maximum machine-word bound.
+
+Two constant map polynomials bypassed the division that usually detects a
+zero source lead. The matrix builder now checks the source degree even when
+no column needs reduction. The public determinant consumer could panic on
+short matrix storage, ignore excess entries, or panic if the subset table
+length fit in a word but its allocation size did not. It now requires both
+square arrays and fallibly reserves the table. Regressions cover both
+operands, a valid constant map, and an unrepresentable table on both word
+widths. This function still has exponential storage demand. Its precision
+argument provides no aggregate resource bound.
+
+Continued the sequential review of `SketchSolveProblem::lower_constraint`
+from projected segment equality through projected point-distance difference.
+Checked the corresponding form reports, entity lookups and quaternion rows.
+A translated YZ workplane fixture checks the exact row values and comparisons
+for squared radius magnitude, inclusive segment length, a positive ratio
+denominator and both branches of a squared difference. For projected lengths
+5 and 2 the polynomial accepts 3 and 7. The branch residuals are 12 and
+−28 respectively, and only the latter violates replay.
+
+The all-feature and defaults-disabled private library inventories cover all
+25 ordinary declarations in modular GCD, 20 in quotient rings, nine in the
+endpoint dispatcher and ten in the perturbation module. Missing ordinary
+Hypersolve declarations fell from 532 to 498 and from 499 to 465,
+respectively. The selected-field root census and formal perturbation remain
+separate from projection and branch selection. The fixtures exercise both
+through their consuming APIs.
+
+All 685 native all-feature Hypersolve library tests, seven projected range
+tests and twelve support algebra tests passed. Additional focused runs
+passed 36 projected property tests, six perturbation cases, the
+selected-field endpoint census, four Hypercurve quotient-image consumers
+and the known-fiber rank test. All twelve defaults-disabled modular and
+quotient-ring unit tests passed. On WASI Preview 1, 24 selected unit and
+integration tests passed, including the 32-bit degree regression. The
+isolated original-module comparison used the same regression with overflow
+checks disabled before and after the fix. Hypersolve Clippy over tests and
+benches and private Rustdoc in both native feature configurations passed
+with warnings denied.
+
+Reviewed five more historical entries in `INTERVAL_REFACTOR_PROGRESS.md`.
+Verified the complete archives against their recorded commits, file counts,
+byte totals and aggregate digests (202, 121, 14, 607 and 261 files). Compared
+the 448 matching coefficient controls and the one changed allocation row,
+42 restored binary records and both raw Callgrind instruction totals. Verified
+12 firmware source hashes at the pinned revision, the original clock failure
+and the subsequent successful regression. Ran both current two-rate noise
+chains and the clock publication test at firmware `9c874b2b8`. Recomputed the
+five rejected matrix candidate overheads (8.45%–29.26%) from archived medians.
+Checked 41 matching section sets, the retained test binary's 24,848-byte file
+and 12,208-byte text growth, and both Taylor coefficient probes' stack change
+from 312 to 328 bytes. Both maintained array cleanup tests passed, including
+the nested drop order. Size, timing and stack measurements describe the archived builds.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: continuous two-rate noise chains qualified; clone candidate restored”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedEqualLengthLines3`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: retire unaccepted path-dynamics prototypes; retain canonical witness”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedEqualLengthPointLineDistance3`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

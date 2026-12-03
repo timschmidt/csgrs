@@ -7979,12 +7979,8 @@ impl SketchSolveProblem {
                 );
             }
             SketchConstraintKind::ProjectedEqualLengthLines3 { workplane, a, b } => {
-                // This is the retained 3D/workplane equal-length package. The
-                // workplane unit guard is generated as proof because the U/V
-                // projected metric is meaningful only for a certified frame.
-                // The line directions themselves are never normalized; the exactness boundary
-                // keeps the acceptance boundary at exact polynomial
-                // replay, while the unit-quaternion construction gives the quaternion frame.
+                // The unit quaternion makes U and V orthonormal. Compare squared
+                // projections of the two directions, including zero projections.
                 let Some(parts) =
                     self.projected_line_length_equality_exprs(workplane, a, b, constraint, rows)
                 else {
@@ -8012,10 +8008,8 @@ impl SketchSolveProblem {
                 line,
                 curve,
             } => {
-                // Compare a projected 3D line length directly to a retained
-                // circle/arc radius. The radius carrier is replayed as source
-                // geometry, while the workplane guard keeps the projected
-                // metric explicit instead of relying on rounded U/V lengths.
+                // Squaring the stored radius compares its magnitude. This row also accepts
+                // a negative radius when the projected segment has the matching length.
                 let Some(parts) = self
                     .projected_line_radius_equality_exprs(workplane, line, curve, constraint, rows)
                 else {
@@ -8044,13 +8038,8 @@ impl SketchSolveProblem {
                 ref lower,
                 ref upper,
             } => {
-                // This bounded line-length relation follows the exact-decision discipline
-                // construction/decision split: exact length bounds are
-                // validated before squaring, then the projected squared
-                // length is replayed as lower/upper polynomial inequalities.
-                // the unit-quaternion construction quaternion frame remains an explicit
-                // proof row because the U/V metric is valid only for unit
-                // workplanes.
+                // Validate signs and endpoint order before squaring either bound.
+                // An unrestricted range still resolves every geometry reference.
                 if !validate_distance_bounds_with_strategy(
                     constraint,
                     lower.as_ref(),
@@ -8116,11 +8105,8 @@ impl SketchSolveProblem {
                 ref numerator,
                 ref denominator,
             } => {
-                // This extends projected line length from equality to exact
-                // ratios. The ratio signs are certified before the polynomial
-                // row is squared, so invalid semantic inputs cannot pass by
-                // symmetry of squares. The exact-decision discipline keeps the ratio-domain and
-                // workplane-frame obligations explicit proof rows.
+                // Cross multiplication preserves the requested ratio once the ratio signs
+                // are known and the projected denominator length is strictly positive.
                 if !validate_length_ratio(
                     constraint,
                     numerator,
@@ -8231,11 +8217,8 @@ impl SketchSolveProblem {
                 shorter,
                 difference,
             } => {
-                // This is the projected counterpart of 2D length difference:
-                // no projected square root is trusted. The equality row
-                // proves the algebraic relation and the inequality selects
-                // the intended longer-branch, as required by the exact EGC
-                // separation of construction and certified decision.
+                // For projected lengths A and B the squared equation also admits A + B.
+                // Require A² − B² − d² ≥ 0 and d ≥ 0 to select d = A − B.
                 let Some((parts, difference)) = self.projected_line_length_difference_exprs(
                     workplane, longer, shorter, difference, constraint, rows,
                 ) else {

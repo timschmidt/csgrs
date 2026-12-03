@@ -2,12 +2,22 @@
 
 use super::*;
 
+/// Borrow a Sturm evaluation point for the lifetime of one signed-remainder traversal.
 pub(super) enum FieldEndpoint<'a, C> {
-    Real(&'a Real),
-    Value(&'a C),
+    /// Horner evaluation uses the field's scalar multiplication.
+    Real(
+        /// External exact real used as the scalar in each Horner step.
+        &'a Real,
+    ),
+    /// Horner evaluation multiplies in the coefficient field, preserving selected-root dependencies.
+    Value(
+        /// Element interpreted by the same field context as the polynomial coefficients.
+        &'a C,
+    ),
 }
 
 impl<C: Clone> FieldEndpoint<'_, C> {
+    /// Return the sign at this endpoint, propagating the first field operation error.
     pub(super) fn sign_at<F: OrderedFieldPolynomialContext<C>>(
         &self,
         polynomial: &[C],
@@ -22,7 +32,8 @@ impl<C: Clone> FieldEndpoint<'_, C> {
 
 /// Signs an ascending-coefficient polynomial at a retained field value.
 /// The context owns coefficient/argument compatibility and exact sign decisions.
-/// This evaluates the original polynomial; it makes no root-selection claim.
+/// An empty polynomial returns zero without consulting the context. A constant
+/// needs only its own sign. Higher powers evaluate by Horner steps in the field.
 pub fn ordered_field_polynomial_sign_at_value<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     point: &C,
