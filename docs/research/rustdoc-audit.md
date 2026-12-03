@@ -39081,10 +39081,64 @@ ranges from 18 Criterion estimates and inspected the allocation report.
 The timings describe the archived workloads. The next continuous sketch
 constraint is `ArcLineTangent2`.
 
+## Oriented arc-line contact, entity coverage and trajectory Taylor enclosures (2026-12-03)
+
+The planar and projected line-contact constraints compare the selected
+endpoints. The outgoing tangent points from the selected line endpoint
+toward the other. The projected endpoint uses the workplane origin and
+unit-quaternion axes. A spatial segment can project to one point.
+
+On `33374ada2` three new tests failed. A zero tangent satisfied the orientation
+row, a negative radius passed squared incidence and a spatial segment normal
+to the workplane received a successful construction certificate. Hypersolve
+owns these candidate-dependent contact predicates (P6, P11, P19). Replay now
+requires strictly positive signed radial cross tangent and appends the
+unsquared positive radius. The existing endpoint and perpendicularity
+equations keep their positions. Tests check the specific violated rows for
+collapse, reversal and negative or zero radius, projected forms and retry.
+These checks apply to the two arc-line families.
+
+| Source | Review and evidence |
+| --- | --- |
+| `crates/hypersolve/src/sketch_arc_tangent.rs` | Read the four contact expression packages and three vector helpers. Documented the unsquared radius, strict line orientation and the second derivative of circle incidence. The cubic and arc-arc paths still use inclusive branch predicates and need their own candidate-domain witnesses. |
+| `crates/hypersolve/src/sketch_fixtures.rs` | Whole file. Followed the six constructors, fixture metadata and initial-candidate replay. The zero-row case explicitly checks an empty replay. Before repair the entity fixture covered ten of twelve kinds and its second arc endpoint failed a point-on-circle check. It now includes a spatial segment, spatial cubic and separate point on the unit circle. An exhaustive kind match and both endpoint checks protect the catalog. |
+| `crates/hypersolve/tests/sketch_arc_line_domains.rs` | Whole file. Regular positive, reversed and collapsed directions, negative and zero radius, a segment normal to the workplane, retained forms and source attribution. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_line_tangent.rs` and `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_line_tangent.rs` | Whole files. Inspected decoded inputs and preserved the earlier modes. Added negative-radius and zero-tangent modes and executed all ten planar and nine projected modes as fixed inputs. Each target built private docs and passed warning-denied Clippy. Rustdoc exposes the decoder. The libFuzzer entry comes from the dependency macro. |
+| `crates/hyperdynamics/benches/taylor_flow.rs` | Whole file. Checked exact field bindings, Picard self-map proposals, outward transport, order-three preparation and query, degree-ten exponential sum and geometric tail bound, width qualification and result destruction. Replaced the locked Criterion group and main expansions with documented functions preserving their configuration and call order. All eleven authored functions rendered privately. |
+
+Native validation passed 217 smoke cases, 131 properties, three direction
+regressions and the three new contact regressions. The latter also passed
+under minimal features and on WASI Preview 1. All 137 sketch benchmark
+callbacks completed in test mode. Both feature extremes built warning-denied
+private Hypersolve docs. The all-feature private and hidden item inventory
+counts 1,167/1,167 authored declarations in `sketch.rs`, 104/104 in
+`sketch_builders.rs`, 30/30 in the contact expression module and 28/28 in
+the catalog. Their compiler-derived trait members without local docs number
+239, six, twelve and seven respectively. The standalone test render removed
+test attributes and reused Cargo's dependencies and feature flags. All five
+fixture functions rendered with their documentation.
+
+Reviewed the retained trajectory Taylor entry of `INTERVAL_REFACTOR_PROGRESS.md`.
+Recomputed the digest of the 218-file, 1,357,970-byte archive at `c5fca8365`
+and verified the three reported median ranges from the nine individual
+Criterion estimates. Checked the archived allocation, peak and post-drop
+rows. The current twelve field tests passed. Benchmark test mode checked the
+rational tail and width bound for one Taylor step and 1,024 Picard steps
+and rejected the 512-step control at the same width threshold. The current
+Taylor upper endpoint is one unit of 2⁻⁷² tighter than the archived endpoint.
+Both Picard widths match their archived values. Historical timings were
+not rerun.
+
+Continuous sketch review resumes at `ProjectedArcCubicCurveTangent3`.
+Follow the projected and planar cubic derivative, signed branch and radius
+through first- and second-order contact. Also check the two-radius domain
+at arc-arc contact. The repository audit remains in progress under the
+session's full-workflow waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Retain validated trajectory Taylor enclosures”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Retain direct exact chart transport”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

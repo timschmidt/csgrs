@@ -165,14 +165,9 @@ pub mod tangency {
         }
     }
 
-    /// Add a retained 2D circular-arc/line tangent relation.
-    ///
-    /// The caller selects both endpoints and the signed orientation branch.
-    /// Lowering emits exact endpoint incidence, arc endpoint-on-radius,
-    /// radius/tangent perpendicularity, and signed cross-product rows. This
-    /// covers the first `ARC_LINE_TANGENT` slice while keeping curve ownership
-    /// and degeneracy decisions report-bearing, matching the exact-geometric-computation model and the endpoint-aware constraint
-    /// vocabulary in the geometric-constraint-solver model.
+    /// Constrain the selected endpoints to coincide on the circle of the given positive radius.
+    /// The direction from the selected line endpoint toward its opposite endpoint must be perpendicular
+    /// to the radial vector and strictly on the requested clockwise or counterclockwise branch.
     pub fn arc_line_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -300,14 +295,9 @@ pub mod tangency {
         }
     }
 
-    /// Add retained 3D/workplane arc-line tangency with endpoint and branch data.
-    ///
-    /// This projected package mirrors [`arc_line_tangent2`]: the selected
-    /// 3D line endpoint projects to the selected arc endpoint, while the
-    /// projected outgoing line tangent certifies radius-perpendicularity and
-    /// the signed orientation branch. The unit workplane guard is part of the
-    /// proof package, following the exact-geometric-computation model; endpoint/branch data follows the geometric-constraint vocabulary, and the
-    /// retained frame uses the unit-quaternion construction's quaternion construction.
+    /// Project the selected spatial endpoint and its direction toward the opposite endpoint into
+    /// a unit workplane. Apply the planar arc-line contact tests in that frame. A segment normal
+    /// to the workplane has no projected tangent.
     #[allow(clippy::too_many_arguments)]
     pub fn projected_arc_line_tangent3(
         sketch: &mut SketchSolveProblem,

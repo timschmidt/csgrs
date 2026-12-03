@@ -1,20 +1,17 @@
-//! Exact 2D circular-arc/line tangency packages for sketch constraints.
+//! Exact polynomial equations for contact at a selected planar arc endpoint.
 //!
-//! The retained sketch layer resolves arc, endpoint, and line handles; this
-//! module owns only the symbolic proof rows. A certified arc-line, arc-cubic,
-//! or arc-arc tangent package contains endpoint incidence, arc
-//! endpoint-on-radius validation, radius/tangent perpendicularity or radius
-//! collinearity, and a signed branch. This is the exact-computation boundary
-//! advocated by the exact-geometric-computation model: construction objects and endpoint flags stay
-//! explicit, and exact replay decides acceptance. The endpoint/orientation
-//! split follows the geometric-constraint-solver practice used by geometric constraint solvers. Cubic tangent vectors are supplied by
-//! the Bernstein derivative package described by the Bernstein/de Casteljau construction.
+//! The sketch layer resolves handles, chooses endpoints and projects spatial operands into the
+//! workplane. These expressions describe incidence and direction at the selected point.
+//! The lowering chooses the equality or inequality for each expression.
 
 use crate::symbolic::Expr;
 
 /// Exact residual expressions for a retained 2D arc-line tangency relation.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ArcLineTangentExprs {
+    /// Original distance parameter. Squared incidence loses its sign, so replay also requires
+    /// this scalar to be strictly positive.
+    pub(crate) radius: Expr,
     /// Equation certifying that the selected arc endpoint lies on the retained
     /// radius circle.
     pub(crate) arc_endpoint_radius: Expr,
@@ -24,8 +21,8 @@ pub(crate) struct ArcLineTangentExprs {
     /// Equation certifying that the radius vector is perpendicular to the
     /// selected outgoing line tangent.
     pub(crate) radius_perpendicular: Expr,
-    /// Signed orientation row. Callers lower this as `>= 0`; clockwise callers
-    /// pass the negated cross product so the same inequality convention works.
+    /// Signed cross product of the radial vector and outgoing line tangent. Strict positivity
+    /// selects the requested orientation and requires both vectors to be nonzero.
     pub(crate) orientation: Expr,
 }
 
@@ -82,20 +79,10 @@ pub(crate) struct ArcArcTangentExprs {
     pub(crate) radius_branch: Expr,
 }
 
-/// Build exact rows for a selected arc endpoint tangent to a selected line
-/// endpoint.
-///
-/// Let `r = endpoint - center` and `t` be the outgoing line direction from the
-/// selected line endpoint. The tangent proof rows are:
-///
-/// - `|r|^2 - radius^2 == 0`;
-/// - selected line endpoint equals selected arc endpoint;
-/// - `r . t == 0`;
-/// - signed `r x t >= 0` for the selected orientation branch.
-///
-/// None of these rows divides by a radius or line length. Zero-radius arcs and
-/// zero-length line tangents are therefore not hidden by normalization; callers
-/// should attach the existing retained entity-domain preflight obligations.
+/// Compare the selected points and form the radial vector from center to arc endpoint.
+/// Replay requires equal endpoints, positive radius, squared radial length equal to radius
+/// squared, and zero radial dot product with the outgoing line tangent. The signed cross
+/// product must be positive. A negative orientation sign selects the clockwise branch.
 pub(crate) fn arc_line_tangent_exprs(
     center: &[Expr; 2],
     arc_endpoint: &[Expr; 2],
@@ -120,7 +107,8 @@ pub(crate) fn arc_line_tangent_exprs(
     };
 
     ArcLineTangentExprs {
-        arc_endpoint_radius: squared_norm2(&radius_vector) - radius.clone() * radius,
+        arc_endpoint_radius: squared_norm2(&radius_vector) - radius.clone() * radius.clone(),
+        radius,
         endpoint_incidence: endpoint_delta,
         radius_perpendicular: dot2(&radius_vector, line_tangent),
         orientation,
@@ -176,19 +164,15 @@ pub(crate) fn arc_cubic_tangent_exprs(
 /// Build exact rows for second-order contact between an arc endpoint and a
 /// retained cubic Bezier evaluated at a retained parameter.
 ///
-/// The first four rows are the same proof package as
+/// The first five scalar rows come from
 /// [`arc_cubic_tangent_exprs`]. The additional row differentiates the retained
 /// circle incidence equation `|B(t)-C|^2 - r^2 == 0` twice:
 ///
 /// `B'(t).B'(t) + (B(t)-C).B''(t) == 0`.
 ///
-/// This polynomial identity certifies that the cubic has second-order contact
-/// with the retained circle at the selected point without dividing by speed,
-/// radius, or curvature. Stationary parameters and zero-radius arcs therefore
-/// remain explicit domain/preflight obligations. This is the exactness boundary exact
-/// geometric computation split applied to curvature-sensitive evidence, with
-/// `B'` and `B''` supplied by the Bernstein/de Casteljau derivative
-/// control nets.
+/// At a regular cubic parameter this equation matches the second derivative of circle
+/// incidence. It can also vanish at a stationary parameter. Consumers need a separate
+/// regularity witness before interpreting it as curvature contact.
 pub(crate) fn arc_cubic_second_order_contact_exprs(
     center: &[Expr; 2],
     arc_endpoint: &[Expr; 2],
@@ -278,14 +262,17 @@ pub(crate) fn arc_arc_tangent_exprs(
     }
 }
 
+/// Form the unnormalized scalar product used to test perpendicularity or a selected radius branch.
 fn dot2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone()
 }
 
+/// Return the signed planar determinant in operand order.
 fn cross2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[1].clone() - a[1].clone() * b[0].clone()
 }
 
+/// Return squared Euclidean length for the endpoint-on-circle equation.
 fn squared_norm2(direction: &[Expr; 2]) -> Expr {
     direction[0].clone() * direction[0].clone() + direction[1].clone() * direction[1].clone()
 }

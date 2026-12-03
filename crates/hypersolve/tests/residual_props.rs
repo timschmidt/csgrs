@@ -1015,6 +1015,7 @@ proptest! {
         );
     }
 
+    /// Check the exact zero equations, positive orientation and original radius on generated circular contacts.
     #[test]
     fn sketch_arc_line_tangent_rows_match_generated_integer_circle_tangents(
         cx in -8_i16..=8,
@@ -1052,7 +1053,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 5);
+        prop_assert_eq!(lowered.rows.len(), 6);
         let all_rows_generated = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::ArcLineTangent)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -1060,16 +1061,19 @@ proptest! {
         prop_assert!(all_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 5);
+        prop_assert_eq!(forms.forms.len(), 6);
         for form in &forms.forms[..4] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
         }
         prop_assert_eq!(forms.forms[4].role, SketchResidualFormRole::ExactProof);
+        prop_assert_eq!(forms.forms[5].kind, SketchResidualFormKind::PositiveArcRadius);
+        prop_assert_eq!(forms.forms[5].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
         let orientation = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
         prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
     }
 
+    /// Check the exact zero equations, positive orientation and original radius on generated circular contacts.
     #[test]
     fn sketch_projected_arc_line_tangent_rows_match_generated_integer_circle_tangents(
         ox in -4_i16..=4,
@@ -1128,7 +1132,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 6);
+        prop_assert_eq!(lowered.rows.len(), 7);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::WorkplaneUnitQuaternion));
         let all_tangent_rows_generated = lowered.rows[1..].iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::ProjectedArcLineTangent)
@@ -1137,12 +1141,14 @@ proptest! {
         prop_assert!(all_tangent_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 6);
+        prop_assert_eq!(forms.forms.len(), 7);
         for form in &forms.forms[..5] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
         }
         prop_assert_eq!(forms.forms[5].role, SketchResidualFormRole::ExactProof);
+        prop_assert_eq!(forms.forms[6].kind, SketchResidualFormKind::PositiveArcRadius);
+        prop_assert_eq!(forms.forms[6].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
         let orientation = forms.forms[5].residual.eval_real(context.bindings()).unwrap();
         prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
     }

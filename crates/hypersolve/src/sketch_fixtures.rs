@@ -1,14 +1,8 @@
-//! License-clean sketch compatibility fixtures.
+//! Hyper-authored examples of the public sketch entity and constraint vocabulary.
 //!
-//! These fixtures are Hyper-authored reference scenarios for the
-//! SolveSpace-level semantic surface. They intentionally do not copy
-//! SolveSpaceLib implementation code or fixture files. Instead, each fixture
-//! builds a [`SketchSolveProblem`] through the public Hyper API, lowers it to a
-//! generic residual [`crate::Problem`], and certifies the candidate through
-//! exact replay. That keeps the exact proof boundary intact: external solvers may
-//! later be compared as proposal engines, but exact Hyper replay is the oracle.
-//! and the public
-//! SolveSpaceLib `slvs.h` vocabulary for the behavioral coverage target.
+//! Each catalog entry builds a retained sketch. Replay lowers its constraints and checks the
+//! initial scalar bindings. The entity-only entry has no residuals. Its replay checks the
+//! empty row set, while geometry assertions belong to the carrier-specific tests.
 
 use crate::certification::{CandidateCertificationReport, certify_candidate};
 use crate::eval::context_from_problem;
@@ -24,7 +18,7 @@ pub enum SketchCompatibilityFixtureKind {
     /// Retains every currently modeled public entity carrier without requiring
     /// residual rows.
     EntityCoverage,
-    /// Covers current 2D constraint builders and exact replay.
+    /// Combines planar point coincidence, distance, horizontal, vertical and point-on-circle rows.
     ConstraintCoverage2D,
     /// Covers free-3D point coincidence lowering and exact replay.
     Free3DPointCoincidence,
@@ -66,7 +60,7 @@ pub struct SketchCompatibilityReplayReport {
 
 impl SketchCompatibilityReplayReport {
     /// Returns true when lowering generated every expected row and exact replay
-    /// accepted all active residuals.
+    /// accepted all active residuals. The zero-row catalog entry requires an empty replay.
     pub fn is_certified_fixture(&self, expected_generated_rows: usize) -> bool {
         self.lowering.rows.len() == expected_generated_rows
             && self
@@ -112,6 +106,7 @@ pub fn replay_sketch_compatibility_fixture(
     }
 }
 
+/// Retain one of every entity kind in an unconstrained sketch, including both spatial curves.
 fn entity_coverage_fixture() -> SketchCompatibilityFixture {
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", 0.into(), 0.into(), 0.into());
@@ -124,9 +119,15 @@ fn entity_coverage_fixture() -> SketchCompatibilityFixture {
     let radius = sketch.add_distance("radius", 1.into());
     let line = sketch.add_line_segment2("line", p0, p1);
     let circle = sketch.add_circle2("circle", p0, radius);
-    let arc = sketch.add_arc_of_circle2("arc", p0, p1, p2, radius);
+    let arc_end = sketch.add_point2d("arc end", 0.into(), 1.into());
+    let arc = sketch.add_arc_of_circle2("arc", p0, p1, arc_end, radius);
     let cubic = sketch.add_cubic2("cubic", p0, p1, p2, p3);
     let normal2 = sketch.add_normal2d("direction", 1.into(), 0.into());
+    let a = sketch.add_point3d("a", 1.into(), 0.into(), 0.into());
+    let b = sketch.add_point3d("b", 1.into(), 1.into(), 0.into());
+    let c = sketch.add_point3d("c", 1.into(), 1.into(), 1.into());
+    sketch.add_line_segment3("spatial line", origin, c);
+    sketch.add_cubic3("spatial cubic", origin, a, b, c);
 
     debug_assert!(matches!(
         &sketch.entities()[workplane.0 as usize].kind,
@@ -162,6 +163,7 @@ fn entity_coverage_fixture() -> SketchCompatibilityFixture {
     }
 }
 
+/// Build a radius-five circle, two perpendicular axis segments and five satisfied constraints.
 fn constraint_coverage_2d_fixture() -> SketchCompatibilityFixture {
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point2d("origin", 0.into(), 0.into());
@@ -187,6 +189,7 @@ fn constraint_coverage_2d_fixture() -> SketchCompatibilityFixture {
     }
 }
 
+/// Require three coordinate equalities between separately authored points at (1, 2, 3).
 fn free_3d_point_coincidence_fixture() -> SketchCompatibilityFixture {
     let mut sketch = SketchSolveProblem::new();
     let a = sketch.add_point3d("a", 1.into(), 2.into(), 3.into());
@@ -202,6 +205,7 @@ fn free_3d_point_coincidence_fixture() -> SketchCompatibilityFixture {
     }
 }
 
+/// Reflect two spatial points at opposite heights across the identity XY workplane.
 fn workplane_symmetry_3d_fixture() -> SketchCompatibilityFixture {
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", 0.into(), 0.into(), 0.into());
@@ -220,6 +224,7 @@ fn workplane_symmetry_3d_fixture() -> SketchCompatibilityFixture {
     }
 }
 
+/// Select the start of the radius-five arc and the upward line tangent for counterclockwise contact.
 fn arc_line_tangent_2d_fixture() -> SketchCompatibilityFixture {
     let mut sketch = SketchSolveProblem::new();
     let center = sketch.add_point2d("center", 0.into(), 0.into());
@@ -244,10 +249,11 @@ fn arc_line_tangent_2d_fixture() -> SketchCompatibilityFixture {
         kind: SketchCompatibilityFixtureKind::ArcLineTangent2D,
         source: "Hyper-authored 2D arc-line tangent fixture",
         sketch,
-        expected_generated_rows: 5,
+        expected_generated_rows: 6,
     }
 }
 
+/// Compare two translated positive quarter turns with unequal segment lengths.
 fn oriented_angle_2d_fixture() -> SketchCompatibilityFixture {
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point2d("origin", 0.into(), 0.into());

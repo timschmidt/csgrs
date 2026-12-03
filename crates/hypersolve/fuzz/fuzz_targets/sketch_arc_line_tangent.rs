@@ -1,3 +1,5 @@
+//! Exercise selected arc-line endpoint contact, signed orientation and invalid operand domains.
+
 #![no_main]
 
 use hyperreal::Real;
@@ -8,6 +10,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode one signed little-endian coordinate from a length-checked input.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
@@ -16,11 +19,11 @@ fuzz_target!(|data: &[u8]| {
     if data.len() < 10 {
         return;
     }
-    let mode = data[0] % 8;
+    let mode = data[0] % 10;
     let cx = value(data, 1);
     let cy = value(data, 3);
     let radius = i64::from(data[5] % 16) + 1;
-    let tangent = i64::from(data[6] % 16) + 1;
+    let tangent = if mode == 8 { 0 } else { i64::from(data[6] % 16) + 1 };
     let wrong_shift = i64::from(data[7] % 7) + 1;
 
     let mut sketch = SketchSolveProblem::new();
@@ -29,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
     let end = sketch.add_point2d("end", Real::from(cx), Real::from(cy + radius));
     let radius_entity = sketch.add_distance(
         "radius",
-        Real::from(if mode == 5 { radius + wrong_shift } else { radius }),
+        Real::from(match mode { 5 => radius + wrong_shift, 9 => -radius, _ => radius }),
     );
     let arc = sketch.add_arc_of_circle2("arc", center, start, end, radius_entity);
     let line_start = match mode {
@@ -100,7 +103,7 @@ fuzz_target!(|data: &[u8]| {
                 SketchTangentOrientation::CounterClockwise,
             );
             let lowered = sketch.lower_to_problem();
-            assert_eq!(lowered.problem.constraints.len(), 5);
+            assert_eq!(lowered.problem.constraints.len(), 6);
             assert!(lowered.rows.iter().all(|row| {
                 row.status == SketchGeneratedRowStatus::Generated
                     && row.strategy == Some(SketchResidualStrategy::ArcLineTangent)
@@ -111,7 +114,7 @@ fuzz_target!(|data: &[u8]| {
             );
             match mode {
                 0 | 6 => assert!(certification.all_satisfied()),
-                1 | 2 | 4 | 5 | 7 => assert!(!certification.all_satisfied()),
+                1 | 2 | 4 | 5 | 7 | 8 | 9 => assert!(!certification.all_satisfied()),
                 _ => unreachable!(),
             }
             if matches!(mode, 2 | 7) {

@@ -1,7 +1,7 @@
 //! Completed flow proof for x'=x, x(0)=1, horizon 1/4, endpoint width <= 1/8192.
 //! Every method retains all required reports and includes output destruction.
 //! Exact field/derivative preparation is outside repeated-query measurements.
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     picard::{PicardProposal, PicardReport, PicardStatus},
@@ -15,15 +15,23 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 use std::hint::black_box;
+
+/// Form a closed dyadic interval by scaling both integer endpoints by the same power of two.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+
+/// Allocate a fresh field enclosure budget using the default policy.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+
+/// Supply the bit and work limits for outward interval transport and exact endpoint checks.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+
+/// Compile the scalar field x′ = x with state before time in the expression bindings.
 fn field() -> ExpressionField<1> {
     let x = SymbolId(1);
     let t = SymbolId(0);
@@ -43,6 +51,8 @@ fn field() -> ExpressionField<1> {
     )
     .unwrap()
 }
+
+/// Start at x(0) = 1 and propose [1, 2] as the trajectory tube through time 1/4.
 fn proposal() -> PicardProposal<1> {
     PicardProposal {
         start: d(0, 0, 0),
@@ -51,11 +61,16 @@ fn proposal() -> PicardProposal<1> {
         candidate: BoxN::new([d(1, 2, 0)]).unwrap(),
     }
 }
+
+/// Certify one step with the prepared Taylor program and retain the full report.
 fn taylor(program: &FlowTaylorProgram<1>) -> FlowTaylorReport<1> {
     let result = program.certify_step(proposal(), &mut budget());
     assert!(matches!(result.status(), FlowTaylorStatus::Certified));
     result
 }
+
+/// Take count steps of duration 2^exponent. Share both budgets across the horizon and
+/// retain every certified report after checking its endpoint fits the outward-regridded input.
 fn picard(field: &ExpressionField<1>, count: i64, exponent: i32) -> Vec<PicardReport<1>> {
     // For this linear fixture, hull(X0, X0/(1-h)) is a tightly proposed
     // positive self-map box. The generic Picard verifier checks it independently.
@@ -94,6 +109,9 @@ fn picard(field: &ExpressionField<1>, count: i64, exponent: i32) -> Vec<PicardRe
     }
     reports
 }
+
+/// Bound exp(1/4) between its degree-ten sum and a geometric majorant for the tail.
+/// Require the endpoint to contain both rational bounds with width at most 1/8192.
 fn validate(name: &str, end: &BoxN<DyadicInterval, 1>) {
     let value = end.lanes().unwrap()[0].to_rational(&mut scalar()).unwrap();
     let mut term = Rational::from(1);
@@ -114,6 +132,9 @@ fn validate(name: &str, end: &BoxN<DyadicInterval, 1>) {
     );
     eprintln!("COMPLETED {name} end={end:?} width={width:?}");
 }
+
+/// Qualify both endpoints and reject the underresolved 512-step control before timing
+/// complete Taylor queries, 1,024-step Picard horizons and separate Taylor preparation.
 fn benchmarks(c: &mut Criterion) {
     let field = field();
     let program = field.flow_taylor(3, &mut budget()).unwrap();
@@ -156,5 +177,14 @@ fn benchmarks(c: &mut Criterion) {
         })
     });
 }
-criterion_group!(benches, benchmarks);
-criterion_main!(benches);
+
+/// Configure the Criterion group from the process arguments and run the flow comparisons.
+pub fn benches() {
+    benchmarks(&mut Criterion::default().configure_from_args());
+}
+
+/// Run the group, then let Criterion produce its final summary with the same arguments.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

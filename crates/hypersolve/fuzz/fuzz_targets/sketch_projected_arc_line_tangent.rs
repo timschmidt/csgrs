@@ -1,3 +1,5 @@
+//! Exercise selected arc-line endpoint contact, signed orientation and invalid operand domains.
+
 #![no_main]
 
 use hyperreal::Real;
@@ -8,6 +10,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode one signed little-endian coordinate from a length-checked input.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
@@ -16,14 +19,14 @@ fuzz_target!(|data: &[u8]| {
     if data.len() < 16 {
         return;
     }
-    let mode = data[0] % 7;
+    let mode = data[0] % 9;
     let ox = value(data, 1);
     let oy = value(data, 3);
     let oz = value(data, 5);
     let cx = value(data, 7);
     let cy = value(data, 9);
     let radius = i64::from(data[11] % 16) + 1;
-    let tangent = i64::from(data[12] % 16) + 1;
+    let tangent = if mode == 7 { 0 } else { i64::from(data[12] % 16) + 1 };
     let wrong_shift = i64::from(data[13] % 7) + 1;
     let z0 = value(data, 14);
 
@@ -44,6 +47,8 @@ fuzz_target!(|data: &[u8]| {
         "radius",
         Real::from(if mode == 5 {
             radius + wrong_shift
+        } else if mode == 8 {
+            -radius
         } else {
             radius
         }),
@@ -115,7 +120,7 @@ fuzz_target!(|data: &[u8]| {
         SketchTangentOrientation::CounterClockwise,
     );
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 6);
+    assert_eq!(lowered.problem.constraints.len(), 7);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -130,7 +135,7 @@ fuzz_target!(|data: &[u8]| {
     );
     match mode {
         0 | 6 => assert!(certification.all_satisfied()),
-        1 | 2 | 4 | 5 => assert!(!certification.all_satisfied()),
+        1 | 2 | 4 | 5 | 7 | 8 => assert!(!certification.all_satisfied()),
         _ => unreachable!(),
     }
     if mode == 2 {

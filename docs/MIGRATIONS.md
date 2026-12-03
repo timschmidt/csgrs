@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Oriented arc-line sketch contact (2026-12-03)
+
+Regenerate lowered rows and certificates for planar and workplane-projected
+arc-line contact. The signed cross product of the radial vector and outgoing
+line tangent must now be strictly positive on the selected branch. A collapsed
+line, a spatial line normal to the workplane, and a zero radial vector fail
+this test. The endpoint-on-circle equation still uses the squared radius.
+A new final row checks the original radius is positive, which rejects a
+negative distance with the same square.
+
+Planar contact emits six rows and projected contact emits seven, including
+the unit-frame check. Existing form positions within each constraint stay
+stable. Exhaustive form matches must handle `PositiveArcRadius`. The
+entity-coverage fixture now includes the spatial segment and cubic and a
+separate endpoint on the unit circle for its quarter arc. Resolve fixture
+handles from the current sketch when reading its entities.
+
 ## Sketch line direction replay (2026-12-03)
 
 Regenerate certificates and resolve row indices from the current sketch lowering.

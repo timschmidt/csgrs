@@ -409,11 +409,9 @@ pub enum SketchLineEndpoint {
 /// Orientation branch for retained 2D tangent constraints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchTangentOrientation {
-    /// The outgoing line tangent is counterclockwise from the radius vector,
-    /// certified by `radius x tangent >= 0`.
+    /// Choose the positive radial-vector cross tangent sign at a regular contact.
     CounterClockwise,
-    /// The outgoing line tangent is clockwise from the radius vector,
-    /// certified by `radius x tangent <= 0`.
+    /// Choose the negative radial-vector cross tangent sign at a regular contact.
     Clockwise,
 }
 
@@ -1076,16 +1074,9 @@ pub enum SketchConstraintKind {
         /// Target tangent-carrier line entity.
         target: SketchEntityHandle,
     },
-    /// 2D circular-arc endpoint tangent to a line endpoint.
-    ///
-    /// This is the first retained `ARC_LINE_TANGENT` package. The caller
-    /// explicitly selects the arc endpoint, line endpoint, and orientation
-    /// branch. Lowering emits endpoint incidence, an arc endpoint-on-radius
-    /// row, radius/tangent perpendicularity, and a signed orientation
-    /// inequality without normalizing the radius or tangent. Degenerate arc
-    /// and line objects remain explicit entity-domain obligations, following
-    /// the exact-geometric-computation model, and the retained
-    /// endpoint/orientation vocabulary follows the geometric-constraint-solver model.
+    /// Constrain the selected endpoints to coincide on the circle of the given positive radius.
+    /// The direction from the selected line endpoint toward its opposite endpoint must be perpendicular
+    /// to the radial vector and strictly on the requested clockwise or counterclockwise branch.
     ArcLineTangent2 {
         /// Circular arc entity.
         arc: SketchEntityHandle,
@@ -1098,18 +1089,9 @@ pub enum SketchConstraintKind {
         /// Signed orientation branch for the outgoing line tangent.
         orientation: SketchTangentOrientation,
     },
-    /// 2D circular-arc endpoint tangent to a projected 3D line endpoint.
-    ///
-    /// This is the retained workplane counterpart of
-    /// [`SketchConstraintKind::ArcLineTangent2`]. The selected 3D line
-    /// endpoint is projected into the retained workplane and constrained to
-    /// the selected 2D arc endpoint; the projected outgoing line tangent is
-    /// then checked with exact radius-perpendicularity and a signed
-    /// orientation branch. Lowering also emits the workplane unit-quaternion
-    /// guard because the projected endpoint and tangent are metric evidence
-    /// only for a certified frame. Accordingly, the endpoint/orientation vocabulary follows
-    /// the geometric-constraint-solver model, and the frame
-    /// uses the unit-quaternion construction.
+    /// Project the selected spatial endpoint and its direction toward the opposite endpoint into
+    /// a unit workplane. Apply the planar arc-line contact tests in that frame. A segment normal
+    /// to the workplane has no projected tangent.
     ProjectedArcLineTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -2130,7 +2112,7 @@ pub enum SketchResidualFormKind {
     ArcLineTangentEndpointIncidencePolynomial,
     /// Exact radius/tangent perpendicularity proof row for arc-line tangency.
     ArcLineTangentRadiusPerpendicularPolynomial,
-    /// Exact signed orientation predicate for arc-line tangency.
+    /// Signed radial-vector cross outgoing-line-tangent product. Replay requires strict positivity.
     ArcLineTangentOrientationPredicate,
     /// Exact selected arc endpoint-on-radius row for projected arc-line tangency.
     ProjectedArcLineTangentEndpointRadiusPolynomial,
@@ -2138,7 +2120,7 @@ pub enum SketchResidualFormKind {
     ProjectedArcLineTangentEndpointIncidencePolynomial,
     /// Exact projected radius/tangent perpendicularity row for projected arc-line tangency.
     ProjectedArcLineTangentRadiusPerpendicularPolynomial,
-    /// Exact signed projected orientation predicate for projected arc-line tangency.
+    /// Signed radial-vector cross projected-line-tangent product. Replay requires strict positivity.
     ProjectedArcLineTangentOrientationPredicate,
     /// Exact selected endpoint-on-radius row for projected 3D cubic/arc tangency.
     ProjectedArcCubicCurveTangentEndpointRadiusPolynomial,
@@ -2271,6 +2253,8 @@ pub enum SketchResidualFormKind {
     NonnegativePointLineDistance,
     /// Squared length of one projected operand. A direction relation requires it to be positive.
     PositiveDirectionLengthSquared,
+    /// Unsquared radius of a circular arc used for oriented arc-line contact. Requires strict positivity.
+    PositiveArcRadius,
 }
 
 /// Proof role for a retained residual form.
@@ -3115,13 +3099,9 @@ impl SketchSolveProblem {
         tangency::tangent_same_direction_lines2(self, name, candidate, target).handle
     }
 
-    /// Add a retained 2D arc-line tangent relation with explicit endpoint and
-    /// orientation flags.
-    ///
-    /// The selected line endpoint is constrained to the selected arc endpoint,
-    /// the arc endpoint is checked against the retained radius, and the
-    /// outgoing line tangent is certified perpendicular to the radius with the
-    /// requested signed branch.
+    /// Constrain the selected endpoints to coincide on the circle of the given positive radius.
+    /// The direction from the selected line endpoint toward its opposite endpoint must be perpendicular
+    /// to the radial vector and strictly on the requested clockwise or counterclockwise branch.
     pub fn add_arc_line_tangent2(
         &mut self,
         name: impl Into<String>,
@@ -3143,11 +3123,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained 3D/workplane arc-line tangent relation.
-    ///
-    /// The selected 3D line endpoint projects to the selected arc endpoint,
-    /// and the projected outgoing line tangent replays the exact
-    /// radius-perpendicularity and signed orientation branch.
+    /// Project the selected spatial endpoint and its direction toward the opposite endpoint into
+    /// a unit workplane. Apply the planar arc-line contact tests in that frame. A segment normal
+    /// to the workplane has no projected tangent.
     #[allow(clippy::too_many_arguments)]
     pub fn add_projected_arc_line_tangent3(
         &mut self,
@@ -7050,6 +7028,12 @@ impl SketchSolveProblem {
                     strategy: Some(SketchResidualStrategy::ArcLineTangent),
                     residual: parts.orientation,
                 });
+                forms.push(SketchResidualForm {
+                    kind: SketchResidualFormKind::PositiveArcRadius,
+                    role: SketchResidualFormRole::ExactProof,
+                    strategy: Some(SketchResidualStrategy::ArcLineTangent),
+                    residual: parts.radius,
+                });
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -7120,6 +7104,12 @@ impl SketchSolveProblem {
                     role: SketchResidualFormRole::ExactProof,
                     strategy: Some(SketchResidualStrategy::ProjectedArcLineTangent),
                     residual: parts.tangent.orientation,
+                });
+                forms.push(SketchResidualForm {
+                    kind: SketchResidualFormKind::PositiveArcRadius,
+                    role: SketchResidualFormRole::ExactProof,
+                    strategy: Some(SketchResidualStrategy::ProjectedArcLineTangent),
+                    residual: parts.tangent.radius,
                 });
                 SketchResidualFormsReport {
                     constraint: handle,
@@ -9785,12 +9775,6 @@ impl SketchSolveProblem {
                 line_endpoint,
                 orientation,
             } => {
-                // This is the retained arc-line tangent package. The exact-decision discipline
-                // is the reason endpoint incidence, endpoint-on-radius,
-                // perpendicularity, and signed orientation are separate exact
-                // rows rather than a normalized floating tangent test. The
-                // endpoint/orientation flags mirror the public constraint
-                // vocabulary discussed by the geometric-constraint vocabulary.
                 let Some(parts) = self.arc_line_tangent_exprs(
                     arc,
                     arc_endpoint,
@@ -9835,7 +9819,17 @@ impl SketchSolveProblem {
                     format!("{} tangent orientation", constraint.name),
                     parts.orientation,
                     SketchResidualStrategy::ArcLineTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
+                    Real::one(),
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} positive arc radius", constraint.name),
+                    parts.radius,
+                    SketchResidualStrategy::ArcLineTangent,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -9847,14 +9841,6 @@ impl SketchSolveProblem {
                 line_endpoint,
                 orientation,
             } => {
-                // This is the workplane-projected counterpart of retained
-                // arc-line tangency. The selected 3D endpoint and outgoing
-                // line tangent are projected through the certified U/V frame,
-                // then the same endpoint/radius/perpendicular/orientation
-                // proof package is replayed without normalizing tangent or
-                // radius vectors. The exact-decision discipline supplies that exact replay
-                // boundary; the geometric-constraint vocabulary motivate the explicit
-                // endpoint/branch data, and the unit-quaternion construction gives the frame.
                 let Some(parts) = self.projected_arc_line_tangent_exprs(
                     workplane,
                     arc,
@@ -9908,7 +9894,17 @@ impl SketchSolveProblem {
                     format!("{} projected tangent orientation", constraint.name),
                     parts.tangent.orientation,
                     SketchResidualStrategy::ProjectedArcLineTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
+                    Real::one(),
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} positive arc radius", constraint.name),
+                    parts.tangent.radius,
+                    SketchResidualStrategy::ProjectedArcLineTangent,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }

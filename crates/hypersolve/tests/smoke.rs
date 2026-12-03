@@ -2686,6 +2686,67 @@ fn sketch_residual_form_reports_reject_unsupported_and_bad_inputs() {
     );
 }
 
+/// The entity-only fixture must exercise all twelve public carriers, including the spatial curves.
+#[test]
+fn compatibility_entity_catalog_includes_spatial_curves() {
+    let fixture = sketch_compatibility_fixtures()
+        .into_iter()
+        .find(|f| f.kind == hypersolve::SketchCompatibilityFixtureKind::EntityCoverage)
+        .unwrap();
+    /// List expected carriers once for both the exhaustive match and the coverage assertion.
+    macro_rules! check_carriers {
+        ($($kind:ident),+) => {{
+            let present: std::collections::BTreeSet<_> = fixture.sketch.entities().iter()
+                .map(|entity| match &entity.kind {
+                    $(hypersolve::SketchEntityKind::$kind(_) => stringify!($kind)),+
+                }).collect();
+            assert_eq!(present, std::collections::BTreeSet::from([$(stringify!($kind)),+]));
+        }};
+    }
+    check_carriers!(
+        Point2D,
+        Point3D,
+        Distance,
+        Normal2D,
+        Normal3D,
+        LineSegment2,
+        LineSegment3,
+        Cubic2,
+        Cubic3,
+        Circle2,
+        ArcOfCircle2,
+        Workplane
+    );
+}
+
+/// Replay both endpoints of the catalog arc against its own center and radius.
+#[test]
+fn compatibility_entity_catalog_arc_is_on_its_circle() {
+    let mut fixture = sketch_compatibility_fixtures()
+        .into_iter()
+        .find(|f| f.kind == hypersolve::SketchCompatibilityFixtureKind::EntityCoverage)
+        .unwrap();
+    let arc = fixture
+        .sketch
+        .entities()
+        .iter()
+        .find_map(|e| match &e.kind {
+            hypersolve::SketchEntityKind::ArcOfCircle2(arc) => Some(arc.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let circle = fixture
+        .sketch
+        .add_circle2("support", arc.center, arc.radius);
+    fixture
+        .sketch
+        .add_point_on_circle("start on circle", arc.start, circle);
+    fixture
+        .sketch
+        .add_point_on_circle("end on circle", arc.end, circle);
+    assert!(replay_sketch_compatibility_fixture(&fixture).is_certified_fixture(2));
+}
+
 #[test]
 fn sketch_compatibility_fixtures_are_license_clean_and_exactly_certified() {
     let fixtures = sketch_compatibility_fixtures();
@@ -3306,6 +3367,7 @@ fn sketch_tangent_same_direction_relations_report_stale_wrong_and_non_2d_inputs(
     assert_eq!(lowered.rows[4].status, SketchGeneratedRowStatus::Generated);
 }
 
+/// Check both orientation branches, a radial line and the form order for arc start contact.
 #[test]
 fn sketch_arc_line_tangent_relations_lower_endpoint_radius_and_orientation_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -3363,8 +3425,8 @@ fn sketch_arc_line_tangent_relations_lower_endpoint_radius_and_orientation_rows(
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 20);
-    assert_eq!(lowered.rows.len(), 20);
+    assert_eq!(lowered.problem.constraints.len(), 24);
+    assert_eq!(lowered.rows.len(), 24);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::ArcLineTangent)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -3386,21 +3448,21 @@ fn sketch_arc_line_tangent_relations_lower_endpoint_radius_and_orientation_rows(
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
     assert!(matches!(
-        certification.rows[8].status,
+        certification.rows[9].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
-        certification.rows[14].status,
+        certification.rows[16].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
-        certification.rows[19].status,
+        certification.rows[22].status,
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 5);
+    assert_eq!(forms.forms.len(), 6);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::ArcLineTangentEndpointRadiusPolynomial
@@ -3423,6 +3485,7 @@ fn sketch_arc_line_tangent_relations_lower_endpoint_radius_and_orientation_rows(
     }));
 }
 
+/// Verify projected endpoint coincidence in a translated frame and the opposite-branch violation.
 #[test]
 fn sketch_projected_arc_line_tangent_replays_workplane_endpoint_and_orientation_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -3472,8 +3535,8 @@ fn sketch_projected_arc_line_tangent_replays_workplane_endpoint_and_orientation_
         valid.strategy,
         SketchResidualStrategy::ProjectedArcLineTangent
     );
-    assert_eq!(lowered.problem.constraints.len(), 12);
-    assert!(lowered.rows[..12].iter().all(|row| row.strategy
+    assert_eq!(lowered.problem.constraints.len(), 14);
+    assert!(lowered.rows[..14].iter().all(|row| row.strategy
         == Some(SketchResidualStrategy::ProjectedArcLineTangent)
         || row.strategy == Some(SketchResidualStrategy::WorkplaneUnitQuaternion)));
     assert_eq!(
@@ -3488,7 +3551,7 @@ fn sketch_projected_arc_line_tangent_replays_workplane_endpoint_and_orientation_
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    assert!(certification.rows[..6].iter().all(|row| {
+    assert!(certification.rows[..7].iter().all(|row| {
         matches!(
             row.status,
             CertifiedCandidateStatus::CertifiedZero { .. }
@@ -3496,13 +3559,13 @@ fn sketch_projected_arc_line_tangent_replays_workplane_endpoint_and_orientation_
         )
     }));
     assert!(matches!(
-        certification.rows[11].status,
+        certification.rows[12].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 6);
+    assert_eq!(forms.forms.len(), 7);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial
@@ -3534,6 +3597,7 @@ fn sketch_projected_arc_line_tangent_replays_workplane_endpoint_and_orientation_
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// At the selected line end the tangent points toward the line start.
 #[test]
 fn sketch_arc_line_tangent_supports_end_endpoint_and_line_end_orientation() {
     let mut sketch = SketchSolveProblem::new();
@@ -3560,16 +3624,17 @@ fn sketch_arc_line_tangent_supports_end_endpoint_and_line_end_orientation() {
     );
     let forms = sketch.residual_forms_for_constraint(handle);
 
-    assert_eq!(lowered.rows.len(), 5);
+    assert_eq!(lowered.rows.len(), 6);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::ArcLineTangent)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
     assert!(certification.all_satisfied());
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 5);
+    assert_eq!(forms.forms.len(), 6);
 }
 
+/// Invalid references report their source while the valid contact still emits its six proof rows.
 #[test]
 fn sketch_arc_line_tangent_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -3625,8 +3690,8 @@ fn sketch_arc_line_tangent_relations_report_stale_wrong_and_non_2d_inputs() {
 
     let lowered = sketch.lower_to_problem();
 
-    assert_eq!(lowered.problem.constraints.len(), 5);
-    assert_eq!(lowered.rows.len(), 9);
+    assert_eq!(lowered.problem.constraints.len(), 6);
+    assert_eq!(lowered.rows.len(), 10);
     assert_eq!(
         lowered.rows[0].status,
         SketchGeneratedRowStatus::MissingEntity(SketchEntityHandle(999))
@@ -3658,6 +3723,7 @@ fn sketch_arc_line_tangent_relations_report_stale_wrong_and_non_2d_inputs() {
     }));
 }
 
+/// A perpendicular line still fails contact when the selected endpoint lies off the retained circle.
 #[test]
 fn sketch_arc_line_tangent_rejects_inconsistent_arc_radius() {
     let mut sketch = SketchSolveProblem::new();
@@ -3683,7 +3749,7 @@ fn sketch_arc_line_tangent_rejects_inconsistent_arc_radius() {
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.rows.len(), 5);
+    assert_eq!(lowered.rows.len(), 6);
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
