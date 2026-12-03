@@ -12,8 +12,8 @@
 use crate::certification::{CandidateCertificationReport, certify_candidate};
 use crate::eval::context_from_problem;
 use crate::sketch::{
-    SketchConstraintHandle, SketchEntityHandle, SketchGeneratedRowStatus, SketchLoweringReport,
-    SketchParameterHandle, SketchRoundTripMetadata, SketchSolveProblem,
+    SketchConstraintHandle, SketchEntityHandle, SketchLoweringReport, SketchParameterHandle,
+    SketchRoundTripMetadata, SketchSolveProblem,
 };
 use crate::sketch_degeneracy::{SketchDegeneracyReport, preflight_sketch_degeneracies};
 use crate::sketch_domains::{SketchParameterDomainReport, preflight_sketch_parameter_domains};
@@ -25,11 +25,13 @@ pub enum SketchConstructionCertificateStatus {
     /// Every retained preflight, lowering, and exact residual replay check
     /// succeeded.
     Certified,
-    /// Semantic preflight found invalid retained input before replay.
+    /// Preflight proved a violation or found a missing or incompatible reference.
     InvalidPreflight,
+    /// References and resolved preconditions passed, but a retained precondition still lacks a proof.
+    UnresolvedPreflight,
     /// Lowering left at least one non-reference source row ungenerated.
     LoweringIncomplete,
-    /// Exact residual replay ran, but the lowered candidate is not certified.
+    /// Replay lacked a nonempty set of active rows all proved satisfied. Inspect the attached rows for causes.
     ReplayRejected,
 }
 
@@ -138,6 +140,8 @@ pub fn certify_sketch_construction(sketch: &SketchSolveProblem) -> SketchConstru
     }
 }
 
+/// Report invalid inputs before undecided preconditions. A complete lowering permits
+/// reference rows and still requires a nonempty, fully satisfied active replay.
 fn classify_certificate_status(
     parameter_domains: &SketchParameterDomainReport,
     degeneracies: &SketchDegeneracyReport,
@@ -146,20 +150,23 @@ fn classify_certificate_status(
     residual_replay: &CandidateCertificationReport,
 ) -> SketchConstructionCertificateStatus {
     if parameter_domains.has_certified_invalid_domain()
-        || parameter_domains.unknown_checks > 0
         || degeneracies.has_certified_degeneracy()
-        || degeneracies.unknown_checks > 0
         || degeneracies.invalid_reference_checks > 0
         || entity_domains.has_certified_invalid_domain()
-        || entity_domains.unknown_checks > 0
         || entity_domains.invalid_reference_checks > 0
     {
         return SketchConstructionCertificateStatus::InvalidPreflight;
     }
+    if parameter_domains.unknown_checks > 0
+        || degeneracies.unknown_checks > 0
+        || entity_domains.unknown_checks > 0
+    {
+        return SketchConstructionCertificateStatus::UnresolvedPreflight;
+    }
     if lowering
         .rows
         .iter()
-        .any(|row| row.status != SketchGeneratedRowStatus::Generated)
+        .any(|row| row.status.is_lowering_failure())
     {
         return SketchConstructionCertificateStatus::LoweringIncomplete;
     }
@@ -169,6 +176,7 @@ fn classify_certificate_status(
     SketchConstructionCertificateStatus::Certified
 }
 
+/// Copy retained handles, names and metadata in parameter, entity and constraint order.
 fn collect_provenance(sketch: &SketchSolveProblem) -> Vec<SketchConstructionProvenance> {
     let mut provenance = Vec::new();
     provenance.extend(

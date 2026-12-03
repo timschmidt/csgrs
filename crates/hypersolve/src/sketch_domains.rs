@@ -1,12 +1,4 @@
-//! Sketch parameter-domain preflight certificates.
-//!
-//! This module checks retained sketch parameter domains before residual
-//! lowering or numerical iteration. The checks deliberately return report rows
-//! instead of mutating values or applying epsilon repairs: the exact Exact
-//! Geometric Computation model requires certified decisions or explicit
-//! uncertainty; see the exact-geometric-computation model. The separation between domain
-//! preconditions and residual certificates is also consistent with Moore's
-//! interval-analysis discipline for validated numerical computation.
+//! Preflight declared parameter domains against retained sketch values. Each row keeps the original obligation and a certified or unresolved status.
 
 use std::cmp::Ordering;
 
@@ -117,10 +109,13 @@ pub fn preflight_sketch_parameter_domains(
 /// The checked value is the exact retained parameter value. Solver iteration
 /// domains for later candidate values should be represented as residual/domain
 /// certificates as those candidates are produced.
+///
+/// A validity or violation requires certified comparison evidence. An unresolved comparison leaves the domain unknown.
 pub fn preflight_sketch_parameter_domains_with_policy(
     sketch: &SketchSolveProblem,
     policy: PredicatePolicy,
 ) -> SketchParameterDomainReport {
+    let policy = policy.certified_only();
     let mut checks = Vec::new();
     for parameter in sketch.parameters() {
         for (domain_index, domain) in parameter.domains.iter().cloned().enumerate() {
@@ -159,6 +154,7 @@ pub fn preflight_sketch_parameter_domains_with_policy(
     }
 }
 
+/// Identify the declared domain family while the report keeps its exact bounds or period separately.
 fn domain_kind(domain: &SketchParameterDomain) -> SketchParameterDomainKind {
     match domain {
         SketchParameterDomain::Locked { .. } => SketchParameterDomainKind::Locked,
@@ -171,6 +167,7 @@ fn domain_kind(domain: &SketchParameterDomain) -> SketchParameterDomainKind {
     }
 }
 
+/// Check the retained scalar against one obligation. A periodic declaration checks positivity of the period alone.
 fn classify_domain(
     value: &Real,
     domain: &SketchParameterDomain,
@@ -217,6 +214,7 @@ fn classify_domain(
     }
 }
 
+/// Check endpoint order when both exist, then test inclusive membership. A proved bound violation suffices even if membership at the other bound is undecided.
 fn classify_closed_bounds(
     value: &Real,
     lower: Option<&Real>,
@@ -255,6 +253,7 @@ fn classify_closed_bounds(
     }
 }
 
+/// Compare the scalar to exact zero with the proof policy selected by preflight.
 fn compare_zero(value: &Real, policy: PredicatePolicy) -> Option<Ordering> {
     compare_reals(value, &Real::zero(), policy).value()
 }

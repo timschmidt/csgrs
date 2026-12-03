@@ -130,11 +130,14 @@ pub fn sketch_workplane_frame(
 
 /// Returns exact frame facts for a retained workplane using an explicit
 /// predicate policy.
+///
+/// Resolved references provide the polynomial axes even when the quaternion unit check is undecided. Only certified equality of its squared norm to one admits the frame for lift and projection.
 pub fn sketch_workplane_frame_with_policy(
     sketch: &SketchSolveProblem,
     workplane: SketchEntityHandle,
     policy: PredicatePolicy,
 ) -> SketchWorkplaneFrameReport {
+    let policy = policy.certified_only();
     let (origin, normal) = match entity_kind(sketch, workplane) {
         Ok(SketchEntityKind::Workplane(SketchWorkplane { origin, normal })) => (*origin, *normal),
         Ok(_) => {
@@ -324,6 +327,7 @@ pub fn project_sketch_point3_to_workplane2_with_policy(
     }
 }
 
+/// Retain the known source handles on a reference error and leave all coordinate, quaternion and basis fields absent.
 fn frame_error(
     workplane: SketchEntityHandle,
     origin: Option<SketchEntityHandle>,
@@ -344,6 +348,7 @@ fn frame_error(
     }
 }
 
+/// Look up the retained entity by index and require its stored handle to match. A missing or stale entry carries the requested handle.
 #[allow(clippy::result_large_err)]
 fn entity_kind(
     sketch: &SketchSolveProblem,
@@ -357,6 +362,7 @@ fn entity_kind(
         .ok_or(SketchWorkplaneFrameStatus::MissingEntity { handle })
 }
 
+/// Clone the exact retained scalar after matching both its index and handle. Report the missing parameter on failure.
 #[allow(clippy::result_large_err)]
 fn parameter_value(
     sketch: &SketchSolveProblem,
@@ -370,6 +376,7 @@ fn parameter_value(
         .ok_or(SketchWorkplaneFrameStatus::MissingParameter { handle })
 }
 
+/// Resolve a planar point and its two scalar parameters, preserving stale-reference and wrong-family errors.
 #[allow(clippy::result_large_err)]
 fn point2_coordinates(
     sketch: &SketchSolveProblem,
@@ -386,6 +393,7 @@ fn point2_coordinates(
     }
 }
 
+/// Resolve a spatial point and its three scalar parameters, preserving stale-reference and wrong-family errors.
 #[allow(clippy::result_large_err)]
 fn point3_coordinates(
     sketch: &SketchSolveProblem,
@@ -404,6 +412,7 @@ fn point3_coordinates(
     }
 }
 
+/// Resolve a spatial normal’s scalar-first quaternion components in w, x, y, z order.
 #[allow(clippy::result_large_err)]
 fn normal3_quaternion(
     sketch: &SketchSolveProblem,
@@ -423,12 +432,14 @@ fn normal3_quaternion(
     }
 }
 
+/// Sum the four exact squares for the unit-quaternion comparison.
 fn squared_norm4(values: &[Real; 4]) -> Real {
     values.iter().fold(Real::zero(), |accumulator, value| {
         accumulator + value.clone() * value.clone()
     })
 }
 
+/// Evaluate the three polynomial basis columns for the scalar-first quaternion. Orthonormality requires a separate unit-norm proof.
 fn quaternion_frame_axes(quaternion: &[Real; 4]) -> ([Real; 3], [Real; 3], [Real; 3]) {
     let w = quaternion[0].clone();
     let x = quaternion[1].clone();
@@ -462,6 +473,7 @@ fn quaternion_frame_axes(quaternion: &[Real; 4]) -> ([Real; 3], [Real; 3], [Real
     (u_axis, v_axis, n_axis)
 }
 
+/// Compute the exact spatial scalar product used to project a displacement onto one frame axis.
 fn dot3(a: &[Real; 3], b: &[Real; 3]) -> Real {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone() + a[2].clone() * b[2].clone()
 }

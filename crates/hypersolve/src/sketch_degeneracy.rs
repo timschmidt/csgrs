@@ -121,10 +121,13 @@ pub fn preflight_sketch_degeneracies(sketch: &SketchSolveProblem) -> SketchDegen
 
 /// Certify simple retained sketch entity degeneracies with an explicit
 /// predicate policy.
+///
+/// Both degeneracy and nondegeneracy require a certified comparison of the retained witness.
 pub fn preflight_sketch_degeneracies_with_policy(
     sketch: &SketchSolveProblem,
     policy: PredicatePolicy,
 ) -> SketchDegeneracyReport {
+    let policy = policy.certified_only();
     let mut checks = Vec::new();
     for entity in sketch.entities() {
         match &entity.kind {
@@ -219,6 +222,7 @@ pub fn preflight_sketch_degeneracies_with_policy(
     }
 }
 
+/// Use the squared separation of the two planar endpoints as a zero-length witness.
 fn check_line_segment2(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -249,6 +253,7 @@ fn check_line_segment2(
     }
 }
 
+/// Use the squared separation of the two spatial endpoints as a zero-length witness.
 fn check_line_segment3(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -279,6 +284,7 @@ fn check_line_segment3(
     }
 }
 
+/// Check the square of the retained radius for zero and carry the center and radius handles in the report.
 fn check_circle2(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -306,6 +312,7 @@ fn check_circle2(
     }
 }
 
+/// Report coincident start and end coordinates for the full-circle arc check, using their squared separation.
 fn check_arc2(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -336,6 +343,7 @@ fn check_arc2(
     }
 }
 
+/// Compare the squared direction norm with one and keep the norm or the parameter lookup error.
 fn check_normal2(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -366,6 +374,7 @@ fn check_normal2(
     }
 }
 
+/// Resolve all four quaternion parameters and compare the sum of squares with one. Preserve the first lookup error in component order.
 fn check_normal3(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -402,6 +411,7 @@ fn check_normal3(
     }
 }
 
+/// Use the referenced 2D or 3D normal’s unit check for this degeneracy row. The origin is recorded without evaluating its coordinates.
 fn check_workplane(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -437,10 +447,12 @@ fn check_workplane(
     }
 }
 
+/// Carry the normal’s degeneracy or reference status into the workplane row unchanged.
 fn normal_status_to_workplane(status: SketchDegeneracyStatus) -> SketchDegeneracyStatus {
     status
 }
 
+/// Classify a certified zero as degenerate and a certified nonzero as nondegenerate. An undecided comparison keeps the witness unresolved.
 fn classify_zero_is_degenerate(value: &Real, policy: PredicatePolicy) -> SketchDegeneracyStatus {
     match compare_reals(value, &Real::zero(), policy).value() {
         Some(Ordering::Equal) => SketchDegeneracyStatus::CertifiedDegenerate,
@@ -449,6 +461,7 @@ fn classify_zero_is_degenerate(value: &Real, policy: PredicatePolicy) -> SketchD
     }
 }
 
+/// Classify a certified unit squared norm as nondegenerate and a certified mismatch as degenerate.
 fn classify_one_is_nondegenerate(value: &Real, policy: PredicatePolicy) -> SketchDegeneracyStatus {
     match compare_reals(value, &Real::one(), policy).value() {
         Some(Ordering::Equal) => SketchDegeneracyStatus::CertifiedNondegenerate,
@@ -457,6 +470,7 @@ fn classify_one_is_nondegenerate(value: &Real, policy: PredicatePolicy) -> Sketc
     }
 }
 
+/// Resolve a planar point and its two scalar parameters, preserving stale-reference and wrong-family errors.
 fn point2_coordinates(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -473,6 +487,7 @@ fn point2_coordinates(
     }
 }
 
+/// Resolve a spatial point and its three scalar parameters, preserving stale-reference and wrong-family errors.
 fn point3_coordinates(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -490,6 +505,7 @@ fn point3_coordinates(
     }
 }
 
+/// Follow the distance entity to its scalar parameter and retain the first bad-reference diagnostic.
 fn distance_value(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -503,6 +519,7 @@ fn distance_value(
     }
 }
 
+/// Look up the retained entity by index and require its stored handle to match. A missing or stale entry carries the requested handle.
 fn entity_kind(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -515,6 +532,7 @@ fn entity_kind(
         .ok_or(SketchDegeneracyStatus::MissingEntity { handle })
 }
 
+/// Clone the exact retained scalar after matching both its index and handle. Report the missing parameter on failure.
 fn parameter_value(
     sketch: &SketchSolveProblem,
     handle: SketchParameterHandle,
@@ -527,12 +545,14 @@ fn parameter_value(
         .ok_or(SketchDegeneracyStatus::MissingParameter { handle })
 }
 
+/// Sum the two squared coordinate differences as an exact witness for coincident planar points.
 fn squared_distance2(a: &[Real; 2], b: &[Real; 2]) -> Real {
     let dx = a[0].clone() - b[0].clone();
     let dy = a[1].clone() - b[1].clone();
     dx.clone() * dx + dy.clone() * dy
 }
 
+/// Sum the three squared coordinate differences as an exact witness for coincident spatial points.
 fn squared_distance3(a: &[Real; 3], b: &[Real; 3]) -> Real {
     let dx = a[0].clone() - b[0].clone();
     let dy = a[1].clone() - b[1].clone();

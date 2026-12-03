@@ -1,16 +1,8 @@
-//! Sketch-level failed-constraint diagnostics.
+//! Join lowered residual diagnostics to retained sketch constraints by source row.
 //!
-//! Generic residual diagnostics know only lowered row indices. Retained sketch
-//! callers need the same exact evidence grouped back onto semantic source
-//! constraints and generated-row provenance. This module performs that join
-//! without introducing tolerances: it lowers the sketch, runs exact candidate
-//! diagnostics, then replays the residual-index mapping carried by
-//! [`crate::sketch::SketchGeneratedRow`]. The design follows the exact Exact
-//! Geometric Computation boundary: numerical state may be a proposal, but
-//! failed-constraint evidence is accepted only as exact/certified diagnostics
-//! or explicit lowering failure. The source-facing
-//! grouping mirrors the user-visible failed-constraint reporting described in
-//! the geometric-constraint-solver model.
+//! Each diagnostic keeps the original lowering or replay status. A blocking row
+//! may indicate a proved contradiction, a domain error or an undecided predicate.
+//! Exact rank redundancy is reported separately and permits candidate acceptance.
 
 use crate::certification::{CandidateCertificationConfig, certify_candidate_with_config};
 use crate::eval::context_from_problem;
@@ -43,9 +35,16 @@ pub struct SketchFailedConstraintRow {
 pub enum SketchFailedConstraintStatus {
     /// Lowering did not produce the row, so exact residual replay could not
     /// run for this source constraint.
-    LoweringFailure(SketchGeneratedRowStatus),
-    /// Exact residual replay found a blocking failed row.
-    ExactFailure(FailedConstraintStatus),
+    LoweringFailure(
+        /// Original diagnostic for the source obligation that could not be lowered.
+        SketchGeneratedRowStatus,
+    ),
+    /// The generic report contains a blocking residual diagnostic.
+    ExactFailure(
+        /// Original status, including certified violations, proposal-only evidence,
+        /// evaluation failure and unresolved sign.
+        FailedConstraintStatus,
+    ),
     /// Exact rank replay found a redundant generated row.
     RankRedundant,
 }
@@ -75,7 +74,7 @@ pub struct SketchFailedConstraintReport {
     /// Number of source rows that failed before residual replay because
     /// lowering could not generate the row.
     pub lowering_failure_rows: usize,
-    /// Number of source rows with exact/certified blocking diagnostics.
+    /// Number of mapped residual diagnostics other than exact rank redundancy.
     pub exact_failure_rows: usize,
     /// Number of source rows reported as exact rank-redundant.
     pub rank_redundant_rows: usize,
@@ -130,6 +129,9 @@ pub fn diagnose_sketch_failed_constraints_with_config(
     build_report(lowering, exact, rows)
 }
 
+/// Match generic diagnostics by residual index. Include explicit lowering failures,
+/// then order by source constraint, residual index and generated name. A generic
+/// row without matching provenance remains available in the attached generic report.
 fn join_sketch_failed_rows(
     sketch: &SketchSolveProblem,
     lowering: &SketchLoweringReport,
@@ -137,10 +139,11 @@ fn join_sketch_failed_rows(
 ) -> Vec<SketchFailedConstraintRow> {
     let mut rows = Vec::new();
 
-    for generated in lowering.rows.iter().filter(|row| {
-        row.status != SketchGeneratedRowStatus::Generated
-            && row.status != SketchGeneratedRowStatus::ReferenceOnly
-    }) {
+    for generated in lowering
+        .rows
+        .iter()
+        .filter(|row| row.status.is_lowering_failure())
+    {
         rows.push(SketchFailedConstraintRow {
             constraint: generated.constraint,
             constraint_name: constraint_name(sketch, generated.constraint),
@@ -182,6 +185,7 @@ fn join_sketch_failed_rows(
     rows
 }
 
+/// Count the joined rows by diagnostic category and retain both source reports.
 fn build_report(
     lowering: SketchLoweringReport,
     exact: FailedConstraintReport,
@@ -215,6 +219,7 @@ fn build_report(
     }
 }
 
+/// Return the retained source name or a diagnostic label containing the stale handle.
 fn constraint_name(sketch: &SketchSolveProblem, handle: SketchConstraintHandle) -> String {
     sketch
         .constraints()

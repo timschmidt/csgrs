@@ -105,10 +105,13 @@ pub fn audit_sketch_unit_tolerances(sketch: &SketchSolveProblem) -> SketchUnitTo
 }
 
 /// Audit retained unit/tolerance metadata with an explicit predicate policy.
+///
+/// A tolerance that needs a terminal approximation has unknown sign in this audit.
 pub fn audit_sketch_unit_tolerances_with_policy(
     sketch: &SketchSolveProblem,
     policy: PredicatePolicy,
 ) -> SketchUnitToleranceReport {
+    let policy = policy.certified_only();
     let mut rows = Vec::new();
     rows.extend(sketch.parameters().iter().map(|parameter| {
         row_from_metadata(
@@ -163,6 +166,7 @@ pub fn audit_sketch_unit_tolerances_with_policy(
     }
 }
 
+/// Copy the source identity, unit and exact tolerance into the row with their declaration status.
 fn row_from_metadata(
     object_kind: SketchUnitToleranceObjectKind,
     parameter: Option<SketchParameterHandle>,
@@ -185,6 +189,7 @@ fn row_from_metadata(
     }
 }
 
+/// Check a declared tolerance’s sign and whether it has a unit. Unit strings are retained verbatim.
 fn classify_metadata(
     metadata: &SketchRoundTripMetadata,
     policy: PredicatePolicy,
@@ -209,6 +214,7 @@ fn classify_metadata(
     }
 }
 
+/// Compare the declaration with exact zero under the audit’s certified-only policy.
 fn compare_tolerance_sign(tolerance: &Real, policy: PredicatePolicy) -> Option<Ordering> {
     compare_reals(tolerance, &Real::zero(), policy).value()
 }

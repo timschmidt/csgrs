@@ -40,19 +40,31 @@ use crate::symbolic::{Expr, SymbolId};
 
 /// Stable caller-facing handle for a sketch parameter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct SketchParameterHandle(pub u32);
+pub struct SketchParameterHandle(
+    /// Index in the sketch’s retained scalar parameter list.
+    pub u32,
+);
 
 /// Stable caller-facing handle for a sketch entity.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct SketchEntityHandle(pub u32);
+pub struct SketchEntityHandle(
+    /// Index in the sketch’s retained entity list. Resolve the referenced family before using its data.
+    pub u32,
+);
 
 /// Stable caller-facing handle for a sketch constraint.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct SketchConstraintHandle(pub u32);
+pub struct SketchConstraintHandle(
+    /// Index used to relate a retained constraint to its generated residual and diagnostic rows.
+    pub u32,
+);
 
 /// Stable caller-facing handle for a sketch group.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct SketchGroupHandle(pub u32);
+pub struct SketchGroupHandle(
+    /// Caller-supplied group identifier shared by objects assigned to that group.
+    pub u32,
+);
 
 /// Editor/API metadata retained across sketch lowering.
 ///
@@ -123,7 +135,10 @@ pub struct SketchParameter {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchParameterDomain {
     /// The parameter is intentionally locked to this exact value.
-    Locked { value: Real },
+    Locked {
+        /// Exact reference value compared with the retained parameter during preflight.
+        value: Real,
+    },
     /// The parameter must stay within optional exact closed bounds.
     Bounded {
         /// Inclusive lower bound.
@@ -254,7 +269,7 @@ pub struct SketchLineSegment3 {
 pub struct SketchCircle2 {
     /// Center point entity.
     pub center: SketchEntityHandle,
-    /// Radius parameter or distance entity.
+    /// Distance entity whose scalar parameter supplies the radius.
     pub radius: SketchEntityHandle,
 }
 
@@ -267,7 +282,7 @@ pub struct SketchArcOfCircle2 {
     pub start: SketchEntityHandle,
     /// End point entity.
     pub end: SketchEntityHandle,
-    /// Radius parameter or distance entity.
+    /// Distance entity whose scalar parameter supplies the radius.
     pub radius: SketchEntityHandle,
 }
 
@@ -300,9 +315,9 @@ pub struct SketchCubic3 {
 /// Retained workplane carrier.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SketchWorkplane {
-    /// Origin point entity.
+    /// 3D point supplying the origin for workplane lift and projection.
     pub origin: SketchEntityHandle,
-    /// Normal entity or construction handle.
+    /// A 3D normal supplies the quaternion for frame construction. Its squared norm must be certified equal to one.
     pub normal: SketchEntityHandle,
 }
 
@@ -310,29 +325,65 @@ pub struct SketchWorkplane {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SketchEntityKind {
     /// SolveSpace-style `POINT_IN_2D`.
-    Point2D(SketchPoint2),
+    Point2D(
+        /// Parameters for two coordinates in a plane.
+        SketchPoint2,
+    ),
     /// SolveSpace-style `POINT_IN_3D`.
-    Point3D(SketchPoint3),
+    Point3D(
+        /// Parameters for three spatial coordinates.
+        SketchPoint3,
+    ),
     /// SolveSpace-style scalar `DISTANCE`.
-    Distance(SketchDistance),
+    Distance(
+        /// Handle of the scalar used by length and radius expressions.
+        SketchDistance,
+    ),
     /// SolveSpace-style `NORMAL_IN_2D`.
-    Normal2D(SketchNormal2),
+    Normal2D(
+        /// Two direction components with an optional unit-normal obligation.
+        SketchNormal2,
+    ),
     /// SolveSpace-style `NORMAL_IN_3D`.
-    Normal3D(SketchNormal3),
+    Normal3D(
+        /// Four quaternion components used to construct workplane axes.
+        SketchNormal3,
+    ),
     /// SolveSpace-style `LINE_SEGMENT`.
-    LineSegment2(SketchLineSegment2),
+    LineSegment2(
+        /// Ordered endpoints resolved as planar points by planar constraints.
+        SketchLineSegment2,
+    ),
     /// SolveSpace-style 3D `LINE_SEGMENT`.
-    LineSegment3(SketchLineSegment3),
+    LineSegment3(
+        /// Ordered spatial endpoints used by lengths and workplane projections.
+        SketchLineSegment3,
+    ),
     /// SolveSpace-style `CUBIC`.
-    Cubic2(SketchCubic2),
+    Cubic2(
+        /// Four planar control points in Bézier parameter order.
+        SketchCubic2,
+    ),
     /// 3D cubic Bezier carrier retained for projected workplane replay.
-    Cubic3(SketchCubic3),
+    Cubic3(
+        /// Four spatial control points retained for projection into a workplane.
+        SketchCubic3,
+    ),
     /// SolveSpace-style `CIRCLE`.
-    Circle2(SketchCircle2),
+    Circle2(
+        /// Center point and distance entity supplying the parent circle.
+        SketchCircle2,
+    ),
     /// SolveSpace-style `ARC_OF_CIRCLE`.
-    ArcOfCircle2(SketchArcOfCircle2),
+    ArcOfCircle2(
+        /// Center, start, end and distance references; applicable constraints carry the sweep selection.
+        SketchArcOfCircle2,
+    ),
     /// SolveSpace-style `WORKPLANE`.
-    Workplane(SketchWorkplane),
+    Workplane(
+        /// Origin and normal references resolved when the frame is requested.
+        SketchWorkplane,
+    ),
 }
 
 /// Endpoint selector for retained circular-arc constraints.
@@ -437,6 +488,7 @@ pub enum SketchArcPointSweep {
 }
 
 impl SketchArcPointSweep {
+    /// Multiplier on the start-to-end radius determinant for the nonnegative sweep predicate.
     pub(crate) const fn arc_cross_sign(self) -> i8 {
         match self {
             Self::CounterClockwiseMinor
@@ -448,6 +500,8 @@ impl SketchArcPointSweep {
         }
     }
 
+    /// Ordered radius-cross tests and their signs. A minor sweep needs both half-planes.
+    /// A major selection checks its specified half, including the zero boundary.
     pub(crate) fn point_cross_signs(self) -> Vec<(ArcPointBranchPredicate, i8)> {
         match self {
             Self::CounterClockwiseMinor => vec![
@@ -2156,6 +2210,14 @@ pub enum SketchGeneratedRowStatus {
     InvalidExactBound,
     /// The source exact bound could not be certified enough for safe lowering.
     UnresolvedExactBound,
+}
+
+impl SketchGeneratedRowStatus {
+    /// Whether this row records a failed lowering obligation. Generated equations
+    /// and intentional reference-only diagnostics both complete their lowering.
+    pub(crate) fn is_lowering_failure(&self) -> bool {
+        !matches!(self, Self::Generated | Self::ReferenceOnly)
+    }
 }
 
 /// Provenance for one residual row produced from a high-level sketch

@@ -1,14 +1,4 @@
-//! Sketch entity-domain preflight certificates.
-//!
-//! Entity domains are the retained-object counterpart to scalar parameter
-//! domains. They certify conditions such as unit normals, positive radii, and
-//! nonzero tangent carriers before numerical proposal engines run. The checks
-//! return explicit proof rows instead of normalizing data or applying epsilon
-//! repairs, following the exact-geometric-computation boundary: construction
-//! inputs must be certified or carried forward as uncertainty.
-//! the exact-geometric-computation model. The unit-normal and tangent-carrier obligations also mirror the
-//! retained normal and endpoint/orientation data exposed by SolveSpace's
-//! public sketch entity/constraint model.
+//! Preflight retained sketch entities using exact component and reference checks. Each row keeps its obligation, related handles, available scalar witness and proof status.
 
 use std::cmp::Ordering;
 
@@ -155,10 +145,13 @@ pub fn preflight_sketch_entity_domains(sketch: &SketchSolveProblem) -> SketchEnt
 /// These checks inspect the exact retained entity parameters, not a later
 /// proposed candidate. Candidate-time entity-domain obligations should be
 /// represented as residual or predicate certificates alongside that candidate.
+///
+/// Only certified signs can establish or disprove an entity obligation. An unresolved sign retains the exact witness.
 pub fn preflight_sketch_entity_domains_with_policy(
     sketch: &SketchSolveProblem,
     policy: PredicatePolicy,
 ) -> SketchEntityDomainReport {
+    let policy = policy.certified_only();
     let mut checks = Vec::new();
     for entity in sketch.entities() {
         for (domain_index, domain) in entity.domains.iter().cloned().enumerate() {
@@ -201,6 +194,7 @@ pub fn preflight_sketch_entity_domains_with_policy(
     }
 }
 
+/// Dispatch the declared obligation on the retained family. Keep the referenced handles and scalar witness or the typed reference failure in the row.
 fn check_entity_domain(
     sketch: &SketchSolveProblem,
     entity: SketchEntityHandle,
@@ -300,6 +294,7 @@ fn check_entity_domain(
     }
 }
 
+/// Select the report label for the declared obligation, preserving the separate tangent-carrier family.
 fn domain_kind(domain: &SketchEntityDomain) -> SketchEntityDomainKind {
     match domain {
         SketchEntityDomain::UnitNormal => SketchEntityDomainKind::UnitNormal,
@@ -317,6 +312,7 @@ fn domain_kind(domain: &SketchEntityDomain) -> SketchEntityDomainKind {
     }
 }
 
+/// Test the two-component squared norm minus one against zero and retain the residual.
 fn check_normal2(
     sketch: &SketchSolveProblem,
     normal: &SketchNormal2,
@@ -339,6 +335,7 @@ fn check_normal2(
     }
 }
 
+/// Test w² + x² + y² + z² − 1 against zero after resolving all quaternion components.
 fn check_normal3(
     sketch: &SketchSolveProblem,
     normal: &SketchNormal3,
@@ -367,6 +364,7 @@ fn check_normal3(
     }
 }
 
+/// Test the stored distance parameter for strict positivity and retain its exact value.
 fn check_distance_positive(
     sketch: &SketchSolveProblem,
     distance: &SketchDistance,
@@ -385,6 +383,7 @@ fn check_distance_positive(
     }
 }
 
+/// Resolve the circle’s distance entity and use its value as a strict positivity witness.
 fn check_circle_radius_positive(
     sketch: &SketchSolveProblem,
     circle: &SketchCircle2,
@@ -403,6 +402,7 @@ fn check_circle_radius_positive(
     }
 }
 
+/// Resolve the arc’s distance entity and use its value as a strict positivity witness.
 fn check_arc_radius_positive(
     sketch: &SketchSolveProblem,
     arc: &SketchArcOfCircle2,
@@ -421,6 +421,7 @@ fn check_arc_radius_positive(
     }
 }
 
+/// Resolve both planar endpoints and test their squared distance for strict positivity.
 fn check_line_segment_nonzero(
     sketch: &SketchSolveProblem,
     line: &SketchLineSegment2,
@@ -443,6 +444,7 @@ fn check_line_segment_nonzero(
     }
 }
 
+/// Resolve both spatial endpoints and test their squared distance for strict positivity.
 fn check_line_segment3_nonzero(
     sketch: &SketchSolveProblem,
     line: &SketchLineSegment3,
@@ -465,6 +467,7 @@ fn check_line_segment3_nonzero(
     }
 }
 
+/// Test only that the retained planar endpoints are distinct, using their squared distance.
 fn check_arc_nondegenerate(
     sketch: &SketchSolveProblem,
     arc: &SketchArcOfCircle2,
@@ -487,6 +490,7 @@ fn check_arc_nondegenerate(
     }
 }
 
+/// Turn a certified zero into satisfaction and a certified nonzero into violation. Preserve undecided comparisons.
 fn classify_zero_is_valid(value: &Real, policy: PredicatePolicy) -> SketchEntityDomainStatus {
     match compare_reals(value, &Real::zero(), policy).value() {
         Some(Ordering::Equal) => SketchEntityDomainStatus::CertifiedValid,
@@ -495,6 +499,7 @@ fn classify_zero_is_valid(value: &Real, policy: PredicatePolicy) -> SketchEntity
     }
 }
 
+/// Require a strictly positive witness and preserve undecided signs as unknown.
 fn classify_positive_is_valid(value: &Real, policy: PredicatePolicy) -> SketchEntityDomainStatus {
     match compare_reals(value, &Real::zero(), policy).value() {
         Some(Ordering::Greater) => SketchEntityDomainStatus::CertifiedValid,
@@ -503,6 +508,7 @@ fn classify_positive_is_valid(value: &Real, policy: PredicatePolicy) -> SketchEn
     }
 }
 
+/// Resolve a planar point and its two scalar parameters, preserving stale-reference and wrong-family errors.
 fn point2_coordinates(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -516,6 +522,7 @@ fn point2_coordinates(
     }
 }
 
+/// Resolve a spatial point and its three scalar parameters, preserving stale-reference and wrong-family errors.
 fn point3_coordinates(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -529,6 +536,7 @@ fn point3_coordinates(
     }
 }
 
+/// Resolve the x and y parameters in order, propagating a missing component.
 fn point2_values(
     sketch: &SketchSolveProblem,
     point: &SketchPoint2,
@@ -539,6 +547,7 @@ fn point2_values(
     ])
 }
 
+/// Resolve the x, y and z parameters in order, propagating a missing component.
 fn point3_values(
     sketch: &SketchSolveProblem,
     point: &crate::sketch::SketchPoint3,
@@ -550,6 +559,7 @@ fn point3_values(
     ])
 }
 
+/// Follow the distance entity to its scalar parameter and retain the first bad-reference diagnostic.
 fn distance_value(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -563,6 +573,7 @@ fn distance_value(
     }
 }
 
+/// Look up the retained entity by index and require its stored handle to match. A missing or stale entry carries the requested handle.
 fn entity_kind(
     sketch: &SketchSolveProblem,
     handle: SketchEntityHandle,
@@ -575,6 +586,7 @@ fn entity_kind(
         .ok_or(SketchEntityDomainStatus::MissingEntity { handle })
 }
 
+/// Clone the exact retained scalar after matching both its index and handle. Report the missing parameter on failure.
 fn parameter_value(
     sketch: &SketchSolveProblem,
     handle: SketchParameterHandle,
@@ -587,12 +599,14 @@ fn parameter_value(
         .ok_or(SketchEntityDomainStatus::MissingParameter { handle })
 }
 
+/// Sum the two squared coordinate differences as an exact witness for coincident planar points.
 fn squared_distance2(start: &[Real; 2], end: &[Real; 2]) -> Real {
     let dx = start[0].clone() - end[0].clone();
     let dy = start[1].clone() - end[1].clone();
     dx.clone() * dx + dy.clone() * dy
 }
 
+/// Sum the three squared coordinate differences as an exact witness for coincident spatial points.
 fn squared_distance3(start: &[Real; 3], end: &[Real; 3]) -> Real {
     let dx = start[0].clone() - end[0].clone();
     let dy = start[1].clone() - end[1].clone();

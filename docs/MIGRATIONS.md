@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sketch preflight and construction certificates (2026-12-03)
+
+Recompute sketch preflight and construction reports that previously relied on a
+terminal approximate comparison. Both predicate policies now require certified
+evidence for domain, degeneracy, tolerance-sign and workplane-unit decisions.
+When a frame's unit status is unresolved, lift and projection withhold coordinates.
+
+Callers matching `SketchConstructionCertificateStatus` exhaustively must handle
+`UnresolvedPreflight`. Its attached rows identify the outstanding obligations.
+A proved violation or invalid reference takes precedence as `InvalidPreflight`.
+An intentional reference-only row can accompany a certified construction when
+the active residual rows are nonempty and all are proved satisfied.
+
 ## Integer rounding near zero (2026-12-02)
 
 `Real::round_certified` and `trunc_certified` can now return zero when a
