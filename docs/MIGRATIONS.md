@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Represented-root comparisons and coordinate ownership (2026-12-03)
+
+Direct, refinement and difference comparisons in Hypersolve now report
+`Undecided` when strict replay of a previously admitted point witness cannot
+establish its defining equation. A disproved witness yields `InvalidEvidence`.
+Both outcomes carry no ordering.
+
+Hypercurve’s Bézier coordinate comparison respects the half-open interval of
+an isolated root. For example, the coordinate represented by `x(x−2)` on
+`(0, 2]` compares greater than zero. A singleton at zero still selects zero.
+
 ## Configured curve degree and constant solver rows (2026-12-03)
 
 The Bézier, rational Bézier, B-spline span and NURBS span substitutions

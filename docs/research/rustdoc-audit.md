@@ -41451,15 +41451,91 @@ passed in a 32-bit WASI Preview 1 guest. Both private HTML builds, all-feature
 all-target Hypersolve Clippy, workspace formatting and the audit-tool tests
 passed. The inventory read all 4,642 tracked paths, including 3,049 Rust files.
 
+## Selected-fiber test harness and Bézier coordinate comparisons (2026-12-03)
+
+Hypersolve owns represented-root admission and comparison (P6, P19). On
+`2d4ca5fc5`, a point whose exact value is zero by the sine addition formula
+produced `InvalidEvidence` when strict replay could not establish its residual.
+Direct comparison, refinement and difference comparison now preserve the
+unresolved outcome at admission. The regression in
+`crates/hypersolve/tests/fiber_interval_evidence.rs` checks both operand orders
+and policies, a disproved point on the same polynomial, empty ordering on
+failure and absence of speculative refinement or difference construction.
+Interval-only comparison still takes an upstream isolation proof as input.
+
+Hypercurve's projected Bézier coordinate adapter returned certified equality
+with the lower root of `x(x−2)` on `(0, 3]`. The selected coordinate is 2.
+The fast incidence test now requires a point above the lower bound and sends
+lower-bound comparisons through Hypersolve. The regression covers the interior
+and upper-bound selections of 2 and a singleton selecting zero. It compares both the source and the identity
+rational image, including operation certainty under both contexts. Reviewed the image carriers, their
+structural equality, replay keys, non-pole guards, lazy publication, shared
+parameter predicates, power-basis and derivative constructions in
+`crates/hypercurve/src/bezier_algebraic_image.rs` and its budget tests.
+
+Extracted Hypersolve's selected-fiber fixtures from the library implementation
+into `crates/hypersolve/src/algebraic_fiber/tests.rs`. Its four helpers and 63
+test functions now document their domains and expectations. The nested
+`crates/hypersolve/src/algebraic_fiber/tests/projection_budget.rs` documents
+the fifth helper and four more tests. An endpoint batch must return one report
+per input. Degree-ten projection must have a provably nonzero leading
+coefficient. After a promotion denial, the diagonal norm on either axis must
+recover the full defining polynomial up to nonzero scale for both the quadratic
+and reducible cubic carriers. The small determinant fixture now names the
+observable signed result and shape check. Its determinant is invariant under
+transposition.
+
+For the host test configuration, Cargo supplied the library test harness's
+actual extern crates, search paths, edition and feature settings to a private
+Rustdoc JSON build with `--cfg test` and hidden items enabled. Both feature
+extremes emitted the two fixture modules and the five helper functions, with
+docs attached. Neither Rustdoc inventory included a registered test body.
+A separate compiler expansion from `cargo rustc -p hypersolve --profile test
+--lib -- -Zunpretty=expanded` paired the 67 test registrations with documented
+function definitions under each configuration. The all-feature harness contained
+690 tests and the minimal harness contained 685. The all-feature registration
+set matched the baseline with the one determinant test rename.
+
+Continued the sequential review of `SketchSolveProblem::lower_constraint`
+through `TangentSameDirectionLines2`. Parallel and perpendicular constraints
+guard both squared direction lengths. The two orientation-sensitive constraints
+require zero cross product and positive dot product. The tangent-carrier
+constraint does not assert endpoint coincidence. The planar candidate-replay
+fixture checks reversals, collapse of either direction and source-row identity.
+
+Recomputed four frozen archive manifests referenced by
+`INTERVAL_REFACTOR_PROGRESS.md`. The firmware records contain 234 and 56 files.
+Their ten builds succeeded and six packages fit. The MKS FOC and TinyBee-4mb
+deficits were 59,648 and 159,424 bytes on both revisions. The historical
+machine-IR qualification records 21,952 sequences and 362,208 values per
+compiler. The 125-file adaptive-stage record contains 288 paired allocation
+observations, including 48 order-three preparations with three more allocations
+and 16 more live bytes each. The 1,865-file dyadic record contains 1,656
+successful process receipts across two locks and twelve increased external-lock
+stack maxima. These are checks of historical records, without new firmware or
+performance measurements.
+
+The Hypercurve image module has attached docs on 173 ordinary library
+declarations and three handwritten trait members in both private host JSON
+inventories. Each also emits 29 derived members. The six image-module tests
+and the downstream degree-fifteen square-speed composition passed. Hypersolve
+passed 690 all-feature unit tests, 35 focused integration tests and all 67
+selected-fiber tests with defaults disabled. The seven fiber-evidence tests
+and the coordinate-ownership test passed on WASI Preview 1. Both crates passed
+private HTML builds and all-feature, all-target Clippy. Cargo reported its two
+existing manifest warnings for Hypercurve's optional comparative benchmark
+dependencies. Formatting and the 15 audit-tool tests passed. The repository
+inventory observed 4,643 tracked paths, including 3,050 Rust files.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Current firmware final images — 2026-11-16”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ParallelLines2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: envelope result ownership rejected above its native code cap”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `CubicLineTangent2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
-Continue with Hypersolve’s unit-test configurations, including the large
-selected-fiber fixture module, and owning-crate implementations and remaining build/support files.
+Continue the Hypersolve unit-test review with the represented-root fixtures in
+`crates/hypersolve/src/algebraic.rs`. Continue the owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

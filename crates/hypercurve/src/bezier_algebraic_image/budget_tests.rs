@@ -1,13 +1,18 @@
+//! Promotion denial and cache lifetime for a lazy Bézier point evaluated at a selected cubic root.
+
 use super::*;
 use crate::{
     BezierParameterInterval, BezierParameterPolynomial, CurveCertainty, WorkBudget, WorkKind,
     evaluate_with_budget,
 };
 
+/// Form an exact coordinate or isolation bound with a nonzero integer denominator.
 fn fraction(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Deny the initial promotion, recover the reference image with one promotion, then read the
+/// cached point with both work counters at zero.
 #[test]
 fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retries() {
     let fresh_parameter = || {

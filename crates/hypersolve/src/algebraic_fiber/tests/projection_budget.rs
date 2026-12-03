@@ -1,8 +1,11 @@
+//! Promotion accounting for quotient norms, saturated images and nested tensor projections.
+
 use super::*;
 use crate::project_selected_tensor_fiber_via_tagged_norm;
 use crate::tensor_resultant::DenseTensorPolynomial;
 use crate::work_budget::{WorkBudget, WorkKind, with_budget};
 
+/// Allow enough root refinements to isolate the fixture and vary only its promotion limit.
 fn budget(promotions: usize) -> WorkBudget {
     WorkBudget {
         refinements: 4096,
@@ -10,6 +13,8 @@ fn budget(promotions: usize) -> WorkBudget {
     }
 }
 
+/// Each diagonal projection needs one promotion. Retry both axis orders and require the
+/// complete defining polynomial up to nonzero scale, including any foreign carrier factor.
 #[test]
 fn quotient_norm_exhaustion_is_typed_and_both_axes_retry_exactly() {
     let first = BivariatePolynomial::new(vec![vec![real(0), real(1)], vec![real(-1)]]);
@@ -29,6 +34,16 @@ fn quotient_norm_exhaustion_is_typed_and_both_axes_retry_exactly() {
                     || project_bivariate_fiber_at_algebraic_parameter(relation, axis, &source, 8);
                 let expected = project();
                 assert_eq!(expected.status, AlgebraicFiberProjectionStatus::Constructed);
+                let defining = &source.polynomial_coefficients;
+                assert_eq!(expected.coefficients.len(), defining.len());
+                let leading = expected.coefficients.last().unwrap();
+                assert!(matches!(
+                    compare_reals(leading, &Real::zero(), PredicatePolicy::STRICT).value(),
+                    Some(Ordering::Less | Ordering::Greater)
+                ));
+                for (norm, coefficient) in expected.coefficients.iter().zip(defining) {
+                    assert_eq!(norm * defining.last().unwrap(), coefficient * leading);
+                }
                 let denied = with_budget(budget(0), || {
                     let report = project();
                     assert_eq!(
@@ -50,6 +65,8 @@ fn quotient_norm_exhaustion_is_typed_and_both_axes_retry_exactly() {
     }
 }
 
+/// Saturation removes a foreign double root. Denial must publish no coefficient or factor,
+/// and a one-promotion retry must reproduce the full local or global report.
 #[test]
 fn saturated_local_and_global_images_preserve_all_evidence_after_budget_retry() {
     // F=(u-alpha)(u-1)^2, G=(u-1)(z-u). The foreign u=1 component
@@ -115,6 +132,8 @@ fn saturated_local_and_global_images_preserve_all_evidence_after_budget_retry() 
     }
 }
 
+/// Zero and constant relations use no promotion. Once a prior operation exhausts the scope,
+/// these shortcuts must report that denial and publish no retained relation.
 #[test]
 fn degenerate_fiber_images_need_no_norm_but_cannot_escape_an_exhausted_scope() {
     let zero = BivariatePolynomial::new(vec![vec![real(0)]]);
@@ -182,6 +201,8 @@ fn degenerate_fiber_images_need_no_norm_but_cannot_escape_an_exhausted_scope() {
     }
 }
 
+/// Charge both tagged tensor axes and their final norm to one allowance. Every smaller
+/// allowance must fail with no coefficients, including for a repeated base polynomial.
 #[test]
 fn tagged_projection_shares_its_budget_with_the_final_quotient_norm() {
     // (x-y)(8t^3-1) has a finite cubic fiber at (sqrt(2),-sqrt(2)),

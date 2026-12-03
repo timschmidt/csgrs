@@ -250,14 +250,19 @@ fn prior_exhaustion_survives_fiber_shortcuts() {
     assert_eq!(cached.refine(&point, 0).intervals, [point]);
 }
 
+/// An exact zero by the sine addition identity, expressed without simplifying either side.
+fn sine_addition_residual() -> Real {
+    (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin()
+}
+
 /// A trigonometric identity gives the exact root zero. When strict replay
 /// cannot certify its residual, field admission must preserve that uncertainty.
 #[test]
 fn unresolved_point_replay_does_not_disprove_a_selected_field() {
     use hypersolve::{AlgebraicField, AlgebraicFieldError};
-    let zero = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    let zero = sine_addition_residual();
     let mut root = AlgebraicRootRepresentation::from_exact_value(&zero);
     root.polynomial_coefficients = vec![Real::zero(), Real::one()];
     let field = AlgebraicField::new(&root);
@@ -265,4 +270,60 @@ fn unresolved_point_replay_does_not_disprove_a_selected_field() {
         matches!(field, Ok(_) | Err(AlgebraicFieldError::Undecided)),
         "{field:?}"
     );
+}
+
+/// The sine addition formula supplies a true zero whose residual can be undecidable under
+/// strict replay. A witnessed point at one on the same polynomial is provably invalid.
+/// Exercise direct, refinement and difference comparison with the suspect operand on either side.
+#[test]
+fn root_comparisons_distinguish_unresolved_and_refuted_point_evidence() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus as Status, AlgebraicRootRefinementComparisonConfig,
+        compare_algebraic_root_representations as compare,
+        compare_algebraic_root_representations_by_difference as difference,
+        compare_algebraic_root_representations_with_refinement as refine,
+    };
+    let known = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let zero = sine_addition_residual();
+    for (point, valid) in [(zero, true), (Real::one(), false)] {
+        let mut selected = AlgebraicRootRepresentation::from_exact_value(&point);
+        selected.polynomial_coefficients = known.polynomial_coefficients.clone();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let config = AlgebraicRootRefinementComparisonConfig {
+                policy,
+                ..Default::default()
+            };
+            for (left, right) in [(&known, &selected), (&selected, &known)] {
+                let refined = refine(left, right, config.clone());
+                let diff = difference(left, right, config.clone());
+                assert_eq!(refined.refinement_rounds, 0);
+                assert_eq!(diff.refinement.refinement_rounds, 0);
+                assert!(diff.difference.is_none());
+                for report in [
+                    compare(left, right, policy),
+                    refined.comparison,
+                    diff.comparison,
+                ] {
+                    if valid {
+                        assert!(
+                            matches!(
+                                (&report.status, report.ordering),
+                                (Status::Undecided, None)
+                                    | (
+                                        Status::Compared | Status::SameRepresentation,
+                                        Some(std::cmp::Ordering::Equal)
+                                    )
+                            ),
+                            "{report:?}"
+                        );
+                    } else {
+                        assert_eq!(
+                            (report.status, report.ordering),
+                            (Status::InvalidEvidence, None)
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

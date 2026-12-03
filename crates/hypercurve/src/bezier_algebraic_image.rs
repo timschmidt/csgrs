@@ -57,8 +57,11 @@ pub(crate) enum BezierAlgebraicImageStatus {
 /// One exact rational-function coordinate image at an algebraic parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicRationalCoordinateImage {
+    /// Numerator of the coordinate map in ascending powers of the selected parameter.
     numerator_coefficients: Vec<Real>,
+    /// Authored denominator whose zeros restrict the coordinate's domain.
     denominator_coefficients: Vec<Real>,
+    /// Projection report retaining the selected coordinate and its construction evidence.
     evidence: AlgebraicRootRationalImageReport,
 }
 
@@ -139,6 +142,7 @@ impl BezierAlgebraicRationalCoordinateImage {
 mod budget_tests;
 
 #[cfg(test)]
+/// Check exact point and interval ownership, scalar availability and operation certainty at the image adapter.
 mod policy_tests {
     use hyperreal::{Rational, Real};
     use hypersolve::{
@@ -153,6 +157,55 @@ mod policy_tests {
         Classification, CurveCertainty, CurveContext, policy::resolve_certified_operation,
     };
 
+    /// The roots of x(x−2) are 0 and 2. A proper isolator starting at zero selects 2,
+    /// while a singleton at zero owns 0. Check the coordinate comparison and its receipt.
+    #[test]
+    fn coordinate_comparison_respects_half_open_root_selection() {
+        use std::cmp::Ordering;
+        let zero = Real::zero();
+        let two = Real::from(2);
+        let mut root = AlgebraicRootRepresentation::from_exact_value(&zero);
+        root.polynomial_coefficients = vec![zero.clone(), -&two, Real::one()];
+        root.interval.exact_root = None;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (upper, order_at_zero, order_at_two) in [
+                (3, Ordering::Greater, Ordering::Equal),
+                (2, Ordering::Greater, Ordering::Equal),
+                (0, Ordering::Equal, Ordering::Less),
+            ] {
+                root.interval.upper = Real::from(upper);
+                let numerator_coefficients = vec![zero.clone(), Real::one()];
+                let denominator_coefficients = vec![Real::one()];
+                let evidence = hypersolve::transform_algebraic_root_rational_image(
+                    &root,
+                    &numerator_coefficients,
+                    &denominator_coefficients,
+                    policy.predicate_policy(),
+                );
+                assert_eq!(
+                    evidence.status,
+                    hypersolve::AlgebraicRootRationalImageStatus::Transformed
+                );
+                let identity = super::BezierAlgebraicRationalCoordinateImage {
+                    numerator_coefficients,
+                    denominator_coefficients,
+                    evidence,
+                };
+                for (value, expected) in [(&zero, order_at_zero), (&two, order_at_two)] {
+                    let outcome = crate::policy::resolve_certified_value(&policy, |context| {
+                        [
+                            super::compare_root_representation_to_real(&root, value, context),
+                            identity.compare_to_real(value, context),
+                        ]
+                    });
+                    assert_eq!(outcome.value, [Classification::Decided(expected); 2]);
+                    assert_eq!(outcome.certainty, CurveCertainty::Certified);
+                }
+            }
+        }
+    }
+
+    /// Negate a root with tightly spaced radical bounds and reject reversed bounds or a stale witness.
     #[test]
     fn arithmetic_adapter_replays_close_nonrational_bounds_strictly() {
         let epsilon = Real::new(
@@ -228,6 +281,7 @@ mod policy_tests {
         }
     }
 
+    /// Project constant, radical and degree-64 coordinate polynomials and compare with their exact values.
     #[test]
     fn coordinate_images_preserve_native_polynomial_point_values() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
@@ -282,6 +336,7 @@ mod policy_tests {
         }
     }
 
+    /// Check that the canonical point carrier preserves π as an expression and 3 as a rational.
     #[test]
     fn exact_real_representation_preserves_native_point_payloads() {
         let irrational = AlgebraicRootRepresentation::from_exact_value(&Real::pi());
@@ -300,6 +355,7 @@ mod policy_tests {
         );
     }
 
+    /// Extract proportional homogeneous coordinates while retaining pole and unresolved denominator guards.
     #[test]
     fn retained_constant_coordinates_do_not_require_scalar_parameter_images() {
         use super::{RationalBezierAlgebraicPointImage2, parameter_representation};
@@ -461,6 +517,8 @@ fn strict_constant_rational_coordinate(numerator: &[Real], denominator: &[Real])
     }
 }
 
+/// Compare a witnessed point directly. For an interval selection, use its owned domain and
+/// defining equation before falling back to represented-root ordering.
 fn compare_root_representation_to_real(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
@@ -473,25 +531,11 @@ fn compare_root_representation_to_real(
                 crate::UncertaintyReason::Ordering,
             ));
     }
-    compare_algebraic_representation_to_real(representation, value, policy)
-}
-
-fn compare_algebraic_representation_to_real(
-    representation: &AlgebraicRootRepresentation,
-    value: &Real,
-    policy: &CurveContext,
-) -> crate::Classification<Ordering> {
-    // A canonical Real may itself be an exact radical/expression rather than
-    // a rational witness.  Replay it against the selected root's defining
-    // polynomial before constructing a second synthetic root.  A zero is
-    // sufficient only inside the validated isolating interval, which rejects
-    // every foreign conjugate without adjoining the two representations.
+    // A proper isolator owns (lower, upper]. At the lower bound, let the
+    // root comparator distinguish a singleton from an excluded conjugate.
     let residual = Real::eval_poly(&representation.polynomial_coefficients, value);
     if real_sign(&residual, policy) == Some(RealSign::Zero)
-        && matches!(
-            compare_reals(value, &representation.interval.lower, policy),
-            Some(Ordering::Equal | Ordering::Greater)
-        )
+        && compare_reals(value, &representation.interval.lower, policy) == Some(Ordering::Greater)
         && matches!(
             compare_reals(value, &representation.interval.upper, policy),
             Some(Ordering::Equal | Ordering::Less)
@@ -581,6 +625,8 @@ pub(crate) fn arithmetic_algebraic_representations_with_policy(
     approximate
 }
 
+/// Accept any arithmetic status carrying an exact point witness or a constructed root
+/// representation.
 pub(crate) fn algebraic_arithmetic_succeeded(status: &AlgebraicRootArithmeticStatus) -> bool {
     matches!(
         status,
@@ -593,63 +639,98 @@ pub(crate) fn algebraic_arithmetic_succeeded(status: &AlgebraicRootArithmeticSta
 /// Exact affine point of a polynomial or rational Bezier at one selected algebraic parameter.
 #[derive(Clone, Debug)]
 pub(crate) struct RationalBezierAlgebraicPointImage2 {
+    /// Shared source and image definition retained by clones of this point.
     data: Arc<RationalBezierAlgebraicPointImageData>,
 }
 
+/// Bind the algebraic parameter to one exact construction of the two coordinates.
 #[derive(Debug, PartialEq)]
 struct RationalBezierAlgebraicPointImageData {
+    /// Defining polynomial, isolator and available witness for the common source parameter.
     parameter: AlgebraicRootRepresentation,
+    /// Coordinate evidence or retained construction used by subsequent predicates.
     definition: RationalPointDefinition,
 }
 
 // The enclosing Arc already allocates one immutable image. Keep its active
 // definition inline instead of adding a separate allocation for coordinates.
+/// Exact ways to store a finite rational curve point at the selected parameter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq)]
 enum RationalPointDefinition {
+    /// Both rational maps have individually represented coordinate roots.
     Coordinates {
+        /// Evidence for the first Cartesian coordinate.
         x: BezierAlgebraicRationalCoordinateImage,
+        /// Evidence for the second Cartesian coordinate.
         y: BezierAlgebraicRationalCoordinateImage,
     },
+    /// Keep both coordinates in a common parameter field when independent projection is
+    /// unavailable.
     Expression {
+        /// Numerators and shared non-pole denominator evaluated on the selected sheet.
         expression: RetainedRationalPointExpression,
+        /// Diagnostic describing why this expression was retained.
         message: &'static str,
     },
-    Parametric(RetainedRationalPointParametricSource),
+    /// Keep the native curve evaluation available for deferred coordinate construction.
+    Parametric(
+        /// Native curve, selected parameter and success cache.
+        RetainedRationalPointParametricSource,
+    ),
 }
 
+/// Homogeneous power-basis description of a point with its selected parameter.
 #[derive(Debug, PartialEq)]
 struct RetainedRationalPointExpression {
+    /// Curve-side isolator shared by the two coordinates.
     parameter: BezierAlgebraicParameter2,
+    /// Numerator of the horizontal coordinate, in ascending powers.
     x_numerator: Vec<Real>,
+    /// Numerator of the vertical coordinate, in ascending powers.
     y_numerator: Vec<Real>,
+    /// Common weight whose value at the selected parameter must be nonzero.
     denominator: Vec<Real>,
 }
 
+/// A point evaluated on its original rational Bézier, with an optional cached image.
 #[derive(Debug)]
 struct RetainedRationalPointParametricSource {
+    /// Curve whose homogeneous coordinate maps define the point.
     curve: RationalBezier2,
+    /// Selection on the curve identifying the evaluation site.
     parameter: BezierAlgebraicParameter2,
+    /// First successfully resolved image. Failed attempts leave the cache available for retry.
     resolved: OnceLock<RationalBezierAlgebraicPointImage2>,
 }
 
+/// Evaluate point predicates in a common parameter field after deciding the sign of its weight.
 pub(crate) struct RationalBezierAlgebraicPointPredicate2<'a> {
+    /// Image whose defining map and parameter supply the predicate inputs.
     image: &'a RationalBezierAlgebraicPointImage2,
+    /// Solver representation of the common source root.
     root: &'a AlgebraicRootRepresentation,
+    /// Borrowed horizontal numerator in ascending powers of the source.
     x_numerator: &'a [Real],
+    /// Borrowed vertical numerator in ascending powers of the source.
     y_numerator: &'a [Real],
+    /// Weight used for both coordinates and to clear denominators.
     denominator: &'a [Real],
+    /// Parameter used to sign the resulting polynomial, after a strict refinement attempt.
     parameter: BezierParameter2,
+    /// Nonzero weight sign needed to recover geometric signs after clearing the denominator.
     denominator_sign: RealSign,
 }
 
 impl PartialEq for RetainedRationalPointParametricSource {
+    /// Compare the source curve and selected parameter independently of cached evaluation.
     fn eq(&self, other: &Self) -> bool {
         self.curve == other.curve && self.parameter == other.parameter
     }
 }
 
 impl PartialEq for RationalBezierAlgebraicPointImage2 {
+    /// Compare shared storage first, then the parameter and active point definition structurally.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }
@@ -664,10 +745,12 @@ impl RationalBezierAlgebraicPointImage2 {
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
+    /// Key the live image allocation for replay graph deduplication during its lifetime.
     pub(crate) fn replay_storage_key(&self) -> *const () {
         Arc::as_ptr(&self.data).cast()
     }
 
+    /// Associate two completed coordinate projections with their common source root.
     fn from_coordinates(
         parameter: AlgebraicRootRepresentation,
         x: BezierAlgebraicRationalCoordinateImage,
@@ -728,6 +811,7 @@ impl RationalBezierAlgebraicPointImage2 {
         }
     }
 
+    /// Borrow the joint coordinate expression when it is the stored definition.
     fn retained_expression(&self) -> Option<&RetainedRationalPointExpression> {
         match &self.data.definition {
             RationalPointDefinition::Expression { expression, .. } => Some(expression),
@@ -735,6 +819,7 @@ impl RationalBezierAlgebraicPointImage2 {
         }
     }
 
+    /// Borrow the original rational curve and evaluation site for a deferred image.
     fn parametric_source(&self) -> Option<&RetainedRationalPointParametricSource> {
         match &self.data.definition {
             RationalPointDefinition::Parametric(source) => Some(source),
@@ -742,6 +827,8 @@ impl RationalBezierAlgebraicPointImage2 {
         }
     }
 
+    /// Resolve a native curve evaluation on demand and cache its first successful image. An
+    /// unsuccessful evaluation can be retried.
     #[inline(never)]
     pub(crate) fn resolved(&self, policy: &CurveContext) -> Option<&Self> {
         let Some(source) = self.parametric_source() else {
@@ -791,6 +878,7 @@ impl RationalBezierAlgebraicPointImage2 {
         ])
     }
 
+    /// Bound a deferred point by the source subcurve on the current parameter isolator.
     pub(crate) fn parametric_source_bounds(
         &self,
         policy: &CurveContext,
@@ -798,6 +886,8 @@ impl RationalBezierAlgebraicPointImage2 {
         self.parametric_source_bounds_refined(0, policy)
     }
 
+    /// Refine the isolator up to the requested step count and bound the corresponding subcurve.
+    /// Propagate uncertain bounds and return None for other point definitions.
     pub(crate) fn parametric_source_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -845,6 +935,8 @@ impl RationalBezierAlgebraicPointImage2 {
         Some(Self::from_coordinates(self.data.parameter.clone(), x, y))
     }
 
+    /// Prove equality on identical curve selections or inequality on disjoint selections of a curve
+    /// with a certified injective axis.
     pub(crate) fn same_injective_parametric_source_point(
         &self,
         other: &Self,
@@ -935,6 +1027,7 @@ impl RationalBezierAlgebraicPointImage2 {
         }
     }
 
+    /// Borrow the original curve and selected parameter when the native evaluation was retained.
     pub(crate) fn native_curve_evaluation(
         &self,
     ) -> Option<(&RationalBezier2, &BezierAlgebraicParameter2)> {
@@ -1338,6 +1431,8 @@ impl RationalBezierAlgebraicPointImage2 {
         coordinate.representation()?.exact_point_witness().cloned()
     }
 
+    /// Prepare coordinate numerators, a common root and the weight sign. A pole is an invalid
+    /// parameter and an unresolved weight sign propagates its uncertainty.
     pub(crate) fn predicate_evaluator<'a>(
         &'a self,
         policy: &CurveContext,
@@ -1374,6 +1469,8 @@ impl RationalBezierAlgebraicPointImage2 {
         ))
     }
 
+    /// Pull a bivariate rational query back through the point's homogeneous map. The resulting form
+    /// is evaluated at the selected parameter on the horizontal axis.
     pub(crate) fn rational_query_source(
         &self,
         numerator: &hypersolve::BivariatePolynomial,
@@ -1413,6 +1510,7 @@ impl RationalBezierAlgebraicPointImage2 {
 }
 
 impl RationalBezierAlgebraicPointPredicate2<'_> {
+    /// Sign a polynomial numerator at the retained parameter and correct for the denominator sign.
     fn geometric_sign(
         &self,
         coefficients: Vec<Real>,
@@ -1426,6 +1524,7 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
         }))
     }
 
+    /// Compare one Cartesian coordinate with a scalar by selecting its corresponding linear form.
     pub(crate) fn coordinate_order_to_real(
         &self,
         use_x: bool,
@@ -1442,6 +1541,8 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
         )
     }
 
+    /// Compare a linear combination of the coordinates with a scalar by signing the difference
+    /// after clearing the shared denominator.
     pub(crate) fn linear_order_to_real(
         &self,
         x_factor: &Real,
@@ -1485,26 +1586,33 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
             }))
     }
 
+    /// Borrow the solver root defining the field in which the coordinate maps are evaluated.
     pub(crate) const fn retained_root(&self) -> &AlgebraicRootRepresentation {
         self.root
     }
 
+    /// Borrow the source point so a predicate consumer can retain its construction identity.
     pub(crate) const fn point_image(&self) -> &RationalBezierAlgebraicPointImage2 {
         self.image
     }
 
+    /// Borrow the parameter used for polynomial sign queries.
     pub(crate) const fn retained_parameter(&self) -> &BezierParameter2 {
         &self.parameter
     }
 
+    /// Return the established weight sign for clearing this point's denominator.
     pub(crate) const fn denominator_sign(&self) -> RealSign {
         self.denominator_sign
     }
 
+    /// Borrow both coordinate numerators and their shared weight in ascending powers.
     pub(crate) const fn coordinate_polynomials(&self) -> (&[Real], &[Real], &[Real]) {
         (self.x_numerator, self.y_numerator, self.denominator)
     }
 
+    /// Sign a linear form on a supplied homogeneous point minus the same form on this image. The
+    /// caller supplies the nonzero sign of the first point's weight.
     pub(crate) fn homogeneous_linear_difference_sign(
         &self,
         x_numerator: &Real,
@@ -1557,6 +1665,8 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
         }))
     }
 
+    /// Classify the point relative to the directed line from start to end by signing its cleared
+    /// orientation determinant.
     pub(crate) fn oriented_line_side(
         &self,
         start: &Point2,
@@ -1598,6 +1708,8 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
     }
 }
 
+/// Return an available curve-side parameter only when it can serve both images. Compare retained
+/// selections or their represented roots under the requested policy.
 fn shared_image_parameter<'a>(
     first_parameter: Option<&'a BezierAlgebraicParameter2>,
     first_root: &AlgebraicRootRepresentation,
@@ -1655,39 +1767,59 @@ fn shared_image_parameter<'a>(
 /// blockers remain in [`Classification`] instead of becoming tangent values.
 #[derive(Clone, Debug)]
 pub(crate) struct RationalBezierAlgebraicTangentImage2 {
+    /// Shared derivative definition and its source selection.
     data: Arc<RationalBezierAlgebraicTangentImageData>,
 }
 
+/// Bind the derivative components to the root at which the chart was differentiated.
 #[derive(Debug, PartialEq)]
 struct RationalBezierAlgebraicTangentImageData {
+    /// Solver-side root selected for evaluation of the derivative.
     parameter: AlgebraicRootRepresentation,
+    /// Construction that supplies both components of the derivative vector.
     definition: RationalTangentDefinition,
 }
 
+/// Store projected derivative coordinates or their joint rational expression at the source.
 #[derive(Debug, PartialEq)]
 enum RationalTangentDefinition {
+    /// Both derivative components have independent coordinate-image evidence.
     Coordinates {
+        /// Projected horizontal derivative component.
         dx: BezierAlgebraicRationalCoordinateImage,
+        /// Projected vertical derivative component.
         dy: BezierAlgebraicRationalCoordinateImage,
     },
-    Expression(RetainedRationalTangentExpression),
+    /// Keep the derivative as a rational map in the original parameter field.
+    Expression(
+        /// Shared source and the two derivative numerator functions over their common weight.
+        RetainedRationalTangentExpression,
+    ),
 }
 
+/// Two derivative components expressed over one nonzero denominator at a selected parameter.
 #[derive(Debug, PartialEq)]
 struct RetainedRationalTangentExpression {
+    /// Curve-side parameter at which the derivative is evaluated.
     parameter: BezierAlgebraicParameter2,
+    /// Horizontal derivative numerator in ascending powers.
     dx_numerator: Vec<Real>,
+    /// Vertical derivative numerator in ascending powers.
     dy_numerator: Vec<Real>,
+    /// Shared denominator, including weight powers introduced by differentiation.
     denominator: Vec<Real>,
 }
 
 impl PartialEq for RationalBezierAlgebraicTangentImage2 {
+    /// Compare shared storage first, then source and derivative definitions structurally.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }
 }
 
 impl RationalBezierAlgebraicTangentImage2 {
+    /// Return the scaled derivative as an exact point. Evaluate an explicit scalar directly or
+    /// construct the coordinate images over the selected field.
     pub(crate) fn coordinate_image(
         &self,
         scale: &Real,
@@ -1733,6 +1865,7 @@ impl RationalBezierAlgebraicTangentImage2 {
         }
     }
 
+    /// Share the source root and completed derivative definition across tangent clones.
     fn new(parameter: AlgebraicRootRepresentation, definition: RationalTangentDefinition) -> Self {
         Self {
             data: Arc::new(RationalBezierAlgebraicTangentImageData {
@@ -1775,6 +1908,7 @@ impl RationalBezierAlgebraicTangentImage2 {
         }
     }
 
+    /// Borrow the joint derivative expression when coordinate projections were deferred.
     fn retained_expression(&self) -> Option<&RetainedRationalTangentExpression> {
         match &self.data.definition {
             RationalTangentDefinition::Coordinates { .. } => None,
@@ -1789,12 +1923,15 @@ impl RationalBezierAlgebraicTangentImage2 {
             .map(|expression| &expression.parameter)
     }
 
+    /// Expose the retained derivative polynomials to tests that require the expression form.
     #[cfg(test)]
     pub(crate) fn retained_coordinate_polynomials(&self) -> Option<(&[Real], &[Real], &[Real])> {
         self.retained_expression()
             .map(|_| self.coordinate_polynomials())
     }
 
+    /// Borrow both derivative numerators and their shared denominator from the active
+    /// representation.
     pub(crate) fn coordinate_polynomials(&self) -> (&[Real], &[Real], &[Real]) {
         match &self.data.definition {
             // The coordinate-pair constructor retains the same source
@@ -1939,6 +2076,8 @@ impl RationalBezierAlgebraicTangentImage2 {
         ))
     }
 
+    /// Sign one derivative component at the selected parameter or compare its projected coordinate
+    /// to zero. A proved pole in a retained expression is an invalid parameter.
     pub(crate) fn coordinate_sign(
         &self,
         use_x: bool,
@@ -2198,6 +2337,7 @@ impl RationalQuadraticBezier2 {
         Ok(images)
     }
 }
+/// Project polynomial point coordinates using the constant denominator one.
 fn point_image(
     parameter: &BezierAlgebraicParameter2,
     coefficients: CoordinatePolynomials,
@@ -2214,6 +2354,8 @@ fn point_image(
     )
 }
 
+/// Validate the source root and construct a rational point using the certified stages of the
+/// context.
 fn rational_point_image(
     parameter: &BezierAlgebraicParameter2,
     coefficients: RationalCoordinatePolynomials,
@@ -2229,6 +2371,8 @@ fn rational_point_image(
     )
 }
 
+/// Build the point from two projected roots or a jointly retained non-pole expression, propagating
+/// a failed pair's uncertainty.
 fn rational_point_image_with_parameter_representation(
     parameter: &BezierAlgebraicParameter2,
     parameter_root: AlgebraicRootRepresentation,
@@ -2267,6 +2411,8 @@ fn rational_point_image_with_parameter_representation(
     }
 }
 
+/// Reduce the homogeneous coordinate polynomials at the selected parameter. Install and validate an
+/// exact point witness when available before constructing the image.
 pub(crate) fn rational_point_image_from_power_basis(
     parameter: &BezierAlgebraicParameter2,
     x_numerator: Vec<Real>,
@@ -2302,6 +2448,8 @@ pub(crate) fn rational_point_image_from_power_basis(
     )
 }
 
+/// Build derivative images in increasing order through the requested maximum. Differentiate the
+/// original chart and reduce only the resulting field values.
 pub(crate) fn rational_derivative_images_from_power_basis(
     parameter: &BezierAlgebraicParameter2,
     x_numerator: Vec<Real>,
@@ -2424,6 +2572,8 @@ pub(crate) fn map_rational_derivatives_from_power_basis<T, E>(
     Ok(Classification::Decided(images))
 }
 
+/// Return the remainder modulo the selected parameter polynomial when certified. Keep the original
+/// coefficients if reduction is undecided.
 fn reduce_algebraic_image_polynomial(
     parameter: &BezierAlgebraicParameter2,
     coefficients: Vec<Real>,
@@ -2438,6 +2588,7 @@ fn reduce_algebraic_image_polynomial(
     }
 }
 
+/// Project a polynomial tangent vector with a unit denominator for both components.
 fn tangent_image(
     parameter: &BezierAlgebraicParameter2,
     coefficients: CoordinatePolynomials,
@@ -2452,6 +2603,8 @@ fn tangent_image(
     )
 }
 
+/// Build the derivative from a coordinate pair under strict predicates or retain the joint
+/// expression when its nonzero denominator can be established.
 fn rational_tangent_image(
     parameter: &BezierAlgebraicParameter2,
     coefficients: RationalTangentPolynomials,
@@ -2490,6 +2643,8 @@ fn rational_tangent_image(
     ))
 }
 
+/// Reduce the two derivative numerators and denominator at the selected source before constructing
+/// their finite tangent image.
 pub(crate) fn rational_tangent_image_from_power_basis(
     parameter: &BezierAlgebraicParameter2,
     dx_numerator: Vec<Real>,
@@ -2512,19 +2667,33 @@ pub(crate) fn rational_tangent_image_from_power_basis(
     )
 }
 
+/// Outcome of constructing two coordinate maps over the same source and denominator.
 enum RationalCoordinateImagePair {
+    /// Both component projections produced a represented root.
     Transformed {
+        /// First coordinate with its rational map and projection report.
         first: BezierAlgebraicRationalCoordinateImage,
+        /// Second coordinate with its rational map and projection report.
         second: BezierAlgebraicRationalCoordinateImage,
     },
+    /// Keep the original coordinate maps after establishing that the common denominator is nonzero.
     Retained {
+        /// First retained numerator over the selected parameter.
         first_numerator: Vec<Real>,
+        /// Second retained numerator over the selected parameter.
         second_numerator: Vec<Real>,
+        /// Common denominator signed at the source before retention.
         denominator: Vec<Real>,
     },
-    Failed(UncertaintyReason),
+    /// Uncertainty preventing construction of the finite coordinate pair.
+    Failed(
+        /// Reason the coordinate pair could not be constructed or retained.
+        UncertaintyReason,
+    ),
 }
 
+/// Project two maps together under certified predicates. Propagate work exhaustion and require a
+/// nonzero weight before retaining an unprojected pair.
 fn rational_coordinate_image_pair(
     parameter: &BezierAlgebraicParameter2,
     parameter_root: &AlgebraicRootRepresentation,
@@ -2586,6 +2755,8 @@ fn rational_coordinate_image_pair(
     }
 }
 
+/// Copy the curve's certified root selection into solver form and refresh its local validation
+/// report.
 pub(crate) fn parameter_representation(
     parameter: &BezierAlgebraicParameter2,
     policy: &CurveContext,
@@ -2631,6 +2802,8 @@ pub(crate) fn certified_parameter_representation(
     }
 }
 
+/// Replace the stored validation status by replaying the current polynomial, bounds and optional
+/// witness.
 fn validate_parameter_representation(
     representation: &mut AlgebraicRootRepresentation,
     policy: &CurveContext,
@@ -2639,6 +2812,7 @@ fn validate_parameter_representation(
         validate_algebraic_root_representation(representation, policy.predicate_policy());
 }
 
+/// Expand the quadratic Bernstein controls on both axes into ascending power coefficients.
 fn quadratic_point_coefficients(curve: &QuadraticBezier2) -> CoordinatePolynomials {
     CoordinatePolynomials {
         x: quadratic_bernstein_to_power([curve.start().x(), curve.control().x(), curve.end().x()])
@@ -2648,6 +2822,7 @@ fn quadratic_point_coefficients(curve: &QuadraticBezier2) -> CoordinatePolynomia
     }
 }
 
+/// Form the linear derivative on each axis from successive quadratic control differences.
 fn quadratic_tangent_coefficients(curve: &QuadraticBezier2) -> CoordinatePolynomials {
     let two = Real::from(2_i8);
     CoordinatePolynomials {
@@ -2666,6 +2841,7 @@ fn quadratic_tangent_coefficients(curve: &QuadraticBezier2) -> CoordinatePolynom
     }
 }
 
+/// Convert the two cubic Bernstein coordinate functions to the power basis.
 fn cubic_point_coefficients(curve: &CubicBezier2) -> CoordinatePolynomials {
     let three = Real::from(3_i8);
     CoordinatePolynomials {
@@ -2686,10 +2862,12 @@ fn cubic_point_coefficients(curve: &CubicBezier2) -> CoordinatePolynomials {
     }
 }
 
+/// Differentiate the cubic's power coefficients componentwise.
 fn cubic_tangent_coefficients(curve: &CubicBezier2) -> CoordinatePolynomials {
     derivative_polynomials(cubic_point_coefficients(curve))
 }
 
+/// Expand the two weighted coordinate numerators and weight of a rational quadratic Bézier.
 fn rational_point_coefficients(curve: &RationalQuadraticBezier2) -> RationalCoordinatePolynomials {
     let weighted_x = [
         curve.start().x() * curve.start_weight(),
@@ -2713,10 +2891,14 @@ fn rational_point_coefficients(curve: &RationalQuadraticBezier2) -> RationalCoor
     }
 }
 
+/// Return the constant and linear coefficients of a quadratic Bézier derivative on one axis, with
+/// two supplied as an exact scalar.
 fn quadratic_derivative_coefficients(p0: &Real, p1: &Real, p2: &Real, two: &Real) -> Vec<Real> {
     vec![two * &(p1 - p0), two * &(p0 - &(two * p1) + p2)]
 }
 
+/// Return the coefficients of a cubic Bernstein coordinate in ascending powers using its endpoint
+/// and interior controls.
 fn cubic_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real, three: &Real) -> Vec<Real> {
     vec![
         p0.clone(),
@@ -2726,6 +2908,7 @@ fn cubic_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real, three: &
     ]
 }
 
+/// Differentiate the two polynomial components with respect to their common parameter.
 fn derivative_polynomials(polynomials: CoordinatePolynomials) -> CoordinatePolynomials {
     CoordinatePolynomials {
         x: polynomial_derivative(&polynomials.x),
@@ -2733,6 +2916,7 @@ fn derivative_polynomials(polynomials: CoordinatePolynomials) -> CoordinatePolyn
     }
 }
 
+/// Multiply every power coefficient by the supplied exact scalar, retaining degree slots.
 fn scale_polynomial(coefficients: &[Real], scale: Real) -> Vec<Real> {
     coefficients
         .iter()
@@ -2740,22 +2924,33 @@ fn scale_polynomial(coefficients: &[Real], scale: Real) -> Vec<Real> {
         .collect()
 }
 
+/// Power-basis coordinates of a polynomial point or derivative vector.
 #[derive(Clone, Debug)]
 struct CoordinatePolynomials {
+    /// Horizontal power coefficients in ascending parameter degree.
     x: Vec<Real>,
+    /// Vertical power coefficients in ascending parameter degree.
     y: Vec<Real>,
 }
 
+/// Homogeneous power-basis coordinates of a rational point before selection on the source.
 #[derive(Clone, Debug)]
 struct RationalCoordinatePolynomials {
+    /// Weighted horizontal numerator in ascending powers.
     x_numerator: Vec<Real>,
+    /// Weighted vertical numerator in ascending powers.
     y_numerator: Vec<Real>,
+    /// Weight shared by both coordinate functions.
     denominator: Vec<Real>,
 }
 
+/// Homogeneous coefficients of a derivative vector at any requested derivative order.
 #[derive(Clone, Debug)]
 pub(crate) struct RationalTangentPolynomials {
+    /// Numerator of the horizontal derivative component.
     pub(crate) dx_numerator: Vec<Real>,
+    /// Numerator of the vertical derivative component.
     pub(crate) dy_numerator: Vec<Real>,
+    /// Shared weight power required by the derivative quotient.
     pub(crate) denominator: Vec<Real>,
 }

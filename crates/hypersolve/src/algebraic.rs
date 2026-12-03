@@ -36,8 +36,7 @@ use crate::{
 pub enum AlgebraicRootValidationStatus {
     /// The representation is structurally valid.
     Valid,
-    /// The coefficient vector is empty, constant, or has no certifiably
-    /// nonzero leading coefficient.
+    /// The coefficient vector is empty, constant, or has a certified zero leading coefficient.
     InvalidPolynomial,
     /// The interval endpoints are ordered incorrectly.
     InvalidInterval,
@@ -63,7 +62,7 @@ pub enum AlgebraicRootComparisonStatus {
     /// The isolating intervals overlap, so this narrow comparison could not
     /// decide without further refinement or algebraic-number arithmetic.
     OverlappingIntervals,
-    /// Exact endpoint comparison did not decide under the supplied policy.
+    /// Strict replay could not establish an input witness, or the certified comparison could not order the values.
     Undecided,
 }
 
@@ -557,7 +556,10 @@ pub fn validate_algebraic_root_representation(
 /// package. Both cached-valid payloads are replayed under [`PredicatePolicy::STRICT`]
 /// before ordering uses the certified portion of the requested policy. It certifies order when
 /// exact point witnesses compare directly or when the effective isolating
-/// intervals are disjoint; a point witness supersedes its stored outer bounds.
+/// intervals are disjoint. A point witness supersedes its stored outer bounds.
+/// Interval-only inputs require an upstream isolation proof as described by
+/// [`AlgebraicRootRepresentation::has_valid_local_evidence`]. An unresolved strict
+/// point-witness replay yields [`AlgebraicRootComparisonStatus::Undecided`].
 /// Nested singleton isolators of the same polynomial certify equality,
 /// independently of their source metadata. Positive-width intervals own
 /// `(lower, upper]`; a point at an excluded lower endpoint is a different root.
@@ -571,9 +573,9 @@ pub fn compare_algebraic_root_representations(
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> AlgebraicRootComparisonReport {
-    if !algebraic_root_comparison_inputs_replay_strictly(left, right) {
+    if let Err(status) = replay_root_comparison_inputs(left, right) {
         return algebraic_comparison_report(
-            AlgebraicRootComparisonStatus::InvalidEvidence,
+            status,
             None,
             Some(
                 "both algebraic roots must replay valid local evidence before comparison"
@@ -715,10 +717,10 @@ pub fn compare_algebraic_root_representations_with_refinement(
     mut config: AlgebraicRootRefinementComparisonConfig,
 ) -> AlgebraicRootRefinementComparisonReport {
     config.policy = config.policy.certified_only();
-    if !algebraic_root_comparison_inputs_replay_strictly(left, right) {
+    if let Err(status) = replay_root_comparison_inputs(left, right) {
         return algebraic_refinement_comparison_report(
             algebraic_comparison_report(
-                AlgebraicRootComparisonStatus::InvalidEvidence,
+                status,
                 None,
                 Some(
                     "both algebraic roots must replay valid local evidence before refinement"
@@ -847,9 +849,9 @@ pub fn compare_algebraic_root_representations_by_difference(
     mut config: AlgebraicRootRefinementComparisonConfig,
 ) -> AlgebraicRootDifferenceComparisonReport {
     config.policy = config.policy.certified_only();
-    if !algebraic_root_comparison_inputs_replay_strictly(left, right) {
+    if let Err(status) = replay_root_comparison_inputs(left, right) {
         let comparison = algebraic_comparison_report(
-            AlgebraicRootComparisonStatus::InvalidEvidence,
+            status,
             None,
             Some(
                 "both algebraic roots must replay valid local evidence before difference comparison"
@@ -1050,9 +1052,7 @@ pub fn translated_algebraic_root_difference(
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Option<Real> {
-    if !algebraic_root_comparison_inputs_replay_strictly(left, right) {
-        return None;
-    }
+    replay_root_comparison_inputs(left, right).ok()?;
     let left_coefficients = &left.polynomial_coefficients;
     let right_coefficients = &right.polynomial_coefficients;
     if left_coefficients.len() != right_coefficients.len() || left_coefficients.len() < 2 {
@@ -1099,10 +1099,8 @@ pub fn algebraic_root_affine_relation(
     let policy = PredicatePolicy::STRICT;
     let left_coefficients = &left.polynomial_coefficients;
     let right_coefficients = &right.polynomial_coefficients;
-    if !algebraic_root_comparison_inputs_replay_strictly(left, right)
-        || left_coefficients.len() != right_coefficients.len()
-        || left_coefficients.len() < 2
-    {
+    replay_root_comparison_inputs(left, right).ok()?;
+    if left_coefficients.len() != right_coefficients.len() || left_coefficients.len() < 2 {
         return None;
     }
 
@@ -1390,15 +1388,23 @@ pub(super) fn strict_root_payload_validity(root: &AlgebraicRootRepresentation) -
 }
 
 #[inline]
-/// Require both saved admissions and strict replay of their current payloads before comparing selections.
-fn algebraic_root_comparison_inputs_replay_strictly(
+/// Check both saved admissions, then replay the left and right payloads in order.
+/// A refuted payload and an unresolved strict proof have distinct comparison outcomes.
+fn replay_root_comparison_inputs(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
-) -> bool {
-    left.is_valid()
-        && right.is_valid()
-        && algebraic_root_payload_replays_strictly(left)
-        && algebraic_root_payload_replays_strictly(right)
+) -> Result<(), AlgebraicRootComparisonStatus> {
+    if !left.is_valid() || !right.is_valid() {
+        return Err(AlgebraicRootComparisonStatus::InvalidEvidence);
+    }
+    for root in [left, right] {
+        match strict_root_payload_validity(root) {
+            Some(true) => {}
+            Some(false) => return Err(AlgebraicRootComparisonStatus::InvalidEvidence),
+            None => return Err(AlgebraicRootComparisonStatus::Undecided),
+        }
+    }
+    Ok(())
 }
 
 /// Compare rational scalars directly, otherwise ask the scalar policy for an
