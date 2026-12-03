@@ -87,6 +87,25 @@ jobs:
           ARGS: ${{ matrix.args }}
           HYPERDRC_REQUIRE_COMPLEX_FIXTURES: "1"
         run: cargo test --locked -p "${CRATE}" ${ARGS}
+      - name: Install Node for WASI range tests
+        if: matrix.crate == 'hyperbrep'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - name: Test range projection budgets and in-process property cases on WASI
+        if: matrix.crate == 'hyperbrep'
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ../hyperlattice-interval/conformance/run-wasi-test.mjs
+        run: |
+          rustup target add wasm32-wasip1
+          cargo test --locked -p hypercurve -p hyperbrep --features interval-ranges \
+            --target wasm32-wasip1 --lib --test interval_ranges -- --test-threads=1 \
+            native_box_projection empty_outside_and_unsupported_inputs \
+            spatial_exclusion_preserves_touching integer_prism_booleans_obey_exact_volume_identities
+      - name: Check the range benchmarks’ sample schedule
+        if: matrix.crate == 'hyperbrep'
+        run: cargo test --locked -p perf-atlas --doc sample_indices
       - name: Replay the lookahead schedule example
         if: matrix.crate == 'hyperpath'
         run: cargo run --locked -p hyperpath --example certified_schedule

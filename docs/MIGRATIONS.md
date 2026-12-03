@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Empty native range boxes (2026-12-03)
+
+Projecting an already-certified empty rational Bézier curve or tensor-surface
+range to native bounds now succeeds with zero endpoint entries, one graph
+work unit and zero dyadic work. The result borrows the original evidence and
+its `bounds()` returns `None`. A zero work allowance returns `WorkExhausted`.
+Previously, the absent box could report `SizeExhausted` at entry limits below
+four for curves or six for surfaces. Consumers that retry on size exhaustion
+can use the completed empty result directly.
+
 ## Radius domain for sketch arc lengths (2026-12-03)
 
 Minor-arc length, selected sweep length and workplane-projected sweep length

@@ -2196,7 +2196,10 @@ impl SketchLoweringReport {
 
 /// Authored parameters, entities and constraints in insertion order. Handles
 /// are indices relative to this sketch. A handle from another sketch can name
-/// an unrelated item at the same position. Names serve as labels.
+/// an unrelated item at the same position. Names serve as labels. Each table’s
+/// highest representable index is `u32::MAX`. Insertion currently casts the
+/// table length to `u32`; exceeding that index can reuse an earlier handle on
+/// a 64-bit host. Compound constructors can append several parameters.
 ///
 /// Entity constructors retain their supplied handles. Lowering resolves the
 /// references needed for each constraint and records failures in the report.
@@ -2530,7 +2533,8 @@ impl SketchSolveProblem {
         true
     }
 
-    /// Add a point coincidence constraint.
+    /// Require two points of equal dimension to coincide. Lowering emits one coordinate difference per
+    /// axis in XY or XYZ order.
     pub fn add_points_coincident(
         &mut self,
         name: impl Into<String>,
@@ -2540,13 +2544,9 @@ impl SketchSolveProblem {
         incidence::points_coincident(self, name, a, b).handle
     }
 
-    /// Add a point-to-point distance constraint.
-    ///
-    /// The lowered residual uses `|a-b|^2 - d^2`, following the common CAD
-    /// solver practice of keeping distance constraints polynomial when the
-    /// sign of the distance parameter is separately modeled. Exact replay then
-    /// certifies the polynomial residual instead of trusting a square-root
-    /// approximation; see the exact-decision discipline for the construction/proof split.
+    /// Compare point separation with the magnitude of a distance parameter. The points must have the
+    /// same dimension. Exact replay uses the squared equality. The optional square-root proposal
+    /// subtracts the signed parameter, so the two forms can differ at a negative binding.
     pub fn add_point_point_distance(
         &mut self,
         name: impl Into<String>,
@@ -2557,12 +2557,9 @@ impl SketchSolveProblem {
         distance::point_point_distance(self, name, a, b, distance).handle
     }
 
-    /// Add a bounded point-to-point distance constraint.
-    ///
-    /// Lowering emits `|a-b|^2 - lower^2 >= 0` and/or
-    /// `|a-b|^2 - upper^2 <= 0` after exact bound validation. The validation is
-    /// report-bearing because squaring an invalid negative bound would hide a
-    /// modeling error.
+    /// Bound the separation of two points of equal dimension. Lowering checks the structural signs of
+    /// the bounds and their order before squaring, and distinguishes invalid bounds from unresolved
+    /// signs. Omitting both bounds retains the validated operands as a reference-only row.
     pub fn add_point_point_distance_range(
         &mut self,
         name: impl Into<String>,
@@ -2574,10 +2571,9 @@ impl SketchSolveProblem {
         distance::point_point_distance_range(self, name, a, b, lower, upper).handle
     }
 
-    /// Add a bounded workplane-projected distance relation between two 3D points.
-    ///
-    /// Lowering validates exact nonnegative/ordered bounds before emitting the
-    /// workplane unit guard and projected squared-distance inequalities.
+    /// Bound the UV separation of two spatial points. Each present bound contributes an inclusive
+    /// squared inequality after the unit-frame equality. With neither bound, lowering validates the
+    /// frame and points and retains a reference-only row.
     pub fn add_projected_point_point_distance_range(
         &mut self,
         name: impl Into<String>,
@@ -2591,11 +2587,9 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add a workplane-projected point-to-point distance constraint.
-    ///
-    /// The retained relation lowers to an exact unit-workplane guard and a
-    /// squared projected-distance row. Candidate replay therefore proves the
-    /// projection algebra instead of relying on lossy workplane coordinates.
+    /// Compare the UV separation of two spatial points with the magnitude of a distance parameter.
+    /// Replay checks the unit quaternion and squared length. The optional square-root proposal
+    /// subtracts the signed parameter.
     pub fn add_projected_point_point_distance(
         &mut self,
         name: impl Into<String>,
@@ -2607,7 +2601,9 @@ impl SketchSolveProblem {
         distance::projected_point_point_distance(self, name, workplane, a, b, distance).handle
     }
 
-    /// Add projected point-pair distance to circle/arc radius equality.
+    /// Compare the UV separation of two spatial points with the magnitude of a planar circle or arc’s
+    /// radius parameter. Replay checks the unit frame and the squared values. A radius sign or arc
+    /// endpoint incidence requires a separate obligation.
     pub fn add_projected_point_radius_equality3(
         &mut self,
         name: impl Into<String>,
@@ -2633,10 +2629,8 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add equality between two retained workplane-projected point distances.
-    ///
-    /// Lowering emits the unit-workplane guard and a single exact polynomial
-    /// row comparing the two squared projected point-pair distances.
+    /// Equate the UV lengths of two spatial point-pair displacements. After checking the unit frame,
+    /// replay compares squared lengths. Independent components along the workplane normal may differ.
     pub fn add_projected_equal_point_point_distances3(
         &mut self,
         name: impl Into<String>,
@@ -2679,10 +2673,8 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a workplane-projected equal-length constraint for two 3D lines.
-    ///
-    /// The retained relation lowers to a unit-workplane guard and the exact
-    /// squared projected line-length equality polynomial.
+    /// Equate the projected lengths of two spatial segments. Replay checks the shared unit frame and
+    /// compares the squared UV displacements, including zero lengths.
     pub fn add_projected_equal_length_lines3(
         &mut self,
         name: impl Into<String>,
@@ -2693,7 +2685,9 @@ impl SketchSolveProblem {
         distance::projected_equal_length_lines3(self, name, workplane, a, b).handle
     }
 
-    /// Add a workplane-projected line-length to circle/arc radius equality.
+    /// Compare a spatial segment’s projected length with the magnitude of a planar circle or arc’s
+    /// radius. Replay checks the unit frame and squared values. The relation only consumes the radius
+    /// from the curve.
     pub fn add_projected_line_radius_equality3(
         &mut self,
         name: impl Into<String>,
@@ -2704,10 +2698,9 @@ impl SketchSolveProblem {
         distance::projected_line_radius_equality3(self, name, workplane, line, curve).handle
     }
 
-    /// Add a bounded workplane-projected length constraint for one 3D line.
-    ///
-    /// The retained relation lowers to a unit-workplane guard and exact
-    /// squared projected line-length inequalities after bound validation.
+    /// Bound the UV length of a spatial segment. Lowering validates structural bound signs and order
+    /// before emitting a unit-frame equality and inclusive squared inequalities. An unrestricted range
+    /// validates the frame and segment references.
     pub fn add_projected_line_length_range3(
         &mut self,
         name: impl Into<String>,

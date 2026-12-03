@@ -1,17 +1,22 @@
+//! Exercise the native tensor cache, exact replay and dispatch before and after range preparation.
 use super::*;
 use crate::{ArchiveLimits, ArenaModelBuilder, ImportedModel};
 use hyperlattice::Matrix4;
 use std::sync::Arc;
 
+/// Give one tensor preparation or query fresh entry and structural work limits.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Allow bounded exact dyadic stages for an independent range query.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct closed UV or coordinate bounds from two ordered dyadic mantissas.
 fn d(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
 }
+/// Represent (u,2v,uv) with unit weights and a two-by-two tensor net.
 fn patch() -> Surface {
     Surface::rational_bezier(
         vec![
@@ -28,6 +33,7 @@ fn patch() -> Surface {
     )
     .unwrap()
 }
+/// Borrow the rational Bézier data to observe the homogeneous-control cache for this tensor fixture.
 fn native(source: &Surface) -> &RationalBezierSurface {
     let SurfaceGeometry::RationalBezier(surface) = &source.data.geometry else {
         panic!("tensor fixture")
@@ -35,6 +41,7 @@ fn native(source: &Surface) -> &RationalBezierSurface {
     surface
 }
 
+/// Check cache identity across preparation, mid-build exhaustion, cancellation and later native evaluation.
 #[test]
 fn cold_warm_failed_and_cancelled_preparation_preserve_native_cache_identity() {
     let source = patch();
@@ -90,6 +97,7 @@ fn cold_warm_failed_and_cancelled_preparation_preserve_native_cache_identity() {
     );
 }
 
+/// Compare the transformed chart and its exact reconstruction with the independently mapped point and partial vectors.
 #[test]
 fn affine_transform_reversal_and_exact_reconstruction_feed_the_next_range_query() {
     // Anisotropic affine map (x,y,z)->(2x+3,-y+4,3z-1).
@@ -132,9 +140,11 @@ fn affine_transform_reversal_and_exact_reconstruction_feed_the_next_range_query(
     }
 }
 
+/// Send a subdivided tensor through a native archive and rederive coordinates, partials and box corners in the child process.
 #[test]
 fn fresh_process_native_archive_replay_rebuilds_surface_and_range_authority() {
     use std::io::{Read, Write};
+    /// Signals that the test must read the native archive from standard input.
     const KEY: &str = "HYPERBREP_INTERVAL_SURFACE_REPLAY_CHILD";
     if std::env::var_os(KEY).is_none() {
         let half = (Real::one() / Real::from(2)).unwrap();
@@ -206,10 +216,12 @@ fn fresh_process_native_archive_replay_rebuilds_surface_and_range_authority() {
     );
 }
 
+/// Compare all native dispatch counters, certified values and certainty for cold and warm sources across four preparation histories.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn native_dispatch_and_certainty_survive_preparation_in_fresh_processes() {
     use hyperreal::dispatch_trace;
+    /// Selects one cache lifecycle and preparation action in a fresh test process.
     const KEY: &str = "HYPERBREP_INTERVAL_SURFACE_TRACE_CHILD";
     let Ok(mode) = std::env::var(KEY) else {
         for lifecycle in ["cold", "warm"] {

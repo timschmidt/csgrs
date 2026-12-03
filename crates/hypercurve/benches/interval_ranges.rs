@@ -7,6 +7,7 @@ use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::Real;
 use hypersolve::expression_program::ExpressionBudget;
 use std::{hint::black_box, time::Instant};
+/// Construct (2t,t²), (t,1)/(1+t), or the degree-eight polynomial (t,t⁸) on the unit interval.
 fn source(case: usize) -> RationalBezier2 {
     match case {
         0 => RationalBezier2::try_new(
@@ -40,6 +41,8 @@ fn source(case: usize) -> RationalBezier2 {
         }
     }
 }
+/// Retain all sixteen coordinate and derivative reports after checking their local boxes against a distant square.
+/// Share one preparation or rebuild it for each cell using the same cumulative budgets.
 fn complete(
     source: &RationalBezier2,
     shared: bool,
@@ -71,6 +74,8 @@ fn complete(
     }
     reports
 }
+/// Compare independent and shared preparation on three sources. Discard two warmup pairs,
+/// alternate which mode runs first and time report creation, comparison and destruction.
 fn main() {
     let iterations: u32 = std::env::var("CURVE_RANGE_ITERATIONS")
         .map(|s| s.parse().unwrap())
@@ -103,7 +108,7 @@ fn main() {
             assert_eq!(a.evidence().arguments(), b.evidence().arguments());
             assert_eq!(a.evidence().values(), b.evidence().values());
         }
-        for sample in 0..samples + 2 {
+        for sample in perf_atlas::sample_indices(2, samples) {
             for shared in if sample % 2 == 0 {
                 [false, true]
             } else {
@@ -122,11 +127,10 @@ fn main() {
                     }
                     drop(black_box(reports));
                 }
-                if sample >= 2 {
+                if sample >= 0 {
                     println!(
-                        "{name}/{} sample={} iterations={iterations} total_ns={}",
+                        "{name}/{} sample={sample} iterations={iterations} total_ns={}",
                         if shared { "shared" } else { "independent" },
-                        sample - 2,
                         start.elapsed().as_nanos()
                     );
                 }

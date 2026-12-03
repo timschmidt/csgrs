@@ -661,11 +661,9 @@ pub mod tangency {
 pub mod incidence {
     use super::*;
 
-    /// Add a point coincidence relation.
-    ///
-    /// The residual builder keeps each coordinate equality as a separate exact
-    /// row. This is the same construction/proof separation emphasized by the exactness boundary: generated equations are not trusted until ordinary exact
-    /// residual replay certifies them.
+    /// Retain [`SketchSolveProblem::add_points_coincident`] as an active incidence relation. The
+    /// report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::CoordinateEquality`] strategy.
     pub fn points_coincident(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -899,11 +897,9 @@ pub mod incidence {
 pub mod distance {
     use super::*;
 
-    /// Add a point-to-point distance relation.
-    ///
-    /// The builder records `|a-b|^2 - d^2` as the expected proof strategy. This
-    /// is proposal-compatible with CAD distance constraints while preserving a
-    /// polynomial exact replay path for `hypersolve`.
+    /// Retain [`SketchSolveProblem::add_point_point_distance`] as an active distance relation. The
+    /// report identifies the source handle, operands and [`SketchResidualStrategy::SquaredDistance`]
+    /// strategy.
     pub fn point_point_distance(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -921,13 +917,9 @@ pub mod distance {
         }
     }
 
-    /// Add an exact bounded point-to-point distance relation.
-    ///
-    /// Bounds lower to squared-distance inequalities only after exact
-    /// nonnegative-bound validation. This covers clearance and bounded-distance
-    /// use cases while avoiding the classic error of squaring an invalid
-    /// negative distance. The proof boundary remains exact residual replay; see
-    /// the exact-geometric-computation model.
+    /// Retain [`SketchSolveProblem::add_point_point_distance_range`] as an active distance relation.
+    /// The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::BoundedSquaredDistance`] strategy.
     pub fn point_point_distance_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -946,14 +938,9 @@ pub mod distance {
         }
     }
 
-    /// Add a bounded projected point-to-point distance relation.
-    ///
-    /// Bounds are exact distances measured in the retained workplane metric.
-    /// Lowering validates nonnegative ordered bounds before replaying the
-    /// unit-quaternion guard and squared projected-distance inequalities.
-    /// This does so by
-    /// rejecting invalid semantic bounds before squaring; the workplane frame
-    /// is the unit-quaternion rotation matrix.
+    /// Retain [`SketchSolveProblem::add_projected_point_point_distance_range`] as an active distance
+    /// relation. The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::BoundedSquaredProjectedDistance`] strategy.
     pub fn projected_point_point_distance_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -979,15 +966,9 @@ pub mod distance {
         }
     }
 
-    /// Add a retained workplane-projected point-to-point distance relation.
-    ///
-    /// This is the SolveSpace-style projected-distance row with Hyper's exact
-    /// proof boundary: the workplane remains a retained object, lowering emits
-    /// a unit-quaternion guard plus a squared projected-distance polynomial,
-    /// and any square-root projected-distance form is only proposal/UI data.
-    /// The split follows the exact-geometric-computation model;
-    /// the frame polynomial uses the unit-quaternion rotation matrix described
-    /// by the unit-quaternion construction.
+    /// Retain [`SketchSolveProblem::add_projected_point_point_distance`] as an active distance
+    /// relation. The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::SquaredProjectedDistance`] strategy.
     pub fn projected_point_point_distance(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1011,14 +992,9 @@ pub mod distance {
         }
     }
 
-    /// Add projected point-pair distance to retained circle/arc radius equality.
-    ///
-    /// Lowering emits the workplane unit guard and
-    /// `|a-b|_uv^2 - radius^2 == 0`. This preserves the point-pair source
-    /// relation instead of requiring helper line geometry. The exact-decision discipline defines
-    /// the exact replay boundary, the unit-quaternion construction supplies the quaternion
-    /// frame, and the geometric-constraint vocabulary motivates retaining the radius equality
-    /// vocabulary in the sketch layer.
+    /// Retain [`SketchSolveProblem::add_projected_point_radius_equality3`] as an active distance
+    /// relation. The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::SquaredProjectedPointRadiusEquality`] strategy.
     pub fn projected_point_radius_equality3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1067,13 +1043,9 @@ pub mod distance {
         }
     }
 
-    /// Add equality between two retained projected 3D point-to-point distances.
-    ///
-    /// Lowering emits the retained workplane unit guard plus
-    /// `|a-b|_uv^2 - |c-d|_uv^2 == 0`. This is deliberately a point-pair
-    /// relation, not an implicit line conversion: callers keep their source
-    /// objects, and exact replay proves the projected metric under the exact-geometric-computation model. The frame polynomial is
-    /// the retained unit-quaternion construction.
+    /// Retain [`SketchSolveProblem::add_projected_equal_point_point_distances3`] as an active distance
+    /// relation. The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::SquaredProjectedEqualPointPointDistances`] strategy.
     pub fn projected_equal_point_point_distances3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1429,13 +1401,9 @@ pub mod distance {
         }
     }
 
-    /// Add a retained workplane-projected equal-length relation for 3D lines.
-    ///
-    /// Lowering projects both retained 3D line directions into the workplane
-    /// `U/V` frame and replays `|a_uv|^2 - |b_uv|^2 == 0` beside the
-    /// unit-quaternion guard. This is the exact workplane counterpart of
-    /// SolveSpace-style line length equality: no projected coordinates are
-    /// rounded and no square root participates in proof. and the unit-quaternion construction, for the retained frame polynomial.
+    /// Retain [`SketchSolveProblem::add_projected_equal_length_lines3`] as an active distance
+    /// relation. The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::SquaredProjectedLineLengthEquality`] strategy.
     pub fn projected_equal_length_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1453,15 +1421,9 @@ pub mod distance {
         }
     }
 
-    /// Add a retained workplane-projected line-length to circle/arc radius relation.
-    ///
-    /// Lowering projects the retained 3D line direction into the workplane
-    /// `U/V` frame and replays `|dir_uv|^2 - radius^2 == 0` beside the
-    /// unit-quaternion guard. The exact-decision discipline keeps both the workplane proof and
-    /// the radius carrier explicit; the unit-quaternion construction supplies the quaternion
-    /// frame, and the geometric-constraint vocabulary motivates preserving line/radius
-    /// equality as a source relation instead of hiding it behind helper
-    /// geometry.
+    /// Retain [`SketchSolveProblem::add_projected_line_radius_equality3`] as an active distance
+    /// relation. The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::SquaredProjectedLineRadiusEquality`] strategy.
     pub fn projected_line_radius_equality3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1483,13 +1445,9 @@ pub mod distance {
         }
     }
 
-    /// Add a bounded retained workplane-projected line-length relation.
-    ///
-    /// Bounds are exact projected line lengths. Lowering validates
-    /// nonnegative ordered bounds before replaying `|dir_uv|^2 - bound^2`
-    /// inequalities beside the workplane unit guard. This follows the exact-geometric-computation model by keeping semantic
-    /// range validation outside the squared polynomial rows; the retained
-    /// workplane frame uses the retained unit-quaternion construction.
+    /// Retain [`SketchSolveProblem::add_projected_line_length_range3`] as an active distance relation.
+    /// The report identifies the source handle, operands and
+    /// [`SketchResidualStrategy::BoundedSquaredProjectedLineLength`] strategy.
     pub fn projected_line_length_range3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

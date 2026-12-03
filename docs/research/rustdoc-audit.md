@@ -39881,11 +39881,100 @@ and affected Clippy runs passed. Supplementary private renders covered eight
 benchmark functions, three example functions and, with test registration
 removed, fifteen order-fixture functions and both arc-radius fixture functions.
 
+## Empty native range boxes and full-width benchmark sampling (3 December 2026)
+
+Reviewed `crates/hypercurve/src/interval_ranges.rs` and
+`crates/hyperbrep/src/geometry/interval_ranges.rs` through preparation,
+chart admission, quotient and partial enclosures, and native box publication.
+The curve retains the original homogeneous weight guard. The surface checks
+the UV box against its native chart and returns coordinate and local partial
+enclosures. Its preparation entry check is `64*U*V + 2`. A successful box
+borrows the source and parameter-domain evidence. Spatial exclusion applies
+only over that domain.
+
+At `e642a26e8`, publishing either kind of empty box failed with
+`Expression(SizeExhausted)` when given zero endpoint slots, one unit of graph
+work and zero dyadic work. Neither projection needs any endpoint storage for
+an empty result. The owner regressions now check that exact budget, borrowed
+evidence, zero-work exhaustion, cancellation and the entry cutoffs for nonempty
+boxes. Two-dimensional boxes need four endpoint entries and seven graph work
+units. Three-dimensional boxes need six entries and ten units. Conversion of
+nonempty dyadic endpoints has a separate arithmetic budget. Both projections
+preserve the nonempty entry check before debiting graph work.
+
+Reviewed the curve fixtures in `crates/hypercurve/src/interval_ranges/tests.rs`
+and the tensor fixtures in `crates/hyperbrep/src/geometry/interval_ranges/tests.rs`
+and `crates/hyperbrep/tests/interval_ranges.rs`. Verified query-local
+derivatives after algebraic subdivision, denominator noncertificates and
+retry, exact closed-form values and partials, singular patches, touching
+boxes and a distinct 2⁻⁸⁰ gap. Native checks passed all 13 curve unit cases,
+four surface unit cases and ten surface integration cases, including concurrent
+queries with separate worker budgets. Both example fixtures passed. Reviewed
+the complete surface example and its fixture in
+`crates/hyperbrep/examples/surface_ranges.rs` and
+`crates/hyperbrep/tests/surface_ranges_example.rs`.
+
+The original WASI test build failed in `wait-timeout` through the default
+Proptest process backend. `crates/hyperbrep/Cargo.toml` now selects the
+in-process backend on wasm32 WASI. The existing integer-prism Boolean property
+and both boxes’ boundary tests execute through `.github/workflows/workspace.yml`.
+Nine serial surface integration cases, eleven direct curve unit cases, two
+direct surface unit cases and both examples passed under WASI Preview 1.
+Three fresh guests rebuilt identical curve proof transcripts. Checked the
+degree-257 curve dispatch counters and all eight tensor cache-lifecycle trace
+comparisons against the checked-in two-policy rows. A fresh guest reconstructed
+a 1,732-byte archive from the public native model builder and reproduced the
+subdivided surface, local partials and spatial bounds. The concurrent worker
+fixture ran on the native host.
+
+Reviewed `crates/hypercurve/benches/interval_ranges.rs`,
+`crates/hyperbrep/benches/surface_ranges.rs` and
+`crates/hyperbrep/benches/support/surface_ranges.rs`. Both original binaries
+overflowed while adding two warmups to a maximum `u32` sample request.
+`perf_atlas::sample_indices` in `crates/perf-atlas/src/lib.rs` supplies negative
+warmup indices followed by zero-based measurements. Its doctest exercises
+both ends of the maximum sample range. Each repaired binary completed twelve
+rows in the two-sample smoke run and emitted its first measured pair at the
+maximum request. The six cold surface modes also completed. No new timing or
+allocation comparison is claimed.
+
+Recomputed the 219-file curve and 338-file surface archive digests for
+`INTERVAL_REFACTOR_PROGRESS.md`. Summed the historical release harness results
+(3,261 tests across 128 summaries for the curve owner, 2,399 across 147 for the
+surface owner and 127 across 28 for its downstream suite). Recomputed all nine
+paired geometric means from the thirty warm or cold pairs per workload. Checked
+allocation and peak requested live byte counts against the recorded six-row
+observations for each family. Read the intervening priority and ownership rules
+as the historical plan’s requirements.
+
+Reviewed the sketch constructors from `SketchSolveProblem::add_points_coincident`
+through `add_projected_line_length_range3` in `crates/hypersolve/src/sketch.rs`
+and their report-bearing functions in `crates/hypersolve/src/sketch_builders.rs`.
+Squared distance compares the magnitude of the target while the optional
+square-root proposal subtracts the signed parameter. Projected point-pair and
+segment length equality to radius consume only the radius field of the selected
+planar circle or arc. Range admission distinguishes negative and unresolved
+bound signs and validates the operands of an unrestricted range. The 119 sketch
+smoke and 83 generated property cases passed. Source inspection confirmed
+unchecked index narrowing in sketch parameter, entity and constraint insertion
+and generic solver variable insertion. The public sketch docs now state this
+limit. Typed overflow admission across compound builders remains open.
+
+The two private library inventories (range features and all features) found
+prose on all 31 curve declarations and four authored trait members and all
+34 surface declarations and six authored trait members in the range modules.
+Each build also emitted six derived members per module. Supplementary private
+renders used the Cargo-built dependencies for the two benchmarks, surface
+benchmark support, surface example and the two surface integration targets.
+Test-registration removal exposed the integration fixture bodies for inspection.
+Focused warnings-denied private HTML, Clippy, and the strict pedantic workflow
+audit passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Native rational curve interval ranges”.
-Continue the sketch source review at `SketchSolveProblem::add_points_coincident`.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Maintained packaged curve-range consumer”.
+Continue the sketch source review at `SketchSolveProblem::add_projected_length_ratio_lines3`.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

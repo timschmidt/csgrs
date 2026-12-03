@@ -4,6 +4,8 @@ mod workload;
 use std::{hint::black_box, time::Instant};
 use workload::{arithmetic, compare, complete, graph, source, validate};
 
+/// Measure sixteen-cell surface portfolios. Warm pairs alternate the first mode after
+/// two warmups. Cold mode measures one query and its destruction around a separate validation.
 fn main() {
     if let Ok(case) = std::env::var("SURFACE_RANGE_COLD_CASE") {
         let case: usize = case.parse().unwrap();
@@ -48,7 +50,7 @@ fn main() {
         validate(case, &shared);
         compare(&expected, &shared);
         drop(shared);
-        for sample in 0..samples + 2 {
+        for sample in perf_atlas::sample_indices(2, samples) {
             for shared in if sample % 2 == 0 {
                 [false, true]
             } else {
@@ -63,11 +65,10 @@ fn main() {
                     }
                     drop(black_box(reports));
                 }
-                if sample >= 2 {
+                if sample >= 0 {
                     println!(
-                        "{name}/{} sample={} iterations={iterations} total_ns={}",
+                        "{name}/{} sample={sample} iterations={iterations} total_ns={}",
                         if shared { "shared" } else { "independent" },
-                        sample - 2,
                         start.elapsed().as_nanos()
                     );
                 }

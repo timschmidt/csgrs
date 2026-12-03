@@ -5,6 +5,8 @@ use hyperlattice::BoxN;
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, ordered_aabb3s_intersect};
 use hypersolve::expression_program::ExpressionBudget;
 
+/// Check the UV box, two constant partials and strict spatial exclusion on all sixteen cells of (u,2v,uv).
+/// Propagate preparation and enclosure diagnostics to the caller.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // S(u,v)=(u,2v,uv); native rows are v, columns are u.
     let source = Surface::rational_bezier(
@@ -65,6 +67,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+/// Print each successful cell report and propagate failures to the shell.
 #[allow(dead_code)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()

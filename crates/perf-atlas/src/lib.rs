@@ -43,6 +43,21 @@ pub use memory::{CountingAllocator, Heap};
 #[cfg(feature = "hyperreal")]
 pub use scalars::ScalarNodes;
 
+/// Enumerate warmups with negative indices, then measured samples starting at zero.
+/// Both counts may span the full `u32` range. Iteration uses constant storage.
+///
+/// ```
+/// use perf_atlas::sample_indices;
+/// assert_eq!(sample_indices(2, 2).collect::<Vec<_>>(), [-2, -1, 0, 1]);
+/// assert!(sample_indices(0, 0).is_empty());
+/// let mut full = sample_indices(2, u32::MAX);
+/// assert_eq!(full.next(), Some(-2));
+/// assert_eq!(full.next_back(), Some(i64::from(u32::MAX) - 1));
+/// ```
+pub fn sample_indices(warmups: u32, samples: u32) -> std::ops::Range<i64> {
+    -i64::from(warmups)..i64::from(samples)
+}
+
 /// Timing effort and sample-selection settings, accepted without validation.
 ///
 /// Use full or quick for nonzero sample counts. A zero samples value can reach an

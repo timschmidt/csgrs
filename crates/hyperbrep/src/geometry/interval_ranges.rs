@@ -24,22 +24,39 @@ use crate::GeometryError;
 #[derive(Debug)]
 pub enum SurfaceRangeError {
     /// This native surface family has no adapter in this implementation.
-    UnsupportedSurface(SurfaceKind),
+    UnsupportedSurface(
+        /// Native family supplied to the tensor adapter.
+        SurfaceKind,
+    ),
     /// Original native chart or geometry diagnostic.
-    Geometry(GeometryError),
+    Geometry(
+        /// Native chart or tensor validation error.
+        GeometryError,
+    ),
     /// Original expression, differentiation or graph-resource diagnostic.
-    Expression(ExpressionError),
+    Expression(
+        /// Original expression graph diagnostic.
+        ExpressionError,
+    ),
     /// Original interval arithmetic, precision or work diagnostic.
-    Interval(IntervalError),
+    Interval(
+        /// Original dyadic arithmetic diagnostic.
+        IntervalError,
+    ),
     /// Original Cartesian interval construction diagnostic.
-    Lattice(IntervalLatticeError),
+    Lattice(
+        /// Original parameter-box diagnostic.
+        IntervalLatticeError,
+    ),
 }
 impl fmt::Display for SurfaceRangeError {
+    /// Print the range context and underlying diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "surface range: {self:?}")
     }
 }
 impl std::error::Error for SurfaceRangeError {
+    /// Expose the underlying error when a lower layer supplied the diagnostic.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::UnsupportedSurface(_) => None,
@@ -51,21 +68,25 @@ impl std::error::Error for SurfaceRangeError {
     }
 }
 impl From<GeometryError> for SurfaceRangeError {
+    /// Retain the GeometryError diagnostic and its source chain.
     fn from(error: GeometryError) -> Self {
         Self::Geometry(error)
     }
 }
 impl From<ExpressionError> for SurfaceRangeError {
+    /// Retain the ExpressionError diagnostic and its source chain.
     fn from(error: ExpressionError) -> Self {
         Self::Expression(error)
     }
 }
 impl From<IntervalError> for SurfaceRangeError {
+    /// Retain the IntervalError diagnostic and its source chain.
     fn from(error: IntervalError) -> Self {
         Self::Interval(error)
     }
 }
 impl From<IntervalLatticeError> for SurfaceRangeError {
+    /// Retain the IntervalLatticeError diagnostic and its source chain.
     fn from(error: IntervalLatticeError) -> Self {
         Self::Lattice(error)
     }
@@ -75,7 +96,9 @@ impl From<IntervalLatticeError> for SurfaceRangeError {
 /// This is a prepared definition, not a range or regularity certificate.
 #[derive(Clone, Debug)]
 pub struct PreparedRationalBezierSurfaceRanges {
+    /// Exact native tensor and its authored or generated UV chart.
     source: Surface,
+    /// Guarded three-coordinate graph and its six local partials.
     jacobian: JacobianProgram,
 }
 
@@ -86,8 +109,11 @@ pub struct PreparedRationalBezierSurfaceRanges {
 /// membership. Empty Cartesian domains yield empty numerical ranges.
 #[derive(Clone, Debug)]
 pub struct SurfaceRangeEnclosure {
+    /// Exact native tensor and its authored or generated UV chart.
     source: Surface,
+    /// Canonical queried UV box copied from the regularity evidence.
     parameters: BoxN<DyadicInterval, 2>,
+    /// Source-bound values and derivative enclosures over the selected UV box.
     evidence: RegularJacobianEnclosure,
 }
 
@@ -95,7 +121,9 @@ pub struct SurfaceRangeEnclosure {
 /// Non-overlap is sufficient exclusion; overlap is not incidence evidence.
 #[derive(Debug)]
 pub struct SurfaceRangeBox<'a> {
+    /// Borrows the source, UV box and proof supporting these bounds.
     evidence: &'a SurfaceRangeEnclosure,
+    /// Outward XYZ bounds for a nonempty query.
     bounds: Option<Aabb>,
 }
 impl SurfaceRangeBox<'_> {
@@ -117,8 +145,8 @@ impl SurfaceRangeBox<'_> {
 /// uses an owned temporary native carrier; an existing cache may be borrowed.
 /// Other families return an explicit unsupported-representation diagnostic.
 ///
-/// For U columns, V rows and N=U*V, graph limits check 64*N preparation slots and
-/// reserve 32*N*(U*U+V*V+1) structural conversion units before native conversion.
+/// For `U` columns, `V` rows and `N = U*V`, preparation checks `64*N + 2` entries
+/// and charges `32*N*(U*U + V*V + 1)` structural work units before native conversion.
 /// Graph emission, validation, differentiation and publication are also charged.
 /// These conservative structural reservations are not scalar-operation or heap
 /// bounds. Scalar refinement, coefficient growth, payload cloning/destruction and
@@ -270,15 +298,21 @@ impl SurfaceRangeEnclosure {
     /// Ordered dyadic bounds justify native Aabb endpoint ordering. Empty sets
     /// have no finite box. Conversions share the supplied budgets; exact scalar
     /// payload construction retains the documented resource exclusions.
+    /// An empty domain requires one graph work unit and no endpoint entries or
+    /// dyadic arithmetic. A nonempty box requires 6 endpoint entries and 10 graph
+    /// work units in addition to dyadic conversion work.
     pub fn native_bounds(
         &self,
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<SurfaceRangeBox<'_>, SurfaceRangeError> {
         graph.charge(0)?;
-        graph.check_entries(&[6])?;
+        let empty = self.parameters.is_empty();
+        if !empty {
+            graph.check_entries(&[6])?;
+        }
         graph.charge(1)?;
-        let bounds = if self.parameters.is_empty() {
+        let bounds = if empty {
             None
         } else {
             graph.charge(3)?;

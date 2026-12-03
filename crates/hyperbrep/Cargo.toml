@@ -34,6 +34,12 @@ stacker = "0.1.25"
 
 [dev-dependencies]
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
+
+# WASI Preview 1 runs generated cases in the guest process.
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dev-dependencies]
+proptest = { version = "1.7.0", default-features = false, features = ["std", "bit-set"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi")))'.dev-dependencies]
 proptest = "1.7.0"
 
 [[example]]

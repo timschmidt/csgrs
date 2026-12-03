@@ -402,6 +402,18 @@ fn native_box_projection_keeps_evidence_empty_semantics_and_touching_candidates(
     let mut a = arithmetic();
     let projected = report.native_bounds(&mut g, &mut a).unwrap();
     assert!(std::ptr::eq(projected.evidence(), &report));
+    let mut short = ExpressionBudget::new(3, 0);
+    assert!(matches!(
+        report.native_bounds(&mut short, &mut DyadicBudget::new(0, 0)),
+        Err(CurveRangeError::Expression(ExpressionError::SizeExhausted))
+    ));
+    assert_eq!(
+        report
+            .native_bounds(&mut ExpressionBudget::new(4, 7), &mut arithmetic())
+            .unwrap()
+            .bounds(),
+        projected.bounds()
+    );
     let bounds = projected.bounds().unwrap();
     assert_eq!(bounds.min_x(), &r!(1 / 2));
     assert_eq!(bounds.max_x(), &r!(1));
@@ -464,13 +476,26 @@ fn native_box_projection_keeps_evidence_empty_semantics_and_touching_candidates(
         Some(bounds)
     );
     let empty = enclose(&source, &DyadicInterval::empty());
-    assert!(
-        empty
-            .native_bounds(&mut graph(), &mut arithmetic())
-            .unwrap()
-            .bounds()
-            .is_none()
-    );
+    let mut publication = ExpressionBudget::new(0, 1);
+    let mut no_arithmetic = DyadicBudget::new(0, 0);
+    let token = hypersolve::work_budget::CancellationToken::new();
+    token.cancel();
+    let mut cancelled = ExpressionBudget::new(0, 0);
+    cancelled.cancellation = Some(token);
+    assert!(matches!(
+        empty.native_bounds(&mut cancelled, &mut no_arithmetic),
+        Err(CurveRangeError::Expression(ExpressionError::Cancelled))
+    ));
+    let projected = empty
+        .native_bounds(&mut publication, &mut no_arithmetic)
+        .unwrap();
+    assert!(projected.bounds().is_none());
+    assert!(std::ptr::eq(projected.evidence(), &empty));
+    assert_eq!(publication.remaining_work(), 0);
+    assert!(matches!(
+        empty.native_bounds(&mut ExpressionBudget::new(0, 0), &mut no_arithmetic),
+        Err(CurveRangeError::Expression(ExpressionError::WorkExhausted))
+    ));
 }
 
 /// Evaluate a quadratic with a projective middle control directly at its finite midpoint.

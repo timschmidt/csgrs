@@ -9,15 +9,20 @@ use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, ordered_aabb3s_in
 use hyperreal::{Rational, Real};
 use hypersolve::expression_program::ExpressionBudget;
 
+/// Structural work available to a complete sixteen-cell portfolio.
 pub const GRAPH_WORK: usize = 1_000_000_000;
+/// Cumulative dyadic arithmetic units available across the portfolio.
 pub const INTERVAL_WORK: u64 = 1_000_000_000_000;
+/// Give one portfolio a fresh structural budget.
 pub fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, GRAPH_WORK)
 }
+/// Give one portfolio a fresh dyadic stage-width and work budget.
 pub fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, INTERVAL_WORK)
 }
 
+/// Construct (u,2v,uv), (u/(1+u),v,0), or (u,v,u⁸v³) by fixture index 0, 1 or 2.
 pub fn source(case: usize) -> Surface {
     match case {
         0 => Surface::rational_bezier(
@@ -69,6 +74,7 @@ pub fn source(case: usize) -> Surface {
     }
 }
 
+/// Enclose each quarter-by-quarter cell and retain all reports after certified disjoint-box checks, sharing one preparation when requested.
 pub fn complete(
     source: &Surface,
     shared: bool,
@@ -185,6 +191,7 @@ pub fn validate(case: usize, reports: &[SurfaceRangeEnclosure]) {
     }
 }
 
+/// Require equal report counts, generated definitions, UV boxes and coordinate/partial enclosures between preparations.
 pub fn compare(left: &[SurfaceRangeEnclosure], right: &[SurfaceRangeEnclosure]) {
     assert_eq!(left.len(), right.len());
     for (a, b) in left.iter().zip(right) {

@@ -1,3 +1,4 @@
+//! Exercise native tensor-surface enclosures, their local derivatives and downstream box exclusion.
 #![cfg(feature = "interval-ranges")]
 
 use hyperbrep::{
@@ -13,15 +14,19 @@ use hyperreal::{Rational, Real};
 use hypersolve::expression_program::ExpressionBudget;
 use hypersolve::{expression_program::ExpressionError, work_budget::CancellationToken};
 
+/// Give each independent preparation or query a fresh structural budget.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Allow bounded dyadic integer stages and cumulative arithmetic work for one query.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct the exact fixture ratio, requiring a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Build the bilinear patch (u, 2v, uv) on the closed unit square.
 fn patch() -> Surface {
     Surface::rational_bezier(
         vec![
@@ -38,17 +43,20 @@ fn patch() -> Surface {
     )
     .unwrap()
 }
+/// Prepare a fresh patch and enclose its coordinates and both partials on the supplied UV box.
 fn enclose(surface: &Surface, domain: &BoxN<DyadicInterval, 2>) -> SurfaceRangeEnclosure {
     prepare_rational_bezier_surface_ranges(surface, &mut graph())
         .unwrap()
         .enclose(domain, -128, &mut graph(), &mut arithmetic())
         .unwrap()
 }
+/// Require both endpoints of an independent rational range to lie within the dyadic result.
 fn contains(range: &DyadicInterval, lower: Rational, upper: Rational) {
     let r = range.to_rational(&mut arithmetic()).unwrap();
     assert!(r.contains_point(&lower), "{r:?} lacks {lower}");
     assert!(r.contains_point(&upper), "{r:?} lacks {upper}");
 }
+/// Check containment of a singleton and an outward enclosure width of at most 2⁻¹⁰⁰.
 fn encloses_rational_point(range: &DyadicInterval, expected: Rational) {
     contains(range, expected.clone(), expected);
     let bounds = range.to_rational(&mut arithmetic()).unwrap();
@@ -59,6 +67,7 @@ fn encloses_rational_point(range: &DyadicInterval, expected: Rational) {
         "excessive outward width: {range:?}"
     );
 }
+/// Evaluate the generated scalar graph in its quadratic field and check the three coordinates and six associated partials against closed forms.
 fn exact_values(
     prepared: &hyperbrep::interval_ranges::PreparedRationalBezierSurfaceRanges,
     arguments: [Real; 2],
@@ -129,10 +138,12 @@ fn exact_values(
     }
 }
 
+/// Build ordered closed dyadic bounds from two mantissas and their common exponent.
 fn d(lower: i64, upper: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lower.into(), upper.into(), exponent).unwrap()
 }
 
+/// Check the quotient u/(1+u) and both partial vectors on a full chart and a singleton.
 #[test]
 fn nonuniform_weights_keep_independent_rational_values_and_partials() {
     // S=(u/(1+u),v,0), with weights [1,2] in each row.
@@ -188,6 +199,7 @@ fn nonuniform_weights_keep_independent_rational_values_and_partials() {
     );
 }
 
+/// Refuse the full chart when the weight enclosure contains zero, then certify a restricted UV box.
 #[test]
 fn positive_native_weights_do_not_turn_denominator_overestimation_into_a_pole() {
     // W=1-3u/2+3u²/2 >=5/8. Its whole Horner enclosure crosses zero.
@@ -244,6 +256,7 @@ fn positive_native_weights_do_not_turn_denominator_overestimation_into_a_pole() 
     assert_eq!(narrow.evidence().values(), retry.evidence().values());
 }
 
+/// Check the coordinates and both derivatives of (u,v,uⁿvᵐ) for unequal degrees, including coarse-grid containment and retry.
 #[test]
 fn asymmetric_arbitrary_degree_tensor_has_exact_independent_midpoint_derivatives() {
     for (n, m) in [(2, 3), (7, 2), (33, 2)] {
@@ -299,6 +312,7 @@ fn asymmetric_arbitrary_degree_tensor_has_exact_independent_midpoint_derivatives
     }
 }
 
+/// Split both axes at √2/2 and check the coordinates and scaled local partials at the end of the retained child chart.
 #[test]
 fn algebraic_subdivisions_feed_ranges_with_both_chain_rule_factors() {
     let alpha = (Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap();
@@ -347,6 +361,7 @@ fn algebraic_subdivisions_feed_ranges_with_both_chain_rule_factors() {
     );
 }
 
+/// Check C1 enclosures and the singular-normal diagnostic on constant and rank-one patches.
 #[test]
 fn constant_and_rank_one_patches_have_c1_ranges_without_an_immersion_claim() {
     for rank_one in [false, true] {
@@ -382,6 +397,7 @@ fn constant_and_rank_one_patches_have_c1_ranges_without_an_immersion_claim() {
     }
 }
 
+/// Check empty box publication, invalid UV endpoints on either axis and preparation of an unsupported plane.
 #[test]
 fn empty_outside_and_unsupported_inputs_remain_distinct() {
     let source = patch();
@@ -399,13 +415,28 @@ fn empty_outside_and_unsupported_inputs_remain_distinct() {
             .iter()
             .all(DyadicInterval::is_empty)
     );
-    assert!(
-        report
-            .native_bounds(&mut graph(), &mut arithmetic())
-            .unwrap()
-            .bounds()
-            .is_none()
-    );
+    let mut publication = ExpressionBudget::new(0, 1);
+    let mut no_arithmetic = DyadicBudget::new(0, 0);
+    let token = CancellationToken::new();
+    token.cancel();
+    let mut cancelled = ExpressionBudget::new(0, 0);
+    cancelled.cancellation = Some(token);
+    assert!(matches!(
+        report.native_bounds(&mut cancelled, &mut no_arithmetic),
+        Err(SurfaceRangeError::Expression(ExpressionError::Cancelled))
+    ));
+    let projected = report
+        .native_bounds(&mut publication, &mut no_arithmetic)
+        .unwrap();
+    assert!(projected.bounds().is_none());
+    assert!(std::ptr::eq(projected.evidence(), &report));
+    assert_eq!(publication.remaining_work(), 0);
+    assert!(matches!(
+        report.native_bounds(&mut ExpressionBudget::new(0, 0), &mut no_arithmetic),
+        Err(SurfaceRangeError::Expression(
+            ExpressionError::WorkExhausted
+        ))
+    ));
     for domain in [
         BoxN::new([d(-1, 0, 0), d(0, 1, 0)]).unwrap(),
         BoxN::new([d(0, 1, 0), d(1, 2, 0)]).unwrap(),
@@ -429,6 +460,7 @@ fn empty_outside_and_unsupported_inputs_remain_distinct() {
     ));
 }
 
+/// Exercise preparation and query cutoffs, distinguish cancellation, and replay the same UV box with fresh budgets.
 #[test]
 fn resource_failures_and_cancellation_are_typed_and_retryable() {
     let source = patch();
@@ -532,12 +564,27 @@ fn resource_failures_and_cancellation_are_typed_and_retryable() {
     );
 }
 
+/// Check the six-endpoint projection budget and distinguish touching boxes from an exact 2⁻⁸⁰ gap under both policies.
 #[test]
 fn spatial_exclusion_preserves_touching_candidates_and_tiny_distinct_gaps() {
     let report = enclose(&patch(), &BoxN::new([d(0, 1, 0), d(0, 1, 0)]).unwrap());
     let projected = report
         .native_bounds(&mut graph(), &mut arithmetic())
         .unwrap();
+    let mut short = ExpressionBudget::new(5, 0);
+    assert!(matches!(
+        report.native_bounds(&mut short, &mut DyadicBudget::new(0, 0)),
+        Err(SurfaceRangeError::Expression(
+            ExpressionError::SizeExhausted
+        ))
+    ));
+    assert_eq!(
+        report
+            .native_bounds(&mut ExpressionBudget::new(6, 10), &mut arithmetic())
+            .unwrap()
+            .bounds(),
+        projected.bounds()
+    );
     let bounds = projected.bounds().unwrap();
     let tiny = Real::from(2).powi((-80).into()).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -556,6 +603,7 @@ fn spatial_exclusion_preserves_touching_candidates_and_tiny_distinct_gaps() {
     }
 }
 
+/// Compare serial and concurrent queries on disjoint interiors with independent worker exhaustion and retry.
 #[test]
 fn immutable_program_sharing_keeps_worker_budgets_and_domain_evidence_separate() {
     let prepared = prepare_rational_bezier_surface_ranges(&patch(), &mut graph()).unwrap();
@@ -603,6 +651,7 @@ fn immutable_program_sharing_keeps_worker_budgets_and_domain_evidence_separate()
     assert_eq!(report.evidence().values(), serial[0].evidence().values());
 }
 
+/// Carry exact ranges of (u,2v,uv) on a dyadic rectangle into three-dimensional box exclusion under both policies.
 #[test]
 fn native_asymmetric_patch_ranges_feed_certified_spatial_exclusion() {
     // Rows increase v, columns increase u: S(u,v) = (u, 2v, uv).

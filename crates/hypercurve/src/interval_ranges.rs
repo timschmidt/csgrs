@@ -18,20 +18,31 @@ use crate::{Aabb2, CurveError, Point2, RationalBezier2};
 #[derive(Debug)]
 pub enum CurveRangeError {
     /// Native homogeneous source conversion failed.
-    Source(CurveError),
+    Source(
+        /// Original homogeneous basis conversion failure.
+        CurveError,
+    ),
     /// A nonempty query extends outside this source's local unit chart.
     OutsideUnitDomain,
     /// Original graph, differentiation, domain or resource diagnostic.
-    Expression(ExpressionError),
+    Expression(
+        /// Original expression graph diagnostic.
+        ExpressionError,
+    ),
     /// Original interval validation, arithmetic or resource diagnostic.
-    Interval(IntervalError),
+    Interval(
+        /// Original dyadic arithmetic diagnostic.
+        IntervalError,
+    ),
 }
 impl fmt::Display for CurveRangeError {
+    /// Print the range context and underlying diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "rational curve range: {self:?}")
     }
 }
 impl std::error::Error for CurveRangeError {
+    /// Expose the underlying error when a lower layer supplied the diagnostic.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Source(error) => Some(error),
@@ -42,11 +53,13 @@ impl std::error::Error for CurveRangeError {
     }
 }
 impl From<ExpressionError> for CurveRangeError {
+    /// Retain the ExpressionError diagnostic and its source chain.
     fn from(error: ExpressionError) -> Self {
         Self::Expression(error)
     }
 }
 impl From<IntervalError> for CurveRangeError {
+    /// Retain the IntervalError diagnostic and its source chain.
     fn from(error: IntervalError) -> Self {
         Self::Interval(error)
     }
@@ -267,15 +280,21 @@ impl RationalBezierRangeEnclosure {
     /// retains the scalar accounting exclusions. Cancellation and resource failure
     /// publish no partial box and do not mutate this report. No approximate point
     /// or fitted curve is constructed from these enclosure endpoints.
+    /// An empty domain requires one graph work unit and no endpoint entries or
+    /// dyadic arithmetic. A nonempty box requires 4 endpoint entries and 7 graph
+    /// work units in addition to dyadic conversion work.
     pub fn native_bounds(
         &self,
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<CurveRangeBox<'_>, CurveRangeError> {
         graph.charge(0)?;
-        graph.check_entries(&[4])?;
+        let empty = self.parameters().is_empty();
+        if !empty {
+            graph.check_entries(&[4])?;
+        }
         graph.charge(1)?;
-        let bounds = if self.coordinates()[0].is_empty() {
+        let bounds = if empty {
             None
         } else {
             graph.charge(2)?;
