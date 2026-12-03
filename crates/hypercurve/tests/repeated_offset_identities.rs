@@ -3,6 +3,7 @@
 //! dilations compose, closing returns the set, and a dilation followed by a
 //! smaller erosion is the difference dilation. The dilated boundary is also
 //! rebuilt independently from the materialized rational PH offset.
+/// Shared harness for running the public operation under the strict policy.
 mod support;
 
 use hypercurve::{
@@ -10,14 +11,16 @@ use hypercurve::{
     FillRule, LineSeg2, OffsetCornerStyle2, Point2, PredicatePolicy, Real,
 };
 
+/// Require a certified decision for each construction and set comparison.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Form an exact test rational with the supplied nonzero denominator.
 fn fraction(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
-/// P(t) = (t - t^3/3, t^2) on [0, 1], with P'(t) = (1 - t^2, 2t) and
-/// |P'(t)| = 1 + t^2. It turns left everywhere, so with the chord back to the
+/// `P(t) = (t - t^3/3, t^2)` on `[0, 1]`, with `P'(t) = (1 - t^2, 2t)` and
+/// speed `1 + t^2`. It turns left everywhere, so with the chord back to the
 /// origin it bounds a convex region traversed counterclockwise.
 fn ph_cubic() -> CubicBezier2 {
     CubicBezier2::new(
@@ -28,10 +31,12 @@ fn ph_cubic() -> CubicBezier2 {
     )
 }
 
+/// Join two distinct exact endpoints with a directed segment.
 fn line(start: &Point2, end: &Point2) -> Curve2 {
     Curve2::from(LineSeg2::try_new(start.clone(), end.clone()).unwrap())
 }
 
+/// Assemble the supplied boundary paths using nonzero winding.
 fn region(paths: &[CurvePath2]) -> CurveRegion2 {
     support::under(&STRICT, || {
         CurveRegion2::try_from_boundary_paths(paths, FillRule::NonZero)
@@ -40,6 +45,7 @@ fn region(paths: &[CurvePath2]) -> CurveRegion2 {
     .into_value()
 }
 
+/// Close the cubic with its chord from (2/3, 1) to the origin.
 fn ph_region() -> CurveRegion2 {
     let end = Point2::new(fraction(2, 3), Real::one());
     region(&[CurvePath2::try_new(vec![
@@ -49,6 +55,7 @@ fn ph_region() -> CurveRegion2 {
     .unwrap()])
 }
 
+/// Dilate or erode the complete generated region by the signed round offset.
 fn offset(region: &CurveRegion2, distance: Real) -> CurveRegion2 {
     support::under(&STRICT, || {
         region.offset(distance, &OffsetCornerStyle2::Round)
@@ -57,6 +64,7 @@ fn offset(region: &CurveRegion2, distance: Real) -> CurveRegion2 {
     .into_value()
 }
 
+/// Require the exact regularized symmetric difference to be empty.
 fn assert_same_set(label: &str, actual: &CurveRegion2, expected: &CurveRegion2) {
     let difference = support::under(&STRICT, || actual.boolean_region(expected, BooleanOp::Xor))
         .unwrap()
@@ -64,6 +72,7 @@ fn assert_same_set(label: &str, actual: &CurveRegion2, expected: &CurveRegion2) 
     assert!(difference.is_empty(), "{label}: the regions differ");
 }
 
+/// Check three convex disk identities by exact set comparison and verify the first erosion is nonempty.
 #[test]
 fn ph_region_offsets_obey_convex_disk_identities() {
     let source = ph_region();

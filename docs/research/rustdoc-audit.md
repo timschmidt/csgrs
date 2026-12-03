@@ -38153,13 +38153,113 @@ manifests. It matched 1,066 paths to an exact ledger reference. References
 can also describe partial review. Of the 115 main-integration files, 112
 have a recorded whole-file review.
 
+## Circular wavefront events and interval expression images (2026-12-03)
+
+### Two-edge cycles
+
+Finished the contiguous review of `crates/hypercurve/src/straight_skeleton.rs`.
+The scheduler carries the two incident support identities, branch selectors and
+birth nodes through a split, squeeze or splice. A tentative collapse bounds the
+search for earlier topology changes. A surviving pair of lines can leave a
+ridge. A pair containing a circle requires a further proof that its selected
+sweeps disappear at the support tangency before the graph can finish.
+
+On `048029f7a`, predicting the first circular event of a cap or lens attempted
+a three-support intersection with a duplicated support. The local query
+returned a predicate blocker. The local and global queries now handle a
+validated pair directly. For the radius-five disk cut at y = 3, the two caps
+terminate at (0, 4) at time 1 and (0, −1) at time 4. The two circular edges
+of the lens and crescent vanish at the predicted points. The disk union has
+two bubble candidates at its neck. Its subsequent topology still blocks graph
+completion. Both traversals preserve the source edge of each candidate.
+The witnesses live in `crates/hypercurve/tests/straight_skeleton_circular_pairs.rs`.
+
+Reviewed `crates/hypercurve/src/self_intersect.rs` and
+`crates/hypercurve/tests/hypercurve_self_contacts.rs` in full and checked
+the graph and query consumers in
+`crates/hypercurve/src/straight_skeleton/smooth_circle.rs`. The old pairwise
+classification treated two complete unit circles externally tangent at their
+common seam as a simple ring. The closed-pair decision now uses the two
+junctions, validated endpoint incidence, and the traversal of any shared
+circle. Controls cover retraced arcs, a chord in a closed contour and an open
+string, a forged radius, and subdivision of either or both tangent circles.
+The general classifier already found the contact after subdivision.
+
+### Offset and interval evidence
+
+Reviewed `crates/hypercurve/tests/parabola_offset_identities.rs` and
+`crates/hypercurve/tests/repeated_offset_identities.rs` in full. Thirteen
+rational parameters exercise both signed parallels of the parabola. For the PH
+cubic, an exact regularized symmetric difference compares the dilation against
+a separately assembled rational offset, two round joins and a translated
+chord. Four historical archive manifests for retained ranges, PH offsets and
+the chamfer closing comparison matched all 166 files. The repeated PH erosion
+and the slow chamfer closing were not timed in this pass.
+
+Reviewed `crates/hyperinterval/src/inverse_functions.rs`,
+`crates/hyperinterval/tests/inverse_functions.rs` and
+`crates/hyperinterval/tests/support/atanh_oracle.rs` in full. The principal
+acos reverses endpoint order. Atanh distinguishes a singleton pole from an
+interval approaching the same pole through its open domain. The directed
+oracle checks both finite endpoint inequalities and the type of each
+unbounded image. The expression-image and Jacobian archive manifests matched
+all 203 files.
+
+Reviewed `crates/hypersolve/src/expression_program/dyadic.rs` and
+`crates/hypersolve/tests/expression_interval.rs` in full. A shared dyadic
+operand is copied against the arithmetic budget until its last graph use.
+Domain refusals retain their operation node. The interval for the cubic on
+[1, 2] translated by √2 must enclose both 1 + √2 and 8 + √2. The fixture
+now compares the squared endpoint differences with two and enforces the
+number of outputs in the constructor table. In scratch copies of the actual
+test harness, dropping the final output and substituting [3, 9] each passed
+the old assertion and failed its strengthened counterpart.
+
+### Focused validation
+
+The release checks passed 58 public Hypercurve cases for contour classification,
+adversarial polygons, circular and radical wavefronts, and repeated offsets.
+The library passed 73 straight-skeleton cases, three self-contact cases and
+six retained Bézier replay cases. The public chamfered-ellipse replay fixture
+also passed its symmetric difference, further difference and dilation checks.
+Tag 32 checks the unit chart. Tag 44 can replay a finite exterior range after
+checking the source and original denominator guards.
+
+The five native dyadic inverse-function fixtures passed, including the
+directed MPFR checks. Hypersolve passed nine interval-expression cases, 14
+expression-program cases, nine Jacobian cases and five scalar power-boundary
+cases. The Jacobian receiver rebuilt the derivatives from the source graph
+and ordered variables in a separate process.
+
+The all-feature private library inventories contained attached Rustdoc on all
+400 declarations in the straight-skeleton parent, six in the smooth-circle
+module, and 23 in the self-contact module. The dyadic expression interpreter
+had prose on 20 declarations and its conversion of a native interval error.
+The inverse-function module had 15 documented declarations. The inventories
+also included 99 compiler-generated trait members across the five files.
+Rendered scratch copies of the six affected public fixture crates exposed
+all 34 registered test functions with their documentation. The private
+library inventories exclude test-only items.
+
+The two circular-pair and self-contact integration targets also passed all
+14 cases without default features. Warning-denied private Rustdoc built with
+all features in Hypercurve, Hyperinterval and Hypersolve, and with defaults
+disabled using their respective base, dyadic and interval-program surfaces.
+Clippy with warnings denied passed for the affected targets. Workspace
+formatting, the 15 inventory-script cases and the tracked-file budget passed
+under the owner's focused-check waiver.
+
+The scope inventory covered 4,606 tracked files, including 3,014 Rust files
+and 76 manifests. It found 1,074 paths with an exact ledger reference.
+The main-integration register now records whole-file review for 113 of 115
+files. Repository-wide semantic review and configuration coverage continue.
+
 ## Next work
 
-The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Exact replay of retained Bezier ranges”.
-Resume the interval progress ledger
-at “Enclose owned expressions without weakening source guards”. The remaining straight-skeleton implementation review is
-tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
+The integration register has two partial files. Resume the Hypercurve
+future-work ledger at “Review: probe contacts, nested displacements and composed
+chains” and the interval progress ledger at “Add owned expression field
+enclosures”. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
 In Hypersolve, continue the represented-root review at positive-radical sum

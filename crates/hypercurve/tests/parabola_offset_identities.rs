@@ -13,6 +13,7 @@
 //! region bounded by the segment and its chord is convex, so disk offsets also
 //! obey exact set identities, and the dilation's boundary lies exactly on the
 //! reparameterized normals.
+/// Shared harness for running the public operation under the strict policy.
 mod support;
 
 use hypercurve::{
@@ -20,8 +21,10 @@ use hypercurve::{
     PredicatePolicy, QuadraticBezier2, Real, RegionPointLocation,
 };
 
+/// Require a certified decision for each construction and set comparison.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Form an exact test rational with the supplied nonzero denominator.
 fn fraction(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
@@ -51,6 +54,7 @@ fn parameters() -> impl Iterator<Item = Real> {
     (4..=16).map(|k| fraction(k, 8))
 }
 
+/// Close the selected parabola with its horizontal chord and fill by nonzero winding.
 fn region() -> CurveRegion2 {
     let parabola = parabola();
     let chord = LineSeg2::try_new(parabola.end().clone(), parabola.start().clone()).unwrap();
@@ -62,6 +66,7 @@ fn region() -> CurveRegion2 {
     .into_value()
 }
 
+/// Dilate or erode the complete generated region by the signed round offset.
 fn offset(region: &CurveRegion2, distance: Real) -> CurveRegion2 {
     support::under(&STRICT, || {
         region.offset(distance, &OffsetCornerStyle2::Round)
@@ -70,12 +75,14 @@ fn offset(region: &CurveRegion2, distance: Real) -> CurveRegion2 {
     .into_value()
 }
 
+/// Apply the requested regularized Boolean to the two exact region operands.
 fn boolean(left: &CurveRegion2, right: &CurveRegion2, op: BooleanOp) -> CurveRegion2 {
     support::under(&STRICT, || left.boolean_region(right, op))
         .unwrap()
         .into_value()
 }
 
+/// Require the exact regularized symmetric difference to be empty.
 fn assert_same_set(label: &str, actual: &CurveRegion2, expected: &CurveRegion2) {
     assert!(
         boolean(actual, expected, BooleanOp::Xor).is_empty(),
@@ -83,12 +90,14 @@ fn assert_same_set(label: &str, actual: &CurveRegion2, expected: &CurveRegion2) 
     );
 }
 
+/// Decide membership of a Cartesian point, retaining the separate boundary outcome.
 fn location(region: &CurveRegion2, point: &Point2) -> RegionPointLocation {
     support::under(&STRICT, || region.classify_point(&point.clone().into()))
         .unwrap()
         .into_value()
 }
 
+/// Compare both normal displacements with independent rational coordinates at every fixture parameter.
 #[test]
 fn parabola_parallels_match_the_rational_reparameterization() {
     // Outside the region (right of travel) and inside it; the smallest radius
@@ -104,6 +113,7 @@ fn parabola_parallels_match_the_rational_reparameterization() {
     }
 }
 
+/// Check composition of dilations, closing, and erosion of a larger dilation against smaller ones.
 #[test]
 fn parabola_region_offsets_obey_convex_disk_identities() {
     let source = region();
