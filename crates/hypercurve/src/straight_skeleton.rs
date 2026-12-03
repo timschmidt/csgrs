@@ -1581,8 +1581,9 @@ impl Contour2 {
     /// Predict exact local vanish and bubble candidates for circular edges.
     ///
     /// Each candidate is the future intersection of the three consecutive
-    /// moving line or circle supports around that edge. On a smooth single
-    /// circle, every source arc vanishes at its center at time equal to the
+    /// moving line or circle supports around that edge. In a two-edge cycle
+    /// the two junctions meet at a tangency of their shared supports. On a smooth
+    /// single circle, every source arc vanishes at its center at time equal to the
     /// original radius. Repeated circle covers are invalid wavefronts. Tied
     /// events retain source order. A bubble requires a
     /// shrinking arc with positive remaining radius, two nonconvex endpoints
@@ -1655,36 +1656,61 @@ impl Contour2 {
             RealSign::Negative => -Real::one(),
             RealSign::Zero => unreachable!(),
         };
+        let start_time = Real::zero();
+        let pair_event = if let [first, second] = supports.as_slice() {
+            match shape_preserving_pair_terminal_event(
+                0,
+                1,
+                first,
+                second,
+                orientation,
+                &start_time,
+                policy,
+            )? {
+                Ok(Some(event)) => Some(event),
+                Ok(None) => return Ok(Classification::Decided(Vec::new())),
+                Err(_) => {
+                    return Ok(Classification::Uncertain(
+                        crate::UncertaintyReason::Predicate,
+                    ));
+                }
+            }
+        } else {
+            None
+        };
         let mut events = Vec::new();
         for source_edge in 0..count {
             let Segment2::Arc(_) = &self.segments()[source_edge] else {
                 continue;
             };
-            let previous = (source_edge + count - 1) % count;
-            let next = (source_edge + 1) % count;
-            let triple = vec![
-                supports[previous].clone(),
-                supports[source_edge].clone(),
-                supports[next].clone(),
-            ];
-            let start_time = Real::zero();
-            let pair_starts = [
-                (self.segments()[source_edge].start(), &start_time),
-                (self.segments()[source_edge].end(), &start_time),
-            ];
-            let (time, point) = match tracked_three_support_event(
-                &triple,
-                &pair_starts,
-                orientation,
-                &start_time,
-                policy,
-            )? {
-                Ok(Some(event)) => event,
-                Ok(None) => continue,
-                Err(_) => {
-                    return Ok(Classification::Uncertain(
-                        crate::UncertaintyReason::Predicate,
-                    ));
+            let (time, point) = if let Some(event) = &pair_event {
+                event.clone()
+            } else {
+                let previous = (source_edge + count - 1) % count;
+                let next = (source_edge + 1) % count;
+                let triple = vec![
+                    supports[previous].clone(),
+                    supports[source_edge].clone(),
+                    supports[next].clone(),
+                ];
+                let pair_starts = [
+                    (self.segments()[source_edge].start(), &start_time),
+                    (self.segments()[source_edge].end(), &start_time),
+                ];
+                match tracked_three_support_event(
+                    &triple,
+                    &pair_starts,
+                    orientation,
+                    &start_time,
+                    policy,
+                )? {
+                    Ok(Some(event)) => event,
+                    Ok(None) => continue,
+                    Err(_) => {
+                        return Ok(Classification::Uncertain(
+                            crate::UncertaintyReason::Predicate,
+                        ));
+                    }
                 }
             };
             let ShapePreservingSupport2::Circle { signed_radius, .. } = &supports[source_edge]
@@ -1915,7 +1941,8 @@ impl Contour2 {
     /// local edge collapse, circle disappearance or splice, including ties.
     /// Each such candidate must reach the strict interior of the tracked
     /// target edge (both edges for a squeeze). A smooth circle has no such
-    /// contacts before or at collapse. A repeated circle cover is invalid.
+    /// contacts before or at collapse. A simple two-edge cycle has no
+    /// nonincident target. A repeated circle cover is invalid.
     pub fn straight_skeleton_global_contact_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
@@ -1937,7 +1964,9 @@ impl Contour2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonGlobalContactEvent2>>> {
         let orientation = decided!(self.skeleton_source_orientation(policy)?, Ok);
-        if decided!(self.smooth_circle_for_event_query(policy)?, Ok).is_some() {
+        if decided!(self.smooth_circle_for_event_query(policy)?, Ok).is_some()
+            || self.segments().len() == 2
+        {
             return Ok(Classification::Decided(Vec::new()));
         }
         let supports = self
@@ -2270,6 +2299,20 @@ impl Contour2 {
             if let Some(evidence) = self.co_circular_shape_preserving_skeleton(policy)? {
                 return Ok(evidence);
             }
+            if let [first, second] = self.segments() {
+                let reason = match crate::self_intersect::validated_closed_pair_has_self_contact(
+                    first, second, policy,
+                )? {
+                    Classification::Decided(false) => None,
+                    Classification::Decided(true) => Some(StraightSkeletonBlocker2::SelfContact),
+                    Classification::Uncertain(_) => {
+                        Some(StraightSkeletonBlocker2::UncertainSelfContact)
+                    }
+                };
+                if let Some(reason) = reason {
+                    return Ok(blocked(StraightSkeletonStage2::InputValidation, reason));
+                }
+            }
             if let Some(evidence) = self.two_edge_line_arc_straight_skeleton(policy)? {
                 return Ok(evidence);
             }
@@ -2429,7 +2472,7 @@ impl Contour2 {
                 blocker: Some(blocker),
             })
         };
-        // Contour construction already certifies the two distinct shared
+        // The dispatcher has already certified the two distinct shared
         // endpoints. A nondegenerate circle and its chord line have no third
         // intersection, so this family is simple without asking the generic
         // contact classifier to distinguish its two adjacency contacts.
@@ -2587,27 +2630,13 @@ impl Contour2 {
     }
 
     /// Validate a mixed cycle and dispatch by its turns and local events. For two
-    /// distinct circle carriers the two shared endpoints exhaust their intersections.
+    /// source edges the dispatcher has already validated both junctions and ruled out self-contact.
     fn shape_preserving_arc_straight_skeleton(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Option<StraightSkeletonResult2>> {
         let self_contact = match self.segments() {
-            [Segment2::Arc(first), Segment2::Arc(second)] => {
-                match (
-                    crate::segment::points_equal(first.center(), second.center(), policy),
-                    crate::segment::points_equal(first.start(), first.end(), policy),
-                ) {
-                    (Some(false), Some(false)) => Classification::Decided(false),
-                    (Some(true), Some(false)) if first.is_clockwise() != second.is_clockwise() => {
-                        Classification::Decided(true)
-                    }
-                    (None, _) | (_, None) => {
-                        Classification::Uncertain(crate::UncertaintyReason::RealSign)
-                    }
-                    _ => return Ok(None),
-                }
-            }
+            [Segment2::Arc(_), Segment2::Arc(_)] => Classification::Decided(false),
             edges
                 if edges.len() >= 3
                     && edges

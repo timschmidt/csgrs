@@ -35,6 +35,60 @@ fn smooth_cap_junctions_expose_linear_trajectories() {
     }
 }
 
+/// The chord y=3 cuts a radius-five circle into caps of heights two and eight.
+/// Moving chord and arc meet at the midpoint of each cap's normal diameter.
+#[test]
+fn chord_and_arc_predict_the_contact_of_both_junctions() {
+    let a = Point2::from_values(4, 3);
+    let b = Point2::from_values(-4, 3);
+    for (clockwise, time, y) in [(false, 1, 4), (true, 4, -1)] {
+        let arc = Segment2::Arc(
+            CircularArc2::try_from_center(
+                a.clone(),
+                b.clone(),
+                Point2::from_values(0, 0),
+                clockwise,
+            )
+            .unwrap(),
+        );
+        let chord = Segment2::Line(LineSeg2::try_new(b.clone(), a.clone()).unwrap());
+        for edges in [
+            vec![arc.clone(), chord.clone()],
+            vec![chord.reversed(), arc.reversed()],
+        ] {
+            let contour = Contour2::try_new(edges).unwrap();
+            let query = || {
+                let events = contour.straight_skeleton_local_arc_events().unwrap();
+                let [event] = events.as_slice() else {
+                    panic!("one circular edge");
+                };
+                assert!(matches!(
+                    contour.segments()[event.source_edge()],
+                    Segment2::Arc(_)
+                ));
+                assert_eq!(event.kind(), StraightSkeletonLocalArcEventKind2::Vanish);
+                assert_eq!(event.time(), &Real::from(time));
+                assert_eq!(event.point(), &Point2::from_values(0, y));
+                assert!(
+                    contour
+                        .straight_skeleton_global_contact_events()
+                        .unwrap()
+                        .is_empty()
+                );
+                let graph = contour
+                    .straight_skeleton()
+                    .unwrap()
+                    .into_skeleton()
+                    .unwrap();
+                assert_eq!(graph.maximum_time(), event.time());
+                assert_eq!(graph.nodes()[2].point(), event.point());
+            };
+            query();
+            provisional(query).certified().unwrap();
+        }
+    }
+}
+
 /// Two radius-five circles six units apart meet at (3, ±4). The disk
 /// intersection disappears at (3, 0) when both radii reach three. Removing
 /// the right disk from the left leaves a crescent that disappears at (−2, 0)
@@ -100,6 +154,24 @@ fn two_arc_skeleton_selects_the_terminal_side_of_each_circle() {
                     .unwrap()
                     .unwrap(),
                 evidence
+            );
+            let (time, x, kind) = match expected {
+                Some((time, x)) => (time, x, StraightSkeletonLocalArcEventKind2::Vanish),
+                None => (2, 3, StraightSkeletonLocalArcEventKind2::Bubble),
+            };
+            let local = contour.straight_skeleton_local_arc_events().unwrap();
+            assert_eq!(local.len(), 2);
+            for (source, event) in local.iter().enumerate() {
+                assert_eq!(event.source_edge(), source);
+                assert_eq!(event.time(), &Real::from(time));
+                assert_eq!(event.point(), &Point2::from_values(x, 0));
+                assert_eq!(event.kind(), kind);
+            }
+            assert!(
+                contour
+                    .straight_skeleton_global_contact_events()
+                    .unwrap()
+                    .is_empty()
             );
             let Some((time, x)) = expected else {
                 assert!(evidence.skeleton().is_none());

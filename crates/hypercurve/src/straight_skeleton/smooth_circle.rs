@@ -36,14 +36,28 @@ impl Contour2 {
     }
 
     /// Supply a single circular wavefront to local and global event queries.
-    /// A proved repeated traversal is invalid input. An unresolved cover
-    /// leaves the event query undecided.
+    /// A repeated circle traversal or a self-contact between the two edges of a
+    /// mixed pair is invalid. An unresolved comparison leaves the query undecided.
     pub(super) fn smooth_circle_for_event_query(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<&CircularArc2>>> {
         match self.smooth_circle_cover(policy)? {
-            None => Ok(Classification::Decided(None)),
+            None => {
+                if let [first, second] = self.segments()
+                    && decided!(
+                        crate::self_intersect::validated_closed_pair_has_self_contact(
+                            first, second, policy
+                        )?,
+                        Ok
+                    )
+                {
+                    return Err(crate::CurveError::Topology(
+                        "a two-edge wavefront has a self-contact".into(),
+                    ));
+                }
+                Ok(Classification::Decided(None))
+            }
             Some(Ok(circle)) => Ok(Classification::Decided(Some(circle))),
             Some(Err(StraightSkeletonBlocker2::SelfContact)) => Err(crate::CurveError::Topology(
                 "a circular skeleton wavefront traverses its support more than once".into(),

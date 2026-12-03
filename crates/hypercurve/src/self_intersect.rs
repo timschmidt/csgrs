@@ -9,7 +9,10 @@ use crate::{
 };
 
 impl CurveString2 {
-    /// Classifies whether this open curve string has non-adjacent self contacts.
+    /// Detect crossings, overlaps and repeated points between different segments.
+    /// Consecutive segments may meet at their connecting endpoint. A return to
+    /// the first endpoint counts as a contact in an open string of three or more
+    /// segments. An unresolved intersection or point comparison can block the query.
     pub fn has_self_contacts(&self) -> crate::ExactCurveResult<bool> {
         self.has_self_contacts_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -38,7 +41,10 @@ impl CurveString2 {
 }
 
 impl Contour2 {
-    /// Classifies whether this contour has non-adjacent self contacts.
+    /// Detect intersections between segments beyond the junctions of this closed traversal.
+    /// Adjacent edges may cross again or overlap. For two edges the cycle has two
+    /// junctions, and returning twice to the same junction is a self-contact.
+    /// Invalid closure is an error. An unresolved comparison can block the query.
     pub fn has_self_contacts(&self) -> crate::ExactCurveResult<bool> {
         self.has_self_contacts_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -58,6 +64,23 @@ impl Contour2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
         self.validate_connections(policy)?;
+        if let [first, second] = self.segments()
+            && !matches!((first, second), (Segment2::Line(_), Segment2::Line(_)))
+        {
+            for segment in [first, second] {
+                if let Segment2::Arc(arc) = segment {
+                    decided!(
+                        crate::ExactCurveError::classify_result(arc.validate_circle_support(
+                            crate::CurveOperation2::Classification,
+                            crate::CurveFamily2::CircularArc,
+                            policy,
+                        ))?,
+                        Ok
+                    );
+                }
+            }
+            return validated_closed_pair_has_self_contact(first, second, policy);
+        }
         let boxes = self
             .segments()
             .iter()
@@ -67,6 +90,51 @@ impl Contour2 {
     }
 }
 
+/// Classify two adjacent edges known to form a closed contour, with validated
+/// circle incidences. Distinct junctions exhaust the possible intersections
+/// of distinct supports. Arcs on a shared circle overlap when their traversals
+/// oppose. Two full arcs sharing a junction revisit it between laps.
+pub(crate) fn validated_closed_pair_has_self_contact(
+    first: &Segment2,
+    second: &Segment2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<bool>> {
+    let same_junction = [first, second]
+        .into_iter()
+        .find_map(|edge| match edge {
+            Segment2::Line(line) if line.endpoints_decided_distinct() => Some(false),
+            Segment2::Arc(arc) => arc
+                .retained_facts
+                .sweep_kind
+                .certified()
+                .map(|kind| *kind == crate::arc_bezier::ArcSweepKind::FullCircle),
+            _ => None,
+        })
+        .or_else(|| crate::segment::points_equal(first.start(), first.end(), policy));
+
+    if same_junction == Some(true) {
+        return match (first, second) {
+            (Segment2::Arc(_), Segment2::Arc(_)) => Ok(Classification::Decided(true)),
+            _ => Err(crate::CurveError::ZeroLengthLine),
+        };
+    }
+    let overlaps = match (first, second) {
+        (Segment2::Arc(a), Segment2::Arc(b)) if a.is_clockwise() != b.is_clockwise() => {
+            crate::segment::points_equal(a.center(), b.center(), policy)
+        }
+        (Segment2::Line(_), Segment2::Line(_)) => Some(true),
+        _ => Some(false),
+    };
+    Ok(match (same_junction, overlaps) {
+        (_, Some(true)) => Classification::Decided(true),
+        (Some(false), Some(false)) => Classification::Decided(false),
+        _ => Classification::Uncertain(UncertaintyReason::RealSign),
+    })
+}
+
+/// Inspect segment pairs in source order, skipping certified disjoint bounds.
+/// Report the first proved contact or undecided relation. Only closed traversals
+/// grant a junction to the first and last segments.
 pub(crate) fn segments_have_self_contacts_with_cached_aabbs(
     segments: &[Segment2],
     boxes: &[Option<Aabb2>],
@@ -109,10 +177,13 @@ pub(crate) fn segments_have_self_contacts_with_cached_aabbs(
     Ok(Classification::Decided(false))
 }
 
+/// Index the overlap of conservative horizontal bounds. A missing box or rational
+/// enclosure disables this filter. Touching endpoints remain candidates.
 fn self_contact_x_overlap_schedule(
     boxes: &[Option<Aabb2>],
     _policy: &CurveContext,
 ) -> Option<SelfContactXSchedule> {
+    /// Binary precision requested for the outward rational bounds used only for pruning.
     const ENCLOSURE_PRECISION: i32 = -32;
 
     let count = boxes.len();
@@ -167,12 +238,16 @@ fn self_contact_x_overlap_schedule(
     })
 }
 
+/// Candidate ranges in order of increasing lower x bound, indexed back to traversal order.
 struct SelfContactXSchedule {
+    /// Sorted position of each source segment.
     ranks: Vec<usize>,
+    /// Last candidate rank for each sorted position, including the position itself.
     overlap_ends: Vec<usize>,
 }
 
 impl SelfContactXSchedule {
+    /// Whether the later lower bound can reach the earlier upper bound.
     #[inline]
     fn overlaps(&self, first_index: usize, second_index: usize) -> bool {
         let first_rank = self.ranks[first_index];
@@ -186,14 +261,16 @@ impl SelfContactXSchedule {
     }
 }
 
+/// Junctions exempt from contact for one pair of adjacent source segments.
 #[derive(Clone, Copy)]
 struct ConnectivityVertices<'a> {
-    // A closed two-segment contour has the same pair on both sides of the
-    // cyclic seam, so both of its shared endpoints are adjacency vertices.
+    /// The consecutive join or, for the last and first segments, the cyclic seam.
     first: &'a Point2,
+    /// Additional closing join when the entire contour consists of this pair.
     second: Option<&'a Point2>,
 }
 
+/// Find the declared junctions of two distinct indices supplied in increasing order.
 fn connected_segments_vertices(
     segments: &[Segment2],
     first: usize,
@@ -218,6 +295,7 @@ fn connected_segments_vertices(
     None
 }
 
+/// Apply the same adjacency exemptions to each native pairwise intersection family.
 fn segment_relation_has_contact(
     relation: &SegmentIntersection,
     connectivity_vertices: Option<ConnectivityVertices<'_>>,
@@ -236,6 +314,7 @@ fn segment_relation_has_contact(
     }
 }
 
+/// A collinear overlap always counts. An isolated line hit counts outside the joins.
 fn line_line_has_contact(
     result: &LineLineIntersection,
     connectivity_vertices: Option<ConnectivityVertices<'_>>,
@@ -251,6 +330,7 @@ fn line_line_has_contact(
     }
 }
 
+/// Check both roots when present. Either root outside the connecting vertices suffices.
 fn line_arc_has_contact(
     result: &LineArcIntersection,
     connectivity_vertices: Option<ConnectivityVertices<'_>>,
@@ -269,6 +349,7 @@ fn line_arc_has_contact(
     }
 }
 
+/// A shared sweep is a contact. Isolated circle hits are checked against the actual joins.
 fn arc_arc_has_contact(
     result: &ArcArcIntersection,
     connectivity_vertices: Option<ConnectivityVertices<'_>>,
@@ -288,6 +369,7 @@ fn arc_arc_has_contact(
     }
 }
 
+/// A hit away from all declared joins counts. A proved matching join exempts that hit.
 fn contact_is_non_connectivity(
     point: &Point2,
     connectivity_vertices: Option<ConnectivityVertices<'_>>,
@@ -314,6 +396,8 @@ fn contact_is_non_connectivity(
     uncertainty.map_or(Classification::Decided(true), Classification::Uncertain)
 }
 
+/// Decide zero squared distance first. Only edge preview may then use its active
+/// tolerance and finite lossy distance to resolve the comparison.
 fn point_matches_connectivity(
     point: &Point2,
     connectivity_point: &Point2,
@@ -340,6 +424,8 @@ fn point_matches_connectivity(
     Classification::Uncertain(UncertaintyReason::RealSign)
 }
 
+/// Combine two hit classifications. A proved extra contact settles the result even
+/// when the other hit cannot be distinguished from a junction.
 fn either_contact_is_non_connectivity(
     first: Classification<bool>,
     second: Classification<bool>,
@@ -357,6 +443,7 @@ fn either_contact_is_non_connectivity(
     }
 }
 
+/// Regression witnesses for undecided point comparisons and cyclic adjacency.
 #[cfg(test)]
 mod tests {
     use super::either_contact_is_non_connectivity;
@@ -365,10 +452,12 @@ mod tests {
     };
     use hyperreal::Real;
 
+    /// Construct an exact Cartesian point for the unit-circle fixture.
     fn point(x: i8, y: i8) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// An undecided hit stays undecided unless the other hit proves contact.
     #[test]
     fn unresolved_connectivity_is_not_relabelled_as_a_decided_contact() {
         assert_eq!(
@@ -387,6 +476,7 @@ mod tests {
         );
     }
 
+    /// Complementary semicircles meet at both legal junctions of their closed contour.
     #[test]
     fn two_segment_closed_contour_accepts_both_connectivity_vertices() {
         let right = point(1, 0);
@@ -406,6 +496,29 @@ mod tests {
                 .has_self_contacts_with_policy(&CurveContext::STRICT)
                 .unwrap(),
             Classification::Decided(false),
+        );
+    }
+    /// Distinct junctions on a chord cannot certify an unchecked arc's radius.
+    #[test]
+    fn two_edge_contact_requires_both_endpoints_on_the_stored_circle() {
+        let a = point(1, 0);
+        let b = point(-1, 0);
+        let arc = CircularArc2::new_unchecked_with_radius(
+            a.clone(),
+            b.clone(),
+            point(0, 0),
+            Real::from(4_i8),
+            false,
+            None,
+        );
+        let ring = Contour2::try_new(vec![
+            Segment2::Arc(arc),
+            Segment2::Line(crate::LineSeg2::try_new(b, a).unwrap()),
+        ])
+        .unwrap();
+        assert_eq!(
+            ring.has_self_contacts_with_policy(&CurveContext::STRICT),
+            Err(crate::CurveError::RadiusMismatch)
         );
     }
 }
