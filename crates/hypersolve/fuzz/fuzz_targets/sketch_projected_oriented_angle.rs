@@ -1,3 +1,4 @@
+//! Compare two positive right angles after XY projection with independent spatial heights.
 #![no_main]
 
 use hyperreal::Real;

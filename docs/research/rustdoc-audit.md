@@ -39250,10 +39250,63 @@ used scratch copies with test attributes removed and Cargo's original
 feature and dependency arguments. Repository-wide semantic coverage and
 other configurations remain open under the session-specific full-check waiver.
 
+## Ordinary and oriented angle domains and whole-horizon Taylor evidence (2026-12-03)
+
+On `769858f2d`, ordinary angle replay certified 45° and 135° as equal.
+Rebinding a planar direction to zero also satisfied the squared-cosine
+equation. A unit XY frame and a nonzero spatial line normal to it received
+a successful projected oriented-angle certificate. Hypersolve owns these
+candidate-dependent decisions under P6, P11, P19 and P37.
+
+For the ordinary angle in [0, π], cross-multiplied squared cosines establish
+equal magnitude. A nonnegative product of the line-pair dot products selects
+the same sign, including zero at a right angle. Each operand supplies its
+own strictly positive squared length. The inverse-cosine proposal keeps its
+existing index. For an oriented angle, the squared norm of (dot, cross) equals
+the product of the squared direction lengths. Thus collinearity and a strictly
+positive dot product of the two angle vectors certify equal turns modulo 2π
+and guard all four directions in the measured frame.
+
+| Reviewed scope | Evidence |
+| --- | --- |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/src/sketch_builders.rs` | Three angle families, builder and convenience APIs, both lowering paths, proof forms, strict and inclusive comparisons, and the principal-angle proposal. The following three projected direction variants have an earlier review. Continuous review resumes at `AtMidpoint2`. |
+| `crates/hypersolve/src/sketch_oriented_angle.rs` | Whole file. Traced both direction-pair products and their determinant and scalar product through planar and projected replay. |
+| `crates/hypersolve/tests/sketch_angle_domains.rs` | Whole file. Principal supplements, mirrored turns, right angles, half-turns, candidate-specific collapse of each of four operands, regular spatial lines with zero projection, retry, source-attributed failures and exact versus proposal-only forms. |
+| `crates/hypersolve/tests/smoke.rs` and `crates/hypersolve/tests/residual_props.rs` | Updated the ordinary-angle witnesses for the six lowered rows. Checked retained form positions, positive scales and the violated original polynomial in the second constraint. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_oriented_angle.rs` and `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_oriented_angle.rs` | Planar valid, opposite branch, unequal turn and invalid operand cases. The projection harness constructs right angles at varying heights. Replayed six fixed packets per harness and built private docs. |
+| `crates/hyperdynamics/tests/field_taylor_evolution.rs` | Whole file. Reviewed step chaining, independent rational exponential bounds, domain failures, stopped prefixes, aggregate search records, exact work cutoffs, cancellation, fresh-process reconstruction, getter dispatch and continuation in a changed QR chart. |
+| `crates/hyperdynamics/benches/taylor_evolution.rs` | Whole file. Reviewed native Picard, regridded reachability, third-order Taylor, separate preparation, source endpoints and width acceptance. Documented the work allowances and the Criterion entry points. |
+| `crates/hyperdynamics/tests/reachability.rs` | Rechecked the two maintained growth and cap regressions. The original unrounded default-budget case reaches a typed size limit. The outward transfers preserve inclusion through 2,048 steps and their endpoint feeds another Taylor evolution. |
+
+Verified 265 files in the Taylor evolution archive at
+`4f9ed8b692ffd723f2f87fcddc57fca2c143fc1e` and 284 files in the portfolio
+archive at `0036f24108fc524548b3e902f141d866db7b9a3a` against the evidence
+index. Recomputed six and eight timing ranges from the 42 underlying trial
+medians. The later exponential fixture records 2,048 Picard segments, 1,024
+reachability prefixes and two Taylor segments. Their archived warm allocations
+were 493,194,344, 9,894,080 and 80,132 bytes respectively. These observations
+belong to their recorded source, horizon, endpoint quality and work budgets.
+The current eight benchmark cases passed in test mode.
+
+The five angle regressions passed on native minimal and all features and on
+WASI Preview 1. Native runs passed all 217 smoke and 131 property tests, 137
+sketch benchmark cases, eleven all-feature and eight minimal Taylor evolution
+tests, and both reachability growth regressions. WASI passed nine Taylor
+evolution tests and both reachability regressions. Focused warning-denied
+Clippy and private Rustdoc passed. Inspected the generated angle, test and
+benchmark pages. Test rendering retained Cargo's feature and dependency flags
+and removed test attributes in scratch copies.
+
+The all-feature private inventory including hidden items reports documented
+declarations of 1,166/1,166 for the sketch owner, 104/104 for the builders and
+7/7 for the oriented angle expressions. They have 237, six and three derived
+members respectively without attached local prose. Full repository review
+and configuration coverage remain open.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Retain whole-horizon trajectory Taylor composition”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Recheck current extraction costs and diagnostic cache models”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

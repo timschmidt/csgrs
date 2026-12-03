@@ -1,5 +1,5 @@
 //! Complete source flows with independently checked endpoint quality.
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionReport, EvolutionRequest, EvolutionStatus},
@@ -19,9 +19,11 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 use std::hint::black_box;
+/// Construct integer interval endpoints at the specified binary exponent.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Use the larger scalar size and work allowances needed to complete the exponential Picard reference.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy {
         scalar_bits: 1_048_576,
@@ -29,13 +31,20 @@ fn budget() -> EnclosureBudget {
         ..EnclosurePolicy::default()
     })
 }
+/// Keep one source ODE, its prepared order-three program and the common initial value.
 struct Fixture {
+    /// Select the independent endpoint expectation and Criterion group.
     name: &'static str,
+    /// Retain the source field for native evolution, reachability and timed Taylor preparation.
     field: ExpressionField<1>,
+    /// Reuse the prepared order-three program for whole-horizon Taylor runs.
     program: FlowTaylorProgram<1>,
+    /// Start each strategy at this exact scalar singleton at time zero.
     initial: i64,
+    /// Set the binary exponent of the native Picard step cap used to meet the endpoint width requirement.
     native_exponent: i32,
 }
+/// Prepare x′ = x from one and x′ = 2 from zero, both integrated to time one half.
 fn fixtures() -> Vec<Fixture> {
     let x = SymbolId(1);
     let t = SymbolId(0);
@@ -71,9 +80,11 @@ fn fixtures() -> Vec<Fixture> {
     })
     .collect()
 }
+/// Construct the third-order trajectory coefficients with a fresh benchmark budget.
 fn prepare(field: &ExpressionField<1>) -> FlowTaylorProgram<1> {
     field.flow_taylor(3, &mut budget()).unwrap()
 }
+/// Use a common singleton starting set and final time for all three evolution strategies.
 fn request(f: &Fixture) -> EvolutionRequest<1> {
     EvolutionRequest {
         start: d(0, 0, 0),
@@ -81,6 +92,7 @@ fn request(f: &Fixture) -> EvolutionRequest<1> {
         initial: BoxN::new([d(f.initial, f.initial, 0)]).unwrap(),
     }
 }
+/// Set the maximum step to two raised to the supplied exponent and allow up to 16,384 segments.
 fn options(exponent: i32) -> EvolutionOptions {
     EvolutionOptions {
         maximum_step: Some(d(1, 1, exponent)),
@@ -88,6 +100,7 @@ fn options(exponent: i32) -> EvolutionOptions {
         ..Default::default()
     }
 }
+/// Run Picard evolution with the fixture-specific step cap and require completion.
 fn native(f: &Fixture, work: &mut EnclosureBudget) -> EvolutionReport<1> {
     let r = f
         .field
@@ -99,6 +112,7 @@ fn native(f: &Fixture, work: &mut EnclosureBudget) -> EvolutionReport<1> {
     );
     r
 }
+/// Run the prepared Taylor evolution with a quarter-step cap and require completion.
 fn taylor(f: &Fixture, work: &mut EnclosureBudget) -> FlowTaylorEvolution<1> {
     let r = f.program.integrate(request(f), options(-2), work);
     assert!(
@@ -108,6 +122,7 @@ fn taylor(f: &Fixture, work: &mut EnclosureBudget) -> FlowTaylorEvolution<1> {
     );
     r
 }
+/// Check singleton one for constant flow or contain a rational bracket for exp(1/2) within width 1/512.
 fn validate(f: &Fixture, end: &BoxN<DyadicInterval, 1>) {
     let mut b = DyadicBudget::new(1_048_576, 100_000_000_000_000);
     let value = end.lanes().unwrap()[0].to_rational(&mut b).unwrap();
@@ -134,8 +149,7 @@ fn validate(f: &Fixture, end: &BoxN<DyadicInterval, 1>) {
     }
     eprintln!("COMPLETED {} end={end:?}", f.name);
 }
-// Existing checked regridding plus displacement proposals, including the
-// complete single-cell epsilon-cover certificate and every native prefix.
+/// Retain one certified reachability cell, its checked regridding and every native prefix.
 fn reachability(f: &Fixture, work: &mut EnclosureBudget) -> ReachabilityReport<1> {
     let r = f.field.reach(
         ReachabilityRequest {
@@ -168,6 +182,7 @@ fn reachability(f: &Fixture, work: &mut EnclosureBudget) -> ReachabilityReport<1
     );
     r
 }
+/// Validate every strategy at the common endpoint, then time complete reports and Taylor preparation including destruction.
 fn benchmarks(c: &mut Criterion) {
     for f in fixtures() {
         let a = native(&f, &mut budget());
@@ -210,5 +225,13 @@ fn benchmarks(c: &mut Criterion) {
         group.finish();
     }
 }
-criterion_group!(benches, benchmarks);
-criterion_main!(benches);
+/// Apply Criterion's command-line configuration to the completed-flow comparisons.
+pub fn benches() {
+    benchmarks(&mut Criterion::default().configure_from_args());
+}
+
+/// Run both fixtures and emit Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

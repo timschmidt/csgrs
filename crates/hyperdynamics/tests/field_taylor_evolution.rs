@@ -1,3 +1,4 @@
+//! Check complete and stopped fixed-order Taylor evolutions against independent flows and retained proofs.
 #![cfg(feature = "taylor-evolution")]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -9,14 +10,19 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
+/// Time variable bound after the state coordinates in each compiled field.
 const T: SymbolId = SymbolId(10);
+/// State variable of the scalar flow fixtures.
 const X: SymbolId = SymbolId(20);
+/// Build the closed dyadic interval with integer bounds on the given power-of-two grid.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Give each independent proof attempt a fresh default field enclosure budget.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Compile the requested vector field in state-then-time order and bind its declared state variables.
 fn field<const N: usize>(outputs: &[Expr], states: &[SymbolId]) -> ExpressionField<N> {
     let mut bindings = states.to_vec();
     bindings.push(T);
@@ -37,6 +43,7 @@ fn field<const N: usize>(outputs: &[Expr], states: &[SymbolId]) -> ExpressionFie
     .unwrap()
 }
 #[test]
+/// Check the constant flow from zero to time one half in two accepted quarter steps.
 fn complete_taylor_horizon_consumes_each_certified_endpoint() {
     let f = field::<1>(&[Expr::int(2)], &[X]);
     let p = f.flow_taylor(2, &mut budget()).unwrap();
@@ -69,6 +76,7 @@ use hyperdynamics::field::{
     },
 };
 use hyperinterval::DyadicBudget;
+/// Start the supplied scalar initial set at zero and request evolution to time one half.
 fn request(initial: BoxN<DyadicInterval, 1>) -> EvolutionRequest<1> {
     EvolutionRequest {
         start: d(0, 0, 0),
@@ -76,6 +84,7 @@ fn request(initial: BoxN<DyadicInterval, 1>) -> EvolutionRequest<1> {
         initial,
     }
 }
+/// Cap each proposed time step at one quarter.
 fn options() -> EvolutionOptions {
     EvolutionOptions {
         maximum_step: Some(d(1, 1, -2)),
@@ -83,6 +92,7 @@ fn options() -> EvolutionOptions {
     }
 }
 #[test]
+/// Trace successive refined endpoints, native searches and Taylor remainders for x′ = t with an uncertain initial state.
 fn nonautonomous_uncertain_flow_preserves_each_remainder_and_search() {
     let f = field::<1>(&[Expr::anonymous_symbol(T)], &[X]);
     let p = f.flow_taylor(2, &mut budget()).unwrap();
@@ -134,6 +144,7 @@ fn nonautonomous_uncertain_flow_preserves_each_remainder_and_search() {
     assert_eq!(report.reached_time(), &time);
 }
 #[test]
+/// Bracket exp(1/2) by a rational series and check the tighter Taylor endpoint feeds the second segment.
 fn exponential_endpoint_is_tighter_than_picard_and_contains_an_independent_series_bound() {
     use hyperreal::Rational as Q;
     let f = field::<1>(&[Expr::anonymous_symbol(X)], &[X]);
@@ -196,6 +207,7 @@ fn exponential_endpoint_is_tighter_than_picard_and_contains_an_independent_serie
     );
 }
 #[test]
+/// Distinguish successful empty, zero horizon, zero-dimensional evolution and malformed requests with empty input.
 fn empty_unit_identity_and_invalid_empty_requests_remain_distinct() {
     let p = field::<1>(&[Expr::int(2)], &[X])
         .flow_taylor(2, &mut budget())
@@ -266,6 +278,7 @@ fn empty_unit_identity_and_invalid_empty_requests_remain_distinct() {
     assert_eq!(r.segments().len(), 2);
 }
 #[test]
+/// Check the certified prefix at the step limit and retain the analytic failure when Taylor refinement fails.
 fn stopped_prefix_and_failed_analytic_refinement_are_never_complete_outputs() {
     let p = field::<1>(&[Expr::int(2)], &[X])
         .flow_taylor(2, &mut budget())
@@ -324,6 +337,7 @@ fn stopped_prefix_and_failed_analytic_refinement_are_never_complete_outputs() {
     assert!(r.prefix_end_enclosure().is_none());
 }
 #[test]
+/// Exercise insufficient graph work, scalar work or entries and cancellation followed by a successful retry.
 fn final_work_limits_cancellation_and_retry_keep_completed_output_atomic() {
     let p = field::<1>(&[Expr::int(2)], &[X])
         .flow_taylor(2, &mut budget())
@@ -373,6 +387,7 @@ fn final_work_limits_cancellation_and_retry_keep_completed_output_atomic() {
 }
 #[cfg(feature = "dispatch-trace")]
 #[test]
+/// Read program, prefix, search and segment evidence under tracing and require zero new dispatch.
 fn immutable_evidence_access_does_not_repeat_decisions() {
     use hyperreal::dispatch_trace;
     let p = field::<1>(&[Expr::int(2)], &[X])
@@ -408,6 +423,7 @@ fn immutable_evidence_access_does_not_repeat_decisions() {
 }
 #[cfg(feature = "qr-coordinates")]
 #[test]
+/// Transport the first half-horizon endpoint into a translated QR chart and verify the final physical enclosure.
 fn qr_generated_flow_evolves_transports_and_continues() {
     use hyperreal::Real;
     let y = SymbolId(21);
@@ -474,7 +490,9 @@ fn qr_generated_flow_evolves_transports_and_continues() {
 }
 #[cfg(feature = "serde")]
 #[test]
+/// Compare regenerated proof reports and remaining budgets in two child processes given the same source definition.
 fn fresh_process_replay_regenerates_all_search_and_taylor_evidence() {
+    /// Pass the field, Taylor order, request and options to the selected replay child.
     const KEY: &str = "HYPERDYNAMICS_TAYLOR_EVOLUTION_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let (definition, order, req, opt): (
@@ -541,6 +559,7 @@ fn fresh_process_replay_regenerates_all_search_and_taylor_evidence() {
 }
 
 #[test]
+/// Compare a successful halved search with the retained native failure after exhausting the halving allowance.
 fn adaptive_search_retains_halvings_and_original_failure_when_limit_is_reached() {
     let f = field::<1>(&[Expr::anonymous_symbol(X)], &[X]);
     let p = f.flow_taylor(3, &mut budget()).unwrap();
@@ -591,6 +610,7 @@ fn adaptive_search_retains_halvings_and_original_failure_when_limit_is_reached()
 }
 
 #[test]
+/// Exhaust the outer graph-entry limit with retained native search records and retry the full horizon.
 fn nested_search_records_count_toward_the_outer_entry_limit() {
     use hyperdynamics::field::FieldError;
     use hypersolve::expression_program::ExpressionError;

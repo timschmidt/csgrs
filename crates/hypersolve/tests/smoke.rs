@@ -2371,7 +2371,7 @@ fn sketch_equal_angle_constraints_retain_exact_and_proposal_residual_forms() {
 
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 7);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::SquaredCosineAnglePolynomial
@@ -3805,8 +3805,8 @@ fn sketch_equal_angle_relations_lower_to_exact_squared_cosine_rows() {
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 2);
-    assert_eq!(lowered.rows.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 12);
+    assert_eq!(lowered.rows.len(), 12);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::SquaredCosineAngleEquality)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -3816,7 +3816,7 @@ fn sketch_equal_angle_relations_lower_to_exact_squared_cosine_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[1].status,
+        certification.rows[6].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 }

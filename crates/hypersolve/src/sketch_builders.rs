@@ -56,14 +56,10 @@ pub struct SketchConstraintBuildReport {
 pub mod angle {
     use super::*;
 
-    /// Add an unsigned 2D equal-angle relation between two line pairs.
+    /// Require equal unsigned angles in [0, π] between two ordered pairs of planar line directions.
     ///
-    /// Lowering compares squared cosines:
-    /// `dot(a,b)^2*|c|^2*|d|^2 - dot(c,d)^2*|a|^2*|b|^2 == 0`.
-    /// This is the algebraic proof package for equal unsigned angles; any
-    /// oriented-angle or trigonometric proposal form should be retained
-    /// separately. The split follows the exact-geometric-computation model: exact replay, not a floating angle computation,
-    /// decides acceptance.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::EqualAngleLines2`].
     pub fn equal_angle_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -82,14 +78,10 @@ pub mod angle {
         }
     }
 
-    /// Add an oriented 2D equal-angle relation between two line pairs.
+    /// Require the same oriented turn modulo 2π between two ordered pairs of planar lines.
     ///
-    /// Lowering compares the exact angle vectors `(dot, cross)` for `(a,b)`
-    /// and `(c,d)`, then adds a same-branch predicate. This is the proof row
-    /// package for branch-sensitive `ANGLE` behavior: unsigned angle equality
-    /// is not enough when a sketch distinguishes clockwise from
-    /// counterclockwise turns. The package follows the exact-geometric-computation model by proving the branch with exact
-    /// polynomials rather than by trusting an `atan2` proposal.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::EqualOrientedAngleLines2`].
     pub fn equal_oriented_angle_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -108,15 +100,10 @@ pub mod angle {
         }
     }
 
-    /// Add a workplane-projected oriented equal-angle relation for 3D lines.
+    /// Require equal oriented turns after projecting four spatial lines into one workplane.
     ///
-    /// Lowering certifies the retained workplane unit frame, projects four
-    /// 3D line directions into exact `U/V` coordinates, and compares the
-    /// resulting oriented angle vectors `(dot, cross)` plus same-branch
-    /// predicate. This is the exact 3D/workplane counterpart of
-    /// [`equal_oriented_angle_lines2`]: the exact-geometric-computation model keeps trigonometric proposal values out of the
-    /// proof path, and the unit-quaternion frame supplies the
-    /// projection polynomial.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::ProjectedEqualOrientedAngleLines3`].
     pub fn projected_equal_oriented_angle_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

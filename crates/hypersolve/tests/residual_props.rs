@@ -2781,7 +2781,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 6);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::SquaredCosineAngleEquality)

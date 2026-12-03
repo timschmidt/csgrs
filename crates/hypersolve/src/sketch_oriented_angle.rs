@@ -1,37 +1,22 @@
-//! Exact oriented 2D angle-equality packages for sketch constraints.
-//!
-//! A retained oriented angle is represented by the two scalar invariants of a
-//! line pair, `(dot(a, b), cross(a, b))`. For nondegenerate line carriers this
-//! vector is a positive scale of `(cos(theta), sin(theta))`, so equality of two
-//! oriented angles can be certified without `atan2`, inverse trigonometry, or
-//! primitive-float normalization. That keeps the decision boundary at exact
-//! replay, as required by the exact-geometric-computation model. The explicit angle-vector and branch
-//! split follows the retained-constraint vocabulary used by geometric constraint solvers.
+//! Represent a planar turn by (dot, cross) of the two measured directions.
+//! Its squared norm is the product of their squared lengths. Two such angle
+//! vectors have the same direction exactly when their determinant is zero and
+//! their dot product is strictly positive.
 
 use crate::symbolic::Expr;
 
 /// Exact residual expressions for a retained oriented 2D equal-angle relation.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OrientedAngleExprs {
-    /// Equation certifying that the two angle vectors are collinear:
-    /// `dot(a,b) * cross(c,d) - cross(a,b) * dot(c,d) == 0`.
+    /// Determinant of the two angle vectors. Replay requires zero.
     pub(crate) angle_vector_collinear: Expr,
-    /// Inequality certifying that the collinear angle vectors point along the
-    /// same oriented branch rather than the supplemental branch.
+    /// Dot product of the two angle vectors. Strict positivity proves both are nonzero.
     pub(crate) same_branch: Expr,
 }
 
-/// Build exact rows for equality of two oriented 2D angles.
-///
-/// The inputs are the four unnormalized line directions for the angles
-/// `(a,b)` and `(c,d)`. The proof package is:
-///
-/// - angle-vector collinearity, `(dot_ab, cross_ab) x (dot_cd, cross_cd) == 0`;
-/// - same-branch predicate, `(dot_ab, cross_ab) . (dot_cd, cross_cd) >= 0`.
-///
-/// No row divides by a line length. Zero-length line carriers therefore remain
-/// explicit entity-domain obligations instead of disappearing behind a
-/// normalized angle.
+/// Build the collinearity equation and strict branch predicate from four unnormalized
+/// directions in one planar frame. Positive scaling of any operand scales both rows
+/// by that factor and preserves their decisions, including at right angles.
 pub(crate) fn oriented_angle_exprs(
     a: &[Expr; 2],
     b: &[Expr; 2],
@@ -50,10 +35,12 @@ pub(crate) fn oriented_angle_exprs(
     }
 }
 
+/// Scalar product of two measured directions. For nonzero directions it is their cosine times both lengths.
 fn dot2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone()
 }
 
+/// Signed determinant of two measured directions. For nonzero directions it is their oriented sine times both lengths.
 fn cross2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[1].clone() - a[1].clone() * b[0].clone()
 }

@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Equality of measured sketch angles (2026-12-03)
+
+Regenerate certificates and lowered problems for ordinary and oriented
+line-pair angle equality. Each segment supplies its start-to-end direction.
+An ordinary angle ranges from zero to π. Equal clockwise and counterclockwise
+turn magnitudes satisfy this constraint. Supplementary acute and obtuse angles
+have different principal angles and now fail the cosine-sign check.
+
+The ordinary constraint emits six exact rows in order. The squared-cosine
+equation is followed by a nonnegative product of the two dot products and
+one strictly positive squared length per direction, in operand order.
+The retained forms keep their original polynomial and proposal at indices
+zero and one, then append the five new proof forms.
+
+Oriented equality compares turns modulo 2π. Its existing angle-vector
+dot-product row now requires strict positivity. A collapsed planar direction
+or a spatial line that projects to a point fails this row.
+
 ## Regular cubic tangency and signed curvature (2026-12-03)
 
 Regenerate lowered constraints and certificates for cubic-line tangency,

@@ -1328,11 +1328,12 @@ pub enum SketchConstraintKind {
         /// Parameter on the second cubic.
         second_parameter: SketchParameterHandle,
     },
-    /// Unsigned equal-angle relation between two 2D line pairs.
+    /// Require equal unsigned angles in [0, π] between two ordered pairs of planar line directions.
     ///
-    /// Lowering compares squared cosines, which certifies ordinary equal
-    /// unsigned angles without evaluating `acos` or any primitive-float angle.
-    /// Oriented-angle branch choices remain future explicit predicate packages.
+    /// Each direction runs from its segment start to its end and must have positive squared length.
+    /// Replay compares squared cosines by cross multiplication and requires the product of the
+    /// two dot products to be nonnegative. This selects the same cosine sign and admits right
+    /// angles and mirror images. The inverse-cosine difference is a proposal-only form.
     EqualAngleLines2 {
         /// First line in the first angle.
         a: SketchEntityHandle,
@@ -1343,14 +1344,11 @@ pub enum SketchConstraintKind {
         /// Second line in the second angle.
         d: SketchEntityHandle,
     },
-    /// Oriented equality between two 2D line-pair angles.
+    /// Require the same oriented turn modulo 2π between two ordered pairs of planar lines.
     ///
-    /// Lowering compares the exact angle vectors `(dot, cross)` for the two
-    /// line pairs. A polynomial collinearity row proves equal tangent of the
-    /// angles, while a dot-product inequality selects the same oriented branch
-    /// rather than the supplemental branch. This is the `ANGLE` proof package
-    /// used when branch direction matters: the exact-geometric-computation model motivates keeping the exact rows separate from
-    /// any `atan2` proposal value, and the geometric-constraint-solver model motivates retaining angle relations semantically.
+    /// Each pair contributes the vector (dot, cross) of its start-to-end directions.
+    /// A zero determinant and strictly positive scalar product of the two angle vectors
+    /// prove that they point the same way. This excludes a zero direction in either pair.
     EqualOrientedAngleLines2 {
         /// First line in the first oriented angle.
         a: SketchEntityHandle,
@@ -1361,18 +1359,11 @@ pub enum SketchConstraintKind {
         /// Second line in the second oriented angle.
         d: SketchEntityHandle,
     },
-    /// Oriented equality between two 3D line-pair angles projected to a workplane.
+    /// Require equal oriented turns after projecting four spatial lines into one workplane.
     ///
-    /// Lowering first emits a unit-quaternion guard for the retained
-    /// workplane, then projects all four 3D line directions into the exact
-    /// `U/V` frame and reuses the oriented angle-vector package
-    /// `(dot, cross)`. This is a 3D/workplane variant of
-    /// [`SketchConstraintKind::EqualOrientedAngleLines2`]: no projected
-    /// coordinates are rounded, no line directions are normalized, and no
-    /// `atan2` value is trusted as evidence. Degenerate 3D lines and zero
-    /// projected directions remain explicit domain/preflight obligations,
-    /// following the exact-geometric-computation model, with the
-    /// workplane frame polynomial from the unit-quaternion construction.
+    /// Replay checks the unit quaternion and compares the angle vectors in the workplane U/V
+    /// frame as in [`SketchConstraintKind::EqualOrientedAngleLines2`]. A line normal to
+    /// the plane has zero projected direction and fails the strict branch predicate.
     ProjectedEqualOrientedAngleLines3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1797,7 +1788,7 @@ pub enum SketchResidualStrategy {
     ProjectedCubicCurveCubicCurveC2Continuity,
     /// Exact projected point/tangent/signed-curvature rows for 3D cubic G2 continuity.
     ProjectedCubicCurveCubicCurveG2Continuity,
-    /// Squared-cosine equality for unsigned 2D line angles.
+    /// Squared-cosine equality, matching cosine sign and four nonzero direction guards.
     SquaredCosineAngleEquality,
     /// Exact angle-vector package for oriented 2D line-pair angles.
     OrientedAngleEquality,
@@ -2147,10 +2138,12 @@ pub enum SketchResidualFormKind {
     /// Unsquared target of an unsigned point-to-line distance. Replay requires this parameter
     /// to be nonnegative, including when the query lies on the support.
     NonnegativePointLineDistance,
-    /// Squared length of one projected operand. A direction relation requires it to be positive.
+    /// Squared length of one planar or projected direction. Replay requires it to be positive.
     PositiveDirectionLengthSquared,
     /// Unsquared radius of an arc participating in oriented contact. Replay requires strict positivity.
     PositiveArcRadius,
+    /// Product of the two line-pair dot products. Ordinary angle equality requires a nonnegative sign.
+    NonnegativeAngleDotProduct,
 }
 
 /// Proof role for a retained residual form.
@@ -3324,10 +3317,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained unsigned 2D equal-angle relation between two line pairs.
+    /// Require equal unsigned angles in [0, π] between two ordered pairs of planar line directions.
     ///
-    /// The lowered proof row compares squared cosines exactly, preserving the
-    /// source angle relation for diagnostics while avoiding trig in replay.
+    /// See [`SketchConstraintKind::EqualAngleLines2`] for the candidate proof.
     pub fn add_equal_angle_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3339,12 +3331,9 @@ impl SketchSolveProblem {
         angle::equal_angle_lines2(self, name, a, b, c, d).handle
     }
 
-    /// Add a retained oriented 2D equal-angle relation between two line pairs.
+    /// Require the same oriented turn modulo 2π between two ordered pairs of planar lines.
     ///
-    /// The lowered proof package compares the exact `(dot, cross)` angle
-    /// vectors and adds a same-branch inequality. It therefore distinguishes
-    /// equal unsigned angles from reversed oriented angles without using
-    /// `atan2` during proof replay.
+    /// See [`SketchConstraintKind::EqualOrientedAngleLines2`] for the candidate proof.
     pub fn add_equal_oriented_angle_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3356,7 +3345,9 @@ impl SketchSolveProblem {
         angle::equal_oriented_angle_lines2(self, name, a, b, c, d).handle
     }
 
-    /// Add a workplane-projected retained oriented angle equality for 3D lines.
+    /// Require equal oriented turns after projecting four spatial lines into one workplane.
+    ///
+    /// See [`SketchConstraintKind::ProjectedEqualOrientedAngleLines3`] for the candidate proof.
     pub fn add_projected_equal_oriented_angle_lines3(
         &mut self,
         name: impl Into<String>,
@@ -5830,26 +5821,37 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let squared_cosine = squared_cosine_angle_residual(&a, &b, &c, &d);
+                let (squared_cosine, dot_product) = unsigned_angle_comparisons(&a, &b, &c, &d);
                 let first_angle = angle_cosine_expr(&a, &b).acos();
                 let second_angle = angle_cosine_expr(&c, &d).acos();
+                let strategy = SketchResidualStrategy::SquaredCosineAngleEquality;
+                let mut forms = vec![
+                    SketchResidualForm {
+                        kind: SketchResidualFormKind::SquaredCosineAnglePolynomial,
+                        role: SketchResidualFormRole::ExactProof,
+                        strategy: Some(strategy),
+                        residual: squared_cosine,
+                    },
+                    SketchResidualForm {
+                        kind: SketchResidualFormKind::TrueAngleProposal,
+                        role: SketchResidualFormRole::ProposalOnly,
+                        strategy: None,
+                        residual: first_angle - second_angle,
+                    },
+                    SketchResidualForm {
+                        kind: SketchResidualFormKind::NonnegativeAngleDotProduct,
+                        role: SketchResidualFormRole::ExactProof,
+                        strategy: Some(strategy),
+                        residual: dot_product,
+                    },
+                ];
+                forms.extend(
+                    [&a, &b, &c, &d].map(|direction| direction_guard_form(direction, strategy)),
+                );
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
-                    forms: vec![
-                        SketchResidualForm {
-                            kind: SketchResidualFormKind::SquaredCosineAnglePolynomial,
-                            role: SketchResidualFormRole::ExactProof,
-                            strategy: Some(SketchResidualStrategy::SquaredCosineAngleEquality),
-                            residual: squared_cosine,
-                        },
-                        SketchResidualForm {
-                            kind: SketchResidualFormKind::TrueAngleProposal,
-                            role: SketchResidualFormRole::ProposalOnly,
-                            strategy: None,
-                            residual: first_angle - second_angle,
-                        },
-                    ],
+                    forms,
                     diagnostics,
                 }
             }
@@ -9966,11 +9968,6 @@ impl SketchSolveProblem {
                 );
             }
             SketchConstraintKind::EqualAngleLines2 { a, b, c, d } => {
-                // Equal unsigned angle is certified by squared cosine equality
-                // rather than by evaluating an inverse trig function. This is
-                // the exact-geometric-computation boundary applied to angle
-                // constraints; branch-sensitive equality is handled by
-                // `EqualOrientedAngleLines2`.
                 let (Some(a), Some(b), Some(c), Some(d)) = (
                     self.line2_direction(a, constraint, rows),
                     self.line2_direction(b, constraint, rows),
@@ -9979,20 +9976,47 @@ impl SketchSolveProblem {
                 ) else {
                     return;
                 };
+                let strategy = SketchResidualStrategy::SquaredCosineAngleEquality;
+                let (squared_cosine, dot_product) = unsigned_angle_comparisons(&a, &b, &c, &d);
                 self.push_residual(
                     problem,
                     rows,
                     constraint,
                     constraint.name.clone(),
-                    squared_cosine_angle_residual(&a, &b, &c, &d),
-                    SketchResidualStrategy::SquaredCosineAngleEquality,
+                    squared_cosine,
+                    strategy,
                 );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} cosine sign", constraint.name),
+                    dot_product,
+                    strategy,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
+                );
+                for (label, direction) in [
+                    ("nonzero direction a", &a),
+                    ("nonzero direction b", &b),
+                    ("nonzero direction c", &c),
+                    ("nonzero direction d", &d),
+                ] {
+                    self.push_positive_guard(
+                        problem,
+                        rows,
+                        constraint,
+                        label,
+                        squared_norm2(direction),
+                        strategy,
+                    );
+                }
             }
             SketchConstraintKind::EqualOrientedAngleLines2 { a, b, c, d } => {
                 // Branch-sensitive angle equality is certified by the exact
                 // angle vector `(dot, cross)`. The exact-decision discipline motivates avoiding
                 // `atan2` in the proof path; the second row is a predicate that
-                // rejects the opposite/supplemental angle-vector branch.
+                // rejects the opposite angle-vector branch and either zero angle vector.
                 let Some(parts) = self.oriented_angle_exprs(a, b, c, d, constraint, rows) else {
                     return;
                 };
@@ -10011,7 +10035,7 @@ impl SketchSolveProblem {
                     format!("{} same angle branch", constraint.name),
                     parts.same_branch,
                     SketchResidualStrategy::OrientedAngleEquality,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -10056,7 +10080,7 @@ impl SketchSolveProblem {
                     format!("{} projected same angle branch", constraint.name),
                     parts.angle.same_branch,
                     SketchResidualStrategy::ProjectedOrientedAngleEquality,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -12980,7 +13004,7 @@ fn positive_arc_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> S
     }
 }
 
-/// Record strict positivity in projected coordinates for one operand of a direction relation.
+/// Record strict positivity of one direction in the coordinates used by the constraint.
 fn direction_guard_form(
     direction: &[Expr; 2],
     strategy: SketchResidualStrategy,
@@ -13746,18 +13770,19 @@ fn squared_norm2(direction: &[Expr; 2]) -> Expr {
     direction[0].clone() * direction[0].clone() + direction[1].clone() * direction[1].clone()
 }
 
-/// Cross-multiply squared angle cosines for two direction pairs. Squaring identifies
-/// supplementary angles and a zero direction makes the equality vacuous.
-fn squared_cosine_angle_residual(
+/// Compare squared cosine magnitudes by cross multiplication and retain the dot-product
+/// signs lost by squaring. The caller separately guards all four direction lengths.
+fn unsigned_angle_comparisons(
     a: &[Expr; 2],
     b: &[Expr; 2],
     c: &[Expr; 2],
     d: &[Expr; 2],
-) -> Expr {
-    let first_dot = direction_dot2(a, b);
-    let second_dot = direction_dot2(c, d);
-    first_dot.clone() * first_dot * squared_norm2(c) * squared_norm2(d)
-        - second_dot.clone() * second_dot * squared_norm2(a) * squared_norm2(b)
+) -> (Expr, Expr) {
+    let first = direction_dot2(a, b);
+    let second = direction_dot2(c, d);
+    let squared = first.clone() * first.clone() * squared_norm2(c) * squared_norm2(d)
+        - second.clone() * second.clone() * squared_norm2(a) * squared_norm2(b);
+    (squared, first * second)
 }
 
 /// Divide the planar dot product by the product of the two lengths. Both direction vectors must
