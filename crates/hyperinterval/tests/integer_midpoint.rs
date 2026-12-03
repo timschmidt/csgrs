@@ -1,8 +1,11 @@
+//! Independent quotient-and-remainder oracle for primitive integer range midpoints.
 #![cfg(feature = "integer")]
 use hyperinterval::{IntegerRange, MidpointRounding};
 
+/// Exercise all twelve primitive endpoint families, including empty and full-width ranges.
 #[test]
 fn every_integer_family_preserves_midpoint_at_extreme_endpoints() {
+    /// Compute the midpoint from Euclidean halves and remainders, avoiding an overflowing endpoint sum.
     macro_rules! check {
         ($endpoint:ty) => {{
             let values: [$endpoint; 9] = [

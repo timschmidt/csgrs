@@ -1,8 +1,11 @@
+//! Full-width midpoint rounding and width replay on fixed-point grids.
 #![cfg(feature = "fixed")]
 use hyperinterval::{FixedInterval, MidpointRounding};
 
+/// Compare endpoint sums and differences in i128 on one binary lattice, then replay each rounded midpoint as a singleton.
 macro_rules! check {
     ($endpoint:ty, $scale:expr) => {{
+        /// Fixed interval with the endpoint width and fractional precision selected by the test.
         type Interval = FixedInterval<$endpoint, $scale>;
         let values = [
             <$endpoint>::MIN,
@@ -64,15 +67,18 @@ macro_rules! check {
         }
     }};
 }
+/// Instantiate the same arithmetic oracle at each listed valid fractional precision.
 macro_rules! scales {
     ($endpoint:ty; $($scale:expr),*) => { $(check!($endpoint, $scale);)* };
 }
+/// Exercise all 32 i32 and 64 i64 scales at endpoint extremes and signed half-grid ties.
 #[test]
 fn all_supported_scales_preserve_exact_midpoints_and_widths() {
     scales!(i32; 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31);
     scales!(i64; 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63);
 }
 
+/// Verify the full-width tie rounds to zero with maximum width and no scalar dispatch or rational reduction.
 #[cfg(all(feature = "hyperreal", feature = "dispatch-trace"))]
 #[test]
 fn fixed_midpoints_and_widths_have_no_scalar_dispatch() {
