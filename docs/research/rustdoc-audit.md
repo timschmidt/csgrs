@@ -38952,10 +38952,85 @@ through its own domain and preflight paths, including projected lines normal
 to the frame. The repository-wide review and additional configuration
 coverage remain open under the owner's full-workflow waiver.
 
+## Candidate-bound supporting lines and full-width servo midpoints (2026-12-03)
+
+Continued the sketch constraint review through `Vertical`. Read both direct
+point-line distance implementations, the planar length and distance equality
+comparisons, the projected radius, range and distance comparisons, their
+public builders and the retained form packages. Equal-radius replay compares
+radius scalars directly. Concentricity compares center coordinates. Horizontal
+and vertical constrain the endpoint y and x coordinates respectively.
+Continuous review resumes at `ParallelLines2`.
+
+On parent `e871bdddc`, replaying new endpoint coordinates that collapsed
+one support allowed all three planar metric constraints in the fixture to
+pass. Seven projected consumers in the fixture also accepted the vanished
+direction, including each bounded range shape. The spatial segment still
+had nonzero height. The previously guarded projected segment comparison
+rejected it. The Hypersolve metric owns the denominator assumption for each
+candidate, including candidates other than the initial configuration (P6,
+P9, P11).
+
+Each affected metric now requires positive squared length for every line
+whose direction supplies a denominator. A two-distance comparison reports a
+separate guard for each operand. A direct distance also requires its unsquared
+target to be nonnegative. Signed proposals keep their previous positions,
+and an unrestricted projected range still validates references without
+generating metric rows. The regression fixtures exercise changed bindings,
+retry, reversal, an off-segment query on the support, negative target values
+and failure provenance. They compare the ordered retained proof expressions
+and strategies with generic rows where the extraction API supplies forms.
+
+Reviewed the new integration target, the five affected fuzz targets and
+the affected cases in the smoke, projected range and residual property
+suites. All 358 tests in the five selected all-feature native targets passed.
+The three supporting-line tests passed with default features disabled on
+native and WASI Preview 1. The certification benchmark completed 137
+sketch-filtered smoke cases. Ran six deterministic byte inputs on each
+affected fuzz binary. These runs exercise the maintained workload without
+providing a timing comparison.
+
+Reviewed the complete fixed and integer midpoint integration files, including
+their macros and function-local type alias. Compared the shared unsigned
+endpoint-distance kernel with the tests' independent widened and split-sum
+oracles. The fixed fixture covers all 96 valid width/scale combinations and
+the integer fixture covers all twelve primitive endpoint families. Three
+all-feature tests passed on stable. Both arithmetic tests passed with only
+the fixed and integer features on Rust 1.88. All twelve servo and interval
+migration tests passed against the pinned firmware `558df6d6e` using this
+worktree's Hyperinterval, including Q31.32 extremes, wide velocity error,
+const ingress and layout.
+
+Reviewed the servo and Xtensa sections of `INTERVAL_REFACTOR_PROGRESS.md`.
+Recomputed their archive digests against the tracked manifest at the pinned
+evidence revisions.
+
+| Evidence revision | Record | Files | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| `f379647b6` | Servo migration | 565 | 6,089,833 | `573481101d2a17940669399dc69b0cc56d75f808f85a7c32bfed568610fb9b6f` |
+| `0abb33372` | Embedded qualification | 141 | 122,353,043 | `8c07771a8fb09f57a162aaf40d81f2c51de9b76b56c20d48d9dd3fe31d391b60` |
+
+Parsed the ten archived ELF32 section tables independently. All five board
+pairs reproduced the stated allocated file-backed totals, executable deltas
+and unchanged NOBITS totals. Checked ELF digests, capability byte equality,
+the three candidate package sizes, the two oversized board pairs' packaging
+logs and the maxima taken from recognized function-entry frame records.
+Inspected the TinyBee feature guard in firmware `b9ecf8df5`. These are
+historical artifact checks. Runtime peak stack, MCU cycles and hardware
+qualification remain open.
+
+Warning-denied private Rustdoc, focused Clippy and private fixture rendering
+passed. Scratch rendering kept the native Cargo dependencies and removed
+only test attributes. The all-feature inventory lists 1,163/1,163 documented
+declarations in `sketch.rs` and 104/104 in `sketch_builders.rs`, with 219
+and six derived trait members respectively lacking local docs. Whole-file
+semantic review and the wider configuration audit remain in progress. The
+owner waived the full workflow matrix for this session.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Servo interval delegation and shared midpoint kernel”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Reproduce dynamics costs across the complete owner workload”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

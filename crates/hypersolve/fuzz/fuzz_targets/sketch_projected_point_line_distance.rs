@@ -1,3 +1,4 @@
+//! Check unsigned projected distances for horizontal supports and spatially displaced queries.
 #![no_main]
 
 use hyperreal::Real;
@@ -59,7 +60,7 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 4);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -84,9 +85,17 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 4);
+    assert_eq!(forms.forms.len(), 6);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedPointLineDistancePolynomial
+    );
+    assert_eq!(
+        forms.forms[4].kind,
+        SketchResidualFormKind::PositiveDenominatorLengthSquared
+    );
+    assert_eq!(
+        forms.forms[5].kind,
+        SketchResidualFormKind::NonnegativePointLineDistance
     );
 });

@@ -516,6 +516,7 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Check unsigned planar distances on a regular horizontal line at integer offsets.
     #[test]
     fn sketch_point_line_distance_rows_match_generated_horizontal_offsets(
         x0 in -8_i16..=8,
@@ -541,7 +542,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 3);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::SquaredPointLineDistance)
@@ -549,6 +550,7 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Match segment length to query height above an independently positioned support.
     #[test]
     fn sketch_equal_length_point_line_distance_rows_match_horizontal_offsets(
         x0 in -8_i16..=8,
@@ -581,7 +583,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 2);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::SquaredLineLengthPointLineDistance)
@@ -589,6 +591,7 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Compare unsigned offsets from two independently translated planar supports.
     #[test]
     fn sketch_equal_point_line_distances_rows_match_horizontal_offsets(
         y0 in -8_i16..=8,
@@ -625,7 +628,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 3);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::SquaredEqualPointLineDistances)
@@ -1554,6 +1557,7 @@ proptest! {
         prop_assert_eq!(branch.structural_facts().sign, Some(RealSign::Positive));
     }
 
+    /// Evaluate both signed proposals alongside the squared metric over generated offsets.
     #[test]
     fn sketch_point_line_residual_forms_replay_generated_signed_branches(
         x0 in -8_i16..=8,
@@ -1579,7 +1583,7 @@ proptest! {
         let context = context_from_problem(&sketch.lower_to_problem().problem);
 
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 3);
+        prop_assert_eq!(forms.forms.len(), 5);
         prop_assert_eq!(
             forms.forms[0].kind,
             SketchResidualFormKind::SquaredPointLineDistancePolynomial
@@ -3543,6 +3547,7 @@ proptest! {
         );
     }
 
+    /// Match query offset to a retained arc radius and compare a perturbed radius.
     #[test]
     fn sketch_projected_point_line_radius_equality_identity_workplane_matches_arc_radius(
         lx in -10_i16..=10,
@@ -3619,7 +3624,7 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedPointLineRadiusEquality)
         );
         prop_assert_eq!(
-            lowered.rows[3].strategy,
+            lowered.rows[4].strategy,
             Some(SketchResidualStrategy::SquaredProjectedPointLineRadiusEquality)
         );
         let unit_zero = matches!(
@@ -3634,7 +3639,7 @@ proptest! {
         prop_assert!(valid_zero);
         prop_assert!(!certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedPointLineRadiusEqualityPolynomial
@@ -4222,6 +4227,7 @@ proptest! {
         );
     }
 
+    /// Vary endpoint and query heights independently of their XY distance.
     #[test]
     fn sketch_projected_point_line_distance_identity_workplane_ignores_normal_offsets(
         lx in -12_i16..=12,
@@ -4273,7 +4279,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 2);
+        prop_assert_eq!(lowered.problem.constraints.len(), 4);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4285,13 +4291,14 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedPointLineDistance)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 4);
+        prop_assert_eq!(forms.forms.len(), 6);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedPointLineDistancePolynomial
         );
     }
 
+    /// Replay the squared distance and both inclusive bounds across integer horizontal supports.
     #[test]
     fn sketch_projected_point_line_distance_range_identity_workplane_matches_horizontal_bounds(
         lx in -12_i16..=12,
@@ -4347,7 +4354,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 3);
+        prop_assert_eq!(lowered.problem.constraints.len(), 4);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4359,7 +4366,7 @@ proptest! {
             Some(SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 3);
+        prop_assert_eq!(forms.forms.len(), 4);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::BoundedSquaredProjectedPointLineDistancePolynomial
@@ -4889,6 +4896,7 @@ proptest! {
         );
     }
 
+    /// Match projected point-pair lengths with integral offsets to a horizontal supporting line.
     #[test]
     fn sketch_projected_equal_point_distance_point_line_distance3_identity_workplane_matches_horizontal_distance(
         x0 in -8_i16..=8,
@@ -4936,7 +4944,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 2);
+        prop_assert_eq!(lowered.problem.constraints.len(), 3);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -4944,13 +4952,14 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedPointDistancePointLineDistance)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedPointDistancePointLineDistancePolynomial
         );
     }
 
+    /// Replay equal projected offsets while varying both supporting lines and spatial point heights.
     #[test]
     fn sketch_projected_equal_point_line_distances3_identity_workplane_matches_horizontal_offsets(
         x0 in -8_i16..=8,
@@ -5000,7 +5009,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 2);
+        prop_assert_eq!(lowered.problem.constraints.len(), 4);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -5008,7 +5017,7 @@ proptest! {
             Some(SketchResidualStrategy::SquaredProjectedEqualPointLineDistances)
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 4);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedEqualPointLineDistancesPolynomial

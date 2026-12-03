@@ -165,12 +165,13 @@ fn projected_distance_range_uses_the_supporting_line() {
         [
             hypersolve::ConstraintKind::Equality,
             hypersolve::ConstraintKind::GreaterOrEqual,
-            hypersolve::ConstraintKind::LessOrEqual
+            hypersolve::ConstraintKind::LessOrEqual,
+            hypersolve::ConstraintKind::GreaterThan
         ]
     );
     let forms = sketch.residual_forms_for_constraint(range);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(forms.forms.len(), 4);
     assert!(certify_sketch_construction(&sketch).is_certified());
     sketch.add_projected_point_line_distance_range(
         "too close",

@@ -1178,15 +1178,8 @@ pub mod distance {
         }
     }
 
-    /// Add projected point-line distance to retained circle/arc radius equality.
-    ///
-    /// Lowering emits the workplane unit guard and the denominator-cleared row
-    /// `cross_uv^2 - radius^2*|line_uv|^2 == 0`. This keeps the point-line
-    /// clearance relation tied to retained circle/arc radius evidence instead
-    /// of normalizing a projected line with primitive floats. The exact-decision discipline
-    /// defines the exact replay boundary, the unit-quaternion construction supplies the
-    /// quaternion frame, and the geometric-constraint vocabulary motivates retaining the
-    /// geometric radius-equality vocabulary in the sketch layer.
+    /// Record [`SketchConstraintKind::ProjectedPointLineRadiusEquality3`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn projected_point_line_radius_equality3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1242,14 +1235,8 @@ pub mod distance {
         }
     }
 
-    /// Add a retained workplane-projected point-to-line distance relation.
-    ///
-    /// Lowering projects the 3D point offset and 3D line direction into the
-    /// retained workplane frame, emits a unit-quaternion guard, and replays
-    /// `cross_uv^2 - distance^2 * |line_uv|^2 == 0` exactly. The row clears
-    /// the line-length denominator rather than normalizing the line with
-    /// primitive floats, following the exact-geometric-computation model. The workplane axes are the unit-quaternion frame of the unit-quaternion construction,
-    /// the unit-quaternion construction.
+    /// Record [`SketchConstraintKind::ProjectedPointLineDistance`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn projected_point_line_distance(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1273,14 +1260,8 @@ pub mod distance {
         }
     }
 
-    /// Add a bounded retained workplane-projected point-line distance relation.
-    ///
-    /// Bounds are exact projected point-line distances. Lowering validates
-    /// nonnegative ordered bounds and replays denominator-cleared inequalities
-    /// over `cross_uv^2` and `|line_uv|^2`, plus the workplane unit guard.
-    /// This does so by
-    /// certifying semantic bounds before squaring; the retained frame is the
-    /// unit-quaternion construction of the unit-quaternion construction.
+    /// Record [`SketchConstraintKind::ProjectedPointLineDistanceRange`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn projected_point_line_distance_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1458,12 +1439,8 @@ pub mod distance {
         }
     }
 
-    /// Add a 2D point-to-line distance relation.
-    ///
-    /// Lowering uses the exact polynomial
-    /// `cross(point-start, dir)^2 - distance^2*|dir|^2 == 0` so certification
-    /// avoids square roots and division by line length. Nondegenerate-line and
-    /// nonnegative-distance assumptions should be modeled as explicit domains.
+    /// Record [`SketchConstraintKind::PointLineDistance2`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn point_line_distance2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1485,13 +1462,8 @@ pub mod distance {
         }
     }
 
-    /// Add a relation equating a 2D line length to a point-line distance.
-    ///
-    /// The lowered row uses the exact cross-multiplied squared form
-    /// `|dir(length_line)|^2*|dir(distance_line)|^2 - cross^2 == 0`.
-    /// This does so by
-    /// retaining the semantic relation while making exact replay the trust
-    /// boundary.
+    /// Record [`SketchConstraintKind::EqualLengthPointLineDistance2`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn equal_length_point_line_distance2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1513,11 +1485,8 @@ pub mod distance {
         }
     }
 
-    /// Add equality between two 2D point-line distances.
-    ///
-    /// Lowering cross-multiplies squared point-line distance expressions so
-    /// exact replay avoids square roots and division. Degenerate line carriers
-    /// remain explicit domain obligations instead of hidden epsilons.
+    /// Record [`SketchConstraintKind::EqualPointLineDistances2`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn equal_point_line_distances2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1836,14 +1805,8 @@ pub mod distance {
         }
     }
 
-    /// Add equality between projected point-pair distance and point-line distance.
-    ///
-    /// Lowering projects both retained carriers into the same workplane and
-    /// replays `|a-b|_uv^2*|line_uv|^2 - cross_uv^2 == 0`. This is the
-    /// point-pair counterpart of projected line-length/point-line equality:
-    /// callers keep authored point pairs instead of manufacturing helper
-    /// line geometry. The exact-decision discipline supplies the exact replay boundary, and
-    /// the unit-quaternion construction supplies the unit-quaternion workplane frame.
+    /// Record [`SketchConstraintKind::ProjectedEqualPointDistancePointLineDistance3`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn projected_equal_point_distance_point_line_distance3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1869,16 +1832,8 @@ pub mod distance {
         }
     }
 
-    /// Add equality between two retained projected 3D point-line distances.
-    ///
-    /// Lowering projects both point/line pairs into the same retained
-    /// workplane frame and replays
-    /// `cross(a)^2 * |line_b_uv|^2 - cross(b)^2 * |line_a_uv|^2 == 0`.
-    /// Cross-multiplication keeps denominator evidence explicit and follows
-    /// the exact-geometric-computation model: candidate
-    /// acceptance rests on exact polynomial replay, while degenerate projected
-    /// line carriers remain separate domain obligations. The frame is the
-    /// retained unit-quaternion construction.
+    /// Record [`SketchConstraintKind::ProjectedEqualPointLineDistances3`] as a distance constraint.
+    /// The report carries the source handle, operand selection and lowering strategy.
     pub fn projected_equal_point_line_distances3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

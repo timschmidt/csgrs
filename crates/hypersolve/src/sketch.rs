@@ -623,10 +623,9 @@ pub enum SketchConstraintKind {
         /// Retained 2D circle or circular-arc entity supplying the radius.
         curve: SketchEntityHandle,
     },
-    /// Compare the squared projected point-to-line distance with the squared radius of a planar
-    /// circle or arc. Lowering checks the unit frame and emits a denominator-cleared equality using
-    /// the squared projected line length. Its interpretation as distance to the supporting line
-    /// requires a nonzero projected direction.
+    /// Compare the squared distance to a projected supporting line with the squared radius of a
+    /// planar circle or arc. Replay checks the workplane unit equation and the squared supporting
+    /// direction's strict positivity. The squared equation uses the magnitude of the radius parameter.
     ProjectedPointLineRadiusEquality3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -733,9 +732,9 @@ pub enum SketchConstraintKind {
         /// 3D line segment entity whose projection supplies the support line.
         line: SketchEntityHandle,
     },
-    /// Equate the squared projected determinant to the squared distance scalar times the squared
-    /// projected line length. The relation uses the infinite supporting line. Lowering includes the
-    /// workplane unit guard. A distance interpretation requires nonzero projected length.
+    /// Constrain the unsigned distance between a projected point and a projected infinite line.
+    /// Alongside the unit-frame and squared-distance equalities, replay requires a nonzero projected
+    /// supporting direction and a nonnegative target scalar. Coordinates normal to the plane may vary.
     ProjectedPointLineDistance {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -746,10 +745,10 @@ pub enum SketchConstraintKind {
         /// Distance entity.
         distance: SketchEntityHandle,
     },
-    /// Bound the distance to the projected supporting line in a unit workplane. Each present bound
-    /// gives an inclusive inequality comparing the squared determinant with the squared bound times
-    /// the squared projected direction. Distance interpretation requires nonzero projected
-    /// direction. With no limits, lowering validates the references and emits no polynomial.
+    /// Bound distance to the projected infinite support in a unit workplane. Each supplied bound
+    /// gives an inclusive squared-distance inequality. Replay requires positive projected support
+    /// length squared whenever either bound is present. Omitting both bounds validates the
+    /// references and emits a reference-only row.
     ProjectedPointLineDistanceRange {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -762,10 +761,9 @@ pub enum SketchConstraintKind {
         /// Optional exact upper projected point-line distance bound.
         upper: Option<Real>,
     },
-    /// Equate a projected point-pair distance to a projected supporting-line distance in the same
-    /// unit frame. The squared point-pair distance multiplied by the squared projected line length
-    /// must equal the squared point-line determinant. The supporting-line interpretation requires a
-    /// nonzero projected direction.
+    /// Equate a projected point-pair distance to a projected supporting-line distance. Replay
+    /// checks the unit frame, the cross-multiplied squared equality and positive squared length
+    /// of the supporting direction. The projected point pair may coincide.
     ProjectedEqualPointDistancePointLineDistance3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -778,10 +776,9 @@ pub enum SketchConstraintKind {
         /// 3D line used as the projected distance carrier.
         line: SketchEntityHandle,
     },
-    /// Equate two projected distances to supporting lines in the same unit workplane.
-    /// Cross-multiply the two squared determinants with the opposite squared direction lengths.
-    /// Both projected line lengths must be nonzero to interpret the equality as a comparison of
-    /// distances.
+    /// Equate two distances measured from projected points to projected infinite lines. Replay
+    /// checks the unit frame and the cross-multiplied squared equality, then requires each
+    /// supporting direction's squared length to be strictly positive in the plane.
     ProjectedEqualPointLineDistances3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -982,12 +979,10 @@ pub enum SketchConstraintKind {
         /// Explicit sweep branch.
         sweep: SketchArcLengthSweep,
     },
-    /// 2D point-to-line distance relation.
-    ///
-    /// Lowering emits `cross(point-start, dir)^2 - distance^2*|dir|^2 == 0`.
-    /// This polynomial row avoids dividing by line length or taking square
-    /// roots during certification, at the exact-replay boundary,
-    /// the exact-geometric-computation model.
+    /// Constrain the unsigned distance from a planar point to the infinite line through two endpoints.
+    /// For query displacement `q` from the start, direction `v` and target `d`, replay checks
+    /// `cross(q,v)² = d² |v|²`, `|v|² > 0` and `d >= 0`. A query on the extension has zero
+    /// distance. The two signed residuals in the retained forms are for proposals.
     PointLineDistance2 {
         /// Point entity.
         point: SketchEntityHandle,
@@ -996,12 +991,9 @@ pub enum SketchConstraintKind {
         /// Distance entity.
         distance: SketchEntityHandle,
     },
-    /// 2D line length equals a 2D point-to-line distance.
-    ///
-    /// Lowering emits `|dir(length_line)|^2 * |dir(distance_line)|^2 -
-    /// cross(point-start, dir(distance_line))^2 == 0`, avoiding division by
-    /// line length. Degenerate-line assumptions remain explicit domain
-    /// obligations, following the exact-geometric-computation model: construction convenience is separate from certified predicates.
+    /// Equate a planar segment length with the unsigned distance to an infinite supporting line.
+    /// Replay cross-multiplies their squared lengths and requires the squared direction of the
+    /// supporting line to be positive. The compared length may be zero in the metric equation.
     EqualLengthPointLineDistance2 {
         /// Line whose length is compared.
         length_line: SketchEntityHandle,
@@ -1010,11 +1002,9 @@ pub enum SketchConstraintKind {
         /// Line used by the point-line distance.
         distance_line: SketchEntityHandle,
     },
-    /// Equality between two 2D point-to-line distances.
-    ///
-    /// Lowering cross-multiplies squared point-line distance numerators and
-    /// line squared norms, so exact replay does not need square roots,
-    /// divisions, or primitive-float tolerances.
+    /// Equate the unsigned distances of two planar queries to their respective infinite lines.
+    /// Replay cross-multiplies the squared determinants and direction lengths and checks strict
+    /// positivity of each supporting direction's squared length at the candidate.
     EqualPointLineDistances2 {
         /// First point entity.
         a_point: SketchEntityHandle,
@@ -1025,38 +1015,31 @@ pub enum SketchConstraintKind {
         /// Second line entity.
         b_line: SketchEntityHandle,
     },
-    /// 2D circle/arc equal-radius relation.
-    ///
-    /// Lowering emits direct exact radius-parameter equality. Positive-radius
-    /// policy remains an explicit entity-domain obligation, not a hidden
-    /// tolerance or normalization step.
+    /// Equate the retained radius scalars of two planar circles or circular arcs. Replay subtracts
+    /// one scalar from the other. Positive-radius domains and endpoint incidence are separate
+    /// obligations.
     EqualRadius2 {
         /// First circle or circular-arc entity.
         a: SketchEntityHandle,
         /// Second circle or circular-arc entity.
         b: SketchEntityHandle,
     },
-    /// 2D circle/arc concentricity relation.
-    ///
-    /// Lowering emits exact center coordinate equality rows between two
-    /// retained circle or circular-arc carriers. Radius equality, positive
-    /// radius, and nondegenerate arc policy stay separate retained
-    /// obligations. This follows the exact-geometric-computation model: concentric topology is replayed from retained center handles
-    /// and exact rows, not inferred from floating center-distance tolerances.
-    /// The explicit circle/arc relation follows the geometric-constraint
-    /// vocabulary used by geometric constraint solvers.
+    /// Require two planar circles or circular arcs to have equal centers. Replay compares the x and
+    /// y coordinates independently. Radii, endpoint selections and sweep are unrestricted by these rows.
     Concentric2 {
         /// First circle or circular-arc entity.
         a: SketchEntityHandle,
         /// Second circle or circular-arc entity.
         b: SketchEntityHandle,
     },
-    /// 2D horizontal line constraint.
+    /// Require equal y coordinates for the two endpoints of a planar segment. Construction preflight
+    /// checks segment degeneracy separately.
     Horizontal {
         /// Line entity.
         line: SketchEntityHandle,
     },
-    /// 2D vertical line constraint.
+    /// Require equal x coordinates for the two endpoints of a planar segment. Construction preflight
+    /// checks segment degeneracy separately.
     Vertical {
         /// Line entity.
         line: SketchEntityHandle,
@@ -2312,12 +2295,15 @@ pub enum SketchResidualFormKind {
     ProjectedCubicBezierIncidencePolynomial,
     /// Exact projected 3D cubic-Bezier coordinate incidence proof row.
     ProjectedCubicCurveIncidencePolynomial,
-    /// Squared length of the projected direction used as a metric denominator. Replay requires
-    /// strict positivity for a ratio denominator or a supporting line used to measure distance.
+    /// Squared direction length used as a metric denominator. Replay requires strict positivity
+    /// in the coordinates where the ratio or supporting-line distance is measured.
     PositiveDenominatorLengthSquared,
     /// Unsquared distance parameter in an ordered length difference. Replay requires it to
     /// be greater than or equal to zero.
     NonnegativeLengthDifference,
+    /// Unsquared target of an unsigned point-to-line distance. Replay requires this parameter
+    /// to be nonnegative, including when the query lies on the support.
+    NonnegativePointLineDistance,
 }
 
 /// Proof role for a retained residual form.
@@ -2813,7 +2799,8 @@ impl SketchSolveProblem {
         distance::projected_point_radius_equality3(self, name, workplane, a, b, curve).handle
     }
 
-    /// Add projected point-line distance to circle/arc radius equality.
+    /// Retain [`SketchConstraintKind::ProjectedPointLineRadiusEquality3`] and return its source handle.
+    /// The supporting direction must have positive squared length at replay.
     pub fn add_projected_point_line_radius_equality3(
         &mut self,
         name: impl Into<String>,
@@ -2842,10 +2829,8 @@ impl SketchSolveProblem {
         distance::projected_equal_point_point_distances3(self, name, workplane, a, b, c, d).handle
     }
 
-    /// Add a workplane-projected point-to-line distance constraint.
-    ///
-    /// The retained relation lowers to a unit-workplane guard and the exact
-    /// denominator-cleared projected point-line distance polynomial.
+    /// Retain [`SketchConstraintKind::ProjectedPointLineDistance`] and return its source handle.
+    /// The supporting direction must have positive squared length at replay.
     pub fn add_projected_point_line_distance(
         &mut self,
         name: impl Into<String>,
@@ -2857,11 +2842,8 @@ impl SketchSolveProblem {
         distance::projected_point_line_distance(self, name, workplane, point, line, distance).handle
     }
 
-    /// Add a bounded workplane-projected point-line distance relation.
-    ///
-    /// Lowering validates exact nonnegative/ordered bounds before emitting the
-    /// workplane unit guard and denominator-cleared projected point-line
-    /// distance inequalities.
+    /// Retain [`SketchConstraintKind::ProjectedPointLineDistanceRange`] and return its source handle.
+    /// An unrestricted range retains its source references without a metric row.
     pub fn add_projected_point_line_distance_range(
         &mut self,
         name: impl Into<String>,
@@ -3035,7 +3017,8 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add a retained 2D point-to-line distance relation.
+    /// Retain [`SketchConstraintKind::PointLineDistance2`] and return its source handle.
+    /// Both sides of the infinite supporting line use the same nonnegative target.
     pub fn add_point_line_distance2(
         &mut self,
         name: impl Into<String>,
@@ -3046,8 +3029,8 @@ impl SketchSolveProblem {
         distance::point_line_distance2(self, name, point, line, distance).handle
     }
 
-    /// Add a retained relation equating a 2D line length to a point-line
-    /// distance.
+    /// Retain [`SketchConstraintKind::EqualLengthPointLineDistance2`] and return its source handle.
+    /// The supporting direction must have positive squared length at replay.
     pub fn add_equal_length_point_line_distance2(
         &mut self,
         name: impl Into<String>,
@@ -3059,7 +3042,8 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add a retained equality between two 2D point-line distances.
+    /// Retain [`SketchConstraintKind::EqualPointLineDistances2`] and return its source handle.
+    /// Both supporting directions must have positive squared length at replay.
     pub fn add_equal_point_line_distances2(
         &mut self,
         name: impl Into<String>,
@@ -3343,7 +3327,8 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add equality between projected point-pair distance and point-line distance.
+    /// Retain [`SketchConstraintKind::ProjectedEqualPointDistancePointLineDistance3`] and return its source handle.
+    /// The supporting direction must have positive squared length at replay.
     pub fn add_projected_equal_point_distance_point_line_distance3(
         &mut self,
         name: impl Into<String>,
@@ -3359,10 +3344,8 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a workplane-projected equality between two point-line distances.
-    ///
-    /// Lowering emits the unit-workplane guard plus a denominator-cleared
-    /// polynomial equality between the two projected point-line distances.
+    /// Retain [`SketchConstraintKind::ProjectedEqualPointLineDistances3`] and return its source handle.
+    /// Both supporting directions must have positive squared length at replay.
     pub fn add_projected_equal_point_line_distances3(
         &mut self,
         name: impl Into<String>,
@@ -4320,8 +4303,9 @@ impl SketchSolveProblem {
                             residual: parts.distance_numerator
                                 - parts.radius.clone()
                                     * parts.radius
-                                    * parts.distance_denominator,
+                                    * parts.distance_denominator.clone(),
                         },
+                        support_guard_form(parts.distance_denominator, SketchResidualStrategy::SquaredProjectedPointLineRadiusEquality),
                     ],
                     diagnostics,
                 }
@@ -4602,6 +4586,13 @@ impl SketchSolveProblem {
                             strategy: None,
                             residual: parts.signed_cross + scaled_distance,
                         },
+                        support_guard_form(parts.distance_denominator, SketchResidualStrategy::SquaredProjectedPointLineDistance),
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::NonnegativePointLineDistance,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(SketchResidualStrategy::SquaredProjectedPointLineDistance),
+                            residual: parts.distance,
+                        },
                     ],
                     diagnostics,
                 }
@@ -4678,9 +4669,13 @@ impl SketchSolveProblem {
                         ),
                         residual: parts.distance_numerator
                             - Expr::real(upper.clone() * upper.clone())
-                                * parts.distance_denominator,
+                                * parts.distance_denominator.clone(),
                     });
                 }
+                forms.push(support_guard_form(
+                    parts.distance_denominator,
+                    SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -5341,14 +5336,10 @@ impl SketchSolveProblem {
                             residual: parts.length_squared * parts.distance_denominator.clone()
                                 - parts.distance_numerator,
                         },
-                        SketchResidualForm {
-                            kind: SketchResidualFormKind::PositiveDenominatorLengthSquared,
-                            role: SketchResidualFormRole::ExactProof,
-                            strategy: Some(
-                                SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
-                            ),
-                            residual: parts.distance_denominator,
-                        },
+                        support_guard_form(
+                            parts.distance_denominator,
+                            SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -5392,9 +5383,10 @@ impl SketchSolveProblem {
                             strategy: Some(
                                 SketchResidualStrategy::SquaredProjectedPointDistancePointLineDistance,
                             ),
-                            residual: parts.point_squared * parts.distance_denominator
+                            residual: parts.point_squared * parts.distance_denominator.clone()
                                 - parts.distance_numerator,
                         },
+                        support_guard_form(parts.distance_denominator, SketchResidualStrategy::SquaredProjectedPointDistancePointLineDistance),
                     ],
                     diagnostics,
                 }
@@ -5436,9 +5428,11 @@ impl SketchSolveProblem {
                             strategy: Some(
                                 SketchResidualStrategy::SquaredProjectedEqualPointLineDistances,
                             ),
-                            residual: parts.a_numerator * parts.b_denominator
-                                - parts.b_numerator * parts.a_denominator,
+                            residual: parts.a_numerator * parts.b_denominator.clone()
+                                - parts.b_numerator * parts.a_denominator.clone(),
                         },
+                        support_guard_form(parts.a_denominator, SketchResidualStrategy::SquaredProjectedEqualPointLineDistances),
+                        support_guard_form(parts.b_denominator, SketchResidualStrategy::SquaredProjectedEqualPointLineDistances),
                     ],
                     diagnostics,
                 }
@@ -5570,7 +5564,9 @@ impl SketchSolveProblem {
                             role: SketchResidualFormRole::ExactProof,
                             strategy: Some(SketchResidualStrategy::SquaredPointLineDistance),
                             residual: cross.clone() * cross.clone()
-                                - distance.clone() * distance * direction_norm_squared,
+                                - distance.clone()
+                                    * distance.clone()
+                                    * direction_norm_squared.clone(),
                         },
                         SketchResidualForm {
                             kind: SketchResidualFormKind::PointLineSignedDistancePositiveProposal,
@@ -5583,6 +5579,16 @@ impl SketchSolveProblem {
                             role: SketchResidualFormRole::ProposalOnly,
                             strategy: None,
                             residual: cross + scaled_distance,
+                        },
+                        support_guard_form(
+                            direction_norm_squared,
+                            SketchResidualStrategy::SquaredPointLineDistance,
+                        ),
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::NonnegativePointLineDistance,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(SketchResidualStrategy::SquaredPointLineDistance),
+                            residual: distance,
                         },
                     ],
                     diagnostics,
@@ -7853,12 +7859,6 @@ impl SketchSolveProblem {
                 line,
                 distance,
             } => {
-                // This is the 3D/workplane analogue of the 2D point-line
-                // distance row. The line direction is projected into the
-                // retained workplane and the denominator is cleared exactly,
-                // so candidate acceptance never depends on normalized float
-                // line coordinates. The exact-decision discipline supplies the proof boundary;
-                // the unit-quaternion construction supplies the quaternion frame polynomial.
                 let Some(parts) = self.projected_point_line_distance_exprs(
                     workplane, point, line, distance, constraint, rows,
                 ) else {
@@ -7878,8 +7878,28 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} projected point-line distance", constraint.name),
                     parts.distance_numerator
-                        - parts.distance.clone() * parts.distance * parts.distance_denominator,
+                        - parts.distance.clone()
+                            * parts.distance.clone()
+                            * parts.distance_denominator.clone(),
                     SketchResidualStrategy::SquaredProjectedPointLineDistance,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting line",
+                    parts.distance_denominator,
+                    SketchResidualStrategy::SquaredProjectedPointLineDistance,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonnegative distance", constraint.name),
+                    parts.distance,
+                    SketchResidualStrategy::SquaredProjectedPointLineDistance,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedPointLineRadiusEquality3 {
@@ -7888,11 +7908,6 @@ impl SketchSolveProblem {
                 line,
                 curve,
             } => {
-                // This is the retained circle/arc-radius variant of
-                // projected point-line distance. We keep the denominator
-                // cleared exactly, so replay proves the point-line clearance
-                // without constructing a normalized projected line or a helper
-                // distance carrier.
                 let Some(parts) = self.projected_point_line_radius_equality_exprs(
                     workplane, point, line, curve, constraint, rows,
                 ) else {
@@ -7912,7 +7927,15 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} projected point-line radius equality", constraint.name),
                     parts.distance_numerator
-                        - parts.radius.clone() * parts.radius * parts.distance_denominator,
+                        - parts.radius.clone() * parts.radius * parts.distance_denominator.clone(),
+                    SketchResidualStrategy::SquaredProjectedPointLineRadiusEquality,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting line",
+                    parts.distance_denominator,
                     SketchResidualStrategy::SquaredProjectedPointLineRadiusEquality,
                 );
             }
@@ -7923,12 +7946,6 @@ impl SketchSolveProblem {
                 ref lower,
                 ref upper,
             } => {
-                // This range relation is the inequality analogue of
-                // projected point-line distance. Bounds are validated before
-                // squaring, and the projected line denominator is cleared
-                // exactly in both inequality rows. The exact-decision discipline keeps the
-                // candidate trust boundary at these exact predicates; the
-                // workplane frame remains the unit-quaternion construction's quaternion polynomial.
                 if !validate_distance_bounds_with_strategy(
                     constraint,
                     lower.as_ref(),
@@ -7986,12 +8003,20 @@ impl SketchSolveProblem {
                         format!("{} upper projected point-line distance", constraint.name),
                         parts.distance_numerator
                             - Expr::real(upper.clone() * upper.clone())
-                                * parts.distance_denominator,
+                                * parts.distance_denominator.clone(),
                         SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance,
                         ConstraintKind::LessOrEqual,
                         Real::one(),
                     );
                 }
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting line",
+                    parts.distance_denominator,
+                    SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance,
+                );
             }
             SketchConstraintKind::ProjectedEqualLengthLines3 { workplane, a, b } => {
                 // This is the retained 3D/workplane equal-length package. The
@@ -8396,15 +8421,13 @@ impl SketchSolveProblem {
                         - parts.distance_numerator,
                     SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
                 );
-                self.push_residual_with_kind(
+                self.push_support_guard(
                     problem,
                     rows,
                     constraint,
-                    format!("{} nonzero projected supporting line", constraint.name),
+                    "nonzero projected supporting line",
                     parts.distance_denominator,
                     SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
-                    ConstraintKind::GreaterThan,
-                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedEqualPointDistancePointLineDistance3 {
@@ -8414,12 +8437,6 @@ impl SketchSolveProblem {
                 point,
                 line,
             } => {
-                // This is the point-pair analogue of projected line-length to
-                // point-line distance equality. The projected point-line
-                // denominator is cleared before replay, and the point-pair
-                // distance remains authored as points instead of a helper
-                // line. The exact-decision discipline supplies that exact replay boundary;
-                // the unit-quaternion construction supplies the quaternion frame polynomial.
                 let Some(parts) = self.projected_equal_point_distance_point_line_distance_exprs(
                     workplane,
                     (a, b),
@@ -8446,7 +8463,16 @@ impl SketchSolveProblem {
                         "{} projected point distance point-line distance",
                         constraint.name
                     ),
-                    parts.point_squared * parts.distance_denominator - parts.distance_numerator,
+                    parts.point_squared * parts.distance_denominator.clone()
+                        - parts.distance_numerator,
+                    SketchResidualStrategy::SquaredProjectedPointDistancePointLineDistance,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting line",
+                    parts.distance_denominator,
                     SketchResidualStrategy::SquaredProjectedPointDistancePointLineDistance,
                 );
             }
@@ -8457,12 +8483,6 @@ impl SketchSolveProblem {
                 b_point,
                 b_line,
             } => {
-                // This is the workplane counterpart of equality between two
-                // point-line distances. Both projected line denominators are
-                // cross-multiplied, so neither distance is normalized through
-                // a lossy proposal coordinate. The exact-decision discipline keeps that exact
-                // polynomial replay as the trust boundary; the unit-quaternion construction
-                // gives the retained quaternion frame polynomial.
                 let Some(parts) = self.projected_equal_point_line_distances_exprs(
                     workplane,
                     [(a_point, a_line), (b_point, b_line)],
@@ -8484,8 +8504,24 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected equal point-line distances", constraint.name),
-                    parts.a_numerator * parts.b_denominator
-                        - parts.b_numerator * parts.a_denominator,
+                    parts.a_numerator * parts.b_denominator.clone()
+                        - parts.b_numerator * parts.a_denominator.clone(),
+                    SketchResidualStrategy::SquaredProjectedEqualPointLineDistances,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero first supporting line",
+                    parts.a_denominator,
+                    SketchResidualStrategy::SquaredProjectedEqualPointLineDistances,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero second supporting line",
+                    parts.b_denominator,
                     SketchResidualStrategy::SquaredProjectedEqualPointLineDistances,
                 );
             }
@@ -8736,10 +8772,6 @@ impl SketchSolveProblem {
                 line,
                 distance,
             } => {
-                // The exact polynomial form is equivalent to the usual
-                // point-line distance under explicit nondegenerate-line and
-                // nonnegative-distance domain assumptions. Those assumptions
-                // remain visible domain/preflight obligations.
                 let (Some(point), Some((start, end)), Some(distance)) = (
                     self.point2_coordinates(point, constraint, rows),
                     self.line2_points(line, constraint, rows),
@@ -8756,13 +8788,34 @@ impl SketchSolveProblem {
                     point.exprs[1].clone() - start.exprs[1].clone(),
                 ];
                 let cross = direction_cross2(&point_delta, &direction);
+                let cross_squared = cross.clone() * cross;
+                let distance_squared = distance.clone() * distance.clone();
+                let direction_norm_squared = squared_norm2(&direction);
                 self.push_residual(
                     problem,
                     rows,
                     constraint,
                     constraint.name.clone(),
-                    cross.clone() * cross - distance.clone() * distance * squared_norm2(&direction),
+                    cross_squared - distance_squared * direction_norm_squared.clone(),
                     SketchResidualStrategy::SquaredPointLineDistance,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting line",
+                    direction_norm_squared,
+                    SketchResidualStrategy::SquaredPointLineDistance,
+                );
+                self.push_residual_with_kind(
+                    problem,
+                    rows,
+                    constraint,
+                    format!("{} nonnegative distance", constraint.name),
+                    distance,
+                    SketchResidualStrategy::SquaredPointLineDistance,
+                    ConstraintKind::GreaterOrEqual,
+                    Real::one(),
                 );
             }
             SketchConstraintKind::PointOnLine2 { point, line } => {
@@ -8788,11 +8841,6 @@ impl SketchSolveProblem {
                 point,
                 distance_line,
             } => {
-                // This is the algebraic proof package for SolveSpace's
-                // equal-line-length-to-point-line-distance relation. The exactness boundary
-                // keeps the division/square-root-free predicate as the
-                // acceptance boundary; degenerate-line preconditions stay
-                // reportable elsewhere.
                 let (Some(length_direction), Some((distance_numerator, distance_denominator))) = (
                     self.line2_direction(length_line, constraint, rows),
                     self.point_line_distance_squared_parts(point, distance_line, constraint, rows),
@@ -8804,7 +8852,16 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     constraint.name.clone(),
-                    squared_norm2(&length_direction) * distance_denominator - distance_numerator,
+                    squared_norm2(&length_direction) * distance_denominator.clone()
+                        - distance_numerator,
+                    SketchResidualStrategy::SquaredLineLengthPointLineDistance,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero supporting line",
+                    distance_denominator,
                     SketchResidualStrategy::SquaredLineLengthPointLineDistance,
                 );
             }
@@ -8814,8 +8871,6 @@ impl SketchSolveProblem {
                 b_point,
                 b_line,
             } => {
-                // Cross-multiplying squared distance forms keeps the proof
-                // exact and avoids deciding a square root during replay.
                 let (Some((a_numerator, a_denominator)), Some((b_numerator, b_denominator))) = (
                     self.point_line_distance_squared_parts(a_point, a_line, constraint, rows),
                     self.point_line_distance_squared_parts(b_point, b_line, constraint, rows),
@@ -8827,7 +8882,23 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     constraint.name.clone(),
-                    a_numerator * b_denominator - b_numerator * a_denominator,
+                    a_numerator * b_denominator.clone() - b_numerator * a_denominator.clone(),
+                    SketchResidualStrategy::SquaredEqualPointLineDistances,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero first supporting line",
+                    a_denominator,
+                    SketchResidualStrategy::SquaredEqualPointLineDistances,
+                );
+                self.push_support_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero second supporting line",
+                    b_denominator,
                     SketchResidualStrategy::SquaredEqualPointLineDistances,
                 );
             }
@@ -10712,6 +10783,29 @@ impl SketchSolveProblem {
                 );
             }
         }
+    }
+
+    /// Require the direction named by this operand label to have positive squared length at
+    /// the candidate, preserving its source constraint and metric strategy in the generic row.
+    fn push_support_guard(
+        &self,
+        problem: &mut Problem,
+        rows: &mut Vec<SketchGeneratedRow>,
+        constraint: &SketchConstraint,
+        label: &str,
+        squared_length: Expr,
+        strategy: SketchResidualStrategy,
+    ) {
+        self.push_residual_with_kind(
+            problem,
+            rows,
+            constraint,
+            format!("{} {label}", constraint.name),
+            squared_length,
+            strategy,
+            ConstraintKind::GreaterThan,
+            Real::one(),
+        );
     }
 
     /// Append a unit-weight equality and record its source constraint and proof strategy.
@@ -12982,6 +13076,19 @@ impl SketchSolveProblem {
         ];
         let cross = direction_cross2(&point_delta, &direction);
         Some((cross.clone() * cross, squared_norm2(&direction)))
+    }
+}
+
+/// Retain the denominator expression as a strict positivity obligation for the metric strategy.
+fn support_guard_form(
+    squared_length: Expr,
+    strategy: SketchResidualStrategy,
+) -> SketchResidualForm {
+    SketchResidualForm {
+        kind: SketchResidualFormKind::PositiveDenominatorLengthSquared,
+        role: SketchResidualFormRole::ExactProof,
+        strategy: Some(strategy),
+        residual: squared_length,
     }
 }
 

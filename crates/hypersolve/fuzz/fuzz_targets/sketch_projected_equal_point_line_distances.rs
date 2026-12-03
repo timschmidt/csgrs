@@ -1,3 +1,4 @@
+//! Compare two projected supporting-line distances with independent spatial heights.
 #![no_main]
 
 use hyperreal::Real;
@@ -70,7 +71,7 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 4);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -95,9 +96,17 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::SquaredProjectedEqualPointLineDistancesPolynomial
+    );
+    assert_eq!(
+        forms.forms[2].kind,
+        SketchResidualFormKind::PositiveDenominatorLengthSquared
+    );
+    assert_eq!(
+        forms.forms[3].kind,
+        SketchResidualFormKind::PositiveDenominatorLengthSquared
     );
 });

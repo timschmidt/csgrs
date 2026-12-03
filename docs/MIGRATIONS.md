@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Unsigned supporting-line distance replay (2026-12-03)
+
+Regenerate lowered sketch rows and certificates for planar and workplane
+point-to-line distances, their equality comparisons, projected radius
+comparisons and bounded projected point-line ranges. Each measured support
+now contributes a strict positive-squared-length row under the current
+candidate bindings. Comparing two point-line distances requires both rows.
+A projected direction may vanish even when the spatial segment is regular.
+Ranges with neither bound still resolve their operands and produce no
+equations.
+
+Direct distance constraints also append an inclusive sign check on the
+unsquared target. Zero is valid on the infinite line, including beyond the
+segment endpoints. A negative target fails regardless of which side contains
+the query. Retained forms keep the existing proposal positions and append the
+new proof obligations. Exhaustive matches on `SketchResidualFormKind` must
+handle `NonnegativePointLineDistance`. Callers using generic row indices
+should resolve them from the lowering report for the current sketch.
+
 ## Sketch length ratios, differences and supporting-line distances (2026-12-03)
 
 Regenerate lowered rows and cached certificates for planar segment ratios and
