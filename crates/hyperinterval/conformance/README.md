@@ -1,11 +1,15 @@
 # Alumina differential client
 
-`alumina_q30.rs` compares the shared kernel with the actual, unchanged
-Alumina FOC implementation. It runs 20,736 endpoint-boundary combinations,
-100,000 deterministic random cases and 81 extreme i64 ratios. Every result
-endpoint or mapped typed error must agree. Independent mathematical enclosure
-tests remain in Hyperinterval; agreement with a legacy implementation alone
-is insufficient.
+`alumina_q30.rs` compares Hyperinterval results with the Alumina FOC checkout
+passed to the runner. For a differential test against the independent Q30
+implementation, use firmware revision
+`cb92f80c08ba13cb732dd2a3a4ad63ccdee5e1cd`. Its successor
+`953ed4b7e8059288abe5146cfd68400f0961587e` delegates interval arithmetic to
+Hyperinterval. Running against that successor exercises the firmware adapter.
+
+The client checks 20,736 endpoint quadruples, 100,000 deterministic cases
+and 81 extreme i64 ratios. It requires matching bounds and mapped typed
+errors. Hyperinterval's owner tests supply independent arithmetic expectations.
 
 Run from the repository root:
 

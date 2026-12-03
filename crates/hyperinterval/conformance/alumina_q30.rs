@@ -1,8 +1,13 @@
+//! Compare Q2.30 bounds and typed failures against the supplied Alumina FOC checkout.
+//! The pre-delegation firmware implements these operations independently.
+
 use alumina_foc::{FocError, Q30, Q30Interval};
 use hyperinterval::{FixedInterval, IntervalError, MidpointRounding};
 
+/// Use signed 32-bit endpoint numerators on the same binary grid as firmware Q30.
 type Shared = FixedInterval<i32, 30>;
 
+/// Require bit-identical closed bounds or the matching firmware error for overflow, zero-containing division or reversed endpoints.
 fn compare(shared: Result<Shared, IntervalError>, legacy: Result<Q30Interval, FocError>) {
     match (shared, legacy) {
         (Ok(shared), Ok(legacy)) => assert_eq!(
@@ -16,6 +21,7 @@ fn compare(shared: Result<Shared, IntervalError>, legacy: Result<Q30Interval, Fo
     }
 }
 
+/// Check raw construction order, then compare arithmetic, floor midpoint and width on the two ordered endpoint pairs.
 fn exercise(a: i32, b: i32, c: i32, d: i32) {
     compare(
         Shared::new(a, b),
@@ -40,6 +46,7 @@ fn exercise(a: i32, b: i32, c: i32, d: i32) {
     assert_eq!(x.width_ulps(), Some(old_x.width_ulps()));
 }
 
+/// Exercise all 12⁴ endpoint quadruples at signs, unit-grid landmarks and storage extremes.
 #[test]
 fn q30_boundary_cartesian_matrix_matches() {
     let boundaries = [
@@ -67,10 +74,9 @@ fn q30_boundary_cartesian_matrix_matches() {
     }
 }
 
+/// Draw 100,000 reproducible full-width interval pairs and signed ratios from one xorshift sequence.
 #[test]
 fn q30_deterministic_random_matrix_matches() {
-    // Reproducible full-width values; numerical expectations remain the old
-    // kernel plus the independent exact tests in the owning crate.
     let mut state = 0x98bc_a56f_2026_1112_u64;
     let mut next = || {
         state ^= state << 13;
@@ -89,6 +95,7 @@ fn q30_deterministic_random_matrix_matches() {
     }
 }
 
+/// Compare all 81 signed ratios formed from the extreme and near-zero scalars, including zero denominators.
 #[test]
 fn q30_extreme_ratio_matrix_matches() {
     let values = [

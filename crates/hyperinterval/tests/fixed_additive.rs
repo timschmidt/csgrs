@@ -1,8 +1,11 @@
+//! Checked additive endpoint arithmetic and exact changes of fixed-point storage width.
 #![cfg(feature = "fixed")]
 use hyperinterval::{FixedInterval, IntervalError};
 
+/// Widen and narrow full-width Q2.30. Check overflow, empty conversion, scale and input order.
 #[test]
 fn exact_storage_conversion_preserves_bounds_and_scale_validation() {
+    /// Q2.30 stored in i32 before widening to i64 at the same scale.
     type Narrow = FixedInterval<i32, 30>;
     let original = Narrow::new(i32::MIN, i32::MAX).unwrap();
     let wide = original.convert::<i64>().unwrap();
@@ -28,10 +31,13 @@ fn exact_storage_conversion_preserves_bounds_and_scale_validation() {
     assert_eq!(Narrow::new(1, 0), Err(IntervalError::ReversedEndpoints));
 }
 
+/// Compare ordered additive results with i128 endpoint arithmetic at six width/scale combinations.
 #[test]
 fn full_width_additive_images_preserve_order_and_checked_endpoints() {
+    /// Apply the same finite extreme-value and empty-range oracle at one binary scale.
     macro_rules! check {
         ($ty:ty, $frac:literal) => {{
+            /// Interval under test on this macro invocation’s grid.
             type I = FixedInterval<$ty, $frac>;
             let endpoints = [
                 <$ty>::MIN,
@@ -97,10 +103,12 @@ fn full_width_additive_images_preserve_order_and_checked_endpoints() {
     check!(i64, 63);
 }
 
+/// Replay an ordered i64 sum, subtraction and negation and verify zero scalar dispatch and rational reductions.
 #[cfg(all(feature = "hyperreal", feature = "dispatch-trace"))]
 #[test]
 fn additive_reconstruction_and_replay_have_no_scalar_dispatch() {
     use hyperreal::dispatch_trace;
+    /// Signed i64 carrier at its maximum valid fractional precision.
     type I = FixedInterval<i64, 63>;
     dispatch_trace::reset();
     let image = dispatch_trace::with_recording(|| {
