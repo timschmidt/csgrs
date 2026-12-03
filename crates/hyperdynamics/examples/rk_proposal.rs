@@ -11,6 +11,8 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// For x′ = x with x(0) = 1, print the primitive quarter-step estimate, verify the
+/// step and integrate its certified endpoint to time one half on the shared budget.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [time, x] = [SymbolId(0), SymbolId(1)];
     let source = ExpressionProgram::compile(

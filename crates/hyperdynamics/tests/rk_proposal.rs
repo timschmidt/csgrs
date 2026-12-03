@@ -1,3 +1,4 @@
+//! Source-bound numerical proposals, independent exact flow controls and failure replay.
 #![cfg(feature = "rk-proposal")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -16,21 +17,29 @@ use hypersolve::{
     },
     work_budget::CancellationToken,
 };
+/// Independent time symbol inserted between permuted state bindings.
 const T: SymbolId = SymbolId(100);
+/// First state slot in the authored field definition.
 const X: SymbolId = SymbolId(0);
+/// Second state slot, used for oscillator velocity.
 const V: SymbolId = SymbolId(1);
+/// Start a fresh default field budget for independent attempts.
 fn b() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Allow enough exact dyadic work for the subnormal and large-exponent controls.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct an inclusive interval on the integer grid.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Represent the exact singleton a × 2^exponent.
 fn point(a: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::point(a.into(), exponent).unwrap()
 }
+/// Prepare a field with reversed state bindings and interleaved time to exercise binding lookup.
 fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     let state: Vec<_> = (0..N).map(|i| SymbolId(i as u32)).collect();
     let mut variables = state.clone();
@@ -52,6 +61,7 @@ fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     )
     .unwrap()
 }
+/// Build a step from time zero with an exact initial box and end time.
 fn request<const N: usize>(
     end: DyadicInterval,
     initial: [DyadicInterval; N],
@@ -62,6 +72,7 @@ fn request<const N: usize>(
         initial: BoxN::new(initial).unwrap(),
     }
 }
+/// Require a source-bound Picard certificate with endpoint, tube and all four primitive stages.
 fn certified<const N: usize>(a: &Rk4Attempt<N>) {
     assert!(
         matches!(a.proof().status(), PicardStatus::Certified),
@@ -74,6 +85,7 @@ fn certified<const N: usize>(a: &Rk4Attempt<N>) {
     assert_eq!(a.trace().stages().len(), 4);
     assert!(a.trace().stages().iter().all(|s| s.derivative().is_some()));
 }
+/// Check a dyadic enclosure against an independently calculated rational control.
 fn contains(value: &DyadicInterval, expected: &Rational) {
     assert!(
         value
@@ -84,6 +96,50 @@ fn contains(value: &DyadicInterval, expected: &Rational) {
     );
 }
 
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+include!("../../hyperinterval/tests/support/mxcsr_mode.rs");
+
+/// Check the encoded sign of each padding field even when the CPU treats subnormals as zero.
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+#[test]
+fn negative_subnormal_padding_is_invalid_in_every_mxcsr_mode() {
+    let proposer = field::<1>(&[Expr::int(0)]).rk4_proposer(&mut b()).unwrap();
+    let empty = EvolutionRequest {
+        start: d(0, 0),
+        end: d(1, 1),
+        initial: BoxN::empty().unwrap(),
+    };
+    for mode in 0..16 {
+        in_mxcsr_mode(mode, || {
+            let negative = std::hint::black_box(f64::from_bits((1 << 63) | 1));
+            for (relative_padding, absolute_padding) in [(negative, 0.0), (0.0, negative)] {
+                let failure = proposer
+                    .propose(
+                        empty.clone(),
+                        Rk4Options {
+                            relative_padding,
+                            absolute_padding,
+                        },
+                        &mut b(),
+                    )
+                    .unwrap_err();
+                assert!(matches!(failure.error(), Rk4Error::InvalidPadding));
+                let options = failure.trace().options();
+                assert_eq!(
+                    options.relative_padding.to_bits(),
+                    relative_padding.to_bits()
+                );
+                assert_eq!(
+                    options.absolute_padding.to_bits(),
+                    absolute_padding.to_bits()
+                );
+                assert!(failure.trace().stages().is_empty());
+            }
+        });
+    }
+}
+
+/// Carry exact subnormal initial intervals through stationary and translating certified steps.
 #[test]
 fn subnormal_proposal_replay_preserves_the_initial_set_across_steps() {
     let stationary = field::<1>(&[Expr::int(0)]).rk4_proposer(&mut b()).unwrap();
@@ -120,6 +176,7 @@ fn subnormal_proposal_replay_preserves_the_initial_set_across_steps() {
     }
 }
 
+/// Inspect primitive width before the exact initial hull can restore lost endpoints.
 #[test]
 fn zero_flow_preserves_subnormal_proposal_width_before_exact_replay() {
     let proposer = field::<1>(&[Expr::int(0)]).rk4_proposer(&mut b()).unwrap();
@@ -145,6 +202,7 @@ fn zero_flow_preserves_subnormal_proposal_width_before_exact_replay() {
     );
 }
 
+/// Check the bit patterns of four subnormal stage inputs against the exact RK abscissas.
 #[test]
 fn constant_flow_preserves_subnormal_stage_coordinates_and_time() {
     let proposer = field::<1>(&[Expr::int(0)]).rk4_proposer(&mut b()).unwrap();
@@ -169,6 +227,7 @@ fn constant_flow_preserves_subnormal_stage_coordinates_and_time() {
     );
 }
 
+/// Compare two successive endpoint enclosures with the translated initial interval.
 #[test]
 fn uncertain_constant_flows_keep_exact_inputs_and_feed_subsequent_operations() {
     for c in -3..=3 {
@@ -221,6 +280,7 @@ fn uncertain_constant_flows_keep_exact_inputs_and_feed_subsequent_operations() {
     }
 }
 
+/// Check the RK stability polynomial and certified flow bounds for four analytic fields.
 #[test]
 fn rk_polynomial_stages_and_verified_nonlinear_flows_have_independent_controls() {
     let source = field::<1>(&[Expr::anonymous_symbol(X)]);
@@ -326,6 +386,7 @@ fn rk_polynomial_stages_and_verified_nonlinear_flows_have_independent_controls()
     );
 }
 
+/// Retain numerical success alongside an exact domain rejection or a failed step certificate.
 #[test]
 fn numerical_success_is_never_a_source_domain_or_trajectory_certificate() {
     let tiny = (Real::from(1) / Real::from(2).powi(100.into()).unwrap()).unwrap();
@@ -370,6 +431,7 @@ fn numerical_success_is_never_a_source_domain_or_trajectory_certificate() {
     ));
 }
 
+/// Retain exact inputs across collapsed times, overflow, a pole and primitive output failure.
 #[test]
 fn proposal_failure_preserves_original_request_stages_and_native_fallback() {
     let original = field::<1>(&[Expr::int(0)]);
@@ -452,6 +514,78 @@ fn proposal_failure_preserves_original_request_stages_and_native_fallback() {
     assert_eq!(failure.trace().stages().len(), 1);
 }
 
+/// Even a zero field must identify which exact time or state input exceeds binary64.
+#[test]
+fn projection_failure_identifies_the_original_input_before_sampling() {
+    let source = field::<2>(&[Expr::int(0), Expr::int(0)]);
+    let proposer = source.rk4_proposer(&mut b()).unwrap();
+    for (req, input) in [
+        (
+            EvolutionRequest {
+                start: point(-1, 2048),
+                ..request(d(1, 1), [d(0, 0), d(0, 0)])
+            },
+            ProposalInput::StartTime,
+        ),
+        (
+            request(d(1, 1), [d(0, 0), point(1, 2048)]),
+            ProposalInput::State(1),
+        ),
+    ] {
+        let failure = proposer
+            .propose(req.clone(), Default::default(), &mut b())
+            .unwrap_err();
+        assert!(matches!(failure.error(), Rk4Error::ProjectionUnavailable(slot) if *slot == input));
+        assert_eq!(failure.request().start, req.start);
+        assert_eq!(failure.request().initial, req.initial);
+        assert!(failure.trace().stages().is_empty());
+        let native = source.integrate(req.clone(), Default::default(), &mut b());
+        assert!(matches!(native.status(), EvolutionStatus::Completed));
+        assert_eq!(native.end_enclosure(), Some(&req.initial));
+    }
+}
+
+/// Retain completed stages and the first coordinate when the second RK weighted sum overflows.
+#[test]
+fn endpoint_overflow_keeps_the_coordinate_prefix_and_exact_fallback() {
+    let large = Real::from(2).powi(1022.into()).unwrap();
+    let source = field::<2>(&[Expr::int(0), Expr::Constant(large)]);
+    let req = request(d(1, 1), [d(0, 0), d(0, 0)]);
+    let failure = source
+        .rk4_proposer(&mut b())
+        .unwrap()
+        .propose(req.clone(), Default::default(), &mut b())
+        .unwrap_err();
+    assert!(matches!(
+        failure.error(),
+        Rk4Error::Candidate {
+            coordinate: 1,
+            source: IntervalError::Overflow
+        }
+    ));
+    let trace = failure.trace();
+    assert_eq!(trace.stages().len(), 4);
+    assert!(
+        trace
+            .stages()
+            .iter()
+            .all(|stage| stage.derivative().is_some())
+    );
+    assert_eq!(trace.end_estimate(), Some(&[0.0, f64::INFINITY]));
+    assert_eq!(trace.bounds().len(), 1);
+    assert_eq!(trace.bounds()[0].estimates(), Some((0.0, 0.0)));
+    let native = failure
+        .proposer()
+        .field()
+        .integrate(req, Default::default(), &mut b());
+    assert!(matches!(native.status(), EvolutionStatus::Completed));
+    assert_eq!(
+        native.end_enclosure().unwrap().lanes(),
+        Some(&[d(0, 0), point(1, 1022)])
+    );
+}
+
+/// Separate empty and zero-dimensional successes from invalid requests, cancellation and exhaustion.
 #[test]
 fn empty_unit_invalid_inputs_and_shared_budget_exhaustion_remain_distinct() {
     let original = field::<1>(&[Expr::int(1)]);
@@ -622,6 +756,7 @@ fn empty_unit_invalid_inputs_and_shared_budget_exhaustion_remain_distinct() {
     assert!(!unit.proof().end_enclosure().unwrap().is_empty());
 }
 
+/// Walk all graph cutoffs and selected scalar cutoffs, then reproduce the full candidate on retry.
 #[test]
 fn proposal_budget_cutoffs_preserve_every_partial_stage_and_retry() {
     let source = field::<1>(&[Expr::anonymous_symbol(X)]);
@@ -745,6 +880,7 @@ fn proposal_budget_cutoffs_preserve_every_partial_stage_and_retry() {
     certified(&expected.certify(&mut b()));
 }
 
+/// Preserve the first derivative and the second stage input at a pole, and diagnose an unprojectable constant.
 #[test]
 fn later_stage_failure_retains_the_failed_input_and_original_source() {
     // The initial derivative exists; the second RK sample hits the original pole.
@@ -778,6 +914,7 @@ fn later_stage_failure_retains_the_failed_input_and_original_source() {
     assert_eq!(huge.identity().state(), &[X]);
 }
 
+/// Compose four normalized steps with a physical-time continuation and its analytic solution.
 #[test]
 fn rational_clock_rk_endpoint_composes_with_original_physical_time() {
     use hyperdynamics::field::clock::ClockStatus;
@@ -832,8 +969,10 @@ fn rational_clock_rk_endpoint_composes_with_original_physical_time() {
 }
 
 #[cfg(feature = "serde")]
+/// Rebuild five source-bound attempts in another process and compare evidence, trace and resource counts.
 #[test]
 fn fresh_process_replay_recomputes_proposals_and_exact_certificates() {
+    /// Encode every primitive coordinate by its bits for process-independent comparison.
     fn trace(t: &Rk4Trace<1>) -> serde_json::Value {
         serde_json::json!([
             [
@@ -855,12 +994,14 @@ fn fresh_process_replay_recomputes_proposals_and_exact_certificates() {
                 .collect::<Vec<_>>()
         ])
     }
+    /// Authoritative definition, exact request, padding and budget policy used to rebuild an attempt.
     type Replay = (
         FieldDefinition,
         EvolutionRequest<1>,
         Rk4Options,
         EnclosurePolicy,
     );
+    /// Rebuild the field and compare-ready trace, exact evidence, failure and remaining budgets.
     fn run((definition, request, options, policy): Replay) -> serde_json::Value {
         let mut budget = EnclosureBudget::new(policy);
         let source = ExpressionField::<1>::from_definition(definition, &mut budget).unwrap();
@@ -903,6 +1044,7 @@ fn fresh_process_replay_recomputes_proposals_and_exact_certificates() {
             budget.remaining_scalar_work()
         ])
     }
+    /// Child-process input containing the serialized replay tuple.
     const KEY: &str = "HYPERDYNAMICS_RK_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         println!("RK_REPLAY={}", run(serde_json::from_str(&encoded).unwrap()));
@@ -986,6 +1128,7 @@ fn fresh_process_replay_recomputes_proposals_and_exact_certificates() {
     }
 }
 
+/// Locate the test executable or configured WASI replay driver.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;

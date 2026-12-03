@@ -12,7 +12,8 @@ use hyperinterval::F64ProposalInterval;
 use hyperreal::Real;
 use hypersolve::expression_program::{FloatProposalError, FloatProposalProgram};
 
-/// Explicit heuristic padding, with no rounding or truncation-error claim.
+/// Finite, nonnegative heuristic padding for each side of a coordinate interval.
+/// Both signed zeros are valid. The padded span supplies a candidate for exact verification.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rk4Options {
@@ -22,6 +23,7 @@ pub struct Rk4Options {
     pub absolute_padding: f64,
 }
 impl Default for Rk4Options {
+    /// Pad each side by one quarter of its estimated span, with zero absolute padding.
     fn default() -> Self {
         Self {
             relative_padding: 0.25,
@@ -38,15 +40,21 @@ pub enum ProposalInput {
     /// Exact end time.
     EndTime,
     /// Initial state interval, in original coordinate order.
-    State(usize),
+    State(
+        /// State index in the field definition, independent of expression binding order.
+        usize,
+    ),
 }
 
 /// Proposal failure; numerical failures do not classify the exact ODE.
 #[derive(Clone, Debug)]
 pub enum Rk4Error {
     /// Exact source/native preparation or its resource/cancellation failed.
-    Field(FieldError),
-    /// Native stage evaluation failed; stage inputs remain in the trace.
+    Field(
+        /// Exact field or resource diagnostic from proposal assembly.
+        FieldError,
+    ),
+    /// Primitive stage evaluation failed after its inputs were recorded.
     Estimate {
         /// Zero-based RK stage.
         stage: usize,
@@ -60,7 +68,10 @@ pub enum Rk4Error {
     /// Padding is negative, infinite or NaN.
     InvalidPadding,
     /// Exact input has no finite primitive view.
-    ProjectionUnavailable(ProposalInput),
+    ProjectionUnavailable(
+        /// Exact time endpoint or state lane whose projection failed.
+        ProposalInput,
+    ),
     /// Primitive time estimates collapse, reverse or overflow their duration.
     PrimitiveTimeUnavailable,
     /// The weighted endpoint or padded candidate is nonfinite or invalid.
@@ -72,11 +83,13 @@ pub enum Rk4Error {
     },
 }
 impl fmt::Display for Rk4Error {
+    /// Format the proposal failure with its diagnostic variant and payload.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "RK4 proposal: {self:?}")
     }
 }
 impl std::error::Error for Rk4Error {
+    /// Expose the underlying field, estimate or coordinate error when one exists.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Field(error) => Some(error),
@@ -87,16 +100,19 @@ impl std::error::Error for Rk4Error {
     }
 }
 impl From<ExpressionError> for Rk4Error {
+    /// Preserve graph admission and cancellation failures from proposal assembly.
     fn from(error: ExpressionError) -> Self {
         Self::Field(error.into())
     }
 }
 impl From<IntervalError> for Rk4Error {
+    /// Preserve the scalar diagnostic from exact time and dyadic candidate arithmetic.
     fn from(error: IntervalError) -> Self {
         Self::Field(error.into())
     }
 }
 impl From<IntervalLatticeError> for Rk4Error {
+    /// Preserve the box operation that failed while forming or enlarging the candidate.
     fn from(error: IntervalLatticeError) -> Self {
         Self::Field(error.into())
     }
@@ -105,8 +121,11 @@ impl From<IntervalLatticeError> for Rk4Error {
 /// One attempted primitive sample. No containment or exact-source value is claimed.
 #[derive(Clone, Debug)]
 pub struct Rk4Stage<const N: usize> {
+    /// Time estimate passed to this derivative evaluation.
     time: f64,
+    /// State argument in field coordinate order, captured before evaluating the program.
     state: [f64; N],
+    /// Filled only after the entire primitive output vector is available.
     derivative: Option<[f64; N]>,
 }
 impl<const N: usize> Rk4Stage<N> {
@@ -118,7 +137,7 @@ impl<const N: usize> Rk4Stage<N> {
     pub fn state(&self) -> &[f64; N] {
         &self.state
     }
-    /// Complete finite derivative estimates, or None if evaluation failed.
+    /// Complete finite derivative estimates, or `None` if work stopped after recording the input.
     pub fn derivative(&self) -> Option<&[f64; N]> {
         self.derivative.as_ref()
     }
@@ -127,9 +146,13 @@ impl<const N: usize> Rk4Stage<N> {
 /// Retained numerical search data, distinct from subsequent exact proof evidence.
 #[derive(Clone, Debug)]
 pub struct Rk4Trace<const N: usize> {
+    /// Caller-supplied padding, including its original IEEE sign bits.
     options: Rk4Options,
+    /// Stage inputs in attempted order, including the last one if evaluation failed.
     stages: Vec<Rk4Stage<N>>,
+    /// Weighted RK estimate, recorded before checking finiteness coordinate by coordinate.
     end: Option<[f64; N]>,
+    /// Finite padded bounds retained before dyadic ingress and the hull with the initial set.
     bounds: Vec<F64ProposalInterval>,
 }
 impl<const N: usize> Rk4Trace<N> {
@@ -154,7 +177,9 @@ impl<const N: usize> Rk4Trace<N> {
 /// Reusable source-bound primitive view of an exact vector field.
 #[derive(Clone, Debug)]
 pub struct Rk4Proposer<const N: usize> {
+    /// Exact source used when verifying or retrying a step.
     field: ExpressionField<N>,
+    /// Primitive evaluator prepared from that same immutable expression graph.
     program: FloatProposalProgram,
 }
 impl<const N: usize> ExpressionField<N> {
@@ -178,16 +203,22 @@ impl<const N: usize> ExpressionField<N> {
     }
 }
 
+/// Shared record tying the first failed proposal operation to its exact inputs and completed work.
 #[derive(Clone, Debug)]
 struct FailureData<const N: usize> {
+    /// Prepared source available for a retry or native integration.
     proposer: Rk4Proposer<N>,
+    /// Original time endpoints and initial set, retained even when projection fails.
     request: EvolutionRequest<N>,
+    /// Numerical prefix at the first failure.
     trace: Rk4Trace<N>,
+    /// Diagnostic that stopped construction before a candidate could be submitted.
     error: Rk4Error,
 }
 /// An unavailable proposal with its original source, exact request and partial trace.
 #[derive(Clone, Debug)]
 pub struct Rk4Failure<const N: usize> {
+    /// Clones share the request, preparation error and partial numerical trace.
     data: Arc<FailureData<N>>,
 }
 impl<const N: usize> Rk4Failure<N> {
@@ -209,11 +240,13 @@ impl<const N: usize> Rk4Failure<N> {
     }
 }
 impl<const N: usize> fmt::Display for Rk4Failure<N> {
+    /// Delegate formatting to the stored preparation error.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.error().fmt(f)
     }
 }
 impl<const N: usize> std::error::Error for Rk4Failure<N> {
+    /// Expose the preparation diagnostic while retaining the request on this wrapper.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(self.error())
     }
@@ -222,8 +255,11 @@ impl<const N: usize> std::error::Error for Rk4Failure<N> {
 /// A source-bound candidate set, without a trajectory/enclosure certificate.
 #[derive(Clone, Debug)]
 pub struct Rk4Proposal<const N: usize> {
+    /// Owns the field that must verify this candidate.
     proposer: Rk4Proposer<N>,
+    /// Exact request paired with the adopted dyadic candidate.
     exact: PicardProposal<N>,
+    /// Numerical search record carried forward when certification consumes the proposal.
     trace: Rk4Trace<N>,
 }
 impl<const N: usize> Rk4Proposal<N> {
@@ -255,8 +291,11 @@ impl<const N: usize> Rk4Proposal<N> {
 /// A numerical proposal plus its independent, source-bound exact verification.
 #[derive(Clone, Debug)]
 pub struct Rk4Attempt<const N: usize> {
+    /// Source that produced the primitive estimates and verified the exact request.
     proposer: Rk4Proposer<N>,
+    /// Completed search trace, retained for both accepted and rejected proof attempts.
     trace: Rk4Trace<N>,
+    /// Picard status and the exact evidence computed before it was reached.
     proof: PicardReport<N>,
 }
 impl<const N: usize> Rk4Attempt<N> {
@@ -286,7 +325,8 @@ impl<const N: usize> Rk4Proposer<N> {
     /// Propose one forward step using the classical four-stage RK formula.
     ///
     /// Midpoints and initial radii are selected explicitly for numerical search.
-    /// Neither the sampled path nor its padded hull encloses the source by itself.
+    /// Primitive arithmetic follows the host floating-point environment. The exact
+    /// candidate includes the original initial set even when projection loses its width.
     /// Exact time validation and final source verification remain native. An empty
     /// initial set yields an empty candidate after time/options validation, without
     /// sampling. A failed proposal retains its stages and does not alter the field.
@@ -324,6 +364,9 @@ impl<const N: usize> Rk4Proposer<N> {
         }
     }
 
+    /// Check exact forward time and padding before the empty shortcut. For a nonempty set,
+    /// project inputs, record four stage samples and the weighted endpoint, and adopt the
+    /// padded coordinates as dyadics. Hull them with the original exact initial set.
     fn candidate(
         &self,
         request: &EvolutionRequest<N>,
@@ -453,6 +496,8 @@ impl<const N: usize> Rk4Proposer<N> {
         Ok(candidate)
     }
 
+    /// Record an admitted stage before binding its arguments in source order. A failed graph
+    /// charge or evaluation after that point leaves the attempted input without a derivative.
     fn stage(
         &self,
         time: f64,
@@ -495,6 +540,8 @@ impl<const N: usize> Rk4Proposer<N> {
     }
 }
 
+/// Convert exact dyadic endpoints to rational values on the arithmetic budget and request
+/// finite lossy estimates. A missing primitive endpoint identifies the original input slot.
 fn project(
     value: &DyadicInterval,
     input: ProposalInput,

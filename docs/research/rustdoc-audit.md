@@ -38388,12 +38388,70 @@ an exact ledger reference. The integration register records whole-file
 review of 114 of its 115 files. Repository-wide semantic and configuration
 coverage remain open.
 
+## Source-bound primitive RK4 and extraction-cost records
+
+Reviewed the complete proposal implementations, their direct test consumers and the
+shipped example under P5, P6, P9 and P19.
+
+- `crates/hypersolve/src/expression_program/proposal.rs` and
+  `crates/hypersolve/tests/program_float_proposal.rs` cover the retained expression
+  graph, demanded-node schedule, projected constants, binding order, unary guards
+  and full-width repeated squaring. Preparing constants can perform scalar work
+  outside graph accounting. The tests exercise parity through both signed exponent
+  extremes and a domain error on a demanded node whose result is multiplied by zero.
+- `crates/hyperdynamics/src/field/proposal.rs` validates exact forward time and
+  finite nonnegative padding before accepting an empty set. On a nonempty request
+  it projects each interval, records the four attempted stages and weighted endpoint,
+  adopts the padded IEEE bounds as dyadics and takes their hull with the original
+  initial set. Only Picard verification of the original field supplies a certified
+  tube and endpoint. Documented the private trace fields, helpers, diagnostic payloads
+  and hand-written trait methods. Host arithmetic can affect the numerical candidate.
+- `crates/hyperdynamics/tests/rk_proposal.rs`,
+  `crates/hyperdynamics/tests/support/replay.rs` and
+  `crates/hyperdynamics/examples/rk_proposal.rs` cover the analytic controls,
+  graph/scalar cutoffs, native fallback and source-based replay. New tests identify
+  the start time and second state lane on failed projection. For the constant
+  field (0, 2^1022), all four derivatives are finite and the second weighted
+  sum overflows. The test checks the retained first bound, the failed coordinate
+  and the independent native endpoint (0, 2^1022) at time one.
+- `crates/hyperinterval/tests/support/mxcsr.rs` keeps its binary32/binary64
+  and Serde checks. `crates/hyperinterval/tests/support/mxcsr_mode.rs` shares the
+  thread-local register setup, hardware mask check and unwind restoration with the
+  RK integration test. Temporarily restoring native less-than padding validation
+  admitted the smallest negative subnormal on an empty request in debug at mode 8.
+  The maintained constructor rejected each padding field in all sixteen modes in
+  debug and release on this host. The original default-mode and signed-zero cases remain.
+
+Reviewed the RK proposal and subsequent extraction-cost entries in
+`INTERVAL_REFACTOR_PROGRESS.md`. Regenerated the historical record digests
+for 204 RK files (5,883,677 bytes) and 5,480 requalification files (71,483,391
+bytes) against `docs/evidence-archive.tsv`. The latter record retains the adverse
+timing observations and the rejected error-alias experiment. Hyperpath still
+declares its routing error in `crates/hyperpath/src/routing.rs`. Historical timing,
+allocator and binary-size measurements were not rerun in this review.
+
+Private all-feature Rustdoc JSON contains attached documentation for all 76
+declarations and eight hand-written trait members in the Dynamics proposal
+module, and all 23 declarations and three hand-written trait members in the
+Hypersolve proposal module. The JSON also lists 24 and five derived trait
+members respectively without individual attached prose. Warning-denied private
+HTML built for both crates with all features and for Dynamics with only
+`rk-proposal`. Private HTML rendered from test copies with the test attributes
+removed exposed documented pages for all 15 Dynamics and four Hypersolve
+cases and for the example entry point. Function-local replay and MXCSR items
+were reviewed in source.
+
+The Dynamics suite passed 15 all-feature tests and 14 with only `rk-proposal`.
+All four primitive-program tests and 27 Hyperinterval float and format tests
+passed. The example verified its first endpoint and consumed it in a native
+step to time one half. Focused Clippy, formatting and audit-tool checks passed
+under the owner's full-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Verify source-bound primitive RK4
-proposals”. Check the primitive projection, validation of the exact step and
-the outcome when an RK candidate or a primitive operation is unavailable.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Qualify finite epsilon endpoint covers”. Check partition provenance, outward
+continuation and the whole-horizon completion boundary against the reachability owner.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

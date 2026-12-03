@@ -5,7 +5,10 @@ use super::*;
 #[derive(Clone, Debug)]
 pub enum FloatProposalError {
     /// Graph validation, resource or cancellation failure.
-    Expression(ExpressionError),
+    Expression(
+        /// Underlying expression diagnostic, including the reached resource limit.
+        ExpressionError,
+    ),
     /// A supplied primitive argument is NaN or infinite.
     NonFiniteArgument {
         /// Original ordered argument slot.
@@ -28,11 +31,13 @@ pub enum FloatProposalError {
     },
 }
 impl fmt::Display for FloatProposalError {
+    /// Include the failure variant and its source-node or argument index when available.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "primitive proposal: {self:?}")
     }
 }
 impl std::error::Error for FloatProposalError {
+    /// Expose the underlying graph diagnostic for validation, budget and cancellation failures.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Expression(error) => Some(error),
@@ -41,15 +46,20 @@ impl std::error::Error for FloatProposalError {
     }
 }
 impl From<ExpressionError> for FloatProposalError {
+    /// Carry the original graph error through preparation or estimation.
     fn from(error: ExpressionError) -> Self {
         Self::Expression(error)
     }
 }
 
+/// Immutable association between an exact expression graph and its primitive evaluation schedule.
 #[derive(Debug)]
 struct ProposalData {
+    /// Validated expression and binding slots that give each scheduled node its identity.
     source: ExpressionProgram,
+    /// Demanded nodes in left-first dependency order, shared subexpressions appearing once.
     order: Vec<usize>,
+    /// Finite projected values by original node index, populated only for demanded constants.
     constants: Vec<Option<f64>>,
 }
 
@@ -63,6 +73,7 @@ struct ProposalData {
 /// definition and prepare again, never deserialize a projected graph as evidence.
 #[derive(Clone, Debug)]
 pub struct FloatProposalProgram {
+    /// Shares the exact definition and prepared estimates across clones.
     data: Arc<ProposalData>,
 }
 
@@ -211,6 +222,7 @@ impl FloatProposalProgram {
     }
 }
 
+/// Reject a nonfinite intermediate with the index of the node that produced it.
 fn finite(value: f64, node: usize) -> Result<f64, FloatProposalError> {
     if value.is_finite() {
         Ok(value)
@@ -219,6 +231,8 @@ fn finite(value: f64, node: usize) -> Result<f64, FloatProposalError> {
     }
 }
 
+/// Check the domain of the rounded operand and evaluate the native operation. Integral
+/// powers use the unsigned exponent magnitude and charge each repeated-squaring iteration.
 fn estimate_unary(
     operation: UnaryOperation,
     value: f64,

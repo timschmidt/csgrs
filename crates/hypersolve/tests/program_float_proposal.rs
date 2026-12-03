@@ -1,3 +1,4 @@
+//! Check the primitive expression evaluator against independent values, domain guards and work limits.
 #![cfg(feature = "float-proposal-program")]
 use hyperreal::Real;
 use hypersolve::{
@@ -8,17 +9,23 @@ use hypersolve::{
     },
     work_budget::CancellationToken,
 };
+/// Second ordered argument, varied independently of time.
 const X: SymbolId = SymbolId(0);
+/// First ordered argument in the polynomial controls.
 const T: SymbolId = SymbolId(1);
+/// Start an independent graph budget for each unconstrained preparation or estimate.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(100000, 10000000)
 }
+/// Compile the requested outputs with time bound before state.
 fn program(outputs: &[Expr]) -> ExpressionProgram {
     ExpressionProgram::compile(outputs, &[T, X], &mut budget()).unwrap()
 }
+/// Reference the state variable by its source identity.
 fn x() -> Expr {
     Expr::anonymous_symbol(X)
 }
+/// Compare a grid of cubic and rational outputs and the supported unary operations at zero.
 #[test]
 fn primitive_estimates_match_independent_exact_polynomial_controls() {
     let t = Expr::anonymous_symbol(T);
@@ -63,6 +70,7 @@ fn primitive_estimates_match_independent_exact_polynomial_controls() {
     );
 }
 
+/// Exercise exponent parity beyond binary64 precision, including reciprocal overflow and underflow.
 #[test]
 fn full_width_integer_powers_preserve_parity_domains_and_bounded_work() {
     for exponent in [
@@ -113,6 +121,7 @@ fn full_width_integer_powers_preserve_parity_domains_and_bounded_work() {
     ));
 }
 
+/// Demand one shared square twice while leaving an unreachable invalid square root unevaluated.
 #[test]
 fn shared_nodes_are_evaluated_once_and_unused_guards_are_not_demanded() {
     let source = ExpressionProgram::from_definition(
@@ -157,6 +166,7 @@ fn shared_nodes_are_evaluated_once_and_unused_guards_are_not_demanded() {
     );
 }
 
+/// Check source-node domain failures, nonfinite inputs, preparation limits and retry after cancellation.
 #[test]
 fn guards_nonfinite_inputs_projection_failure_and_retry_stay_explicit() {
     for expression in [
