@@ -1,8 +1,10 @@
+//! Scalar product hulls, endpoint overflow and subsequent addition for discrete integer ranges.
 #![cfg(feature = "integer")]
 use hyperinterval::{IntegerRange, IntervalError};
 
+/// Enumerate every image member for short signed-byte ranges and every signed-byte factor.
 #[test]
-fn signed_byte_ranges_match_enumerated_integer_images() {
+fn signed_byte_hulls_match_enumerated_extrema() {
     for a in -5_i8..=5 {
         for b in a..=5 {
             for factor in i8::MIN..=i8::MAX {
@@ -21,11 +23,18 @@ fn signed_byte_ranges_match_enumerated_integer_images() {
     }
 }
 
+/// Check all primitive endpoint families, including a gap between two attained products.
 #[test]
 fn all_endpoint_families_preserve_identity_zero_empty_and_overflow() {
+    /// Exercise full-width overflow, identity, zero, empty, a gapped hull and a composed sum at each type.
     macro_rules! check {
         ($($ty:ty),*) => {$(
             let all = IntegerRange::<$ty>::new(<$ty>::MIN, <$ty>::MAX).unwrap();
+            let pair = IntegerRange::<$ty>::new(1, 2).unwrap();
+            let doubled = pair.scale(2).unwrap();
+            assert_eq!(doubled.bounds(), Some((2, 4)));
+            assert!(doubled.contains_point(3));
+            assert!(!(1..=2).any(|x: $ty| x * 2 == 3));
             assert_eq!(all.scale(1), Ok(all));
             assert_eq!(all.scale(0), Ok(IntegerRange::point(0)));
             assert_eq!(all.scale(2), Err(IntervalError::Overflow));
@@ -39,9 +48,10 @@ fn all_endpoint_families_preserve_identity_zero_empty_and_overflow() {
     );
 }
 
+/// Compare extremal i128 and u128 endpoint products with arbitrary-precision GMP results.
 #[cfg(not(target_env = "msvc"))]
 #[test]
-fn full_width_signed_and_unsigned_images_match_gmp() {
+fn full_width_signed_and_unsigned_bounds_match_gmp() {
     use rug::Integer;
     let signed = [
         i128::MIN,
@@ -91,6 +101,7 @@ fn full_width_signed_and_unsigned_images_match_gmp() {
     }
 }
 
+/// Add signed endpoint ranges against a GMP oracle, preserving empty results and typed overflow.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn ordered_sum_preserves_full_width_bounds_and_overflow() {

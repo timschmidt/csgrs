@@ -548,14 +548,17 @@ pub struct SketchEntity {
 /// Retained high-level sketch constraint families.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchConstraintKind {
-    /// Coincident 2D or 3D points.
+    /// Equate corresponding coordinates of two retained points. Both points must have the same
+    /// dimension, either two or three. Lowering records a separate equality for each coordinate.
     PointsCoincident {
         /// First point entity.
         a: SketchEntityHandle,
         /// Second point entity.
         b: SketchEntityHandle,
     },
-    /// Point-to-point squared-distance constraint.
+    /// Equate squared point separation to the squared scalar of a distance entity. Points must have
+    /// the same dimension. A signed distance and its negation produce the same polynomial. A
+    /// required sign needs its own domain obligation.
     PointPointDistance {
         /// First point entity.
         a: SketchEntityHandle,
@@ -564,13 +567,10 @@ pub enum SketchConstraintKind {
         /// Distance entity.
         distance: SketchEntityHandle,
     },
-    /// Point-to-point bounded-distance relation.
-    ///
-    /// Bounds are exact distance values. Lowering uses squared-distance
-    /// inequalities only after proving that the bounds are nonnegative, so a
-    /// negative upper bound cannot be accidentally accepted by squaring. This
-    /// follows the exact-geometric-computation boundary advocated by the exact-geometric-computation model: retain the semantic
-    /// object, then lower only to certified exact predicates.
+    /// Bound the separation of two points of equal dimension. Lowering requires structurally known
+    /// nonnegative bounds and, when both are present, a nonnegative upper-minus-lower difference.
+    /// It then compares squared distances inclusively. With both bounds omitted, valid point
+    /// references produce a reference-only row.
     PointPointDistanceRange {
         /// First point entity.
         a: SketchEntityHandle,
@@ -581,17 +581,10 @@ pub enum SketchConstraintKind {
         /// Optional exact upper distance bound.
         upper: Option<Real>,
     },
-    /// Bounded point-to-point distance after projection into a workplane.
-    ///
-    /// Bounds are exact distance values in the retained workplane metric.
-    /// Lowering first validates that the lower and upper bounds are
-    /// nonnegative and ordered, then emits the workplane unit-quaternion guard
-    /// and squared projected-distance inequalities. This is the range
-    /// counterpart of [`SketchConstraintKind::ProjectedPointPointDistance`].
-    /// It follows the exact-geometric-computation model by
-    /// keeping invalid semantic bounds as diagnostics instead of accepting
-    /// misleading squared rows. The retained frame uses the unit-quaternion construction's
-    /// unit-quaternion rotation matrix.
+    /// Bound the length of the point-pair displacement projected onto the two workplane axes. A
+    /// present bound requires a unit-quaternion row and an inclusive squared-distance inequality.
+    /// Lowering checks bound signs and order before squaring. With neither bound present, it
+    /// validates the workplane and points and emits no equation.
     ProjectedPointPointDistanceRange {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -604,18 +597,9 @@ pub enum SketchConstraintKind {
         /// Optional exact upper projected distance bound.
         upper: Option<Real>,
     },
-    /// Point-to-point distance after orthogonal projection into a workplane.
-    ///
-    /// The retained relation is SolveSpace-style projected distance: two 3D
-    /// points are interpreted through a retained workplane and only their
-    /// `U/V` displacement is compared to the exact distance carrier. Lowering
-    /// emits a unit-quaternion guard for the workplane plus
-    /// `(delta . U)^2 + (delta . V)^2 - d^2 == 0`. The guard is part of the
-    /// generated proof package because the polynomial projection is valid only
-    /// for a certified unit frame. This does so by keeping projection as retained object
-    /// structure and accepting candidates only through exact residual replay.
-    /// The exact `U/V/N` axes use the standard unit-quaternion rotation matrix;
-    /// see the unit-quaternion construction.
+    /// Equate the squared length of the spatial point-pair displacement projected into the
+    /// workplane to the squared distance scalar. Lowering emits the workplane unit-quaternion
+    /// equality first. The displacement along the workplane normal is unrestricted.
     ProjectedPointPointDistance {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -626,15 +610,9 @@ pub enum SketchConstraintKind {
         /// Distance entity.
         distance: SketchEntityHandle,
     },
-    /// Projected 3D point-pair distance equal to a retained circle/arc radius.
-    ///
-    /// Lowering projects the retained 3D point-pair displacement into a
-    /// certified workplane frame and emits `|a-b|_uv^2 - radius^2 == 0`.
-    /// This keeps the point-pair distance relation explicit instead of
-    /// forcing callers to introduce a helper line segment or trust rounded
-    /// projected coordinates. The exact-geometric-computation model supplies the exact replay boundary; the unit-quaternion construction supplies the unit-quaternion
-    /// frame, and the geometric-constraint-solver model,
-    /// motivates retaining the radius-equality relation as source evidence.
+    /// Equate the squared workplane projection of a spatial point-pair displacement to the squared
+    /// radius of a retained planar circle or arc. Lowering also emits the workplane unit-quaternion
+    /// equality. Radius sign and arc selection require separate evidence.
     ProjectedPointRadiusEquality3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -645,17 +623,10 @@ pub enum SketchConstraintKind {
         /// Retained 2D circle or circular-arc entity supplying the radius.
         curve: SketchEntityHandle,
     },
-    /// Projected 3D point-line distance equal to a retained circle/arc radius.
-    ///
-    /// Lowering projects the retained 3D point offset and line direction into
-    /// a certified workplane frame and emits the denominator-cleared row
-    /// `cross_uv^2 - radius^2*|line_uv|^2 == 0`. This is the radius-equality
-    /// counterpart of [`SketchConstraintKind::ProjectedPointLineDistance`],
-    /// but the radius comes from retained circle/arc geometry rather than a
-    /// standalone distance carrier. The exact-geometric-computation model supplies the exact replay boundary; the unit-quaternion construction,
-    /// the unit-quaternion construction supplies the
-    /// unit-quaternion frame; the geometric-constraint-solver model motivates retaining the geometric radius relation as source
-    /// evidence.
+    /// Compare the squared projected point-to-line distance with the squared radius of a planar
+    /// circle or arc. Lowering checks the unit frame and emits a denominator-cleared equality using
+    /// the squared projected line length. Its interpretation as distance to the supporting line
+    /// requires a nonzero projected direction.
     ProjectedPointLineRadiusEquality3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -666,16 +637,9 @@ pub enum SketchConstraintKind {
         /// Retained 2D circle or circular-arc entity supplying the radius.
         curve: SketchEntityHandle,
     },
-    /// Equality between two point-to-point distances after workplane projection.
-    ///
-    /// Lowering projects both 3D point pairs into the retained workplane frame
-    /// and replays `|a-b|_uv^2 - |c-d|_uv^2 == 0` plus the unit-quaternion
-    /// guard. The relation is the point-pair analogue of
-    /// [`SketchConstraintKind::ProjectedEqualLengthLines3`], but it keeps the
-    /// source objects as points rather than forcing callers to manufacture
-    /// line entities. This does so by retaining the workplane and point carriers and accepting
-    /// candidates only through exact polynomial replay. The `U/V` frame uses
-    /// the unit-quaternion rotation matrix.
+    /// Compare the squared lengths of two spatial point-pair displacements after projecting both
+    /// into the same workplane. Lowering emits a unit-frame equality followed by the difference of
+    /// squared lengths.
     ProjectedEqualPointPointDistances3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -688,17 +652,9 @@ pub enum SketchConstraintKind {
         /// Second point of the second projected distance.
         d: SketchEntityHandle,
     },
-    /// Point-on-circle incidence after projecting a 3D point into a workplane.
-    ///
-    /// The retained 3D point is projected into exact `U/V` coordinates
-    /// relative to the retained workplane origin, then checked against a
-    /// retained 2D circle by the polynomial row
-    /// `|(P-O)_uv - center|^2 - radius^2 == 0`. Lowering also emits the
-    /// workplane unit-quaternion guard because the projected coordinates are
-    /// metric evidence only for a certified unit frame. This is the
-    /// 3D/workplane counterpart of [`SketchConstraintKind::PointOnCircle`],
-    /// following the exact-geometric-computation model, with the
-    /// frame axes from the unit-quaternion construction.
+    /// Project the spatial point relative to the workplane origin and subtract the retained planar
+    /// circle center. Lowering checks the unit frame and equates the squared length of that offset
+    /// to the squared circle radius.
     ProjectedPointOnCircle3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -707,19 +663,9 @@ pub enum SketchConstraintKind {
         /// Retained 2D circle entity in workplane coordinates.
         circle: SketchEntityHandle,
     },
-    /// Projected 3D point concentric with a retained 2D circle or arc.
-    ///
-    /// The retained 3D point is projected into exact workplane `U/V`
-    /// coordinates and equated with the retained center of a 2D circle or
-    /// circular arc. This is a workplane counterpart of
-    /// [`SketchConstraintKind::Concentric2`] for constructions where the
-    /// center is authored as a 3D point. Lowering emits the workplane
-    /// unit-quaternion guard plus two exact center-coordinate rows; it does
-    /// not infer radius equality or arc validity. That separation follows
-    /// the exact-geometric-computation model, with the frame axes
-    /// from the unit-quaternion construction, and
-    /// the explicit concentric relation vocabulary from the geometric-constraint literature,
-    /// the geometric-constraint-solver model.
+    /// Equate the two workplane coordinates of the projected spatial point with the center
+    /// coordinates of a planar circle or arc. Lowering emits the unit-frame equality and both
+    /// coordinate equalities. The radius and arc endpoints do not enter these rows.
     ProjectedPointConcentric3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -728,18 +674,11 @@ pub enum SketchConstraintKind {
         /// Retained 2D circle or circular-arc entity in workplane coordinates.
         curve: SketchEntityHandle,
     },
-    /// Line/circle tangency after projecting a 3D line into a workplane.
-    ///
-    /// The retained 3D line segment is projected into the workplane `U/V`
-    /// frame and checked against a retained 2D circle by the
-    /// denominator-cleared row `cross(center-line_start, line_dir)_uv^2 -
-    /// radius^2*|line_dir_uv|^2 == 0`. This is the exact replay form of the
-    /// ordinary line/circle tangency distance test, without normalizing the
-    /// projected line or relying on rounded projection coordinates. The
-    /// retained workplane emits its unit-quaternion guard because the
-    /// projected metric is evidence only for a certified frame, following
-    /// the exact-geometric-computation model. The `U/V` axes use
-    /// the unit-quaternion rotation matrix.
+    /// Test tangency between the projected supporting line and the planar circle in a unit
+    /// workplane. The polynomial equates the squared cross product of the center offset and
+    /// projected direction to the squared radius times the squared projected direction.
+    /// Interpreting this as ordinary tangency requires a nonzero projected direction and a positive
+    /// radius. The equation also vanishes for a collapsed projected line.
     ProjectedLineCircleTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -748,16 +687,10 @@ pub enum SketchConstraintKind {
         /// Retained 2D circle entity in workplane coordinates.
         circle: SketchEntityHandle,
     },
-    /// Retained 2D circle/circle tangency with an explicit internal/external branch.
-    ///
-    /// Lowering emits the branch-specific polynomial
-    /// `|center_b-center_a|^2 - (r_a+r_b)^2 == 0` for external tangency or
-    /// `|center_b-center_a|^2 - (r_a-r_b)^2 == 0` for internal tangency.
-    /// The branch is retained source evidence, not a floating contact
-    /// classifier. No square root, center-distance normalization, or absolute
-    /// value is used in the proof row; radius positivity and nondegenerate
-    /// circle policy remain explicit domain obligations. This follows the exact-geometric-computation model, and the explicit branch
-    /// vocabulary follows the geometric-constraint-solver model.
+    /// Select external or internal contact for two planar circles. The squared center separation
+    /// must equal the squared sum or squared difference of radii, respectively. For a single
+    /// contact, the radii must be positive and the centers distinct. Coincident equal circles also
+    /// satisfy the internal polynomial.
     CircleCircleTangent2 {
         /// First retained 2D circle.
         first: SketchEntityHandle,
@@ -766,16 +699,10 @@ pub enum SketchConstraintKind {
         /// Internal or external tangency branch.
         branch: SketchCircleTangencyBranch,
     },
-    /// Point-on-arc incidence after projecting a 3D point into a workplane.
-    ///
-    /// The retained 3D point is projected to exact `U/V` coordinates relative
-    /// to the workplane origin, then replayed against a retained 2D circular
-    /// arc. Lowering proves the workplane unit frame, both retained arc
-    /// endpoints on the radius circle, the projected point on that same
-    /// radius circle, the selected arc sweep branch, and the selected point
-    /// half-branch when the arc is major. The exact-geometric-computation model is the governing policy: arc membership is a
-    /// retained branch package, not a rounded angle comparison. The workplane
-    /// frame uses the unit-quaternion construction.
+    /// Project the spatial point relative to the workplane origin. In addition to the unit-frame
+    /// equality, lowering checks the start, end and projected point against the same squared
+    /// radius. Signed cross-product inequalities select the requested sweep and, for a major arc,
+    /// its specified half. Equality at a sector boundary is admitted.
     ProjectedPointOnArc3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -786,30 +713,18 @@ pub enum SketchConstraintKind {
         /// Explicit arc and point-sector branch.
         sweep: SketchArcPointSweep,
     },
-    /// 2D point-on-line incidence relation.
-    ///
-    /// Lowering emits the exact unnormalized line-incidence row
-    /// `cross(point - line_start, line_end - line_start) == 0`. Segment
-    /// containment and nondegenerate-line policy remain explicit domain or
-    /// range obligations; this incidence carrier only proves collinearity.
-    /// That separation follows the exact-geometric-computation model: retained geometric intent is accepted by exact replay, not by
-    /// rounded line projection or hidden tolerances. The retained
-    /// point/line vocabulary follows the geometric-constraint-solver model.
+    /// Set the determinant of the point offset and line direction to zero. This tests incidence on
+    /// the supporting line when its endpoints are distinct. The row imposes no segment bounds and
+    /// vanishes for every point when the endpoints coincide.
     PointOnLine2 {
         /// 2D point entity.
         point: SketchEntityHandle,
         /// 2D line segment entity used as the support line.
         line: SketchEntityHandle,
     },
-    /// Point-on-line incidence after projecting 3D entities into a workplane.
-    ///
-    /// Lowering proves the workplane unit-quaternion guard, projects the 3D
-    /// point offset and line direction into exact `U/V` coordinates, and
-    /// replays `cross(point_uv - start_uv, line_dir_uv) == 0`. The row does
-    /// not normalize the projected line or construct rounded projected
-    /// coordinates. Degenerate 3D lines and zero projected directions remain
-    /// explicit entity-domain obligations, following the exact-geometric-computation model, with the workplane frame polynomial
-    /// from the unit-quaternion construction.
+    /// In a unit workplane, set the determinant of the projected point offset and projected line
+    /// direction to zero. Interpreting this as supporting-line incidence requires distinct
+    /// projected endpoints. Distinct spatial endpoints alone can project to the same point.
     ProjectedPointOnLine3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -818,16 +733,9 @@ pub enum SketchConstraintKind {
         /// 3D line segment entity whose projection supplies the support line.
         line: SketchEntityHandle,
     },
-    /// Point-to-line distance after orthogonal projection into a workplane.
-    ///
-    /// This retained 3D/workplane relation projects a 3D point and a retained
-    /// 3D line segment into the workplane `U/V` frame, then lowers the usual
-    /// point-line distance equation without division:
-    /// `cross(P-A, B-A)_uv^2 - d^2 * |B-A|_uv^2 == 0`. A unit-quaternion
-    /// guard is emitted beside the distance row because the projected metric
-    /// is valid only for a certified workplane frame. The proof package keeps
-    /// degeneracy and projection-domain assumptions explicit, following the exact-geometric-computation model; the frame polynomial is
-    /// the standard unit-quaternion rotation matrix.
+    /// Equate the squared projected determinant to the squared distance scalar times the squared
+    /// projected line length. The relation uses the infinite supporting line. Lowering includes the
+    /// workplane unit guard. A distance interpretation requires nonzero projected length.
     ProjectedPointLineDistance {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -838,16 +746,10 @@ pub enum SketchConstraintKind {
         /// Distance entity.
         distance: SketchEntityHandle,
     },
-    /// Bounded point-line distance after projection into a workplane.
-    ///
-    /// Bounds are exact projected distances from a 3D point to a 3D line
-    /// segment after both are interpreted in the retained workplane frame.
-    /// Lowering validates nonnegative ordered bounds, emits the workplane
-    /// unit-quaternion guard, and clears the projected line-length denominator:
-    /// `cross_uv^2 - lower^2*|line_uv|^2 >= 0` and
-    /// `cross_uv^2 - upper^2*|line_uv|^2 <= 0`. This does so by rejecting invalid bounds before
-    /// squaring and replaying polynomial predicates exactly. The frame uses
-    /// the unit-quaternion rotation matrix.
+    /// Bound the distance to the projected supporting line in a unit workplane. Each present bound
+    /// gives an inclusive inequality comparing the squared determinant with the squared bound times
+    /// the squared projected direction. Distance interpretation requires nonzero projected
+    /// direction. With no limits, lowering validates the references and emits no polynomial.
     ProjectedPointLineDistanceRange {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -860,18 +762,10 @@ pub enum SketchConstraintKind {
         /// Optional exact upper projected point-line distance bound.
         upper: Option<Real>,
     },
-    /// Equality between a point-pair distance and a point-line distance after projection.
-    ///
-    /// Lowering projects the retained 3D point pair and the retained 3D
-    /// point/line pair into the same workplane frame, then clears the
-    /// projected line denominator:
-    /// `|a-b|_uv^2 * |line_uv|^2 - cross(point-line_start, line_uv)^2 == 0`.
-    /// This is the point-pair counterpart of
-    /// [`SketchConstraintKind::ProjectedEqualLengthPointLineDistance3`], but
-    /// it keeps the source distance as two points instead of forcing callers
-    /// to introduce a helper line segment. The exact-geometric-computation model supplies the exact replay boundary; the unit-quaternion construction,
-    /// the unit-quaternion construction supplies the
-    /// unit-quaternion frame polynomial.
+    /// Equate a projected point-pair distance to a projected supporting-line distance in the same
+    /// unit frame. The squared point-pair distance multiplied by the squared projected line length
+    /// must equal the squared point-line determinant. The supporting-line interpretation requires a
+    /// nonzero projected direction.
     ProjectedEqualPointDistancePointLineDistance3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -884,16 +778,10 @@ pub enum SketchConstraintKind {
         /// 3D line used as the projected distance carrier.
         line: SketchEntityHandle,
     },
-    /// Equality between two point-line distances after workplane projection.
-    ///
-    /// Lowering projects both 3D point/line pairs into the retained workplane
-    /// frame and cross-multiplies their squared distance expressions:
-    /// `cross(a)^2 * |line_b_uv|^2 - cross(b)^2 * |line_a_uv|^2 == 0`.
-    /// This keeps both line-length denominators explicit and avoids square
-    /// roots or normalized projected line coordinates. The proof boundary
-    /// follows the exact-geometric-computation model; the
-    /// workplane axes use the unit-quaternion rotation matrix from
-    /// the unit-quaternion construction.
+    /// Equate two projected distances to supporting lines in the same unit workplane.
+    /// Cross-multiply the two squared determinants with the opposite squared direction lengths.
+    /// Both projected line lengths must be nonzero to interpret the equality as a comparison of
+    /// distances.
     ProjectedEqualPointLineDistances3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -906,14 +794,8 @@ pub enum SketchConstraintKind {
         /// Second 3D line segment entity.
         b_line: SketchEntityHandle,
     },
-    /// Equal projected lengths for two 3D line segments in a retained workplane.
-    ///
-    /// Lowering projects both 3D line directions into the retained workplane
-    /// `U/V` frame and emits `|dir(a)_uv|^2 - |dir(b)_uv|^2 == 0` plus the
-    /// workplane unit-quaternion guard. This is the 3D/workplane counterpart
-    /// of [`SketchConstraintKind::EqualLengthLines2`]. It follows the exact-geometric-computation model by retaining the
-    /// workplane object and replaying a polynomial proof row instead of
-    /// accepting lossy projected coordinates or square-root lengths.
+    /// Equate the squared lengths of two line-segment directions after projection into the same
+    /// unit workplane. Their spatial lengths and normal components can differ.
     ProjectedEqualLengthLines3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -922,16 +804,9 @@ pub enum SketchConstraintKind {
         /// Second 3D line segment.
         b: SketchEntityHandle,
     },
-    /// Projected 3D line length equal to a retained 2D circle/arc radius.
-    ///
-    /// Lowering projects the retained 3D line direction into the workplane
-    /// `U/V` frame and emits `|dir_uv|^2 - radius^2 == 0` plus the workplane
-    /// unit-quaternion guard. This is the exact workplane counterpart of a
-    /// line-length/radius equality relation: it keeps the circle or arc
-    /// radius carrier visible and avoids manufacturing a helper 2D line or
-    /// accepting rounded projected lengths. The proof boundary follows the exact-geometric-computation model, while the workplane axes
-    /// use the unit-quaternion construction. The
-    /// circle/arc radius vocabulary follows the geometric-constraint-solver model.
+    /// Equate the squared length of a projected spatial segment to the squared radius supplied by a
+    /// planar circle or arc. A unit-frame equality accompanies the metric row. A required radius
+    /// sign is a separate obligation.
     ProjectedLineRadiusEquality3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -940,15 +815,10 @@ pub enum SketchConstraintKind {
         /// Retained 2D circle or circular-arc entity supplying the radius.
         curve: SketchEntityHandle,
     },
-    /// Bounded projected length for a 3D line segment in a retained workplane.
-    ///
-    /// Bounds are exact projected line lengths. Lowering validates
-    /// nonnegative ordered bounds, emits the workplane unit-quaternion guard,
-    /// and replays `|dir_uv|^2 - lower^2 >= 0` and
-    /// `|dir_uv|^2 - upper^2 <= 0`. This is the line-length analogue of
-    /// projected clearance ranges: the exact-geometric-computation model requires the semantic bound checks before
-    /// squaring, and the unit-quaternion frame supplies the exact workplane
-    /// axes.
+    /// Bound the length of a spatial segment after workplane projection. A present nonnegative
+    /// bound produces an inclusive squared-length inequality together with the shared unit-frame
+    /// guard. With no bounds, lowering validates the workplane, segment and endpoints and emits no
+    /// equation.
     ProjectedLineLengthRange3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -2194,9 +2064,15 @@ pub enum SketchGeneratedRowStatus {
     /// The row was generated into the lowered [`Problem`].
     Generated,
     /// A referenced entity handle was not present.
-    MissingEntity(SketchEntityHandle),
+    MissingEntity(
+        /// Entity handle that could not be resolved in the source sketch.
+        SketchEntityHandle,
+    ),
     /// A referenced parameter handle was not present.
-    MissingParameter(SketchParameterHandle),
+    MissingParameter(
+        /// Parameter handle that could not be resolved in the source sketch.
+        SketchParameterHandle,
+    ),
     /// The referenced entity family is incompatible with this constraint.
     WrongEntityKind {
         /// The rejected entity handle.
@@ -2527,7 +2403,10 @@ pub enum SketchResidualFormsStatus {
     /// Forms were produced successfully.
     Generated,
     /// No constraint exists for the requested handle.
-    MissingConstraint(SketchConstraintHandle),
+    MissingConstraint(
+        /// Requested handle with no entry in the sketch constraint table.
+        SketchConstraintHandle,
+    ),
     /// The constraint is reference-only and intentionally has no proof row.
     ReferenceOnly,
     /// This constraint family has no retained multi-form package yet.
@@ -2559,7 +2438,8 @@ pub struct SketchLoweringReport {
 }
 
 impl SketchLoweringReport {
-    /// Returns true when every non-reference source row was generated.
+    /// Whether every reported row has a residual in the generic problem. A reference-only row
+    /// makes this false. An empty report satisfies the check vacuously.
     pub fn all_generated(&self) -> bool {
         self.rows
             .iter()
@@ -2570,8 +2450,12 @@ impl SketchLoweringReport {
 /// CAD/sketch-facing semantic layer above [`Problem`].
 #[derive(Clone, Debug, Default)]
 pub struct SketchSolveProblem {
+    /// Parameters in handle order, carrying solver names and initial values.
     parameters: Vec<SketchParameter>,
+    /// Entity definitions in handle order, including references to their defining points and
+    /// parameters.
     entities: Vec<SketchEntity>,
+    /// Authored constraints in handle order, used to attribute generated rows and diagnostics.
     constraints: Vec<SketchConstraint>,
 }
 
@@ -4576,9 +4460,13 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 }
-                let Some(parts) =
-                    self.projected_point_range_exprs(workplane, a, b, constraint, &mut diagnostics)
-                else {
+                let Some(build_parts) = self.prepare_projected_point_range(
+                    workplane,
+                    a,
+                    b,
+                    constraint,
+                    &mut diagnostics,
+                ) else {
                     return SketchResidualFormsReport {
                         constraint: handle,
                         status: SketchResidualFormsStatus::InvalidInputs,
@@ -4586,15 +4474,21 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let mut forms = Vec::new();
-                if lower.is_some() || upper.is_some() {
-                    forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial,
-                        role: SketchResidualFormRole::ExactProof,
-                        strategy: Some(SketchResidualStrategy::WorkplaneUnitQuaternion),
-                        residual: unit_quaternion_residual(&parts.quaternion),
-                    });
+                if lower.is_none() && upper.is_none() {
+                    return SketchResidualFormsReport {
+                        constraint: handle,
+                        status: SketchResidualFormsStatus::ReferenceOnly,
+                        forms: Vec::new(),
+                        diagnostics,
+                    };
                 }
+                let parts = build_parts();
+                let mut forms = vec![SketchResidualForm {
+                    kind: SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial,
+                    role: SketchResidualFormRole::ExactProof,
+                    strategy: Some(SketchResidualStrategy::WorkplaneUnitQuaternion),
+                    residual: unit_quaternion_residual(&parts.quaternion),
+                }];
                 if let Some(lower) = lower {
                     forms.push(SketchResidualForm {
                         kind: SketchResidualFormKind::BoundedSquaredProjectedDistancePolynomial,
@@ -4803,7 +4697,7 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 }
-                let Some(parts) = self.projected_point_line_range_exprs(
+                let Some(build_parts) = self.prepare_projected_point_line_range(
                     workplane,
                     point,
                     line,
@@ -4817,15 +4711,21 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let mut forms = Vec::new();
-                if lower.is_some() || upper.is_some() {
-                    forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial,
-                        role: SketchResidualFormRole::ExactProof,
-                        strategy: Some(SketchResidualStrategy::WorkplaneUnitQuaternion),
-                        residual: unit_quaternion_residual(&parts.quaternion),
-                    });
+                if lower.is_none() && upper.is_none() {
+                    return SketchResidualFormsReport {
+                        constraint: handle,
+                        status: SketchResidualFormsStatus::ReferenceOnly,
+                        forms: Vec::new(),
+                        diagnostics,
+                    };
                 }
+                let parts = build_parts();
+                let mut forms = vec![SketchResidualForm {
+                    kind: SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial,
+                    role: SketchResidualFormRole::ExactProof,
+                    strategy: Some(SketchResidualStrategy::WorkplaneUnitQuaternion),
+                    residual: unit_quaternion_residual(&parts.quaternion),
+                }];
                 if let Some(lower) = lower {
                     forms.push(SketchResidualForm {
                         kind: SketchResidualFormKind::BoundedSquaredProjectedPointLineDistancePolynomial,
@@ -5148,7 +5048,7 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 }
-                let Some(parts) = self.projected_line_length_range_exprs(
+                let Some(build_parts) = self.prepare_projected_line_length_range(
                     workplane,
                     line,
                     constraint,
@@ -5161,15 +5061,21 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let mut forms = Vec::new();
-                if lower.is_some() || upper.is_some() {
-                    forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial,
-                        role: SketchResidualFormRole::ExactProof,
-                        strategy: Some(SketchResidualStrategy::WorkplaneUnitQuaternion),
-                        residual: unit_quaternion_residual(&parts.quaternion),
-                    });
+                if lower.is_none() && upper.is_none() {
+                    return SketchResidualFormsReport {
+                        constraint: handle,
+                        status: SketchResidualFormsStatus::ReferenceOnly,
+                        forms: Vec::new(),
+                        diagnostics,
+                    };
                 }
+                let parts = build_parts();
+                let mut forms = vec![SketchResidualForm {
+                    kind: SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial,
+                    role: SketchResidualFormRole::ExactProof,
+                    strategy: Some(SketchResidualStrategy::WorkplaneUnitQuaternion),
+                    residual: unit_quaternion_residual(&parts.quaternion),
+                }];
                 if let Some(lower) = lower {
                     forms.push(SketchResidualForm {
                         kind: SketchResidualFormKind::BoundedSquaredProjectedLineLengthPolynomial,
@@ -7442,6 +7348,8 @@ impl SketchSolveProblem {
         }
     }
 
+    /// Emit generic rows and provenance in source order for one sketch constraint. An explicit
+    /// reference dimension contributes only its diagnostic row.
     fn lower_constraint(
         &self,
         constraint: &SketchConstraint,
@@ -7596,6 +7504,11 @@ impl SketchSolveProblem {
                 ) {
                     return;
                 }
+                let Some(build_parts) =
+                    self.prepare_projected_point_range(workplane, a, b, constraint, rows)
+                else {
+                    return;
+                };
                 if lower.is_none() && upper.is_none() {
                     rows.push(SketchGeneratedRow {
                         constraint: constraint.handle,
@@ -7606,11 +7519,7 @@ impl SketchSolveProblem {
                     });
                     return;
                 }
-                let Some(parts) =
-                    self.projected_point_range_exprs(workplane, a, b, constraint, rows)
-                else {
-                    return;
-                };
+                let parts = build_parts();
                 self.push_residual(
                     problem,
                     rows,
@@ -8064,6 +7973,11 @@ impl SketchSolveProblem {
                 ) {
                     return;
                 }
+                let Some(build_parts) = self
+                    .prepare_projected_point_line_range(workplane, point, line, constraint, rows)
+                else {
+                    return;
+                };
                 if lower.is_none() && upper.is_none() {
                     rows.push(SketchGeneratedRow {
                         constraint: constraint.handle,
@@ -8076,11 +7990,7 @@ impl SketchSolveProblem {
                     });
                     return;
                 }
-                let Some(parts) =
-                    self.projected_point_line_range_exprs(workplane, point, line, constraint, rows)
-                else {
-                    return;
-                };
+                let parts = build_parts();
                 self.push_residual(
                     problem,
                     rows,
@@ -8200,6 +8110,11 @@ impl SketchSolveProblem {
                 ) {
                     return;
                 }
+                let Some(build_parts) =
+                    self.prepare_projected_line_length_range(workplane, line, constraint, rows)
+                else {
+                    return;
+                };
                 if lower.is_none() && upper.is_none() {
                     rows.push(SketchGeneratedRow {
                         constraint: constraint.handle,
@@ -8210,11 +8125,7 @@ impl SketchSolveProblem {
                     });
                     return;
                 }
-                let Some(parts) =
-                    self.projected_line_length_range_exprs(workplane, line, constraint, rows)
-                else {
-                    return;
-                };
+                let parts = build_parts();
                 self.push_residual(
                     problem,
                     rows,
@@ -10774,6 +10685,7 @@ impl SketchSolveProblem {
         }
     }
 
+    /// Append a unit-weight equality and record its source constraint and proof strategy.
     fn push_residual(
         &self,
         problem: &mut Problem,
@@ -10796,6 +10708,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Inherit the source active flag, append the weighted residual and attach its new
+    /// zero-based index to the provenance row.
     fn push_residual_with_kind(
         &self,
         problem: &mut Problem,
@@ -10822,10 +10736,13 @@ impl SketchSolveProblem {
         });
     }
 
+    /// Resolve an entity handle as an index into this sketch’s retained entities.
     fn entity(&self, handle: SketchEntityHandle) -> Option<&SketchEntity> {
         self.entities.get(handle.0 as usize)
     }
 
+    /// Build a symbol with the stored parameter handle and name, or record the missing
+    /// parameter on the source constraint.
     fn parameter_expr(
         &self,
         handle: SketchParameterHandle,
@@ -10848,6 +10765,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Resolve a planar or spatial point’s component parameters in coordinate order. Preserve
+    /// the source handle for dimension diagnostics.
     fn point_coordinates(
         &self,
         handle: SketchEntityHandle,
@@ -10876,6 +10795,8 @@ impl SketchSolveProblem {
         Some(CoordinateExprs { handle, exprs })
     }
 
+    /// Require a distance entity and resolve its retained scalar symbol. Append a diagnostic
+    /// for the first missing or incompatible reference.
     fn distance_expr(
         &self,
         handle: SketchEntityHandle,
@@ -10893,6 +10814,7 @@ impl SketchSolveProblem {
         self.parameter_expr(distance.value, constraint, rows)
     }
 
+    /// Resolve only the retained distance entity and parameter of a planar circle or arc.
     fn circle_or_arc_radius_expr(
         &self,
         handle: SketchEntityHandle,
@@ -10918,6 +10840,8 @@ impl SketchSolveProblem {
         self.distance_expr(radius, constraint, rows)
     }
 
+    /// Require a point with exactly two resolved component symbols, recording the offending
+    /// handle on failure.
     fn point2_coordinates(
         &self,
         handle: SketchEntityHandle,
@@ -10932,6 +10856,8 @@ impl SketchSolveProblem {
         Some(point)
     }
 
+    /// Require a point with exactly three resolved component symbols, recording the offending
+    /// handle on failure.
     fn point3_coordinates(
         &self,
         handle: SketchEntityHandle,
@@ -10946,6 +10872,8 @@ impl SketchSolveProblem {
         Some(point)
     }
 
+    /// Read the four symbols of a 3D normal in scalar-first order. A separate equation checks
+    /// their squared norm.
     fn normal3_quaternion(
         &self,
         handle: SketchEntityHandle,
@@ -10968,6 +10896,8 @@ impl SketchSolveProblem {
         ])
     }
 
+    /// Resolve both workplane references and return the four quaternion symbols, including for
+    /// direction-only operations in which the origin cancels.
     fn workplane_quaternion(
         &self,
         handle: SketchEntityHandle,
@@ -10978,6 +10908,8 @@ impl SketchSolveProblem {
             .map(|(_, quaternion)| quaternion)
     }
 
+    /// Require the workplane, its spatial origin and its 3D normal, in that order. Report
+    /// failure on the originating constraint.
     fn workplane_origin_and_quaternion(
         &self,
         handle: SketchEntityHandle,
@@ -11001,6 +10933,8 @@ impl SketchSolveProblem {
         Some((origin, quaternion))
     }
 
+    /// Resolve the two spatial points and distance carrier, then form the squared workplane
+    /// separation used by proof and proposal forms.
     fn projected_point_distance_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11026,6 +10960,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the planar query, arc geometry and selected sweep to build radial and angular
+    /// membership conditions.
     fn point_arc_incidence_exprs(
         &self,
         point: SketchEntityHandle,
@@ -11061,6 +10997,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Project the point relative to the origin, then subtract the circle center and form the
+    /// squared-radius residual.
     fn projected_point_circle_incidence_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11100,6 +11038,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the center of a planar circle or arc and subtract it from the spatial point’s
+    /// two workplane coordinates.
     fn projected_point_concentric_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11128,6 +11068,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Project the point relative to the workplane origin and reuse the planar arc’s radius,
+    /// sweep and point-sector equations.
     fn projected_point_arc_incidence_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11176,6 +11118,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Use the projected start and direction of the spatial segment and the planar circle
+    /// center to form the denominator-cleared tangency residual.
     fn projected_line_circle_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11228,6 +11172,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve both planar circles and pass their centers, radius symbols and selected contact
+    /// branch to the polynomial builder.
     fn circle_circle_tangent_exprs(
         &self,
         first: SketchEntityHandle,
@@ -11247,6 +11193,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Require a planar circle and resolve its center coordinates and radius parameter before
+    /// constructing a circle relation.
     fn circle2_parts(
         &self,
         handle: SketchEntityHandle,
@@ -11267,6 +11215,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Subtract the two resolved center coordinates of planar circles or arcs. Their radii do not
+    /// participate.
     fn concentric_exprs(
         &self,
         a: SketchEntityHandle,
@@ -11284,6 +11234,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve only the planar center point of a circle or arc for a center-coordinate
+    /// relation.
     fn circle_or_arc_center_expr(
         &self,
         handle: SketchEntityHandle,
@@ -11309,14 +11261,15 @@ impl SketchSolveProblem {
         self.point2_coordinates(center, constraint, rows)
     }
 
-    fn projected_point_range_exprs(
+    /// Resolve the retained geometry in lookup order. Build the projected polynomial only when a bound uses it.
+    fn prepare_projected_point_range(
         &self,
         workplane: SketchEntityHandle,
         a: SketchEntityHandle,
         b: SketchEntityHandle,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<ProjectedPointRangeExprs> {
+    ) -> Option<impl FnOnce() -> ProjectedPointRangeExprs + use<>> {
         let quaternion = self.workplane_quaternion(workplane, constraint, rows)?;
         let a = self.point3_coordinates(a, constraint, rows)?;
         let b = self.point3_coordinates(b, constraint, rows)?;
@@ -11325,12 +11278,14 @@ impl SketchSolveProblem {
             a.exprs[1].clone() - b.exprs[1].clone(),
             a.exprs[2].clone() - b.exprs[2].clone(),
         ];
-        Some(ProjectedPointRangeExprs {
+        Some(move || ProjectedPointRangeExprs {
             projected_squared: projected_distance_squared(&delta, &quaternion),
             quaternion,
         })
     }
 
+    /// Resolve both point pairs in order and retain their squared separations in a common
+    /// workplane.
     fn projected_equal_point_point_distances_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11350,6 +11305,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the spatial point pair and the planar radius used to compare projected
+    /// separation with radius magnitude.
     fn projected_point_radius_equality_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11370,6 +11327,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the two spatial points and project their difference using the supplied
+    /// quaternion.
     fn projected_point_pair_distance_squared(
         &self,
         pair: (SketchEntityHandle, SketchEntityHandle),
@@ -11387,6 +11346,8 @@ impl SketchSolveProblem {
         Some(projected_distance_squared(&delta, quaternion))
     }
 
+    /// Retain the signed determinant, its square, squared projected direction and distance
+    /// parameter for the exact metric row and signed proposals.
     fn projected_point_line_distance_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11421,6 +11382,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the planar point and two segment endpoints and form the determinant for
+    /// incidence on their supporting line.
     fn point_line_incidence_expr(
         &self,
         point: SketchEntityHandle,
@@ -11441,6 +11404,8 @@ impl SketchSolveProblem {
         Some(direction_cross2(&point_delta, &line_direction))
     }
 
+    /// Resolve the spatial point and line endpoints, then take the determinant of their
+    /// projected offset and direction.
     fn projected_point_line_incidence_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11470,6 +11435,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the spatial geometry and evaluate its squared determinant and squared line
+    /// length using the supplied workplane quaternion.
     fn projected_point_line_distance_squared_parts(
         &self,
         point: SketchEntityHandle,
@@ -11478,6 +11445,20 @@ impl SketchSolveProblem {
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
     ) -> Option<(Expr, Expr)> {
+        let measure = self.projected_point_line_measure(point, line, constraint, rows)?;
+        Some(measure(quaternion))
+    }
+
+    /// Resolve the point and line endpoints, then return their squared cross product and
+    /// squared line length when supplied with a workplane quaternion. Reference errors
+    /// reach the caller before it can request a polynomial.
+    fn projected_point_line_measure(
+        &self,
+        point: SketchEntityHandle,
+        line: SketchEntityHandle,
+        constraint: &SketchConstraint,
+        rows: &mut Vec<SketchGeneratedRow>,
+    ) -> Option<impl FnOnce(&[Expr; 4]) -> (Expr, Expr) + use<>> {
         let point = self.point3_coordinates(point, constraint, rows)?;
         let (start, end) = self.line3_points(line, constraint, rows)?;
         let point_delta = [
@@ -11490,35 +11471,39 @@ impl SketchSolveProblem {
             end.exprs[1].clone() - start.exprs[1].clone(),
             end.exprs[2].clone() - start.exprs[2].clone(),
         ];
-        let (signed_cross, denominator) =
-            projected_point_line_distance_squared_parts(&point_delta, &line_direction, quaternion);
-        Some((signed_cross.clone() * signed_cross, denominator))
+        Some(move |quaternion: &[Expr; 4]| {
+            let (signed_cross, denominator) = projected_point_line_distance_squared_parts(
+                &point_delta,
+                &line_direction,
+                quaternion,
+            );
+            (signed_cross.clone() * signed_cross, denominator)
+        })
     }
 
-    fn projected_point_line_range_exprs(
+    /// Resolve the retained geometry in lookup order. Build the projected polynomial only when a bound uses it.
+    fn prepare_projected_point_line_range(
         &self,
         workplane: SketchEntityHandle,
         point: SketchEntityHandle,
         line: SketchEntityHandle,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<ProjectedPointLineRangeExprs> {
+    ) -> Option<impl FnOnce() -> ProjectedPointLineRangeExprs + use<>> {
         let quaternion = self.workplane_quaternion(workplane, constraint, rows)?;
-        let (distance_numerator, distance_denominator) = self
-            .projected_point_line_distance_squared_parts(
-                point,
-                line,
-                &quaternion,
-                constraint,
-                rows,
-            )?;
-        Some(ProjectedPointLineRangeExprs {
-            quaternion,
-            distance_numerator,
-            distance_denominator,
+        let measure = self.projected_point_line_measure(point, line, constraint, rows)?;
+        Some(move || {
+            let (distance_numerator, distance_denominator) = measure(&quaternion);
+            ProjectedPointLineRangeExprs {
+                quaternion,
+                distance_numerator,
+                distance_denominator,
+            }
         })
     }
 
+    /// Combine the projected point-line numerator and denominator with the radius symbol of the
+    /// selected planar curve.
     fn projected_point_line_radius_equality_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11546,6 +11531,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the ordered projected point-pair squared distances and the retained difference
+    /// scalar for the length comparison.
     fn projected_point_distance_difference_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11571,6 +11558,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Resolve two point-line pairs in the same workplane and retain each numerator and
+    /// denominator for cross multiplication.
     fn projected_equal_point_line_distances_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11602,6 +11591,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Build the squared point-pair separation and the squared-distance terms of the supporting
+    /// line in the shared workplane.
     fn projected_equal_point_distance_point_line_distance_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11630,6 +11621,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Form the two squared projected line directions in the same frame for a length-equality
+    /// row.
     fn projected_line_length_equality_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11648,6 +11641,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Pair a segment’s squared projected direction with the retained radius symbol of a planar
+    /// circle or arc.
     fn projected_line_radius_equality_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11666,21 +11661,24 @@ impl SketchSolveProblem {
         })
     }
 
-    fn projected_line_length_range_exprs(
+    /// Resolve the retained geometry in lookup order. Build the projected polynomial only when a bound uses it.
+    fn prepare_projected_line_length_range(
         &self,
         workplane: SketchEntityHandle,
         line: SketchEntityHandle,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<ProjectedLineLengthRangeExprs> {
+    ) -> Option<impl FnOnce() -> ProjectedLineLengthRangeExprs + use<>> {
         let quaternion = self.workplane_quaternion(workplane, constraint, rows)?;
         let direction = self.line3_direction(line, constraint, rows)?;
-        Some(ProjectedLineLengthRangeExprs {
+        Some(move || ProjectedLineLengthRangeExprs {
             projected_squared: projected_direction_squared_length(&direction, &quaternion),
             quaternion,
         })
     }
 
+    /// Return the two projected squared segment lengths in longer/shorter operand order and the
+    /// referenced difference scalar.
     fn projected_line_length_difference_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11698,6 +11696,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Resolve both projected segments and the query, keeping the supporting-line distance
+    /// numerator and denominator separate for cross multiplication.
     fn projected_equal_length_point_line_distance_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11734,6 +11734,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the spatial points, plane origin and quaternion for reflection through the
+    /// workplane.
     fn workplane_symmetry_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11755,6 +11757,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Resolve the chosen planar endpoints and inward line direction for contact with the selected
+    /// traversal of the circular arc.
     fn arc_line_tangent_exprs(
         &self,
         arc: SketchEntityHandle,
@@ -11778,6 +11782,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Project the spatial line endpoint relative to the plane origin and its inward direction
+    /// before comparing with the selected planar arc endpoint.
     fn projected_arc_line_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11814,6 +11820,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Evaluate the projected spatial cubic and its derivative for oriented contact with the
+    /// chosen planar arc endpoint.
     fn projected_arc_cubic_curve_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11850,6 +11858,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Evaluate the spatial cubic in the workplane chart through second order and compare with the
+    /// selected arc endpoint and traversal.
     fn projected_arc_cubic_curve_second_order_contact_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11887,6 +11897,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Evaluate the planar cubic at its retained parameter and compare its point and tangent with
+    /// the selected arc endpoint and traversal.
     fn arc_cubic_tangent_exprs(
         &self,
         arc: SketchEntityHandle,
@@ -11910,6 +11922,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Resolve both planar arc endpoints and retain the requested same- or opposite-radius
+    /// direction for the contact equations.
     fn arc_arc_tangent_exprs(
         &self,
         first: SketchEntityHandle,
@@ -11933,6 +11947,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Test whether the projected axis bisects the interpoint displacement perpendicularly. A
+    /// geometric reflection requires a nonzero projected axis.
     fn projected_line_symmetry_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11972,6 +11988,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Compare the planar cubic position and its first two derivatives with a circular arc at the
+    /// selected endpoint and orientation.
     fn arc_cubic_second_order_contact_exprs(
         &self,
         arc: SketchEntityHandle,
@@ -11995,6 +12013,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Resolve four planar segment directions and compare the two ordered angle pairs using their
+    /// determinant and inner-product invariants.
     fn oriented_angle_exprs(
         &self,
         a: SketchEntityHandle,
@@ -12012,6 +12032,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Compare two ordered angle pairs after projecting all four spatial segment directions into a
+    /// common workplane.
     fn projected_oriented_angle_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12033,6 +12055,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Return the planar determinant and dot product for two spatial segment directions in a
+    /// common frame.
     fn projected_direction_relation_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12051,6 +12075,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the start and end of a planar segment in traversal order. Invalid segment or point
+    /// handles contribute a source diagnostic.
     fn line2_points(
         &self,
         handle: SketchEntityHandle,
@@ -12074,6 +12100,8 @@ impl SketchSolveProblem {
         Some((start, end))
     }
 
+    /// Resolve the start and end of a spatial segment in traversal order. Invalid segment or point
+    /// handles contribute a source diagnostic.
     fn line3_points(
         &self,
         handle: SketchEntityHandle,
@@ -12097,6 +12125,8 @@ impl SketchSolveProblem {
         Some((start, end))
     }
 
+    /// Subtract the validated start coordinates from the end coordinates without normalizing the
+    /// spatial displacement.
     fn line3_direction(
         &self,
         handle: SketchEntityHandle,
@@ -12111,6 +12141,8 @@ impl SketchSolveProblem {
         ])
     }
 
+    /// Resolve the selected spatial endpoint and displacement toward the other endpoint,
+    /// reporting invalid line or point references.
     fn line3_endpoint_tangent(
         &self,
         handle: SketchEntityHandle,
@@ -12138,6 +12170,8 @@ impl SketchSolveProblem {
         Some(LineEndpointTangent3Exprs { endpoint, tangent })
     }
 
+    /// Resolve the selected planar endpoint and displacement toward the other endpoint,
+    /// reporting invalid line or point references.
     fn line2_endpoint_tangent(
         &self,
         handle: SketchEntityHandle,
@@ -12163,6 +12197,8 @@ impl SketchSolveProblem {
         Some(LineEndpointTangentExprs { endpoint, tangent })
     }
 
+    /// Subtract the validated start coordinates from the end coordinates without normalizing the
+    /// planar displacement.
     fn line2_direction(
         &self,
         handle: SketchEntityHandle,
@@ -12176,6 +12212,8 @@ impl SketchSolveProblem {
         ])
     }
 
+    /// Subtract the planar cubic Bernstein value at the referenced parameter from the query
+    /// point after resolving all four control points.
     fn point_on_cubic2_exprs(
         &self,
         point: SketchEntityHandle,
@@ -12215,6 +12253,8 @@ impl SketchSolveProblem {
         ])
     }
 
+    /// Compare the workplane projection of a spatial point with a planar cubic evaluated at the
+    /// retained parameter.
     fn projected_point_on_cubic3_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12266,6 +12306,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Compare a projected query point with the cubic formed from four spatial controls
+    /// projected into the same workplane.
     fn projected_point_on_cubic_curve3_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12315,6 +12357,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve a spatial point, subtract the frame origin and return its two in-plane quaternion-
+    /// axis components.
     fn projected_point3_coordinates(
         &self,
         point: SketchEntityHandle,
@@ -12332,6 +12376,8 @@ impl SketchSolveProblem {
         Some(projected_direction2(&delta, quaternion))
     }
 
+    /// Project the four spatial controls relative to the frame origin and evaluate position and
+    /// both derivatives at the retained parameter.
     fn projected_cubic3_point_tangent_exprs(
         &self,
         cubic: SketchEntityHandle,
@@ -12365,6 +12411,8 @@ impl SketchSolveProblem {
         Some(cubic_point_tangent_exprs(&p0, &p1, &p2, &p3, parameter))
     }
 
+    /// Compare planar cubic position and tangent with a selected segment endpoint and its inward
+    /// direction.
     fn cubic_line_tangent_exprs(
         &self,
         cubic: SketchEntityHandle,
@@ -12387,6 +12435,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Compare the planar cubic with the projected position and inward direction of a spatial
+    /// segment endpoint.
     fn projected_cubic_line_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12422,6 +12472,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Project both the spatial cubic and line endpoint into the same chart for coincidence and
+    /// tangent alignment.
     fn projected_cubic_curve_line_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12464,6 +12516,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Compare workplane positions and tangent directions of two spatial cubics at independently
+    /// retained parameters.
     fn projected_cubic_curve_cubic_curve_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12506,6 +12560,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Compare projected positions and both derivatives componentwise, preserving the original
+    /// cubic parameters.
     fn projected_cubic_curve_cubic_curve_c2_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12554,6 +12610,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Build projected incidence, tangent alignment and signed-curvature comparisons. Geometric
+    /// curvature requires both projected speeds to be nonzero.
     fn projected_cubic_curve_cubic_curve_g2_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12606,6 +12664,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Build point coincidence and tangent cross and dot terms for two planar cubics at the
+    /// selected parameters.
     fn cubic_cubic_tangent_exprs(
         &self,
         first: SketchEntityHandle,
@@ -12627,6 +12687,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Subtract corresponding planar positions, first derivatives and second derivatives at the
+    /// two retained parameters.
     fn cubic_cubic_c2_exprs(
         &self,
         first: SketchEntityHandle,
@@ -12654,6 +12716,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Build planar contact and signed-curvature terms without dividing by speed. A regular G2
+    /// join requires nonzero tangents.
     fn cubic_cubic_g2_exprs(
         &self,
         first: SketchEntityHandle,
@@ -12686,6 +12750,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Resolve the planar controls and parameter and evaluate the cubic position, first derivative
+    /// and second derivative.
     fn cubic2_point_tangent_exprs(
         &self,
         handle: SketchEntityHandle,
@@ -12719,6 +12785,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Resolve the center, chosen endpoint and retained radius of a planar circular arc,
+    /// recording missing or incompatible references.
     fn arc2_endpoint_parts(
         &self,
         handle: SketchEntityHandle,
@@ -12747,6 +12815,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Build endpoint radius equations and compare segment length with the principal unsigned
+    /// minor-arc length, retaining the symbolic inverse cosine.
     fn line_arc_length_exprs(
         &self,
         line: SketchEntityHandle,
@@ -12780,6 +12850,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Resolve a planar segment and arc and pass the major/minor and cross-sign selections into
+    /// the sweep length equations.
     fn line_arc_sweep_length_exprs(
         &self,
         line: SketchEntityHandle,
@@ -12816,6 +12888,8 @@ impl SketchSolveProblem {
         ))
     }
 
+    /// Project the spatial segment displacement and compare it with the selected sweep of an arc
+    /// already expressed in workplane coordinates.
     fn projected_line_arc_sweep_length_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12858,6 +12932,8 @@ impl SketchSolveProblem {
         })
     }
 
+    /// Return the squared determinant and squared line length for a planar supporting-line
+    /// distance. Their quotient requires distinct line endpoints.
     fn point_line_distance_squared_parts(
         &self,
         point: SketchEntityHandle,
@@ -12880,83 +12956,123 @@ impl SketchSolveProblem {
     }
 }
 
+/// Resolved sketch point used to check dimension and build symbolic displacements.
 #[derive(Clone, Debug)]
 struct CoordinateExprs {
+    /// Source point for dimension diagnostics.
     handle: SketchEntityHandle,
+    /// Coordinate expressions in x, y and, for spatial points, z order.
     exprs: Vec<Expr>,
 }
 
 impl CoordinateExprs {
+    /// Return the number of coordinate expressions retained for this point.
     fn len(&self) -> usize {
         self.exprs.len()
     }
 }
 
+/// Planar circular arc data needed by contact equations at a selected endpoint.
 #[derive(Clone, Debug)]
 struct ArcEndpointExprs {
+    /// Coordinates of the retained center.
     center: CoordinateExprs,
+    /// Coordinates of the start or end chosen by the caller.
     endpoint: CoordinateExprs,
+    /// Scalar resolved from the arc’s distance entity.
     radius: Expr,
 }
 
+/// Selected planar segment endpoint and its inward direction.
 #[derive(Clone, Debug)]
 struct LineEndpointTangentExprs {
+    /// Point selected by the endpoint enum.
     endpoint: CoordinateExprs,
+    /// Displacement from the chosen endpoint to the other endpoint, with its original length.
     tangent: [Expr; 2],
 }
 
+/// Selected spatial segment endpoint and its inward direction.
 #[derive(Clone, Debug)]
 struct LineEndpointTangent3Exprs {
+    /// Point selected by the endpoint enum.
     endpoint: CoordinateExprs,
+    /// Displacement from the chosen endpoint to the other endpoint, with its original length.
     tangent: [Expr; 3],
 }
 
+/// Planar cubic contact with a selected line endpoint.
 #[derive(Clone, Debug)]
 struct CubicLineTangentExprs {
+    /// Difference between the evaluated cubic point and the selected line endpoint.
     endpoint_incidence: [Expr; 2],
+    /// Determinant of the two tangent vectors, zero for collinear directions.
     tangent_cross: Expr,
+    /// Tangent dot product used to select the orientation branch.
     tangent_dot: Expr,
 }
 
+/// Center and radius shared by planar circles and circular arc supports.
 #[derive(Clone, Debug)]
 struct CirclePartsExprs {
+    /// Resolved center point.
     center: CoordinateExprs,
+    /// Scalar supplied by the distance entity for the radius.
     radius: Expr,
 }
 
+/// Equations for common centers, independent of radii.
 #[derive(Clone, Debug)]
 struct ConcentricExprs {
+    /// Coordinate differences between the centers in the plane.
     center: [Expr; 2],
 }
 
+/// First-order planar contact terms at two retained cubic parameters.
 #[derive(Clone, Debug)]
 struct CubicCubicTangentExprs {
+    /// Coordinate differences that vanish when the two evaluated points coincide.
     point_incidence: [Expr; 2],
+    /// Determinant of the two tangent vectors, zero for collinear directions.
     tangent_cross: Expr,
+    /// Tangent dot product used to select the orientation branch.
     tangent_dot: Expr,
 }
 
+/// Planar geometric curvature matching at two parameters with nonzero speeds.
 #[derive(Clone, Debug)]
 struct CubicCubicG2Exprs {
+    /// Coordinate differences that vanish when the two evaluated points coincide.
     point_incidence: [Expr; 2],
+    /// Determinant of the two tangent vectors, zero for collinear directions.
     tangent_cross: Expr,
+    /// Tangent dot product used to select the orientation branch.
     tangent_dot: Expr,
+    /// Difference of squared curvature numerators scaled by the opposite speed to the sixth
+    /// power.
     curvature_magnitude: Expr,
+    /// Product of the two signed curvature numerators used to compare bending direction.
     curvature_sign: Expr,
 }
 
+/// Componentwise parametric contact through second order at two chosen cubic parameters.
 #[derive(Clone, Debug)]
 struct CubicCubicC2Exprs {
+    /// Coordinate differences that vanish when the two evaluated points coincide.
     point: [Expr; 2],
+    /// Difference of the two first derivatives in their original parameterizations.
     first_derivative: [Expr; 2],
+    /// Difference of the two second derivatives in those same parameterizations.
     second_derivative: [Expr; 2],
 }
 
+/// Clone x and y from a point already validated as planar.
 fn coordinate_exprs2(coordinates: &CoordinateExprs) -> [Expr; 2] {
     debug_assert_eq!(coordinates.len(), 2);
     [coordinates.exprs[0].clone(), coordinates.exprs[1].clone()]
 }
 
+/// Clone x, y and z from a point already validated as spatial.
 fn coordinate_exprs3(coordinates: &CoordinateExprs) -> [Expr; 3] {
     debug_assert_eq!(coordinates.len(), 3);
     [
@@ -12966,10 +13082,13 @@ fn coordinate_exprs3(coordinates: &CoordinateExprs) -> [Expr; 3] {
     ]
 }
 
+/// Form the third power by symbolic multiplication for speed-to-the-sixth curvature terms.
 fn expr_cube(value: Expr) -> Expr {
     value.clone() * value.clone() * value
 }
 
+/// Evaluate both planar coordinates in the cubic Bernstein basis. The caller supplies the
+/// parameter domain.
 fn cubic_bezier_point2_exprs(
     p0: &[Expr; 2],
     p1: &[Expr; 2],
@@ -12992,6 +13111,7 @@ fn cubic_bezier_point2_exprs(
     ]
 }
 
+/// Return +1 for counterclockwise traversal and −1 for clockwise traversal.
 fn tangent_orientation_sign(orientation: SketchTangentOrientation) -> i8 {
     match orientation {
         SketchTangentOrientation::CounterClockwise => 1,
@@ -12999,6 +13119,7 @@ fn tangent_orientation_sign(orientation: SketchTangentOrientation) -> i8 {
     }
 }
 
+/// Return +1 when the radius vectors should point the same way and −1 for opposite directions.
 fn arc_tangency_branch_sign(branch: SketchArcTangencyBranch) -> i8 {
     match branch {
         SketchArcTangencyBranch::SameRadiusDirection => 1,
@@ -13006,206 +13127,324 @@ fn arc_tangency_branch_sign(branch: SketchArcTangencyBranch) -> i8 {
     }
 }
 
+/// Point-pair metric terms for comparison with a distance carrier.
 #[derive(Clone, Debug)]
 struct ProjectedPointDistanceExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared workplane length of the displacement between the two spatial points.
     projected_squared: Expr,
+    /// Scalar expression from the referenced distance entity.
     distance: Expr,
 }
 
+/// Residuals for projection onto a planar circle.
 #[derive(Clone, Debug)]
 struct ProjectedPointCircleIncidenceExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared workplane distance to the circle center minus squared radius.
     incidence: Expr,
 }
 
+/// Coordinate residuals for aligning a spatial point with a planar center.
 #[derive(Clone, Debug)]
 struct ProjectedPointConcentricExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Workplane point coordinates minus the retained center coordinates, in U, V order.
     center: [Expr; 2],
 }
 
+/// Frame and sector obligations for projected point-on-arc incidence.
 #[derive(Clone, Debug)]
 struct ProjectedPointArcIncidenceExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Endpoint and point radius residuals and signed inequalities for the selected arc sector.
     arc: ArcPointIncidenceExprs,
 }
 
+/// Terms for checking the projected supporting line against the circle radius.
 #[derive(Clone, Debug)]
 struct ProjectedLineCircleTangentExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared projected center-line determinant minus squared radius times squared projected line
+    /// length.
     tangency: Expr,
 }
 
+/// Contact of a planar arc with a spatial line endpoint in workplane coordinates.
 #[derive(Clone, Debug)]
 struct ProjectedArcLineTangentExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Arc and projected line endpoint contact terms.
     tangent: ArcLineTangentExprs,
 }
 
+/// Contact of a planar arc with a projected spatial cubic.
 #[derive(Clone, Debug)]
 struct ProjectedArcCubicCurveTangentExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Incidence and oriented tangent terms at the chosen arc endpoint and cubic parameter.
     tangent: ArcCubicTangentExprs,
 }
 
+/// Second-order contact of a projected spatial cubic with a planar arc.
 #[derive(Clone, Debug)]
 struct ProjectedArcCubicCurveSecondOrderContactExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Planar incidence, tangent and curvature conditions.
     contact: ArcCubicSecondOrderContactExprs,
 }
 
+/// Reflection conditions for two projected points about a projected line.
 #[derive(Clone, Debug)]
 struct ProjectedLineSymmetryExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Determinant testing incidence of the point-pair midpoint on the projected axis.
     midpoint_on_axis: Expr,
+    /// Dot product testing perpendicularity of the interpoint displacement to the axis.
     perpendicular_offset: Expr,
 }
 
+/// Workplane terms shared by the lower and upper point-pair inequalities.
 #[derive(Clone, Debug)]
 struct ProjectedPointRangeExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared workplane length of the point-pair displacement.
     projected_squared: Expr,
 }
 
+/// Squared projected separations for two spatial point pairs.
 #[derive(Clone, Debug)]
 struct ProjectedEqualPointPointDistancesExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared projected separation of the first pair of points.
     first_squared: Expr,
+    /// Squared projected separation of the second pair of points.
     second_squared: Expr,
 }
 
+/// Terms for comparing a projected spatial point pair to a planar radius.
 #[derive(Clone, Debug)]
 struct ProjectedPointRadiusEqualityExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared projected separation of the spatial point pair.
     point_squared: Expr,
+    /// Scalar expression from the circle or arc’s retained distance entity.
     radius: Expr,
 }
 
+/// Exact polynomial terms and the signed determinant retained for alternate point-line proposal
+/// forms.
 #[derive(Clone, Debug)]
 struct ProjectedPointLineDistanceExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared determinant of the projected point offset and line direction.
     distance_numerator: Expr,
+    /// Squared length of the projected line direction. A distance quotient requires this to be
+    /// positive.
     distance_denominator: Expr,
+    /// Oriented determinant before squaring, used by the two signed proposal branches.
     signed_cross: Expr,
+    /// Scalar expression from the referenced distance entity.
     distance: Expr,
 }
 
+/// Terms for collinearity of a point and a supporting line in workplane coordinates.
 #[derive(Clone, Debug)]
 struct ProjectedPointLineIncidenceExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Signed determinant of the projected point offset and line direction.
     incidence: Expr,
 }
 
+/// Point-on-cubic equations in the common workplane chart.
 #[derive(Clone, Debug)]
 struct ProjectedCubicBezierIncidenceExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Projected query coordinates minus cubic coordinates at the retained parameter.
     incidence: [Expr; 2],
 }
 
+/// Cubic and line endpoint contact conditions in workplane coordinates.
 #[derive(Clone, Debug)]
 struct ProjectedCubicLineTangentExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Point coincidence and orientation terms computed in the plane.
     tangent: CubicLineTangentExprs,
 }
 
+/// First-order contact of two projected cubic curves.
 #[derive(Clone, Debug)]
 struct ProjectedCubicCubicTangentExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Planar point coincidence and tangent alignment at the two parameters.
     tangent: CubicCubicTangentExprs,
 }
 
+/// Second-order parametric contact of two projected cubic curves.
 #[derive(Clone, Debug)]
 struct ProjectedCubicCubicC2Exprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Workplane position and first- and second-derivative differences.
     c2: CubicCubicC2Exprs,
 }
 
+/// Geometric curvature matching between two projected cubic curves.
 #[derive(Clone, Debug)]
 struct ProjectedCubicCubicG2Exprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Planar incidence, tangent and curvature comparisons.
     g2: CubicCubicG2Exprs,
 }
 
+/// Metric terms shared by both projected point-line range inequalities.
 #[derive(Clone, Debug)]
 struct ProjectedPointLineRangeExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared determinant of the projected point offset and line direction.
     distance_numerator: Expr,
+    /// Squared length of the projected line direction. A distance quotient requires this to be
+    /// positive.
     distance_denominator: Expr,
 }
 
+/// Denominator-cleared terms comparing supporting-line distance with a retained radius.
 #[derive(Clone, Debug)]
 struct ProjectedPointLineRadiusEqualityExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared determinant of the projected point offset and line direction.
     distance_numerator: Expr,
+    /// Squared length of the projected line direction. A distance quotient requires this to be
+    /// positive.
     distance_denominator: Expr,
+    /// Scalar expression from the circle or arc’s retained distance entity.
     radius: Expr,
 }
 
+/// Terms used to cross-multiply two projected supporting-line distances.
 #[derive(Clone, Debug)]
 struct ProjectedEqualPointLineDistancesExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared projected determinant for the first point and line.
     a_numerator: Expr,
+    /// Squared projected direction of the first line.
     a_denominator: Expr,
+    /// Squared projected determinant for the second point and line.
     b_numerator: Expr,
+    /// Squared projected direction of the second line.
     b_denominator: Expr,
 }
 
+/// Terms for comparing a projected point-pair distance and a projected supporting-line distance.
 #[derive(Clone, Debug)]
 struct ProjectedPointDistancePointLineDistanceExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared projected separation of the spatial point pair.
     point_squared: Expr,
+    /// Squared determinant of the projected point offset and line direction.
     distance_numerator: Expr,
+    /// Squared length of the projected line direction. A distance quotient requires this to be
+    /// positive.
     distance_denominator: Expr,
 }
 
+/// Squared projected lengths for the two segments being compared.
 #[derive(Clone, Debug)]
 struct ProjectedLineLengthEqualityExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared workplane length of the first segment direction.
     first_squared: Expr,
+    /// Squared workplane length of the second segment direction.
     second_squared: Expr,
 }
 
+/// Metric terms comparing a projected segment with a planar circle or arc radius.
 #[derive(Clone, Debug)]
 struct ProjectedLineRadiusEqualityExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared length of the segment direction in workplane coordinates.
     line_squared: Expr,
+    /// Scalar expression from the circle or arc’s retained distance entity.
     radius: Expr,
 }
 
+/// Metric terms shared by the lower and upper projected segment length bounds.
 #[derive(Clone, Debug)]
 struct ProjectedLineLengthRangeExprs {
+    /// Retained scalar-first workplane quaternion used by the unit-frame guard.
     quaternion: [Expr; 4],
+    /// Squared workplane length of the segment direction.
     projected_squared: Expr,
 }
 
+/// Terms for comparing a projected segment length with a projected supporting-line distance.
 #[derive(Clone, Debug)]
 struct ProjectedLineLengthPointLineDistanceExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Squared norm of the segment displacement in workplane coordinates.
     length_squared: Expr,
+    /// Squared planar determinant of the query displacement and supporting-line direction.
     distance_numerator: Expr,
+    /// Squared norm of the projected supporting-line direction. A distance requires this to be
+    /// positive.
     distance_denominator: Expr,
 }
 
+/// Length comparison for a projected spatial segment and a selected planar arc sweep.
 #[derive(Clone, Debug)]
 struct ProjectedLineArcSweepLengthExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Line and arc metric terms and the requested sweep branch.
     arc: LineArcSweepLengthExprs,
 }
 
+/// Directed-angle equality for two pairs of projected directions.
 #[derive(Clone, Debug)]
 struct ProjectedOrientedAngleExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Collinearity and same-branch terms comparing the two planar angle vectors.
     angle: OrientedAngleExprs,
 }
 
+/// Parallelism, perpendicularity or orientation of projected directions.
 #[derive(Clone, Debug)]
 struct ProjectedDirectionRelationExprs {
+    /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
+    /// Signed planar determinant of the directions.
     cross: Expr,
+    /// Planar inner product of the directions.
     dot: Expr,
 }
 
+/// Attach a missing entity handle to its source constraint without allocating a residual index.
 fn missing_entity_row(
     constraint: &SketchConstraint,
     handle: SketchEntityHandle,
@@ -13219,6 +13458,7 @@ fn missing_entity_row(
     }
 }
 
+/// Report the incompatible entity handle and expected family on the original constraint.
 fn wrong_entity_row(
     constraint: &SketchConstraint,
     handle: SketchEntityHandle,
@@ -13233,6 +13473,8 @@ fn wrong_entity_row(
     }
 }
 
+/// Preserve the source handle, strategy and invalid or unresolved bound status in a diagnostic
+/// row.
 fn invalid_bound_row(
     constraint: &SketchConstraint,
     name: impl Into<String>,
@@ -13248,6 +13490,7 @@ fn invalid_bound_row(
     }
 }
 
+/// Check structural signs and endpoint order using the unprojected squared-distance strategy.
 fn validate_distance_bounds(
     constraint: &SketchConstraint,
     lower: Option<&Real>,
@@ -13263,6 +13506,8 @@ fn validate_distance_bounds(
     )
 }
 
+/// Check lower then upper for a known nonnegative sign, followed by the sign of upper minus
+/// lower. Append the first invalid or unresolved result before any bound is squared.
 fn validate_distance_bounds_with_strategy(
     constraint: &SketchConstraint,
     lower: Option<&Real>,
@@ -13321,6 +13566,7 @@ fn validate_distance_bounds_with_strategy(
     true
 }
 
+/// Record a rejected or unresolved scalar margin with the parameter-margin strategy.
 fn invalid_parameter_margin_row(
     constraint: &SketchConstraint,
     status: SketchGeneratedRowStatus,
@@ -13334,6 +13580,8 @@ fn invalid_parameter_margin_row(
     }
 }
 
+/// Permit a structurally nonnegative margin and distinguish a negative margin from an unknown
+/// sign.
 fn validate_parameter_margin(
     constraint: &SketchConstraint,
     margin: &Real,
@@ -13358,6 +13606,7 @@ fn validate_parameter_margin(
     }
 }
 
+/// Attach a ratio validation failure to the originating constraint and its selected strategy.
 fn invalid_length_ratio_row(
     constraint: &SketchConstraint,
     strategy: SketchResidualStrategy,
@@ -13372,6 +13621,8 @@ fn invalid_length_ratio_row(
     }
 }
 
+/// Require a structurally nonnegative numerator and positive denominator, reporting the first
+/// violated or undecided requirement.
 fn validate_length_ratio(
     constraint: &SketchConstraint,
     numerator: &Real,
@@ -13422,6 +13673,8 @@ fn validate_length_ratio(
     }
 }
 
+/// Sum squared coordinate differences. Callers must supply equal-dimensional points because the
+/// zip ends at the shorter slice.
 fn squared_distance(a: &[Expr], b: &[Expr]) -> Expr {
     a.iter()
         .zip(b)
@@ -13431,22 +13684,29 @@ fn squared_distance(a: &[Expr], b: &[Expr]) -> Expr {
         })
 }
 
+/// Build the signed determinant, positive for a counterclockwise turn between nonzero planar
+/// vectors.
 fn direction_cross2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[1].clone() - a[1].clone() * b[0].clone()
 }
 
+/// Build the planar inner product used by angle, orientation and normality equations.
 fn direction_dot2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone()
 }
 
+/// Build the spatial inner product before resolving components in a workplane frame.
 fn dot3_expr(a: &[Expr; 3], b: &[Expr; 3]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone() + a[2].clone() * b[2].clone()
 }
 
+/// Sum squared planar components without taking a square root.
 fn squared_norm2(direction: &[Expr; 2]) -> Expr {
     direction[0].clone() * direction[0].clone() + direction[1].clone() * direction[1].clone()
 }
 
+/// Cross-multiply squared angle cosines for two direction pairs. Squaring identifies
+/// supplementary angles and a zero direction makes the equality vacuous.
 fn squared_cosine_angle_residual(
     a: &[Expr; 2],
     b: &[Expr; 2],
@@ -13459,6 +13719,8 @@ fn squared_cosine_angle_residual(
         - second_dot.clone() * second_dot * squared_norm2(a) * squared_norm2(b)
 }
 
+/// Divide the planar dot product by the product of the two lengths. Both direction vectors must
+/// be nonzero.
 fn angle_cosine_expr(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     direction_dot2(a, b) / (squared_norm2(a).sqrt() * squared_norm2(b).sqrt())
 }

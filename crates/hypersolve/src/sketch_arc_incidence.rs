@@ -1,11 +1,4 @@
-//! Exact retained circular-arc point-incidence packages for sketch constraints.
-//!
-//! A point lying on the parent circle is not enough to prove point-on-arc
-//! incidence: the retained sweep branch also has to be replayed. Following
-//! the exact-geometric-computation model, this module keeps those branch predicates as explicit proof rows
-//! instead of recovering arc membership from sampled angles or primitive
-//! tolerances. The split between retained construction objects and exact
-//! replay is also the modeling boundary used by the geometric-constraint-solver model.
+//! Radius equations and closed sector inequalities for point-on-arc replay.
 
 use crate::sketch::SketchArcPointSweep;
 use crate::symbolic::Expr;
@@ -40,9 +33,7 @@ pub(crate) struct ArcPointIncidenceExprs {
 /// Minor sweeps are a conjunction of two half-planes. Major sweeps are the
 /// union of two half-plane regions, so [`SketchArcPointSweep`] deliberately
 /// carries an additional half-branch (`AfterStart` or `BeforeEnd`) that makes
-/// replay conjunctive and reportable. This is the exact-geometric-computation
-/// policy from the exact-decision discipline: branch choices are retained evidence, not solver
-/// side effects.
+/// replay a conjunction for the selected half.
 pub(crate) fn arc_point_incidence_exprs(
     center: &[Expr; 2],
     start: &[Expr; 2],
@@ -88,24 +79,32 @@ pub(crate) fn arc_point_incidence_exprs(
     }
 }
 
+/// Select which pair of radius vectors defines a point-sector half-plane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ArcPointBranchPredicate {
+    /// Determinant from the start radius to the candidate radius.
     StartToPoint,
+    /// Determinant from the candidate radius to the end radius.
     PointToEnd,
 }
 
+/// Negate a determinant for a negative branch sign so every sector test can use an inclusive
+/// lower bound of zero.
 fn signed_for_nonnegative(expr: Expr, sign: i8) -> Expr {
     if sign >= 0 { expr } else { Expr::zero() - expr }
 }
 
+/// Compute the signed planar determinant of two radius vectors.
 fn cross2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[1].clone() - a[1].clone() * b[0].clone()
 }
 
+/// Form the planar scalar product in component order.
 fn dot2(a: &[Expr; 2], b: &[Expr; 2]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone()
 }
 
+/// Square the radial distance by taking the vector’s scalar product with itself.
 fn squared_norm2(v: &[Expr; 2]) -> Expr {
     dot2(v, v)
 }

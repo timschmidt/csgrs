@@ -18,6 +18,13 @@ A proved violation or invalid reference takes precedence as `InvalidPreflight`.
 An intentional reference-only row can accompany a certified construction when
 the active residual rows are nonempty and all are proved satisfied.
 
+Recompute reports containing active projected point-pair distance, point-line
+distance or segment-length ranges with both bounds omitted. Lowering now
+validates their workplane and operands before reporting a reference-only row.
+A stale reference can therefore make construction lowering incomplete. For a
+valid unrestricted range, retained form extraction reports `ReferenceOnly` with
+an empty form list. Explicit reference dimensions still emit only provenance.
+
 ## Integer rounding near zero (2026-12-02)
 
 `Real::round_certified` and `trunc_certified` can now return zero when a

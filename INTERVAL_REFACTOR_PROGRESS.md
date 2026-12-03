@@ -5474,8 +5474,10 @@ software migration in source `c7108d084810f175232ab087749d95edaca10f0d`
 and Alumina Firmware `cb92f80c08ba13cb732dd2a3a4ad63ccdee5e1cd`.
 The full fifteen-phase goal remains active; this is not Phase 9 completion.
 
-Hyperinterval now provides checked signed i128 quotient bounds and exact scalar
-images of all twelve primitive integer range families. Quotient bounds are
+Hyperinterval now provides checked signed i128 quotient bounds and tight integer
+hulls for scalar multiplication across all twelve primitive endpoint types.
+For example, scaling [1,2] by two includes 3 in the returned hull, while the
+only attained products are 2 and 4. Quotient bounds are
 numerical floor/ceiling of the ratio, not a discrete set substituted for the
 rational value. Zero denominators, MIN/-1 overflow, signed-minimum denominators,
 empty ranges and scalar-product overflow retain explicit outcomes. The shared

@@ -1,13 +1,7 @@
-//! Exact symbolic workplane projection polynomials for sketch constraints.
+//! Workplane projection polynomials for retained sketch constraints.
 //!
-//! This module keeps SolveSpace-style projected-distance algebra separate from
-//! the retained sketch handle layer. The caller resolves workplane/point
-//! handles, then this module builds the exact proof expressions: a unit
-//! quaternion guard and a squared `U/V` projected distance. That separation is
-//! the point of the exact geometric computation paradigm: retain geometric
-//! objects, lower only to explicit proof obligations, and leave lossy
-//! projection coordinates to proposal adapters. The `U/V/N` axes use the standard unit
-//! quaternion rotation matrix from the unit-quaternion construction.
+//! A scalar-first quaternion gives three polynomial axis vectors. Their use as
+//! orthonormal axes requires a separate unit-quaternion residual and replay.
 
 use crate::symbolic::Expr;
 
@@ -81,6 +75,7 @@ pub(crate) fn projected_point_line_distance_squared_parts(
     (cross, direction_squared)
 }
 
+/// Sum the squares of the four quaternion components in their stored order.
 fn squared_norm4(direction: &[Expr; 4]) -> Expr {
     direction[0].clone() * direction[0].clone()
         + direction[1].clone() * direction[1].clone()
@@ -88,10 +83,13 @@ fn squared_norm4(direction: &[Expr; 4]) -> Expr {
         + direction[3].clone() * direction[3].clone()
 }
 
+/// Form a spatial scalar product for a displacement and one polynomial frame axis.
 fn dot3(a: &[Expr; 3], b: &[Expr; 3]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone() + a[2].clone() * b[2].clone()
 }
 
+/// Build the U, V and N columns of the quaternion matrix in that order. Their lengths depend on
+/// the quaternion norm until the separate unit guard is certified.
 pub(crate) fn quaternion_frame_axes_expr(
     quaternion: &[Expr; 4],
 ) -> ([Expr; 3], [Expr; 3], [Expr; 3]) {

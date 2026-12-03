@@ -1,12 +1,4 @@
-//! Exact circle/circle tangency packages for retained sketch constraints.
-//!
-//! The sketch layer resolves circle handles, radius handles, and branch flags;
-//! this module owns only the symbolic proof rows. This is the retained-object
-//! split advocated by the exact-geometric-computation model: a caller chooses the topological
-//! tangency branch, and exact replay accepts or rejects the polynomial
-//! evidence. The branch vocabulary mirrors the explicit geometric-constraint
-//! solver objects described by the geometric-constraint literature,
-//! the geometric-constraint-solver model.
+//! Center-distance equation for the selected internal or external contact branch of two planar circles.
 
 use crate::symbolic::Expr;
 
@@ -49,6 +41,7 @@ pub(crate) fn circle_circle_tangent_exprs(
     }
 }
 
+/// Form the squared distance between circle centers from their planar displacement.
 fn squared_norm2(v: &[Expr; 2]) -> Expr {
     v[0].clone() * v[0].clone() + v[1].clone() * v[1].clone()
 }

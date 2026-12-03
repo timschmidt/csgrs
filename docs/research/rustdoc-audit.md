@@ -38826,10 +38826,64 @@ modules. Executable tests used the original attributes and sources. The owner
 waived the full workflow matrix for this session. The broader all-file audit,
 additional configurations and generated-item review remain open.
 
+## Hypersolve projected range references and Hyperinterval clock arithmetic (2026-12-03)
+
+Reviewed the first 22 `SketchConstraintKind` variants in declaration order,
+through `ProjectedLineLengthRange3`, against operand resolution, residual
+construction and replay. The docs identify the workplane unit condition,
+supporting-line metric, inclusive bounds, radius and branch selections and
+degenerate directions. Checked the private expression bundles and helpers
+for point, line, circle, arc and cubic equations against their constructors.
+Reviewed the complete authored projection, arc incidence and circle tangency
+helper modules and the new projected-range integration target.
+
+On parent `3ec6470e8`, omitting both bounds of an active projected point-pair,
+point-line or segment-length range bypassed operand validation. In all three
+families a sketch with a missing handle and an unrelated satisfied equality
+received a construction certificate. For valid unrestricted inputs the
+retained-form API also reported generated forms with an empty list. This
+violated the Hypersolve lowering and certificate contract for typed failure
+and scoped evidence (P6, P9). Both entry points now resolve the references
+before reporting a reference-only row and construct the metric only if a
+bound needs it. The four regression tests cover valid empty form packages,
+missing handles, wrong entity families, a stale workplane origin, explicit
+reference dimensions and distance to a supporting line beyond its endpoint.
+They also distinguish complete replay from the stronger condition that every
+source row generated a residual.
+
+The all-feature private compiler inventory attributes documentation to all
+1,158 declarations in `sketch.rs`, all 14 in `sketch_arc_incidence.rs`, all
+five in `sketch_circle_tangent.rs` and all nine in `sketch_projection.rs`.
+The first three files also contribute 219, six and three derived trait members
+without local docs. The continuous semantic review of the constraint enum
+resumes at `ProjectedLengthRatioLines3`. Declaration counts alone cannot
+establish a whole-file semantic review.
+
+Reviewed the exact clock arithmetic migration in `INTERVAL_REFACTOR_PROGRESS.md`
+against the current integer division, scalar product and addition kernels, and
+the complete `integer_scale.rs` and `integer_quotient.rs` integration tests.
+Scaling gives the tight integer hull of the products. The twelve endpoint
+families now exercise a hull containing an unattained integer. Recomputed the
+clock archive manifest at `d478b26d5d8703199e56a656165001cb0e770a64`
+and verified 382 files, 64,547,622 bytes and SHA-256
+`5f0a54ec727da2384d4b4708e2e9763fbcf65eaf94ebbc7f325a9338dfa4c253`.
+Firmware behavior and timing measurements belong to that historical campaign.
+
+The locked all-feature Hypersolve runs passed 131 residual property tests,
+215 smoke tests and four projected-range tests. The four range tests also
+passed with default features disabled. The certification benchmark completed
+72 projected-sketch smoke cases. Hyperinterval passed eight clock tests
+with all features and seven with only the integer feature. Focused Clippy
+and warning-denied private library Rustdoc passed. Rendered the five
+projected-range fixture functions and four integer-scale fixture functions
+from scratch copies with the test attributes removed and Cargo's native
+target dependencies retained. Executable tests used the original sources.
+The owner waived the full workflow matrix for this session.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “exact clock arithmetic migration”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Production Q30 interval delegation”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
