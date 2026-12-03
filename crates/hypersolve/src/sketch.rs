@@ -3582,9 +3582,9 @@ impl SketchSolveProblem {
         incidence::projected_point_on_circle3(self, name, workplane, point, circle).handle
     }
 
-    /// Add a retained projected 3D line/circle tangent relation.
-    ///
-    /// Replay checks the unit workplane, the supporting-line equation, its projected direction and the radius.
+    /// Require the infinite line through the projected spatial endpoints to touch a planar
+    /// circle. Its contact may lie beyond either endpoint. Replay checks the workplane’s
+    /// unit quaternion, the distance equation, a nonzero projected direction and a positive radius.
     pub fn add_projected_line_circle_tangent3(
         &mut self,
         name: impl Into<String>,

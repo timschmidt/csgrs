@@ -25,12 +25,10 @@ pub(crate) fn projected_distance_squared(delta: &[Expr; 3], quaternion: &[Expr; 
 
 /// Project a retained 3D direction into exact workplane `U/V` coordinates.
 ///
-/// The two returned expressions are `(direction . U, direction . V)` using the
-/// same polynomial unit-quaternion frame as projected-distance rows. This
-/// helper intentionally does not normalize the direction; zero projected
-/// length remains a report-bearing domain obligation for callers. The
-/// construction follows the exact replay boundary and the unit-quaternion construction's
-/// unit-quaternion frame formula cited in the module docs.
+/// The two coordinates are the dot products with U and V. They retain the
+/// projected length. A spatial vector parallel to the frame normal projects
+/// to zero. Callers using it as a supporting line or tangent must check its
+/// squared length at the candidate.
 pub(crate) fn projected_direction2(direction: &[Expr; 3], quaternion: &[Expr; 4]) -> [Expr; 2] {
     let (u_axis, v_axis, _) = quaternion_frame_axes_expr(quaternion);
     [dot3(direction, &u_axis), dot3(direction, &v_axis)]
@@ -38,12 +36,9 @@ pub(crate) fn projected_direction2(direction: &[Expr; 3], quaternion: &[Expr; 4]
 
 /// Build the exact squared length of a retained 3D direction after workplane projection.
 ///
-/// The expression is `(direction . U)^2 + (direction . V)^2`, using the same
-/// retained unit-quaternion frame as projected distance rows.  This is the
-/// exact proof form for SolveSpace-style projected line-length equality: the
-/// true projected length and its square root stay out of topology/proof
-/// decisions, following the exact-geometric-computation model,
-/// while the axes follow the unit-quaternion frame formula.
+/// With a certified unit quaternion the sum of the two squared coordinates
+/// measures squared Euclidean length in the plane, including zero for a
+/// direction parallel to its normal.
 pub(crate) fn projected_direction_squared_length(
     direction: &[Expr; 3],
     quaternion: &[Expr; 4],
@@ -57,9 +52,9 @@ pub(crate) fn projected_direction_squared_length(
 /// The returned pair is `(cross_uv, |dir_uv|^2)`, where `cross_uv` is the
 /// 2D cross product after projecting both vectors to the workplane `U/V`
 /// basis. Callers can compare `cross_uv^2` with `distance^2 * |dir_uv|^2`
-/// without normalizing the line direction. This is the same denominator-
-/// clearing proof style advocated by the exact-geometric-computation model, with the retained unit-quaternion frame from
-/// the unit-quaternion construction.
+/// without normalizing the line direction. Measure the point displacement from
+/// a point on the supporting line. The distance equation requires a unit frame
+/// and a strictly positive squared projected direction length.
 pub(crate) fn projected_point_line_distance_squared_parts(
     point_delta: &[Expr; 3],
     line_direction: &[Expr; 3],

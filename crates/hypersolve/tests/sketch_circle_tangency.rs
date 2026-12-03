@@ -95,6 +95,59 @@ fn projected_contact_requires_a_line_and_a_positive_radius() {
     );
 }
 
+/// In a translated YZ plane the foot of the perpendicular lies outside the
+/// segment. Check the four proof expressions and replay after moving the center
+/// toward or away from the supporting line without rebuilding the sketch.
+#[test]
+fn rotated_workplane_contact_can_lie_beyond_the_projected_segment() {
+    let mut sketch = SketchSolveProblem::new();
+    let origin = sketch.add_point3d("origin", 10.into(), 20.into(), 30.into());
+    // This unit quaternion cycles the coordinate axes: U = +Y, V = +Z, N = +X.
+    let half = hyperreal::Real::from(hyperreal::Rational::fraction(1, 2).unwrap());
+    let normal = sketch.add_normal3d("frame", half.clone(), half.clone(), half.clone(), half);
+    let frame = sketch.add_workplane("YZ", origin, normal);
+    let a = sketch.add_point3d("a", 14.into(), 27.into(), 32.into());
+    let b = sketch.add_point3d("b", 6.into(), 29.into(), 32.into());
+    let line = sketch.add_line_segment3("line", a, b);
+    // The projected segment runs from (7,2) to (9,2). Its support touches at (2,2).
+    let center = sketch.add_point2d("center", 2.into(), (-1).into());
+    let radius = sketch.add_distance("radius", 3.into());
+    let circle = sketch.add_circle2("circle", center, radius);
+    let handle = sketch.add_projected_line_circle_tangent3("contact", frame, line, circle);
+    let lowered = sketch.lower_to_problem();
+    let analysis = lowered.problem.analyze();
+    let forms = sketch.residual_forms_for_constraint(handle);
+    assert_eq!(
+        forms.status,
+        hypersolve::SketchResidualFormsStatus::Generated
+    );
+    let mut candidate = context_from_problem(&lowered.problem);
+    let center_v = lowered
+        .problem
+        .variables
+        .iter()
+        .find(|v| v.name == "center.y")
+        .unwrap()
+        .symbol;
+    for (v, expected) in [(-1, 0), (0, -20), (-2, 28), (-1, 0)] {
+        candidate.bind(center_v, v.into());
+        let values = forms
+            .forms
+            .iter()
+            .map(|form| form.residual.eval_real(candidate.bindings()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(values, [0, expected, 4, 3].map(hyperreal::Real::from));
+        let replay = certify_candidate(&analysis, &candidate);
+        assert_eq!(replay.rows.len(), 4);
+        assert_eq!(
+            replay.certified_satisfied_rows,
+            if expected == 0 { 4 } else { 3 }
+        );
+        assert_eq!(replay.rows[1].signed_residual, Some(expected.into()));
+        assert_eq!(replay.certified_violation_rows, usize::from(expected != 0));
+    }
+}
+
 /// Coincident circles satisfy the internal distance equation. Zero and negative
 /// radii can satisfy either branch equation with suitably chosen centers.
 #[test]

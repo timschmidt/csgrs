@@ -40169,11 +40169,85 @@ Supplemental private renders exposed all 17 authored fixture functions across
 the two range suites and the migration oracle suite, including shared test
 support. Generated-item counts remain separate from semantic review.
 
+## 2026-12-03 — Interval conversion, arithmetic oracles and projected supporting lines
+
+Reviewed 14 Hyperinterval integration targets and two oracle files in full.
+Supplemental all-feature private renders exposed 128 named items including
+support modules. On the baseline 94 had no attached prose. All 128 now have
+documentation. The source review also covered function-local macros, aliases,
+constants and helpers omitted by Rustdoc. The 64 tests passed on native.
+
+| Files | Acceptance evidence |
+| --- | --- |
+| `crates/hyperinterval/tests/dyadic_product_exponents.rs`, `crates/hyperinterval/tests/dyadic_affine.rs` | Exact extrema across exponent storage limits, repair before growth, cancellation, shared budgets, normalization and downstream composition. |
+| `crates/hyperinterval/tests/dyadic_bisection.rs`, `crates/hyperinterval/tests/dyadic_finite_inclusion.rs`, `crates/hyperinterval/tests/dyadic_set_relations.rs` | Both closed children, inclusion versus boundary contact, extreme exponent gaps, wide low limbs, unbounded rays and maximal union components. |
+| `crates/hyperinterval/tests/dyadic_f32_ingress.rs`, `crates/hyperinterval/tests/dyadic_float_ingress.rs`, `crates/hyperinterval/tests/float_format.rs` | Encoded significand width before normalization, directed narrowing, subnormal and nonfinite boundaries, composition and native rounding controls. |
+| `crates/hyperinterval/tests/rational_float_projection.rs`, `crates/hyperinterval/tests/rational_scale.rs` | Directed MPFR comparisons, separate endpoint grids, unreduced inputs, exact sign reversal, serialization and operation counts. |
+| `crates/hyperinterval/tests/arithmetic.rs`, `crates/hyperinterval/tests/support/fixed_hull_oracle.rs`, `crates/hyperinterval/tests/integer_division_no_alloc.rs` | Integer and fixed-point hulls, primitive width and scale boundaries, integer divisor allocation counts and admissible quotient extrema. |
+| `crates/hyperinterval/tests/boundary_composition.rs`, `crates/hyperinterval/tests/integer_affine.rs`, `crates/hyperinterval/tests/support/integer_affine_oracle.rs` | Empty-set composition, typed error causes, integer affine cancellation and independent GMP extrema for both 128-bit endpoint types. |
+
+On the baseline, the small eighth-grid division fixture passed when every
+quotient returned `ContainsZero`. It also passed when every successful lower
+bound was one grid step too low. The fixture now checks the attainable corner
+ratios independently of the implementation, retaining its half-grid interior
+samples. Both injected faults fail. Integer sum and difference witnesses now
+also require the tight endpoints. All eleven arithmetic tests passed on native
+and WASI Preview 1.
+
+The historical conversion target assumed it could establish reversed endpoint
+order with no resources. Reproduced the current fuzz failure using the eight
+words `[0,0,1,0,0,0,0,0]`. In `crates/hyperinterval/fuzz/fuzz_targets/conversions.rs`
+and `crates/hyperinterval/fuzz/README.md` the order check now reflects rational
+comparison admission. The deterministic regression in
+`crates/hyperinterval/tests/dyadic.rs` distinguishes width refusal, work refusal
+and proven reversal. Comparing one and zero takes two bits and 16 work units,
+including on the minimum exponent grid. All 14 dyadic tests passed. All 363
+archived conversion inputs and the reproducer replayed successfully. A fresh
+AddressSanitizer campaign seeded with these inputs finished at the 30-second
+time limit after 76,426 engine runs, with no findings. The fuzz
+binary’s private render exposed five local declarations and six oracle items,
+all documented. The external macro supplies the engine entry points.
+
+Reviewed 22 contiguous form-generation arms in
+`crates/hypersolve/src/sketch.rs`, from projected line–circle tangency through
+planar point–line distance. Checked the equations for unit-frame projection,
+radii and positive supporting directions, projected bounds, lengths, ratios,
+ordered differences, contact, incidence and symmetry.
+`crates/hypersolve/src/sketch_projection.rs` documents the unnormalized direction
+and the conditions for interpreting its squared length and determinant.
+In `crates/hypersolve/tests/sketch_circle_tangency.rs` a translated YZ
+workplane has projected endpoints (7,2) and (9,2), and the supporting line
+touches at (2,2). The new test checks all four form values, including tangency
+residuals 0, −20 and 28 on rebinding, and recovers the exact initial contact.
+All four tangency tests passed on native and WASI Preview 1. Native runs
+included 18 further domain cases, 40 projected smoke cases and 36 generated
+property tests. Minimal and all-feature private inventories each exposed
+1,184 documented sketch declarations and nine documented projection declarations.
+
+In `INTERVAL_REFACTOR_PROGRESS.md` verified the frozen dyadic product, directed
+quotient, Interface browser and interval sanitizer manifests (57, 73, 142 and
+2,465 files). Recomputed the five product median ratios from 240 timings;
+materialized results, work and allocation records agree across builds. Checked
+15 quotient outputs and work receipts per lock for the magnitude candidate,
+both restored binary hashes and the size deltas of both rejected candidates.
+The current three quotient tests and both product consumers passed on native.
+
+The browser archive contains byte-identical original and replayed 2,064-byte
+configuration and 476-byte evidence files. Both actor start cycles survive
+reattachment with no original UI epoch. The two seven-process PSS sums reproduce
+375,753 and 621,815 KiB. The 16 archived sanitizer transcripts total 946,670
+engine runs. These browser results and timings are historical observations.
+
+Private HTML built with warnings denied for both crates. Affected all-feature
+Clippy checks, workspace and fuzz formatting, both audit checker suites and the
+repository budget passed. Feature-isolated native runs also exercised fixed
+arithmetic and dyadic import with float proposals enabled.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Dyadic products: exact normalization at exponent storage limits”.
-Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `ProjectedLineCircleTangent3` arm.
+`INTERVAL_REFACTOR_PROGRESS.md` at “One-sided rational square-root migration: rejected”.
+Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `EqualLineArcLength2` arm.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
