@@ -5822,6 +5822,8 @@ impl CurveRegion2 {
         Ok(Classification::Decided(windings))
     }
 
+    /// Apply each loop’s fill rule to its signed winding, then combine the
+    /// containing loops by role or parity. The vector is indexed in boundary order.
     pub(crate) fn region_location_from_loop_windings(
         &self,
         windings: &[i32],
@@ -5836,8 +5838,9 @@ impl CurveRegion2 {
         )
     }
 
-    /// Classifies from `(loop, winding)` entries; omitted loops have zero
-    /// winding, which is outside under every loop fill rule.
+    /// Classify from sparse winding entries with distinct, in-range loop indices.
+    /// Omitted loops have zero winding. The declared loop count and stored role
+    /// and fill metadata must agree with the region boundary.
     pub(crate) fn region_location_from_loop_winding_entries(
         &self,
         loop_count: usize,
@@ -5860,7 +5863,7 @@ impl CurveRegion2 {
             ));
         }
         let mut inside = false;
-        let mut signed_depth = 0_i32;
+        let mut signed_depth = 0_isize;
         for (loop_index, winding) in entries {
             let fill_rule = self
                 .data

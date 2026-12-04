@@ -42541,21 +42541,125 @@ region cases and both selected-fiber image cases passed. Warning-denied
 private library docs, focused Clippy, workspace formatting and all fifteen
 Rustdoc inventory-tool tests passed under the owner’s full-workflow waiver.
 
+## Exact ray selection and retained loop membership (3 December 2026)
+
+Hypercurve owns represented-point membership on native and retained boundaries
+(P6, P11, P14, P17). On `3a3c4dfd2`, a simple loop enclosing the origin
+placed one outward radial edge on each preferred ray. Its connectors lie in
+disjoint angular sectors, so its winding about the origin is one. The native
+classifier returned boundary uncertainty after all ten directions declined.
+The regression also places edges on slopes three and four. It checks the
+center, a vertex and an exterior point on native and retained boundaries under
+both policies. A second traversal of the same loop yields an even, nonzero
+winding and distinguishes the two fill rules.
+
+The classifier keeps the preferred directions in their original order. If a
+boundary or predicate ambiguity prevents a decision, it tries at most two
+additional slopes per fragment plus one. An endpoint distinct from the query
+can lie on at most one of these lines. This bounds the direction search.
+Contact, ordering and incidence predicates can still be unresolved. The
+retained classifier exhausts eligible strict directions before the permitted
+approximate pass. Work and storage refusals end the ray search.
+
+A separate regression reproduced a decided exterior classification after a
+refused refinement. It now requires the shared denial before a loop-box
+exclusion or a vertex-incidence success, then checks both answers on retry.
+The injected ray-callback fixture checks the two resource reasons, actual
+refinement denial before publication and zero further callbacks in the same
+denied scope. Native, retained and selected-point ray sums now check addition
+before storing an i32 winding. The counter fixture reaches both endpoints,
+exercises cancellation of opposite signed counts and checks typed overflow in
+both directions. Role depth uses a signed index-width counter for one unit
+per distinct loop.
+
+Completed the sequential review of
+`crates/hypercurve/src/bezier_region/point_location.rs` from the retained ray
+origin-skip evaluator to the end. The source contact, selected trim, traversal
+and endpoint ownership are separate inputs to winding. Whole-chart hull
+exclusion requires coverage of the retained domain. General rational spans
+delegate their query boxes to the rational authority. Private host all-feature
+and no-default WASI JSON both show directly attached docs on all 98 declarations
+in this file, including tuple fields. Its seven derived trait members have no
+directly attached docs. The native expansion clones the homogeneous controls,
+initializes the empty sign hull, copies the borrowed origin record, and formats
+and compares winding outcomes by variant and count. Checked the four new point-location tests in native
+harness expansion and private test-body HTML and JSON.
+
+Reviewed all of `crates/hypersolve/tests/program_jacobian.rs`, including
+the nested regularity module and function-local replay key. The Jacobian
+retains source evaluation guards for inactive variables. The fixtures now
+check scalar causes and source nodes for zero to the zeroth power, the
+logarithm of a negative value and a negative square root. Dyadic fixtures
+distinguish an invalid whole-box domain, an active differentiability
+boundary, interval work exhaustion and an incorrect binding count. Private
+test-source HTML and JSON include the fixture and the replay helper, with
+18/18 declarations documented. The native harness registers nine tests.
+All nine passed on native. Seven passed directly in WASI, and the native
+parent compared the exact output from a fresh WASI child. The 128 KiB worker
+stack fixture passed on native and reproduced the registered thread-creation
+limitation on WASI Preview 1.
+
+In `crates/hypersolve/src/sketch.rs`, followed coordinate, distance, radius,
+quaternion and workplane lookups through `projected_point_distance_exprs`.
+The projected difference cancels the workplane origin algebraically but still
+requires its spatial point and normal references. The unit-quaternion row is
+checked separately. Exercised stale or wrong handles, distance ranges, exact
+projection and the corresponding source-attributed rows in the smoke suite.
+
+Advanced the historical `INTERVAL_REFACTOR_PROGRESS.md` review through the
+isolated affine axis owner extraction, locked consumer repair and native
+wrapper qualification. Verified all three archive digests and every inner
+payload hash (82, 304 and 1,454 files). Recounted 602 owner and 201 Interface
+test successes. Both candidate paths reproduce the baseline’s complete
+176,550-byte and 215,437-byte outputs in their respective configurations.
+Recomputed all 18 wrapper stack deltas from the recorded observations. The
+first wrapper adds 448 bytes and the revision adds 48. Both direct paths match
+primary. Recomputed the six benchmark means in each timing block. The initial
+candidate improved all six in both blocks. The revised 256-record parser’s
+mean confidence interval is above baseline in both blocks. These measurements
+describe the archived candidates.
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs`
+from selector dispatch through `certify_regular_implicit_parameter_component_fallback`.
+A plain positive selector can discard factors on which it vanishes. A piecewise
+selector can retain such a factor under its other predicates, so its split
+requires separate child certificates before their evidence can be combined.
+Every accepted split needs exact division, proved nonconstant children and a
+decreasing storage bidegree measure. On the previous revision, the positive
+selector fallback consumed an incoming storage refusal as permission to
+return an empty certificate when the selector was divisible by the component.
+The new fixture supplies that refusal directly at the fallback boundary. It
+checks both retained axes under both policies, then checks all four evidence
+fields after a successful retry. Extraction now propagates a reported storage
+refusal through the outer axis search as well as the reduction retries.
+
+The final all-feature host inventory has directly attached docs on 6,892 of
+12,587 Hypercurve declarations and 94 of 173 explicit trait members. The
+no-default WASI inventory has 6,387 of 11,961 and 82 of 156 respectively.
+Neither build reports directly attached docs on derived members (1,698 host
+and 1,656 WASI). In both builds the component module has 83/323 documented
+declarations. The private component budget fixture renders all eleven named
+items. The eight budget cases, reducible selector and opposite-branch cases
+passed on both targets. All thirteen downstream analytic parallel region tests
+and both selected-fiber image tests passed on native. The two owner crates
+passed focused Clippy, Hypercurve
+passed warning-denied private docs, workspace formatting passed, and all
+fifteen Rustdoc inventory-tool tests passed under the session’s full-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Isolated affine axis owner extraction (17 November 2026)”.
-Continue the sequential sketch source review at `SketchSolveProblem::point_coordinates`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Dyadic atanh at the open domain limits”.
+Continue the sequential sketch source review at `SketchSolveProblem::point_arc_incidence_exprs`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `certify_regular_implicit_parameter_component_with_selector`. Continue the retained
-point-location review at `classify_point_with_retained_ray_skipping_origin`. Check resource
+at `remove_implicit_parameter_component_zero_branch_factors`. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers
 of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/program_jacobian.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/program_taylor_combination.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

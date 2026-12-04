@@ -5,6 +5,7 @@
 //! evaluator. Both paths classify boundary contacts before parity.
 
 use super::*;
+use crate::policy::classification_after_work;
 
 /// Evaluate the first boundary fragment at parameter one half. An empty loop has no sample.
 pub(super) fn native_loop_sample_point(
@@ -90,6 +91,11 @@ pub(crate) fn classify_point_evidence_against_retained_loop(
     let boundary_loop = region.data.boundary_loops.get(loop_index).ok_or_else(|| {
         CurveError::Topology("retained loop classification index is out of bounds".into())
     })?;
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let direct = match point {
         CurvePoint2(CurvePointData2::Exact(point)) => Some(classify_point_against_retained_loop(
             boundary_loop,
@@ -129,10 +135,17 @@ pub(crate) fn classify_point_evidence_against_retained_loop(
             | CurvePointData2::RationalImage(_),
         ) => None,
     };
-    match direct {
+    match direct.map(classification_after_work) {
         Some(decided @ Classification::Decided(_)) => Ok(decided),
+        Some(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+            Ok(Classification::Uncertain(reason))
+        }
         Some(Classification::Uncertain(_)) | None => {
-            match super::point_ray::point_evidence_loop_winding(boundary_loop, point, policy)? {
+            match classification_after_work(super::point_ray::point_evidence_loop_winding(
+                boundary_loop,
+                point,
+                policy,
+            )?) {
                 Classification::Decided(RetainedRayWinding::Boundary) => {
                     return Ok(Classification::Decided(ContourPointLocation::Boundary));
                 }
@@ -142,10 +155,8 @@ pub(crate) fn classify_point_evidence_against_retained_loop(
                         FillRule::EvenOdd,
                     )));
                 }
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => {}
             }
@@ -155,6 +166,7 @@ pub(crate) fn classify_point_evidence_against_retained_loop(
                 point.clone(),
                 policy,
             )
+            .map(classification_after_work)
         }
     }
 }
@@ -262,12 +274,12 @@ pub(super) fn classify_algebraic_point_against_line_loop(
             && end_order == std::cmp::Ordering::Less
             && side == LineSide::Left
         {
-            winding += 1;
+            winding = add_ray_winding(winding, 1)?;
         } else if start_order == std::cmp::Ordering::Less
             && end_order != std::cmp::Ordering::Less
             && side == LineSide::Right
         {
-            winding -= 1;
+            winding = add_ray_winding(winding, -1)?;
         }
     }
     Ok(Classification::Decided(winding_location(
@@ -706,9 +718,7 @@ pub(super) fn algebraic_ray_retained_fragments_winding(
             }
         };
         let delta = decided!(delta, Ok);
-        winding = winding.checked_add(delta).ok_or_else(|| {
-            CurveError::Topology("algebraic ray winding exceeds the region counter".into())
-        })?;
+        winding = add_ray_winding(winding, delta)?;
     }
     Ok(Classification::Decided(winding))
 }
@@ -1486,6 +1496,18 @@ pub(super) fn classify_point_against_native_loop_after_bounds(
     )
 }
 
+/// Preserve denial from an optional query filter. An unresolved geometric
+/// predicate permits another witness, while a decided filter retains its value.
+fn optional_point_query<T>(result: Classification<T>) -> Classification<Option<T>> {
+    match classification_after_work(result) {
+        Classification::Decided(value) => Classification::Decided(Some(value)),
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            Classification::Uncertain(reason)
+        }
+        Classification::Uncertain(_) => Classification::Decided(None),
+    }
+}
+
 /// Check eligible fragments for boundary incidence, then try each candidate ray
 /// until one decides the requested fill. Return the last reason if all decline.
 pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
@@ -1495,30 +1517,29 @@ pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
     policy: &CurveContext,
 ) -> CurveResult<Classification<ContourPointLocation>> {
     for fragment in boundary_loop.fragments() {
-        if matches!(
-            subcurve_control_hull_contains_point(fragment, point, policy),
-            Classification::Decided(false)
-        ) {
+        if decided!(
+            optional_point_query(subcurve_control_hull_contains_point(
+                fragment, point, policy
+            )),
+            Ok
+        ) == Some(false)
+        {
             continue;
         }
-        match subcurve_contains_point(fragment, point, policy) {
-            Classification::Decided(true) => {
-                return Ok(Classification::Decided(ContourPointLocation::Boundary));
-            }
-            Classification::Decided(false) | Classification::Uncertain(_) => {}
+        if decided!(
+            optional_point_query(subcurve_contains_point(fragment, point, policy)),
+            Ok
+        ) == Some(true)
+        {
+            return Ok(Classification::Decided(ContourPointLocation::Boundary));
         }
     }
-    let rays = ray_candidates(point);
-    let mut last_reason = UncertaintyReason::Boundary;
-    for ray in rays {
-        match classify_point_with_ray(boundary_loop, point, &ray, fill_rule, policy)? {
-            Classification::Decided(location) => {
-                return Ok(Classification::Decided(location));
-            }
-            Classification::Uncertain(reason) => last_reason = reason,
-        }
-    }
-    Ok(Classification::Uncertain(last_reason))
+    classify_with_ray_candidates(
+        point,
+        boundary_loop.fragments().len(),
+        &ray_candidates(point),
+        |ray| classify_point_with_ray(boundary_loop, point, ray, fill_rule, policy),
+    )
 }
 
 /// Apply each loop’s fill rule (even–odd by default). With role evidence, test
@@ -1539,7 +1560,7 @@ pub(super) fn classify_point_against_retained_loops(
         ));
     }
     let mut inside = false;
-    let mut signed_depth = 0_i32;
+    let mut signed_depth = 0_isize;
     for (index, boundary_loop) in boundary_loops.iter().enumerate() {
         let fill_rule = fill_rules.map_or(FillRule::EvenOdd, |rules| rules[index]);
         match classify_point_against_retained_loop_with_fill_rule(
@@ -1598,14 +1619,11 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
     fill_rule: FillRule,
     policy: &CurveContext,
 ) -> CurveResult<Classification<ContourPointLocation>> {
-    if policy.strict_predicate_pass(|| {
-        matches!(
-            retained_loop_query_bounds(boundary_loop, policy),
-            Classification::Decided(bounds)
-                if bounds.contains_point_with_policy(point, &CurveContext::STRICT)
-                    == Classification::Decided(false)
-        )
-    }) {
+    let within_box = policy.strict_predicate_pass(|| {
+        let bounds = decided!(retained_loop_query_bounds(boundary_loop, policy));
+        bounds.contains_point_with_policy(point, &CurveContext::STRICT)
+    });
+    if decided!(optional_point_query(within_box), Ok) == Some(false) {
         return Ok(Classification::Decided(ContourPointLocation::Outside));
     }
     for (fragment, evaluator) in boundary_loop
@@ -1614,20 +1632,18 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
         .zip(boundary_loop.rational_evaluators()?)
     {
         if let BezierSplitFragment2::Materialized { curve, .. } = fragment
-            && matches!(
-                subcurve_control_hull_contains_point(curve, point, policy),
-                Classification::Decided(false)
-            )
+            && decided!(
+                optional_point_query(subcurve_control_hull_contains_point(curve, point, policy)),
+                Ok
+            ) == Some(false)
         {
             continue;
         }
-        match policy.strict_predicate_pass(|| {
+        let incidence = policy.strict_predicate_pass(|| {
             retained_fragment_contains_point(fragment, evaluator.as_ref(), point, policy)
-        })? {
-            Classification::Decided(true) => {
-                return Ok(Classification::Decided(ContourPointLocation::Boundary));
-            }
-            Classification::Decided(false) | Classification::Uncertain(_) => {}
+        })?;
+        if decided!(optional_point_query(incidence), Ok) == Some(true) {
+            return Ok(Classification::Decided(ContourPointLocation::Boundary));
         }
     }
     let mut last_reason = UncertaintyReason::Boundary;
@@ -1638,20 +1654,22 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
         if approximate && !policy.permits_approximate_512() {
             break;
         }
-        for ray in &rays {
-            let classify =
-                || classify_point_with_retained_ray(boundary_loop, point, ray, fill_rule, policy);
-            let result = if approximate {
-                classify()
-            } else {
-                policy.strict_predicate_pass(classify)
-            }?;
-            match result {
-                Classification::Decided(location) => {
-                    return Ok(Classification::Decided(location));
+        let result =
+            classify_with_ray_candidates(point, boundary_loop.fragments().len(), &rays, |ray| {
+                let classify = || {
+                    classify_point_with_retained_ray(boundary_loop, point, ray, fill_rule, policy)
+                };
+                if approximate {
+                    classify()
+                } else {
+                    policy.strict_predicate_pass(classify)
                 }
-                Classification::Uncertain(reason) => last_reason = reason,
+            })?;
+        match result {
+            Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+                last_reason = reason
             }
+            other => return Ok(other),
         }
     }
     Ok(Classification::Uncertain(last_reason))
@@ -1827,6 +1845,10 @@ pub(super) fn classify_point_with_retained_ray(
     )
 }
 
+/// Count forward crossings in traversal order on the selected fragment domains.
+/// Use certified outer boxes for rejection and retain the generating fragment for
+/// origin replay. A designated source crossing must be accounted for exactly once.
+/// An unresolved collinear span can require another direction.
 pub(super) fn classify_point_with_retained_ray_skipping_origin(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &Point2,
@@ -1957,7 +1979,7 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                 None => chord.forward_ray_winding_delta(point, direction_x, direction_y, policy)?,
             };
             match result {
-                Classification::Decided(delta) => winding += delta,
+                Classification::Decided(delta) => winding = add_ray_winding(winding, delta)?,
                 Classification::Uncertain(UncertaintyReason::Boundary) => {
                     return Ok(Classification::Decided(RetainedRayWinding::Boundary));
                 }
@@ -2021,7 +2043,7 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                 }
             };
             match result {
-                Classification::Decided(delta) => winding += delta,
+                Classification::Decided(delta) => winding = add_ray_winding(winding, delta)?,
                 Classification::Uncertain(UncertaintyReason::Boundary) => {
                     return Ok(Classification::Decided(RetainedRayWinding::Boundary));
                 }
@@ -2190,7 +2212,9 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                                     reversed,
                                     policy,
                                 )? {
-                                    Classification::Decided(delta) => winding += delta,
+                                    Classification::Decided(delta) => {
+                                        winding = add_ray_winding(winding, delta)?
+                                    }
                                     Classification::Uncertain(reason) => {
                                         return Ok(Classification::Uncertain(reason));
                                     }
@@ -2491,7 +2515,9 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                                 reversed,
                                 policy,
                             )? {
-                                Classification::Decided(delta) => winding += delta,
+                                Classification::Decided(delta) => {
+                                    winding = add_ray_winding(winding, delta)?
+                                }
                                 Classification::Uncertain(reason) => {
                                     return Ok(Classification::Uncertain(reason));
                                 }
@@ -2524,6 +2550,7 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
     )))
 }
 
+/// Compare the selected parameter values by refinement, propagating an undecided order.
 pub(super) fn retained_parameters_equal(
     first: &BezierParameter2,
     second: &BezierParameter2,
@@ -2534,6 +2561,7 @@ pub(super) fn retained_parameters_equal(
         .map(|order| order.map(|order| order == std::cmp::Ordering::Equal))
 }
 
+/// Compare the contact with the start and then the end of its retained range.
 pub(super) fn retained_curve_region_parameter_orders(
     parameter: &BezierParameter2,
     range: &CurveParameterRange2,
@@ -2546,6 +2574,7 @@ pub(super) fn retained_curve_region_parameter_orders(
         .map(|end| [start, end]))
 }
 
+/// Test closed-range membership using both comparisons in the retained parameter chart.
 pub(super) fn retained_curve_region_parameter_contains(
     parameter: &BezierParameter2,
     range: &CurveParameterRange2,
@@ -2558,12 +2587,14 @@ pub(super) fn retained_curve_region_parameter_contains(
     )
 }
 
+/// Express a native Bézier span as a rational Bézier with its exact controls and weights.
 pub(super) fn rationalize_retained_subcurve(
     curve: &BezierSubcurve2,
 ) -> CurveResult<RationalBezier2> {
     RationalBezier2::try_from_subcurve(curve)
 }
 
+/// Union the native fragment enclosures. An empty loop yields unsupported uncertainty.
 pub(super) fn native_loop_bounds(
     boundary_loop: &BezierBoundaryLoop2,
     policy: &CurveContext,
@@ -2579,6 +2610,7 @@ pub(super) fn native_loop_bounds(
     Classification::Decided(bounds)
 }
 
+/// Union the enclosures of the selected fragments. An empty loop has no query box.
 pub(super) fn retained_loop_query_bounds(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
@@ -2595,6 +2627,8 @@ pub(super) fn retained_loop_query_bounds(
     Classification::Decided(bounds)
 }
 
+/// Certify pairwise box separation by testing each new loop against earlier loops.
+/// Overlapping boxes decline this shortcut even when the curves themselves are disjoint.
 pub(super) fn retained_loops_have_pairwise_disjoint_bounds(
     boundary_loops: &[CurveRegionBoundaryLoop2],
     policy: &CurveContext,
@@ -2647,6 +2681,8 @@ pub(super) fn retained_loops_have_pairwise_disjoint_bounds(
     Classification::Decided(true)
 }
 
+/// Request an outer enclosure at zero additional refinement on the selected range.
+/// Materialized spans use the unit interval. A chord uses its local endpoint bounds.
 pub(crate) fn retained_fragment_query_bounds(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -2708,6 +2744,9 @@ pub(super) fn retained_bounds_may_intersect_forward_ray(
     !(all_side_negative || all_side_positive || all_behind)
 }
 
+/// Count oriented forward contacts for one native loop and apply its fill rule.
+/// A contact at the origin puts the query on the boundary. A span on the
+/// supporting line leaves this direction unresolved.
 pub(super) fn classify_point_with_ray(
     boundary_loop: &BezierBoundaryLoop2,
     point: &Point2,
@@ -2785,7 +2824,9 @@ pub(super) fn classify_point_with_ray(
                             match retained_line_contact_winding_delta(
                                 &contact, None, false, policy,
                             )? {
-                                Classification::Decided(delta) => winding += delta,
+                                Classification::Decided(delta) => {
+                                    winding = add_ray_winding(winding, delta)?
+                                }
                                 Classification::Uncertain(reason) => {
                                     return Ok(Classification::Uncertain(reason));
                                 }
@@ -2809,6 +2850,8 @@ pub(super) fn classify_point_with_ray(
     )))
 }
 
+/// Retain the hull if any control has positive, zero or unresolved forward projection.
+/// Strictly negative projections at every control exclude the hull from the forward ray.
 pub(super) fn control_points_may_be_ahead<'a>(
     controls: impl IntoIterator<Item = &'a Point2>,
     origin: &Point2,
@@ -2824,6 +2867,8 @@ pub(super) fn control_points_may_be_ahead<'a>(
     })
 }
 
+/// Return the common forward or backward ordering only if every control has
+/// the same strict projection sign. An empty control sequence supplies no order.
 pub(super) fn control_points_strict_order<'a>(
     controls: impl IntoIterator<Item = &'a Point2>,
     origin: &Point2,
@@ -2849,6 +2894,8 @@ pub(super) fn control_points_strict_order<'a>(
     order
 }
 
+/// Prune polynomial hulls behind the origin. A rational quadratic requires a common
+/// nonzero weight sign. General rational spans bypass the control-point filter.
 pub(super) fn subcurve_control_hull_may_be_ahead(
     curve: &BezierSubcurve2,
     origin: &Point2,
@@ -2885,6 +2932,8 @@ pub(super) fn subcurve_control_hull_may_be_ahead(
     }
 }
 
+/// Seek a uniform strict forward or backward order on the unit-span control hull.
+/// Rational quadratics need one weight sign and general rational spans decline.
 pub(super) fn subcurve_control_hull_strict_order(
     curve: &BezierSubcurve2,
     origin: &Point2,
@@ -2981,6 +3030,15 @@ pub(super) fn spatial_ray_winding_delta(
     i32::from(!at_end && after_positive) - i32::from(!at_start && before_positive)
 }
 
+/// Add an oriented crossing to the region’s signed counter. Propagate overflow
+/// as a topology error before any consumer applies a fill rule to the sum.
+pub(super) fn add_ray_winding(winding: i32, delta: i32) -> CurveResult<i32> {
+    winding.checked_add(delta).ok_or_else(|| {
+        CurveError::Topology("algebraic ray winding exceeds the region counter".into())
+    })
+}
+
+/// Apply nonzero or parity fill to a signed winding after boundary incidence has been handled.
 pub(super) fn winding_location(winding: i32, fill_rule: FillRule) -> ContourPointLocation {
     let inside = match fill_rule {
         FillRule::NonZero => winding != 0,
@@ -2993,6 +3051,9 @@ pub(super) fn winding_location(winding: i32, fill_rule: FillRule) -> ContourPoin
     }
 }
 
+/// Order a known supporting-line contact against the origin by one coordinate of
+/// its selected image. Use x for a nonvertical ray, otherwise y, and reverse the
+/// order for a negative direction component. A zero direction is invalid.
 pub(super) fn algebraic_contact_order_along_ray(
     curve: &BezierSubcurve2,
     parameter: &crate::BezierAlgebraicParameter2,
@@ -3035,12 +3096,77 @@ pub(super) fn algebraic_contact_order_along_ray(
     }))
 }
 
+/// An oriented supporting line and its retained direction for forward and side projections.
 pub(super) struct BezierRay2 {
+    /// Segment from the query to the query translated by the direction.
     pub(super) line: LineSeg2,
+    /// Horizontal component of the ray direction.
     pub(super) direction_x: Real,
+    /// Vertical component of the ray direction.
     pub(super) direction_y: Real,
 }
 
+impl BezierRay2 {
+    /// Construct a ray from a known nonzero displacement, retaining its components
+    /// for contact predicates that would otherwise subtract the endpoints again.
+    fn from_nonzero_direction(point: &Point2, direction_x: Real, direction_y: Real) -> Self {
+        let endpoint = Point2::new(point.x() + &direction_x, point.y() + &direction_y);
+        Self {
+            line: LineSeg2::try_new(point.clone(), endpoint)
+                .expect("exact ray direction is nonzero"),
+            direction_x,
+            direction_y,
+        }
+    }
+}
+
+/// Exhaust the preferred rays first. After a boundary or predicate degeneracy,
+/// try up to 2n + 1 distinct integral slopes above two for n fragments. At an
+/// off-boundary origin, each of the 2n endpoints can lie on at most one such
+/// line. Avoiding the endpoints removes collinear nonconstant straight spans
+/// as an obstruction. Other predicates can still decline the remaining rays.
+/// A resource failure stops both the direction search and any policy retry.
+pub(super) fn classify_with_ray_candidates(
+    point: &Point2,
+    fragment_count: usize,
+    preferred: &[BezierRay2],
+    mut classify: impl FnMut(&BezierRay2) -> CurveResult<Classification<ContourPointLocation>>,
+) -> CurveResult<Classification<ContourPointLocation>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    let mut preferred = preferred.iter();
+    let mut slopes = (3_u64..=u64::MAX).take(fragment_count.saturating_mul(2).saturating_add(1));
+    let mut direction_blocked = false;
+    let mut last_reason = UncertaintyReason::Boundary;
+    loop {
+        let additional;
+        let ray = if let Some(ray) = preferred.next() {
+            ray
+        } else if direction_blocked {
+            let Some(slope) = slopes.next() else { break };
+            additional = BezierRay2::from_nonzero_direction(point, Real::one(), Real::from(slope));
+            &additional
+        } else {
+            break;
+        };
+        match classification_after_work(classify(ray)?) {
+            Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+                direction_blocked |= matches!(
+                    reason,
+                    UncertaintyReason::Boundary | UncertaintyReason::Predicate
+                );
+                last_reason = reason;
+            }
+            result => return Ok(result),
+        }
+    }
+    Ok(Classification::Uncertain(last_reason))
+}
+
+/// Construct the ten preferred nonzero horizontal, vertical and oblique directions in query order.
 pub(super) fn ray_candidates(point: &Point2) -> Vec<BezierRay2> {
     let one = Real::one();
     let two = Real::from(2_i8);
@@ -3059,13 +3185,7 @@ pub(super) fn ray_candidates(point: &Point2) -> Vec<BezierRay2> {
     directions
         .into_iter()
         .map(|(direction_x, direction_y)| {
-            let endpoint = Point2::new(point.x() + &direction_x, point.y() + &direction_y);
-            BezierRay2 {
-                line: LineSeg2::try_new(point.clone(), endpoint)
-                    .expect("fixed exact ray directions are nonzero"),
-                direction_x,
-                direction_y,
-            }
+            BezierRay2::from_nonzero_direction(point, direction_x, direction_y)
         })
         .collect()
 }
@@ -3092,6 +3212,9 @@ pub(super) fn subcurve_query_bounds(
     }
 }
 
+/// Evaluate at the supplied scalar parameter. Polynomial spans evaluate directly.
+/// Rational spans classify denominator and policy failures. General rational
+/// evaluation accepts affine parameters outside the authored unit chart.
 pub(super) fn subcurve_point_at(
     curve: &BezierSubcurve2,
     parameter: Real,
@@ -3107,6 +3230,8 @@ pub(super) fn subcurve_point_at(
     }
 }
 
+/// Test incidence on the native span. For a cubic, lift the four controls with
+/// unit weights and use the rational incidence predicate. Failed lifting yields unsupported uncertainty.
 pub(super) fn subcurve_contains_point(
     curve: &BezierSubcurve2,
     point: &Point2,
@@ -3129,6 +3254,9 @@ pub(super) fn subcurve_contains_point(
     }
 }
 
+/// Return contacts with the supporting line, including tangency or coincidence.
+/// Polynomial spans can retry an unresolved contact using the supplied line direction.
+/// A retained circular conic uses its quadratic representative when available.
 pub(super) fn subcurve_relation_to_line_with_contacts(
     curve: &BezierSubcurve2,
     line: &LineSeg2,

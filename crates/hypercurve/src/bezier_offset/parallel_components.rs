@@ -1767,7 +1767,7 @@ pub(super) fn parameter_component_system(
 /// cells, then repeat on the two quotient equations. Preserve deduplicated overlaps
 /// and selected/excluded pairs with the residual system for further projection.
 /// Before any certified extraction, a declined search returns no system or the
-/// retained blocker. A reported work denial ends the extraction.
+/// retained blocker. A reported work or storage denial ends the extraction.
 pub(super) fn parameter_component_system_with_selector(
     equations: &[BivariatePolynomial; 2],
     selector: &ParameterComponentSelector2<'_>,
@@ -1820,10 +1820,8 @@ pub(super) fn parameter_component_system_with_selector(
                             break;
                         }
                         Classification::Decided(None) => {}
-                        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                            return Ok(Classification::Uncertain(
-                                UncertaintyReason::BudgetExhausted,
-                            ));
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
                         }
                         Classification::Uncertain(reason) => blocker = Some(reason),
                     }
@@ -1852,10 +1850,8 @@ pub(super) fn parameter_component_system_with_selector(
                         Classification::Decided(None) => {
                             blocker = Some(UncertaintyReason::Boundary)
                         }
-                        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                            return Ok(Classification::Uncertain(
-                                UncertaintyReason::BudgetExhausted,
-                            ));
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
                         }
                         Classification::Uncertain(reason) => blocker = Some(reason),
                     }
@@ -1964,7 +1960,8 @@ pub(super) fn certify_regular_implicit_parameter_component_with_selector(
     }
 }
 
-/// Certifies every exact factor of a reducible selected-branch component.
+/// Split a common component along detected selector boundaries and certify
+/// each resulting factor. Publish their combined evidence only if both succeed.
 ///
 /// A parallel-pair selector is piecewise: a selector boundary can vanish on
 /// one component while the remaining exact predicates still select or reject
@@ -2094,6 +2091,9 @@ pub(super) fn split_parameter_component_at_selector_boundary(
     Classification::Decided(None)
 }
 
+/// Attempt the finite-event cell proof for a strictly positive selector.
+/// Preserve successful evidence and resource failures. Otherwise try exact
+/// factor reduction before repeating the cell proof.
 pub(super) fn certify_regular_implicit_parameter_component(
     component: &BivariatePolynomial,
     branch: &BivariatePolynomial,
@@ -2108,11 +2108,7 @@ pub(super) fn certify_regular_implicit_parameter_component(
         policy,
         config,
     )?;
-    if matches!(
-        initial,
-        Classification::Decided(Some(_))
-            | Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-    ) {
+    if matches!(initial, Classification::Decided(Some(_))) || initial.is_resource_failure() {
         return Ok(initial);
     }
     certify_regular_implicit_parameter_component_fallback(
@@ -2125,6 +2121,10 @@ pub(super) fn certify_regular_implicit_parameter_component(
     )
 }
 
+/// A selector divisible by the entire component is zero there and selects no
+/// cells. Otherwise try removing repeated factors, then factors on which the
+/// selector vanishes, while retaining the original selector on every retry.
+/// A work or storage failure ends the search before an empty result can be issued.
 #[cold]
 #[inline(never)]
 pub(super) fn certify_regular_implicit_parameter_component_fallback(
@@ -2135,16 +2135,9 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
     config: CurveIntersectionResultantConfig,
     initial: Classification<Option<ParameterComponentEvidence2>>,
 ) -> CurveResult<Classification<Option<ParameterComponentEvidence2>>> {
-    if matches!(
-        initial,
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-    ) {
+    let initial = crate::policy::classification_after_work(initial);
+    if initial.is_resource_failure() {
         return Ok(initial);
-    }
-    if hypersolve::work_budget::exhaustion().is_some() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
     }
     if divide_bivariate_polynomial_exact(branch, component).is_some() {
         return Ok(Classification::Decided(Some(
@@ -2167,11 +2160,7 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
             policy,
             config,
         )?;
-        if matches!(
-            fallback,
-            Classification::Decided(Some(_))
-                | Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-        ) {
+        if matches!(fallback, Classification::Decided(Some(_))) || fallback.is_resource_failure() {
             return Ok(fallback);
         }
         multiplicity_reduced = Some(reduced);
@@ -2181,10 +2170,8 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
     match bivariate_system_has_positive_dimensional_relation(support, branch, policy)? {
         Classification::Decided(true) => {}
         Classification::Decided(false) => return Ok(fallback),
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
         }
         // The gate is only an optimization. A capped equality decision must
         // not suppress the exact component extractor that the prior path ran.
@@ -2212,11 +2199,7 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
         policy,
         config,
     )?;
-    if matches!(
-        fallback,
-        Classification::Decided(Some(_))
-            | Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-    ) {
+    if matches!(fallback, Classification::Decided(Some(_))) || fallback.is_resource_failure() {
         return Ok(fallback);
     }
 

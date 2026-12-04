@@ -16068,3 +16068,189 @@ fn retained_ray_winding_preserves_an_identically_zero_incidence_fiber() {
         );
     }
 }
+
+/// A simple loop surrounds the origin once and places a radial edge on each
+/// of the preferred rays. Its connectors run through disjoint angular sectors.
+/// Traversing that loop twice distinguishes parity fill from nonzero fill.
+#[test]
+fn point_location_finds_a_ray_beyond_the_fixed_directions() {
+    let directions = [
+        (1, 0),
+        (2, 1),
+        (1, 2),
+        (1, 3),
+        (1, 4),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-2, -1),
+        (-1, -2),
+        (0, -1),
+        (1, -1),
+    ];
+    let vertices: Vec<_> = directions
+        .into_iter()
+        .flat_map(|(x, y)| [p(x, y), p(2 * x, 2 * y)])
+        .collect();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let native = BezierBoundaryLoop2 {
+            fragments: vertices
+                .iter()
+                .zip(vertices.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+                        LineSeg2::try_new(a.clone(), b.clone()).unwrap(),
+                    ))
+                })
+                .collect(),
+        };
+        let doubled = BezierBoundaryLoop2 {
+            fragments: [native.fragments(), native.fragments()].concat(),
+        };
+        for (boundary, parity_inside) in [(&native, true), (&doubled, false)] {
+            let retained = CurveRegionBoundaryLoop2::from(boundary.clone());
+            for fill in [FillRule::NonZero, FillRule::EvenOdd] {
+                let center = if parity_inside || fill == FillRule::NonZero {
+                    ContourPointLocation::Inside
+                } else {
+                    ContourPointLocation::Outside
+                };
+                for (query, expected) in [
+                    (p(0, 0), center),
+                    (p(1, 2), ContourPointLocation::Boundary),
+                    (p(3, 7), ContourPointLocation::Outside),
+                ] {
+                    assert_eq!(
+                        classify_point_against_native_loop_after_bounds_with_fill_rule(
+                            boundary, &query, fill, &policy
+                        )
+                        .unwrap(),
+                        Classification::Decided(expected)
+                    );
+                    assert_eq!(
+                        classify_point_against_retained_loop_with_fill_rule(
+                            &retained, &query, fill, &policy
+                        )
+                        .unwrap(),
+                        Classification::Decided(expected)
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A denied search terminates on the failing direction. Storage failure and
+/// an exhausted shared scope both take precedence over trying another ray.
+#[test]
+fn point_location_ray_search_preserves_resource_failures() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let origin = p(0, 0);
+    let rays = ray_candidates(&origin);
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        let mut count = 0;
+        let answer = classify_with_ray_candidates(&origin, 1, &rays, |_| {
+            count += 1;
+            Ok(Classification::Uncertain(if count == 1 {
+                UncertaintyReason::Boundary
+            } else {
+                reason
+            }))
+        })
+        .unwrap();
+        assert_eq!(answer, Classification::Uncertain(reason));
+        assert_eq!(count, 2);
+    }
+    let denied = with_budget(
+        crate::WorkBudget {
+            refinements: 0,
+            promotions: 0,
+        },
+        || {
+            let result = classify_with_ray_candidates(&origin, 1, &rays, |_| {
+                consume(crate::WorkKind::RootRefinement, 1).unwrap_err();
+                Ok(Classification::Decided(ContourPointLocation::Outside))
+            })
+            .unwrap();
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            let already_denied = classify_with_ray_candidates(&origin, 1, &rays, |_| {
+                panic!("a denied scope must not start another direction")
+            })
+            .unwrap();
+            assert_eq!(already_denied, result);
+        },
+    );
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        crate::WorkKind::RootRefinement
+    );
+    assert_eq!(
+        classify_with_ray_candidates(&origin, 1, &rays, |_| {
+            Ok(Classification::Decided(ContourPointLocation::Inside))
+        })
+        .unwrap(),
+        Classification::Decided(ContourPointLocation::Inside)
+    );
+}
+
+/// Loop-box rejection and exact vertex incidence must preserve an outstanding
+/// work refusal. The same loop and queries remain usable after the scope ends.
+#[test]
+fn point_location_fast_paths_preserve_denial_and_retry() {
+    use hypersolve::work_budget::{consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = selected_fillet_disjoint_square(&policy);
+        for (query, expected) in [
+            (p(0, 0), ContourPointLocation::Outside),
+            (p(4, 4), ContourPointLocation::Boundary),
+        ] {
+            let query = CurvePoint2::from(query);
+            let locate = || {
+                classify_point_evidence_against_retained_loop(&region, 0, &query, &policy).unwrap()
+            };
+            let denied = with_budget(
+                crate::WorkBudget {
+                    refinements: 0,
+                    promotions: 0,
+                },
+                || {
+                    consume(crate::WorkKind::RootRefinement, 1).unwrap_err();
+                    assert_eq!(
+                        locate(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::RootRefinement
+            );
+            assert_eq!(locate(), Classification::Decided(expected));
+        }
+    }
+}
+
+/// Winding addition accepts both representable endpoints and diagnoses a
+/// crossing beyond either endpoint before a wrapped value reaches fill rules.
+#[test]
+fn point_location_winding_checks_both_counter_limits() {
+    for (start, delta, expected) in [
+        (i32::MAX - 1, 1, i32::MAX),
+        (i32::MIN + 1, -1, i32::MIN),
+        (i32::MAX, i32::MIN, -1),
+    ] {
+        assert_eq!(add_ray_winding(start, delta).unwrap(), expected);
+    }
+    for (start, delta) in [(i32::MAX, 1), (i32::MIN, -1)] {
+        assert!(matches!(
+            add_ray_winding(start, delta),
+            Err(CurveError::Topology(_))
+        ));
+    }
+}

@@ -139,7 +139,7 @@ fn prepared_point_ray_winding(
                 _ => return Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
             };
             match delta {
-                Classification::Decided(delta) => winding += delta,
+                Classification::Decided(delta) => winding = add_ray_winding(winding, delta)?,
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
@@ -172,10 +172,8 @@ pub(super) fn point_evidence_loop_winding(
             policy,
         )? {
             decided @ Classification::Decided(_) => return Ok(decided),
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(last) => reason = last,
         }
@@ -227,10 +225,8 @@ impl CurveRegion2 {
                 policy,
             )? {
                 decided @ Classification::Decided(_) => return Ok(decided),
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => {}
             }

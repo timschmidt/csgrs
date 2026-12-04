@@ -1,3 +1,5 @@
+//! Exact scalar and dyadic checks for first derivatives, retained domains and Jacobian replay.
+
 #![cfg(feature = "expression-program")]
 use hyperreal::Real;
 use hypersolve::{
@@ -8,16 +10,20 @@ use hypersolve::{
     },
     work_budget::CancellationToken,
 };
+/// Give each independent graph operation one million definition entries and 100 million work units.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Construct the first fixture variable independently of its binding or derivative column.
 fn x() -> Expr {
     Expr::anonymous_symbol(SymbolId(0))
 }
+/// Compile the requested roots in the supplied binding order with fresh graph limits.
 fn compile(source: &[Expr], variables: &[SymbolId]) -> ExpressionProgram {
     ExpressionProgram::compile(source, variables, &mut budget()).unwrap()
 }
 
+/// Check two polynomial outputs and four column-major partials on an integer grid, then differentiate again.
 #[test]
 fn polynomial_partials_have_independent_integer_expectations_and_compose() {
     let y = || Expr::anonymous_symbol(SymbolId(1));
@@ -71,6 +77,7 @@ fn polynomial_partials_have_independent_integer_expectations_and_compose() {
     );
 }
 
+/// Evaluate elementary derivative rules at zero, including exponents at both ends of the signed range.
 #[test]
 fn all_operator_rules_and_extreme_powers_have_exact_partial_values() {
     let cases = vec![
@@ -114,12 +121,13 @@ fn all_operator_rules_and_extreme_powers_have_exact_partial_values() {
     }
 }
 
+/// Zero partials retain evaluation of the source, including its scalar domain errors. Constant boundary values survive when defined.
 #[test]
 fn original_domain_guards_survive_identically_zero_partials() {
-    for (source, excluded) in [
-        (x().powi(0), 0),
-        (Expr::int(0) * x().ln(), -1),
-        (x().sqrt(), -1),
+    for (source, excluded, cause) in [
+        (x().powi(0), 0, hyperreal::Problem::NotANumber),
+        (Expr::int(0) * x().ln(), -1, hyperreal::Problem::NotANumber),
+        (x().sqrt(), -1, hyperreal::Problem::SqrtNegative),
     ] {
         let program = compile(&[source], &[SymbolId(0), SymbolId(1)]);
         let jacobian = program.jacobian(&[SymbolId(1)], &mut budget()).unwrap();
@@ -130,18 +138,24 @@ fn original_domain_guards_survive_identically_zero_partials() {
                 .unwrap()[1],
             Real::zero()
         );
-        assert!(matches!(
-            jacobian
-                .program()
-                .eval_real(&[excluded.into(), 0.into()], &mut budget()),
-            Err(ExpressionError::Scalar { .. })
+        let args = [excluded.into(), 0.into()];
+        let Err(ExpressionError::Scalar {
+            node: original,
+            source,
+        }) = program.eval_real(&args, &mut budget())
+        else {
+            panic!("the original expression must fail at its domain guard")
+        };
+        assert_eq!(source, cause);
+        assert!(matches!(jacobian.program().eval_real(&args, &mut budget()),
+            Err(ExpressionError::Scalar { node, source }) if node == original && source == cause
         ));
     }
     let program = compile(&[x().powi(0)], &[SymbolId(0)]);
     let jacobian = program.jacobian(&[SymbolId(0)], &mut budget()).unwrap();
     assert!(matches!(
         jacobian.program().eval_real(&[Real::zero()], &mut budget()),
-        Err(ExpressionError::Scalar { .. })
+        Err(ExpressionError::Scalar { node, source: hyperreal::Problem::NotANumber }) if node == program.definition().outputs[0]
     ));
     for source in [
         Expr::int(0).sqrt(),
@@ -164,10 +178,11 @@ fn original_domain_guards_survive_identically_zero_partials() {
         .unwrap();
     assert!(matches!(
         jacobian.program().eval_real(&[Real::zero()], &mut budget()),
-        Err(ExpressionError::Scalar { .. })
+        Err(ExpressionError::Scalar { node, source: hyperreal::Problem::SqrtNegative }) if node == jacobian.source().definition().outputs[0]
     ));
 }
 
+/// Check graph size and exact values for repeated squaring and 20,000 negations on a 128 KiB worker stack.
 #[test]
 fn shared_source_graphs_expand_linearly_and_deep_graphs_use_a_small_stack() {
     std::thread::Builder::new()
@@ -228,6 +243,7 @@ fn shared_source_graphs_expand_linearly_and_deep_graphs_use_a_small_stack() {
         .unwrap();
 }
 
+/// Exercise column selection, empty roots, graph limits, cancellation and reconstruction from retained source data.
 #[test]
 fn bindings_empty_columns_limits_cancellation_and_replay_are_checked() {
     let source = compile(&[x().sin() + x().powi(3)], &[SymbolId(0)]);
@@ -306,6 +322,7 @@ fn bindings_empty_columns_limits_cancellation_and_replay_are_checked() {
 }
 
 #[cfg(feature = "interval-program")]
+/// Check affine and polynomial derivative enclosures against exact extrema and require the zero-power source guard.
 #[test]
 fn interval_jacobian_has_independent_affine_entries_and_retained_guards() {
     use hyperinterval::{DyadicBudget, DyadicInterval};
@@ -356,13 +373,15 @@ fn interval_jacobian_has_independent_affine_entries_and_retained_guards() {
             &mut budget(),
             &mut DyadicBudget::new(16_384, 1_000_000_000)
         ),
-        Err(ExpressionError::DomainNotCertified { .. })
+        Err(ExpressionError::DomainNotCertified { node }) if node == source.definition().outputs[0]
     ));
 }
 
 #[cfg(feature = "serde")]
+/// Regenerate a Jacobian in a fresh process from its source and variables, then check that changing source outputs changes replay.
 #[test]
 fn fresh_process_replay_regenerates_partials_from_source_and_variables() {
+    /// Carries the source definition and derivative variable order to the replay child.
     const KEY: &str = "HYPERSOLVE_JACOBIAN_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (definition, variables): (ExpressionDefinition, Vec<SymbolId>) =
@@ -435,16 +454,20 @@ fn fresh_process_replay_regenerates_partials_from_source_and_variables() {
 }
 
 #[cfg(feature = "interval-program")]
+/// Dyadic certificates for differentiability with respect to the selected variables on a closed box.
 mod regularity {
     use super::*;
     use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
+    /// Provide fresh dyadic bit and work limits for one enclosure.
     fn arithmetic() -> DyadicBudget {
         DyadicBudget::new(16_384, 1_000_000_000_000)
     }
+    /// Construct a closed interval with integer endpoints on the scale-zero dyadic grid.
     fn d(a: i64, b: i64) -> DyadicInterval {
         DyadicInterval::new(a.into(), b.into(), 0).unwrap()
     }
 
+    /// Touch a derivative singularity in an active variable and certify the same closed input with no active columns.
     #[test]
     fn strict_active_primitive_domains_are_distinct_from_time_continuity() {
         for (expression, boundary, interior) in [
@@ -480,7 +503,7 @@ mod regularity {
                     &mut budget(),
                     &mut arithmetic()
                 ),
-                Err(ExpressionError::RegularityNotCertified { .. })
+                Err(ExpressionError::RegularityNotCertified { node }) if node == source.definition().outputs[0]
             ));
             assert!(
                 active
@@ -516,12 +539,12 @@ mod regularity {
         assert!(matches!(
             source.enclose_regular(&[d(-2, -1)], -32, &mut budget(), &mut arithmetic()),
             Err(ExpressionError::Enclosure {
-                source: IntervalError::EmptyDomain,
-                ..
-            })
+                source: IntervalError::EmptyDomain, node
+            }) if node == source.source().definition().outputs[0]
         ));
     }
 
+    /// Check the regular cubic certificate, exact graph and scalar work limits, retry, input ownership and empty boxes.
     #[test]
     fn regular_jacobian_retains_domains_values_limits_and_retry() {
         let source = compile(&[x().powi(3) + Expr::int(2) * x()], &[SymbolId(0)]);
@@ -556,16 +579,18 @@ mod regularity {
             ),
             Err(ExpressionError::WorkExhausted)
         ));
-        assert!(
-            jacobian
-                .enclose_regular(
-                    &inputs,
-                    -32,
-                    &mut budget(),
-                    &mut DyadicBudget::new(16_384, sw - 1)
-                )
-                .is_err()
-        );
+        assert!(matches!(
+            jacobian.enclose_regular(
+                &inputs,
+                -32,
+                &mut budget(),
+                &mut DyadicBudget::new(16_384, sw - 1)
+            ),
+            Err(ExpressionError::Enclosure {
+                source: IntervalError::WorkExhausted,
+                ..
+            })
+        ));
         let token = CancellationToken::new();
         token.cancel();
         let mut cancelled = budget();
@@ -593,7 +618,10 @@ mod regularity {
         assert_eq!(proof.arguments(), inputs);
         assert!(matches!(
             jacobian.enclose_regular(&[], -32, &mut budget(), &mut arithmetic()),
-            Err(ExpressionError::BindingCount { .. })
+            Err(ExpressionError::BindingCount {
+                expected: 1,
+                actual: 0
+            })
         ));
         let empty = jacobian
             .enclose_regular(

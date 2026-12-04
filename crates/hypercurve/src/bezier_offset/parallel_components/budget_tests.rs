@@ -328,3 +328,42 @@ fn fiber_exclusion_preserves_denial_and_retries() {
         );
     }
 }
+
+/// A selector that vanishes along its component normally selects nothing. A
+/// failed cell-storage allocation must reach the caller before that shortcut.
+#[test]
+fn implicit_component_fallback_preserves_storage_denial() {
+    let component = polynomial(&[&[], &[1]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for axis in [
+            CurveResultantParameter::First,
+            CurveResultantParameter::Second,
+        ] {
+            let certify = |initial| {
+                certify_regular_implicit_parameter_component_fallback(
+                    &component,
+                    &component,
+                    axis,
+                    &policy,
+                    Default::default(),
+                    initial,
+                )
+                .unwrap()
+            };
+            assert!(matches!(
+                certify(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                )),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            let Classification::Decided(Some(evidence)) = certify(Classification::Decided(None))
+            else {
+                panic!("the strictly positive selector has no selected points on its zero set")
+            };
+            assert!(evidence.overlaps.is_empty());
+            assert!(evidence.component_overlaps.is_empty());
+            assert!(evidence.component_pairs.is_empty());
+            assert_eq!(evidence.selected_component_pair_count, 0);
+        }
+    }
+}
