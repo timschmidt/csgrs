@@ -63,9 +63,10 @@ The driver records exact results, tool versions, source-independent corpus and
 module hashes, dependency closure, and generated-code inspection. The whole
 module must have no imports, `memory.grow`, or floating arithmetic/conversion;
 bit reinterpretation is allowed. The driver first assembles and disassembles a
-control module containing scalar arithmetic, SIMD arithmetic and conversions
-in both directions. It checks that the scanner identifies the exact instructions
-and accepts integer SIMD and same-width bit transfers. This finite corpus
+controls containing scalar arithmetic, standard and relaxed SIMD, conversions
+in both directions, an import and a memory-growth instruction. The scanner
+checks each client’s restrictions against the disassembly. Export names can
+contain the same spellings. Integer SIMD and same-width bit transfers are allowed. This finite corpus
 qualifies the listed platforms. Exhaustive binary64 behavior, timing and other
 targets require separate evidence.
 The root progress ledger records the actual compiler/runtime versions and scope.

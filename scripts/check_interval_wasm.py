@@ -2,7 +2,7 @@
 """Execute exact interval conformance clients in a real WebAssembly runtime.
 
 Requires Python, Node with WebAssembly BigInt support, the selected Rust WASM
-target, and Binaryen's wasm-dis. All generated artifacts stay in --output.
+target, and Binaryen's wasm-as and wasm-dis. All generated artifacts stay in --output.
 """
 
 import argparse
@@ -16,14 +16,16 @@ import subprocess
 import time
 
 
-def floating_operations(assembly):
-    """List floating arithmetic opcodes in folded Binaryen text, ignoring bit transfers."""
+def forbidden_operations(assembly, *, imports, memory_growth):
+    """Find numeric opcodes and selected module restrictions in folded wasm-dis output."""
     # wasm-dis emits folded instructions. Skip quoted names and data, which
     # can themselves contain text that looks like an instruction.
-    tokens = re.finditer(r'"(?:\\.|[^"\\])*"|;;[^\n]*|\(([if]\d+(?:x\d+)?)\.([a-z][a-z0-9_]*)(?=[\s)])', assembly)
+    tokens = re.finditer(r'"(?:\\.|[^"\\])*"|;;[^\n]*|\((import|memory\.grow)(?=[\s)])|\(([if]\d+(?:x\d+)?)\.([a-z][a-z0-9_]*)(?=[\s)])', assembly)
     forbidden = set()
     for token in tokens:
-        shape, operation = token.groups()
+        restriction, shape, operation = token.groups()
+        if (restriction == "import" and imports) or (restriction == "memory.grow" and memory_growth):
+            forbidden.add(restriction)
         if shape is None:
             continue
         opcode = f"{shape}.{operation}"
@@ -34,6 +36,11 @@ def floating_operations(assembly):
         if shape.startswith("f") or re.search(r"_f\d+(?:x\d+)?(?:_|$)", operation):
             forbidden.add(opcode)
     return sorted(forbidden)
+
+
+def floating_operations(assembly):
+    """List floating opcodes other than admitted bit transfers, independently of imports and growth."""
+    return forbidden_operations(assembly, imports=False, memory_growth=False)
 
 
 def main():
@@ -64,13 +71,25 @@ def main():
             raise SystemExit(f"{name} failed; see {output / (name + '.log')} and its .stderr.log")
 
     run("compiler", ["rustc", f"+{args.toolchain}", "-vV"])
-    control = output / "codegen-control.wasm"
-    run("assemble-codegen-control", ["wasm-as", "--enable-simd", str(client / "codegen-control.wat"), "-o", str(control)])
-    control_wat = output / "codegen-control.wat"
-    run("disassemble-codegen-control", ["wasm-dis", str(control), "-o", str(control_wat)])
-    detected = floating_operations(control_wat.read_text())
-    if detected != ["f32.add", "f32x4.add", "f64x2.convert_low_i32x4_s", "i32x4.trunc_sat_f64x2_s_zero"]:
-        raise SystemExit(f"Unexpected floating operations in the codegen control: {detected}")
+    def assemble_control(name, *features):
+        """Return folded Binaryen text for the assembled control, using the release disassembler."""
+        binary = output / f"{name}.wasm"
+        text = output / f"{name}.wat"
+        run(f"assemble-{name}", ["wasm-as", *features, str(client / f"{name}.wat"), "-o", str(binary)])
+        run(f"disassemble-{name}", ["wasm-dis", str(binary), "-o", str(text)])
+        return text.read_text()
+
+    control = assemble_control("codegen-control", "--enable-simd", "--enable-relaxed-simd")
+    detected = forbidden_operations(control, imports=True, memory_growth=True)
+    expected = ["f32.add", "f32x4.add", "f64x2.convert_low_i32x4_s", "f64x2.relaxed_madd",
+                "i32x4.relaxed_trunc_f32x4_s", "i32x4.trunc_sat_f64x2_s_zero"]
+    if detected != expected:
+        raise SystemExit(f"Unexpected operations in the codegen control: {detected}")
+    control = assemble_control("codegen-memory-control")
+    if (forbidden_operations(control, imports=True, memory_growth=False) != ["import"]
+            or forbidden_operations(control, imports=False, memory_growth=True) != ["memory.grow"]
+            or floating_operations(control)):
+        raise SystemExit("The codegen control must distinguish imports and memory growth")
     run("oracle", ["python3", str(client / "oracle.py"), str(output / "corpus.json")])
     run("build", ["cargo", f"+{args.toolchain}", "build", "--locked", "--release", "--manifest-path", str(client / "Cargo.toml"), "--target", target, *ieee])
     run("lint", ["cargo", f"+{args.toolchain}", "clippy", "--locked", "--manifest-path", str(client / "Cargo.toml"), "--target", target, *ieee, "--", "-D", "warnings"])
@@ -79,8 +98,8 @@ def main():
     run("execute", ["node", str(client / "check.mjs"), str(binary), str(output / "corpus.json"), *runtime])
     run("disassemble", ["wasm-dis", str(binary), "-o", str(output / "module.wat")])
     assembly = (output / "module.wat").read_text()
-    forbidden = floating_operations(assembly)
-    if forbidden or "memory.grow" in assembly or "(import " in assembly:
+    forbidden = forbidden_operations(assembly, imports=True, memory_growth=True)
+    if forbidden:
         raise SystemExit(f"Unexpected arithmetic, allocation/import path: {forbidden}")
     run("guest-stack", ["node", str(client / "stack.mjs"), str(binary), str(output / "module.wat"), str(output / "corpus.json")])
     run("dependencies", ["cargo", f"+{args.toolchain}", "tree", "--locked", "--manifest-path", str(client / "Cargo.toml"), "--edges", "normal", "--prefix", "none", "--target", target, *ieee])
@@ -105,7 +124,7 @@ def main():
     fixed_wat = output / "fixed-lattice.wat"
     run("fixed-lattice-disassemble", ["wasm-dis", str(fixed_binary), "-o", str(fixed_wat)])
     fixed_assembly = fixed_wat.read_text()
-    if floating_operations(fixed_assembly) or "memory.grow" in fixed_assembly:
+    if forbidden_operations(fixed_assembly, imports=False, memory_growth=True):
         raise SystemExit("Unexpected floating arithmetic or memory growth in fixed lattice client")
     run("fixed-lattice-execute", ["node", str(fixed / "check.mjs"), str(fixed_binary)], timeout=60)
     dyadic_manifest = root / "crates/hyperinterval/conformance/wasm-dyadic/Cargo.toml"
@@ -116,8 +135,8 @@ def main():
     run("dyadic-execute", ["node", str(client / "check.mjs"), str(dyadic_binary), str(output / "corpus.json"), "--egress", *runtime])
     run("dyadic-disassemble", ["wasm-dis", str(dyadic_binary), "-o", str(output / "dyadic.wat")])
     dyadic_assembly = (output / "dyadic.wat").read_text()
-    dyadic_floating = floating_operations(dyadic_assembly)
-    if dyadic_floating or (not runtime and "(import " in dyadic_assembly):
+    dyadic_floating = forbidden_operations(dyadic_assembly, imports=not runtime, memory_growth=False)
+    if dyadic_floating:
         raise SystemExit(f"Unexpected dyadic floating arithmetic or imports: {dyadic_floating}")
     report = json.loads((output / "execute.log").read_text())
     report.update({"toolchain": args.toolchain, "target": target, "codegen_control": detected,
