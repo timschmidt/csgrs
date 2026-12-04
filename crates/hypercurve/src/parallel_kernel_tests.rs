@@ -219,7 +219,8 @@ fn exact_parallel_point_incidence_rejects_the_opposite_normal_branch() {
 }
 
 /// An offset equal to zero through the angle-addition identity leaves strict incidence
-/// unresolved. Terminal equality locates the midpoint on the source segment.
+/// unresolved. The approximate receipt records the terminal equality used to locate
+/// the midpoint on the source segment.
 #[test]
 fn parallel_point_incidence_uses_approximate_512_only_as_a_terminal_decision() {
     let undecidable_zero = terminally_unresolved_zero();
@@ -236,15 +237,20 @@ fn parallel_point_incidence_uses_approximate_512_only_as_a_terminal_decision() {
             crate::UncertaintyReason::RealSign
         ))
     );
+    let outcome =
+        crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
+            parallel.point_incidence(&p(1, 0), &CurveParameterRange2::unit(), policy)
+        })
+        .unwrap();
     assert_eq!(
-        parallel.point_incidence(
-            &p(1, 0),
-            &CurveParameterRange2::unit(),
-            &CurveContext::APPROXIMATE_512
-        ),
-        Ok(Classification::Decided(
-            BezierParallelIncidence2::Parameters(vec![BezierParameter2::Exact(q(1, 2))])
-        ))
+        outcome.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
+    assert_eq!(
+        outcome.value,
+        Classification::Decided(BezierParallelIncidence2::Parameters(vec![
+            BezierParameter2::Exact(q(1, 2))
+        ]))
     );
 }
 

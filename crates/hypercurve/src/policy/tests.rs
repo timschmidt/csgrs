@@ -11,7 +11,7 @@ use super::{
     PolicyEvaluationCache, preview_tolerance, resolve_cached_classification,
     resolve_cached_evaluation, resolve_certified_operation,
 };
-use crate::{Classification, UncertaintyReason};
+use crate::{Classification, Point2, UncertaintyReason};
 
 #[test]
 /// Storage failure must stop both policies after one attempt and leave room for a successful retry.
@@ -373,6 +373,50 @@ fn strict_predicate_pass_retains_certified_object_policy_until_a_terminal_is_con
     })
     .unwrap();
     assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
+}
+
+/// A terminal-qualified decision on this thread must keep its own receipt while
+/// an independent, exactly constructed fiber remains available to a strict evaluator.
+#[test]
+fn completed_incidence_observation_leaves_an_independent_fiber_strictly_replayable() {
+    let context = CurveContext::APPROXIMATE_512;
+    let zero = crate::test_support::terminally_unresolved_zero();
+    let result = super::resolve_certified_value(&context, |policy| {
+        crate::classify::real_sign(&zero, policy)
+    });
+    assert_eq!(result.value, Some(RealSign::Zero));
+    assert_eq!(result.certainty, CurveCertainty::Approximate512Consumed);
+
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let fiber =
+        crate::bezier_offset::degree_nine_selected_fiber_parameter_for_test(half, 64, &context);
+    let parameter = crate::CurveParameter2::from_selected_fiber(fiber);
+    let line = crate::Curve2::from(crate::LineSeg2::try_new(pt!(0, 0), pt!(4, 0)).unwrap());
+    let evaluated = line
+        .point_at_with_policy(&parameter, &CurveContext::STRICT)
+        .unwrap();
+    assert_eq!(evaluated.certainty, CurveCertainty::Certified);
+}
+
+/// A preview invoked after a terminal shares its enclosing receipt, including
+/// when the preview callback exits with an error. A standalone preview restores
+/// the previous thread state when it returns.
+#[test]
+fn preview_preserves_its_parent_receipt_and_scopes_standalone_terminals() {
+    let context = CurveContext::APPROXIMATE_512;
+    let preview = CurvePreviewOptions::try_approximate_512(0.0, 0.0).unwrap();
+    let parent = super::resolve_certified_value(&context, |policy| {
+        policy.observe_approximate_512();
+        preview.evaluate(|| {
+            let inner = principal_context();
+            assert_eq!(inner.retained_object_policy(), inner);
+            Err::<(), _>("preview error")
+        })
+    });
+    assert_eq!(parent.value, Err("preview error"));
+    assert_eq!(parent.certainty, CurveCertainty::Approximate512Consumed);
+    preview.evaluate(|| principal_context().observe_approximate_512());
+    assert_eq!(context.retained_object_policy(), CurveContext::STRICT);
 }
 
 #[test]

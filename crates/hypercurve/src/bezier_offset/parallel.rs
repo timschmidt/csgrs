@@ -271,6 +271,9 @@ impl BezierParallel2 {
         })
     }
 
+    /// Orient the primitive hodograph on an already regular open cell by evaluating
+    /// its common factor at a certified interior parameter. Reversing traversal leaves
+    /// the increasing-source tangent direction unchanged.
     pub(super) fn source_oriented_regularized_tangent_field(
         &self,
         range: &CurveParameterRange2,
@@ -281,13 +284,19 @@ impl BezierParallel2 {
         self.source_oriented_regularized_tangent_field_at_interior(&interior, &strict)
     }
 
-    /// A finite cell may share its normal field with an incident extension
-    /// only when that extension stays on the same regular source sheet.
-    pub(super) fn source_tangent_field_in_regular_domain(
+    /// Select the source tangent field needed for incidence on this offset. A known
+    /// zero distance uses coordinate equality directly. For other distances, a
+    /// nonempty ray can use the finite cell's cancelled field only if their tangent
+    /// orientations agree at its anchor and throughout the open extension.
+    /// The caller supplies the ray's pole and stationarity barriers.
+    pub(super) fn source_tangent_field_for_offset_incidence(
         &self,
         domain: CurveParameterDomain2<'_>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Arc<BezierAnalyticParallelTangentField2>>>> {
+        if self.distance().zero_status() == ZeroKnowledge::Zero {
+            return Ok(Classification::Decided(None));
+        }
         let field = decided!(
             self.source_oriented_regularized_tangent_field(domain.finite, policy)?,
             Ok
@@ -335,6 +344,10 @@ impl BezierParallel2 {
         }
     }
 
+    /// Reuse an exact hodograph factorization across signed offsets of this source.
+    /// A nonconstant common factor selects the forward or reversed primitive field at
+    /// the interior sample. If monic GCD normalization is unavailable, try a certified
+    /// constant tangent direction. An unresolved factorization remains retryable.
     pub(super) fn source_oriented_regularized_tangent_field_at_interior(
         &self,
         interior: &Real,
@@ -1151,8 +1164,8 @@ impl BezierParallel2 {
     /// Returns complete exact point incidence on the requested finite range.
     ///
     /// Roots remain in the original support chart, including exterior and
-    /// selected endpoint ranges. Source poles are excluded on this range;
-    /// zero displacement needs no source normal.
+    /// selected endpoint ranges. A vanishing source weight anywhere on the finite
+    /// range yields boundary uncertainty. Zero displacement needs no source normal.
     ///
     /// For a rational source `P=(X/W,Y/W)` with homogeneous tangent numerator
     /// `H`, a point `C` lies on one of the two unsigned parallels exactly when
@@ -1171,6 +1184,8 @@ impl BezierParallel2 {
         self.point_incidence_in_domain(point, CurveParameterDomain2::new(range, None), policy)
     }
 
+    /// Search the finite range and any caller-supplied incident ray. For nonzero
+    /// displacement, use the source hodograph to select the signed normal sheet.
     pub(super) fn point_incidence_in_domain(
         &self,
         point: &Point2,
@@ -1180,6 +1195,10 @@ impl BezierParallel2 {
         self.point_incidence_with_tangent_field(point, domain, None, policy)
     }
 
+    /// Check the finite weight guard before solving for the source parameters.
+    /// At zero displacement solve coordinate equality. Otherwise use the supplied
+    /// oriented tangent field (or the original hodograph) to filter unsigned
+    /// candidates by regularity and signed normal side.
     pub(super) fn point_incidence_with_tangent_field(
         &self,
         point: &Point2,
@@ -1248,6 +1267,10 @@ impl BezierParallel2 {
             common_polynomial_roots(orthogonality, distance_relation, domain, policy)?,
             Ok
         );
+
+        if matches!(&incidence, BezierParallelIncidence2::Parameters(roots) if roots.is_empty()) {
+            return Ok(Classification::Decided(incidence));
+        }
 
         let orientation = polynomial_subtract(
             &polynomial_multiply(&delta_y, tangent_x),
@@ -1422,8 +1445,9 @@ impl BezierParallel2 {
     /// routes overlap. Only `Decided(Continue(()))` proves a complete visit;
     /// uncertainty leaves certified witnesses but does not prove exhaustiveness.
     /// `regular_domain` selects the normal of an owned regular source cell,
-    /// including its one-sided endpoint limits. Incident extensions must still
-    /// certify that they stay on this cell's source-normal sheet.
+    /// including its one-sided endpoint limits. A nonzero offset requires its
+    /// extension to stay on the selected source-normal sheet. A known zero
+    /// displacement uses the source coordinates within the supplied barriers.
     pub(crate) fn visit_point_incidence_evidence(
         &self,
         point: &CurvePoint2,
@@ -1449,7 +1473,7 @@ impl BezierParallel2 {
         );
         let frame = || {
             if regular_domain {
-                self.source_tangent_field_in_regular_domain(domain, policy)
+                self.source_tangent_field_for_offset_incidence(domain, policy)
             } else {
                 Ok(Classification::Decided(None))
             }

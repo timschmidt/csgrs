@@ -34,7 +34,9 @@ std::thread_local! {
     /// certainty and propagate every consumed terminal to their caller.
     /// Predicate work is currently synchronous; parallel kernels must carry
     /// the observation frame explicitly rather than relying on this scope.
-    static APPROXIMATE_512_CONSUMED: Cell<bool> = const { Cell::new(false) };
+    /// `None` denotes the absence of an enclosing observation. A raw kernel
+    /// that consumes a terminal directly keeps that fact for retained objects.
+    static APPROXIMATE_512_CONSUMED: Cell<Option<bool>> = const { Cell::new(None) };
 
     /// Temporarily suppresses terminal approximation while preserving the
     /// caller's retained-object policy identity. Composite kernels use this
@@ -331,48 +333,39 @@ impl Drop for StrictPredicatePass {
     }
 }
 
-/// Count terminal consumption as a single bit across synchronous nested operations.
+/// Observe terminal consumption during one synchronous operation. Nested
+/// observations contribute to their caller. An outermost receipt ends with
+/// the operation that produced it.
 struct OperationObservation {
-    /// Terminal usage observed before this callback.
-    prior: bool,
-    /// Cleared after merging with the parent, so drop cannot merge twice.
-    active: bool,
+    /// Enclosing consumption state to restore when the current operation exits.
+    prior: Option<bool>,
 }
 
 impl OperationObservation {
     /// Start a local observation with no terminal consumed yet.
     fn begin() -> Self {
         Self {
-            prior: APPROXIMATE_512_CONSUMED.with(|consumed| consumed.replace(false)),
-            active: true,
+            prior: APPROXIMATE_512_CONSUMED.with(|current| current.replace(Some(false))),
         }
     }
 
-    /// Read this frame’s local receipt and propagate any consumption to its parent.
-    fn finish(mut self) -> CurveCertainty {
-        let consumed = APPROXIMATE_512_CONSUMED.with(Cell::get);
-        self.restore(consumed);
-        if consumed {
+    /// Read the local receipt before dropping this frame and restoring its parent.
+    fn finish(self) -> CurveCertainty {
+        if APPROXIMATE_512_CONSUMED.with(Cell::get) == Some(true) {
             CurveCertainty::Approximate512Consumed
         } else {
             CurveCertainty::Certified
         }
     }
-
-    /// Merge consumption with the parent once, including during unwinding.
-    fn restore(&mut self, consumed: bool) {
-        if self.active {
-            APPROXIMATE_512_CONSUMED.with(|current| current.set(self.prior || consumed));
-            self.active = false;
-        }
-    }
 }
 
 impl Drop for OperationObservation {
-    /// Merge any terminal consumed before an error or unwind into the enclosing observation.
+    /// Propagate consumption to an enclosing observation on success, error or unwind.
+    /// With no enclosing state, the returned receipt is the sole owner of the decision.
     fn drop(&mut self) {
-        let consumed = APPROXIMATE_512_CONSUMED.with(Cell::get);
-        self.restore(consumed);
+        APPROXIMATE_512_CONSUMED.with(|current| {
+            current.set(self.prior.map(|prior| prior || current.get() == Some(true)));
+        });
     }
 }
 
@@ -551,6 +544,10 @@ impl CurvePreviewOptions {
     pub fn evaluate<T>(&self, evaluate: impl FnOnce() -> T) -> T {
         let context = self.context.with_edge_preview();
         let _frame = PreviewFrame::begin(self.tolerance, context);
+        // A preview supplies policy and tolerances to the callback. Share an
+        // existing receipt, including any terminals its caller already used.
+        let _observation = APPROXIMATE_512_CONSUMED
+            .with(|state| state.get().is_none().then(OperationObservation::begin));
         evaluate()
     }
 }
@@ -648,7 +645,7 @@ impl CurveContext {
                 caller.line(),
             );
         }
-        APPROXIMATE_512_CONSUMED.with(|consumed| consumed.set(true));
+        APPROXIMATE_512_CONSUMED.with(|consumed| consumed.set(Some(true)));
     }
 
     /// Returns the weakest policy actually consumed by retained construction
@@ -658,7 +655,9 @@ impl CurveContext {
     /// Only a terminal decision observed before the object is published binds
     /// that object to the approximate policy.
     pub(crate) fn retained_object_policy(&self) -> Self {
-        if self.0 & APPROXIMATE_512_CONTEXT != 0 && !APPROXIMATE_512_CONSUMED.with(Cell::get) {
+        if self.0 & APPROXIMATE_512_CONTEXT != 0
+            && APPROXIMATE_512_CONSUMED.with(Cell::get) != Some(true)
+        {
             self.strict_counterpart()
         } else {
             *self

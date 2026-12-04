@@ -376,9 +376,11 @@ impl BezierParallel2 {
             }))
     }
 
-    /// Keeps selected components and isolated contacts on the same regular
-    /// source branches. A component query needs correlated domain clipping,
-    /// including its endpoint frames, before a family can be published.
+    /// Intersects two already partitioned source cells, with independent endpoint
+    /// ownership and optional incident rays. Rational images retain their source
+    /// coordinates. A nonzero normal displacement needs a consistent oriented
+    /// tangent field on its extension. Component queries clip both parameter ranges
+    /// through their shared correspondence before returning a selected family.
     pub(crate) fn parallel_intersections_on_regular_domains(
         &self,
         other: &Self,
@@ -395,7 +397,7 @@ impl BezierParallel2 {
             let mut frames = [None, None];
             for (axis, parallel) in [self, other].into_iter().enumerate() {
                 frames[axis] = decided!(
-                    parallel.source_tangent_field_in_regular_domain(domains[axis], policy)?,
+                    parallel.source_tangent_field_for_offset_incidence(domains[axis], policy)?,
                     Ok
                 );
             }
@@ -581,10 +583,12 @@ impl BezierParallel2 {
         )
     }
 
-    /// Rational materialization preserves point and parameter identity, but
-    /// its raw derivative vanishes at an endpoint cusp. Retain the original
-    /// source branches' limiting tangent relation there. Ordinary contacts
-    /// reuse their existing signs without constructing tangent supports.
+    /// Restore limiting tangent signs for contacts in a completed rational enumeration.
+    /// A nonzero determinant or inner product already certifies two directions. When
+    /// neither sign does, a contact at either finite endpoint can use the two original
+    /// source frames and their derivative scales under strict predicates. A zero scale
+    /// with no selected side leaves the existing evidence in place. Range reversal
+    /// preserves the signs relative to increasing source parameters.
     pub(in crate::bezier_offset) fn replay_regular_pair_endpoint_tangents(
         &self,
         other: &Self,
@@ -1378,7 +1382,7 @@ impl BezierParallel2 {
                     }
                 }
                 frames[axis] = decided!(
-                    self.source_tangent_field_in_regular_domain(domain, policy)?,
+                    self.source_tangent_field_for_offset_incidence(domain, policy)?,
                     Ok
                 );
             }
@@ -1630,6 +1634,10 @@ impl BezierParallel2 {
             }))
     }
 
+    /// Try each operand as a rational image of its finite regular cell. The caller
+    /// checks extension frames before invoking this route. If both images materialize,
+    /// replay coordinate equality. Otherwise use the other parallel's one-sided field
+    /// and the mixed equations. The result restores the original axis order.
     pub(in crate::bezier_offset) fn rational_parallel_pair_intersections_in_regular_domains(
         &self,
         other: &Self,
@@ -1786,6 +1794,8 @@ impl BezierParallel2 {
         Ok(Classification::Decided(None))
     }
 
+    /// Replay a projection using pointwise derivative scales on both operands.
+    /// The selection determines whether equal or reversed parameter pairs are admissible.
     pub(in crate::bezier_offset) fn replay_parallel_pair_projection(
         &self,
         other: &Self,
@@ -1799,6 +1809,11 @@ impl BezierParallel2 {
         )
     }
 
+    /// Match the projected roots against the defining equations and the unsquared
+    /// normal-side predicates. Supplied regular ranges select one-sided derivative
+    /// scales at stationary endpoints. Common-component events and residual roots
+    /// share contact evidence. An unresolved pairing can leave an incomplete result
+    /// with its candidate projections, even when some contacts have been certified.
     pub(in crate::bezier_offset) fn replay_parallel_pair_projection_with_ranges(
         &self,
         other: &Self,

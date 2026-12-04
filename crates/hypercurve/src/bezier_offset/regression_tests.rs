@@ -2,25 +2,35 @@
 
 use super::*;
 
+/// Clipping and inverse parameter transport on the common line image of a chord and a
+/// nonlinear rational span.
 mod chord_overlap_transport_tests {
     use super::*;
 
+    /// Extract a certified fixture classification and report its uncertainty reason on
+    /// failure.
     fn exact<T: std::fmt::Debug>(value: Classification<T>) -> T {
         match value {
             Classification::Decided(value) => value,
             Classification::Uncertain(reason) => panic!("{reason:?}"),
         }
     }
+    /// Construct an exact fixture ratio from integers with a nonzero denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
+    /// Construct the exact x-axis point at the supplied abscissa.
     fn point(x: Real) -> CurvePoint2 {
         Point2::new(x, Real::zero()).into()
     }
+    /// Represent (t², 0) with unit rational weights so the image is linear and the parameter
+    /// map is quadratic.
     fn source() -> RationalBezier2 {
         RationalBezier2::try_new(vec![pt!(0, 0), pt!(0, 0), pt!(1, 0)], vec![Real::one(); 3])
             .unwrap()
     }
+    /// Obtain the sole monotone correspondence between the unit chord and the forward or
+    /// reversed quadratic chart.
     fn overlap(reversed: bool, policy: &CurveContext) -> BezierAlgebraicChordRationalOverlap2 {
         let chord = exact(
             BezierAlgebraicChord2::try_new(point(Real::zero()), point(Real::one()), policy)
@@ -41,6 +51,8 @@ mod chord_overlap_transport_tests {
         assert_eq!(overlaps.len(), 1);
         overlaps.pop().unwrap()
     }
+    /// Select the chord parameters at two certified x-axis points without materializing a
+    /// rational inverse.
     fn chord_cut(
         overlap: &BezierAlgebraicChordRationalOverlap2,
         a: Real,
@@ -57,6 +69,7 @@ mod chord_overlap_transport_tests {
         };
         CurveParameterRange2::new_validated(parameter(a), parameter(b))
     }
+    /// Evaluate both pairs of reported overlap endpoints and check their exact common images.
     fn replay(
         overlap: &BezierAlgebraicChordRationalOverlap2,
         ranges: &(CurveParameterRange2, CurveParameterRange2),
@@ -78,6 +91,8 @@ mod chord_overlap_transport_tests {
         }
     }
 
+    /// Clip from either operand, check endpoint images and traversal, and exclude a disjoint
+    /// source interval.
     #[test]
     fn nonlinear_chord_overlap_clips_either_operand_and_keeps_paired_orientation() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -126,6 +141,8 @@ mod chord_overlap_transport_tests {
         }
     }
 
+    /// Invert the quadratic correspondence on [1, 2] and verify that both cut endpoints lie
+    /// beyond the unit interval.
     #[test]
     fn chord_overlap_inverse_uses_its_finite_exterior_source_domain() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -166,6 +183,8 @@ mod chord_overlap_transport_tests {
         }
     }
 
+    /// Carry a selected fiber through four rounds of clipping without replacing its original
+    /// authority.
     #[test]
     fn chord_overlap_inverse_reuses_unprojected_selected_parameter_identity() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -195,12 +214,15 @@ mod chord_overlap_transport_tests {
     }
 }
 
+/// Selected semicircle angles from source normals when a parallel reverses its derivative.
 mod parallel_normal_source_angle_tests {
     use super::*;
     use std::cmp::Ordering;
 
     use crate::test_support::{decided, decided_ok};
 
+    /// Use a 3-4-5 triangle to check the normal contact point and its order in the semicircle
+    /// chart for both radius signs and traversals.
     #[test]
     fn selected_chord_parallel_normal_angles_use_source_direction() {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -319,15 +341,20 @@ mod parallel_normal_source_angle_tests {
     }
 }
 
+/// Exact incident contacts, one-sided tangents and overlap maps on regular source cells.
 mod regular_parallel_contact_tests {
     use super::*;
+    /// Construct an exact fixture ratio from integers with a nonzero denominator.
     fn q(n: i64, d: i64) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
+    /// Build an integer control point for the polynomial source fixtures.
     fn p(x: i64, y: i64) -> Point2 {
         pt!(x, y)
     }
     use crate::test_support::{decided, decided_ok};
+    /// Check that opposite sides of a cusp retain distinct frames while distance changes and
+    /// traversal reversal reuse the same side.
     #[test]
     fn primitive_source_frames_share_factorization_across_distances_and_branches() {
         // C(t)=(t²,t³), t=2u-1. Its one-sided normals at u=1/2
@@ -395,6 +422,8 @@ mod regular_parallel_contact_tests {
         }
     }
 
+    /// Partition at source and offset cusps and compare the ordered cuts with exact rational
+    /// and isolated algebraic boundaries.
     #[test]
     fn regular_source_cells_preserve_reversed_and_algebraic_range_boundaries() {
         let source = CubicBezier2::new(
@@ -481,6 +510,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
+    /// Select the diagonal parameter family on a one-sided cusp branch and check both
+    /// constraints at every open or closed endpoint.
     #[test]
     fn stationary_component_queries_keep_one_sided_endpoints_and_exact_constraints() {
         use CurveParameterComponentSelection2::{Empty, NeedsConstraint, Selected};
@@ -566,6 +597,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
+    /// Recover the sole line/parallel crossing and check its linear and quadratic parameter
+    /// equations.
     #[test]
     fn stationary_endpoint_line_chart_reuses_regular_pair_incidence() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -612,6 +645,8 @@ mod regular_parallel_contact_tests {
             );
         }
     }
+    /// Replay the limiting contact at an interior source cusp from its retained left cell and
+    /// evaluate the common center.
     #[test]
     fn interior_source_cusp_reuses_owned_left_cell() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -671,6 +706,8 @@ mod regular_parallel_contact_tests {
             );
         }
     }
+    /// Check the tangent signs at the algebraic contact itself when the offset derivative
+    /// changes sign inside the range.
     #[test]
     fn regular_source_frame_keeps_contact_scale_across_a_center_cusp() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -730,6 +767,185 @@ mod regular_parallel_contact_tests {
         }
     }
 
+    /// One coordinate equation is 1 = 0 in either axis order. Its exact rejection
+    /// remains available even when the other coordinate has undecidable polynomial degree.
+    #[test]
+    fn point_incidence_rejects_a_constant_mismatch_before_unrelated_normalization() {
+        let opaque = crate::test_support::terminally_unresolved_zero();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for swapped in [false, true] {
+                let point = |x: Real, y: Real| {
+                    if swapped {
+                        Point2::new(y, x)
+                    } else {
+                        Point2::new(x, y)
+                    }
+                };
+                let curve = QuadraticBezier2::new(
+                    point(opaque.clone(), Real::zero()),
+                    point(q(1, 2), Real::zero()),
+                    point(Real::one(), Real::zero()),
+                )
+                .parallel_left(Real::zero())
+                .unwrap();
+                let observed = crate::policy::resolve_certified_value(&policy, |p| {
+                    curve
+                        .point_incidence(
+                            &point(Real::zero(), Real::one()),
+                            &CurveParameterRange2::unit(),
+                            p,
+                        )
+                        .unwrap()
+                });
+                assert!(
+                    matches!(observed.value, Classification::Decided(BezierParallelIncidence2::Parameters(ref roots)) if roots.is_empty()),
+                    "{:?}",
+                    observed.value
+                );
+                assert_eq!(observed.certainty, crate::CurveCertainty::Certified);
+            }
+            // Nonzero constant terms in nonconstant equations still admit roots.
+            let diagonal = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 2))
+                .parallel_left(Real::zero())
+                .unwrap();
+            let incidence = decided_ok(diagonal.point_incidence(
+                &p(1, 1),
+                &CurveParameterRange2::unit(),
+                &policy,
+            ));
+            let BezierParallelIncidence2::Parameters(roots) = incidence else {
+                panic!("expected an isolated root")
+            };
+            assert_eq!(roots.len(), 1);
+            assert!(decided_ok(
+                roots[0].same_value(&BezierParameter2::Exact(q(1, 2)), &policy)
+            ));
+        }
+    }
+
+    /// A point on the source line is on neither of its unit parallels.
+    /// The empty unsigned candidate set already proves this when the normal
+    /// side expression vanishes identically.
+    #[test]
+    fn empty_point_incidence_needs_no_normal_side_decision() {
+        let offset = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
+            .parallel_left(Real::one())
+            .unwrap();
+        assert!(
+            !offset
+                .contains_point(&p(1, 0), &CurveParameterRange2::unit())
+                .unwrap()
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let incidence = decided_ok(offset.point_incidence(
+                &p(1, 0),
+                &CurveParameterRange2::unit(),
+                &policy,
+            ));
+            assert!(
+                matches!(incidence, BezierParallelIncidence2::Parameters(roots) if roots.is_empty())
+            );
+        }
+    }
+
+    /// Recover x=1/4 on each regular side of (u²,0). A stationary anchor
+    /// ends its ray, while an outward regular ray can own the contact itself.
+    /// Zero displacement requires only coordinate equality in either case.
+    #[test]
+    fn zero_distance_incidence_respects_ray_barriers_without_factoring_a_tangent() {
+        use BezierParameterRayDirection2::{Decreasing, Increasing};
+
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (lower, upper, direction, expected, empty_ray) in [
+                (q(0, 1), q(1, 1), Decreasing, q(1, 2), true),
+                (q(-1, 1), q(0, 1), Increasing, q(-1, 2), true),
+                (q(1, 4), q(3, 8), Increasing, q(1, 2), false),
+            ] {
+                let expected = CurveParameter2::from(expected);
+                let fold = QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))
+                    .parallel_left(Real::zero())
+                    .unwrap();
+                let range = CurveParameterRange2::try_new(lower.into(), upper.into()).unwrap();
+                let anchor = match direction {
+                    Decreasing => range.start(),
+                    Increasing => range.end(),
+                };
+                let incident =
+                    decided_ok(fold.incident_domain_from_parameter(anchor, direction, &policy));
+                assert_eq!(
+                    decided_ok(incident.parameter_ray().is_empty(&policy)),
+                    empty_ray
+                );
+                let point = Point2::new(q(1, 4), Real::zero()).into();
+                let mut parameters = Vec::new();
+                let visits = decided_ok(fold.visit_point_incidence_evidence(
+                    &point,
+                    &range,
+                    Some(&incident),
+                    true,
+                    &policy,
+                    &mut |parameter| {
+                        parameters.push(
+                            parameter
+                                .expect("the folded source has isolated roots")
+                                .clone(),
+                        );
+                        ControlFlow::Continue(())
+                    },
+                ));
+                assert_eq!(visits, ControlFlow::Continue(()));
+                assert_eq!(parameters.len(), 1);
+                assert!(decided_ok(parameters[0].same_value(&expected, &policy)));
+                assert!(
+                    fold.data.source.primitive_tangent.get().is_none(),
+                    "coordinate incidence at zero distance constructed an unused normal frame"
+                );
+
+                let vertical = QuadraticBezier2::new(
+                    Point2::new(q(1, 4), -Real::one()),
+                    Point2::new(q(1, 4), Real::zero()),
+                    Point2::new(q(1, 4), Real::one()),
+                )
+                .parallel_left(Real::zero())
+                .unwrap();
+                let unit = CurveParameterRange2::unit();
+                let fold_domain =
+                    CurveParameterDomain2::new(&range, Some(incident.parameter_ray()));
+                let line_domain = CurveParameterDomain2::new(&unit, None);
+                for swapped in [false, true] {
+                    let (first, second, domains) = if swapped {
+                        (&vertical, &fold, [line_domain, fold_domain])
+                    } else {
+                        (&fold, &vertical, [fold_domain, line_domain])
+                    };
+                    let (result, components) =
+                        decided_ok(first.parallel_intersections_on_regular_domains(
+                            second,
+                            domains,
+                            ParameterComponentQuery2::AllComponents(None),
+                            &policy,
+                        ))
+                        .into_parts();
+                    assert!(result.is_complete());
+                    assert!(components.is_empty() && result.overlaps().is_empty());
+                    let [contact] = result.contacts() else {
+                        panic!("expected one crossing")
+                    };
+                    let (u, v) = if swapped {
+                        (contact.second_parameter(), contact.first_parameter())
+                    } else {
+                        (contact.first_parameter(), contact.second_parameter())
+                    };
+                    assert!(decided_ok(u.same_value(&expected, &policy)));
+                    assert!(decided_ok(v.same_value(&q(1, 2).into(), &policy)));
+                    assert!(fold.data.source.primitive_tangent.get().is_none());
+                }
+            }
+        }
+    }
+
+    /// Distinguish opposite limiting tangents at an offset cusp and opposite point images at
+    /// a stationary source parameter.
     #[test]
     fn owned_endpoint_tangents_replay_both_sides_of_stationary_parameters() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -812,6 +1028,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
+    /// Check the exact offset contact outside both authored unit charts for ordinary and
+    /// stationary parameterizations.
     #[test]
     fn exterior_regular_pair_keeps_contacts_outside_ancestral_bounds() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -893,6 +1111,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
+    /// Replay a crossing of nonrational parallels whose two derivative scales have different
+    /// sign histories.
     #[test]
     fn general_regular_pair_replays_unequal_contact_scale_changes() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -964,6 +1184,8 @@ mod regular_parallel_contact_tests {
             );
         }
     }
+    /// Verify exterior parameters and ordered tangent signs when one parallel admits an exact
+    /// rational image.
     #[test]
     fn mixed_regular_pairs_keep_both_exterior_parameter_domains() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1075,6 +1297,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
+    /// Select the upward offset of (u−2)² on an exterior chart and verify its intersection in
+    /// both operand orders.
     #[test]
     fn rational_regular_pairs_use_the_requested_normal_sheet() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1161,6 +1385,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
+    /// Use two known unit-chart crossings to verify that each retained interval can exclude
+    /// or preserve a contact independently.
     #[test]
     fn native_rational_pair_evidence_clips_both_retained_domains() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1237,6 +1463,8 @@ mod regular_parallel_contact_tests {
         }
     }
 
+    /// Check clipped ranges, endpoint incidence and singleton contacts on the nonlinear
+    /// correspondence u=v².
     #[test]
     fn retained_native_overlap_correspondences_clip_as_exact_curve_results() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1333,6 +1561,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
+    /// Encode one fixture value as an ordinary scalar, a selected fiber and a recursive
+    /// projective scalar.
     fn retained_frame_test_parameters(value: Real, policy: &CurveContext) -> [CurveParameter2; 3] {
         let polynomial = decided(
             BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -1371,6 +1601,8 @@ mod regular_parallel_contact_tests {
         ]
     }
 
+    /// Evaluate the point, tangent anchor and directed tangent endpoint on each cusp side for
+    /// all three parameter encodings.
     #[test]
     fn regular_source_frames_accept_every_retained_parameter_authority() {
         let source = CubicBezier2::new(
@@ -1423,6 +1655,8 @@ mod regular_parallel_contact_tests {
         }
     }
 
+    /// Compare point and tangent constructions in a shared selected field while its global
+    /// Bézier parameter remains unmaterialized.
     #[test]
     fn regular_source_frames_retain_unprojectable_selected_parameters() {
         let source = CubicBezier2::new(
@@ -1497,6 +1731,8 @@ mod regular_parallel_contact_tests {
         }
     }
 
+    /// Require boundary uncertainty at a genuine denominator zero for each retained parameter
+    /// encoding.
     #[test]
     fn regular_source_frames_reject_poles_in_every_parameter_authority() {
         let source =
@@ -1522,6 +1758,8 @@ mod regular_parallel_contact_tests {
         }
     }
 
+    /// Check the oriented determinant and zero inner product of a cusp limit and vertical
+    /// line after range reversal or operand exchange.
     #[test]
     fn rational_pair_endpoint_tangents_preserve_both_operand_roles() {
         let cusp = CubicBezier2::new(
@@ -1585,9 +1823,12 @@ mod regular_parallel_contact_tests {
     }
 }
 
+/// Ownership of finite component endpoints beside an empty open extension.
 mod empty_incident_component_tests {
     use super::*;
 
+    /// Extract the decided classification, failing the fixture on a kernel error or an
+    /// unresolved predicate.
     fn decided<T>(value: CurveResult<Classification<T>>) -> T {
         match value {
             Ok(Classification::Decided(value)) => value,
@@ -1598,6 +1839,8 @@ mod empty_incident_component_tests {
         }
     }
 
+    /// Stop an extension at or before its anchor and check that either axis still selects the
+    /// finite diagonal family.
     #[test]
     fn empty_incident_charts_preserve_finite_components_and_constraints() {
         use CurveParameterComponentSelection2::{NeedsConstraint, Selected};
@@ -1688,8 +1931,8 @@ mod empty_incident_component_tests {
         }
     }
 
-    // The barrier and anchor have distinct exact representations of sqrt(2).
-    // Empty-ray classification must reuse the isolated root's certificate.
+    /// Compare a radical anchor with its independently isolated algebraic barrier.
+    /// Their shared value leaves the ray empty and the finite family selectable.
     #[test]
     fn empty_incident_chart_compares_an_algebraic_barrier_exactly() {
         use CurveParameterComponentSelection2::{NeedsConstraint, Selected};
@@ -1753,13 +1996,17 @@ mod empty_incident_component_tests {
     }
 }
 
+/// Open and closed endpoint membership for exact roots and correlated component charts.
 mod finite_domain_ownership_tests {
     use super::*;
 
+    /// Construct an exact fixture ratio from integers with a nonzero denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
+    /// Extract the decided classification, failing the fixture on a kernel error or an
+    /// unresolved predicate.
     fn decided<T>(value: CurveResult<Classification<T>>) -> T {
         match value.unwrap() {
             Classification::Decided(value) => value,
@@ -1769,6 +2016,8 @@ mod finite_domain_ownership_tests {
         }
     }
 
+    /// Check inclusion of independently isolated equal endpoints across the finite projection
+    /// and selected-axis APIs.
     #[test]
     fn finite_endpoint_ownership_filters_independent_roots_and_selected_axes() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1855,6 +2104,8 @@ mod finite_domain_ownership_tests {
         }
     }
 
+    /// Count owners at each finite/incident boundary for both ray directions and finite
+    /// endpoint inclusion flags.
     #[test]
     fn finite_and_incident_components_partition_open_endpoints_once() {
         let diagonal =
@@ -1936,6 +2187,8 @@ mod finite_domain_ownership_tests {
         }
     }
 
+    /// Constrain either parameter of two oppositely traversed stationary charts and recover
+    /// the paired value v=1−u.
     #[test]
     fn rational_stationary_components_keep_opposite_source_charts_and_ownership() {
         use CurveParameterComponentSelection2::{Empty, NeedsConstraint, Selected};
@@ -2016,9 +2269,13 @@ mod finite_domain_ownership_tests {
     }
 }
 
+/// Restriction of isolated crossings beside the structural correspondence of an S-shaped
+/// offset.
 mod retained_structural_pair_domain_regression {
     use super::*;
 
+    /// Split between two crossing parameters and check membership of the surviving ordered
+    /// pairs after swapping the retained cells.
     #[test]
     fn retained_structural_correspondence_preserves_off_diagonal_contact_domains() {
         let point = |x, y| pt!(x, y);
@@ -2430,9 +2687,12 @@ mod incident_offset_cusp_side_regression {
     }
 }
 
+/// Shared offset images and residual isolated crossings under monotone reparameterization.
 mod structural_overlap_trace_regression {
     use super::*;
 
+    /// Compose the reference cubic with (t+t²)/2 and verify overlap transport and both
+    /// residual crossings for the chosen orientation and policy.
     fn reparameterized_offset(policy: CurveContext, reversed: bool) {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
         let source = CubicBezier2::new(pt!(0, 0), pt!(1, 4), pt!(3, -4), pt!(4, 0));
@@ -2544,21 +2804,26 @@ mod structural_overlap_trace_regression {
         );
     }
 
+    /// Check the increasing chart with certified predicates throughout.
     #[test]
     fn monotone_reparameterization_preserves_structural_pair_crossings_strict() {
         reparameterized_offset(CurveContext::STRICT, false);
     }
 
+    /// Check the increasing chart with the approximate terminal policy available.
     #[test]
     fn monotone_reparameterization_preserves_structural_pair_crossings_approximate() {
         reparameterized_offset(CurveContext::APPROXIMATE_512, false);
     }
 
+    /// Check the decreasing chart and its oriented overlap under strict predicates.
     #[test]
     fn reversed_monotone_reparameterization_preserves_structural_pair_crossings_strict() {
         reparameterized_offset(CurveContext::STRICT, true);
     }
 
+    /// Check the decreasing chart and its residual crossings with the approximate terminal
+    /// policy available.
     #[test]
     fn reversed_monotone_reparameterization_preserves_structural_pair_crossings_approximate() {
         reparameterized_offset(CurveContext::APPROXIMATE_512, true);
@@ -2611,14 +2876,17 @@ fn collinear_chords_on_distinct_parameter_axes_compare_traversal_exactly() {
     assert!(reversed(&opposite, &along));
 }
 
+/// Endpoint and connector incidence after equal and opposite normal displacements of a chord.
 mod cancelled_chord_displacement_tests {
     use super::*;
     use crate::classify::LineSide;
 
+    /// Construct an exact fixture ratio from integers with a nonzero denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
+    /// Require a decided nondegenerate chord through the two supplied exact endpoints.
     fn chord(start: CurvePoint2, end: CurvePoint2, policy: &CurveContext) -> BezierAlgebraicChord2 {
         match BezierAlgebraicChord2::try_new(start, end, policy).unwrap() {
             Classification::Decided(chord) => chord,

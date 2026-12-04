@@ -14974,6 +14974,8 @@ fn strict_polynomial_sign_on_curve_region_range(
     })
 }
 
+/// Isolate the nonzero polynomial's roots in the finite trim and optional incident
+/// ray, retaining parameters in the original source chart.
 fn polynomial_roots_in_parameter_domain(
     polynomial: &BezierParameterPolynomial,
     domain: CurveParameterDomain2<'_>,
@@ -14994,12 +14996,26 @@ fn polynomial_roots_in_parameter_domain(
     )
 }
 
+/// Find the simultaneous zeros of two ascending power-basis equations. A
+/// structurally nonzero constant excludes every parameter, independently of the
+/// other equation's degree. Two zero equations cover the entire domain.
+/// Otherwise isolate the remaining polynomial or their common divisor.
 fn common_polynomial_roots(
     first: Vec<Real>,
     second: Vec<Real>,
     domain: CurveParameterDomain2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierParallelIncidence2>> {
+    let first = polynomial_trim_structural_zeros(first);
+    let second = polynomial_trim_structural_zeros(second);
+    if [first.as_slice(), second.as_slice()]
+        .into_iter()
+        .any(|row| matches!(row, [constant] if constant.zero_status() == ZeroKnowledge::NonZero))
+    {
+        return Ok(Classification::Decided(
+            BezierParallelIncidence2::Parameters(Vec::new()),
+        ));
+    }
     let first = decided!(polynomial_from_coefficients(first, policy)?, Ok);
     let second = decided!(polynomial_from_coefficients(second, policy)?, Ok);
     let polynomial = match (first, second) {
@@ -15033,6 +15049,9 @@ fn common_polynomial_roots(
     )
 }
 
+/// Select the nearest barrier strictly beyond the anchor in the given direction.
+/// Each polynomial contributes its first directed root, if any. Unresolved root
+/// isolation or ordering propagates to the caller.
 fn first_incident_ray_polynomial_root(
     polynomials: &[&BezierParameterPolynomial],
     anchor: &Real,

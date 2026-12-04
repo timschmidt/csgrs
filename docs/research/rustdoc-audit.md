@@ -43618,23 +43618,141 @@ below 100 percent on both compilers. The current owner graph counter and
 aggregate overflow test passed, as did the two physical consumer provenance
 and cancellation/retry tests.
 
+## Exact point incidence on retained parallel domains
+
+Completed the source review of Hypercurve's `bezier_offset/parallel/pair_kernel.rs`.
+Traced finite endpoint ownership, incident-ray barriers, rational materialization,
+one-sided derivative signs and component replay to the point-incidence and pair
+consumers. Both all-feature host and minimal WASI private Rustdoc inventories
+attach documentation to all 17 emitted named items in this file. Inspected the
+rendered tangent-field method. The regression module has 67 documented authored
+functions and modules. The host compiler expansion matches its 40 registered
+tests to 40 documented bodies. Across Hypercurve, 5,199 host declarations and 78
+explicit trait members still lack attached docs. The minimal WASI counts are
+5,078 and 73. These inventories exclude test bodies and count derived trait
+members separately.
+
+Three regressions reproduce distinct failures of the P15/P19 incidence contract.
+
+- A zero-distance query on the folded source `(u²,0)` factored a normal it
+  never consumed. The regression checks the visitor and both operand orders
+  of an intersection. A stationary anchor blocks traversal to the other
+  preimage. An open ray from a regular anchor can own the sole contact.
+  The normal cache stays empty in all three cases.
+- An identically mismatched coordinate returned `Uncertain(RealSign)` when
+  the degree of the other coordinate was undecidable. A structurally nonzero
+  constant now excludes common roots before policy-dependent normalization.
+  Both axis orders return certified empty parameter lists under both policies.
+  The positive control retains the root at one half when the two nonconstant
+  equations have nonzero constant terms.
+- A point on a straight source returned boundary uncertainty for its unit
+  parallel. The unsigned equations already proved there were no candidates.
+  The solver now returns that empty set before asking which normal side owns
+  a candidate. The public membership query returns false.
+
+The wider minimal WASI incidence selection exposed an independent P8/P19
+failure. The represented circle's approximate point query followed by the
+selected-chord subdivision test on the same thread blocked exact line
+evaluation. Each passed in isolation. A minimized host regression applies
+the actual terminal sign predicate, checks its approximate receipt and then
+evaluates an independent degree-nine-base fiber on a line under STRICT.
+The old observer propagated the terminal even when the callback had no parent.
+The observation now restores its enclosing state on drop. A standalone
+preview scopes its decisions, while a nested preview keeps the caller's
+receipt. The existing raw offset terminal fixture now also checks the
+receipt on its exact midpoint result. Direct internal unframed terminal
+consumption still conservatively qualifies subsequent raw construction.
+
+Reviewed all seven tests and the two fixture helpers in
+`crates/hypercurve/tests/work_budget.rs`. The denied rational cubic solve
+still expected an incomplete intersection set after the resource gate had
+moved to the operation boundary. The revised assertion requires a typed
+`Intersection` error, both operand families and `BudgetExhausted`. The outer
+receipt still has to identify the denied promotion. The same operands must
+recover all three exact crossings on retry. Documented the caller transition
+in `docs/MIGRATIONS.md` and shared the identical cubic fixture between the
+budget and cancellation tests.
+
+The host policy and incidence selection passed 150 tests. The complete public
+intersection suite passed 60 cases. The final targeted downstream run passed
+19 overlap and terminal cases, both similarity policy cases and all seven
+budget and cancellation cases. The single-threaded minimal WASI incidence and
+preview selection passed all 68 tests together. Warnings-denied private
+Rustdoc and library/test Clippy passed. All-target Clippy also completed and
+Cargo emitted its previously recorded optional benchmark manifest warnings
+for `curvo` and `i_overlay`. Workspace formatting and the 15 Rustdoc tooling
+tests passed under the owner's full-workflow waiver.
+
+Reviewed six more sections of `INTERVAL_REFACTOR_PROGRESS.md`. The Cortex-M4
+transform record matches the archive index and all 63 payload hashes. Compared
+4,304 historical return, instruction and stack rows across the three builds and
+recomputed the ten action totals. With current interval sources and pinned
+firmware `96ac22cad`, Rust 1.88 passed the two fresh Wasm instances and all
+35,128 emulated Thumb calls. Maximum touched stack was 704 bytes. The current
+linked load extent is 23,924 bytes. The archived image used 23,860 bytes.
+
+Verified the inverse Clarke record and its 247 payloads. All seven 30,492-case
+reports have identical oracle and result digests. Recomputed 1,341 successes,
+16,900 arithmetic failures and 12,251 modulation-range failures. Compared all
+39,879 work entries on each emulated architecture. Every Thumb stack entry
+decreased by eight bytes in the combined candidate. The archived negative
+control rejects the inward-rounded upper endpoint 751,619,276. A direct
+Rust 1.88 build of the pinned firmware sources and the current fixed scalar
+passed all three public Q2.30 tests from `35d1b0da6`. Board packaging, physical
+cycles and native performance were outside this replay.
+
+Verified the ordinary WASI Preview 1 archive and all 696 payloads. Compared
+165,138 scalar fuel entries across the preceding bare, automatic and opt-in
+Preview 1 builds. Checked all 24 archived stack observations across the three
+compilers and two targets, including the separate control with 4,096 reserved
+bytes but just 704 touched. In the current Rust 1.95 build, the default
+ordinary guest returned unqualified for both widths and trapped all 16 invalid
+endpoint reads. The opt-in guest passed 61,575 arithmetic and 13,866 property
+cases with 38 endpoint traps and no imports.
+
+Verified the translated affine-source coverage archive and its 198 payloads.
+Summed all 14 production files before and after the witness under Rust 1.95
+and nightly. The line, region, function and available branch counts agree
+with the ledger. The translated-source package remained below its 100 percent
+execution-coverage gate on both compilers. The historical unit executable
+shrank by 240 bytes with 16 more bytes of read-only data. The centered-affine
+executable kept its preceding file and code sizes. Matched the three mutation
+diagnostics and ran the seven current centered-affine integration tests.
+
+The Cartesian WASI archive and all 699 payloads match the index. Recounted
+the 65 named guest passes on each historical compiler and compared all 14
+matched client image hashes. The two dyadic split candidates preserved the
+three stack maxima and reduced the two cover work counts. Their reachability
+clients added 1,846 and 1,870 linked function bytes against the 1,024-byte
+cap. Current Rust 1.95 WASI passed 68 arithmetic cases and five fixed JSON
+and shape replay cases.
+
+The scalar oracle archive and all 881 payloads match the index. Matched
+every named guest pass to the Debian and Ubuntu transcripts and every
+host-required case to its separate native run. The historical guest counts
+are 178, 228 and 228, with six, nine and nine host-required tests. Confirmed
+the negative controls for the guest midpoint and the unexpected process
+failure site. A cached target header declared 64-bit GMP limbs and Rug
+rejected the ABI. A clean Clang 19 WASI build produced 32-bit limbs and
+passed all five arctangent and four dyadic bisection tests, including the
+directed MPFR oracle. The build used an isolated sysroot and cache.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 9 Cortex-M4 execution of the firmware transform corpus”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 3, 7 and 14, solver intervals and dispatch on WASI Preview 1, 18 November 2026”.
 The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
 Reconcile the earlier grouped reviews and the remaining sibling modules.
-Continue the Hypercurve pair-kernel review at regular-domain clipping and
-one-sided tangent transport in `crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`.
+Continue in `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`.
 Trace mixed rational replay when a retained component pair coincides with an
-already enumerated contact. Check whether equality scans preserve typed resource failures.
+already enumerated contact. Check which tangent evidence each path computes. Check whether equality scans preserve typed resource failures.
 Check path topology split storage and shared report allocation. Trace cached optional region bounds and
 resource failures in line and arc recognition beneath the native dispatcher,
 including `materialized_native_subcurve_segment` and
 `retained_circular_component_on_range`. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
-promotion. Check operation boundaries when a terminal-qualified result
-precedes an independent construction on the same thread. Follow other consumers
+promotion. Audit raw approximate construction entry points for an enclosing
+observation and explicit replay of inherited qualification. Follow other consumers
 of PCB geometry as their owning modules are audited.
 
 Reconcile the remaining Hypersolve source, fixture, build and support obligations with the current file inventory and earlier grouped reviews.

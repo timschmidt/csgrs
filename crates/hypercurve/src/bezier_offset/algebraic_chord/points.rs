@@ -260,7 +260,7 @@ impl BezierAlgebraicChordPairPoint2 {
         let finite = expanded.as_ref().unwrap_or(range);
         let frame = if regular_domain {
             decided!(
-                parallel.source_tangent_field_in_regular_domain(
+                parallel.source_tangent_field_for_offset_incidence(
                     CurveParameterDomain2::new(
                         finite,
                         incident.map(BezierParallelIncidentDomain2::parameter_ray),

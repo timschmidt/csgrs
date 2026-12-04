@@ -1,3 +1,5 @@
+//! Work denial, cancellation, retry and publication at public curve operation boundaries.
+
 use std::cmp::Ordering;
 
 use hypercurve::{
@@ -7,10 +9,13 @@ use hypercurve::{
     WorkKind, WorkUsage, evaluate_with_budget, evaluate_with_cancellable_budget,
 };
 
+/// Construct a rational fixture scalar with a nonzero denominator.
 fn rational(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Deny refinement on overlapping isolators of simple and double roots, then
+/// certify the order on the same inputs and check the charged work under both policies.
 #[test]
 fn overlapping_simple_and_even_roots_retry_under_a_larger_budget() {
     for coefficients in [vec![-1, 0, 2], vec![1, 0, -4, 0, 4]] {
@@ -74,6 +79,7 @@ fn overlapping_simple_and_even_roots_retry_under_a_larger_budget() {
     }
 }
 
+/// Ordering two distinct rational parameters needs neither refinement nor promotion.
 #[test]
 fn zero_budget_reuses_direct_exact_ordering() {
     let left = BezierParameter2::Exact(rational(1, 3));
@@ -88,22 +94,11 @@ fn zero_budget_reuses_direct_exact_ordering() {
     );
 }
 
+/// Denied elimination returns the typed operand-pair blocker before publishing
+/// geometry. A larger budget must recover all three crossings on the same operands.
 #[test]
 fn rational_curve_intersections_retry_after_denied_elimination() {
-    let curve = |points: [(i32, i32); 4]| {
-        Curve2::from(
-            RationalBezier2::try_new(
-                points
-                    .into_iter()
-                    .map(|(x, y)| Point2::from_values(x, y))
-                    .collect(),
-                [1, 2, 2, 1].into_iter().map(Real::from).collect(),
-            )
-            .unwrap(),
-        )
-    };
-    let first = curve([(0, 0), (0, 1), (1, 0), (1, 1)]);
-    let second = curve([(0, 1), (0, 0), (1, 1), (1, 0)]);
+    let (first, second) = crossing_rational_cubics();
     let denied = evaluate_with_budget(
         PredicatePolicy::STRICT,
         WorkBudget {
@@ -111,15 +106,17 @@ fn rational_curve_intersections_retry_after_denied_elimination() {
             promotions: 0,
         },
         || {
-            let result = first.intersect_curve(&second).unwrap();
-            assert!(!result.is_complete());
-            assert!(result.contacts().is_empty());
-            assert!(result.blockers().iter().any(|blocker| matches!(
-                blocker.kind(),
-                hypercurve::CurveIntersectionPairBlockerKind2::Uncertain(
-                    UncertaintyReason::BudgetExhausted
-                )
-            )));
+            let error = first.intersect_curve(&second).unwrap_err();
+            let ExactCurveError::Blocked(blocker) = error else {
+                panic!("expected a resource blocker, got {error:?}");
+            };
+            assert_eq!(
+                blocker.operation(),
+                hypercurve::CurveOperation2::Intersection
+            );
+            assert_eq!(blocker.family(), Some(first.family()));
+            assert_eq!(blocker.counterpart_family(), Some(second.family()));
+            assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
         },
     );
     assert_eq!(
@@ -149,6 +146,8 @@ fn rational_curve_intersections_retry_after_denied_elimination() {
     assert_eq!(actual.span_pair_count(), expected.span_pair_count());
 }
 
+/// A quintic shares its refinement allowance across subdivisions. Retry after
+/// both small budgets and compare every isolated root to the uncapped solve.
 #[test]
 fn polynomial_isolation_shares_a_total_subdivision_budget() {
     let polynomial = BezierParameterPolynomial::try_new_power_basis(
@@ -187,6 +186,8 @@ fn polynomial_isolation_shares_a_total_subdivision_budget() {
     );
 }
 
+/// Construct fresh rational cubic operands with equal x charts and reflected y
+/// coordinates. Their three isolated crossings exercise elimination and retry.
 fn crossing_rational_cubics() -> (Curve2, Curve2) {
     let curve = |points: [(i32, i32); 4]| {
         Curve2::from(
@@ -206,6 +207,8 @@ fn crossing_rational_cubics() -> (Curve2, Curve2) {
     )
 }
 
+/// Start with cancellation already requested, then reuse both operands with a
+/// fresh token and compare all three contacts to independently allocated inputs.
 #[test]
 fn cancelled_intersections_publish_nothing_and_retry_with_a_new_token() {
     let (first, second) = crossing_rational_cubics();
@@ -290,6 +293,8 @@ fn concurrent_cancellation_never_publishes_a_partial_intersection() {
     assert_eq!(outcomes.iter().sum::<usize>(), 4);
 }
 
+/// Cancel inside a zero-work callback. The outer publication check must release
+/// its payload and restore the enclosing budget before a fresh zero-budget retry.
 #[test]
 fn cancellation_at_publication_cannot_escape_as_a_provisional_value() {
     use std::sync::Arc;

@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Rational curve intersections under a denied work budget (2026-12-04)
+
+When shared elimination exhausts the active work budget,
+`Curve2::intersect_curve` reports `ExactCurveError::Blocked` with operation
+`Intersection`, both operand families and reason `BudgetExhausted`. Callers
+that previously inspected an incomplete contact report for this denial
+should handle the operation error. `evaluate_with_budget` also returns the
+work kind, limit, usage and requested units. Retry the same operands under
+a larger budget.
+
 ## Path intersection pair counts (2026-12-04)
 
 `CurvePath2::intersect_path` and `intersection_topology` now return a
