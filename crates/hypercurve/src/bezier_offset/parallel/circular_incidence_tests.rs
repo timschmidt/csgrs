@@ -1,10 +1,16 @@
+//! Exact circle-chart parallels, finite incidence and retained source parameters.
+
 use super::*;
 use crate::classify::is_zero;
 
+/// Constructs a rational fixture coordinate from signed integers. All denominators here are nonzero.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Builds the counterclockwise unit quarter-circle translated by `center`.
+/// Scaling all three homogeneous weights by the same nonzero integer preserves
+/// the chart and its orientation, including when the common factor is negative.
 fn circular_source(center: &Point2, weight: i32) -> RationalBezier2 {
     let arc = crate::CircularArc2::try_from_center(
         center.translated(Real::one(), Real::zero()),
@@ -27,6 +33,8 @@ fn circular_source(center: &Point2, weight: i32) -> RationalBezier2 {
     .with_implicit_quadratic_conic(implicit, Some(circle))
 }
 
+/// An injective degree-six circle chart loses its tangent at the midpoint. Both
+/// traversals must preserve the undefined normal there.
 #[test]
 fn circular_component_does_not_fill_a_stationary_normal_parameter() {
     let policy = CurveContext::STRICT;
@@ -71,6 +79,9 @@ fn circular_component_does_not_fill_a_stationary_normal_parameter() {
     }
 }
 
+/// Checks the signed radius after offsets and reversal about rational and radical
+/// centers. The exact pair solver separates nearby concentric supports, retains
+/// coincident arcs, and distinguishes external tangency from a positive gap.
 #[test]
 fn circular_native_components_preserve_normal_side_and_contacts() {
     let policy = CurveContext::STRICT;
@@ -163,6 +174,8 @@ fn circular_native_components_preserve_normal_side_and_contacts() {
     }
 }
 
+/// Checks the two endpoint crossings, a tangent point and a separated circle
+/// on either traversal, including elevated charts and offsets past the center.
 #[test]
 fn circular_parallel_incidence_keeps_points_order_and_normal_sheet() {
     let policy = CurveContext::STRICT;
@@ -298,6 +311,8 @@ fn circular_parallel_incidence_keeps_points_order_and_normal_sheet() {
     }
 }
 
+/// Checks the limits of the isolated circle-contact shortcut for an extended
+/// parameter range, coincident supports and a parallel collapsed to its center.
 #[test]
 fn circular_parallel_recognition_defers_extensions_collapse_and_overlap() {
     let center = pt!(0, 0);
@@ -336,6 +351,8 @@ fn circular_parallel_recognition_defers_extensions_collapse_and_overlap() {
     );
 }
 
+/// Checks the exact touching point and its authored parameter at internal
+/// tangency. A supplied tangent witness with zero multiplicity is invalid.
 #[test]
 fn circular_parallel_internal_tangency_retains_the_original_parameter() {
     // The center distance is 85/16; after a 1/16 outward offset the
@@ -389,6 +406,8 @@ fn circular_parallel_internal_tangency_retains_the_original_parameter() {
     ));
 }
 
+/// Both policies retain the positive intersection of the radius-1/2 circles
+/// when the selected root of 3t²−1 is the lower trim endpoint.
 #[test]
 fn circular_parallel_incidence_certifies_the_selected_trim_boundary() {
     let parallel = circular_source(&pt!(0, 0), 1)
@@ -448,6 +467,8 @@ fn circular_parallel_incidence_certifies_the_selected_trim_boundary() {
     }
 }
 
+/// A candidate just outside an algebraic trim needs refinement for exclusion.
+/// Checks the denied work kind and the certified empty result on retry.
 #[test]
 fn circular_parallel_incidence_retries_after_exhausted_trim_comparison() {
     let policy = CurveContext::STRICT;

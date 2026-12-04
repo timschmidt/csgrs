@@ -43737,15 +43737,97 @@ rejected the ABI. A clean Clang 19 WASI build produced 32-bit limbs and
 passed all five arctangent and four dyadic bisection tests, including the
 directed MPFR oracle. The build used an isolated sysroot and cache.
 
+## Mixed contact replay and resource failures in duplicate comparisons
+
+Reviewed the methods in
+`crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs` through
+regular-range PH construction, and the seven tests and two fixture helpers
+in `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs`. Traced mixed contact replay from
+the unit-domain rational dispatcher and the finite-domain parallel-pair
+dispatcher. The selected component pairs passed here carry two parameters.
+Residual replay may use a separating parameter box or a Sylvester lift for
+the tangent signs. When both routes reach the same parameters, the component
+loop reuses the earlier point and signs. The new crossing fixture checks one
+point construction and the two independently expected tangent signs.
+
+On `e3b38e5ff`, replay of the left unit parallel of (2t, 0) against (1, 2u)
+returned a decided incomplete set after point construction exhausted its
+promotion allowance. Both routes now propagate typed point-construction
+resource failures. Tests cover each route and their intersection under both
+policies, a storage blocker supplied at the point-constructor boundary,
+ordinary unsupported point evidence, and retry at t = u = 1/2.
+
+On the same revision, merging contacts with first coordinates 1/√3 and 1/√2
+returned a decided set after comparison exhausted root refinement. The shared
+two-axis equality check now honors typed resource failures and an exhausted
+work scope before proceeding. Audited callers that admit duplicates, exclude
+component pairs, recognize overlap endpoints and match a cusp's incident
+contact. Tests cover ordinary uncertainty paired with a proven mismatch,
+both possible axes of a resource failure, and distinct contacts on retry.
+The point and comparison tests exercise the scoped budgets under STRICT and
+APPROXIMATE_512. The storage case exercises propagation of a returned failure.
+
+Warnings-denied private HTML and JSON Rustdoc builds and all-feature
+Hypercurve library and test Clippy passed. The host and minimal WASI JSON
+inventories each contain documentation on all 14 emitted mixed kernel methods.
+The host library still has 5,195 undocumented declarations, excluding trait
+implementation members. Each target passed the 22 component budget tests,
+the two-axis equality test, the existing duplicate orientation and off-diagonal
+domain regressions, and all seven circular incidence tests. The public
+intersection suite passed all 60 tests on the host. Workspace formatting and
+all ten scope-inventory tests passed under the session's focused-check waiver.
+
+## Solver WASI dispatch, Horner memory reassessment and rational scaling
+
+Continued the historical ledger from “Phases 3, 7 and 14, solver intervals
+and dispatch on WASI Preview 1” through “Phase 3 exact rational scalar
+scaling”. Verified the three archive index rows and all 3,661, 1,013 and 569
+payload hashes, respectively. Each of the two solver compiler inventories
+has 622 passing guest library cases and 887 passing guest integration cases.
+The native inventory includes a nested child run in the vertical-component
+suite. Counting each top-level test once yields 1,533 on each compiler.
+The historical Krawczyk client retained its binary digest on each target.
+The current 32-bit WASI trivariate arithmetic suite passed all 20 tests.
+
+Compared the historical Horner trace rows across both implementations and
+both targets for 1,404 evaluation and 2,808 exclusion windows. The targeted
+inline candidate used 12,440 bytes on the cold tensor lifetime probe against
+12,424 in the controls. Ordinary inlining reached 12,504. Verified the four
+exceeded artifact budgets, including the certification benchmark's 38,880
+bytes of growth against its 4,096-byte incremental cap.
+
+For rational scaling, matched 160 result rows and 160 trace rows between
+explicit singleton multiplication and direct scaling on native and WASI.
+The archived WASI trace client grew by 52 file bytes. Rebuilt the current
+three rational scaling tests with a clean 32-bit GMP cache and isolated WASI
+sysroot. All three passed, including the endpoint-product count. These
+checks reproduce functional witnesses and inspect the archived measurements.
+
+The subsequent Hyperdynamics WASI record matches its archive row and all
+509 payload hashes. Both compiler reports account for 141 direct guest
+tests, 17 native-parent cases with 33 fresh guest children, and one native
+thread case. Checked the negative control in which the guest exchanged
+the image and Jacobian, all nine example hash comparisons for both targets
+and compilers, and the two warmed process-group memory peaks. The current
+nonlinear field coordinate test passed the exact chain-rule check on WASI.
+
+The univariate Krawczyk record matches its archive row and all 1,396 payload
+hashes. Verified the signed-derivative mutation for the negative root of
+x²−2, the 208-byte increase in the borrowed-divisor client's RELRO padding,
+and the matched-path feedback comparison. The historical open correctness
+finding has since acquired a production repair. On the current revision all
+seven WASI algebraic tests passed, including the rootless middle row and
+the unresolved strict contraction bound under both policies.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 3, 7 and 14, solver intervals and dispatch on WASI Preview 1, 18 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 and 14 whole-solver WASI qualification, 18 November 2026”.
 The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
 Reconcile the earlier grouped reviews and the remaining sibling modules.
-Continue in `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`.
-Trace mixed rational replay when a retained component pair coincides with an
-already enumerated contact. Check which tangent evidence each path computes. Check whether equality scans preserve typed resource failures.
+Continue the resource audit at mixed projection and orientation replay. Trace
+optional tangent-sign proofs, retained-range filters, and fallback after
+shared-component analysis in the rational and parallel-pair kernels.
 Check path topology split storage and shared report allocation. Trace cached optional region bounds and
 resource failures in line and arc recognition beneath the native dispatcher,
 including `materialized_native_subcurve_segment` and

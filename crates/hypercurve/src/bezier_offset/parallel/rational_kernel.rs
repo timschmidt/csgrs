@@ -132,7 +132,8 @@ impl BezierParallel2 {
     }
 
     #[cfg(test)]
-    /// Constructs complete parameter projections for intersections with a rational Bezier.
+    /// Returns unpaired unit-domain projections, or a degenerate-resultant marker
+    /// when component analysis found an overlap or elimination did not separate roots.
     ///
     /// For target `Q(u)=A(u)/B(u)`, source `P(t)=(X(t)/W(t),Y(t)/W(t))`,
     /// homogeneous tangent numerator `H(t)`, and
@@ -163,6 +164,8 @@ impl BezierParallel2 {
             }))
     }
 
+    /// Builds the test projection with the authored hodograph. Keeps the component
+    /// selections and reduced equations for tests that inspect replay separately.
     #[cfg(test)]
     pub(in crate::bezier_offset) fn intersection_candidate_system(
         &self,
@@ -172,6 +175,13 @@ impl BezierParallel2 {
         self.intersection_candidate_system_with_tangent_field(other, None, policy)
     }
 
+    /// Projects finite contacts onto both unit parameter intervals. An oriented
+    /// tangent field supplies the normal direction on its selected source branch.
+    /// Without that override, a previously certified rational PH image can supply
+    /// the projections directly. The general system certifies finite weights and
+    /// regularity for nonzero distance, then eliminates the perpendicularity and
+    /// squared-distance equations. Common factors can contribute selected pairs,
+    /// overlaps, and residual equations. A degenerate residual needs further replay.
     pub(in crate::bezier_offset) fn intersection_candidate_system_with_tangent_field(
         &self,
         other: &RationalBezier2,
@@ -418,6 +428,10 @@ impl BezierParallel2 {
 
     /// Intersects an analytic parallel with a recognized rational
     /// circle through the shared univariate circle-incidence authority.
+    /// Maps accepted points back to the authored conic parameters. A certified
+    /// empty support intersection needs no inverse chart. An unresolved chart
+    /// can decline the shortcut. Disagreement between two tangent orientation
+    /// certificates is a topology error.
     pub(in crate::bezier_offset) fn rational_quadratic_circle_intersections_fast_path_with_tangent_field(
         &self,
         other: &RationalBezier2,
@@ -810,6 +824,10 @@ impl BezierParallel2 {
         self.intersections_with_tangent_field(other, Some(&frame), Some(range), policy)
     }
 
+    /// Dispatches to rational incidence at zero distance, then to circle incidence
+    /// and generic projection and replay. A retained range constrains isolated
+    /// parallel parameters and supplies the branch for derivative orientation.
+    /// The caller still owns clipping the final overlap ranges.
     pub(in crate::bezier_offset) fn intersections_with_tangent_field(
         &self,
         other: &RationalBezier2,
@@ -885,6 +903,12 @@ impl BezierParallel2 {
         )
     }
 
+    /// Rechecks residual root pairs against their equations and selected normal
+    /// side. Component pairs already carry the caller's branch selection. A pair
+    /// found by both routes uses the previously retained point and tangent signs.
+    /// The point constructor takes the second operand's parameter and may retain
+    /// a source or fiber handle. Its resource failures stop replay immediately.
+    /// Other unresolved point constructions leave an incomplete contact set.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::bezier_offset) fn replay_parallel_rational_candidate_system(
         &self,
@@ -1027,21 +1051,25 @@ impl BezierParallel2 {
                 )? {
                     Classification::Decided(true) => continue,
                     Classification::Decided(false) => {}
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         continue;
                     }
                 }
-                if matches!(
-                    parallel_parameter_pair_is_overlap_boundary(
-                        &overlaps,
-                        parallel_parameter,
-                        other_parameter,
-                        policy,
-                    )?,
-                    Classification::Decided(true)
-                ) {
-                    continue;
+                match parallel_parameter_pair_is_overlap_boundary(
+                    &overlaps,
+                    parallel_parameter,
+                    other_parameter,
+                    policy,
+                )? {
+                    Classification::Decided(true) => continue,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Decided(false) | Classification::Uncertain(_) => {}
                 }
                 let replay = match replay_bivariate_parameter_pair(
                     &orthogonality,
@@ -1088,9 +1116,15 @@ impl BezierParallel2 {
                         }
                     }
                 }
-                let Classification::Decided(point) = point_evidence(other_parameter)? else {
-                    incomplete = true;
-                    continue;
+                let point = match point_evidence(other_parameter)? {
+                    Classification::Decided(point) => point,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Uncertain(_) => {
+                        incomplete = true;
+                        continue;
+                    }
                 };
                 let derivative_scale_sign = match retained_parallel_range {
                     Some(range) => match self.parallel_derivative_scale_sign_on_regular_range(
@@ -1170,14 +1204,23 @@ impl BezierParallel2 {
             match parallel_contact_pair_is_retained(&contacts, pair, policy)? {
                 Classification::Decided(true) => continue,
                 Classification::Decided(false) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {
                     incomplete = true;
                     continue;
                 }
             }
-            let Classification::Decided(point) = point_evidence(&pair.other_parameter)? else {
-                incomplete = true;
-                continue;
+            let point = match point_evidence(&pair.other_parameter)? {
+                Classification::Decided(point) => point,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+                Classification::Uncertain(_) => {
+                    incomplete = true;
+                    continue;
+                }
             };
             let derivative_scale_sign = match retained_parallel_range {
                 Some(range) => match self.parallel_derivative_scale_sign_on_regular_range(
@@ -1252,6 +1295,10 @@ impl BezierParallel2 {
         ))
     }
 
+    /// Resolves a shared component on the two unit domains. Constant operands
+    /// can produce a whole parameter fiber with one geometric image. Otherwise
+    /// a certified rational parallel delegates to rational contact replay.
+    /// Without either certificate the degenerate residual stays incomplete.
     pub(in crate::bezier_offset) fn replay_degenerate_component(
         &self,
         other: &RationalBezier2,

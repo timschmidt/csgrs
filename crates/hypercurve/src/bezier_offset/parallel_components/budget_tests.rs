@@ -988,6 +988,22 @@ fn rational_component_certification_preserves_denial_and_the_isolated_event() {
     }
 }
 
+/// Select 1/√3 and 1/√2 separately on (0, 1) so ordering starts with overlapping bounds.
+fn overlapping_quadratic_roots() -> [BezierParameter2; 2] {
+    [3, 2].map(|factor| {
+        let polynomial = BezierParameterPolynomial::try_new_power_basis(vec![
+            (-1).into(),
+            0.into(),
+            factor.into(),
+        ])
+        .unwrap();
+        let interval = BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap();
+        BezierParameter2::Algebraic(
+            BezierAlgebraicParameter2::try_isolate(polynomial, interval).unwrap(),
+        )
+    })
+}
+
 /// The off-diagonal self-contact filter may defer an unresolved equality, but
 /// exhaustion during its comparison must stop candidate replay. Both roots
 /// are in (0, 1), and 1/√3 is strictly smaller than 1/√2.
@@ -997,18 +1013,7 @@ fn off_diagonal_selection_propagates_comparison_exhaustion_and_retries() {
     use hypersolve::work_budget::with_budget;
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let [lower, upper] = [3, 2].map(|factor| {
-            let polynomial = BezierParameterPolynomial::try_new_power_basis(vec![
-                (-1).into(),
-                0.into(),
-                factor.into(),
-            ])
-            .unwrap();
-            let interval = BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap();
-            BezierParameter2::Algebraic(
-                BezierAlgebraicParameter2::try_isolate(polynomial, interval).unwrap(),
-            )
-        });
+        let [lower, upper] = overlapping_quadratic_roots();
         let denied = with_budget(
             WorkBudget {
                 refinements: 0,
@@ -1178,5 +1183,163 @@ fn self_contact_residual_projection_keeps_the_exhausted_stage() {
             contact.tangent_cross_sign(),
             Some(RealSign::Negative | RealSign::Positive)
         ));
+    }
+}
+
+/// The left parallel of (2t, 0) meets (1, 2u) at t = u = 1/2.
+/// Either projection or component analysis can supply this contact. A denied
+/// point construction must remain retryable even when both routes find it.
+#[test]
+fn mixed_contact_replay_preserves_point_resource_failure_and_retries() {
+    use hypersolve::work_budget::{consume, with_budget};
+
+    let parallel = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    let other = RationalBezier2::try_new(vec![pt!(1, 0), pt!(1, 2)], vec![Real::one(); 2]).unwrap();
+    let half = BezierParameter2::Exact(r!(1 / 2));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (projected, selected) in [(true, false), (false, true), (true, true)] {
+            let replay = |reason: Option<UncertaintyReason>| {
+                let candidates = if projected {
+                    CurveIntersectionCandidates2::Candidates {
+                        first_parameters: vec![half.clone()],
+                        second_parameters: vec![half.clone()],
+                    }
+                } else {
+                    CurveIntersectionCandidates2::NoIntersection
+                };
+                let mut system =
+                    BezierParallelIntersectionCandidateSystem2::projected(candidates, None);
+                if selected {
+                    system.component_pairs =
+                        Arc::from([BezierParallelIntersectionParameterPair2 {
+                            parallel_parameter: half.clone(),
+                            other_parameter: half.clone(),
+                        }]);
+                    system.selected_component_pair_count = 1;
+                }
+                let mut calls = 0;
+                let result = parallel
+                    .replay_parallel_rational_candidate_system(
+                        &other,
+                        system,
+                        false,
+                        None,
+                        None,
+                        |u| {
+                            calls += 1;
+                            assert_eq!(u, &half);
+                            if reason == Some(UncertaintyReason::BudgetExhausted) {
+                                consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+                            }
+                            Ok(match reason {
+                                Some(reason) => Classification::Uncertain(reason),
+                                None => Classification::Decided(pt!(1, 1).into()),
+                            })
+                        },
+                        &policy,
+                    )
+                    .unwrap();
+                (result, calls)
+            };
+            let denied = with_budget(allowance(0), || {
+                let (result, calls) = replay(Some(UncertaintyReason::BudgetExhausted));
+                assert!(
+                    matches!(
+                        result,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ),
+                    "{result:?}"
+                );
+                assert_eq!(calls, 1);
+            });
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                WorkKind::AlgebraicPromotion
+            );
+            let (unavailable, calls) = replay(Some(UncertaintyReason::StorageUnavailable));
+            assert!(matches!(
+                unavailable,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            assert_eq!(calls, 1);
+            let (Classification::Decided(unresolved), _) =
+                replay(Some(UncertaintyReason::Unsupported))
+            else {
+                panic!("expected residual candidate evidence");
+            };
+            assert!(!unresolved.is_complete());
+            assert!(unresolved.contacts().is_empty());
+            let (Classification::Decided(retry), calls) = replay(None) else {
+                panic!("expected an exact transverse contact");
+            };
+            assert!(retry.is_complete());
+            assert_eq!(calls, 1);
+            let [contact] = retry.contacts() else {
+                panic!("expected one contact");
+            };
+            assert_eq!(contact.parallel_parameter(), &half);
+            assert_eq!(contact.other_parameter(), &half);
+            assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Positive));
+            assert_eq!(contact.tangent_dot_sign(), Some(RealSign::Zero));
+        }
+    }
+}
+
+/// Comparing 1/√3 with 1/√2 can exhaust refinement before contact deduplication
+/// inspects the other coordinate. A separate attempt can distinguish the pair
+/// whether the second coordinates agree or differ.
+#[test]
+fn parallel_contact_merge_keeps_comparison_exhaustion_and_retries() {
+    use hypersolve::work_budget::with_budget;
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for second_coordinate in [Real::zero(), Real::one()] {
+            let [lower, upper] = overlapping_quadratic_roots();
+            let set = |first: BezierParameter2, second: Real| {
+                BezierParallelPairIntersectionSet2::complete(
+                    Arc::from([BezierParallelPairIntersectionContact2 {
+                        first_parameter: first.into(),
+                        second_parameter: BezierParameter2::Exact(second).into(),
+                        certified_transverse: false,
+                        tangent_cross_sign: None,
+                        tangent_dot_sign: None,
+                    }]),
+                    Arc::from([]),
+                )
+            };
+            let first = set(lower, Real::zero());
+            let second = set(upper, second_coordinate);
+            let merge = || {
+                merge_parallel_pair_intersection_sets(first.clone(), second.clone(), &policy)
+                    .unwrap()
+            };
+            let denied = with_budget(
+                WorkBudget {
+                    refinements: 0,
+                    promotions: usize::MAX,
+                },
+                || {
+                    let result = merge();
+                    assert!(
+                        matches!(
+                            result,
+                            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                        ),
+                        "{result:?}"
+                    );
+                },
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let Classification::Decided(retry) = merge() else {
+                panic!("expected two distinct contacts");
+            };
+            assert!(retry.is_complete());
+            assert_eq!(
+                retry.contacts(),
+                &[first.contacts()[0].clone(), second.contacts()[0].clone()]
+            );
+        }
     }
 }

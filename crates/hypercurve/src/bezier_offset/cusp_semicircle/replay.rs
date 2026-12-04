@@ -450,6 +450,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                     break;
                 }
                 Classification::Decided(false) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => uncertain = Some(reason),
             }
         }

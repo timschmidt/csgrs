@@ -1991,6 +1991,9 @@ impl BezierParallel2 {
                 )? {
                     Classification::Decided(true) => continue,
                     Classification::Decided(false) => {}
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         continue;
@@ -2175,6 +2178,9 @@ impl BezierParallel2 {
                 match merge_matching_parallel_pair_contact(&mut contacts, &contact, policy)? {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => contacts.push(contact),
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         contacts.push(contact);
@@ -2194,6 +2200,9 @@ impl BezierParallel2 {
             )? {
                 Classification::Decided(true) => continue,
                 Classification::Decided(false) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {
                     incomplete = true;
                     continue;
@@ -2317,6 +2326,9 @@ impl BezierParallel2 {
             match merge_matching_parallel_pair_contact(&mut contacts, &contact, policy)? {
                 Classification::Decided(true) => {}
                 Classification::Decided(false) => contacts.push(contact),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {
                     incomplete = true;
                     contacts.push(contact);
