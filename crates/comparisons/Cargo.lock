@@ -303,6 +303,7 @@ dependencies = [
  "hyperreal",
  "hypersolve",
  "num",
+ "once_cell",
 ]
 
 [[package]]

@@ -17,6 +17,7 @@ categories = ["mathematics", "graphics", "algorithms"]
 all-features = true
 
 [dependencies]
+once_cell = "1.21"
 hyperreal = { version = "0.14.0", path = "../hyperreal", default-features = false }
 hypersolve = { version = "0.4.0", path = "../hypersolve", default-features = false }
 hyperinterval = { version = "0.1.0", path = "../hyperinterval", default-features = false, features = ["hyperreal"], optional = true }

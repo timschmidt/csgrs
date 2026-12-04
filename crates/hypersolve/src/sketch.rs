@@ -12470,7 +12470,8 @@ impl SketchSolveProblem {
     }
 
     /// Subtract the planar cubic Bernstein value at the referenced parameter from the query
-    /// point after resolving all four control points.
+    /// point after resolving all four control points. This polynomial extends to every real
+    /// parameter. Restricting candidate replay to a segment requires separate range rows.
     fn point_on_cubic2_exprs(
         &self,
         point: SketchEntityHandle,
@@ -12511,7 +12512,8 @@ impl SketchSolveProblem {
     }
 
     /// Compare the workplane projection of a spatial point with a planar cubic evaluated at the
-    /// retained parameter.
+    /// retained parameter. The normal coordinate is free. Callers also emit the unit-quaternion
+    /// row for the returned frame. Missing handles or a wrong entity kind produce diagnostics.
     fn projected_point_on_cubic3_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12564,7 +12566,8 @@ impl SketchSolveProblem {
     }
 
     /// Compare a projected query point with the cubic formed from four spatial controls
-    /// projected into the same workplane.
+    /// projected into the same workplane. Heights of the controls and query drop out independently.
+    /// The two incidence rows use the polynomial extension at the supplied parameter.
     fn projected_point_on_cubic_curve3_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12634,7 +12637,7 @@ impl SketchSolveProblem {
     }
 
     /// Project the four spatial controls relative to the frame origin and evaluate position and
-    /// both derivatives at the retained parameter.
+    /// the first and second parameter derivatives at the retained parameter.
     fn projected_cubic3_point_tangent_exprs(
         &self,
         cubic: SketchEntityHandle,
@@ -12669,7 +12672,8 @@ impl SketchSolveProblem {
     }
 
     /// Compare planar cubic position and tangent with a selected segment endpoint and its inward
-    /// direction.
+    /// direction. Lowering requires a zero tangent determinant and a strictly positive dot
+    /// product, which excludes a stationary cubic or a zero-length segment.
     fn cubic_line_tangent_exprs(
         &self,
         cubic: SketchEntityHandle,

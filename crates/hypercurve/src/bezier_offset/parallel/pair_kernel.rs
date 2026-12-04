@@ -241,16 +241,19 @@ impl BezierParallel2 {
             projection,
             retained_contacts,
             components,
-        }) = project_parallel_pair_without_components_in_domain(
-            &system,
-            self,
-            self,
-            &source_diagonal_excluded,
-            [CurveParameterDomain2::new(&unit, None); 2],
-            ParameterComponentQuery2::RetainFinite,
-            Some(&increasing),
-            policy,
-        )?
+        }) = (decided!(
+            project_parallel_pair_without_components_in_domain(
+                &system,
+                self,
+                self,
+                &source_diagonal_excluded,
+                [CurveParameterDomain2::new(&unit, None); 2],
+                ParameterComponentQuery2::RetainFinite,
+                Some(&increasing),
+                policy,
+            )?,
+            Ok
+        ))
         else {
             return Ok(Classification::Decided(
                 BezierParallelPairIntersectionSet2::incomplete(
@@ -499,16 +502,19 @@ impl BezierParallel2 {
                 projection,
                 retained_contacts,
                 components,
-            }) = project_parallel_pair_without_components_in_domain(
-                &system,
-                self,
-                other,
-                &source_overlap,
-                domains,
-                query,
-                None,
-                policy,
-            )? {
+            }) = decided!(
+                project_parallel_pair_without_components_in_domain(
+                    &system,
+                    self,
+                    other,
+                    &source_overlap,
+                    domains,
+                    query,
+                    None,
+                    policy,
+                )?,
+                Ok
+            ) {
                 let result = self.replay_parallel_pair_projection_with_ranges(
                     other,
                     &system,
@@ -1010,9 +1016,12 @@ impl BezierParallel2 {
                 Classification::Decided(CertifiedParallelSourceOverlap2::without_contacts(
                     CertifiedParallelSourceOverlapKind2::Excluded,
                 ));
-            if let Some(residual_projection) = project_parallel_pair_without_components_in_domain(
-                &system, self, other, &excluded, domains, query, None, policy,
-            )? {
+            if let Some(residual_projection) = decided!(
+                project_parallel_pair_without_components_in_domain(
+                    &system, self, other, &excluded, domains, query, None, policy,
+                )?,
+                Ok
+            ) {
                 match residual_projection {
                     BezierParallelPairDomainProjection2::Enumerated {
                         projection: residual_projection,
@@ -1459,17 +1468,19 @@ impl BezierParallel2 {
                 component_overlaps,
             );
         }
-        let Some(projection) = project_parallel_pair_without_components_in_domain(
-            &system,
-            self,
-            self,
-            &source_diagonal_excluded,
-            domains,
-            query,
-            Some(&off_diagonal),
-            policy,
-        )?
-        else {
+        let Some(projection) = (decided!(
+            project_parallel_pair_without_components_in_domain(
+                &system,
+                self,
+                self,
+                &source_diagonal_excluded,
+                domains,
+                query,
+                Some(&off_diagonal),
+                policy,
+            )?,
+            Ok
+        )) else {
             return Ok(Classification::Decided(
                 BezierParallelPairDomainIntersectionSet2::with_components(
                     BezierParallelPairIntersectionSet2::incomplete(

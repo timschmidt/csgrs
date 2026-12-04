@@ -39618,6 +39618,7 @@ fn selected_structural_parallel_overlap_replays_off_diagonal_contacts() {
             None,
             &policy,
         )
+        .map(crate::test_support::decided)
         .unwrap()
         else {
             panic!("the identity component must leave a finite residual projection");
@@ -54032,6 +54033,7 @@ fn complete_component_queries_keep_split_cells_and_residual_contacts() {
             None,
             &policy,
         )
+        .map(crate::test_support::decided)
         .unwrap()
         else {
             panic!("complete query must keep the component and the isolated projection");
@@ -54229,6 +54231,7 @@ fn incident_pair_projection_accepts_a_non_source_radical_component() {
             None,
             &policy,
         )
+        .map(crate::test_support::decided)
         .unwrap();
         assert!(matches!(
             projection,
@@ -54269,6 +54272,7 @@ fn incident_pair_projection_accepts_a_non_source_radical_component() {
             None,
             &policy,
         )
+        .map(crate::test_support::decided)
         .unwrap();
         assert!(matches!(
             axis_projection,
@@ -54317,6 +54321,7 @@ fn incident_pair_projection_accepts_a_non_source_radical_component() {
                 None,
                 &policy,
             )
+            .map(crate::test_support::decided)
             .unwrap()
         else {
             panic!("the isolated selected component event was not projected")
@@ -54394,6 +54399,7 @@ fn incident_non_source_parallel_overlap_reaches_the_common_projection() {
             None,
             &policy,
         )
+        .map(crate::test_support::decided)
         .unwrap();
         assert!(matches!(
             projection,

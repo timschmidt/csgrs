@@ -1141,3 +1141,42 @@ fn incident_bridge_keeps_subdivision_denial_and_transports_its_open_domain() {
         }
     }
 }
+
+/// A denied projection must reach the self-contact caller, which otherwise
+/// publishes a degenerate-resultant report. Reuse the source with a fresh budget.
+#[test]
+fn self_contact_residual_projection_keeps_the_exhausted_stage() {
+    let point = |x: i32, y: i32| Point2::new(Real::from(x), Real::from(y));
+    let parallel = CubicBezier2::new(point(0, 0), point(1, 4), point(3, -4), point(4, 0))
+        .parallel_left((Real::one() / Real::from(2)).unwrap())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let denied = evaluate_with_budget(policy.predicate_policy(), allowance(0), || {
+            let result = parallel.unit_self_intersections(&policy).unwrap();
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let result = crate::test_support::decided_ok(parallel.unit_self_intersections(&policy));
+        assert!(result.is_complete());
+        let [contact] = result.contacts() else {
+            panic!("expected one off-diagonal contact")
+        };
+        assert_eq!(
+            contact
+                .first_parameter()
+                .cmp_by_refinement(contact.second_parameter(), &policy)
+                .unwrap(),
+            Classification::Decided(std::cmp::Ordering::Less)
+        );
+        assert!(matches!(
+            contact.tangent_cross_sign(),
+            Some(RealSign::Negative | RealSign::Positive)
+        ));
+    }
+}

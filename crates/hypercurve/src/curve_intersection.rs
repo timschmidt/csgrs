@@ -17,14 +17,14 @@ mod polynomial_curve_rational;
 #[path = "polynomial_curve_section.rs"]
 mod polynomial_curve_section;
 
+use once_cell::sync::OnceCell;
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 use hyperreal::Real;
 
 use crate::classify::compare_reals;
 use crate::intersect::{circle_relation_from_supports, oriented_param_range_overlap};
-use crate::policy::resolve_certified_operation;
+use crate::policy::{CurveCertainty, resolve_certified_operation, resolve_certified_value};
 use crate::rational_bezier::RationalQuadraticCircle2;
 use crate::rational_bezier_general::{
     RationalBezierIntersectionContext, RationalBezierOverlapParameterCorrespondence2,
@@ -699,16 +699,64 @@ pub(crate) struct CurveIntersectionBatchCache {
 /// supplies their admission proof. The batch owns this lazy, policy-local work.
 #[derive(Debug)]
 struct UnitParallelSelfIntersections {
+    /// Exact parallel whose whole-unit result can be clipped to several retained spans.
     source: crate::BezierParallel2,
+    /// All readers use the same predicate policy as the populating operation.
     policy: CurveContext,
-    result: OnceLock<CurveResult<Classification<crate::BezierParallelPairIntersectionSet2>>>,
+    /// Whole-unit contact evidence and the certainty consumed to obtain it.
+    result: IntersectionEvidenceCell<crate::BezierParallelPairIntersectionSet2>,
+}
+
+/// One policy-local publication slot. A failed work or storage reservation leaves it open.
+type IntersectionEvidenceCell<T> = OnceCell<CurveOutcome<ExactCurveResult<T>>>;
+
+/// Serialize cold evaluations and publish a stable outcome with its actual certainty.
+/// Readers of a warm approximate outcome record the terminal in their own operation scope.
+fn intersection_evidence<'a, T>(
+    cell: &'a IntersectionEvidenceCell<T>,
+    policy: &CurveContext,
+    families: impl FnOnce() -> [CurveFamily2; 2],
+    evaluate: impl FnOnce() -> ExactCurveResult<T>,
+) -> ExactCurveResult<&'a T> {
+    let outcome = cell.get_or_try_init(|| {
+        let outcome = resolve_certified_value(policy, |_| evaluate());
+        if let Err(ExactCurveError::Blocked(blocker)) = &outcome.value
+            && blocker.reason().is_resource_failure()
+        {
+            return Err(ExactCurveError::Blocked(*blocker));
+        }
+        if hypersolve::work_budget::exhaustion().is_some() {
+            let families = families();
+            return Err(ExactCurveError::blocked_pair(
+                CurveOperation2::Intersection,
+                families[0],
+                families[1],
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        Ok(outcome)
+    })?;
+    if outcome.certainty == CurveCertainty::Approximate512Consumed {
+        policy.observe_approximate_512();
+    }
+    outcome.value.as_ref().map_err(Clone::clone)
 }
 
 impl UnitParallelSelfIntersections {
-    fn result(&self) -> CurveResult<Classification<crate::BezierParallelPairIntersectionSet2>> {
-        self.result
-            .get_or_init(|| self.source.unit_self_intersections(&self.policy))
-            .clone()
+    /// Reuse whole-unit discoveries under this policy. Refused work can be retried by any reader.
+    fn result(&self) -> ExactCurveResult<&crate::BezierParallelPairIntersectionSet2> {
+        let family = CurveFamily2::AnalyticParallel;
+        intersection_evidence(
+            &self.result,
+            &self.policy,
+            || [family; 2],
+            || {
+                curve_support_intersection::decided(
+                    self.source.unit_self_intersections(&self.policy),
+                    family,
+                )
+            },
+        )
     }
 }
 
@@ -748,7 +796,7 @@ impl CurveIntersectionBatchCache {
         let cached = Arc::new(UnitParallelSelfIntersections {
             source,
             policy: *policy,
-            result: OnceLock::new(),
+            result: OnceCell::new(),
         });
         self.unit_parallel_self_intersections
             .push(Arc::clone(&cached));
@@ -890,7 +938,8 @@ struct CurveIntersectionContextData {
     policy: CurveContext,
     span_pair_count: usize,
     dispatch: CurveIntersectionDispatch,
-    result: OnceLock<ExactCurveResult<CurveIntersectionResult2>>,
+    /// Evidence for this prepared pair, with its policy-local certainty receipt.
+    result: IntersectionEvidenceCell<CurveIntersectionResult2>,
 }
 
 #[derive(Debug)]
@@ -2436,7 +2485,7 @@ impl CurveIntersectionContext {
                 policy: *policy,
                 span_pair_count: 1,
                 dispatch: CurveIntersectionDispatch::SupportSelf(unit_parallel),
-                result: OnceLock::new(),
+                result: OnceCell::new(),
             },
         }
     }
@@ -2479,7 +2528,7 @@ impl CurveIntersectionContext {
                     policy: *policy,
                     span_pair_count: result.span_pair_count(),
                     dispatch: CurveIntersectionDispatch::SupportEvidence(result),
-                    result: OnceLock::new(),
+                    result: OnceCell::new(),
                 },
             });
         }
@@ -2491,7 +2540,7 @@ impl CurveIntersectionContext {
                     policy: *policy,
                     span_pair_count: result.span_pair_count(),
                     dispatch: CurveIntersectionDispatch::SupportEvidence(result),
-                    result: OnceLock::new(),
+                    result: OnceCell::new(),
                 },
             });
         }
@@ -2595,20 +2644,40 @@ impl CurveIntersectionContext {
                 policy: *policy,
                 span_pair_count,
                 dispatch,
-                result: OnceLock::new(),
+                result: OnceCell::new(),
             },
         })
     }
 
+    /// Share the retained pair report with the caller, propagating failures from discovery.
     pub(crate) fn result(&self) -> ExactCurveResult<CurveIntersectionResult2> {
         self.result_view().cloned()
     }
 
+    /// Borrow evidence on this context’s original operands and policy. A refused work or
+    /// storage request allows the same context to retry, including after whole-unit discovery.
     pub(crate) fn result_view(&self) -> ExactCurveResult<&CurveIntersectionResult2> {
-        match self.data.result.get_or_init(|| self.build_evidence()) {
-            Ok(result) => Ok(result),
-            Err(error) => Err(error.clone()),
-        }
+        intersection_evidence(
+            &self.data.result,
+            &self.data.policy,
+            || [self.data.first.family(), self.data.second.family()],
+            || {
+                let result = self.build_evidence()?;
+                for blocker in result.blockers() {
+                    if let CurveIntersectionPairBlockerKind2::Uncertain(reason) = blocker.kind()
+                        && reason.is_resource_failure()
+                    {
+                        return Err(ExactCurveError::blocked_pair(
+                            CurveOperation2::Intersection,
+                            self.data.first.family(),
+                            self.data.second.family(),
+                            *reason,
+                        ));
+                    }
+                }
+                Ok(result)
+            },
+        )
     }
 
     pub(crate) fn topology(&self) -> ExactCurveResult<CurveIntersectionTopology2> {
@@ -3697,6 +3766,138 @@ mod native_dispatch_tests {
 
     fn point(x: i8, y: i8) -> Point2 {
         Point2::from_values(x, y)
+    }
+
+    /// Whole-unit discovery and restricted pair evidence remain retryable on the same
+    /// batch and context after the first promotion is denied.
+    #[test]
+    fn self_intersection_batch_retries_the_same_context_after_budget_denial() {
+        let source = crate::CubicBezier2::new(point(0, 0), point(1, 4), point(3, -4), point(4, 0))
+            .parallel_left((Real::one() / Real::from(2)).unwrap())
+            .unwrap();
+        let range = crate::BezierParameterRange2::try_new(
+            crate::BezierParameter2::Exact(Real::zero()),
+            crate::BezierParameter2::Exact((Real::one() / Real::from(16)).unwrap()),
+        )
+        .unwrap();
+        let curve = Curve2::try_analytic_parallel(source, range).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let mut batch = CurveIntersectionBatchCache::default();
+            let context = CurveIntersectionContext::new_self(&curve, &policy, &mut batch);
+            let budget = crate::WorkBudget {
+                refinements: 4096,
+                promotions: 0,
+            };
+            let denied = crate::evaluate_with_budget(policy.predicate_policy(), budget, || {
+                assert!(
+                    matches!(context.result(), Err(ExactCurveError::Blocked(blocker))
+                        if blocker.reason() == UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::AlgebraicPromotion
+            );
+            let unit = &batch.unit_parallel_self_intersections[0];
+            assert!(
+                unit.result.get().is_none(),
+                "batch cached a denied unit query"
+            );
+            assert!(
+                context.data.result.get().is_none(),
+                "context cached a denied pair query"
+            );
+            let result = context.result().unwrap();
+            assert!(result.is_complete());
+            assert!(result.contacts().is_empty());
+            let whole = unit.result().unwrap();
+            assert!(whole.is_complete());
+            let [contact] = whole.contacts() else {
+                panic!("expected one whole-unit contact");
+            };
+            assert!(matches!(
+                contact.tangent_cross_sign(),
+                Some(hyperreal::RealSign::Negative | hyperreal::RealSign::Positive)
+            ));
+            assert!(std::ptr::eq(
+                context.result_view().unwrap(),
+                context.result_view().unwrap()
+            ));
+        }
+    }
+
+    /// Storage refusal leaves the slot cold even outside a work scope. A later
+    /// terminal-qualified result records the same certainty on cold and warm reads.
+    #[test]
+    fn intersection_cell_retries_storage_and_replays_terminal_certainty() {
+        let cell = IntersectionEvidenceCell::new();
+        let policy = CurveContext::APPROXIMATE_512;
+        let families = [CurveFamily2::AnalyticParallel; 2];
+        let blocker = ExactCurveError::blocked_pair(
+            CurveOperation2::Intersection,
+            families[0],
+            families[1],
+            UncertaintyReason::StorageUnavailable,
+        );
+        assert_eq!(
+            intersection_evidence(&cell, &policy, || families, || Err(blocker.clone())),
+            Err(blocker)
+        );
+        assert!(cell.get().is_none());
+        for warm in [false, true] {
+            let observed = resolve_certified_value(&policy, |_| {
+                intersection_evidence(
+                    &cell,
+                    &policy,
+                    || families,
+                    || {
+                        assert!(!warm);
+                        policy.observe_approximate_512();
+                        Ok(7)
+                    },
+                )
+            });
+            assert_eq!(observed.certainty, CurveCertainty::Approximate512Consumed);
+            assert_eq!(observed.value, Ok(&7));
+        }
+        let independent = resolve_certified_value(&policy, |_| 11);
+        assert_eq!(independent.certainty, CurveCertainty::Certified);
+    }
+
+    /// The ambiguous semicircle requires an approximate terminal. Each read of its
+    /// prepared intersection reports that fact in a fresh operation scope.
+    #[test]
+    fn prepared_semicircle_replays_terminal_certainty_on_each_read() {
+        let arc = Curve2::from(
+            CircularArc2::try_from_center(
+                point(3, 0),
+                point(3, 2),
+                Point2::new(
+                    Real::from(3) + crate::test_support::terminally_unresolved_zero(),
+                    Real::one(),
+                ),
+                false,
+            )
+            .unwrap(),
+        );
+        let line = Curve2::from(LineSeg2::try_new(point(2, 1), point(5, 1)).unwrap());
+        let policy = CurveContext::APPROXIMATE_512;
+        let prepared = resolve_certified_operation(&policy, |p| {
+            CurveIntersectionContext::try_new(&arc, &line, p)
+        })
+        .unwrap();
+        for _ in 0..2 {
+            let read = resolve_certified_operation(&policy, |_| prepared.value.result()).unwrap();
+            assert!(read.value.is_complete());
+            assert_eq!(read.value.contacts().len(), 1);
+            assert_eq!(read.certainty, CurveCertainty::Approximate512Consumed);
+        }
+        let independent = resolve_certified_operation(&policy, |_| {
+            CurveIntersectionContext::try_new(&line, &line, &policy)
+        })
+        .unwrap();
+        let read = resolve_certified_operation(&policy, |_| independent.value.result()).unwrap();
+        assert_eq!(read.certainty, CurveCertainty::Certified);
     }
 
     /// Count overflow and an unaddressable element layout both retain the

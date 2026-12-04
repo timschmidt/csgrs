@@ -2546,6 +2546,7 @@ dependencies = [
  "i_overlay 7.0.3",
  "nalgebra 0.35.0",
  "num",
+ "once_cell",
  "perf-atlas",
  "proptest",
  "svg",

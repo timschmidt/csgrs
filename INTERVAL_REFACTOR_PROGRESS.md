@@ -11541,7 +11541,11 @@ and Cortex-M library builds. Strict Clippy, rustdoc, formatting, the release
 oracle, the WASM consumer, inventory tests and 100,000 ASan fuzz executions
 passed. Hardware execution was outside this host qualification. The full
 extreme-scale and zero-bit success witnesses remain executable on the named
-review branches. The primary retains both implementation gaps.
+review branches. Primary retained both gaps at `0f50ed48f`. Subsequent
+repairs charge the actual magnitude width of zero (`d51d7643b`) and compare
+finite bounds without expanding the exponent gap (`358c0036f`). The
+maintained oracle now exercises both repairs, including subdivision children
+as operands and a zero-width retry after work exhaustion.
 [Exact checks, candidate patches, per-workload costs and paired timings](docs/evidence-archive.tsv)
 
 ## Phase 12 and 14 reachability step and subdivision policies
@@ -11580,8 +11584,8 @@ The local Hyperdynamics workflow matrix ran on Rust 1.95.0 and stable
 1.99.0. Each toolchain checked 20 feature combinations and passed 157 tests
 in both all-target debug and optimized suites. Formatting, strict Clippy at
 both feature boundaries, fuzz build and lint, documentation, inventory tests
-and the repository-wide strict zizmor audit passed. Hosted runners have yet
-to execute this workflow revision. The analytic oracles qualify the two
+and the repository-wide strict zizmor audit passed. Hosted execution was pending
+when this qualification was recorded. The analytic oracles qualify the two
 specified field families; general nonlinear ODE coverage remains part of
 the wider plan. [Raw campaign, mutation and matrix evidence](docs/evidence-archive.tsv)
 
@@ -11609,8 +11613,9 @@ target. The repair on `interval-krawczyk-collector-review` (`5b149113d`)
 replayed the whole registry and preserved historical promotions when run
 without the optional target. Linking all three workloads grew the final
 collector from 9,377,104 to 10,474,648 bytes against a 4,096-byte cap.
-The primary CI therefore runs the solver-owned oracle through the existing
-interval conformance workspace. The aggregate collector gap remains open.
+The solver-owned Krawczyk oracle runs in CI through the interval conformance
+workspace. Commit `8fa4de4a9` subsequently added the bivariate and Jacobian
+adapters to the aggregate collector.
 
 ### Reassessment of the affine and univariate proof repair
 
@@ -11618,8 +11623,8 @@ On the retained revision, four symbolic regressions failed under
 `APPROXIMATE_512`. They reproduced false uniqueness, an affine root that
 fails its original equations, and rejection of a contractive bound. The full repair on
 `interval-krawczyk-proof-review` passed all six symbolic regressions and the
-two maintained rational tests. The comparison uses the current primary, which
-already requires certified predicates for the multivariate proof.
+two maintained rational tests. The comparison used the primary branch at the time, which
+already required certified predicates for the multivariate proof.
 
 Across 24 fresh native processes per revision, the repair passed all 120
 cold/warm stack rows and all 60 heap rows. The cumulative account carries
@@ -11642,7 +11647,7 @@ rows passed, including earlier positive charges. The repair used at most
 worker headroom was 2,071,784 bytes. The stress WASM client checked each
 revision's expected statuses in fresh instances.
 
-The runtime gate still blocks the full repair. The one-variable multivariate
+The runtime gate blocked this combined repair. The one-variable multivariate
 quadratic benchmark completes the same exact proof on both revisions. In the
 first balanced crossover the repair's median was 0.42% slower on CPU 5 and
 0.91% slower on CPU 15. A run on CPUs 3 and 5 overlapped other qualification
@@ -11650,9 +11655,11 @@ work and mixed approximately 4.5 and 9.1 microsecond process medians. An
 independent crossover after the owner tests finished reversed the assignment
 order on CPUs 5 and 15. The repair was 0.96% and 0.95% slower, respectively.
 Each crossover used four processes per revision per CPU and 50 Criterion
-samples per process. The production affine and univariate paths still require
-`STRICT` for authoritative root certification. Commit `d2a67f1d1` documents the policy
-requirement and its observed failure modes at both public entry points.
+samples per process. At `d2a67f1d1`, the affine and univariate paths required
+`STRICT` for authoritative root certification. That revision documented the
+observed failure modes at both public entry points. Subsequent repairs require
+certified comparisons for univariate proofs (`0783f2ddc`) and for affine
+elimination and containment (`bd5542118`).
 Rebuilding the two benchmark images after this documentation edit changed the
 ELF build ID and symbol string table. Their machine code, section sizes, union
 of defined function bytes and final file sizes matched the preceding revision.

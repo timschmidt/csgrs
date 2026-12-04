@@ -5732,6 +5732,9 @@ pub(super) struct BezierParallelPairProjection2 {
     pub(super) radical_component_projection: Option<Box<BezierParallelPairProjection2>>,
 }
 
+/// Form the two source-coordinate differences with the weights cleared. For each
+/// coordinate the equation is W₁(s)N₂(t) − N₁(s)W₂(t). Its zeros are candidates
+/// until source denominators and selected offset branches have been checked.
 pub(super) fn parallel_source_equality_equations(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -5757,13 +5760,15 @@ pub(super) fn parallel_source_equality_equations(
     ])
 }
 
-/// Extracts only exact source-coordinate correspondences.
+/// Extract common supports from the denominator-cleared source coordinates.
+/// Strip axis factors first, then try both retained parameters. Each accepted
+/// non-axis factor must reduce the residual storage bidegree. An unsupported
+/// lifted degree supplies no factor in that direction. A resource refusal ends
+/// the search even if earlier factors were found.
 ///
-/// The former pair saturation divided every common factor of the squared
-/// offset equations.  That could erase an unrelated radical component before
-/// its geometric branch was replayed.  Source equality is the narrower
-/// authority: Hypersolve publishes each exact factor and residual, and only
-/// those published factors may subsequently be removed from the pair system.
+/// These equations omit offset distance and normal side. A common factor can
+/// be used for exact division, but selected overlap and residual contacts
+/// still require geometric replay on the original domains.
 pub(super) fn parallel_source_parameter_components_from_equations(
     mut residual: [BivariatePolynomial; 2],
     config: CurveIntersectionResultantConfig,
@@ -5868,6 +5873,8 @@ pub(super) fn parallel_source_parameter_components_from_equations(
     }
 }
 
+/// Recover common parameter supports from the two source-coordinate equations.
+/// Power-basis conversion errors and inconclusive factorization propagate to the caller.
 pub(super) fn parallel_source_parameter_components(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -5879,6 +5886,8 @@ pub(super) fn parallel_source_parameter_components(
     ))
 }
 
+/// Return the t − s diagonal for structurally identical sources or the s + t − 1
+/// correspondence for reversed sources. Distances and normal-side selection are checked elsewhere.
 pub(super) fn structural_parallel_source_parameter_component(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -5897,11 +5906,18 @@ pub(super) fn structural_parallel_source_parameter_component(
     })
 }
 
+/// Common parameter components and separately projected residual candidates for a support
+/// intersected with one additional polynomial constraint.
 pub(super) struct ParameterDomainConstraint2 {
+    /// Product describing the union of the extracted supports, when any were found.
     pub(super) component_support: Option<BivariatePolynomial>,
+    /// Finite candidate projection and its residual equations, when intersection remains possible.
     pub(super) isolated_projection: Option<BezierParallelPairProjection2>,
 }
 
+/// Remove shared axis factors and project the residual on both operand domains.
+/// A degenerate projection triggers general component extraction and another projection.
+/// A second degeneracy leaves the boundary undecided. Isolated candidates retain the equations for replay.
 pub(super) fn parameter_domain_constraint(
     support: BivariatePolynomial,
     constraint: &BivariatePolynomial,
@@ -5963,6 +5979,8 @@ pub(super) fn parameter_domain_constraint(
     }))
 }
 
+/// Insert the isolated source projection immediately after the main projection, before
+/// its other residuals. The source projection supplied by parameter-domain selection is a single node.
 pub(super) fn prepend_parallel_pair_projection(
     projection: &mut BezierParallelPairProjection2,
     mut preceding: BezierParallelPairProjection2,
@@ -5971,6 +5989,9 @@ pub(super) fn prepend_parallel_pair_projection(
     projection.radical_component_projection = Some(Box::new(preceding));
 }
 
+/// Append overlap evidence and merge selected pairs into the selected prefix.
+/// A previously excluded pair becomes selected if supplied here. Keep other excluded pairs
+/// after the prefix and preserve the existing projection when no evidence is added.
 pub(super) fn retain_parameter_component_pairs(
     projection: Option<BezierParallelPairProjection2>,
     pairs: Vec<BezierParallelIntersectionParameterPair2>,
@@ -6012,6 +6033,8 @@ pub(super) fn retain_parameter_component_pairs(
     Some(projection)
 }
 
+/// Remove the structural identity or reversal correspondence when present, then extract
+/// other common source supports. Failure to divide a known correspondence leaves the boundary undecided.
 pub(super) fn parallel_nonstructural_source_parameter_components(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -6032,15 +6055,13 @@ pub(super) fn parallel_nonstructural_source_parameter_components(
     ))
 }
 
-pub(super) fn parallel_pair_equations_without_source_components(
+/// Remove source correspondences only by exact division of both offset equations.
+/// An inconclusive source factorization leaves the original pair available for projection.
+fn parallel_pair_equations_without_source_components(
     equations: &[BivariatePolynomial; 2],
     first: &BezierParallel2,
     second: &BezierParallel2,
-    source_overlap: &Classification<CertifiedParallelSourceOverlap2>,
-) -> CurveResult<Option<[BivariatePolynomial; 2]>> {
-    if !matches!(source_overlap, Classification::Decided(_)) {
-        return Ok(None);
-    }
+) -> CurveResult<Classification<Option<[BivariatePolynomial; 2]>>> {
     let config = CurveIntersectionResultantConfig {
         min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
         max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
@@ -6052,7 +6073,7 @@ pub(super) fn parallel_pair_equations_without_source_components(
                 divide_bivariate_system_component(equations, &component),
                 divide_bivariate_system_component(&source_equations, &component),
             ) else {
-                return Ok(None);
+                return Ok(Classification::Decided(None));
             };
             (Some(pair_residual), source_residual)
         } else {
@@ -6063,7 +6084,7 @@ pub(super) fn parallel_pair_equations_without_source_components(
         config,
     ) {
         Classification::Decided(components) => components,
-        Classification::Uncertain(_) => return Ok(None),
+        Classification::Uncertain(reason) => return Ok(optional_projection_blocker(reason)),
     };
     for component in source_components {
         let remaining = residual_equations.as_ref().unwrap_or(equations);
@@ -6071,16 +6092,25 @@ pub(super) fn parallel_pair_equations_without_source_components(
             residual_equations = Some(reduced);
         }
     }
-    Ok(residual_equations)
+    Ok(Classification::Decided(residual_equations))
 }
 
+/// Domain query result consumed by contact replay or a first-component search.
 pub(super) enum BezierParallelPairDomainProjection2 {
+    /// Combine the residual candidates with contacts and components already proved on the domain.
     Enumerated {
+        /// Parameter pairs still requiring replay on the original normal branches.
         projection: BezierParallelPairProjection2,
+        /// Finite contacts certified during component selection.
         retained_contacts: Vec<BezierParallelPairIntersectionContact2>,
+        /// Correspondences owned by the operand domains.
         components: Vec<CurveParameterComponent2>,
     },
-    Components(Vec<CurveParameterComponent2>),
+    /// Early result when a component witness suffices for the caller's query.
+    Components(
+        /// Selected correspondences found before isolated contacts were enumerated.
+        Vec<CurveParameterComponent2>,
+    ),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -7297,6 +7327,19 @@ pub(super) fn select_parameter_component_in_domain(
     }))
 }
 
+/// A geometric blocker permits another projection. A refused work or storage request
+/// must reach the caller before an incomplete or alternate result can be published.
+fn optional_projection_blocker<T>(reason: UncertaintyReason) -> Classification<Option<T>> {
+    if reason.is_resource_failure() {
+        Classification::Uncertain(reason)
+    } else {
+        crate::policy::classification_after_work(Classification::Decided(None))
+    }
+}
+
+/// Project the offset pair after removing certified source correspondences. Select positive-
+/// dimensional components on the supplied domains and retain isolated residual candidates
+/// for replay. A geometric miss permits fallback. Resource failures stop this attempt.
 pub(super) fn project_parallel_pair_without_components_in_domain(
     system: &BezierParallelPairEquationSystem2,
     first: &BezierParallel2,
@@ -7306,20 +7349,19 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
     query: ParameterComponentQuery2<'_>,
     parameter_filter: Option<&BivariatePolynomial>,
     policy: &CurveContext,
-) -> CurveResult<Option<BezierParallelPairDomainProjection2>> {
-    if !matches!(source_overlap, Classification::Decided(_)) {
-        return Ok(None);
-    }
+) -> CurveResult<Classification<Option<BezierParallelPairDomainProjection2>>> {
+    let source = match source_overlap {
+        Classification::Decided(source) => source,
+        Classification::Uncertain(reason) => return Ok(optional_projection_blocker(*reason)),
+    };
     let original_equations = [
         system.first_equation.clone(),
         system.second_equation.clone(),
     ];
-    let source_residual = parallel_pair_equations_without_source_components(
-        &original_equations,
-        first,
-        second,
-        source_overlap,
-    )?;
+    let source_residual = decided!(
+        parallel_pair_equations_without_source_components(&original_equations, first, second)?,
+        Ok
+    );
     let source_component_removed = source_residual.is_some();
     let mut residual_equations = source_residual.unwrap_or(original_equations);
     let project = |equations: &[BivariatePolynomial; 2]| {
@@ -7338,11 +7380,11 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
             residual_was_saturated = true;
         }
         Classification::Decided(None) => {}
-        Classification::Uncertain(_) => return Ok(None),
+        Classification::Uncertain(reason) => return Ok(optional_projection_blocker(reason)),
     }
     let initial_candidates = match project(&residual_equations)? {
         Classification::Decided(candidates) => candidates,
-        Classification::Uncertain(_) => return Ok(None),
+        Classification::Uncertain(reason) => return Ok(optional_projection_blocker(reason)),
     };
     let candidates = if matches!(
         initial_candidates,
@@ -7350,10 +7392,10 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
     ) {
         let extracted = match extract_bivariate_system_components(residual_equations, config) {
             Classification::Decided(extracted) => extracted,
-            Classification::Uncertain(_) => return Ok(None),
+            Classification::Uncertain(reason) => return Ok(optional_projection_blocker(reason)),
         };
         if extracted.support.is_none() {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         }
         pair_component_support =
             merge_parameter_component_support(pair_component_support, extracted.support);
@@ -7368,7 +7410,8 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
             {
                 candidates
             }
-            _ => return Ok(None),
+            Classification::Decided(_) => return Ok(Classification::Decided(None)),
+            Classification::Uncertain(reason) => return Ok(optional_projection_blocker(reason)),
         }
     } else {
         initial_candidates
@@ -7385,7 +7428,7 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
             config,
         )? {
             Classification::Decided(constraint) => constraint,
-            Classification::Uncertain(_) => return Ok(None),
+            Classification::Uncertain(reason) => return Ok(optional_projection_blocker(reason)),
         };
         let mut selected_pairs = Vec::new();
         if let Some(component_support) = constraint.component_support {
@@ -7402,13 +7445,15 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
                 config,
             )? {
                 Classification::Decided(selection) => selection,
-                Classification::Uncertain(_) => return Ok(None),
+                Classification::Uncertain(reason) => {
+                    return Ok(optional_projection_blocker(reason));
+                }
             };
             if selection.has_components()
                 && matches!(query, ParameterComponentQuery2::FirstComponent(_))
             {
-                return Ok(Some(BezierParallelPairDomainProjection2::Components(
-                    selection.components,
+                return Ok(Classification::Decided(Some(
+                    BezierParallelPairDomainProjection2::Components(selection.components),
                 )));
             }
             components.extend(selection.components);
@@ -7423,29 +7468,22 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
     };
     let residual_equations =
         (source_component_removed || residual_was_saturated).then(|| Box::new(residual_equations));
-    Ok(Some(BezierParallelPairDomainProjection2::Enumerated {
-        projection: BezierParallelPairProjection2 {
-            candidates,
-            basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
-            overlap: match source_overlap {
-                Classification::Decided(source) => source.selected_overlap().cloned(),
-                Classification::Uncertain(_) => None,
+    Ok(Classification::Decided(Some(
+        BezierParallelPairDomainProjection2::Enumerated {
+            projection: BezierParallelPairProjection2 {
+                candidates,
+                basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
+                overlap: source.selected_overlap().cloned(),
+                component_overlap_evidence: component_overlaps.into(),
+                component_pairs: source.contacts.clone(),
+                selected_component_pair_count: source.contacts.len(),
+                residual_equations,
+                radical_component_projection,
             },
-            component_overlap_evidence: component_overlaps.into(),
-            component_pairs: match source_overlap {
-                Classification::Decided(source) => source.contacts.clone(),
-                Classification::Uncertain(_) => Arc::from([]),
-            },
-            selected_component_pair_count: match source_overlap {
-                Classification::Decided(source) => source.contacts.len(),
-                Classification::Uncertain(_) => 0,
-            },
-            residual_equations,
-            radical_component_projection,
+            retained_contacts,
+            components,
         },
-        retained_contacts,
-        components,
-    }))
+    )))
 }
 
 pub(super) fn project_unit_parallel_pair_intersection_system(
@@ -7495,7 +7533,7 @@ pub(super) fn project_unit_parallel_pair_intersection_system(
             .transpose()?
     };
     if let Some(source_overlap) = source_overlap.as_ref()
-        && let Some(projection) = project_without_components(source_overlap)?
+        && let Some(projection) = decided!(project_without_components(source_overlap)?, Ok)
     {
         return Ok(Classification::Decided(projection));
     }
@@ -7527,7 +7565,7 @@ pub(super) fn project_unit_parallel_pair_intersection_system(
         source_overlap = Some(certified_parallel_source_overlap(first, second, policy)?);
     }
     let source_overlap = source_overlap.expect("degenerate projection classified its source");
-    if let Some(projection) = project_without_components(&source_overlap)? {
+    if let Some(projection) = decided!(project_without_components(&source_overlap)?, Ok) {
         return Ok(Classification::Decided(projection));
     }
     let fallback = decided!(

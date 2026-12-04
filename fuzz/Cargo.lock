@@ -460,6 +460,7 @@ dependencies = [
  "hypersolve",
  "hypertri",
  "num",
+ "once_cell",
  "svg",
  "svgtypes",
 ]

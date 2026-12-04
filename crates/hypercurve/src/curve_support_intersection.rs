@@ -31,7 +31,11 @@ pub(super) struct Span {
     endpoint_points: Option<[CurvePoint2; 2]>,
 }
 
-fn decided<T>(value: CurveResult<Classification<T>>, family: CurveFamily2) -> ExactCurveResult<T> {
+/// Attach the queried support family and intersection operation to a kernel failure.
+pub(super) fn decided<T>(
+    value: CurveResult<Classification<T>>,
+    family: CurveFamily2,
+) -> ExactCurveResult<T> {
     match value
         .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Intersection, family, cause))?
     {
@@ -1939,6 +1943,8 @@ impl Pair<'_> {
         self.parallel_evidence(first, second, &evidence, result)
     }
 
+    /// Clip complete unit evidence to the retained span. If unit discovery is geometrically
+    /// inconclusive, search the finite range directly. A resource refusal ends both searches.
     fn parallel_self(
         &self,
         source: &crate::BezierParallel2,
@@ -1946,23 +1952,41 @@ impl Pair<'_> {
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
         let unit = CurveParameterRange2::unit();
-        if matches!(
-            crate::bezier_split::CurveParameterDomain2::new(&unit, None)
-                .contains_finite_range(&self.first.range, &self.policy.strict_counterpart()),
-            Ok(Classification::Decided(true))
-        ) {
+        let inside_unit = crate::bezier_split::CurveParameterDomain2::new(&unit, None)
+            .contains_finite_range(&self.first.range, &self.policy.strict_counterpart());
+        let use_unit = match inside_unit {
+            Ok(Classification::Decided(value)) => value,
+            Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                return Err(ExactCurveError::blocked(
+                    CurveOperation2::Intersection,
+                    self.first.support.family(),
+                    reason,
+                ));
+            }
+            _ => false,
+        };
+        if use_unit {
             let evidence = match cached {
                 Some(cached) => {
                     debug_assert_eq!(cached.source, *source);
                     debug_assert_eq!(cached.policy, *self.policy);
-                    cached.result()
+                    cached.result().cloned()
                 }
-                None => source.unit_self_intersections(self.policy),
+                None => decided(
+                    source.unit_self_intersections(self.policy),
+                    self.first.support.family(),
+                ),
             };
-            if let Ok(Classification::Decided(evidence)) = evidence
-                && evidence.is_complete()
-            {
-                return self.parallel_evidence(source, source, &evidence, result);
+            match evidence {
+                Ok(evidence) if evidence.is_complete() => {
+                    return self.parallel_evidence(source, source, &evidence, result);
+                }
+                Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason().is_resource_failure() =>
+                {
+                    return Err(ExactCurveError::Blocked(blocker));
+                }
+                _ => {}
             }
         }
         let (evidence, components) = decided(
@@ -2265,10 +2289,11 @@ fn span_self_intersections(
     };
     match incidence {
         Ok(()) => {}
-        Err(ExactCurveError::Blocked(blocker)) => pair.blocker(
-            &mut result,
-            CurveIntersectionPairBlockerKind2::Uncertain(blocker.reason()),
-        ),
+        Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => pair
+            .blocker(
+                &mut result,
+                CurveIntersectionPairBlockerKind2::Uncertain(blocker.reason()),
+            ),
         Err(error) => return Err(error),
     }
     for contact in result.contacts {
@@ -2425,7 +2450,7 @@ impl Pair<'_> {
         };
         match outcome {
             Ok(()) => Ok(()),
-            Err(ExactCurveError::Blocked(blocker)) => {
+            Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => {
                 pair.blocker(
                     result,
                     CurveIntersectionPairBlockerKind2::Uncertain(blocker.reason()),

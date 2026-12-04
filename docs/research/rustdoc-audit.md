@@ -43020,13 +43020,92 @@ both configurations. The compiler emitted four additional derived members in
 the parallel-components range. The scope tool’s 15 tests and the interval
 inventory’s nine tests passed.
 
+## Source correspondences, self-contact retry and intersection cache certainty
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+`parallel_source_equality_equations` through `BezierParallelPairDomainProjection2`,
+plus the residual projector and its unit-domain callers. Traced the two
+cross-multiplied coordinates, exact factor division, restricted projection and
+original normal-side replay into `crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`.
+The identity and reversal polynomials describe source parameters. A selected
+offset overlap needs independent branch and domain evidence (P12, P14, P17).
+
+At `bca86fe2d` a cubic offset self-intersection returned a decided incomplete
+report when the first algebraic promotion was refused. After the projector
+repair, the batch still retained that refusal. On the earlier revision a
+second read of the ambiguous semicircle intersection also returned a
+certified receipt after the original proof consumed the approximate terminal.
+The owning intersection caches now publish stable results with their observed
+certainty and leave refused work and storage retryable (P4, P6, P8, P9).
+
+Four regressions exercise whole-unit residual discovery, the batch and its
+prepared context, a storage refusal, and separate observation scopes for an
+actual semicircle intersection. The larger-budget retry recovers one ordered
+transverse contact on the unit domain. The regular restriction from 0 to 1/16
+contains none. The original assertions on residual projections and component
+ownership remain in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+The batch test uses both policies. The storage and semicircle tests exercise
+the approximate policy. The single-initializer fallible cell supports the
+crate’s Rust 1.95 minimum. All thirteen affected lockfile graphs retain their
+previous packages and edges plus the direct once_cell dependency where needed.
+Twelve locked resolutions succeeded. The historical SynapsCAD revision
+`1f1ec3e66d` required for the OpenSCAD corpus worker was unavailable from
+its remote. Its manifest and lockfile were inspected, and Cargo identified the
+locked package using available sibling checkouts. The available SynapsCAD
+checkout requires Hyperlimit ^0.4.1. Both the original and updated worker
+graphs fail resolution against the pinned Hyperlimit 0.5.0.
+
+Reviewed `crates/hypersolve/src/sketch.rs` from planar cubic incidence through
+`cubic2_point_tangent_exprs`. The projected queries ignore normal height
+and retain a separate unit-frame equation. The cubic argument can lie outside
+the segment. The range rows govern segment membership at replay. C2 compares
+the parameter derivatives componentwise and admits equal stationary jets.
+G2 checks tangent orientation, squared signed-curvature magnitude and the
+sign of the curvature-numerator product. Reread the derivative construction
+and checked the planar and projected lowering and replay fixtures. All ten
+cubic domain and contact tests passed.
+
+Reviewed the finite dyadic order and reachability step/subdivision sections
+of `INTERVAL_REFACTOR_PROGRESS.md`. Verified the two archive manifests and
+all 1,895 finite-order and 633 reachability payloads. The 25 historical
+zero-width and finite/Cartesian/consumer workloads showed zero incremental
+requested heap and stack peaks. The subsequent zero-width and extreme-scale
+repairs are present. Five current finite-order tests passed, including 58,800
+independent integer-grid verdicts. Recounted both sets of eight-byte fuzz
+seeds by policy mode and confirmed both archived 10,000-run transcripts.
+The two current flow tests exercised 126 deterministic configurations.
+Historical timings and hardware costs were not remeasured.
+
+Reviewed “Phase 7 and 14 solver certificate fuzzing” and its affine and
+univariate reassessment. Verified all 1,813 archived payloads at evidence
+revision `3756c2101`, including the seven original seeds and 394 distinct
+retained inputs across seven coupled outcomes. Rechecked 120 ordinary stack
+and 60 heap rows, 24 stress stack and 12 heap rows, 66 size rows, and the
+quiet crossover medians against the recorded Criterion samples. The 19
+current Krawczyk tests passed, including 12,192 reports checked against the
+rational oracle. The retained collector exercised seed zero for all 69
+registered solver fuzz targets. The Krawczyk fuzz adapter runs in the
+interval conformance workspace. The historical combined proof candidate and
+the subsequent certified affine and univariate repairs now have distinct
+revision references.
+
+All 14 focused Hypercurve tests passed on native all-features and WASI
+no-default-features builds. The Rust 1.95.0 minimal library check and strict
+native Hypercurve Clippy passed. Both owners’ private HTML documentation
+built with warnings denied. Native and WASI private library JSON carried
+documentation for the 28 reviewed Hypercurve items and 15 Hypersolve items.
+Checked the four new test registrations in the expanded test harness and
+their prose in an isolated private Rustdoc build. All 13 analytic-parallel
+region tests and 60 curve-intersection integration tests passed. The 15
+Rustdoc tooling tests and workspace formatting check also passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 3 and 6 finite dyadic order, 18 November 2026”.
-Continue the sequential sketch source review at `SketchSolveProblem::point_on_cubic2_exprs`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 6 and 14 rectangular interval replay”.
+Continue the sequential sketch source review at `SketchSolveProblem::arc2_endpoint_parts`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `parallel_source_equality_equations`. Follow support extraction into exact division and residual contact replay. Check resource
+at `ParameterComponentAffineMap2`. Follow chart mapping and endpoint ownership into selection. Recheck which rational-pair preparation and circular-support cache paths can retain an attempt-specific blocker or certainty. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers
