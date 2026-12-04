@@ -1199,7 +1199,7 @@ mod tests {
             Rational::from_bigint_fraction(BigInt::from(1), num::BigUint::from(1_u8) << 1200)
                 .unwrap(),
         );
-        assert_eq!(tiny.to_f64_lossy(), Some(0.0));
+        assert_eq!(tiny.to_f64_lossy().map(f64::to_bits), Some(0));
 
         let negative_tiny = -tiny;
         assert_eq!(

@@ -84,11 +84,20 @@ fn equivalent_inequalities_converge_at_the_same_boundary() {
     }
 }
 
-/// The smallest subnormal and signed underflow preserve the violated-branch orientation.
+/// The first two subnormal rounding ties, the smallest subnormal and signed
+/// underflow preserve the orientation of violated strict and closed lower bounds.
 #[test]
 fn orientation_survives_the_dense_projection_boundary() {
-    for (exponent, bits) in [(-1074, 1_u64), (-1076, 0)] {
-        let scale = Real::from(2).powi(exponent.into()).unwrap();
+    // In units of the smallest subnormal these magnitudes are 1/4, 1/2,
+    // 3/4, 1 and 3/2. The two ties round to the even encodings 0 and 2.
+    for (numerator, exponent, bits) in [
+        (1, -1076, 0_u64),
+        (1, -1075, 0),
+        (3, -1076, 1),
+        (1, -1074, 1),
+        (3, -1075, 2),
+    ] {
+        let scale = Real::from(numerator) * Real::from(2).powi(exponent.into()).unwrap();
         for kind in [ConstraintKind::GreaterOrEqual, ConstraintKind::GreaterThan] {
             for negative in [false, true] {
                 let mut problem = Problem::default();
