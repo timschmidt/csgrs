@@ -1,3 +1,6 @@
+//! Decode four little-endian signed lattice endpoints and check exact interval hulls.
+//! The first 16 bytes exercise Q2.30. Inputs of at least 32 bytes also exercise
+//! Q31.32 from the same prefix. Shorter-than-16-byte inputs are rejected.
 #![no_main]
 use hyperinterval::{FixedInterval, IntervalError};
 use libfuzzer_sys::{Corpus, fuzz_target};
@@ -6,10 +9,16 @@ use libfuzzer_sys::{Corpus, fuzz_target};
 mod oracle;
 use oracle::check;
 
+/// Instantiate the corner and zero-crossing oracles at one signed storage width.
+/// Widen endpoints to i128 before computing the rational image in lattice units.
 macro_rules! fixed_cases {
     ($name:ident, $endpoint:ty, $frac:literal) => {
+        /// Order two pairs of raw endpoints, then check extrema, containment,
+        /// outward rounding, overflow and rejection of division across zero.
         fn $name([a, b, c, d]: [$endpoint; 4]) {
+            /// Number of stored lattice steps per unit of the represented value.
             const SCALE: i128 = 1 << $frac;
+            /// Interval carrier with this harness's signed storage and binary scale.
             type I = FixedInterval<$endpoint, $frac>;
             let (a, b) = (a.min(b), a.max(b));
             let (c, d) = (c.min(d), c.max(d));

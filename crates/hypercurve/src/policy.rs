@@ -648,6 +648,18 @@ impl CurveContext {
         APPROXIMATE_512_CONSUMED.with(|consumed| consumed.set(Some(true)));
     }
 
+    /// Consume retained evidence in this observation only if the active pass permits its certainty.
+    pub(crate) fn consume_certainty(&self, certainty: CurveCertainty) -> bool {
+        if certainty == CurveCertainty::Certified {
+            return true;
+        }
+        if !self.permits_approximate_512() {
+            return false;
+        }
+        self.observe_approximate_512();
+        true
+    }
+
     /// Returns the weakest policy actually consumed by retained construction
     /// up to this point in the active composite operation.
     ///

@@ -1,4 +1,6 @@
 use super::*;
+
+mod query_bounds;
 use std::cmp::Ordering;
 
 use crate::{
@@ -14794,8 +14796,11 @@ fn retained_parallel_offset_preserves_algebraic_cusp_partition() {
     }
 }
 
+/// Prove material and hole roles for nested and disjoint quadratic loops on their
+/// zero-distance parallels. A failed separation attempt remains retryable.
 #[test]
 fn regularized_analytic_loop_roles_follow_exact_nesting() {
+    /// Four connected quadratic arcs with distinct arrangement indices and certified traversal.
     fn analytic_loop(
         radius: i32,
         center_x: i32,
@@ -14876,12 +14881,34 @@ fn regularized_analytic_loop_roles_follow_exact_nesting() {
     .unwrap()
     .with_regularized_filled_left_topology(&policy)
     .unwrap();
+    let denied = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
+        hypersolve::work_budget::consume(crate::WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        assert!(
+            matches!(disjoint.loop_roles(), Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::BudgetExhausted)
+        );
+        assert!(matches!(
+            disjoint
+                .clone()
+                .with_pairwise_disjoint_material_loop_roles(&policy),
+            Err(UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    assert!(denied.result.is_err());
     assert_eq!(
         disjoint.loop_roles_raw(&policy),
         Ok(Classification::Decided(vec![
             CurveRegionLoopRole::Material,
             CurveRegionLoopRole::Material,
         ]))
+    );
+    assert_eq!(
+        disjoint
+            .with_pairwise_disjoint_material_loop_roles(&policy)
+            .unwrap()
+            .data
+            .certified_loop_roles
+            .as_deref(),
+        Some([CurveRegionLoopRole::Material; 2].as_slice()),
     );
 }
 
@@ -15487,6 +15514,7 @@ fn curve_region_mutations_report_selected_terminal_policy() {
     );
 }
 
+/// Keep the full polynomial chart and its original unit parameters as a fragment.
 fn quadratic_fragment(start: Point2, control: Point2, end: Point2) -> BezierSplitFragment2 {
     BezierSplitFragment2::Materialized {
         start: BezierParameter2::Exact(Real::zero()),
@@ -15525,6 +15553,7 @@ fn single_rational_quadratic_loop_region() -> CurveRegion2 {
     .expect("one retained rational-quadratic loop")
 }
 
+/// Square [0,2]² with one materialized quadratic per edge in the requested orientation.
 fn single_quadratic_loop_region(clockwise: bool) -> CurveRegion2 {
     let fragments = if clockwise {
         vec![

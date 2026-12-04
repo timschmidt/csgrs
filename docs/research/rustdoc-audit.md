@@ -43905,19 +43905,88 @@ bytes to 12,440 and 12,504 respectively. The targeted candidate grew the
 certification executable by 38,896 bytes. All five current native
 fresh-process replay tests passed.
 
+## Retained loop bounds, membership and material roles
+
+Reviewed every item in `crates/hypercurve/src/bezier_region/query_bounds.rs`,
+`crates/hypercurve/src/bezier_region/tests/query_bounds.rs` and
+`crates/hypercurve/src/bezier_region/ray_filter_tests.rs`. Followed the calls
+in `bezier_region.rs`, `point_location.rs`, the two Boolean result builders
+and the intersection receipt consumers through their affected paths. P6, P8,
+P9 and P19 apply to single and batched membership, retained line recognition and
+the use of optional bounds as evidence for a result.
+
+| Witness | Failure reproduced | Expectation on a fresh attempt |
+| --- | --- | --- |
+| A retained straight edge followed by a parabolic return edge | Line-image conversion lost an actual work denial when the later edge declined the line specialization. The public native-contour cache already preserved the denial in this cold case. | The line specialization declines and the region contains (1, 1/2). |
+| Ray from (4, 1) past the square [0, 2]² | Retained ray classification returned outside under a denied scope. | The denied attempt leaves the box cache vacant. A fresh query stores the complete box and proves outside. |
+| A prepared native square | Warm native batch membership lost the work denial even with the earlier retained-ray repair. | Single and batched queries preserve the blocker. The same square still classifies its known points. |
+| Two separated analytic loops | The bounds shortcut in public loop-role recovery accepted all-material roles after denial. | Both loops are material. A nested control gives one material loop and one hole. |
+
+The fixtures consume an algebraic-promotion unit under a zero budget and
+check the returned blocker inside the work scope. The private Boolean role
+publisher has a separate denial assertion. A storage-refusal fixture supplies
+the typed reason directly. The certainty fixture places a qualified receipt
+on independently checked square bounds, reads it twice and checks policy
+changes. These fixtures do not induce allocator failure or establish a bound on
+all memory used by the construction.
+
+Strict private Rustdoc on Linux with all features emits 14 documented named
+declarations in the bounds module and four derived trait members without
+attached documentation. The function-local projection margin was checked in
+source. Across the Hypercurve library this inventory still has 5,079
+declarations, 78 explicit trait implementation members and 1,659 derived
+members without attached documentation. The current Git inventory has 4,651
+tracked paths, including 3,058 Rust paths. Inventorying a path gives it no
+whole-file review credit.
+
+The same 14 declarations have attached docs in no-default-feature WASI
+Rustdoc. Inspected the six new test functions and both ray-filter tests in
+the expanded Linux test harness. On Linux the 28 focused all-feature unit
+tests, nine native-image cases, two stroke contracts and ten polynomial
+point-location cases passed. On WASI the 13 focused no-default-feature
+unit tests passed. Linux private HTML and JSON, WASI private JSON, and
+Linux all-feature Hypercurve library and test Clippy passed with warnings
+denied. Workspace and fuzz-manifest formatting and the ten scope-tool
+tests passed. The owner's session waiver applies to the full CI matrix.
+
+## Historical fixed-point hulls and periodic refinement
+
+Continued the sequential review of `INTERVAL_REFACTOR_PROGRESS.md` through
+the two 18 November sections on tight fixed-point hulls and periodic
+refinement. Verified the indexed archives at `4ed79f5cf` and `12f3a357b6`
+and the hashes of their 139 and 856 payloads.
+
+Reviewed `crates/hyperinterval/fuzz/fuzz_targets/fixed_arithmetic.rs` and
+its shared endpoint oracle in `crates/hyperinterval/tests/support/fixed_hull_oracle.rs`.
+The original 16 bytes drive Q2.30. A full 32-byte input also drives Q31.32.
+Read both macro expansions and their function-local scale and interval alias.
+The private fuzz binary Rustdoc inventory emits six named declarations, all
+documented. Replayed the 62 archived seed and direct-CI inputs and all 4,050
+regenerated boundary inputs on the current target. Each regenerated input
+matched its archived digest. The 11 current fixed/integer arithmetic tests
+passed. The four 100,000-run campaigns, rejection of the widened hulls and
+14,112-byte fuzz code increase are historical measurements. Production
+coverage agreed file for file in the two historical stable runs.
+
+Checked the periodic report against the 18 individual debits, the four
+reservation sweeps and the 181, 235 and 235 direct WASI cases in the three
+archived compiler reports. The largest debit was 341,095,460 units. The
+stable report reached 4,930/4,963 lines and 9,944/10,405 regions. Nightly
+added one covered branch. All four current rational/dyadic periodic
+refinement tests passed on Linux.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 2 and 14, tight fixed-point arithmetic hulls, 18 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 3, 5 and 14, rational source budgets for four periodic functions, 18 November 2026”.
 The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
 Reconcile the earlier grouped reviews and the remaining sibling modules.
 Continue the resource audit at mixed projection and orientation replay. Trace
 optional tangent-sign proofs, retained-range filters, and fallback after
 shared-component analysis in the rational and parallel-pair kernels.
-Check path topology split storage and shared report allocation. Trace cached optional region bounds and
+Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in `retained_circular_component_on_range` and the retained
-parallel endpoint and tangent fallbacks. Check whether a later unsupported
-fragment can displace an earlier resource failure in retained loop recognition. Check resource
+parallel endpoint and tangent fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Follow other consumers

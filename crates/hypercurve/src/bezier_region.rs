@@ -25,6 +25,9 @@ mod offset_joins;
 mod offset_spans;
 mod point_location;
 mod point_ray;
+mod query_bounds;
+pub(crate) use query_bounds::certified_f64_enclosure;
+use query_bounds::*;
 #[cfg(test)]
 mod retained_circular_tests;
 use corner_edit::*;
@@ -103,151 +106,18 @@ pub(crate) struct BezierBoundaryLoop2 {
 /// interface while preserving their selected parameters and construction evidence.
 #[derive(Clone, Debug)]
 pub struct CurveRegionBoundaryLoop2 {
+    /// Oriented retained boundary pieces in traversal order.
     fragments: Vec<BezierSplitFragment2>,
+    /// Policy of the established endpoint connections, when available.
     connectivity_policy: Option<CurveContext>,
+    /// Source-preserving public curve views in fragment order.
     curves: OnceLock<Arc<[Curve2]>>,
+    /// Rationalized retained Bézier sources by fragment index, or the conversion error.
     rational_evaluators: OnceLock<CurveResult<Vec<Option<RationalBezier2>>>>,
-    /// Certified query bounds of every fragment under the first policy that
-    /// asked. Point queries otherwise rebuild each box per query.
-    query_bounds: OnceLock<(CurveContext, Arc<[FragmentQueryBounds]>, Option<[f64; 4]>)>,
+    /// First reusable fragment-box pass and its actual certainty, shared by repeated ray queries.
+    query_bounds: once_cell::sync::OnceCell<(CurveContext, CurveOutcome<LoopQueryBounds>)>,
+    /// Arrangement and source indices of the retained fragments when supplied by a face walk.
     arrangement_sources: Option<Vec<CurveRegionFragmentSource2>>,
-}
-
-impl CurveRegionBoundaryLoop2 {
-    /// Certified query bounds for every fragment, shared by all point
-    /// queries under the cached policy. Other policies compute their own.
-    fn fragment_query_bounds(
-        &self,
-        policy: &CurveContext,
-    ) -> Option<(&[FragmentQueryBounds], Option<[f64; 4]>)> {
-        let (cached_policy, bounds, loop_box) = self.query_bounds.get_or_init(|| {
-            let bounds = self
-                .fragments
-                .iter()
-                .map(|fragment| {
-                    let exact = retained_fragment_query_bounds(fragment, policy);
-                    let approximate = match &exact {
-                        Classification::Decided(bounds) => f64_box(bounds),
-                        Classification::Uncertain(_) => None,
-                    };
-                    FragmentQueryBounds { exact, approximate }
-                })
-                .collect::<Arc<[_]>>();
-            // Certified union of every fragment box, when each has one.
-            let loop_box = bounds.iter().try_fold(
-                [
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                ],
-                |union, fragment| {
-                    let bounds = fragment.approximate?;
-                    Some([
-                        union[0].min(bounds[0]),
-                        union[1].max(bounds[1]),
-                        union[2].min(bounds[2]),
-                        union[3].max(bounds[3]),
-                    ])
-                },
-            );
-            (
-                *policy,
-                bounds,
-                loop_box.filter(|_| !self.fragments.is_empty()),
-            )
-        });
-        (cached_policy == policy).then_some((bounds, *loop_box))
-    }
-}
-
-/// Certified fragment bounds plus an f64 image used only for conservative
-/// rejection before the exact predicate.
-#[derive(Clone, Debug)]
-struct FragmentQueryBounds {
-    exact: Classification<Aabb2>,
-    approximate: Option<[f64; 4]>,
-}
-
-/// Certified outward f64 bounds of a `Real`: exact rationals directly, other
-/// values through a certified rational interval. Aborted evaluation or
-/// out-of-range values have none and stay on the exact path.
-pub(crate) fn certified_f64_enclosure(value: &Real) -> Option<[f64; 2]> {
-    if let Some(exact) = value.exact_rational_ref() {
-        return exact.to_f64_enclosure();
-    }
-    let [lower, upper] = value.certified_rational_interval(-64)?;
-    Some([lower.to_f64_enclosure()?[0], upper.to_f64_enclosure()?[1]])
-}
-
-fn f64_box(bounds: &Aabb2) -> Option<[f64; 4]> {
-    Some([
-        certified_f64_enclosure(bounds.min().x())?[0],
-        certified_f64_enclosure(bounds.max().x())?[1],
-        certified_f64_enclosure(bounds.min().y())?[0],
-        certified_f64_enclosure(bounds.max().y())?[1],
-    ])
-}
-
-/// Returns true only when an f64 evaluation proves the box misses the
-/// forward ray: every corner lies strictly on one side of the supporting
-/// line or strictly behind the origin, which is the exact test's pruning
-/// condition. Inputs are certified enclosures (within one ulp) and each
-/// projection takes a few roundings, so its forward error is a small multiple
-/// of the unit roundoff times `scale`; the margin exceeds that by orders of
-/// magnitude. Inconclusive results fall back to the exact test.
-fn f64_box_certainly_misses_forward_ray(
-    bounds: [f64; 4],
-    origin: [[f64; 2]; 2],
-    direction: [[f64; 2]; 2],
-) -> bool {
-    const MARGIN: f64 = 1.0e-9;
-    // Midpoints and radii of the certified origin and direction intervals.
-    let mid_radius = |[low, high]: [f64; 2]| ((low + high) * 0.5, (high - low) * 0.5);
-    let (origin_x, origin_x_radius) = mid_radius(origin[0]);
-    let (origin_y, origin_y_radius) = mid_radius(origin[1]);
-    let (dx, dx_radius) = mid_radius(direction[0]);
-    let (dy, dy_radius) = mid_radius(direction[1]);
-    // |ab - a'b'| <= |a'| r_b + |b'| r_a + r_a r_b for a in a' +- r_a.
-    let product_error = |a: f64, a_radius: f64, b: f64, b_radius: f64| {
-        a.abs() * b_radius + b.abs() * a_radius + a_radius * b_radius
-    };
-    let mut side_signs = [true, true];
-    let mut all_behind = true;
-    for (x, y) in [
-        (bounds[0], bounds[2]),
-        (bounds[0], bounds[3]),
-        (bounds[1], bounds[2]),
-        (bounds[1], bounds[3]),
-    ] {
-        let delta_x = x - origin_x;
-        let delta_y = y - origin_y;
-        let scale = (x.abs() + origin_x.abs()) * (dx.abs() + dy.abs())
-            + (y.abs() + origin_y.abs()) * (dx.abs() + dy.abs());
-        let input_error = product_error(dy, dy_radius, delta_x, origin_x_radius)
-            + product_error(dx, dx_radius, delta_y, origin_y_radius)
-            + product_error(dx, dx_radius, delta_x, origin_x_radius)
-            + product_error(dy, dy_radius, delta_y, origin_y_radius);
-        let error = MARGIN * (scale + input_error) + input_error + 1.0e-300;
-        let side = -dy * delta_x + dx * delta_y;
-        let forward = dx * delta_x + dy * delta_y;
-        // Finite enclosures can still overflow in midpoint or projection
-        // arithmetic. NaN comparisons cannot certify exclusion: retain the
-        // fragment for the exact predicate whenever this filter overflows.
-        if !error.is_finite() || !side.is_finite() || !forward.is_finite() {
-            return false;
-        }
-        if side >= -error {
-            side_signs[0] = false;
-        }
-        if side <= error {
-            side_signs[1] = false;
-        }
-        if forward >= -error {
-            all_behind = false;
-        }
-    }
-    side_signs[0] || side_signs[1] || all_behind
 }
 
 impl PartialEq for CurveRegionBoundaryLoop2 {
@@ -851,7 +721,7 @@ impl From<BezierBoundaryLoop2> for CurveRegionBoundaryLoop2 {
             connectivity_policy: None,
             curves: OnceLock::new(),
             rational_evaluators: OnceLock::new(),
-            query_bounds: OnceLock::new(),
+            query_bounds: Default::default(),
         }
     }
 }
@@ -1067,6 +937,7 @@ impl CurveRegionBoundaryLoop2 {
             })
     }
 
+    /// Memoize rational evaluation of retained Bézier charts. Other carriers keep their own evaluators.
     fn rational_evaluators(&self) -> CurveResult<&[Option<RationalBezier2>]> {
         match self.rational_evaluators.get_or_init(|| {
             self.fragments
@@ -1142,7 +1013,7 @@ impl CurveRegionBoundaryLoop2 {
             connectivity_policy: Some(policy.retained_object_policy()),
             curves: OnceLock::new(),
             rational_evaluators: OnceLock::new(),
-            query_bounds: OnceLock::new(),
+            query_bounds: Default::default(),
         })
     }
 
@@ -1181,7 +1052,7 @@ impl CurveRegionBoundaryLoop2 {
             connectivity_policy: Some(policy.retained_object_policy()),
             curves: OnceLock::new(),
             rational_evaluators: OnceLock::new(),
-            query_bounds: OnceLock::new(),
+            query_bounds: Default::default(),
         }
     }
 
@@ -1222,7 +1093,7 @@ impl CurveRegionBoundaryLoop2 {
             connectivity_policy: Some(policy.retained_object_policy()),
             curves: OnceLock::new(),
             rational_evaluators: OnceLock::new(),
-            query_bounds: OnceLock::new(),
+            query_bounds: Default::default(),
         })
     }
 
@@ -2408,7 +2279,7 @@ impl CurveRegion2 {
                 connectivity_policy: Some(policy.retained_object_policy()),
                 curves: OnceLock::new(),
                 rational_evaluators: OnceLock::new(),
-                query_bounds: OnceLock::new(),
+                query_bounds: Default::default(),
             });
         }
 
@@ -3098,21 +2969,27 @@ impl CurveRegion2 {
     /// nested closed loops necessarily have overlapping outer boxes. It is
     /// especially useful immediately after a filled-left face walk splits a
     /// self-contacting procedural loop into disjoint material components.
+    /// An ordinary bounds decline leaves the roles for nesting to decide.
+    /// A resource failure stops Boolean publication and leaves this proof retryable.
     pub(crate) fn with_pairwise_disjoint_material_loop_roles(
         mut self,
         policy: &CurveContext,
-    ) -> Self {
-        if self.data.certified_loop_roles.is_none()
-            && self.data.boundary_loops.len() > 1
-            && policy.strict_predicate_pass(|| {
+    ) -> Result<Self, UncertaintyReason> {
+        if self.data.certified_loop_roles.is_none() && self.data.boundary_loops.len() > 1 {
+            let proof = policy.strict_predicate_pass(|| {
                 retained_loops_have_pairwise_disjoint_bounds(&self.data.boundary_loops, policy)
-            }) == Classification::Decided(true)
-        {
-            let role_count = self.data.boundary_loops.len();
-            self.data_mut_for_construction().certified_loop_roles =
-                Some(shared_all_material_curve_region_loop_roles(role_count));
+            });
+            match optional_query_evidence(proof) {
+                Classification::Decided(Some(true)) => {
+                    let role_count = self.data.boundary_loops.len();
+                    self.data_mut_for_construction().certified_loop_roles =
+                        Some(shared_all_material_curve_region_loop_roles(role_count));
+                }
+                Classification::Decided(_) => {}
+                Classification::Uncertain(reason) => return Err(reason),
+            }
         }
-        self
+        Ok(self)
     }
 
     /// Borrows one material-side decision per retained boundary loop, in loop order.
@@ -3329,16 +3206,11 @@ impl CurveRegion2 {
     /// Lowers retained exact line images and assigns roles through the
     /// authoritative all-family nesting kernel.
     ///
-    /// Every retained fragment must either be a materialized polynomial Bezier
-    /// that is exactly a degree elevation of its endpoint line segment, or an
-    /// algebraic endpoint-image carrier whose contributed endpoints are exact
-    /// rational point witnesses. The method lowers those loops to native line
-    /// contours, validates every potentially intersecting pair through the
-    /// all-family curve kernel, and assigns even-odd nesting roles with the
-    /// authoritative curved-loop containment classifier. It rejects conics,
-    /// nonlinear Bezier arcs, algebraic endpoint-image carriers without exact
-    /// rational endpoints, unresolved fragments, boundary-touching loops, and
-    /// uncertain predicate signs.
+    /// Each fragment needs a supported line-image proof and exact native endpoints.
+    /// Retained Bézier trims and straight parallels also prove traversal over the
+    /// consumed range. Nesting supplies the material and hole roles of the closed
+    /// contours. An unsupported fragment declines this specialization; a resource
+    /// failure terminates recognition before another fragment can replace it.
     fn line_image_roles_and_contours_raw(
         &self,
         policy: &CurveContext,
@@ -3378,7 +3250,7 @@ impl CurveRegion2 {
         let Some(native_loops) = self.native_boundary_loops() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let native_bounds = self.native_boundary_bounds(policy);
+        let native_bounds = decided!(self.native_boundary_bounds(policy), Ok);
         let mut native_paths = vec![None; native_loops.len()];
 
         // Role assignment is valid only for disjoint or strictly nested
@@ -3546,8 +3418,13 @@ impl CurveRegion2 {
         if self.data.boundary_loops.len() == 1 {
             return Ok(Classification::Decided(vec![CurveRegionLoopRole::Material]));
         }
-        if retained_loops_have_pairwise_disjoint_bounds(&self.data.boundary_loops, policy)
-            == Classification::Decided(true)
+        if decided!(
+            optional_query_evidence(retained_loops_have_pairwise_disjoint_bounds(
+                &self.data.boundary_loops,
+                policy
+            )),
+            Ok
+        ) == Some(true)
         {
             return Ok(Classification::Decided(vec![
                 CurveRegionLoopRole::Material;
@@ -3978,7 +3855,7 @@ impl CurveRegion2 {
                 }
             },
         )?;
-        Ok(match cached {
+        Ok(match crate::policy::classification_after_work(cached) {
             Classification::Decided(Some(region)) => Classification::Decided(region),
             Classification::Decided(None) => {
                 Classification::Uncertain(UncertaintyReason::Unsupported)
@@ -3987,8 +3864,9 @@ impl CurveRegion2 {
         })
     }
 
-    /// Borrows an exact line/arc representation when the unified boundary has
-    /// one, and returns `None` when it has none.
+    /// Borrows the recognized line/arc representation of the complete boundary.
+    /// Returns `None` when the available recognizers decline that specialization.
+    /// Unresolved predicates and resource failures retain their typed diagnostics.
     ///
     /// This adapter never segments a higher-order carrier and exposes no
     /// independent Boolean, offset, or corner-edit engine.
@@ -5246,6 +5124,8 @@ impl CurveRegion2 {
             .map_err(|error| error.with_operation(CurveOperation2::Offset))
     }
 
+    /// Reuse the stored loop roles after proving a complete line contour for each boundary.
+    /// A missing role or line specialization can decline; other blockers propagate.
     fn certified_line_image_region(
         &self,
         policy: &CurveContext,
@@ -5266,6 +5146,8 @@ impl CurveRegion2 {
             .map(Classification::Decided)
     }
 
+    /// Recover one directed line/arc contour per loop, restoring the authored fill rule or
+    /// using nonzero winding. Resolve loop roles before grouping the contours.
     fn retained_native_line_arc_region(
         &self,
         policy: &CurveContext,
@@ -5290,6 +5172,8 @@ impl CurveRegion2 {
             .map(Classification::Decided)
     }
 
+    /// Group contours by supplied material/hole roles in input order. Rebuild a contour
+    /// when its authored fill rule differs. Reject inconsistent role or fill-rule counts.
     fn region_from_line_contours(
         &self,
         contours: &[Contour2],
@@ -5361,6 +5245,7 @@ impl CurveRegion2 {
     /// Native query indexes and generated-point boundary preparation are shared
     /// within the batch. Input order, selected evidence and the operation-wide
     /// policy terminal are preserved, including in mixed-representation batches.
+    /// An exhausted query returns a typed blocker before a complete batch is published.
     pub fn classify_points(
         &self,
         points: &[CurvePoint2],
@@ -5396,31 +5281,48 @@ impl CurveRegion2 {
             self.validate_regularized_topology_policy(attempt)?;
             let native = if points.iter().any(|point| point.coordinates().is_some())
                 && self.has_regularized_filled_left_topology(attempt)
-                && let Classification::Decided(native) = self.native_line_arc_region(attempt)?
             {
-                Some(crate::prepared::RegionQuery2::from_region_view(
-                    &native.as_view(),
-                    attempt,
-                ))
+                match optional_query_evidence(self.native_line_arc_region(attempt)?) {
+                    Classification::Decided(native) => native.map(|region| {
+                        crate::prepared::RegionQuery2::from_region_view(&region.as_view(), attempt)
+                    }),
+                    Classification::Uncertain(reason) => {
+                        return Ok(vec![Classification::Uncertain(reason); points.len()]);
+                    }
+                }
             } else {
                 None
             };
             let mut prepared = None;
-            points
-                .iter()
-                .map(|point| {
-                    if let (Some(native), Some(coordinates)) = (&native, point.coordinates())
-                        && let decided @ Classification::Decided(_) =
-                            native.classify_point(coordinates, attempt)
-                    {
-                        return Ok(decided);
+            let mut results = Vec::with_capacity(points.len());
+            for point in points {
+                let native_location = match (&native, point.coordinates()) {
+                    (Some(native), Some(coordinates)) => {
+                        optional_query_evidence(native.classify_point(coordinates, attempt))
                     }
-                    self.classify_curve_point_raw(point, attempt, &mut prepared)
-                })
-                .collect()
+                    _ => Classification::Decided(None),
+                };
+                let location = match native_location {
+                    Classification::Decided(Some(location)) => Classification::Decided(location),
+                    Classification::Decided(None) => {
+                        self.classify_curve_point_raw(point, attempt, &mut prepared)?
+                    }
+                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                };
+                if let Classification::Uncertain(reason) = location
+                    && reason.is_resource_failure()
+                {
+                    results.resize(points.len(), Classification::Uncertain(reason));
+                    break;
+                }
+                results.push(location);
+            }
+            Ok(results)
         })
     }
 
+    /// Try the native-coordinate or selected-algebraic predicate first. Other
+    /// carriers and ordinary incidence declines use a shared Boolean probe.
     fn classify_curve_point_raw<'a>(
         &'a self,
         point: &CurvePoint2,
@@ -5437,11 +5339,11 @@ impl CurveRegion2 {
             }
             _ => None,
         };
-        match direct {
+        match direct.map(crate::policy::classification_after_work) {
             Some(Classification::Uncertain(UncertaintyReason::Unsupported | UncertaintyReason::Boundary)) | None => {
                 crate::curve_region_boolean::classify_retained_point_evidence_against_region_by_probe(
                     self, point.clone(), policy, prepared,
-                )
+                ).map(crate::policy::classification_after_work)
             }
             Some(result) => Ok(result),
         }
@@ -5573,11 +5475,13 @@ impl CurveRegion2 {
     ) -> CurveResult<Classification<RegionPointLocation>> {
         self.validate_regularized_topology_policy(policy)?;
         if self.has_regularized_filled_left_topology(policy) {
-            match self.native_line_arc_region(policy)? {
-                Classification::Decided(region) => {
-                    let classification = region.classify_point(point, policy);
-                    if matches!(classification, Classification::Decided(_)) {
-                        return Ok(classification);
+            match optional_query_evidence(self.native_line_arc_region(policy)?) {
+                Classification::Decided(Some(region)) => {
+                    if let Some(location) = decided!(
+                        optional_query_evidence(region.classify_point(point, policy)),
+                        Ok
+                    ) {
+                        return Ok(Classification::Decided(location));
                     }
                     // Native line/arc lowering is only a fast path.  Its
                     // coordinate-form arc predicates can remain undecided
@@ -5591,11 +5495,8 @@ impl CurveRegion2 {
                         self.data.authored_fill_rules(),
                     );
                 }
-                // Native lowering is only a specialization. Any undecided
-                // construction predicate, not just an unsupported carrier,
-                // must fall through to the authoritative retained winding
-                // kernel below.
-                Classification::Uncertain(_) => {}
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+                Classification::Decided(None) => {}
             }
         }
         let Some(native_loops) = self.native_boundary_loops() else {
@@ -5621,7 +5522,7 @@ impl CurveRegion2 {
                 "curve-region loop semantics are inconsistent with native boundary loops".into(),
             ));
         }
-        let native_bounds = self.native_boundary_bounds(policy);
+        let native_bounds = decided!(self.native_boundary_bounds(policy), Ok);
         let mut inside = false;
         let mut signed_depth = 0_i32;
         for (index, boundary_loop) in native_loops.iter().enumerate() {
@@ -6067,6 +5968,8 @@ impl CurveRegion2 {
         Ok(Classification::Decided(Some(total)))
     }
 
+    /// Borrow Bézier loops only when every fragment is materialized. Cache both the
+    /// complete conversion and the absence of that structural representation.
     fn native_boundary_loops(&self) -> Option<&[BezierBoundaryLoop2]> {
         self.data
             .native_boundary_loops
@@ -6079,30 +5982,6 @@ impl CurveRegion2 {
                     .map(Arc::from)
             })
             .as_deref()
-    }
-
-    fn native_boundary_bounds(&self, policy: &CurveContext) -> Option<&[Aabb2]> {
-        let native_loops = self.native_boundary_loops()?;
-        let bounds =
-            resolve_cached_classification(&self.data.native_boundary_bounds, policy, |attempt| {
-                let mut bounds = Vec::with_capacity(native_loops.len());
-                for boundary_loop in native_loops {
-                    match native_loop_bounds(boundary_loop, attempt) {
-                        Classification::Decided(boundary_bounds) => bounds.push(boundary_bounds),
-                        Classification::Uncertain(reason) => {
-                            return Ok::<_, core::convert::Infallible>(Classification::Uncertain(
-                                reason,
-                            ));
-                        }
-                    }
-                }
-                Ok(Classification::Decided(Arc::from(bounds)))
-            })
-            .expect("native boundary bound construction is infallible");
-        match bounds {
-            Classification::Decided(bounds) => Some(bounds),
-            Classification::Uncertain(_) => None,
-        }
     }
 }
 
@@ -6626,6 +6505,8 @@ fn filled_sides_from_roles_and_areas(
         .collect()
 }
 
+/// Sort the collected arrangement indices and reject a repeated index with the supplied
+/// topology diagnostic.
 fn validate_unique_arrangement_source_indices(
     mut indices: Vec<usize>,
     error: &str,
@@ -6637,6 +6518,9 @@ fn validate_unique_arrangement_source_indices(
     Ok(())
 }
 
+/// Assemble the exact line images in loop order. An unsupported edge rules out this
+/// specialization. A resource failure stops immediately. Otherwise preserve the first
+/// unresolved predicate if no later edge proves the specialization inapplicable.
 fn retained_line_loop_to_contour(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
@@ -6644,10 +6528,14 @@ fn retained_line_loop_to_contour(
     let mut segments = Vec::with_capacity(boundary_loop.fragments().len());
     let mut blocker = None;
     for fragment in boundary_loop.fragments() {
-        let line = match retained_line_fragment_segment(fragment, policy)? {
+        let line = match crate::policy::classification_after_work(retained_line_fragment_segment(
+            fragment, policy,
+        )?) {
             Classification::Decided(line) => line,
-            Classification::Uncertain(UncertaintyReason::Unsupported) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            Classification::Uncertain(reason)
+                if reason == UncertaintyReason::Unsupported || reason.is_resource_failure() =>
+            {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(reason) => {
                 blocker.get_or_insert(reason);
@@ -6889,6 +6777,8 @@ pub(crate) fn retained_native_line_point(
     })
 }
 
+/// Construct the directed line from the admitted endpoints. Transport the affine support
+/// and signed offset evidence when present, accounting for reversal.
 pub(crate) fn retained_line_fragment_segment(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -6940,6 +6830,8 @@ pub(crate) fn retained_line_fragment_segment(
     LineSeg2::try_new(endpoints.0, endpoints.1).map(Classification::Decided)
 }
 
+/// Dispatch to the source family’s exact line-image recognizer on its whole unit chart. A
+/// fit bounds the image; a trim or signed offset needs its own traversal proof.
 fn subcurve_fit_exact_line_image(
     curve: &BezierSubcurve2,
     policy: &CurveContext,
@@ -6952,6 +6844,8 @@ fn subcurve_fit_exact_line_image(
     }
 }
 
+/// Evaluate a scalar parameter on the source chart or reuse the retained algebraic endpoint
+/// image. Missing image evidence or a failed image lookup leaves the boundary unresolved.
 fn retained_bezier_endpoint_point(
     parameter: &BezierParameter2,
     image: Option<&crate::BezierAlgebraicEndpointImage2>,
@@ -6977,6 +6871,8 @@ fn retained_bezier_endpoint_point(
     }
 }
 
+/// Request represented coordinates from the algebraic point witness, using strict
+/// predicates when the caller supplies no policy.
 fn exact_point_from_image(
     point: &RationalBezierAlgebraicPointImage2,
     resolution_policy: Option<&CurveContext>,
@@ -6984,6 +6880,8 @@ fn exact_point_from_image(
     point.exact_point(resolution_policy.unwrap_or(&CurveContext::STRICT))
 }
 
+/// Clone materialized charts in boundary order. Any retained or selected fragment leaves
+/// this all-materialized view unavailable.
 fn retained_loop_to_native(
     boundary_loop: &CurveRegionBoundaryLoop2,
 ) -> Option<BezierBoundaryLoop2> {
@@ -6997,6 +6895,8 @@ fn retained_loop_to_native(
     Some(BezierBoundaryLoop2 { fragments })
 }
 
+/// Reconstruct line and circular arcs in traversal order under the supplied fill rule. The
+/// loop carries the connectivity evidence for the assembled contour.
 fn retained_native_loop_to_contour(
     boundary_loop: &CurveRegionBoundaryLoop2,
     fill_rule: FillRule,

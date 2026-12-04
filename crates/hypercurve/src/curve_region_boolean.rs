@@ -3526,7 +3526,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
         .with_regularized_filled_left_topology(&self.data.policy)
         .map_err(|cause| self.invalid(0, cause))?;
-        region = region.with_pairwise_disjoint_material_loop_roles(&self.data.policy);
+        region = region
+            .with_pairwise_disjoint_material_loop_roles(&self.data.policy)
+            .map_err(|reason| self.blocked(0, reason))?;
         if affine_line_output || self.strict_line_image_only() {
             return self.compact_line_image_result_or_retain(region);
         }
@@ -3819,7 +3821,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         region = region
             .with_regularized_filled_left_topology(&self.data.policy)
             .map_err(|cause| self.invalid(0, cause))?;
-        region = region.with_pairwise_disjoint_material_loop_roles(&self.data.policy);
+        region = region
+            .with_pairwise_disjoint_material_loop_roles(&self.data.policy)
+            .map_err(|reason| self.blocked(0, reason))?;
         region = self.coalesce_certified_boolean_line_runs(region)?;
         if affine_line_output || self.strict_line_image_only() {
             self.compact_line_image_result_or_retain(region)

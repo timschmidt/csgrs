@@ -1860,13 +1860,13 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
     let direction_y = &ray.direction_y;
     let mut winding = 0_i32;
     let mut source_origin_contact_was_skipped = false;
-    let cached = boundary_loop.fragment_query_bounds(policy);
-    let cached_bounds = cached.map(|(bounds, _)| bounds);
+    let cached = decided!(boundary_loop.fragment_query_bounds(policy), Ok);
+    let cached_bounds = cached.map(|bounds| bounds.fragments.as_ref());
     // A closed loop has zero winding at any point strictly outside its
     // certified bounding box, so its fragments need no ray query. The source
     // loop is excluded because the origin lies on it.
     if skipped_origin.is_none_or(|origin| origin.fragment_index.is_none())
-        && let Some((_, Some(loop_box))) = cached
+        && let Some(loop_box) = cached.and_then(|bounds| bounds.approximate)
         && let (Some([x_low, x_high]), Some([y_low, y_high])) = (
             certified_f64_enclosure(point.x()),
             certified_f64_enclosure(point.y()),
@@ -1901,7 +1901,14 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
         let bounds = match cached_bounds {
             Some(bounds) => &bounds[fragment_index].exact,
             None => {
-                computed = retained_fragment_query_bounds(fragment, policy);
+                computed = crate::policy::classification_after_work(
+                    retained_fragment_query_bounds(fragment, policy),
+                );
+                if let Classification::Uncertain(reason) = computed
+                    && reason.is_resource_failure()
+                {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 &computed
             }
         };
@@ -2635,7 +2642,10 @@ pub(super) fn retained_loops_have_pairwise_disjoint_bounds(
 ) -> Classification<bool> {
     let mut bounds = Vec::<Aabb2>::with_capacity(boundary_loops.len());
     for boundary_loop in boundary_loops {
-        let current = match retained_loop_query_bounds(boundary_loop, policy) {
+        let current = match crate::policy::classification_after_work(retained_loop_query_bounds(
+            boundary_loop,
+            policy,
+        )) {
             Classification::Decided(bounds) => bounds,
             Classification::Uncertain(reason) => {
                 #[cfg(feature = "dispatch-trace")]
@@ -2648,7 +2658,9 @@ pub(super) fn retained_loops_have_pairwise_disjoint_bounds(
             }
         };
         for previous in &bounds {
-            match previous.overlaps_with_policy(&current, policy) {
+            match crate::policy::classification_after_work(
+                previous.overlaps_with_policy(&current, policy),
+            ) {
                 Classification::Decided(false) => {}
                 Classification::Decided(true) => {
                     #[cfg(feature = "dispatch-trace")]

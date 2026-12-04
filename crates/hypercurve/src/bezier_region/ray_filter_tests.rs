@@ -1,5 +1,9 @@
+//! Finite and overflowing floating enclosures for exact forward-ray rejection.
+
 use super::f64_box_certainly_misses_forward_ray;
 
+/// A box touched at ray parameter one, or containing the ray origin, must survive pruning
+/// even when computing a finite midpoint or a cross product overflows.
 #[test]
 fn finite_ray_filter_keeps_independently_known_intersections() {
     for scale in [1e-200_f64, 1.0, 1e150, 1e154, 1e155, 1e200, 1e300] {
@@ -45,6 +49,7 @@ fn finite_ray_filter_keeps_independently_known_intersections() {
     }
 }
 
+/// Entire boxes to either side of and behind a positive horizontal ray can be skipped.
 #[test]
 fn finite_ray_filter_preserves_certified_side_and_behind_rejections() {
     for bounds in [[-2.0, -1.0, 1.0, 2.0], [-2.0, -1.0, -2.0, -1.0]] {

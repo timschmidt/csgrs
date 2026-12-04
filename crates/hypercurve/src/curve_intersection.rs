@@ -781,7 +781,7 @@ pub(crate) fn intersection_evidence<'a, T: Clone>(
     } else {
         cell.get_or_try_init(discover)?
     };
-    if !consume_intersection_certainty(outcome.certainty, policy) {
+    if !policy.consume_certainty(outcome.certainty) {
         let [first, second] = families();
         return Err(ExactCurveError::blocked_pair(
             CurveOperation2::Intersection,
@@ -795,21 +795,6 @@ pub(crate) fn intersection_evidence<'a, T: Clone>(
         .as_ref()
         .map(Cow::Borrowed)
         .map_err(Clone::clone)
-}
-
-/// Consume retained evidence in this observation only if the active pass permits its certainty.
-pub(crate) fn consume_intersection_certainty(
-    certainty: CurveCertainty,
-    policy: &CurveContext,
-) -> bool {
-    if certainty == CurveCertainty::Certified {
-        return true;
-    }
-    if !policy.permits_approximate_512() {
-        return false;
-    }
-    policy.observe_approximate_512();
-    true
 }
 
 impl UnitParallelSelfIntersections {
@@ -917,7 +902,7 @@ impl CurveIntersectionBatchCache {
                     && entry.first.radius_squared == *first.radius_squared
                     && entry.second.center == *second.center
                     && entry.second.radius_squared == *second.radius_squared
-                    && consume_intersection_certainty(entry.relation.certainty, policy)
+                    && policy.consume_certainty(entry.relation.certainty)
             })
         {
             check_work()?;
@@ -970,7 +955,7 @@ impl CurveIntersectionBatchCache {
             && let Some(entry) = self.circular_point_parameters.iter().find(|entry| {
                 entry.curve.shares_retained_data(curve)
                     && entry.point.shares_storage(point)
-                    && consume_intersection_certainty(entry.parameters.certainty, policy)
+                    && policy.consume_certainty(entry.parameters.certainty)
             })
         {
             return Ok(crate::policy::classification_after_work(
@@ -2802,7 +2787,11 @@ impl CurveIntersectionContext {
     /// Read evidence on the original operands, borrowing a published report when available. A refused work or
     /// storage request allows the same context to retry, including after whole-unit discovery.
     pub(crate) fn result_view(&self) -> ExactCurveResult<Cow<'_, CurveIntersectionResult2>> {
-        if !consume_intersection_certainty(self.preparation_certainty, &self.data.policy) {
+        if !self
+            .data
+            .policy
+            .consume_certainty(self.preparation_certainty)
+        {
             return Err(ExactCurveError::blocked_pair(
                 CurveOperation2::Intersection,
                 self.data.first.family(),

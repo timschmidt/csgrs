@@ -916,10 +916,7 @@ impl RationalBezierIntersectionContext {
     pub(crate) fn try_contacts(&self) -> ExactCurveResult<RationalBezierIntersectionContacts2> {
         let op = CurveOperation2::Intersection;
         let family = CurveFamily2::RationalBezier;
-        if !crate::curve_intersection::consume_intersection_certainty(
-            self.preparation_certainty,
-            &self.policy,
-        ) {
+        if !self.policy.consume_certainty(self.preparation_certainty) {
             return Err(ExactCurveError::blocked(
                 op,
                 family,
