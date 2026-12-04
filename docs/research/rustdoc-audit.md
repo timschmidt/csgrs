@@ -43099,13 +43099,94 @@ their prose in an isolated private Rustdoc build. All 13 analytic-parallel
 region tests and 60 curve-intersection integration tests passed. The 15
 Rustdoc tooling tests and workspace formatting check also passed.
 
+## Circular support certainty, component charts and arc measurements
+
+At `448d6305e`, querying two unit semicircles twice returned a certified
+concentricity decision on the second read. Their centers differ by a
+trigonometric identity outside the strict sign prover. A second witness first
+asked for the strict inverse of a quarter-circle endpoint. That undecided
+answer prevented a subsequent approximate query from recovering the endpoint.
+A third witness used semicircles of radii one and two. Preparation consumed
+the terminal center comparison, then the prepared report certified the empty
+contact set in a fresh scope. All three regressions failed on the same
+revision (P4, P8, P9, P19). Commit `708f115c2` contains the cache repairs
+and regressions.
+
+Reviewed both circular caches in `crates/hypercurve/src/curve_intersection.rs`
+from the batch fields through certified support extraction. Followed preparation
+through native dispatch, result materialization and the topology splits for
+both operands. The support cache keys on ordered centers and squared radii.
+The point inverse uses the retained rational curve and shared point storage.
+Both retain decided results with the certainty actually consumed. Preview
+queries bypass these entries and strict passes cannot consume a qualified
+entry. Prepared dispatch also retains the certainty of selecting its inputs.
+A fourth regression cancelled a scope after warming the batch. It reproduced
+a successful disjoint classification on the cancelled read. Both cold and
+warm circular lookups now return the work blocker, and a later scope recovers
+the disjoint supports and the exact start parameter. The budget receipt
+identifies cancellation separately (P6, P10).
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+`ParameterComponentAffineMap2` through
+`transform_parallel_pair_system_for_component_chart`. The finite envelope
+schedules an affine substitution when unit containment cannot be proved.
+Exact ordered endpoints and their inclusion flags govern clipping. The ray
+uses the open chart `anchor ± x/(1-x)`. Multiplication by a power of the
+positive denominator preserves signs inside that chart. Events owned by the
+finite domain are excluded on the ray. Read both parameter transports and
+followed them into component retention and the first/all-component queries.
+Four chart tests exercised irrational finite bounds, both traversal orders,
+incident barriers and selected events on native and WASI.
+
+Reviewed `crates/hypersolve/src/sketch.rs` from `arc2_endpoint_parts`
+through `point_line_distance_squared_parts`. Traced selected endpoint
+incidence, the unsquared positive radius, inclusive orientation at a half
+turn, zero and full turns, and the separate quaternion row for a projected
+segment. The point-to-supporting-line ratio requires a nonzero denominator
+and uses the entire line. All seven arc length and endpoint-domain regressions
+passed on native and WASI.
+
+Reviewed the rectangular Cartesian replay and worked-example sections of
+`INTERVAL_REFACTOR_PROGRESS.md`, including the locked FOC conformance
+subsection. Verified all 2,016 payload hashes in the shape archive at
+`d339109d9` and all 116 in the worked-example archive at `ce5d83c74`.
+Recounted seven shapes across 338 CI corpus members and found all five
+original byte fixtures. The archived final CI run exercised all four
+overflow sites. Replayed the current 6,615-case grid and its five fixtures
+on native and WASI. The 10,000- and 100,000-execution campaigns and their
+release image sizes are historical.
+
+Rechecked the nine worked topics across eight commands, including all four
+rounding modes for the translated rational measurement. For two straight
+spans of lengths eight and two, a join feed of two is the maximum compatible
+with stopping. The updated `crates/hyperpath/examples/certified_schedule.rs`
+accepts a feed of one as well and retains the violation on the second span
+at four. Four schedule tests passed. The standalone firmware calibration
+ran against the current CSGRS sources and Alumina Firmware `9c874b2`. Cargo
+reported existing workspace manifest warnings in that sibling. Checked the
+dependency edge in all seven FOC locks across the three repositories. The
+Rust 1.88 native client passed seven tests and the linked WebAssembly client
+checked 825 full transform outputs and 251 range cases in each of two fresh
+instances. The older 147-case range count belongs to the archived driver.
+
+All eleven focused native-dispatch tests passed on native and WASI builds.
+The 60 curve-intersection, four component-construction and six component-
+transport integration tests passed. Rust 1.95.0 checked the minimal Hypercurve
+library. Strict Clippy passed for the Hypercurve and Hypersolve library and
+test targets and for the Hyperpath schedule example. The four reviewed source
+ranges contained 69 named authored Hypercurve items and five Hypersolve items
+with prose in both private Rustdoc JSON configurations. Confirmed all four new
+registrations in the native test binary and inspected their docs and the fixture
+helper in a separate private test build with those four harness attributes
+removed. The 15 inventory-tool tests and workspace formatting check passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 6 and 14 rectangular interval replay”.
-Continue the sequential sketch source review at `SketchSolveProblem::arc2_endpoint_parts`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 14 locked sibling sources and linked consumers”.
+Continue the sequential sketch source review at `circle_radius_form`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `ParameterComponentAffineMap2`. Follow chart mapping and endpoint ownership into selection. Recheck which rational-pair preparation and circular-support cache paths can retain an attempt-specific blocker or certainty. Check resource
+at `ParameterComponentQuery2`. Follow normal-sheet selection for zero and unresolved signed distances. Check lazy rational-pair contact storage and whether a temporarily strict or bounded first read can retain an incomplete result after its scope ends. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

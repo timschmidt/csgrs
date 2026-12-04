@@ -6113,27 +6113,46 @@ pub(super) enum BezierParallelPairDomainProjection2 {
     ),
 }
 
+/// Maps a compact parameter `x` to the source parameter `offset + scale * x`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ParameterComponentAffineMap2 {
+    /// Signed change in source parameter per unit chart step. Inverse transport requires a nonzero scale.
     pub(super) scale: Real,
+    /// Source parameter represented by compact zero.
     pub(super) offset: Real,
 }
 
+/// Substitution for one parameter axis of a component equation and its selectors.
 #[derive(Clone, Copy)]
 pub(super) enum ParameterComponentMap2<'a> {
+    /// The source and compact coordinates agree on the selected finite interval.
     Identity,
-    Affine(&'a ParameterComponentAffineMap2),
-    Incident(BezierParameterRay2<'a>),
+    /// The finite source envelope supplies a linear change of parameter.
+    Affine(
+        /// Compact-to-source map also used to transport exact events.
+        &'a ParameterComponentAffineMap2,
+    ),
+    /// An open ray leaves its anchor in the specified direction up to its first barrier.
+    Incident(
+        /// Ray represented by `anchor ± x/(1-x)` in compact coordinates.
+        BezierParameterRay2<'a>,
+    ),
 }
 
+/// Borrowed selection chart for a single axis during one component query.
 #[derive(Clone, Copy)]
 pub(super) struct ParameterComponentChart2<'a> {
+    /// Source boundaries, finite endpoint ownership and optional incident extension.
     pub(super) domain: CurveParameterDomain2<'a>,
+    /// Substitution taking events back to the source axis.
     pub(super) mapping: ParameterComponentMap2<'a>,
+    /// Query-local storage for the compact bounds of this axis and chart.
     pub(super) range: &'a std::cell::OnceCell<CurveParameterRange2>,
 }
 
 impl<'a> ParameterComponentChart2<'a> {
+    /// Use the identity when the scalar envelope is proved inside the unit interval. Otherwise
+    /// map the outward envelope onto the unit interval and retain the exact endpoints for clipping.
     pub(super) fn authored(
         domain: CurveParameterDomain2<'a>,
         map: &'a std::cell::OnceCell<Option<ParameterComponentAffineMap2>>,
@@ -6168,6 +6187,8 @@ impl<'a> ParameterComponentChart2<'a> {
         }))
     }
 
+    /// Order the exact finite endpoints and invert the finite map, or compactify the barrier
+    /// of an incident ray. Without a barrier the upper bound is one, representing infinity.
     pub(super) fn compact_range(
         self,
         policy: &CurveContext,
@@ -6220,6 +6241,8 @@ impl<'a> ParameterComponentChart2<'a> {
         Ok(Classification::Decided(self.range.get_or_init(|| range)))
     }
 
+    /// Compare an event in chart coordinates with the compact bounds. Finite inclusion flags
+    /// refer to increasing parameter order. Both ends of an incident chart are open.
     pub(super) fn contains_component_event(
         self,
         parameter: &CurveParameter2,
@@ -6284,6 +6307,8 @@ impl<'a> ParameterComponentChart2<'a> {
             .map(|inside| (!inside).then_some(mapped)))
     }
 
+    /// Transport an owned event while retaining its exact parameter representation. A ray
+    /// maps a selected root projectively and yields the event only outside the finite owner.
     pub(super) fn owned_retained_parameter(
         self,
         parameter: &CurveParameter2,
@@ -6330,6 +6355,8 @@ impl<'a> ParameterComponentChart2<'a> {
     }
 }
 
+/// Substitute the incident ray on one axis and clear its denominator using the degree on
+/// that axis. The denominator is positive inside the open chart. Exact trimming can be undecided.
 pub(super) fn bivariate_compose_incident_parameter(
     polynomial: &BivariatePolynomial,
     axis: CurveResultantParameter,
@@ -6400,6 +6427,8 @@ pub(super) fn bivariate_compose_incident_parameter(
     bivariate_trim_exact(transformed)
 }
 
+/// Pull an equation or sign selector back along both compact charts, first axis then second.
+/// Identity charts borrow the original. A substitution needing an undecided trim returns `None`.
 pub(super) fn transform_parameter_component_chart_polynomial<'a>(
     polynomial: &'a BivariatePolynomial,
     first_chart: ParameterComponentChart2<'_>,
@@ -6442,6 +6471,8 @@ pub(super) fn transform_parameter_component_chart_polynomial<'a>(
     Some(transformed)
 }
 
+/// Transform the incidence and branch-selection polynomials together, carrying both signed
+/// distances unchanged. Two identity charts can reuse the complete source system.
 pub(super) fn transform_parallel_pair_system_for_component_chart<'a>(
     system: &'a BezierParallelPairEquationSystem2,
     first_chart: ParameterComponentChart2<'_>,

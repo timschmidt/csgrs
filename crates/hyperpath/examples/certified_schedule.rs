@@ -33,11 +33,14 @@ fn main() {
         planned.schedule.corner_feeds[0]
     );
 
-    let mut too_fast = planned.schedule;
-    too_fast.corner_feeds[0] = 4.into();
-    let replay =
-        certify_lookahead_feed_schedule(&route, &spans, &too_fast, 10.into(), 1.into(), policy)
-            .unwrap();
-    assert_eq!(replay.first_unsatisfied_span(), Some(1));
+    let mut proposed = planned.schedule;
+    for (join_feed, failing_span) in [(1, None), (4, Some(1))] {
+        proposed.corner_feeds[0] = join_feed.into();
+        let replay =
+            certify_lookahead_feed_schedule(&route, &spans, &proposed, 10.into(), 1.into(), policy)
+                .unwrap();
+        assert_eq!(replay.all_satisfied(), failing_span.is_none());
+        assert_eq!(replay.first_unsatisfied_span(), failing_span);
+    }
     println!("Replaying join feed 4 fails the stopping bound on the second span.");
 }

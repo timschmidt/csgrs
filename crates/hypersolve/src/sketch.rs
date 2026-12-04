@@ -13047,7 +13047,8 @@ impl SketchSolveProblem {
     }
 
     /// Resolve the center, chosen endpoint and retained radius of a planar circular arc,
-    /// recording missing or incompatible references.
+    /// recording missing or incompatible references. Only the selected endpoint participates.
+    /// The caller constructs the incidence equation and the unsquared radius guard.
     fn arc2_endpoint_parts(
         &self,
         handle: SketchEntityHandle,
@@ -13077,7 +13078,8 @@ impl SketchSolveProblem {
     }
 
     /// Build endpoint radius equations and compare segment length with the principal unsigned
-    /// minor-arc length, retaining the symbolic inverse cosine.
+    /// minor-arc length, retaining the symbolic inverse cosine. The caller checks the original
+    /// radius for strict positivity. Coincident endpoints permit a zero-length segment.
     fn line_arc_length_exprs(
         &self,
         line: SketchEntityHandle,
@@ -13112,7 +13114,8 @@ impl SketchSolveProblem {
     }
 
     /// Resolve a planar segment and arc and pass the major/minor and cross-sign selections into
-    /// the sweep length equations.
+    /// the sweep length equations. The orientation inequality is inclusive. Antipodal endpoints
+    /// give a half turn in both sizes, and coincident endpoints give a zero or full turn.
     fn line_arc_sweep_length_exprs(
         &self,
         line: SketchEntityHandle,
@@ -13149,7 +13152,8 @@ impl SketchSolveProblem {
     }
 
     /// Project the spatial segment displacement and compare it with the selected sweep of an arc
-    /// already expressed in workplane coordinates.
+    /// already expressed in workplane coordinates. Only the two projected components count toward
+    /// segment length. The returned quaternion supplies the separate unit-frame equation.
     fn projected_line_arc_sweep_length_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -13192,7 +13196,8 @@ impl SketchSolveProblem {
     }
 
     /// Return the squared determinant and squared line length for a planar supporting-line
-    /// distance. Their quotient requires distinct line endpoints.
+    /// distance. Their quotient is squared distance to the infinite supporting line. Callers
+    /// must require positive squared length before consuming that ratio.
     fn point_line_distance_squared_parts(
         &self,
         point: SketchEntityHandle,
