@@ -3287,12 +3287,10 @@ pub(crate) fn deep_exact_coefficients_sign_at_parameter(
     Ok(None)
 }
 
-/// Attempts a nonzero sign proof over one already-selected parameter bracket.
-///
-/// This is the allocation-bounded front end for callers that reuse a refined
-/// isolator across many related predicates. A mixed Bernstein hull says only
-/// that this bracket is insufficient; equality and difficult signs still go
-/// through the complete algebraic-root authority.
+/// Evaluate the polynomial at a represented point, including an exact zero.
+/// For an isolating interval without a scalar witness, return a nonzero sign
+/// only when Horner bounds or Bernstein controls certify it on the bracket.
+/// An inconclusive bracket leaves the selected-root sign to algebraic replay.
 pub(crate) fn strict_coefficients_sign_on_parameter_interval(
     coefficients: &[Real],
     parameter: &BezierParameter2,

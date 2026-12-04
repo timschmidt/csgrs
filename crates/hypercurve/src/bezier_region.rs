@@ -56,7 +56,7 @@ use crate::bezier_offset::BezierAlgebraicCuspSemicircleSimilarityCache2;
 use crate::bezier_offset::{
     BezierAlgebraicChordAxisDirection2, BezierAlgebraicFiberProjection2,
     algebraic_chord_point_linear_order_to_exact, algebraic_selected_correlated_predicate_sign,
-    bivariate_fiber_strict_sign_on_parameter_range, selected_fiber_parameters,
+    bivariate_fiber_has_strict_sign_certificate, selected_fiber_parameters,
 };
 use crate::bezier_split::BezierSelectedFiberSource2;
 use crate::bezier_topology::exact_polynomial_line_contact_relation_from_direction;

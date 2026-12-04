@@ -57538,6 +57538,7 @@ fn bivariate_parameter_box_sign_keeps_boundary_zeros_and_bernstein_fallback() {
     }
 }
 
+/// Certify the rotated transverse zero by exact row preconditioning and decline a system with no zero.
 #[test]
 fn poincare_miranda_preconditions_rotated_transverse_system_exactly() {
     let half = r!(1 / 2);

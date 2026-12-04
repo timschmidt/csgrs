@@ -10690,6 +10690,7 @@ fn algebraic_retained_ray_vertices_use_spatial_endpoint_ownership() {
     assert_algebraic_ray_spatial_endpoint_ownership(true);
 }
 
+/// Check half-open crossing ownership at a selected trim endpoint under reversal and either weight gauge.
 #[test]
 fn algebraic_ray_retains_selected_endpoint_ownership() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -10755,6 +10756,7 @@ fn algebraic_ray_retains_selected_endpoint_ownership() {
     }
 }
 
+/// A double contact contributes zero on the retained interval. A triple crossing changes sign under reversal.
 #[test]
 fn algebraic_retained_range_ray_winding_handles_crossing_multiplicity() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -16018,5 +16020,51 @@ fn offset_band_endpoints_share_only_certified_smooth_circle_contacts() {
                 );
             }
         }
+    }
+}
+
+/// A retained horizontal fragment along the query ray requires a boundary
+/// decision even when the ordinate of the selected query point simplifies to zero.
+#[test]
+fn retained_ray_winding_preserves_an_identically_zero_incidence_fiber() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 16.into()])
+                .unwrap(),
+            BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+        )
+        .unwrap();
+        let carrier =
+            RationalBezier2::try_new(vec![p(-1, 1), p(-1, 1), p(-1, -15)], vec![Real::one(); 3])
+                .unwrap();
+        // The query height is 1 - 16t². One refinement in the predicate
+        // evaluator leaves t=1/4 isolated, so the winding path sees a selected fiber.
+        let image =
+            RationalBezierAlgebraicPointImage2::from_parametric_source(carrier, root, &policy);
+        let query = crate::tests::decided(image.predicate_evaluator(&policy).unwrap());
+        assert!(matches!(
+            query.retained_parameter(),
+            BezierParameter2::Algebraic(_)
+        ));
+        let fragment = AlgebraicRayRationalFragment2 {
+            curve: RationalBezier2::try_new(
+                vec![p(0, 0), p(1, 0)],
+                vec![Real::one(), Real::from(2)],
+            )
+            .unwrap(),
+            retained_range: Some(CurveParameterRange2::unit()),
+            reversed: false,
+        };
+        assert_eq!(
+            algebraic_point_rational_curve_ray_winding(
+                &fragment,
+                &query,
+                &Real::one(),
+                &Real::zero(),
+                &policy
+            )
+            .unwrap(),
+            Classification::Uncertain(UncertaintyReason::Boundary)
+        );
     }
 }

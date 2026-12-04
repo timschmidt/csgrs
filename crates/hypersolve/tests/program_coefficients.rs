@@ -3,7 +3,9 @@
 use hyperreal::Real;
 use hypersolve::{
     Expr, SymbolId,
-    expression_program::{CoefficientRequest, ExpressionBudget, ExpressionProgram},
+    expression_program::{
+        CoefficientRequest, ExpressionBudget, ExpressionError, ExpressionProgram,
+    },
 };
 /// Provide fresh graph limits for a single independent coefficient construction or evaluation.
 fn budget() -> ExpressionBudget {
@@ -216,7 +218,15 @@ fn zero_derivatives_preserve_original_domain_guards() {
         .program()
         .eval_real(&[Real::from(-1)], &mut budget())
         .unwrap_err();
-    assert_eq!(format!("{original:?}"), format!("{derived:?}"));
+    for error in [original, derived] {
+        assert!(matches!(
+            error,
+            ExpressionError::Scalar {
+                node: 1,
+                source: hyperreal::Problem::SqrtNegative
+            }
+        ));
+    }
     let zero_power =
         ExpressionProgram::compile(&[Expr::anonymous_symbol(x).powi(0)], &[x], &mut budget())
             .unwrap();
@@ -229,26 +239,20 @@ fn zero_derivatives_preserve_original_domain_guards() {
             &mut budget(),
         )
         .unwrap();
-    assert!(
-        zero_power
-            .eval_real(&[Real::zero()], &mut budget())
-            .is_err()
-    );
-    assert!(
-        coefficients
-            .program()
-            .eval_real(&[Real::zero()], &mut budget())
-            .is_err()
-    );
+    let power_node = zero_power.definition().outputs[0];
+    for program in [&zero_power, coefficients.program()] {
+        assert!(matches!(
+            program.eval_real(&[Real::zero()], &mut budget()),
+            Err(ExpressionError::Scalar { node, source: hyperreal::Problem::NotANumber })
+                if node == power_node
+        ));
+    }
 }
 
 /// Identify malformed sparse requests and check work, size, cancellation and retry at their public boundary.
 #[test]
 fn invalid_requests_limits_cancellation_and_retry_are_explicit() {
-    use hypersolve::{
-        expression_program::{ExpressionError, TaylorError},
-        work_budget::CancellationToken,
-    };
+    use hypersolve::{expression_program::TaylorError, work_budget::CancellationToken};
     let x = SymbolId(0);
     let y = SymbolId(1);
     let source =

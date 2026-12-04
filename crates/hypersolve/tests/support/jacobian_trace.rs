@@ -1,3 +1,5 @@
+//! Construct and evaluate the derivative-rule workload shared by the dispatch fixture.
+
 use hyperlimit::{PredicatePolicy, classify_real_sign};
 use hyperreal::{Real, dispatch_trace};
 use hypersolve::{
@@ -6,9 +8,11 @@ use hypersolve::{
 };
 use std::fmt::Write;
 
-// The baseline was generated before the derivative-rule extraction. Both policies
-// consume every result; exact output serialization and certainty receipts are
-// fingerprinted separately from the fixed full dispatch/rational counts.
+/// Evaluate partials in column order x, y at x = 0 and y = 2 under both policies.
+/// The summary records total graph work including compilation. Dispatch recording
+/// begins after source compilation and ends after the result signs are classified.
+/// The second string contains the serialized source, Jacobian, values and sign
+/// receipts used for each row’s length and FNV-1a fingerprint.
 pub fn snapshot() -> (String, String) {
     let mut summary = String::new();
     let mut evidence = String::new();

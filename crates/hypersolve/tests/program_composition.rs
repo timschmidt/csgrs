@@ -91,7 +91,7 @@ fn inner_output_guards_survive_ignored_bindings_and_empty_outer_outputs() {
             inner.definition().outputs[0]
         );
         assert!(
-            matches!(composed.program().eval_real(&[Real::zero()], &mut budget()), Err(ExpressionError::Scalar { node, .. }) if node == inner.definition().outputs[0])
+            matches!(composed.program().eval_real(&[Real::zero()], &mut budget()), Err(ExpressionError::Scalar { node, source: hyperreal::Problem::DivideByZero }) if node == inner.definition().outputs[0])
         );
         let values = composed
             .program()
@@ -121,7 +121,7 @@ fn inner_output_guards_survive_ignored_bindings_and_empty_outer_outputs() {
         })
         .unwrap();
     assert!(
-        matches!(composed.program().eval_real(&[Real::zero()], &mut budget()), Err(ExpressionError::Scalar { node, .. }) if Some(node) == composed.outer_node(division))
+        matches!(composed.program().eval_real(&[Real::zero()], &mut budget()), Err(ExpressionError::Scalar { node, source: hyperreal::Problem::DivideByZero }) if Some(node) == composed.outer_node(division))
     );
     // An unreachable invalid node remains data, as in the original program.
     let original = ExpressionProgram::from_definition(

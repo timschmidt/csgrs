@@ -1453,17 +1453,17 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Ok
             );
             let search_range = range;
-            let residual_sign = if incident.is_none() {
-                bivariate_fiber_strict_sign_on_parameter_range(
-                    &residual,
-                    &center_parameter,
-                    search_range,
-                    policy,
-                )?
-            } else {
-                None
-            };
-            if residual_sign.is_some() {
+            let residual_is_rootless = incident.is_none()
+                && decided!(
+                    bivariate_fiber_has_strict_sign_certificate(
+                        &residual,
+                        &center_parameter,
+                        search_range,
+                        policy,
+                    )?,
+                    Ok
+                );
+            if residual_is_rootless {
                 let parameter = BezierParameter2::Algebraic(center_parameter.clone());
                 let inside = decided!(
                     CurveParameterDomain2::new(search_range, None)
@@ -3425,13 +3425,15 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         let residual_is_rootless = diagonal_location.is_some()
             && incident.is_none()
-            && bivariate_fiber_strict_sign_on_parameter_range(
-                &projection_incidence,
-                self.cusp_parameter(),
-                range,
-                policy,
-            )?
-            .is_some();
+            && decided!(
+                bivariate_fiber_has_strict_sign_certificate(
+                    &projection_incidence,
+                    self.cusp_parameter(),
+                    range,
+                    policy,
+                )?,
+                Ok
+            );
         let projection = if residual_is_rootless {
             BezierAlgebraicFiberProjection2::Parameters(Vec::new())
         } else {
@@ -3788,13 +3790,15 @@ impl BezierAlgebraicCuspSemicircle2 {
         let range = &BezierParameterRange2::new_validated(start, end);
         let cusp_parameter = BezierParameter2::Algebraic(self.cusp_parameter().clone());
         let mut circle_zeros = Vec::new();
-        let circle_is_rootless = bivariate_fiber_strict_sign_on_parameter_range(
-            &circle.rational,
-            self.cusp_parameter(),
-            retained_range,
-            policy,
-        )?
-        .is_some();
+        let circle_is_rootless = decided!(
+            bivariate_fiber_has_strict_sign_certificate(
+                &circle.rational,
+                self.cusp_parameter(),
+                retained_range,
+                policy,
+            )?,
+            Ok
+        );
         if !circle_is_rootless {
             let projection = decided!(
                 selected_fiber_parameters(

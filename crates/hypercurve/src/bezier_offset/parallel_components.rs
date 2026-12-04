@@ -1270,6 +1270,7 @@ pub(super) fn bivariate_unit_square_strict_bernstein_sign(
     Ok(strict_sign)
 }
 
+/// Return whether the tensor Bernstein controls prove the polynomial nonzero on the closed unit square.
 pub(super) fn bivariate_unit_square_has_strict_bernstein_sign(
     polynomial: &BivariatePolynomial,
     policy: &CurveContext,
@@ -1277,6 +1278,8 @@ pub(super) fn bivariate_unit_square_has_strict_bernstein_sign(
     Ok(bivariate_unit_square_strict_bernstein_sign(polynomial, policy)?.is_some())
 }
 
+/// Pull the polynomial back to the unit square by the two affine interval charts.
+/// A represented point has zero chart scale and specializes its axis exactly.
 pub(super) fn bivariate_restrict_to_parameter_box(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -1292,46 +1295,49 @@ pub(super) fn bivariate_restrict_to_parameter_box(
     )
 }
 
-pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
+/// Seek a nonzero sign over the entire closed fiber range at a selected first
+/// coordinate. Try the enclosing rectangle, then Bernstein controls reduced at
+/// that coordinate and bounded midpoint subdivision. A zero at either endpoint
+/// precludes the certificate. False leaves the fiber for exact projection,
+/// including when every control evaluates to zero. Resource failures propagate.
+pub(crate) fn bivariate_fiber_has_strict_sign_certificate(
     polynomial: &BivariatePolynomial,
     retained: &BezierAlgebraicParameter2,
     fiber_range: &CurveParameterRange2,
     policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
-    policy.bounded_exact_predicate_pass(|| {
+) -> CurveResult<Classification<bool>> {
+    use Classification::{Decided, Uncertain};
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
+    }
+    let certificate = policy.bounded_exact_predicate_pass(|| -> CurveResult<_> {
         let retained_parameter = BezierParameter2::Algebraic(retained.clone());
         let envelope = |range: &CurveParameterRange2| {
             CurveParameterDomain2::new(range, None)
                 .finite_envelope(policy)
                 .map(|bounds| bounds.map(|(_, [lower, upper])| [lower.clone(), upper.clone()]))
         };
-        let [fiber_lower, fiber_upper] = match envelope(fiber_range)? {
-            Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(_) => return Ok(None),
-        };
+        let [fiber_lower, fiber_upper] = decided!(envelope(fiber_range)?, Ok);
         let restricted = polynomial.substitute_affine(
             &(retained.interval().end() - retained.interval().start()),
             retained.interval().start(),
             &(&fiber_upper - &fiber_lower),
             &fiber_lower,
         );
-        if let Some(sign) = bivariate_unit_square_strict_bernstein_sign(&restricted, policy)? {
-            return Ok(Some(sign));
+        if bivariate_unit_square_has_strict_bernstein_sign(&restricted, policy)? {
+            return Ok(Decided(true));
         }
         // Refine only scheduling bounds. The selected endpoint authorities remain
         // unchanged, and construction decisions retain the caller's policy.
         let mut endpoints = Vec::with_capacity(2);
         for endpoint in [fiber_range.start(), fiber_range.end()] {
-            match endpoint.refined_for_finite_envelope(16, policy)? {
-                Classification::Decided(endpoint) => endpoints.push(endpoint),
-                Classification::Uncertain(_) => return Ok(None),
-            }
+            endpoints.push(decided!(
+                endpoint.refined_for_finite_envelope(16, policy)?,
+                Ok
+            ));
         }
         let refined = CurveParameterRange2::new_validated(endpoints.remove(0), endpoints.remove(0));
-        let [fiber_lower, fiber_upper] = match envelope(&refined)? {
-            Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(_) => return Ok(None),
-        };
+        let [fiber_lower, fiber_upper] = decided!(envelope(&refined)?, Ok);
         let restricted = polynomial.substitute_affine(
             &Real::one(),
             &Real::zero(),
@@ -1356,13 +1362,12 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
                 .iter()
                 .map(|row| row[fiber_index].clone())
                 .collect::<Vec<_>>();
-            let coefficient = match retained
-                .polynomial()
-                .reduce_power_basis(coefficient, policy)?
-            {
-                Classification::Decided(coefficient) => coefficient,
-                Classification::Uncertain(_) => return Ok(None),
-            };
+            let coefficient = decided!(
+                retained
+                    .polynomial()
+                    .reduce_power_basis(coefficient, policy)?,
+                Ok
+            );
             controls.push(coefficient);
         }
 
@@ -1376,14 +1381,20 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
             [(8, -64), (16, -128), (32, -256), (64, -512), (128, -1024)]
         {
             let parameter = interval_refinement.refine_to(target_steps);
+            if hypersolve::work_budget::exhaustion().is_some() {
+                return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
+            }
             let intervals = controls
                 .iter()
                 .map(|control| {
                     coefficients_value_interval_on_parameter_interval(control, parameter, precision)
                 })
                 .collect::<CurveResult<Option<Vec<_>>>>()?;
-            if let Some(sign) = intervals.and_then(rational_interval_bernstein_strict_sign) {
-                return Ok(Some(sign));
+            if intervals
+                .and_then(rational_interval_bernstein_strict_sign)
+                .is_some()
+            {
+                return Ok(Decided(true));
             }
         }
 
@@ -1395,6 +1406,9 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
         let mut refinement = BezierParameterRefinement2::new(&retained_parameter, &strict);
         for target_steps in [0, 1, 2, 4, 8, 16, 32, 64] {
             let parameter = refinement.refine_to(target_steps);
+            if hypersolve::work_budget::exhaustion().is_some() {
+                return Ok(Uncertain(UncertaintyReason::BudgetExhausted));
+            }
             let mut common_sign = None;
             let mut all_decided = true;
             let mut mixed = false;
@@ -1413,7 +1427,10 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
             }
             if all_decided {
                 if !mixed {
-                    return Ok(common_sign);
+                    return Ok(Decided(matches!(
+                        common_sign,
+                        Some(RealSign::Positive | RealSign::Negative)
+                    )));
                 }
                 break;
             }
@@ -1440,10 +1457,10 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
                 )? {
                     sign
                 } else {
-                    match signed_coefficients_at_parameter(control, &retained_parameter, policy)? {
-                        Classification::Decided(sign) => sign,
-                        Classification::Uncertain(_) => return Ok(None),
-                    }
+                    decided!(
+                        signed_coefficients_at_parameter(control, &retained_parameter, policy)?,
+                        Ok
+                    )
                 };
                 signs.push(sign);
             }
@@ -1462,7 +1479,7 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
                 // A zero endpoint or opposite strict endpoint signs certify an
                 // actual root on this closed child, so further subdivision cannot
                 // prove the fiber root-free.
-                return Ok(None);
+                return Ok(Decided(false));
             }
             let segment_sign = if endpoints_are_positive
                 && signs.iter().all(|sign| *sign != RealSign::Negative)
@@ -1476,14 +1493,14 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
             };
             if let Some(segment_sign) = segment_sign {
                 match certified_sign {
-                    Some(previous) if previous != segment_sign => return Ok(None),
+                    Some(previous) if previous != segment_sign => return Ok(Decided(false)),
                     Some(_) => {}
                     None => certified_sign = Some(segment_sign),
                 }
                 continue;
             }
             if depth == 8 || visited >= 64 {
-                return Ok(None);
+                return Ok(Decided(false));
             }
 
             let mut work = controls;
@@ -1505,10 +1522,19 @@ pub(crate) fn bivariate_fiber_strict_sign_on_parameter_range(
             pending.push((right, depth + 1));
             pending.push((left, depth + 1));
         }
-        Ok(certified_sign)
-    })
+        Ok(Decided(certified_sign.is_some()))
+    })?;
+    Ok(
+        match crate::policy::classification_after_work(certificate) {
+            Uncertain(reason) if !reason.is_resource_failure() => Decided(false),
+            other => other,
+        },
+    )
 }
 
+/// Try a strict nonzero Horner enclosure on the two parameter bounds before
+/// converting the affine pullback to tensor Bernstein controls. Both routes
+/// can decline even when the value at the selected pair is nonzero.
 pub(super) fn bivariate_parameter_box_strict_sign(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -1577,10 +1603,10 @@ pub(super) fn bivariate_unit_square_has_poincare_miranda_root(
 }
 
 /// Applies an exact midpoint-Jacobian row preconditioner before the
-/// Poincare-Miranda test. At a transverse zero the transformed equations have
-/// axis-aligned first derivatives at the midpoint, so sufficiently refined
-/// isolating boxes acquire the required strict face signs. A nonzero
-/// determinant proves that the row transform preserves the common-zero set.
+/// Poincare-Miranda test. The adjugate of the midpoint Jacobian makes the
+/// transformed midpoint Jacobian a scalar multiple of the identity. A nonzero
+/// determinant preserves the common-zero set. Success still requires opposing
+/// strict face signs. Finite refinement need not produce such a box.
 pub(super) fn bivariate_unit_square_has_preconditioned_poincare_miranda_root(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -1721,6 +1747,8 @@ pub(super) fn refine_parameter_pair_for_certificate<T>(
     Ok(None)
 }
 
+/// Extract components on the unit parameter square with the strict selector
+/// `branch > 0` and no additional derivative-scale constraints.
 pub(super) fn parameter_component_system(
     equations: &[BivariatePolynomial; 2],
     branch: &BivariatePolynomial,
@@ -1735,6 +1763,11 @@ pub(super) fn parameter_component_system(
     )
 }
 
+/// Try each retained axis for a rational or implicit component, certify its selected
+/// cells, then repeat on the two quotient equations. Preserve deduplicated overlaps
+/// and selected/excluded pairs with the residual system for further projection.
+/// Before any certified extraction, a declined search returns no system or the
+/// retained blocker. A reported work denial ends the extraction.
 pub(super) fn parameter_component_system_with_selector(
     equations: &[BivariatePolynomial; 2],
     selector: &ParameterComponentSelector2<'_>,

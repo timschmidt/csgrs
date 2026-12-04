@@ -244,3 +244,87 @@ fn trivariate_factor_sign_propagates_normalization_exhaustion_before_policy_fall
         assert_eq!(retry.result.unwrap().certified().unwrap(), expected);
     }
 }
+
+/// At the selected root t=1/2 the entire vertical fiber vanishes. Learning
+/// the exact midpoint during refinement must keep this fiber in the root search.
+#[test]
+fn strict_fiber_sign_never_excludes_an_identically_zero_fiber() {
+    let incidence = polynomial(&[&[-1, -1], &[], &[4, 4]]);
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 4.into()])
+                .unwrap(),
+            BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            bivariate_fiber_has_strict_sign_certificate(&incidence, &root, &range, &policy)
+                .unwrap(),
+            Classification::Decided(false)
+        );
+        assert!(matches!(
+            selected_fiber_parameters(
+                &incidence,
+                &BezierParameter2::Algebraic(root),
+                &range,
+                &policy
+            )
+            .unwrap(),
+            Classification::Decided(BezierAlgebraicFiberProjection2::IdenticallyZero)
+        ));
+    }
+}
+
+/// Preserve work denial before and during a fiber proof. Fresh scopes can certify
+/// either strict sign, while a root at the closed range endpoint prevents exclusion.
+#[test]
+fn fiber_exclusion_preserves_denial_and_retries() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let positive = polynomial(&[&[1, 1]]);
+    let needs_refinement = polynomial(&[&[-1], &[2]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 2.into()])
+                .unwrap(),
+            BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+        )
+        .unwrap();
+        let range = CurveParameterRange2::unit();
+        let excludes = |query: &BivariatePolynomial| {
+            bivariate_fiber_has_strict_sign_certificate(query, &root, &range, &policy).unwrap()
+        };
+        for prior_denial in [true, false] {
+            let query = if prior_denial {
+                &positive
+            } else {
+                &needs_refinement
+            };
+            let denied = with_budget(
+                WorkBudget {
+                    refinements: 0,
+                    promotions: usize::MAX,
+                },
+                || {
+                    if prior_denial {
+                        consume(WorkKind::RootRefinement, 1).unwrap_err();
+                    }
+                    assert_eq!(
+                        excludes(query),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(excludes(query), Classification::Decided(true));
+        }
+        assert_eq!(
+            excludes(&polynomial(&[&[-1, -1]])),
+            Classification::Decided(true)
+        );
+        assert_eq!(
+            excludes(&polynomial(&[&[0, 1]])),
+            Classification::Decided(false)
+        );
+    }
+}

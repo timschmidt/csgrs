@@ -6,6 +6,7 @@
 
 use super::*;
 
+/// Evaluate the first boundary fragment at parameter one half. An empty loop has no sample.
 pub(super) fn native_loop_sample_point(
     boundary_loop: &BezierBoundaryLoop2,
     policy: &CurveContext,
@@ -20,6 +21,9 @@ pub(super) fn native_loop_sample_point(
     subcurve_point_at(fragment, half, policy)
 }
 
+/// Seek a representative point on a boundary fragment in traversal order. Retain
+/// selected point evidence when its carrier supplies it. If every attempt declines,
+/// return the last reason. The sample lies on the boundary of the source loop.
 pub(super) fn retained_loop_sample_point_evidence(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
@@ -74,6 +78,9 @@ pub(super) fn retained_loop_sample_point_evidence(
     Ok(Classification::Uncertain(last_reason))
 }
 
+/// Classify one exact or selected point against the indexed loop using even–odd fill.
+/// Try direct point predicates, retained ray winding, then the arrangement probe as
+/// applicable. An invalid loop index is a topology error.
 pub(crate) fn classify_point_evidence_against_retained_loop(
     region: &CurveRegion2,
     loop_index: usize,
@@ -152,6 +159,9 @@ pub(crate) fn classify_point_evidence_against_retained_loop(
     }
 }
 
+/// Test the control-point bounding box for quadratic and cubic spans. A rational
+/// quadratic requires a common nonzero weight sign. Only exclusion proves the query
+/// misses the curve. General rational spans decline this box shortcut.
 pub(super) fn subcurve_control_hull_contains_point(
     curve: &BezierSubcurve2,
     point: &Point2,
@@ -176,6 +186,8 @@ pub(super) fn subcurve_control_hull_contains_point(
     }
 }
 
+/// Certify exclusion if either selected coordinate lies strictly beyond one box face.
+/// A point on a face or an inconclusive comparison supplies no such certificate.
 pub(super) fn algebraic_point_is_decided_outside_bounds(
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
     bounds: &Aabb2,
@@ -198,6 +210,8 @@ pub(super) fn algebraic_point_is_decided_outside_bounds(
     Ok(false)
 }
 
+/// Compare the selected query with oriented line endpoints, testing collinear
+/// segment membership before accumulating half-open crossings under the fill rule.
 pub(super) fn classify_algebraic_point_against_line_loop(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -261,36 +275,69 @@ pub(super) fn classify_algebraic_point_against_line_loop(
     )))
 }
 
+/// A homogeneous Bézier control for subdivision and ray-side or forward-sign tests.
 #[derive(Clone)]
 pub(super) struct AlgebraicRayHomogeneousControl2 {
+    /// Weighted x numerator.
     pub(super) x: Real,
+    /// Weighted y numerator.
     pub(super) y: Real,
+    /// Denominator control paired with the two coordinate numerators.
     pub(super) weight: Real,
 }
 
+/// Rational source, optional retained trim and traversal used by ray winding.
 pub(super) struct AlgebraicRayRationalFragment2 {
+    /// Source supporting the retained trim, or the complete materialized span.
     pub(super) curve: RationalBezier2,
+    /// Source parameters of the trim. An absent range selects the whole unit span.
     pub(super) retained_range: Option<CurveParameterRange2>,
+    /// Negate the winding contribution for reverse traversal.
     pub(super) reversed: bool,
 }
 
+/// Prepared fragment authority for incidence and oriented winding from a selected point.
 pub(super) enum AlgebraicRayRetainedFragment2 {
-    Rational(AlgebraicRayRationalFragment2),
-    AnalyticParallel(crate::bezier_offset::BezierParallelAlgebraicRay2),
-    AlgebraicChord(crate::BezierAlgebraicChord2),
-    AlgebraicCusp(crate::bezier_offset::BezierAlgebraicCuspSemicircleAlgebraicRay2),
+    /// Use homogeneous rational controls or exact parameter-fiber replay.
+    Rational(
+        /// Rational source with its range and orientation.
+        AlgebraicRayRationalFragment2,
+    ),
+    /// Query an analytic parallel through its retained normal construction.
+    AnalyticParallel(
+        /// Prepared parallel evaluator with endpoint evidence.
+        crate::bezier_offset::BezierParallelAlgebraicRay2,
+    ),
+    /// Evaluate an algebraic chord using its endpoint relations.
+    AlgebraicChord(
+        /// Selected chord whose endpoints need algebraic replay.
+        crate::BezierAlgebraicChord2,
+    ),
+    /// Use the cusp semicircle’s selected contact and winding predicates.
+    AlgebraicCusp(
+        /// Prepared semicircle evaluator.
+        crate::bezier_offset::BezierAlgebraicCuspSemicircleAlgebraicRay2,
+    ),
 }
 
+/// Signs encountered in a control sequence and the two endpoint signs. The
+/// empty sequence has no endpoint signs and sets none of the three flags.
 #[derive(Default)]
 pub(super) struct AlgebraicRaySignHull2 {
+    /// A control has a negative sign.
     pub(super) negative: bool,
+    /// A control has zero sign.
     pub(super) zero: bool,
+    /// A control has a positive sign.
     pub(super) positive: bool,
+    /// Sign of the first control in traversal order.
     pub(super) first: Option<RealSign>,
+    /// Sign of the most recently included control.
     pub(super) last: Option<RealSign>,
 }
 
 impl AlgebraicRaySignHull2 {
+    /// Extend the observed signs and update the last endpoint, preserving the first.
     fn include(&mut self, sign: RealSign) {
         match sign {
             RealSign::Negative => self.negative = true,
@@ -302,6 +349,8 @@ impl AlgebraicRaySignHull2 {
     }
 }
 
+/// Try the line-loop predicate first. Unsupported line geometry continues to the
+/// retained-fragment winding path with the requested fill and boundary check.
 pub(super) fn classify_algebraic_point_against_retained_loop(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -324,6 +373,9 @@ pub(super) fn classify_algebraic_point_against_retained_loop(
     )
 }
 
+/// Prepare the fragment evaluators and optionally check boundary incidence first.
+/// Try integer-slope rays until an admissible direction supplies a winding. If
+/// every direction declines, return the last unresolved predicate.
 pub(super) fn classify_algebraic_point_against_retained_loop_with_cusps(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -416,6 +468,9 @@ pub(super) fn classify_algebraic_point_against_retained_loop_with_cusps(
     Ok(Classification::Uncertain(last_reason))
 }
 
+/// Build evaluators in boundary order. Materialize eligible line representations
+/// and retain exact ranges, chord relations, or analytic parallel and cusp data
+/// for the other supported fragments. Propagate failed admission.
 pub(super) fn prepare_algebraic_ray_retained_fragments(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
@@ -457,6 +512,8 @@ pub(super) fn prepare_algebraic_ray_retained_fragments(
     Ok(Classification::Decided(fragments))
 }
 
+/// Require both endpoints of each chord, parallel or cusp fragment to be off the
+/// ray line. Rational winding handles endpoint ownership directly.
 pub(super) fn algebraic_ray_retained_fragments_admit_direction(
     fragments: &[AlgebraicRayRetainedFragment2],
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -504,6 +561,9 @@ pub(super) fn algebraic_ray_retained_fragments_admit_direction(
     Ok(Classification::Decided(true))
 }
 
+/// Sum oriented forward-ray contributions with checked arithmetic. An optional
+/// source index validates chord or cusp ownership. The independent origin-contact
+/// flag requests incident replay for each fragment, preserving other crossings.
 pub(super) fn algebraic_ray_retained_fragments_winding(
     fragments: &[AlgebraicRayRetainedFragment2],
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -653,6 +713,8 @@ pub(super) fn algebraic_ray_retained_fragments_winding(
     Ok(Classification::Decided(winding))
 }
 
+/// Obtain both selected endpoints in traversal order. Missing or unresolved
+/// endpoint evidence is a topology error at this construction boundary.
 pub(super) fn retained_fragment_algebraic_ray_endpoints(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -670,6 +732,8 @@ pub(super) fn retained_fragment_algebraic_ray_endpoints(
     Ok([endpoint(true)?, endpoint(false)?])
 }
 
+/// Prepare an analytic parallel or a parallel-backed selected fiber with its trim,
+/// orientation and endpoint evidence. Other carriers decline this representation.
 pub(super) fn retained_fragment_analytic_algebraic_ray_curve(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -701,6 +765,9 @@ pub(super) fn retained_fragment_analytic_algebraic_ray_curve(
     )
 }
 
+/// Prepare a rational ray fragment from a line, Bézier span, rational parallel
+/// component or rational-backed selected fiber. Restrict to a materialized subspan
+/// only for scalar endpoints certified in the unit domain. Otherwise keep the trim.
 pub(super) fn retained_fragment_algebraic_ray_curve(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -811,6 +878,9 @@ pub(super) fn retained_fragment_algebraic_ray_curve(
     }))
 }
 
+/// Clear both homogeneous denominators in a linear projection of curve minus query.
+/// The first power axis is the selected query parameter and the second the curve
+/// parameter. Restore both denominator signs when interpreting a nonzero sign.
 pub(super) fn algebraic_point_rational_curve_linear_equation(
     curve: &RationalBezier2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -870,6 +940,9 @@ pub(super) fn algebraic_point_rational_curve_linear_equation(
     ))
 }
 
+/// Try to exclude the query using coordinate control signs under a known weight
+/// sign. Otherwise count common roots of the two coordinate equations over the unit
+/// interval at the query’s selected base. Include endpoint and whole-fiber incidence.
 pub(super) fn algebraic_point_on_rational_curve(
     curve: &RationalBezier2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -943,6 +1016,9 @@ pub(super) fn algebraic_point_on_rational_curve(
     })
 }
 
+/// Test incidence on the whole span or the retained trim. For a trim, project one
+/// coordinate equation, check candidate range membership, then replay the other
+/// at that same selected pair. Two identically zero fibers imply incidence.
 pub(super) fn algebraic_point_on_rational_fragment(
     fragment: &AlgebraicRayRationalFragment2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -1018,6 +1094,9 @@ pub(super) fn algebraic_point_on_rational_fragment(
     }
 }
 
+/// Compute this fragment’s signed forward crossings. A retained trim uses fiber
+/// projection. Whole rational spans use homogeneous control signs and midpoint
+/// subdivision. Collinear forward spans and contacts at the origin can be unresolved.
 pub(super) fn algebraic_point_rational_curve_ray_winding(
     fragment: &AlgebraicRayRationalFragment2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -1120,6 +1199,9 @@ pub(super) fn algebraic_point_rational_curve_ray_winding(
     }))
 }
 
+/// Check origin incidence before requesting winding with the transverse origin
+/// contact omitted. A nonincident fragment returns no contribution from this
+/// specialized path so its caller can apply ordinary winding.
 pub(super) fn algebraic_point_rational_curve_ray_winding_skipping_incident_origin(
     fragment: &AlgebraicRayRationalFragment2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -1163,6 +1245,10 @@ pub(super) fn algebraic_point_rational_curve_ray_winding_skipping_incident_origi
     .map(|delta| delta.map(Some))
 }
 
+/// Restrict the ray-side equation to the selected query and retained fragment.
+/// A certified strict sign excludes crossings. Otherwise isolate candidate contacts,
+/// restore the forward sign and use the first nonzero parameter derivative to
+/// classify both sides. An identically zero incidence fiber gives boundary uncertainty.
 pub(super) fn algebraic_point_retained_rational_curve_ray_winding(
     fragment: &AlgebraicRayRationalFragment2,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -1182,8 +1268,10 @@ pub(super) fn algebraic_point_retained_rational_curve_ray_winding(
         algebraic_point_rational_curve_linear_equation(&fragment.curve, point, &side_x, &side_y)?;
 
     if let BezierParameter2::Algebraic(retained) = point.retained_parameter()
-        && bivariate_fiber_strict_sign_on_parameter_range(&incidence, retained, range, policy)?
-            .is_some()
+        && decided!(
+            bivariate_fiber_has_strict_sign_certificate(&incidence, retained, range, policy)?,
+            Ok
+        )
     {
         return Ok(Classification::Decided(0));
     }
@@ -1298,6 +1386,9 @@ pub(super) fn algebraic_point_retained_rational_curve_ray_winding(
     }))
 }
 
+/// Differentiate once with respect to the second (curve parameter) axis. Keep a
+/// single zero coefficient for each constant or empty row so repeated derivatives
+/// retain the query-parameter row layout.
 pub(super) fn algebraic_ray_bivariate_second_derivative(
     polynomial: &BivariatePolynomial,
 ) -> BivariatePolynomial {
@@ -1319,6 +1410,8 @@ pub(super) fn algebraic_ray_bivariate_second_derivative(
     )
 }
 
+/// Accumulate certified linear-difference signs for the homogeneous controls
+/// in order. Propagate the first unresolved sign before returning a hull.
 pub(super) fn algebraic_ray_control_sign_hull(
     controls: &[AlgebraicRayHomogeneousControl2],
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -1347,6 +1440,8 @@ pub(super) fn algebraic_ray_control_sign_hull(
     Ok(Classification::Decided(hull))
 }
 
+/// Subdivide a nonempty homogeneous control polygon by de Casteljau averaging
+/// with the supplied exact one half. Return oriented left and right control lists.
 pub(super) fn split_algebraic_ray_controls_at_half(
     controls: &[AlgebraicRayHomogeneousControl2],
     half: &Real,
@@ -1377,6 +1472,7 @@ pub(super) fn split_algebraic_ray_controls_at_half(
     (left, right)
 }
 
+/// Classify a native loop by even–odd fill after the caller’s bounding-box pass.
 pub(super) fn classify_point_against_native_loop_after_bounds(
     boundary_loop: &BezierBoundaryLoop2,
     point: &Point2,
@@ -1390,6 +1486,8 @@ pub(super) fn classify_point_against_native_loop_after_bounds(
     )
 }
 
+/// Check eligible fragments for boundary incidence, then try each candidate ray
+/// until one decides the requested fill. Return the last reason if all decline.
 pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
     boundary_loop: &BezierBoundaryLoop2,
     point: &Point2,
@@ -1423,6 +1521,9 @@ pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
     Ok(Classification::Uncertain(last_reason))
 }
 
+/// Apply each loop’s fill rule (even–odd by default). With role evidence, test
+/// whether the number of enclosing material loops exceeds the number of enclosing
+/// holes. Without roles, toggle parity. Mismatched metadata lengths are topology errors.
 pub(super) fn classify_point_against_retained_loops(
     boundary_loops: &[CurveRegionBoundaryLoop2],
     point: &Point2,
@@ -1474,6 +1575,7 @@ pub(super) fn classify_point_against_retained_loops(
     }))
 }
 
+/// Locate a represented point with even–odd fill on a single retained boundary.
 pub(super) fn classify_point_against_retained_loop(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &Point2,
@@ -1487,6 +1589,9 @@ pub(super) fn classify_point_against_retained_loop(
     )
 }
 
+/// Use a certified box exclusion, then strict fragment incidence. Try the full
+/// set of ray directions under strict predicates before allowing the policy’s
+/// approximate pass. Return the last unresolved reason if every ray declines.
 pub(super) fn classify_point_against_retained_loop_with_fill_rule(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &Point2,
@@ -1552,6 +1657,9 @@ pub(super) fn classify_point_against_retained_loop_with_fill_rule(
     Ok(Classification::Uncertain(last_reason))
 }
 
+/// Test incidence on the fragment’s selected domain using its native authority.
+/// A retained Bézier span requires its cached rational evaluator. Both a
+/// nonempty parameter list and incidence along the entire span prove membership.
 pub(super) fn retained_fragment_contains_point(
     fragment: &BezierSplitFragment2,
     evaluator: Option<&RationalBezier2>,
@@ -1615,18 +1723,22 @@ pub(super) fn retained_fragment_contains_point(
     }
 }
 
+/// Evidence supplied when winding must omit a designated crossing at the ray origin.
 #[derive(Clone, Copy)]
 pub(super) struct RetainedRayOriginContact<'a> {
+    /// Index of the generating fragment when it belongs to this loop.
     pub(super) fragment_index: Option<usize>,
+    /// Selected source parameter for replaying the origin incidence, if available.
     pub(super) parameter: Option<&'a CurveParameter2>,
+    /// Certified crossing in boundary traversal order.
     pub(super) crossing_direction: BezierLineCrossingDirection,
+    /// Optional circle contact records for recognizing a shared tangency.
     pub(super) tangent_contacts:
         Option<&'a [crate::rational_bezier::RationalQuadraticCircleTangentContact2]>,
 }
 
 impl RetainedRayOriginContact<'_> {
-    // The caller certifies the crossing in boundary traversal order. The
-    // supporting-line solvers consume increasing source-parameter order.
+    /// Convert the crossing in boundary traversal order to increasing source-parameter order.
     fn parameter_crossing_direction(&self, reversed: bool) -> BezierLineCrossingDirection {
         match (self.crossing_direction, reversed) {
             (BezierLineCrossingDirection::NegativeToPositive, true) => {
@@ -1640,12 +1752,19 @@ impl RetainedRayOriginContact<'_> {
     }
 }
 
+/// Outcome of a decided retained ray query, before applying a fill rule.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RetainedRayWinding {
-    Winding(i32),
+    /// Oriented crossing sum for the chosen ray.
+    Winding(
+        /// Algebraic sum after accounting for traversal and endpoint ownership.
+        i32,
+    ),
+    /// The query point lies on the boundary.
     Boundary,
 }
 
+/// Borrow the recorded circle tangencies from a rational conic carrier when available.
 pub(super) fn retained_circle_tangent_contacts(
     fragment: &BezierSplitFragment2,
 ) -> Option<&[crate::rational_bezier::RationalQuadraticCircleTangentContact2]> {
@@ -1680,6 +1799,8 @@ pub(super) fn retained_circle_tangent_contacts(
     circle.tangent_contacts.as_deref()
 }
 
+/// Cast one ray with all origin contacts included. Map the signed winding to the
+/// requested fill rule and preserve boundary hits and undecided predicates.
 pub(super) fn classify_point_with_retained_ray(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &Point2,
