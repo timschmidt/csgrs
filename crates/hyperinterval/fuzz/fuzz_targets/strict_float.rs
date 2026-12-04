@@ -1,3 +1,7 @@
+//! Replay up to four little-endian words as binary64 values and as binary32
+//! values in their low halves. Missing bytes are zero. On a qualified backend
+//! the first three words cover point and affine operations, and all four supply
+//! the endpoints for range multiplication and division.
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
@@ -10,6 +14,8 @@ mod oracle;
 #[path = "../../tests/support/float_range_oracle.rs"]
 mod ranges;
 
+/// Check one format's ingress, conversion, point arithmetic and serialized bounds
+/// against exact ratios and directed rounding. Reuse successful images in a hull.
 macro_rules! exercise {
     ($data:ident, $interval:ident, $float:ty, $bits:ty, $from:ident, $round:ident,
      $convert:ident, $back:ident, $target_round:ident) => {{

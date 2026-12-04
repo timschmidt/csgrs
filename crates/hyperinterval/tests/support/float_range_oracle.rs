@@ -2,6 +2,8 @@
 use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
 use rug::Rational;
 
+/// Round the least and greatest exact corner values outward, propagating
+/// an overflow from either conversion. Equal corners are allowed.
 fn rounded_extrema<B>(
     corners: [Rational; 4],
     round: fn(&Rational) -> Result<(B, B), IntervalError>,
@@ -11,8 +13,13 @@ fn rounded_extrema<B>(
     Ok((round(lo)?.0, round(hi)?.1))
 }
 
+/// Instantiate the same four-corner oracle with each format's exact conversion and rounding.
 macro_rules! check_ranges {
     ($name:ident, $float:ty, $interval:ident, $from:ident, $round:ident) => {
+        /// Treat each successive pair of finite endpoints as an unordered interval.
+        /// On a qualified backend, compare product and quotient endpoint bits with
+        /// the exact corner extrema, including overflow and a divisor containing zero.
+        /// Skip quartets with nonfinite endpoints.
         pub fn $name(values: [$float; 4]) {
             let [a, b, c, d] = values;
             if !values.iter().all(|x| x.is_finite()) {
