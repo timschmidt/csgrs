@@ -104,13 +104,7 @@ impl CurveRegionBoundaryLoop2 {
 /// An optional query accelerator may decline an ordinary predicate. A failure
 /// to reserve storage or complete work must still terminate the containing query.
 pub(super) fn optional_query_evidence<T>(result: Classification<T>) -> Classification<Option<T>> {
-    match crate::policy::classification_after_work(result) {
-        Classification::Decided(value) => Classification::Decided(Some(value)),
-        Classification::Uncertain(reason) if reason.is_resource_failure() => {
-            Classification::Uncertain(reason)
-        }
-        Classification::Uncertain(_) => Classification::Decided(None),
-    }
+    crate::policy::optional_specialization(result.map(Some))
 }
 
 impl CurveRegion2 {

@@ -4,18 +4,24 @@ use super::*;
 use hypersolve::exact_factor::divide_by_linear_root;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 
+mod circular_incidence;
 #[cfg(test)]
 mod circular_incidence_tests;
 mod pair_kernel;
 mod point;
+mod pythagorean_hodograph;
 mod rational_kernel;
 
 /// A circle incidence may already own a represented exact point. Keep that
 /// witness with its source parameter so consumers need not reconstruct it by
 /// evaluating a normal expression and rediscover its known circle relation.
 pub(crate) struct BezierParallelCircleIncidence2 {
+    /// Parameter on the original source chart, restricted to the requested range.
     pub(crate) parameter: BezierParameter2,
+    /// Sign of the change in squared radial distance along increasing parameter,
+    /// when established. A certified tangent contact has zero crossing sign.
     pub(crate) radial_crossing_sign: Option<RealSign>,
+    /// Exact contact point when the solving construction supplied its coordinates.
     pub(crate) point: Option<Point2>,
 }
 
@@ -3203,6 +3209,9 @@ impl BezierParallel2 {
             }))
     }
 
+    /// Find circle contacts on the selected parallel range, retaining exact points
+    /// when the circular shortcut constructs them. Ordinary declines use the
+    /// tangent-field solver. A zero supplied multiplicity leaves incidence unresolved.
     pub(crate) fn circle_incidence_with_point_evidence(
         &self,
         center: &Point2,
@@ -3217,9 +3226,15 @@ impl BezierParallel2 {
         {
             return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
         }
-        if let Some(contacts) =
-            self.retained_circular_source_incidence(center, radius_squared, range, policy)?
-        {
+        if let Some(contacts) = decided!(
+            crate::policy::optional_specialization(self.retained_circular_source_incidence(
+                center,
+                radius_squared,
+                range,
+                policy
+            )?),
+            Ok
+        ) {
             return Ok(Classification::Decided(contacts));
         }
         Ok(self
@@ -7043,360 +7058,6 @@ impl BezierParallel2 {
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             },
         )
-    }
-
-    /// Materializes an exactly recognized rational-circle parallel without
-    /// reconstructing its homogeneous speed polynomial.
-    ///
-    /// The shared circular-conic recognizer supplies the exact supporting-circle
-    /// and traversal certificate used by rational intersection and decomposition.
-    /// Scaling the original homogeneous controls about that center preserves
-    /// its parameter exactly, including negative-radius continuation.
-    pub(crate) fn exact_circular_parallel_component(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<RationalBezier2>>> {
-        let Some(source) = self.rational_source() else {
-            return Ok(Classification::Decided(None));
-        };
-        let arc = match crate::arc_bezier::rational_bezier_circular_arc(source, policy)? {
-            Classification::Decided(Some(arc)) => arc,
-            Classification::Decided(None) => return Ok(Classification::Decided(None)),
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
-        let radius_scale = arc.left_offset_radius_scale(self.distance())?;
-        if radius_scale == Real::one() {
-            return Ok(Classification::Decided(Some(source.clone())));
-        }
-        let translation_x = arc.center().x() * (Real::one() - &radius_scale);
-        let translation_y = arc.center().y() * (Real::one() - &radius_scale);
-        let curve = source.transformed_affine([
-            &radius_scale,
-            &Real::zero(),
-            &Real::zero(),
-            &radius_scale,
-            &translation_x,
-            &translation_y,
-        ]);
-        let curve = if matches!(
-            real_sign(&radius_scale, &CurveContext::STRICT),
-            Some(RealSign::Positive | RealSign::Negative)
-        ) {
-            let radius_squared = arc.radius_squared_ref() * &radius_scale * &radius_scale;
-            let two = Real::from(2_i8);
-            curve.with_implicit_quadratic_conic(
-                Arc::new([
-                    Real::one(),
-                    Real::zero(),
-                    Real::one(),
-                    -(&two * arc.center().x()),
-                    -(&two * arc.center().y()),
-                    arc.center().x() * arc.center().x() + arc.center().y() * arc.center().y()
-                        - &radius_squared,
-                ]),
-                Some(
-                    crate::arc_bezier::circular_conic_provenance(&arc)
-                        .1
-                        .concentric_image(&radius_scale),
-                ),
-            )
-        } else {
-            curve
-        };
-        Ok(Classification::Decided(Some(curve)))
-    }
-
-    /// Materializes this parallel exactly when the homogeneous hodograph is Pythagorean.
-    ///
-    /// For a rational source `(X/W, Y/W)`, let
-    /// `H = (X'W-XW', Y'W-YW')`. If `H dot H = sigma^2` for a polynomial
-    /// `sigma` with certified nonzero sign over `[0, 1]`, the unit normal is
-    /// rational and the complete parallel is converted to an arbitrary-degree
-    /// [`RationalBezier2`]. Polynomial PH curves are the `W=1` specialization.
-    /// `None` means this authored-unit PH construction is unavailable, for
-    /// example because the polynomial-square identity fails or the source has
-    /// a stationary parameter or pole. Unresolved scalar signs remain explicit
-    /// [`Classification::Uncertain`].
-    pub fn exact_pythagorean_hodograph_offset(
-        &self,
-    ) -> crate::ExactCurveResult<Option<CertifiedPythagoreanHodographOffset2>> {
-        self.exact_pythagorean_hodograph_offset_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid(
-                    crate::CurveOperation2::Offset,
-                    crate::CurveFamily2::AnalyticParallel,
-                    cause,
-                )
-            })
-            .and_then(|value| {
-                crate::ExactCurveError::decided_for(
-                    crate::CurveOperation2::Offset,
-                    crate::CurveFamily2::AnalyticParallel,
-                    value,
-                )
-            })
-    }
-
-    /// [`Self::exact_pythagorean_hodograph_offset`] under an explicit predicate policy.
-    pub(crate) fn exact_pythagorean_hodograph_offset_with_policy(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<CertifiedPythagoreanHodographOffset2>>> {
-        if let Some(cached) = self.data.certified_ph_offset.get() {
-            return Ok(Classification::Decided(cached.as_deref().cloned()));
-        }
-        // Curve construction is structural. APPROXIMATE_512 may terminate an
-        // equality predicate, but it must never select a speed sheet or mint a
-        // rational component. Reuse only the caller's STRICT counterpart here.
-        match self.compute_pythagorean_hodograph_offset(&policy.strict_counterpart())? {
-            Classification::Decided(offset) => Ok(Classification::Decided(
-                self.retain_certified_ph_offset(offset),
-            )),
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
-    }
-
-    pub(super) fn retain_certified_ph_offset(
-        &self,
-        offset: Option<CertifiedPythagoreanHodographOffset2>,
-    ) -> Option<CertifiedPythagoreanHodographOffset2> {
-        let _ = self.data.certified_ph_offset.set(offset.map(Arc::new));
-        self.data
-            .certified_ph_offset
-            .get()
-            .expect("a certified PH result was retained")
-            .as_deref()
-            .cloned()
-    }
-
-    /// Retains the complete source hodograph's unit speed proof independently
-    /// of offset distance. Primitive fields selected on a regular range obtain
-    /// their own certificate and never populate this source-wide cache.
-    pub(super) fn source_unit_ph_speed(
-        &self,
-        tangent_x: &[Real],
-        tangent_y: &[Real],
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<Arc<BezierParameterPolynomial>>>> {
-        if let Some(speed) = self.data.source.unit_ph_speed.get() {
-            return Ok(Classification::Decided(speed.clone()));
-        }
-        match certify_ph_speed_on_range(
-            tangent_x,
-            tangent_y,
-            &Real::zero(),
-            &CurveParameterRange2::unit(),
-            policy,
-        )? {
-            Classification::Decided(speed) => {
-                let _ = self.data.source.unit_ph_speed.set(speed);
-                Ok(Classification::Decided(
-                    self.data
-                        .source
-                        .unit_ph_speed
-                        .get()
-                        .expect("the source speed decision was retained")
-                        .clone(),
-                ))
-            }
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
-    }
-
-    #[cold]
-    pub(super) fn compute_pythagorean_hodograph_offset(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<CertifiedPythagoreanHodographOffset2>>> {
-        // A retained quadratic line is an affine degree elevation by
-        // construction.  Reuse that certificate before rebuilding the zero
-        // quadratic coefficient from independently embedded endpoint fields:
-        // the latter equality can be harder to prove than the authored line
-        // fact even though its hodograph is constant.
-        if let BezierParallelSource2::Quadratic(source) = self.source()
-            && let Some(line) = source.retained_exact_line_image()
-        {
-            let offset_line = line.offset_left(self.distance().clone())?;
-            let translation = offset_line.start().delta_from(line.start());
-            let curve = RationalBezier2::try_new_with_exact_line_image(
-                source
-                    .control_points()
-                    .into_iter()
-                    .map(|point| point.translated(translation.0.clone(), translation.1.clone()))
-                    .collect(),
-                vec![Real::one(); 3],
-                offset_line,
-            )?;
-            let (dx, dy) = line.delta();
-            let speed_polynomial = match self.source_unit_ph_speed(&[dx], &[dy], policy)? {
-                Classification::Decided(Some(speed)) => speed,
-                Classification::Decided(None) => return Ok(Classification::Decided(None)),
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            };
-            return Ok(Classification::Decided(Some(
-                CertifiedPythagoreanHodographOffset2 {
-                    curve,
-                    speed_polynomial,
-                    source_degree: 2,
-                    distance: self.distance().clone(),
-                },
-            )));
-        }
-        let differential = self.differential()?;
-        let speed = match self.source_unit_ph_speed(
-            &differential.tangent_x,
-            &differential.tangent_y,
-            policy,
-        )? {
-            Classification::Decided(Some(speed)) => speed,
-            Classification::Decided(None) => return Ok(Classification::Decided(None)),
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
-        Ok(self
-            .compute_pythagorean_hodograph_offset_from_tangent_field(
-                &differential.tangent_x,
-                &differential.tangent_y,
-                &speed,
-                &CurveParameterRange2::unit(),
-                true,
-                policy,
-            )?
-            .map(|curve| {
-                curve.map(|curve| CertifiedPythagoreanHodographOffset2 {
-                    curve,
-                    speed_polynomial: speed,
-                    source_degree: self.source_degree(),
-                    distance: self.distance().clone(),
-                })
-            }))
-    }
-
-    /// Materializes one exact rational parallel from an oriented PH tangent
-    /// field. The field can be either the source's complete homogeneous
-    /// hodograph or the primitive GCD quotient selected on one regular range.
-    /// The retained speed certificate selects the polynomial sheet and proves
-    /// root exclusion on `range`. Callers prove that the field orientation agrees
-    /// with the source before entering this constructor.
-    #[cold]
-    pub(super) fn compute_pythagorean_hodograph_offset_from_tangent_field(
-        &self,
-        tangent_x: &[Real],
-        tangent_y: &[Real],
-        speed_polynomial: &BezierParameterPolynomial,
-        range: &CurveParameterRange2,
-        allow_circular_specialization: bool,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<RationalBezier2>>> {
-        let speed = speed_polynomial.coefficients();
-        // Preserve a constant tangent field as a direct affine translation.
-        // The general homogeneous formula is algebraically equivalent, but it
-        // introduces canceling speed radicals into every control coordinate.
-        // Keeping the source coefficients intact is both smaller and essential
-        // when an opaque authored coefficient proves line rank by correlation.
-        if let ([tangent_x], [tangent_y]) = (tangent_x, tangent_y) {
-            let translation_x = ((-self.distance() * tangent_y) / &speed[0])?;
-            let translation_y = ((self.distance() * tangent_x) / &speed[0])?;
-            let source = self.source().to_rational_bezier()?;
-            let curve = source.transformed_affine([
-                &Real::one(),
-                &Real::zero(),
-                &Real::zero(),
-                &Real::one(),
-                &translation_x,
-                &translation_y,
-            ]);
-            return Ok(Classification::Decided(Some(curve)));
-        }
-        let rational_source = self.rational_source();
-        let rational_power_basis = match rational_source {
-            Some(source) => Some(source.homogeneous_power_basis()?),
-            None => None,
-        };
-        let polynomial_power_basis = if rational_source.is_none() {
-            Some(self.polynomial_power_basis()?)
-        } else {
-            None
-        };
-        let (source_x, source_y) = match (rational_power_basis, polynomial_power_basis) {
-            (Some(source), None) => (&source.x_numerator, &source.y_numerator),
-            (None, Some((source_x, source_y))) => (source_x, source_y),
-            _ => unreachable!("parallel source has exactly one power basis"),
-        };
-        let weight = if let Some(source) = rational_power_basis {
-            let weight = polynomial_trim_structural_zeros(source.weight.clone());
-            let weight_polynomial = match polynomial_from_coefficients(weight.clone(), policy)? {
-                Classification::Decided(Some(polynomial)) => polynomial,
-                Classification::Decided(None) => return Ok(Classification::Decided(None)),
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            };
-            match CurveParameterDomain2::new(range, None)
-                .finite_roots(&weight_polynomial, policy)?
-            {
-                Classification::Decided(roots) if roots.is_empty() => {}
-                Classification::Decided(_) => return Ok(Classification::Decided(None)),
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-            Some(weight)
-        } else {
-            None
-        };
-        let circular_component = if allow_circular_specialization {
-            match self.exact_circular_parallel_component(policy)? {
-                Classification::Decided(component) => component,
-                // Circle recognition is a specialization. The already-certified
-                // PH speed below remains the complete construction authority.
-                Classification::Uncertain(_) => None,
-            }
-        } else {
-            None
-        };
-        if let Some(curve) = circular_component {
-            return Ok(Classification::Decided(Some(curve)));
-        }
-
-        let (normal_x_term, normal_y_term, denominator) = if let Some(weight) = &weight {
-            let weighted_distance = polynomial_scale(weight, self.distance());
-            (
-                polynomial_multiply(&weighted_distance, tangent_y),
-                polynomial_multiply(&weighted_distance, tangent_x),
-                polynomial_multiply(weight, speed),
-            )
-        } else {
-            (
-                polynomial_scale(tangent_y, self.distance()),
-                polynomial_scale(tangent_x, self.distance()),
-                speed.to_vec(),
-            )
-        };
-        let numerator_x =
-            polynomial_subtract(&polynomial_multiply(source_x, speed), &normal_x_term);
-        let numerator_y = polynomial_add(&polynomial_multiply(source_y, speed), &normal_y_term);
-        let base_degree = numerator_x
-            .len()
-            .max(numerator_y.len())
-            .max(denominator.len())
-            .saturating_sub(1);
-        let weights = power_to_bernstein_coefficients(&denominator, base_degree)?;
-        let x = power_to_bernstein_coefficients(&numerator_x, base_degree)?;
-        let y = power_to_bernstein_coefficients(&numerator_y, base_degree)?;
-        let controls = x
-            .into_iter()
-            .zip(y)
-            .zip(weights)
-            .map(|((x, y), weight)| crate::HomogeneousControl2::new(x, y, weight))
-            .collect();
-        RationalBezier2::from_homogeneous_controls_with_policy(controls, policy)
-            .map(|curve| curve.map(Some))
     }
 
     /// Builds a Levien-style endpoint-tangent cubic for later verification.

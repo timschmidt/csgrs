@@ -200,15 +200,15 @@ fn circular_parallel_incidence_keeps_points_order_and_normal_sheet() {
                         let parallel = source.parallel_left(distance).unwrap();
                         let query_center = center.translated(scale.clone(), scale.clone());
                         let radius_squared = &scale * &scale;
-                        let contacts = parallel
-                            .retained_circular_source_incidence(
+                        let contacts = crate::test_support::decided_ok(
+                            parallel.retained_circular_source_incidence(
                                 &query_center,
                                 &radius_squared,
                                 &CurveParameterRange2::unit(),
                                 &policy,
-                            )
-                            .unwrap()
-                            .expect("the circular chart must retain its exact intersection points");
+                            ),
+                        )
+                        .expect("the circular chart must retain its exact intersection points");
                         assert_eq!(contacts.len(), 2);
                         for (index, contact) in contacts.iter().enumerate() {
                             let expected_parameter = Real::from(u8::try_from(index).unwrap());
@@ -255,28 +255,28 @@ fn circular_parallel_incidence_keeps_points_order_and_normal_sheet() {
                         let trim =
                             CurveParameterRange2::new_validated(q(1, 4).into(), q(3, 4).into());
                         assert!(
-                            parallel
-                                .retained_circular_source_incidence(
+                            crate::test_support::decided_ok(
+                                parallel.retained_circular_source_incidence(
                                     &query_center,
                                     &radius_squared,
                                     &trim,
                                     &policy
                                 )
-                                .unwrap()
-                                .unwrap()
-                                .is_empty()
+                            )
+                            .unwrap()
+                            .is_empty()
                         );
                         let tangent_center =
                             center.translated(Real::from(2) * &scale, Real::zero());
-                        let tangent = parallel
-                            .retained_circular_source_incidence(
+                        let tangent = crate::test_support::decided_ok(
+                            parallel.retained_circular_source_incidence(
                                 &tangent_center,
                                 &radius_squared,
                                 &CurveParameterRange2::unit(),
                                 &policy,
-                            )
-                            .unwrap()
-                            .unwrap();
+                            ),
+                        )
+                        .unwrap();
                         assert_eq!(tangent.len(), 1);
                         assert_eq!(
                             tangent[0].parameter.scalar(),
@@ -293,16 +293,16 @@ fn circular_parallel_incidence_keeps_points_order_and_normal_sheet() {
                             Real::zero(),
                         );
                         assert!(
-                            parallel
-                                .retained_circular_source_incidence(
+                            crate::test_support::decided_ok(
+                                parallel.retained_circular_source_incidence(
                                     &exterior,
                                     &radius_squared,
                                     &CurveParameterRange2::unit(),
                                     &policy
                                 )
-                                .unwrap()
-                                .unwrap()
-                                .is_empty()
+                            )
+                            .unwrap()
+                            .is_empty()
                         );
                     }
                 }
@@ -321,33 +321,35 @@ fn circular_parallel_recognition_defers_extensions_collapse_and_overlap() {
     let policy = CurveContext::STRICT;
     let extension = CurveParameterRange2::new_validated(Real::from(-1).into(), Real::one().into());
     assert!(
-        parallel
-            .retained_circular_source_incidence(&pt!(1, 0), &q(1, 4), &extension, &policy)
-            .unwrap()
-            .is_none()
+        crate::test_support::decided_ok(parallel.retained_circular_source_incidence(
+            &pt!(1, 0),
+            &q(1, 4),
+            &extension,
+            &policy
+        ))
+        .is_none()
     );
     assert!(
-        parallel
-            .retained_circular_source_incidence(
-                &center,
-                &q(1, 4),
-                &CurveParameterRange2::unit(),
-                &policy
-            )
-            .unwrap()
-            .is_none()
+        crate::test_support::decided_ok(parallel.retained_circular_source_incidence(
+            &center,
+            &q(1, 4),
+            &CurveParameterRange2::unit(),
+            &policy
+        ))
+        .is_none()
     );
     assert!(
-        parallel
-            .with_distance(Real::one())
-            .retained_circular_source_incidence(
-                &pt!(1, 0),
-                &Real::one(),
-                &CurveParameterRange2::unit(),
-                &policy
-            )
-            .unwrap()
-            .is_none()
+        crate::test_support::decided_ok(
+            parallel
+                .with_distance(Real::one())
+                .retained_circular_source_incidence(
+                    &pt!(1, 0),
+                    &Real::one(),
+                    &CurveParameterRange2::unit(),
+                    &policy
+                )
+        )
+        .is_none()
     );
 }
 
@@ -506,8 +508,25 @@ fn circular_parallel_incidence_retries_after_exhausted_trim_comparison() {
             .circle_incidence_with_point_evidence(&center, &q(1, 4), &range, &[], &policy)
             .unwrap()
     };
+    let native_denial = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
+        assert!(matches!(
+            parallel
+                .retained_circular_source_incidence(&center, &q(1, 4), &range, &policy)
+                .unwrap(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    assert_eq!(
+        native_denial.result.unwrap_err().kind(),
+        crate::WorkKind::RootRefinement
+    );
     let denied =
-        crate::evaluate_with_budget(policy.predicate_policy(), crate::WorkBudget::ZERO, query);
+        crate::evaluate_with_budget(policy.predicate_policy(), crate::WorkBudget::ZERO, || {
+            assert!(matches!(
+                query(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
     let Err(exhausted) = denied.result else {
         panic!("the unresolved trim comparison requires a refinement");
     };
@@ -524,4 +543,63 @@ fn circular_parallel_incidence_retries_after_exhausted_trim_comparison() {
         panic!("an exhausted trim comparison must not poison its retry");
     };
     assert!(contacts.is_empty());
+}
+
+/// A denied request must reach both the rational component consumer and the
+/// incidence query even when concentric-circle geometry is available on retry.
+#[test]
+fn denied_circular_component_cannot_publish_a_rational_image() {
+    let source = circular_source(&pt!(0, 0), 1);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = source.parallel_left(q(1, 2)).unwrap();
+        let denied = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(crate::WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert!(matches!(
+                parallel.exact_circular_parallel_component(&policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                parallel
+                    .retained_circular_component_on_range(&CurveParameterRange2::unit(), &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                parallel.exact_rational_parallel_component(&policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                parallel
+                    .circle_incidence_with_point_evidence(
+                        &pt!(3, 0),
+                        &q(1, 4),
+                        &CurveParameterRange2::unit(),
+                        &[],
+                        &policy
+                    )
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            crate::WorkKind::AlgebraicPromotion
+        );
+        let curve =
+            crate::test_support::decided_ok(parallel.exact_rational_parallel_component(&policy))
+                .unwrap();
+        assert_eq!(
+            curve.point_at(&Real::zero()).unwrap(),
+            Point2::new(q(1, 2), Real::zero())
+        );
+        let contacts =
+            crate::test_support::decided_ok(parallel.circle_incidence_with_point_evidence(
+                &pt!(3, 0),
+                &q(1, 4),
+                &CurveParameterRange2::unit(),
+                &[],
+                &policy,
+            ));
+        assert!(contacts.is_empty());
+    }
 }

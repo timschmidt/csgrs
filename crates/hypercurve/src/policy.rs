@@ -1210,6 +1210,20 @@ pub(crate) fn classification_after_work<T>(value: Classification<T>) -> Classifi
     }
 }
 
+/// Keep the value of an optional geometric specialization or allow its fallback
+/// after an ordinary predicate decline. An explicit storage refusal or exhausted
+/// work scope terminates the caller, including when a cheap predicate decided.
+pub(crate) fn optional_specialization<T>(
+    result: Classification<Option<T>>,
+) -> Classification<Option<T>> {
+    match classification_after_work(result) {
+        Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+            Classification::Decided(None)
+        }
+        result => result,
+    }
+}
+
 /// Evaluate one kernel operation whose predicate calls use the supplied context.
 ///
 /// `APPROXIMATE_512` follows the same operation once. Hyperlimit performs its

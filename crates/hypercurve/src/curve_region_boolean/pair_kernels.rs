@@ -372,9 +372,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let strict = self.data.policy.strict_counterpart();
         let native_line = matches!(curve, BezierSubcurve2::Quadratic(curve) if curve.retained_exact_line_image().is_some());
         let component = match (native_line, regular_range) {
-            (true, Some(range)) => parallel
-                .retained_circular_component_on_range(range, &strict)
-                .map_err(|cause| self.invalid(parallel_index, cause))?,
+            (true, Some(range)) => match crate::policy::optional_specialization(
+                parallel
+                    .retained_circular_component_on_range(range, &strict)
+                    .map_err(|cause| self.invalid(parallel_index, cause))?,
+            ) {
+                Classification::Decided(component) => component,
+                Classification::Uncertain(reason) => return Err(self.blocked_pair(pair, reason)),
+            },
             _ => None,
         };
         if hypersolve::work_budget::exhaustion().is_some() {

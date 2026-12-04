@@ -3,134 +3,6 @@
 use super::*;
 
 impl BezierParallel2 {
-    /// Retains the original parameter on a certified quadratic circle chart.
-    /// Extension, retracing, pole, and collapse cases keep the general path.
-    pub(crate) fn retained_circular_component_on_range(
-        &self,
-        range: &CurveParameterRange2,
-        policy: &CurveContext,
-    ) -> CurveResult<Option<(RationalBezier2, crate::CircularArc2)>> {
-        let Some(source) = self.rational_source() else {
-            return Ok(None);
-        };
-        if source.retained_circular_conic().is_none() {
-            return Ok(None);
-        }
-        let strict = policy.strict_counterpart();
-        if !matches!(
-            source.quadratic_homogeneous_controls(&strict)?,
-            Classification::Decided(Some(_))
-        ) || CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
-            .contains_finite_range(range, &strict)?
-            != Classification::Decided(true)
-        {
-            return Ok(None);
-        }
-        let Classification::Decided(Some(component)) =
-            self.exact_circular_parallel_component(&strict)?
-        else {
-            return Ok(None);
-        };
-        let Classification::Decided(Some(arc)) =
-            crate::arc_bezier::rational_bezier_circular_arc(&component, &strict)?
-        else {
-            return Ok(None);
-        };
-        Ok(Some((component, arc)))
-    }
-
-    /// An exactly quadratic circle chart has no stationary parameter on its
-    /// pole-free unit domain. Its existing concentric parallel construction
-    /// preserves that parameter, so the shared circle relation and inverse
-    /// can decide incidence without squaring the homogeneous speed expression.
-    /// Declined recognition, extension domains, and coincident supports retain
-    /// the general incidence authority.
-    pub(super) fn retained_circular_source_incidence(
-        &self,
-        center: &Point2,
-        radius_squared: &Real,
-        range: &CurveParameterRange2,
-        policy: &CurveContext,
-    ) -> CurveResult<Option<Vec<BezierParallelCircleIncidence2>>> {
-        let strict = policy.strict_counterpart();
-        let Some((component, arc)) = self.retained_circular_component_on_range(range, &strict)?
-        else {
-            return Ok(None);
-        };
-        let points = match crate::intersect::circle_relation_from_supports(
-            arc.center(),
-            arc.radius_squared_ref(),
-            center,
-            radius_squared,
-            &strict,
-        )? {
-            crate::CircleCircleRelation::Disjoint => return Ok(Some(Vec::new())),
-            crate::CircleCircleRelation::Tangent { point } => vec![(point, true)],
-            crate::CircleCircleRelation::Secant {
-                first_point,
-                second_point,
-            } => {
-                vec![(first_point, false), (second_point, false)]
-            }
-            crate::CircleCircleRelation::Coincident
-            | crate::CircleCircleRelation::Uncertain { .. } => return Ok(None),
-        };
-        let domain = CurveParameterDomain2::new(range, None);
-        let mut contacts: Vec<BezierParallelCircleIncidence2> = Vec::new();
-        for (point, tangent) in points {
-            let Classification::Decided(parameters) =
-                component.retained_circle_point_parameters(&point, &strict)?
-            else {
-                return Ok(None);
-            };
-            let crossing = if tangent {
-                RealSign::Zero
-            } else {
-                let (x, y) = point.delta_from(arc.center());
-                let (rx, ry) = point.delta_from(center);
-                let Some(sign) = real_sign(&(x * ry - y * rx), &strict) else {
-                    return Ok(None);
-                };
-                if arc.is_clockwise() {
-                    product_sign(sign, RealSign::Negative)
-                } else {
-                    sign
-                }
-            };
-            for parameter in parameters {
-                match domain.contains_finite_parameter(&parameter.clone().into(), &strict)? {
-                    Classification::Decided(true) => {
-                        let mut insert_at = contacts.len();
-                        for (index, existing) in contacts.iter().enumerate() {
-                            match parameter
-                                .cmp_by_refinement_with_policy(&existing.parameter, &strict)?
-                            {
-                                Classification::Decided(std::cmp::Ordering::Less) => {
-                                    insert_at = index;
-                                    break;
-                                }
-                                Classification::Decided(std::cmp::Ordering::Greater) => {}
-                                Classification::Decided(std::cmp::Ordering::Equal)
-                                | Classification::Uncertain(_) => return Ok(None),
-                            }
-                        }
-                        contacts.insert(
-                            insert_at,
-                            BezierParallelCircleIncidence2 {
-                                parameter,
-                                radial_crossing_sign: Some(crossing),
-                                point: Some(point.clone()),
-                            },
-                        );
-                    }
-                    Classification::Decided(false) => {}
-                    Classification::Uncertain(_) => return Ok(None),
-                }
-            }
-        }
-        Ok(Some(contacts))
-    }
-
     #[cfg(test)]
     /// Returns unpaired unit-domain projections, or a degenerate-resultant marker
     /// when component analysis found an overlap or elimination did not separate roots.
@@ -1496,40 +1368,37 @@ impl BezierParallel2 {
         })
     }
 
-    /// Returns the rational image certified on the authored unit interval.
+    /// Recognize a rational image on the authored unit interval. At zero distance
+    /// the source suffices. Otherwise try a regular circle chart, then the
+    /// Pythagorean-hodograph construction. An ordinary recognition decline permits
+    /// a general parallel query. Work and storage failures stop the attempt.
     pub(crate) fn exact_rational_parallel_component(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RationalBezier2>>> {
-        match real_sign(self.distance(), policy) {
-            Some(RealSign::Zero) => Ok(Classification::Decided(Some(
+        if decided!(
+            crate::classify::classified_real_sign(self.distance(), policy),
+            Ok
+        ) == RealSign::Zero
+        {
+            return Ok(Classification::Decided(Some(
                 self.source().to_rational_bezier()?,
-            ))),
-            Some(RealSign::Positive | RealSign::Negative) => {
-                // A pole-free quadratic circular chart has a regular normal
-                // throughout its unit domain. Injectivity alone would also
-                // admit higher-degree charts with stationary parameters.
-                if let Some((curve, _)) = self.retained_circular_component_on_range(
-                    &CurveParameterRange2::unit(),
-                    &policy.strict_counterpart(),
-                )? {
-                    return Ok(Classification::Decided(Some(curve)));
-                }
-
-                if let Some(cached) = self.data.certified_ph_offset.get() {
-                    return Ok(Classification::Decided(
-                        cached.as_deref().map(|offset| offset.curve().clone()),
-                    ));
-                }
-                Ok(Classification::Decided(
-                    match self.exact_pythagorean_hodograph_offset_with_policy(policy)? {
-                        Classification::Decided(Some(offset)) => Some(offset.curve().clone()),
-                        Classification::Decided(None) | Classification::Uncertain(_) => None,
-                    },
-                ))
-            }
-            None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            )));
         }
+        let circle =
+            self.retained_circular_component_on_range(&CurveParameterRange2::unit(), policy)?;
+        if let Some((curve, _)) = decided!(crate::policy::optional_specialization(circle), Ok) {
+            return Ok(Classification::Decided(Some(curve)));
+        }
+        if let Some(cached) = self.data.certified_ph_offset.get() {
+            return Ok(Classification::Decided(
+                cached.as_deref().map(|offset| offset.curve().clone()),
+            ));
+        }
+        Ok(crate::policy::optional_specialization(
+            self.exact_pythagorean_hodograph_offset_with_policy(policy)?
+                .map(|offset| offset.map(|offset| offset.curve().clone())),
+        ))
     }
 
     /// Materializes the exact parallel image selected by one regular source range.

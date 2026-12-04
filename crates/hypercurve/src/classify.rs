@@ -148,6 +148,18 @@ pub(crate) fn real_sign(value: &Real, policy: &CurveContext) -> Option<RealSign>
         })
 }
 
+/// Decide the scalar sign under the supplied policy and preserve a denied work
+/// scope even when structural evidence or a terminal sign was available.
+pub(crate) fn classified_real_sign(
+    value: &Real,
+    policy: &CurveContext,
+) -> Classification<RealSign> {
+    crate::policy::classification_after_work(real_sign(value, policy).map_or(
+        Classification::Uncertain(UncertaintyReason::RealSign),
+        Classification::Decided,
+    ))
+}
+
 /// Use known zero or nonzero evidence without refinement, then ask for the sign
 /// under the supplied context if zero knowledge is incomplete.
 pub(crate) fn is_zero(value: &Real, policy: &CurveContext) -> Option<bool> {
