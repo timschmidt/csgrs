@@ -50533,6 +50533,40 @@ fn algebraic_center_fixed_distance_projects_complete_high_degree_fiber() {
     }
 }
 
+/// The sources (u²,0) and (t²,3) have zero velocity at their starts. For squared distance
+/// nine the cleared incidence is (t²−u²)², including when both parameters are stationary.
+#[test]
+fn zero_offset_source_distance_preserves_stationary_parameters() {
+    use crate::tests::decided;
+    let center = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let candidate = QuadraticBezier2::new(pt!(0, 3), pt!(0, 3), pt!(1, 3))
+        .parallel_left(Real::zero())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let polynomial = decided(
+            parallel_source_fixed_distance_incidence(
+                &center,
+                &candidate,
+                &Real::from(9),
+                &Real::zero().into(),
+                &CurveParameterRange2::unit(),
+                &policy,
+            )
+            .unwrap(),
+        );
+        for (u, t, expected) in [
+            (Real::zero(), Real::zero(), Real::zero()),
+            (Real::zero(), r!(1 / 2), r!(1 / 16)),
+            (r!(1 / 2), r!(1 / 2), Real::zero()),
+            (r!(1 / 2), Real::one(), r!(9 / 16)),
+        ] {
+            assert_eq!(bivariate_evaluate_exact(&polynomial, &u, &t), expected);
+        }
+    }
+}
+
 #[test]
 fn fixed_distance_retains_selected_candidates_in_both_range_orientations() {
     let half = r!(1 / 2);

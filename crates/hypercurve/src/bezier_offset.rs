@@ -1087,6 +1087,8 @@ enum BezierAlgebraicCuspParallelComponentReplay2 {
     Degenerate,
 }
 
+/// Polynomial coefficients of a scalar on one selected radical branch. Its owning
+/// predicate supplies the radicand and specifies multiplication or division by its root.
 #[derive(Clone, Debug, PartialEq)]
 struct BezierAlgebraicCuspTwoTermExpression2 {
     /// Rational term `A`.
@@ -1104,9 +1106,16 @@ struct BezierAlgebraicCuspTwoTermExpression2 {
 /// both representations to reuse the same local circle parameter map.
 #[derive(Clone, Debug, PartialEq)]
 enum BezierAlgebraicCuspSemicircleRationalDiameter2 {
-    Rational(BivariatePolynomial),
+    /// The diameter numerator can be evaluated directly in the selected parameter field.
+    Rational(
+        /// Signed diameter coordinate after clearing the chart denominators.
+        BivariatePolynomial,
+    ),
+    /// Evaluate the diameter in the normal frame at the same selected center as the contact.
     ParallelNormal {
+        /// Rational term and coefficient of the inverse positive source speed.
         coordinate: BezierAlgebraicCuspTwoTermExpression2,
+        /// Squared source tangent magnitude defining the radical in `coordinate`.
         speed_squared: BivariatePolynomial,
     },
 }
@@ -1116,13 +1125,21 @@ enum BezierAlgebraicCuspSemicircleRationalDiameter2 {
 /// source parallel and the second parameter selects the rational point.
 #[derive(Debug)]
 struct BezierSelectedParallelNormalCircleRationalSystem2 {
+    /// Polynomial whose roots enumerate possible contacts. Squaring a radical can include the conjugate branch.
     incidence: BivariatePolynomial,
+    /// Unsquared incidence evaluated at the selected center and candidate. A contact requires zero.
     circle: BezierAlgebraicCuspTwoTermExpression2,
+    /// Negative excludes the opposite half, positive selects the interior, and zero requires an endpoint test.
     selected_half_plane: BivariatePolynomial,
+    /// Directed diameter coordinate. At a half-plane boundary its positive sign selects the start and negative the end.
     diameter: BezierAlgebraicCuspTwoTermExpression2,
+    /// Positive radius squared times the squared common weight, used to normalize the diameter coordinate.
     radius_squared_denominator: BivariatePolynomial,
+    /// Squared source tangent magnitude, or one in the rational-frame specialization with zero radical coefficients.
     speed_squared: BivariatePolynomial,
+    /// Sign expression for the oriented circle tangent crossed with the rational curve tangent at a contact.
     tangent_cross: BezierAlgebraicCuspTwoTermExpression2,
+    /// Radial vector crossed with the rational tangent. Its sign orients shared arcs between isolated events.
     angular_tangent: BezierAlgebraicCuspTwoTermExpression2,
 }
 
@@ -1132,10 +1149,15 @@ struct BezierSelectedParallelNormalCircleRationalSystem2 {
 /// by squaring, while retaining the compact selected-fiber scalar.
 #[derive(Debug)]
 struct BezierSelectedParallelNormalRationalTangentCandidate2 {
+    /// Squared radial-alignment equation for candidate generation.
     incidence: BivariatePolynomial,
+    /// Unsquared collinearity test on the circle frame’s selected normal.
     radial_alignment: BezierAlgebraicCuspTwoTermExpression2,
+    /// Dot product of the two radii, replayed to distinguish antipodal points.
     radial_dot: BezierAlgebraicCuspTwoTermExpression2,
+    /// Source tangent magnitude squared at the selected center parameter.
     speed_squared: BivariatePolynomial,
+    /// Required radial orientation from the signed tangency construction.
     expected_radial_dot_sign: RealSign,
 }
 

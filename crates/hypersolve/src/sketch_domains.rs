@@ -1,4 +1,23 @@
-//! Preflight declared parameter domains against retained sketch values. Each row keeps the original obligation and a certified or unresolved status.
+//! Check each declared parameter domain against the retained sketch, in declaration order
+//! within each parameter. A periodic declaration tests the period itself. Angular bounds
+//! compare the stored value directly, even when the same parameter also declares a period.
+//!
+//! ```
+//! use hypersolve::{SketchParameterDomain, SketchParameterDomainStatus, SketchSolveProblem,
+//!     preflight_sketch_parameter_domains};
+//!
+//! let mut sketch = SketchSolveProblem::new();
+//! let phase = sketch.add_parameter("phase", (-1).into());
+//! assert!(sketch.add_parameter_domain(phase, SketchParameterDomain::Periodic { period: 4.into() }));
+//! assert!(sketch.add_parameter_domain(phase, SketchParameterDomain::AngularRange {
+//!     lower: 0.into(), upper: 4.into(),
+//! }));
+//! let report = preflight_sketch_parameter_domains(&sketch);
+//! let [period, range] = report.checks.as_slice() else { panic!("expected both declarations") };
+//! assert_eq!(period.status, SketchParameterDomainStatus::CertifiedValid);
+//! assert_eq!(range.status, SketchParameterDomainStatus::CertifiedInvalid);
+//! assert_eq!(range.value, hyperreal::Real::from(-1));
+//! ```
 
 use std::cmp::Ordering;
 
@@ -62,7 +81,7 @@ pub struct SketchParameterDomainCheck {
     pub domain: SketchParameterDomain,
     /// Compact domain family.
     pub kind: SketchParameterDomainKind,
-    /// Exact retained parameter value checked by this row.
+    /// Authored value at preflight, also retained for a period-only check.
     pub value: Real,
     /// Proof status.
     pub status: SketchParameterDomainStatus,
@@ -73,7 +92,7 @@ pub struct SketchParameterDomainCheck {
 pub struct SketchParameterDomainReport {
     /// Per-domain proof rows.
     pub checks: Vec<SketchParameterDomainCheck>,
-    /// Number of retained parameters examined.
+    /// Count of all retained parameters, including those without declared domains.
     pub parameter_count: usize,
     /// Number of domain checks proved valid.
     pub certified_valid_checks: usize,
@@ -89,14 +108,14 @@ impl SketchParameterDomainReport {
         self.certified_invalid_checks > 0
     }
 
-    /// Returns true when every retained domain check has a validity proof.
+    /// Returns true when every declared domain passed, including when no domains were declared.
     pub fn all_certified_valid(&self) -> bool {
         self.certified_invalid_checks == 0 && self.unknown_checks == 0
     }
 }
 
 /// Certify retained sketch parameter-domain obligations with the default
-/// predicate policy.
+/// predicate policy. Only its certified stages can supply a verdict.
 pub fn preflight_sketch_parameter_domains(
     sketch: &SketchSolveProblem,
 ) -> SketchParameterDomainReport {

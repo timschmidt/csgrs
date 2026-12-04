@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Path intersection pair counts (2026-12-04)
+
+`CurvePath2::intersect_path` and `intersection_topology` now return a
+path-level `Intersection` blocker with reason `StorageUnavailable` when the
+Cartesian count of authored curve pairs exceeds `usize::MAX`. Earlier code
+saturated the report count and entered pair preparation. Callers handling
+large paths on 32-bit targets can retry on a wider target. A failed
+reservation for the candidate table or collected intersection evidence
+also returns this blocker.
+
 ## Dense tensor axis embedding (2026-12-03)
 
 `hypersolve::tensor_support::dense_tensor_embed_axes` now returns `None`

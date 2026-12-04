@@ -3176,6 +3176,40 @@ fn promoted_region_boolean_consumes_partial_nonlinear_shared_boundary() {
     }
 }
 
+/// 65,536 connected segments per operand fit in a 32-bit path. Their Cartesian count
+/// exceeds the report's capacity. Both public operations must stop before pair traversal.
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn path_pair_count_overflow_precedes_intersection_and_topology() {
+    let square = rectangle(0, 0, 2, 2);
+    let path = CurvePath2::try_new(
+        square
+            .curves()
+            .iter()
+            .cycle()
+            .take(65_536)
+            .cloned()
+            .collect(),
+    )
+    .unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for error in [
+            crate::support::under(&policy, || path.intersect_path(&path)).unwrap_err(),
+            crate::support::under(&policy, || path.intersection_topology(&path)).unwrap_err(),
+        ] {
+            assert!(matches!(error, ExactCurveError::Blocked(b)
+                if b.operation() == CurveOperation2::Intersection && b.family().is_none()
+                && b.counterpart_family().is_none() && b.reason() == UncertaintyReason::StorageUnavailable));
+        }
+        let small = crate::support::under(&policy, || square.intersect_path(&square))
+            .unwrap()
+            .value;
+        assert!(small.is_complete());
+        assert_eq!(small.authored_curve_pair_count(), 16);
+        assert_eq!(small.overlaps().len(), 4);
+    }
+}
+
 #[test]
 fn path_pair_immediate_topology_splits_each_authored_curve_once() {
     let first = rectangle(0, 0, 2, 2);

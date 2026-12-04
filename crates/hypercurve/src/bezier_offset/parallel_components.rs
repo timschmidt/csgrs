@@ -7598,6 +7598,10 @@ pub(super) fn project_parallel_pair_without_components_in_domain(
     )))
 }
 
+/// Project intersections over the two closed unit charts. Sampled fibers guide the order of
+/// component discovery. A shared source still requires replay of the residual intersections.
+/// If the original resultant degenerates, try component removal and then the first equation
+/// with the norm equation. The returned basis identifies which equations produced the candidates.
 pub(super) fn project_unit_parallel_pair_intersection_system(
     system: &BezierParallelPairEquationSystem2,
     first: &BezierParallel2,
@@ -7714,20 +7718,11 @@ pub(super) fn project_unit_parallel_pair_intersection_system(
     )))
 }
 
-/// Constructs the polynomial candidate relation for points on two selected
-/// analytic parallels at a prescribed squared distance.
-///
-/// The first parameter is the retained center and the second is the candidate.
-/// With source-point numerator difference `Delta`, speed squares `Su,St`,
-/// source-weight product `W`, signed offset distances `du,dv`, and target
-/// square `r2`, the exact relation after multiplying by both positive speeds
-/// is
-///
-/// `A sqrt(Su St) + B sqrt(Su) + C sqrt(St) + E = 0`.
-///
-/// Squaring first in `sqrt(St)` gives `F0 + F1 sqrt(Su) = 0`; squaring once
-/// more gives the projected incidence `F0^2-Su F1^2=0`. The returned radical
-/// expressions retain both unsquared relations for selected-branch replay.
+/// Build the squared-distance polynomial of the two rational **sources**. Callers use this
+/// when both signed offsets are certified zero. The first coordinate is the center parameter,
+/// the second is the candidate parameter. Clear both source denominators after checking their
+/// weights at the center and throughout the candidate range. No source velocity enters the
+/// relation, so a stationary parameter with finite coordinates is admissible.
 pub(super) fn parallel_source_fixed_distance_incidence(
     center: &BezierParallel2,
     candidate: &BezierParallel2,
@@ -7784,6 +7779,22 @@ pub(super) fn parallel_source_fixed_distance_incidence(
     )))
 }
 
+/// Constructs the polynomial candidate relation for points on two selected
+/// analytic parallels at a prescribed squared distance.
+///
+/// The first parameter is the retained center and the second is the candidate.
+/// With source-point numerator difference `Delta`, speed squares `Su,St`,
+/// source-weight product `W`, signed offset distances `du,dv`, and target
+/// square `r2`, the exact relation after multiplying by both positive speeds
+/// is
+///
+/// `A sqrt(Su St) + B sqrt(Su) + C sqrt(St) + E = 0`.
+///
+/// Squaring first in `sqrt(St)` gives `F0 + F1 sqrt(Su) = 0`; squaring once
+/// more gives the projected incidence `F0^2-Su F1^2=0`. The returned radical
+/// expressions retain both unsquared relations for selected-branch replay.
+/// When a signed offset is zero its speed radical drops out of the candidate polynomial.
+/// This general path still requires a defined center frame and a regular candidate range.
 pub(super) fn parallel_fixed_distance_system(
     center: &BezierParallel2,
     candidate: &BezierParallel2,
@@ -7948,6 +7959,9 @@ pub(super) fn parallel_fixed_distance_system(
     ))
 }
 
+/// Form contact equations for two nonzero signed offsets using their original source
+/// tangent fields. The unit-domain option checks full-chart regularity and allows a
+/// disjoint-bounds result. Other domains require the caller's local guards and replay.
 pub(super) fn parallel_pair_equation_system(
     first: &BezierParallel2,
     second: &BezierParallel2,

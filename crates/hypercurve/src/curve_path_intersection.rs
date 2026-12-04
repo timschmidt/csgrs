@@ -82,7 +82,7 @@ pub struct CurvePathIntersectionResult2 {
 /// Immutable report assembled from every candidate before returning to the caller.
 #[derive(Debug)]
 struct CurvePathIntersectionResultData {
-    /// Cartesian product of the authored curve counts, saturating at `usize::MAX`.
+    /// Exact Cartesian product of the authored curve counts before bounds filtering.
     authored_curve_pair_count: usize,
     /// Number of curve pairs that reached preparation after the bounds filter.
     candidate_curve_pair_count: usize,
@@ -132,7 +132,7 @@ struct CurvePathIntersectionContext<'a> {
     second: &'a CurvePath2,
     /// Decision policy used during pair preparation and subsequent splitting.
     policy: CurveContext,
-    /// Cartesian product of the authored curve counts, saturating at `usize::MAX`.
+    /// Exact Cartesian product of the authored curve counts before bounds filtering.
     authored_curve_pair_count: usize,
     /// Prepared candidates in row-major source order, including geometrically undecided bounds.
     pairs: Vec<CurvePathPair>,
@@ -166,7 +166,9 @@ fn curve_pair_bounds_decided_disjoint(
 
 impl CurvePath2 {
     /// Computes exact contacts, overlaps, point-image components, and blockers against another path
-    /// immediately and reports any consumed terminal decision once.
+    /// immediately and reports any consumed terminal decision once. A Cartesian curve count
+    /// exceeding `usize` or a refused candidate or evidence vector reservation yields a
+    /// path-level `StorageUnavailable` blocker.
     pub fn intersect_path(
         &self,
         other: &Self,
@@ -224,6 +226,64 @@ impl CurvePath2 {
     }
 }
 
+/// Attribute an unavailable path-wide table or evidence buffer to the intersection operation.
+fn path_storage_error() -> ExactCurveError {
+    ExactCurveError::blocked_unattributed(
+        CurveOperation2::Intersection,
+        UncertaintyReason::StorageUnavailable,
+    )
+}
+
+/// Grow a candidate or evidence vector before building its next entries. A refused growth
+/// leaves previously collected entries intact until the enclosing attempt returns its error.
+fn reserve_path_entries<T>(entries: &mut Vec<T>, additional: usize) -> ExactCurveResult<()> {
+    entries
+        .try_reserve(additional)
+        .map_err(|_| path_storage_error())
+}
+
+/// Count authored pairs and reserve an initial candidate table before the bounds pass.
+fn path_pair_table(counts: [usize; 2]) -> ExactCurveResult<(usize, Vec<CurvePathPair>)> {
+    let count = counts[0]
+        .checked_mul(counts[1])
+        .ok_or_else(path_storage_error)?;
+    let capacity = counts[0].saturating_add(counts[1]).min(count);
+    let mut pairs = Vec::new();
+    pairs
+        .try_reserve_exact(capacity)
+        .map_err(|_| path_storage_error())?;
+    Ok((count, pairs))
+}
+
+/// A path-wide product or candidate layout can exceed the target address space.
+/// The failure precedes inspection of any particular support pair.
+#[cfg(test)]
+#[test]
+fn path_pair_storage_rejects_count_overflow_and_unaddressable_layout() {
+    for counts in [[usize::MAX, 2], [usize::MAX, 1]] {
+        assert!(
+            matches!(path_pair_table(counts), Err(ExactCurveError::Blocked(b))
+            if b.operation() == CurveOperation2::Intersection && b.family().is_none()
+            && b.counterpart_family().is_none() && b.reason() == UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let (count, table) = path_pair_table([usize::MAX, 0]).unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(table.capacity(), 0);
+    let (count, table) = path_pair_table([4, 5]).unwrap();
+    assert_eq!(count, 20);
+    assert!(table.capacity() >= 9);
+    let mut collected = vec![4_u32];
+    assert_eq!(
+        reserve_path_entries(&mut collected, usize::MAX),
+        Err(path_storage_error())
+    );
+    assert_eq!(collected, [4]);
+    reserve_path_entries(&mut collected, 1).unwrap();
+    collected.push(5);
+    assert_eq!(collected, [4, 5]);
+}
+
 impl<'a> CurvePathIntersectionContext<'a> {
     /// Visit curve pairs in authored order. A single pair bypasses the bounds filter.
     /// Any preparation error ends the attempt before a path report is available.
@@ -232,16 +292,8 @@ impl<'a> CurvePathIntersectionContext<'a> {
         second_path: &'a CurvePath2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        let authored_curve_pair_count = first_path
-            .curves()
-            .len()
-            .saturating_mul(second_path.curves().len());
-        let candidate_capacity = first_path
-            .curves()
-            .len()
-            .saturating_add(second_path.curves().len())
-            .min(authored_curve_pair_count);
-        let mut pairs = Vec::with_capacity(candidate_capacity);
+        let (authored_curve_pair_count, mut pairs) =
+            path_pair_table([first_path.curves().len(), second_path.curves().len()])?;
         for (first_curve_index, first) in first_path.curves().iter().enumerate() {
             for (second_curve_index, second) in second_path.curves().iter().enumerate() {
                 if authored_curve_pair_count > 1
@@ -249,6 +301,7 @@ impl<'a> CurvePathIntersectionContext<'a> {
                 {
                     continue;
                 }
+                reserve_path_entries(&mut pairs, 1)?;
                 pairs.push(CurvePathPair {
                     first_curve_index,
                     second_curve_index,
@@ -269,12 +322,19 @@ impl<'a> CurvePathIntersectionContext<'a> {
     /// returned span blocker remains available to callers inspecting incomplete evidence.
     fn build_evidence(&self) -> ExactCurveResult<CurvePathIntersectionResult2> {
         let pair_count = self.pairs.len();
-        let mut contacts = Vec::with_capacity(pair_count);
-        let mut overlaps = Vec::with_capacity(pair_count);
-        let mut blockers = Vec::with_capacity(pair_count);
+        let mut contacts = Vec::new();
+        let mut overlaps = Vec::new();
+        let mut blockers = Vec::new();
         let mut parameter_components = Vec::new();
         for pair in &self.pairs {
             let result = pair.context.result_view()?;
+            reserve_path_entries(&mut contacts, result.contacts().len())?;
+            reserve_path_entries(&mut overlaps, result.overlaps().len())?;
+            reserve_path_entries(
+                &mut parameter_components,
+                result.parameter_components().len(),
+            )?;
+            reserve_path_entries(&mut blockers, result.blockers().len())?;
             contacts.extend(result.contacts().iter().cloned().map(|contact| {
                 CurvePathIntersectionContact2 {
                     first_curve_index: pair.first_curve_index,
@@ -477,7 +537,7 @@ impl CurvePathIntersectionBlocker2 {
 }
 
 impl CurvePathIntersectionResult2 {
-    /// Returns the Cartesian authored curve-pair count before filtering, saturating at `usize::MAX`.
+    /// Returns the exact Cartesian authored curve-pair count before filtering.
     pub fn authored_curve_pair_count(&self) -> usize {
         self.data.authored_curve_pair_count
     }

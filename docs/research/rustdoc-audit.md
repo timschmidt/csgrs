@@ -43466,15 +43466,107 @@ and endpoint ownership tests passed on both targets. Strict Clippy passed
 for the affected libraries and tests, together with workspace formatting
 and all 15 Rustdoc tooling tests. The owner waived the full workflow matrix.
 
+## Path intersection storage, stationary source distances and parameter domains
+
+Hypercurve owns the P14/P20 failure when the Cartesian count of authored
+curve pairs cannot fit the report, or candidate or evidence vector growth
+is refused. At `d3827788b` the extracted path-table preparation saturated
+the product and panicked with “capacity overflow” for lengths
+`[usize::MAX, 2]`. The shared entry now checks the multiplication before
+the bounds pass. It reserves candidate entries before pair preparation and
+reserves report vectors for the actual contacts, overlaps, point-image
+components and blockers before cloning them. The blocker belongs to the
+path intersection as a whole. A refusal originating in an individual
+curve-pair kernel still retains that kernel’s attribution.
+
+The portable regression covers count overflow, a representable count with an
+unaddressable element layout, an empty product and a small successful table.
+A failed growth of an existing vector preserves its contents and permits
+retry. On 32-bit WASI, `intersect_path` and `intersection_topology` rejected
+65,536 × 65,536 curves on real connected paths under both policies. Both
+policies subsequently completed the four-edge square self-intersection with
+four overlaps and an exact count of 16. The caller-visible change is in
+`docs/MIGRATIONS.md`. The tests exercise checked counts and vector storage.
+They do not establish a total allocation bound for cloning geometry, shared
+result allocation or topology splitting.
+
+Measured the public path report in fresh, unoptimized native processes using
+the same observer and the repository’s counting allocator on the preceding
+and revised code. Three runs per revision and case agreed. The crossing
+squares gave two point contacts from two candidates. Peak requested bytes
+above entry fell from 13,136 to 12,576. Coincident squares gave eight point
+contacts and four overlaps from twelve candidates. Peak requested bytes fell
+from 32,824 to 26,104. Disjoint squares had zero candidates and a 4,816-byte
+peak on both revisions. Each case had the same retained and post-drop byte
+counts on both builds. These observations measure requested heap storage on
+these three complete reports. No timing or process-wide memory claim follows.
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+`project_parallel_pair_without_components_in_domain` to the end, with the
+unit and incident pair callers. Axis extraction, residual reprojection and
+selection on the original branches determine how a component contributes to
+a complete report. Sampled fibers guide dispatch. Corrected the misplaced
+two-normal derivation on the rational source-distance equation and followed
+its three zero-offset callers. For the sources (u²,0) and (t²,3) at squared
+distance nine, the exact equation is (t²−u²)². The new test checks the
+stationary contact (0,0), two nonzero residuals and a second contact under
+both policies. The general two-normal system retains speed predicates and
+the unsquared branch evidence. Reviewed the related diameter map, signed
+radial alignment, antipodal filtering and angular overlap orientation in
+`crates/hypercurve/src/bezier_offset.rs` against the rational and parallel
+semicircle kernels.
+
+Reviewed all of `crates/hypersolve/src/sketch_domains.rs` and traced its
+checks to sketch construction certification. Each declaration owns its own
+row. A positive period of four is valid for a retained scalar of −1, while
+the independent angular interval [0,4] rejects that same scalar. The public
+doctest confirms both verdicts and the preserved value. Both the host and
+WASI private inventories document all 37 ordinary declarations in this
+module and all 84 in the path-intersection module. The host all-feature
+Hypersolve library inventory documents 6,737 ordinary declarations and
+200 explicitly implemented trait members. It also reports 1,497 derived
+members without individual docs. The all-feature Hypercurve library
+inventory still has 5,299 ordinary and 79 explicit trait-member gaps.
+
+Advanced `INTERVAL_REFACTOR_PROGRESS.md` through the ABI-qualified inventory
+section. Verified the archive digest and all 1,390 payloads for the
+three-variable affine proof replay. Recomputed eight pinned-core timing
+deltas and the archived release image’s 62,743,040 bytes of headroom.
+Both policy-only candidates passed 66 linked checks. The final-row and
+direct-construction alternatives each exceeded 24 of 120 stack limits.
+The retained, mutant and shared build digests account for the historical
+stale executable. The current five-test affine residual target passed on
+host and WASI, including all six row permutations for both signs of √2
+and 2⁻²⁰⁴⁸ under both policies.
+
+Verified the proposal half-width archive digest and all 2,054 payloads.
+The recorded 89,008 inputs produced 4,760 disagreements with the earlier
+formula and none with the retained binary32 formula. Recomputed the four
+quiet timing changes from the raw samples and checked all 24 RK heap/stack
+rows. Three current half-width/midpoint tests and three subnormal RK4
+tests passed. Historical build sizes and timings were not remeasured.
+At `ceeb7cc25` the lexical inventory grew by ten entries to 4,141, with
+all 259 earlier review records preserved in order. Eight entries were
+ABI-qualified functions. The other two were `from_f32` and
+`radius_estimate`. All nine current inventory scanner tests passed.
+
+All 60 native curve intersection integration tests, the focused component
+and selected-circle cases, the sketch doctest, two domain smoke cases and
+the eight sketch preflight tests passed. WASI passed the two path topology
+controls, the public count overflow, the path storage unit test, both
+fixed-distance cases and all eight sketch preflight tests. Both owning
+crates passed strict Clippy and private host Rustdoc with warnings denied.
+The session-specific full workflow waiver applies.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Three-variable affine certificate replay and bounded stack review”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Fixed-point Cartesian WASM replay in coordinated validation”.
 The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
 Reconcile the earlier grouped reviews and the remaining sibling modules.
-Continue the Hypercurve review in `bezier_offset/parallel_components.rs` at
-`project_parallel_pair_without_components_in_domain`. Check path pair count
-overflow and aggregate reservations. Trace cached optional region bounds and
+Continue the Hypercurve review at the source-overlap classification and pair-result
+conversions in `crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs`.
+Check path topology split storage and shared report allocation. Trace cached optional region bounds and
 resource failures in line and arc recognition beneath the native dispatcher,
 including `materialized_native_subcurve_segment` and
 `retained_circular_component_on_range`. Check resource
