@@ -42646,20 +42646,108 @@ passed focused Clippy, Hypercurve
 passed warning-denied private docs, workspace formatting passed, and all
 fifteen Rustdoc inventory-tool tests passed under the session’s full-check waiver.
 
+## Implicit component selection, event isolation and Taylor model fixtures (3 December 2026)
+
+Hypercurve owns the graph and finite-event cell proofs for bivariate parameter
+components (P6, P11, P14, P17). On `bc489cbb0` a previously denied
+refinement could return an ordinary chart decline on the vertical component
+`t = 0`. A separate witness started two algebraic event roots with the same
+unit isolator. The first failed subdivision reported success with unchanged
+bounds, allowing the outer separation loop to request the same work again.
+Optional rank recovery could also publish overlap evidence inside a spent
+scope. Each failure was reproduced inside the scope, where the outer budget
+receipt cannot mask the classification returned by the geometry owner.
+
+Graph-to-cell fallback and optional rank recovery now preserve resource
+failures. An unavailable geometric rank can still be recovered from the
+retained support and witness. The regressions retry a line through
+`(0, 1/4)` and `(1, 1/2)`, including both endpoints, and the component
+`u = t²` with its generated witness and with `(1/2, 1/4)`. The latter
+has rank zero on both fibers. A selector-factor test uses both signs of
+a shared factor and independently checks the surviving quotient by mutual
+exact division. Either nonzero constant selector leaves no factor to remove.
+
+Event isolation checks progress and stops on denied work. A closed bracket
+with a certified zero root count cannot acquire a root by narrowing. Moving
+each distinct bound toward an exact coordinate consumes one subdivision.
+The bracket around one half reaches `[1/4, 3/4]` with two subdivisions.
+Counting the roots of the specialized equation has its own costs. Two
+overlapping native isolators for the positive roots of `3u²−1` and `2u²−1`
+now return typed denial, then become strictly separated on retry. Independent
+polynomial signs at both ends check the selected roots. Both policies exercise
+these cases.
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+zero-selector factor removal through closed fiber root counts, and the
+associated evidence, rank and track records. A decreasing common-factor
+quotient does not establish global square-freeness. The cell proof distinguishes
+folds, turns, domain and selector boundaries, paired endpoint inclusion,
+isolated events and the original parameter order. Reviewed the entire
+`crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs`
+fixture. Private test-source rendering covers all 16 named declarations,
+including its 13 tests.
+
+Reviewed the following Hypersolve integration sources in full.
+
+| Source | Checked behavior |
+| --- | --- |
+| `crates/hypersolve/tests/program_taylor_combination.rs` | Independent centers, symbol binding, exact recentering and truncation, retained operands, singular and empty ranges, shared-coordinate queries and budgeted replay. The singular reciprocal now requires the output node’s interval division error carrying `ContainsZero`. The empty receiver must identify the absent symbol. |
+| `crates/hypersolve/tests/program_taylor_mean_value.rs` | Retained coefficient values and their output and monomial keys, all four Jacobian remainder keys, 25 point queries, order rejection, adaptive thresholds, intersection of both remainder bounds and source replay. Quoted interval notation fixes a broken private test-body Rustdoc link. |
+| `crates/hypersolve/tests/sketch_arc_incidence_domains.rs` | Six sweep branches with planar and projected inputs, positive radius, closed boundaries, coincident endpoints, candidate rebinding and rotated-frame algebraic radii. |
+| `crates/hypersolve/tests/sketch_metric_domains.rs` | Positive denominator lengths, nonnegative ordered differences, collapse during candidate replay, principal semicircle length and zero projected supporting directions. |
+
+The four private fixture renders have attached docs on 21/21, 15/15, 6/6
+and 12/12 declarations respectively. The metric fixture's derived `Clone`
+member has no directly attached docs. Its expansion copies the test enum.
+Harness expansion registers 9, 7, 4 and 5 tests. Reviewed the sequential
+sketch source from planar point-on-arc incidence through projected point-pair
+squared distance. The projected query uses the displacement relative to the
+workplane origin where position matters. Pair distances use the displacement
+between the points. The frame-unit and signed-radius guards belong to their
+consuming rows.
+
+Reviewed the atanh, fixed host conversion and fused integer affine sections
+of `INTERVAL_REFACTOR_PROGRESS.md`. Recomputed all three archive manifests.
+The atanh report records 10,000 sanitizer runs in 16 seconds. The current
+directed MPFR matrix exercises 448 cases. Fixed conversion checks 4,320
+ordered endpoint pairs across 96 scales. Recomputed the eleven historical
+conversion medians and verified the four identical baseline/final images.
+The integer affine logs account for all 33,554,432 byte singleton triples.
+The archived Wasm harness recorded 5,784 successes and 11,700 overflows.
+Both native caller pairs were byte-identical. The present host passed the
+five inverse, three fixed conversion and three integer affine tests.
+Historical platform, allocation and timing campaigns were not repeated.
+
+The private host all-feature Hypercurve inventory has attached docs on
+6,950/12,587 declarations and 94/173 explicit trait members. The no-default
+WASI inventory has 6,445/11,961 and 82/156 respectively. Neither configuration
+has directly attached docs on the derived members (1,698 host, 1,656 WASI).
+The component source now has 141/323 documented declarations in both builds.
+These counts and the source review remain separate from repository-wide
+qualification.
+
+Validation included 32 native all-feature and 32 no-default WASI Hypercurve
+tests selected by `parallel_components::budget_tests`, `implicit_parameter_component`
+and `implicit_component`. All 13 downstream analytic parallel region tests and
+both selected-fiber image tests passed natively. All 25 tests across the four Hypersolve fixtures passed
+on each target. Both owner libraries passed strict Clippy and warning-denied
+private HTML generation. The Hypersolve fixtures passed focused Clippy.
+Workspace formatting, all 15 inventory-tool regressions and the repository
+retention check passed under the owner's full-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Dyadic atanh at the open domain limits”.
-Continue the sequential sketch source review at `SketchSolveProblem::point_arc_incidence_exprs`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Exact dyadic midpoint partition and consumer qualification”.
+Continue the sequential sketch source review at `SketchSolveProblem::projected_point_line_distance_exprs`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `remove_implicit_parameter_component_zero_branch_factors`. Check resource
+at `implicit_parameter_fiber_incidence`. Audit side-sample retries and rank recovery when native root refinement makes no progress. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers
 of PCB geometry as their owning modules are audited.
 
-Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/program_taylor_combination.rs`, and the remaining build and support files.
+Reconcile the remaining Hypersolve source, fixture, build and support obligations with the current file inventory and earlier grouped reviews.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

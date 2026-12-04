@@ -46,7 +46,7 @@ fn request(order: usize) -> TaylorRequest {
     }
 }
 
-/// Convert the width of a finite fixture interval to binary64 for diagnostic output.
+/// Convert a finite fixture width to binary64 for the positivity check and printed comparison.
 fn width(value: &DyadicInterval) -> f64 {
     let w = value.width(&mut scalar()).unwrap();
     let (m, e) = w.upper().unwrap();
@@ -71,15 +71,31 @@ fn mean_value_models_enclose_sampled_values_and_reuse_the_jacobian() {
     // Same exact polynomial; only the remainder form differs.
     assert_eq!(model.terms().len(), lagrange.terms().len());
     for (a, b) in model.terms().iter().zip(lagrange.terms()) {
+        assert_eq!(
+            model.coefficient_requests()[a.request_index()],
+            lagrange.coefficient_requests()[b.request_index()]
+        );
         assert_eq!(a.coefficient(), b.coefficient());
     }
     // One remainder term per first-order coefficient, each keyed by it.
     assert_eq!(model.remainder_terms().len(), 4);
+    let mut keys = std::collections::BTreeSet::new();
     for term in model.remainder_terms() {
         let request = &model.coefficient_requests()[term.request_index()];
         assert_eq!(request.powers.len(), 1);
         assert_eq!(request.powers[0].1, 1);
+        keys.insert((request.output, request.powers[0].0));
     }
+    assert_eq!(
+        keys,
+        [
+            (0, SymbolId(1)),
+            (0, SymbolId(2)),
+            (1, SymbolId(1)),
+            (1, SymbolId(2))
+        ]
+        .into()
+    );
     for i in 0..=4_i64 {
         for j in 0..=4_i64 {
             let (px, py) = (d(i, i, -3), d(2 + j, 2 + j, -3));
@@ -160,7 +176,7 @@ fn adaptive_keeps_the_mean_value_form_on_narrow_domains() {
 }
 
 #[test]
-/// On this wide first-order box the intersection fits inside the Lagrange remainder for each output.
+/// On the wide first-order box each output keeps the intersection of its two remainder bounds.
 fn adaptive_intersects_both_forms_on_wide_domains_and_is_never_wider_than_lagrange() {
     let adaptive = model(request(1), TaylorRemainder::Adaptive);
     let lagrange = model(request(1), TaylorRemainder::Lagrange);
@@ -178,7 +194,18 @@ fn adaptive_intersects_both_forms_on_wide_domains_and_is_never_wider_than_lagran
             .iter()
             .all(|term| term.kind() == TaylorRemainder::Lagrange)
     );
-    for (a, l) in adaptive.remainder().iter().zip(lagrange.remainder()) {
+    let mean = model(request(1), TaylorRemainder::MeanValue);
+    assert_eq!(adaptive.remainder().len(), 2);
+    for (i, (a, l)) in adaptive
+        .remainder()
+        .iter()
+        .zip(lagrange.remainder())
+        .enumerate()
+    {
+        assert_eq!(
+            a,
+            &mean.remainder()[i].intersection(l, &mut scalar()).unwrap()
+        );
         assert!(
             a.subset_of(l, &mut scalar()).unwrap(),
             "{a:?} not within {l:?}"
@@ -192,7 +219,7 @@ fn adaptive_intersects_both_forms_on_wide_domains_and_is_never_wider_than_lagran
     );
 }
 
-/// For x² about one on [0,2], the Jacobian deviation spans [−2,2] and the normalized second derivative is one.
+/// For x² about one on `[0, 2]`, the Jacobian deviation spans `[−2, 2]` and the normalized second derivative is one.
 #[test]
 fn coefficient_bound_has_the_meaning_of_its_remainder_kind() {
     let id = SymbolId(1);

@@ -11123,8 +11123,9 @@ impl SketchSolveProblem {
         })
     }
 
-    /// Resolve the planar query, arc geometry and selected sweep to build radial and angular
-    /// membership conditions.
+    /// Resolve the planar query, arc, center, endpoints and signed radius in order.
+    /// Return the three circle equations, closed sweep predicates and unsquared
+    /// radius for the caller's strict positivity check. Failed lookup appends a diagnostic.
     fn point_arc_incidence_exprs(
         &self,
         point: SketchEntityHandle,
@@ -11269,8 +11270,9 @@ impl SketchSolveProblem {
         })
     }
 
-    /// Project the point relative to the workplane origin and reuse the planar arc’s radius,
-    /// sweep and point-sector equations.
+    /// Take the two in-plane coordinates of the point relative to the workplane
+    /// origin. Its displacement along the normal is free. Return the planar arc
+    /// rows and the quaternion used by the caller to enforce a unit frame.
     fn projected_point_arc_incidence_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11320,7 +11322,9 @@ impl SketchSolveProblem {
     }
 
     /// Use the projected start and direction of the spatial segment and the planar circle
-    /// center to form the denominator-cleared tangency residual.
+    /// center to form the denominator-cleared tangency residual for the supporting
+    /// line. Return the frame, squared projected direction and unsquared radius
+    /// for the caller's guards.
     fn projected_line_circle_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,

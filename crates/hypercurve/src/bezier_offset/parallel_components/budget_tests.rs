@@ -367,3 +367,300 @@ fn implicit_component_fallback_preserves_storage_denial() {
         }
     }
 }
+
+/// A spent scope cannot publish a declined chart or a certified graph. A fresh
+/// scope certifies the line u=(1+t)/4 across the full retained interval.
+#[test]
+fn implicit_chart_preserves_denial_before_graph_or_cell_shortcuts() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let vertical = polynomial(&[&[], &[1]]);
+    let graph = polynomial(&[&[-1, 4], &[-1]]);
+    let positive = polynomial(&[&[1]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let certify = |component| {
+            certify_implicit_parameter_component_once(
+                component,
+                &positive,
+                CurveResultantParameter::First,
+                &policy,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        for component in [&vertical, &graph] {
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert!(matches!(
+                    certify(component),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        }
+        assert!(matches!(certify(&vertical), Classification::Decided(None)));
+        let Classification::Decided(Some(evidence)) = certify(&graph) else {
+            panic!("regular graph was not certified");
+        };
+        let [overlap] = evidence.overlaps.as_ref() else {
+            panic!("expected one closed overlap");
+        };
+        assert!(overlap.includes_start() && overlap.includes_end());
+        for (actual, expected) in [
+            (overlap.first_range().start(), Real::zero()),
+            (overlap.first_range().end(), Real::one()),
+            (overlap.second_range().start(), r!(1 / 4)),
+            (overlap.second_range().end(), r!(1 / 2)),
+        ] {
+            assert_eq!(
+                actual
+                    .cmp_by_refinement_with_policy(&BezierParameter2::Exact(expected), &policy)
+                    .unwrap(),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
+        }
+    }
+}
+
+/// Remove the component where the selector is zero. A constant negative
+/// selector also selects nothing, but has no polynomial factor to strip.
+#[test]
+fn zero_selector_factor_reduction_preserves_nonzero_branches() {
+    let diagonal = polynomial(&[&[0, 1], &[-1]]);
+    let other = polynomial(&[&[-1, 1], &[1]]);
+    let component = bivariate_multiply(&diagonal, &other);
+    for axis in [
+        CurveResultantParameter::First,
+        CurveResultantParameter::Second,
+    ] {
+        let remove = |selector: &BivariatePolynomial| {
+            remove_implicit_parameter_component_zero_branch_factors(
+                &component,
+                selector,
+                axis,
+                Default::default(),
+            )
+        };
+        for sign in [-1, 1] {
+            let constant = polynomial(&[&[sign]]);
+            assert_eq!(remove(&constant), Classification::Decided(None));
+            let selector = bivariate_multiply(&constant, &diagonal);
+            let Classification::Decided(Some(remaining)) = remove(&selector) else {
+                panic!("missing exact common-factor quotient");
+            };
+            assert!(divide_bivariate_polynomial_exact(&remaining, &other).is_some());
+            assert!(divide_bivariate_polynomial_exact(&other, &remaining).is_some());
+        }
+        let Classification::Decided(Some(unit)) = remove(&component) else {
+            panic!("selector vanishes on the entire component");
+        };
+        assert_eq!(unit, polynomial(&[&[1]]));
+    }
+}
+
+/// Distinct roots of 3u²−1 and 2u²−1 start with overlapping isolators.
+/// Losing the first subdivision must terminate neighborhood isolation.
+#[test]
+fn event_neighborhoods_stop_at_a_denied_bisection_and_retry() {
+    let support = bivariate_multiply(&polynomial(&[&[-1, 0, 3]]), &polynomial(&[&[-1, 0, 2]]));
+    let retained = BezierParameter2::Exact(Real::zero());
+    let fiber = ImplicitParameterComponentFiber {
+        retained_parameter: retained.clone(),
+        events: [3, 2]
+            .into_iter()
+            .map(|factor| {
+                let root = BezierAlgebraicParameter2::try_isolate(
+                    BezierParameterPolynomial::try_new_power_basis(vec![
+                        (-1).into(),
+                        0.into(),
+                        factor.into(),
+                    ])
+                    .unwrap(),
+                    BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+                )
+                .unwrap();
+                ImplicitParameterComponentEvent {
+                    point: ParameterComponentPoint {
+                        retained_parameter: retained.clone(),
+                        lifted_parameter: BezierParameter2::Algebraic(root),
+                    },
+                    domain_boundary: true,
+                    singular: false,
+                    selection_boundary: false,
+                }
+            })
+            .collect(),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let limited = WorkBudget {
+            refinements: 0,
+            promotions: usize::MAX,
+        };
+        let isolate = || implicit_parameter_event_neighborhoods(&support, &fiber, &policy).unwrap();
+        let limited_step = hypersolve::work_budget::with_budget(limited, || {
+            let Classification::Decided(Some(mut bracket)) = implicit_parameter_event_neighborhood(
+                &fiber.events[0].point.lifted_parameter,
+                &policy,
+            )
+            .unwrap() else {
+                panic!("expected a valid isolator");
+            };
+            assert!(matches!(
+                refine_implicit_parameter_event_neighborhood(&mut bracket, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(
+            limited_step.result.unwrap_err().kind(),
+            WorkKind::RootRefinement
+        );
+        let denied = hypersolve::work_budget::with_budget(limited, || {
+            assert!(matches!(
+                isolate(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Classification::Decided(Some(brackets)) = isolate() else {
+            panic!("fresh scope must isolate both roots");
+        };
+        let [left, right] = brackets.as_slice() else {
+            panic!("expected two event roots");
+        };
+        assert_eq!(
+            compare_reals(&left.upper, &right.lower, &policy),
+            Some(std::cmp::Ordering::Less)
+        );
+        for (bracket, factor) in [(left, 3), (right, 2)] {
+            for (bound, sign) in [
+                (&bracket.lower, RealSign::Negative),
+                (&bracket.upper, RealSign::Positive),
+            ] {
+                assert_eq!(
+                    real_sign(&(Real::from(factor) * bound * bound - Real::one()), &policy),
+                    Some(sign)
+                );
+            }
+        }
+    }
+}
+
+/// The event at one half needs one subdivision on each side. If its first
+/// closed bracket contains no component root, later subdivisions cannot help.
+#[test]
+fn exact_event_bracket_counts_both_subdivisions_and_declines_a_rootless_window() {
+    let retained = BezierParameter2::Exact(Real::zero());
+    let fiber = ImplicitParameterComponentFiber {
+        retained_parameter: retained.clone(),
+        events: vec![ImplicitParameterComponentEvent {
+            point: ParameterComponentPoint {
+                retained_parameter: retained,
+                lifted_parameter: BezierParameter2::Exact(r!(1 / 2)),
+            },
+            domain_boundary: true,
+            singular: false,
+            selection_boundary: false,
+        }],
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = |component: &BivariatePolynomial, limit| {
+            hypersolve::work_budget::with_budget(
+                WorkBudget {
+                    refinements: limit,
+                    promotions: usize::MAX,
+                },
+                || implicit_parameter_event_neighborhoods(component, &fiber, &policy).unwrap(),
+            )
+        };
+        let midpoint = polynomial(&[&[-1, 2]]);
+        for units in 0..2 {
+            let result = run(&midpoint, units);
+            let Err(error) = result.result else {
+                panic!("an exact bound was narrowed without its subdivision");
+            };
+            assert_eq!(error.kind(), WorkKind::RootRefinement);
+            assert_eq!(error.used(), units as u64);
+        }
+        let step = hypersolve::work_budget::with_budget(
+            WorkBudget {
+                refinements: 2,
+                promotions: 0,
+            },
+            || {
+                let Classification::Decided(Some(mut bracket)) =
+                    implicit_parameter_event_neighborhood(
+                        &fiber.events[0].point.lifted_parameter,
+                        &policy,
+                    )
+                    .unwrap()
+                else {
+                    panic!("expected the initial bracket");
+                };
+                assert_eq!(
+                    refine_implicit_parameter_event_neighborhood(&mut bracket, &policy).unwrap(),
+                    Classification::Decided(true)
+                );
+                (bracket.lower, bracket.upper)
+            },
+        );
+        assert_eq!(step.result.unwrap(), (r!(1 / 4), r!(3 / 4)));
+        // Counting the roots of the specialized polynomial has its own charges.
+        let Classification::Decided(Some(brackets)) = run(&midpoint, 64).result.unwrap() else {
+            panic!("expected the midpoint bracket");
+        };
+        assert_eq!(brackets[0].lower, r!(1 / 4));
+        assert_eq!(brackets[0].upper, r!(3 / 4));
+        assert!(matches!(
+            run(&polynomial(&[&[1]]), 2).result.unwrap(),
+            Classification::Decided(None)
+        ));
+    }
+}
+
+/// Optional rank recovery on u=t² cannot publish an overlap after denial.
+/// The positive unit-square branch has rank zero in both interior fibers.
+#[test]
+fn overlap_rank_evidence_preserves_work_denial_and_both_ranks_on_retry() {
+    use hypersolve::work_budget::{consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let graph = nonlinear_parameter_component_overlap_for_test(&policy);
+        let replay = |witness: &BezierParallelIntersectionParameterPair2| {
+            let draft = ParameterComponentOverlapDraft2 {
+                overlap: graph.overlap.clone(),
+                witness: witness.clone(),
+            };
+            parameter_component_evidence_from_drafts(
+                vec![draft],
+                &graph.support,
+                vec![],
+                vec![],
+                &policy,
+            )
+            .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                replay(&graph.witness),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let exact = BezierParallelIntersectionParameterPair2 {
+            parallel_parameter: BezierParameter2::Exact(r!(1 / 2)),
+            other_parameter: BezierParameter2::Exact(r!(1 / 4)),
+        };
+        for (witness, expected_ranks) in
+            [(&graph.witness, graph.fiber_root_ranks), (&exact, [0, 0])]
+        {
+            let Classification::Decided(evidence) = replay(witness) else {
+                panic!("fresh scope must publish the selected parabola");
+            };
+            let [overlap] = evidence.component_overlaps.as_ref() else {
+                panic!("expected one branch");
+            };
+            assert_eq!(overlap.fiber_root_ranks, expected_ranks);
+            assert_eq!(overlap.overlap, graph.overlap);
+            assert_eq!(&overlap.witness, witness);
+        }
+    }
+}

@@ -2224,14 +2224,12 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
     )
 }
 
-/// Removes every positive-dimensional factor on which `branch > 0` is false.
-///
-/// Direct exact division catches a branch that vanishes on the complete
-/// component. For a reducible component, the existing Hypersolve common-factor
-/// authority repeatedly divides factors shared by the component and branch.
-/// Only a strict bidegree decrease is accepted. The remaining quotient retains
-/// the authored branch polynomial, so its sign on every surviving component is
-/// still certified rather than canceled or inferred.
+/// Strip factors on which the strict-positive selector vanishes identically.
+/// Exact divisibility of the selector by the remaining component returns a unit.
+/// Otherwise try both projection axes, accepting a common-factor quotient only
+/// when its stored bidegree sum decreases. Return the last quotient after any
+/// progress, or `None` when neither axis supplies a reduction. The caller tests
+/// the original selector on the surviving support, including negative branches.
 #[cold]
 #[inline(never)]
 pub(super) fn remove_implicit_parameter_component_zero_branch_factors(
@@ -2287,14 +2285,14 @@ pub(super) fn remove_implicit_parameter_component_zero_branch_factors(
     }
 }
 
-/// Removes every exactly extractable repeated factor before topology replay.
-///
-/// For a primitive characteristic-zero component `H`, a repeated geometric
-/// factor divides both `H` and its derivative in the lifted parameter. The
-/// Hypersolve component extractor remains the algebraic authority: each exact
-/// report supplies `H / gcd_factor` as its first residual equation. Repeating
-/// only while that exact division lowers the bidegree yields the geometric
-/// square-free support without copying multiplicity into overlap topology.
+/// Reduce multiplicity along the lifted axis for a subsequent topology proof.
+/// A repeated primitive factor of positive lifted degree divides both the
+/// component and its lifted derivative. Accept their exact common-factor
+/// quotient only on a strict decrease of the stored bidegree sum. If the
+/// extractor finds no supported factor, return the current equation, possibly
+/// the input. This result alone does not certify global square-freeness.
+/// A missing or nondecreasing residual declines the reduction. Exhausted work
+/// is reported even after a prior successful division.
 #[cold]
 #[inline(never)]
 pub(super) fn reduce_implicit_parameter_component_multiplicity(
@@ -2338,6 +2336,8 @@ pub(super) fn reduce_implicit_parameter_component_multiplicity(
     }
 }
 
+/// Certify unit-square component pieces selected by a strictly positive branch
+/// polynomial, keeping their original parameter order in the evidence.
 pub(super) fn certify_implicit_parameter_component_once(
     component: &BivariatePolynomial,
     branch: &BivariatePolynomial,
@@ -2354,6 +2354,10 @@ pub(super) fn certify_implicit_parameter_component_once(
     )
 }
 
+/// Orient the component and selector boundaries for projection. A selector
+/// divisible by the whole component needs no partition and still participates
+/// in point selection. Try the graph proof, then finite-event cells if the
+/// graph proof declines. Work and storage failures end the attempt.
 pub(super) fn certify_implicit_parameter_component_once_with_selector(
     component: &BivariatePolynomial,
     selector: &ParameterComponentSelector2<'_>,
@@ -2382,17 +2386,17 @@ pub(super) fn certify_implicit_parameter_component_once_with_selector(
         divide_bivariate_polynomial_exact(boundary, component).is_none()
     });
 
-    if let Classification::Decided(Some(evidence)) =
-        certify_regular_implicit_parameter_graph_with_selector(
-            component,
-            selector,
-            &selection_boundaries,
-            retained_parameter,
-            policy,
-            config,
-        )?
-    {
-        return Ok(Classification::Decided(Some(evidence)));
+    let graph = certify_regular_implicit_parameter_graph_with_selector(
+        component,
+        selector,
+        &selection_boundaries,
+        retained_parameter,
+        policy,
+        config,
+    )?;
+    let graph = crate::policy::classification_after_work(graph);
+    if matches!(graph, Classification::Decided(Some(_))) || graph.is_resource_failure() {
+        return Ok(graph);
     }
     certify_regular_implicit_parameter_cells_with_selector(
         component,
@@ -2402,9 +2406,14 @@ pub(super) fn certify_implicit_parameter_component_once_with_selector(
         policy,
         config,
     )
+    .map(crate::policy::classification_after_work)
 }
 
-/// Fast path for a component that is globally a graph over one parameter.
+/// Certify one or more ordered simple graphs across the entire retained unit
+/// interval. Match endpoint roots by rank, split at lifted turning points,
+/// and require all selector boundary intersections to have been ruled out.
+/// A selected monotone piece keeps its endpoint order and an interior witness.
+/// Return `None` for an inapplicable graph proof, including a horizontal piece.
 pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
     component: &BivariatePolynomial,
     selector: &ParameterComponentSelector2<'_>,
@@ -2611,13 +2620,12 @@ pub(super) fn certify_regular_implicit_parameter_graph_with_selector(
     )
 }
 
-/// General exact cell decomposition for a finite-event implicit component.
-///
-/// The retained-axis resultant critical fibers, lifted-axis turning fibers,
-/// and all four authored-domain boundaries form a cylindrical decomposition.
-/// Between consecutive retained fibers every unit-square root is a simple
-/// ordered graph. Exact fiber counts isolate each event, and sufficiently near
-/// rational side fibers certify its incidences without sampling topology.
+/// Trace simple root graphs between consecutive retained fibers at folds,
+/// turns, selector zeros and the four unit-square boundaries. Specialization
+/// that vanishes along a whole boundary declines this chart. Exact side-fiber
+/// root counts and ranks govern which tracks continue through each event.
+/// Test the selector at the event itself for endpoint inclusion and isolated
+/// pairs. Publish evidence in authored axis order only after every track closes.
 pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
     component: &BivariatePolynomial,
     selector: &ParameterComponentSelector2<'_>,
@@ -2981,6 +2989,8 @@ pub(super) fn certify_regular_implicit_parameter_cells_with_selector(
     )
 }
 
+/// Check all coefficients under the supplied sign policy. A known nonzero coefficient
+/// settles the result even after an undecided sign. An empty coefficient list represents zero.
 pub(super) fn polynomial_coefficients_are_identically_zero(
     coefficients: &[Real],
     policy: &CurveContext,
@@ -3002,6 +3012,8 @@ pub(super) fn polynomial_coefficients_are_identically_zero(
     }
 }
 
+/// Locate the retained coordinate in sorted order by exact parameter comparison.
+/// Reuse the existing fiber on equality or insert an empty fiber at its rank.
 pub(super) fn ensure_implicit_parameter_component_fiber(
     fibers: &mut Vec<ImplicitParameterComponentFiber>,
     retained_parameter: BezierParameter2,
@@ -3037,6 +3049,8 @@ pub(super) fn ensure_implicit_parameter_component_fiber(
     Ok(Classification::Decided(fibers.len() - 1))
 }
 
+/// Insert an event in lifted-coordinate order using the stored retained parameter.
+/// At a coincident point keep the union of its domain, singular and selector flags.
 pub(super) fn insert_implicit_parameter_component_event(
     fibers: &mut Vec<ImplicitParameterComponentFiber>,
     mut event: ImplicitParameterComponentEvent,
@@ -3078,6 +3092,10 @@ pub(super) fn insert_implicit_parameter_component_event(
     Ok(Classification::Decided(()))
 }
 
+/// Isolate one distinct lifted root per event on a common retained fiber. Narrow
+/// closed brackets until adjacent brackets are strictly separated and each
+/// root count is one. A rootless bracket declines the chart. If a complete
+/// pass stalls before certification, return uncertainty.
 pub(super) fn implicit_parameter_event_neighborhoods(
     component: &BivariatePolynomial,
     fiber: &ImplicitParameterComponentFiber,
@@ -3094,9 +3112,10 @@ pub(super) fn implicit_parameter_event_neighborhoods(
         }
     }
     loop {
+        let mut progressed = false;
         for neighborhood in &mut neighborhoods {
             match refine_implicit_parameter_event_neighborhood(neighborhood, policy)? {
-                Classification::Decided(()) => {}
+                Classification::Decided(changed) => progressed |= changed,
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
                 }
@@ -3112,6 +3131,9 @@ pub(super) fn implicit_parameter_event_neighborhoods(
             }
         }
         if !disjoint {
+            if !progressed {
+                return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+            }
             continue;
         }
         let mut isolated = true;
@@ -3124,10 +3146,10 @@ pub(super) fn implicit_parameter_event_neighborhoods(
                 policy,
             )? {
                 Classification::Decided(Some(1)) => {}
-                Classification::Decided(Some(_)) => isolated = false,
-                Classification::Decided(None) => {
+                Classification::Decided(Some(0) | None) => {
                     return Ok(Classification::Decided(None));
                 }
+                Classification::Decided(Some(_)) => isolated = false,
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
                 }
@@ -3136,9 +3158,15 @@ pub(super) fn implicit_parameter_event_neighborhoods(
         if isolated {
             return Ok(Classification::Decided(Some(neighborhoods)));
         }
+        if !progressed {
+            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        }
     }
 }
 
+/// For an exact unit-domain parameter start with the whole unit interval. For
+/// an algebraic event use its stored endpoints after checking they are rational
+/// and strictly ordered. Retain the selected parameter with the bracket.
 pub(super) fn implicit_parameter_event_neighborhood(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -3171,48 +3199,72 @@ pub(super) fn implicit_parameter_event_neighborhood(
     }
 }
 
+/// Narrow a bracket around its selected parameter. Exact coordinates move each
+/// distinct bound halfway toward the value. Algebraic coordinates attempt up to
+/// eight native subdivisions. Report whether the bounds or the parameter
+/// representation advanced. An exhausted refinement cannot count as progress.
 pub(super) fn refine_implicit_parameter_event_neighborhood(
     neighborhood: &mut ImplicitParameterEventNeighborhood,
     policy: &CurveContext,
-) -> CurveResult<Classification<()>> {
+) -> CurveResult<Classification<bool>> {
+    let mut progressed = false;
     match &neighborhood.parameter {
         BezierParameter2::Exact(value) => {
-            match compare_reals(&neighborhood.lower, value, policy) {
-                Some(std::cmp::Ordering::Less) => {
-                    neighborhood.lower = ((&neighborhood.lower + value) / Real::from(2_i8))?;
+            for (bound, is_lower) in [
+                (&mut neighborhood.lower, true),
+                (&mut neighborhood.upper, false),
+            ] {
+                let (left, right) = if is_lower {
+                    (&*bound, value)
+                } else {
+                    (value, &*bound)
+                };
+                match compare_reals(left, right, policy) {
+                    Some(std::cmp::Ordering::Equal) => continue,
+                    Some(std::cmp::Ordering::Less) => {}
+                    Some(std::cmp::Ordering::Greater) | None => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+                    }
                 }
-                Some(std::cmp::Ordering::Equal) => {}
-                Some(std::cmp::Ordering::Greater) | None => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+                if hypersolve::work_budget::consume(crate::WorkKind::RootRefinement, 1).is_err() {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
                 }
-            }
-            match compare_reals(value, &neighborhood.upper, policy) {
-                Some(std::cmp::Ordering::Less) => {
-                    neighborhood.upper = ((value + &neighborhood.upper) / Real::from(2_i8))?;
-                }
-                Some(std::cmp::Ordering::Equal) => {}
-                Some(std::cmp::Ordering::Greater) | None => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-                }
+                *bound = ((left + right) / Real::from(2_i8))?;
+                progressed = true;
             }
         }
         BezierParameter2::Algebraic(_) => {
-            neighborhood.parameter = neighborhood
+            let next = neighborhood
                 .parameter
                 .clone()
                 .refined_isolating_interval(8, policy);
-            match &neighborhood.parameter {
-                BezierParameter2::Exact(_) => {}
+            if hypersolve::work_budget::exhaustion().is_some() {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
+            match &next {
+                BezierParameter2::Exact(_) => progressed = true,
                 BezierParameter2::Algebraic(algebraic) => {
+                    progressed = neighborhood.lower != *algebraic.interval().start()
+                        || neighborhood.upper != *algebraic.interval().end();
                     neighborhood.lower = algebraic.interval().start().clone();
                     neighborhood.upper = algebraic.interval().end().clone();
                 }
             }
+            neighborhood.parameter = next;
         }
     }
-    Ok(Classification::Decided(()))
+    Ok(Classification::Decided(progressed))
 }
 
+/// Count distinct unit-square roots in the closed lifted window. At an exact
+/// retained coordinate, specialize and compare each unit root to both bounds.
+/// At an algebraic coordinate, count using its selected representation and
+/// rational window bounds, retaining the solver’s certainty and work outcome.
+/// An identically zero fiber supplies no finite count.
 pub(super) fn implicit_parameter_fiber_root_count(
     component: &BivariatePolynomial,
     retained_parameter: &BezierParameter2,
@@ -4506,15 +4558,23 @@ pub(super) fn partition_parameter_component_selector_point(
     Ok(Classification::Decided(selected))
 }
 
+/// Selected overlap ranges, their available support evidence and the selected and
+/// excluded point pairs from component certification.
 #[derive(Default)]
 pub(super) struct ParameterComponentEvidence2 {
+    /// Oriented parameter ranges and endpoint inclusion for selected one-dimensional pieces.
     pub(super) overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
+    /// Overlap records carrying their common equation and interior branch witness when available.
     pub(super) component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
+    /// Parameter pairs in authored axis order, with selected pairs preceding excluded pairs.
     pub(super) component_pairs: Arc<[BezierParallelIntersectionParameterPair2]>,
+    /// Exclusive end of the selected prefix in `component_pairs`.
     pub(super) selected_component_pair_count: usize,
 }
 
 impl ParameterComponentEvidence2 {
+    /// Store overlaps and concatenate the two pair lists, retaining their split
+    /// position even if either is empty. Support records can be attached later.
     pub(super) fn from_partitioned_pairs(
         overlaps: Vec<RationalBezierIntersectionOverlap2>,
         mut selected_pairs: Vec<BezierParallelIntersectionParameterPair2>,
@@ -4534,15 +4594,19 @@ impl ParameterComponentEvidence2 {
         }
     }
 
+    /// Borrow pairs admitted by the selector.
     pub(super) fn selected_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
         &self.component_pairs[..self.selected_component_pair_count]
     }
 
+    /// Borrow the excluded suffix used to replay selector boundaries.
     pub(super) fn excluded_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
         &self.component_pairs[self.selected_component_pair_count..]
     }
 }
 
+/// Append new overlap and support records in discovery order. Check pair
+/// membership separately within the selected and excluded partitions.
 pub(super) fn merge_parameter_component_evidence(
     first: ParameterComponentEvidence2,
     second: ParameterComponentEvidence2,
@@ -4580,6 +4644,10 @@ pub(super) fn merge_parameter_component_evidence(
     evidence
 }
 
+/// Attach the common support and interior witness to each overlap. In each axis
+/// record the witness root's rank when its scalar view permits recovery. An
+/// unresolved geometric rank can be replayed later from the support and witness.
+/// A resource refusal ends publication of the entire evidence set.
 pub(super) fn parameter_component_evidence_from_drafts(
     drafts: Vec<ParameterComponentOverlapDraft2>,
     support: &BivariatePolynomial,
@@ -4591,37 +4659,37 @@ pub(super) fn parameter_component_evidence_from_drafts(
     let mut overlaps = Vec::with_capacity(drafts.len());
     let mut component_overlaps = Vec::with_capacity(drafts.len());
     for draft in drafts {
-        let first_rank = if draft.witness.parallel_parameter.scalar().is_some() {
-            match parameter_component_fiber_root_rank(
-                support.as_ref(),
-                &draft.witness,
+        let mut ranks = [UNKNOWN_PARAMETER_COMPONENT_FIBER_ROOT_RANK; 2];
+        for ((axis, parameter), rank) in [
+            (
                 CurveResultantParameter::First,
-                policy,
-            )? {
-                Classification::Decided(rank) => rank,
-                Classification::Uncertain(_) => UNKNOWN_PARAMETER_COMPONENT_FIBER_ROOT_RANK,
-            }
-        } else {
-            UNKNOWN_PARAMETER_COMPONENT_FIBER_ROOT_RANK
-        };
-        let second_rank = if draft.witness.other_parameter.scalar().is_some() {
-            match parameter_component_fiber_root_rank(
-                support.as_ref(),
-                &draft.witness,
+                &draft.witness.parallel_parameter,
+            ),
+            (
                 CurveResultantParameter::Second,
-                policy,
-            )? {
-                Classification::Decided(rank) => rank,
-                Classification::Uncertain(_) => UNKNOWN_PARAMETER_COMPONENT_FIBER_ROOT_RANK,
+                &draft.witness.other_parameter,
+            ),
+        ]
+        .into_iter()
+        .zip(&mut ranks)
+        {
+            if parameter.scalar().is_some() {
+                let result =
+                    parameter_component_fiber_root_rank(&support, &draft.witness, axis, policy)?;
+                match crate::policy::classification_after_work(result) {
+                    Classification::Decided(value) => *rank = value,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Uncertain(_) => {}
+                }
             }
-        } else {
-            UNKNOWN_PARAMETER_COMPONENT_FIBER_ROOT_RANK
-        };
+        }
         overlaps.push(draft.overlap.clone());
         component_overlaps.push(BezierParameterComponentOverlap2 {
             overlap: draft.overlap,
             support: support.clone(),
-            fiber_root_ranks: [first_rank, second_rank],
+            fiber_root_ranks: ranks,
             witness: draft.witness,
             parameter_charts: None,
         });
@@ -4632,9 +4700,14 @@ pub(super) fn parameter_component_evidence_from_drafts(
         excluded_pairs,
     );
     evidence.component_overlaps = component_overlaps.into();
-    Ok(Classification::Decided(evidence))
+    Ok(crate::policy::classification_after_work(
+        Classification::Decided(evidence),
+    ))
 }
 
+/// Count the roots on the witness fiber and locate the lifted coordinate by
+/// rank, swapping equation and witness together for a second-axis projection.
+/// Empty, nonfinite or unresolved fibers cannot establish a rank.
 pub(super) fn parameter_component_fiber_root_rank(
     component: &BivariatePolynomial,
     witness: &BezierParallelIntersectionParameterPair2,
@@ -4674,61 +4747,101 @@ pub(super) fn parameter_component_fiber_root_rank(
     }
 }
 
+/// Endpoints of a selected monotone component piece in projection order.
 #[derive(Clone)]
 pub(super) struct ParameterComponentDomain {
+    /// First retained coordinate along the piece.
     pub(super) retained_start: BezierParameter2,
+    /// Last retained coordinate along the piece.
     pub(super) retained_end: BezierParameter2,
+    /// Lifted coordinate paired with the retained start.
     pub(super) lifted_start: BezierParameter2,
+    /// Lifted coordinate paired with the retained end. It may decrease along the piece.
     pub(super) lifted_end: BezierParameter2,
 }
 
+/// A point on a parameter correspondence, expressed in the current projection chart.
 #[derive(Clone)]
 pub(super) struct ParameterComponentPoint {
+    /// Coordinate on the axis chosen for projection.
     pub(super) retained_parameter: BezierParameter2,
+    /// Selected root coordinate on that retained fiber.
     pub(super) lifted_parameter: BezierParameter2,
 }
 
+/// A lifted event on a retained fiber. Coincident events combine their flags.
 #[derive(Clone)]
 pub(super) struct ImplicitParameterComponentEvent {
+    /// Selected pair in retained and lifted coordinates.
     pub(super) point: ParameterComponentPoint,
+    /// The pair lies on a boundary of the unit parameter square.
     pub(super) domain_boundary: bool,
+    /// Both partial derivatives vanish at a critical point.
     pub(super) singular: bool,
+    /// A polynomial used by the selector vanishes at this point.
     pub(super) selection_boundary: bool,
 }
 
+/// One retained coordinate and the distinct events known on its fiber.
 pub(super) struct ImplicitParameterComponentFiber {
+    /// Coordinate shared by the events, also used for specialization and side-sample ordering.
     pub(super) retained_parameter: BezierParameter2,
+    /// Events ordered by their lifted parameter.
     pub(super) events: Vec<ImplicitParameterComponentEvent>,
 }
 
+/// Closed bracket used to separate one lifted event from the others on its fiber.
 pub(super) struct ImplicitParameterEventNeighborhood {
+    /// Selected lifted coordinate, possibly refined during isolation.
     pub(super) parameter: BezierParameter2,
+    /// Current lower enclosure bound.
     pub(super) lower: Real,
+    /// Current upper enclosure bound.
     pub(super) upper: Real,
 }
 
+/// Root order on a neighboring sample fiber after certifying the intervening bracket boundaries.
 pub(super) struct ImplicitParameterFiberSide {
+    /// Interior retained coordinate strictly to one side of the event fiber.
     pub(super) sample: Real,
+    /// Unit-interval roots ordered on the sample fiber.
     pub(super) roots: Vec<BezierParameter2>,
+    /// For each event bracket, the indices of sample roots in its interior.
     pub(super) event_ranks: Vec<Vec<usize>>,
+    /// Root indices in each gap, including the gaps below the first bracket and above the last.
     pub(super) gap_ranks: Vec<Vec<usize>>,
 }
 
+/// Outcome of placing the sample roots relative to one event fiber's brackets.
 pub(super) enum ImplicitParameterFiberSideAttempt {
-    Certified(ImplicitParameterFiberSide),
+    /// The sample separates event and gap roots with certified bracket boundaries.
+    Certified(
+        /// Sample coordinate, lifted roots and their rank partition.
+        ImplicitParameterFiberSide,
+    ),
+    /// Move the sample closer after encountering a bracket boundary crossing.
     Retry,
+    /// This chart cannot certify a finite interior side partition.
     Boundary,
 }
 
+/// Certified neighboring root orders on the available sides of one event fiber.
 pub(super) struct ImplicitParameterFiberIncidence {
+    /// Sample on the smaller retained-coordinate side, absent at the start.
     pub(super) left: Option<ImplicitParameterFiberSide>,
+    /// Sample on the larger retained-coordinate side, absent at the end.
     pub(super) right: Option<ImplicitParameterFiberSide>,
 }
 
+/// An open root branch carried across consecutive event fibers until a terminating event.
 pub(super) struct ImplicitParameterTrack {
+    /// Event at the beginning of the track in projection order.
     pub(super) start: ParameterComponentPoint,
+    /// Interior sample pair in authored parameter order.
     pub(super) witness: BezierParallelIntersectionParameterPair2,
+    /// Selector outcome on the open branch.
     pub(super) selected: bool,
+    /// Selector outcome at the starting event.
     pub(super) start_included: bool,
 }
 

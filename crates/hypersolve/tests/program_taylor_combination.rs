@@ -301,7 +301,7 @@ fn empty_domains_are_validated_and_publish_empty_rows() {
         )
         .join(unbound, &mut g(), &mut a()),
         Err(E::Taylor(TaylorError::Expression(
-            ExpressionError::UnboundVariable(_)
+            ExpressionError::UnboundVariable(SymbolId(9))
         )))
     ));
 }
@@ -507,15 +507,20 @@ fn reciprocal_and_division_apply_certified_models_over_the_current_range() {
         assert!(!width_below(&naive, 1, 8));
     }
     // A reciprocal over a range containing zero has no certified outer model.
-    assert!(matches!(
-        model(&[s(7)], &[7], vec![d(0, 0, 0)], domain(), 1).apply(
-            &map(&[Expr::int(1) / s(30)], &[30]),
-            2,
-            &mut g(),
-            &mut a()
-        ),
-        Err(E::Taylor(_))
-    ));
+    let reciprocal_map = map(&[Expr::int(1) / s(30)], &[30]);
+    let result = model(&[s(7)], &[7], vec![d(0, 0, 0)], domain(), 1).apply(
+        &reciprocal_map,
+        2,
+        &mut g(),
+        &mut a(),
+    );
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, E::Taylor(TaylorError::Expression(
+        ExpressionError::Enclosure { node, source: hyperinterval::IntervalError::ContainsZero }
+    )) if node == reciprocal_map.definition().outputs[0]),
+        "{error:?}"
+    );
 }
 
 #[test]
