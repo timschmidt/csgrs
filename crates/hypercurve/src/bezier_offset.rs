@@ -14878,7 +14878,12 @@ pub(crate) fn polynomial_is_nonzero_on_parameter_range(
             Some(None) => {}
         }
     }
-    if strict_polynomial_sign_on_curve_region_range(coefficients, range, policy)?.is_some() {
+    if decided!(
+        strict_polynomial_sign_on_curve_region_range(coefficients, range, policy)?,
+        Ok
+    )
+    .is_some()
+    {
         return Ok(Classification::Decided(true));
     }
     policy.strict_predicate_pass(|| {
@@ -14893,28 +14898,26 @@ pub(crate) fn polynomial_is_nonzero_on_parameter_range(
     })
 }
 
-/// Proves one polynomial has no zero on a retained finite parameter cell.
+/// Certify a strict sign over the whole retained cell from a Bernstein enclosure.
 ///
 /// The cell endpoints may remain ordinary algebraic, selected-fiber, or
 /// recursive-projective scalars. Their refined rational envelopes contain the
 /// complete authored range. A Bernstein convex hull that lies strictly on one
 /// side of zero therefore excludes every root without materializing either
-/// endpoint or square-free factoring a whole-source polynomial.
+/// endpoint or square-free factoring a whole-source polynomial. If the hull
+/// still contains zero after the scheduled refinements, the caller can isolate
+/// roots. Work and storage failures stop the proof; equal endpoints are invalid.
 fn strict_polynomial_sign_on_curve_region_range(
     coefficients: &[Real],
     range: &CurveParameterRange2,
     policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
-    policy.strict_predicate_pass(|| {
+) -> CurveResult<Classification<Option<RealSign>>> {
+    let decision = policy.strict_predicate_pass(|| -> CurveResult<_> {
         let strict = policy;
-        let order = match range.start().cmp_by_refinement(range.end(), strict)? {
-            Classification::Decided(std::cmp::Ordering::Less) => std::cmp::Ordering::Less,
-            Classification::Decided(std::cmp::Ordering::Greater) => std::cmp::Ordering::Greater,
-            Classification::Decided(std::cmp::Ordering::Equal) => {
-                return Err(CurveError::InvalidBezierRange);
-            }
-            Classification::Uncertain(_) => return Ok(None),
-        };
+        let order = decided!(range.start().cmp_by_refinement(range.end(), strict)?, Ok);
+        if order.is_eq() {
+            return Err(CurveError::InvalidBezierRange);
+        }
         let mut start_refinement = range
             .start()
             .as_bezier_parameter()
@@ -14932,6 +14935,9 @@ fn strict_polynomial_sign_on_curve_region_range(
                 Some(refinement) => CurveParameter2::from(refinement.refine_to(steps).clone()),
                 None => match range.start().refined_for_finite_envelope(steps, strict)? {
                     Classification::Decided(parameter) => parameter,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => continue,
                 },
             };
@@ -14939,13 +14945,16 @@ fn strict_polynomial_sign_on_curve_region_range(
                 Some(refinement) => CurveParameter2::from(refinement.refine_to(steps).clone()),
                 None => match range.end().refined_for_finite_envelope(steps, strict)? {
                     Classification::Decided(parameter) => parameter,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => continue,
                 },
             };
             let (Some(start), Some(end)) =
                 (start.finite_envelope_bounds(), end.finite_envelope_bounds())
             else {
-                return Ok(None);
+                return Ok(Classification::Decided(None));
             };
             let (lower, upper) = match order {
                 std::cmp::Ordering::Less => (start.0, end.1),
@@ -14964,14 +14973,15 @@ fn strict_polynomial_sign_on_curve_region_range(
             let lower = Real::new(lower);
             let upper = Real::new(upper);
             if compare_reals(&lower, &Real::zero(), strict) == Some(std::cmp::Ordering::Greater) {
-                return Ok(Some(RealSign::Positive));
+                return Ok(Classification::Decided(Some(RealSign::Positive)));
             }
             if compare_reals(&upper, &Real::zero(), strict) == Some(std::cmp::Ordering::Less) {
-                return Ok(Some(RealSign::Negative));
+                return Ok(Classification::Decided(Some(RealSign::Negative)));
             }
         }
-        Ok(None)
-    })
+        Ok(Classification::Decided(None))
+    })?;
+    Ok(crate::policy::optional_specialization(decision))
 }
 
 /// Isolate the nonzero polynomial's roots in the finite trim and optional incident

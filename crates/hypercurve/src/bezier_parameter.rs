@@ -229,8 +229,11 @@ pub enum BezierParameterRayDirection2 {
 /// This borrowed domain view retains the caller's barrier/root authority.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BezierParameterRay2<'a> {
+    /// Finite parameter from which the open extension departs.
     pub(crate) anchor: &'a Real,
+    /// Increasing or decreasing source parameters measured from the anchor.
     pub(crate) direction: BezierParameterRayDirection2,
+    /// First excluded endpoint in that direction, or no finite stop.
     pub(crate) barrier: Option<&'a BezierParameter2>,
 }
 

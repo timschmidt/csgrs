@@ -2,6 +2,86 @@
 
 use super::*;
 
+impl CertifiedPythagoreanHodographOffset2 {
+    /// Select the sign of the stored polynomial square root on the finite chart
+    /// and its optional incident ray. A negative sign selects the opposite
+    /// rational offset. A zero in the included domain precludes a single sheet.
+    /// The open ray excludes its barrier. Unresolved roots and order comparisons
+    /// retain their reason so a caller can distinguish a decline from exhaustion.
+    pub(in crate::bezier_offset) fn speed_sign_on_domain(
+        &self,
+        domain: CurveParameterDomain2<'_>,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<RealSign>>> {
+        let decision = policy.strict_predicate_pass(|| -> CurveResult<_> {
+            let polynomial = self.speed_polynomial.as_ref();
+            let coefficients = polynomial.coefficients();
+            let sign = if domain.finite == &CurveParameterRange2::unit() {
+                // Construction already excluded unit-chart roots.
+                decided!(
+                    crate::classify::classified_real_sign(&coefficients[0], policy),
+                    Ok
+                )
+            } else if let Some(sign) = decided!(
+                strict_polynomial_sign_on_curve_region_range(coefficients, domain.finite, policy)?,
+                Ok
+            ) {
+                sign
+            } else {
+                if !decided!(domain.finite_roots(polynomial, policy)?, Ok).is_empty() {
+                    return Ok(Classification::Decided(None));
+                }
+                let interior = decided!(domain.finite.strict_interior_scalar(policy)?, Ok);
+                decided!(
+                    crate::classify::classified_real_sign(&polynomial.evaluate(&interior), policy),
+                    Ok
+                )
+            };
+            if sign == RealSign::Zero {
+                return Ok(Classification::Decided(None));
+            }
+            let Some(extension) = domain.extension else {
+                return Ok(Classification::Decided(Some(sign)));
+            };
+            let anchor_sign = decided!(
+                crate::classify::classified_real_sign(
+                    &Real::eval_poly(coefficients, extension.anchor),
+                    policy
+                ),
+                Ok
+            );
+            if anchor_sign != sign {
+                return Ok(Classification::Decided(None));
+            }
+            if coefficients.len() == 1 {
+                return Ok(Classification::Decided(Some(sign)));
+            }
+            let roots = decided!(
+                polynomial.isolate_incident_ray_roots_with_policy(
+                    extension.anchor,
+                    extension.direction,
+                    policy
+                )?,
+                Ok
+            );
+            for root in roots {
+                let Some(barrier) = extension.barrier else {
+                    return Ok(Classification::Decided(None));
+                };
+                let order = decided!(root.cmp_by_refinement_with_policy(barrier, policy)?, Ok);
+                if match extension.direction {
+                    BezierParameterRayDirection2::Increasing => order.is_lt(),
+                    BezierParameterRayDirection2::Decreasing => order.is_gt(),
+                } {
+                    return Ok(Classification::Decided(None));
+                }
+            }
+            Ok(Classification::Decided(Some(sign)))
+        })?;
+        Ok(crate::policy::classification_after_work(decision))
+    }
+}
+
 impl BezierParallel2 {
     /// Materializes this parallel exactly when the homogeneous hodograph is Pythagorean.
     ///
@@ -336,6 +416,126 @@ mod tests {
                 } else {
                     assert!(offset.is_none());
                 }
+            }
+        }
+    }
+
+    /// Zero displacement reuses the source across its stationary parameter.
+    /// That shortcut still owes the caller an outstanding work failure.
+    #[test]
+    fn zero_distance_domain_image_retries_after_work_denial() {
+        let source = QuadraticBezier2::new(pt!(4, 0), pt!(2, 0), pt!(1, 0));
+        let parallel = source.parallel_left(Real::zero()).unwrap();
+        let range = CurveParameterRange2::new_validated(Real::one().into(), Real::from(3).into());
+        let domain = CurveParameterDomain2::new(&range, None);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let select = || {
+                parallel
+                    .rational_parallel_components_in_domains([domain], &policy)
+                    .unwrap()
+            };
+            let denied = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
+                hypersolve::work_budget::consume(crate::WorkKind::AlgebraicPromotion, 1)
+                    .unwrap_err();
+                assert!(matches!(
+                    select(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::AlgebraicPromotion
+            );
+            let Classification::Decided(Some([curve])) = select() else {
+                panic!("zero displacement has the source image on the whole domain");
+            };
+            for (t, x) in [(1, 1), (2, 0), (3, 1)] {
+                assert_eq!(
+                    curve.point_at_affine_classified(&Real::from(t), &policy),
+                    Classification::Decided(Point2::new(Real::from(x), Real::zero()))
+                );
+            }
+        }
+    }
+
+    /// The stationary point of x=(t−2)² separates two opposite left normals.
+    /// A ray may end at that point, or stop sooner, but cannot continue across
+    /// it using a single rational offset. An unresolved barrier is retryable.
+    #[test]
+    fn ph_speed_sheet_clips_the_open_ray_at_its_exact_barrier() {
+        let parallel = QuadraticBezier2::new(pt!(4, 0), pt!(2, 0), pt!(1, 0))
+            .parallel_left(Real::one())
+            .unwrap();
+        let offset = parallel
+            .exact_pythagorean_hodograph_offset()
+            .unwrap()
+            .unwrap();
+        let stationary = BezierParameter2::Exact(Real::from(2));
+        // sqrt(4097/1024) lies just past 2. The supplied isolator straddles 2.
+        let past = BezierParameter2::Algebraic(
+            BezierAlgebraicParameter2::try_isolate(
+                BezierParameterPolynomial::try_new_power_basis(vec![
+                    Real::from(-4097),
+                    Real::zero(),
+                    Real::from(1024),
+                ])
+                .unwrap(),
+                BezierParameterInterval::try_new(r!(7 / 4), r!(9 / 4)).unwrap(),
+            )
+            .unwrap(),
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (range, anchor, direction, sign) in [
+                (
+                    CurveParameterRange2::unit(),
+                    Real::one(),
+                    BezierParameterRayDirection2::Increasing,
+                    RealSign::Positive,
+                ),
+                (
+                    CurveParameterRange2::new_validated(Real::from(3).into(), Real::from(4).into()),
+                    Real::from(3),
+                    BezierParameterRayDirection2::Decreasing,
+                    RealSign::Negative,
+                ),
+            ] {
+                let domain = |barrier| {
+                    CurveParameterDomain2::new(
+                        &range,
+                        Some(BezierParameterRay2 {
+                            anchor: &anchor,
+                            direction,
+                            barrier,
+                        }),
+                    )
+                };
+                let select = |barrier| {
+                    offset
+                        .speed_sign_on_domain(domain(barrier), &policy)
+                        .unwrap()
+                };
+                assert_eq!(
+                    select(Some(&stationary)),
+                    Classification::Decided(Some(sign))
+                );
+                let denied = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
+                    assert_eq!(
+                        select(Some(&past)),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert!(denied.result.is_err());
+                assert_eq!(
+                    select(Some(&past)),
+                    Classification::Decided(
+                        if direction == BezierParameterRayDirection2::Increasing {
+                            None
+                        } else {
+                            Some(sign)
+                        }
+                    )
+                );
+                assert_eq!(select(None), Classification::Decided(None));
             }
         }
     }

@@ -3125,7 +3125,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                     })
             }
         })?;
-        if let Classification::Decided(Some(curve)) = &rational_component {
+        let rational_component = decided!(
+            crate::policy::optional_specialization(rational_component),
+            Ok
+        );
+        if let Some(curve) = &rational_component {
             match self.exact_linear_parallel_intersections(curve, range, incident, policy)? {
                 Classification::Decided(Some(intersections)) => {
                     return Ok(Classification::Decided(intersections));
@@ -3196,7 +3200,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         // Dispatch depends on that evidence, never on an absent finite range.
         if incident.is_none()
             && self.uses_selected_parallel_normal_frame()
-            && let Classification::Decided(Some(curve)) = rational_component
+            && let Some(curve) = rational_component
         {
             match self
                 .finite_parallel_intersections_from_rational_component(&curve, range, policy)?

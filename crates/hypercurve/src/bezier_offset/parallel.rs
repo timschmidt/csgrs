@@ -4826,10 +4826,11 @@ impl BezierParallel2 {
             Ok
         );
         let retained_range_is_strictly_disjoint = match retained_range {
-            Some(range) => {
-                strict_polynomial_sign_on_curve_region_range(&squared_relation, range, policy)?
-                    .is_some()
-            }
+            Some(range) => decided!(
+                strict_polynomial_sign_on_curve_region_range(&squared_relation, range, policy)?,
+                Ok
+            )
+            .is_some(),
             None => false,
         };
         let incidence = if retained_range_is_strictly_disjoint {

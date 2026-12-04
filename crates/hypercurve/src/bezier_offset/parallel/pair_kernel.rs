@@ -799,13 +799,12 @@ impl BezierParallel2 {
                 }
                 // A PH image must own the requested normal sheet. Native
                 // materialization cannot be reused across an exterior speed zero.
-                if let Ok(Classification::Decided(Some(component))) = policy
-                    .bounded_exact_predicate_pass(|| {
-                        parallel.exact_rational_parallel_component_on_regular_range(
-                            domain.finite,
-                            policy,
-                        )
-                    })
+                let component = policy.bounded_exact_predicate_pass(|| {
+                    parallel
+                        .exact_rational_parallel_component_on_regular_range(domain.finite, policy)
+                })?;
+                if let Some(component) =
+                    decided!(crate::policy::optional_specialization(component), Ok)
                 {
                     rational_images[index] = Some(component.curve().parallel_left(Real::zero())?);
                 }
@@ -880,11 +879,17 @@ impl BezierParallel2 {
             // Each image must certify one speed sheet over its entire domain,
             // including any requested incident extension.
             let strict = policy.strict_counterpart();
-            if let Classification::Decided(Some([first])) =
-                self.rational_parallel_components_in_domains([domains[0]], &strict)?
-                && let Classification::Decided(Some([second])) =
+            if let Some([first]) = decided!(
+                crate::policy::optional_specialization(
+                    self.rational_parallel_components_in_domains([domains[0]], &strict)?
+                ),
+                Ok
+            ) && let Some([second]) = decided!(
+                crate::policy::optional_specialization(
                     other.rational_parallel_components_in_domains([domains[1]], &strict)?
-            {
+                ),
+                Ok
+            ) {
                 let first = first.parallel_left(Real::zero())?;
                 let second = second.parallel_left(Real::zero())?;
                 return first.zero_distance_pair_intersections_in_domain(
@@ -1338,18 +1343,21 @@ impl BezierParallel2 {
     ) -> CurveResult<Classification<BezierParallelPairDomainIntersectionSet2>> {
         let query = query.without_identity_constraints(policy);
         let strict = policy.strict_counterpart();
-        let distance_sign = match real_sign(self.distance(), &strict) {
-            Some(sign) => sign,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
+        let distance_sign = decided!(
+            crate::classify::classified_real_sign(self.distance(), &strict),
+            Ok
+        );
         if distance_sign == RealSign::Zero {
             return self.zero_distance_pair_intersections_in_domain(
                 self, domains, false, true, query, None, policy,
             );
         }
-        if let Classification::Decided(Some([first, second])) =
-            self.rational_parallel_components_in_domains(domains, &strict)?
-        {
+        if let Some([first, second]) = decided!(
+            crate::policy::optional_specialization(
+                self.rational_parallel_components_in_domains(domains, &strict)?
+            ),
+            Ok
+        ) {
             let first = first.parallel_left(Real::zero())?;
             let second = second.parallel_left(Real::zero())?;
             return first.zero_distance_pair_intersections_in_domain(

@@ -1316,15 +1316,15 @@ impl BezierParallel2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<[RationalBezier2; N]>>> {
         policy.strict_predicate_pass(|| {
-            match real_sign(self.distance(), policy) {
-                Some(RealSign::Zero) => {
-                    let source = self.source().to_rational_bezier()?;
-                    return Ok(Classification::Decided(Some(std::array::from_fn(|_| {
-                        source.clone()
-                    }))));
-                }
-                Some(RealSign::Positive | RealSign::Negative) => {}
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            if decided!(
+                crate::classify::classified_real_sign(self.distance(), policy),
+                Ok
+            ) == RealSign::Zero
+            {
+                let source = self.source().to_rational_bezier()?;
+                return Ok(Classification::Decided(Some(std::array::from_fn(|_| {
+                    source.clone()
+                }))));
             }
             let offset = match self.exact_pythagorean_hodograph_offset_with_policy(policy)? {
                 Classification::Decided(Some(offset)) => offset,
@@ -1334,7 +1334,12 @@ impl BezierParallel2 {
             let mut opposite = None;
             let mut curves = std::array::from_fn(|_| None);
             for (domain, curve) in domains.into_iter().zip(&mut curves) {
-                let Some(sign) = offset.speed_sign_on_domain(domain, policy)? else {
+                let Some(sign) = decided!(
+                    crate::policy::optional_specialization(
+                        offset.speed_sign_on_domain(domain, policy)?
+                    ),
+                    Ok
+                ) else {
                     return Ok(Classification::Decided(None));
                 };
                 *curve = Some(match sign {
@@ -1431,6 +1436,9 @@ impl BezierParallel2 {
                 )));
             }
             let global = match global {
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Decided(None) => Classification::Decided(None),
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
                 Classification::Decided(Some(_)) => unreachable!("the exact component returned"),
