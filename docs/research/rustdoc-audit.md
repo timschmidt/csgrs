@@ -44207,10 +44207,80 @@ files. The ten scope-tool tests and workspace formatting passed. The owner
 waived the full CI matrix for this session. Repository-wide semantic and
 Rustdoc coverage remain open.
 
+## Parallel speed sheets, retained fuzz replay and strict IEEE corner oracles
+
+On `534fd56c7` a zero-distance parallel returned its source after its caller
+had exhausted the algebraic promotion budget. The regression in
+`crates/hypercurve/src/bezier_offset/parallel/pythagorean_hodograph.rs`
+requires the typed failure under both policies. On retry it evaluates the
+original curve at three exact parameters on a trim crossing a stationary
+point. For a nonzero offset of the same source, a second test selects the
+normal on both sides of the stationary parameter. A ray may end at that
+parameter with an open barrier. Extending the ray across it precludes a
+single speed sign. The fixture exercises an isolated algebraic barrier and
+an exhausted comparison.
+
+Reviewed the finite Bernstein filter, shared work result, selected speed
+polynomial, ray directions and excluded barrier, pair and self incidence,
+regularized tangent fallback and semicircle candidate consumption in
+`28c7a1ead` against P5, P6, P11, P18 and P19. Exact selection retains a
+work or storage failure through optional construction. All 15 selected
+Linux unit tests, four public stationary-fillet tests and eight no-default
+WASI unit tests passed. All-feature Linux library and test Clippy, private
+HTML, and private Linux and WASI Rustdoc JSON passed. Both inventories
+document all eight ordinary declarations in the PH module and the three ray
+fields. Across Hypercurve, 5,070 Linux and 4,949 WASI ordinary declarations
+still lack attached docs. The corresponding counts for explicit trait
+implementation members are 78 and 73.
+
+In the Hypersolve retained-fuzz entry of `INTERVAL_REFACTOR_PROGRESS.md`,
+verified all 1,018 payloads and the tracked archive digest at `ace5bcf26`.
+The before and after promotions share 99 of 100 entries. All 290 vertical
+component seeds appear in the historical worst 1,000. The Jacobian contributes
+none. Both archived ASan logs contain 1,000 iterations and both targets replayed
+290 seeds. The current seven vertical-component and six Jacobian tests passed.
+
+Reproduced two benchmark failures on `534fd56c7`. History could promote a
+retired target, and the manifest reader missed an inline Cargo binary table.
+Reviewed the four copies of the selector and their callbacks. The shared
+implementation in `crates/perf-atlas/src/retained_fuzz.rs` now parses TOML,
+retains historical timings and selects eligible cases before the history
+limit. The regression fills the entire historical leaderboard with retired
+targets and checks that duplicate live promotions retain their worst time.
+Five default-free and 14 reporting-feature Perf Atlas library tests passed.
+All four Cargo benchmark test entry points and their affected Clippy targets
+passed with the required solver and triangulation features. Read-only runs
+exercised the four live registries and preserved all twelve report digests.
+The historical timing campaign was not repeated.
+
+Private HTML and JSON were built for each harness with the externs and cfgs
+from its Cargo test-profile compiler invocation. Direct benchmark Rustdoc
+through Cargo omitted the harness dependencies. The resulting inventories
+document all ordinary declarations in the shared module (59), Hyperlattice
+harness (8), Hyperlimit harness (11), Hypersolve harness (22), and Hypertri
+harness (12). The solver harness also includes all six Jacobian and five
+vertical-component support declarations.
+
+For the strict IEEE range entry, verified all 281 archive payloads at
+`8cea5233d`, the four mixed-corner mutation records and the ASan run of
+43,584 iterations. Read the byte decoder, point checks and width-specific
+range checks in `crates/hyperinterval/fuzz/fuzz_targets/strict_float.rs`
+alongside the exact GMP extrema and directed MPFR rounding in
+`crates/hyperinterval/tests/support/float_range_oracle.rs` and
+`crates/hyperinterval/tests/support/float_oracle.rs`. Documented finite
+quartets, unordered endpoints, zero-containing divisors, overflow and
+the short-input encoding. The current fuzz executable replayed all 253 archived
+corpus files and the four mutation witnesses. All 25 all-feature native float
+integration tests passed, including the 4,000 generated quartets per width.
+Private fuzz-target HTML and JSON, both affected Clippy targets and formatting
+passed. The fuzz inventory includes both generated width-specific checkers
+and docs on every named item. The final tracked inventory contains 4,651
+paths, including 3,057 Rust files. The owner waived full CI for this session.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Hypersolve retained-fuzz replay, 19 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 3 and 5 — charge deferred rational reduction before fractional powers”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
@@ -44218,8 +44288,8 @@ optional tangent-sign proofs, retained-range filters, and fallback after
 shared-component analysis in the rational and parallel-pair kernels.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
-the optional rational component in retained winding, PH speed selection on
-extended domains and generic circle-incidence multiplicity and tangent proofs. Check resource
+the optional rational component in retained winding and generic
+circle-incidence multiplicity and tangent proofs. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Follow other consumers
