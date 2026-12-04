@@ -2103,13 +2103,16 @@ mod retained_structural_pair_domain_regression {
     }
 }
 
+/// Regression witnesses for original-parallel orientation at stationary points, cusps and poles.
 mod incident_offset_cusp_side_regression {
     use super::*;
 
+    /// Form a fixture coordinate from small integers with a nonzero denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
+    /// Cubic whose left offset at distance two has a cusp at the upper endpoint.
     fn cusp_parallel() -> BezierParallel2 {
         CubicBezier2::new(
             pt!(0, 0),
@@ -2121,6 +2124,7 @@ mod incident_offset_cusp_side_regression {
         .unwrap()
     }
 
+    /// Replay the two opposite cusp-side orientations through finite and incident charts.
     #[test]
     fn incident_cusp_normal_side_survives_parameter_chart_reversal() {
         let parallel = cusp_parallel();
@@ -2227,6 +2231,151 @@ mod incident_offset_cusp_side_regression {
         }
     }
 
+    /// At the stationary endpoint of (t², 0), a zero offset has identity scale.
+    /// A distance whose equality to zero remains undecided cannot prove a stationary parallel.
+    #[test]
+    fn unresolved_identity_offset_keeps_the_stationary_sheet_undecided() {
+        let curve = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0))
+            .parallel_left(crate::test_support::terminally_unresolved_zero())
+            .unwrap();
+        let t = BezierParameter2::Exact(Real::zero());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let observed = crate::policy::resolve_certified_value(&policy, |p| {
+                let scalar = curve
+                    .parallel_derivative_scale_sign_at_exact(&Real::zero(), p)
+                    .unwrap();
+                let lifted = curve
+                    .parallel_derivative_scale_sign_from_polynomials(&t.clone().into(), p)
+                    .unwrap();
+                let selector = curve.derivative_scale_constraint(
+                    CurveResultantParameter::First,
+                    RealSign::Positive,
+                    Some(BezierParameterRayDirection2::Increasing),
+                );
+                let selected = selector
+                    .polynomials()
+                    .unwrap()
+                    .selected_at(&t, &t, p)
+                    .unwrap();
+                let negative = curve.derivative_scale_constraint(
+                    CurveResultantParameter::First,
+                    RealSign::Negative,
+                    None,
+                );
+                assert_eq!(
+                    negative
+                        .polynomials()
+                        .unwrap()
+                        .selected_at(&t, &t, p)
+                        .unwrap(),
+                    Classification::Decided(false)
+                );
+                (scalar, lifted, selected)
+            });
+            let expected = if policy == CurveContext::STRICT {
+                Classification::Uncertain(UncertaintyReason::RealSign)
+            } else {
+                Classification::Decided(RealSign::Positive)
+            };
+            assert_eq!(observed.value.0, expected);
+            assert_eq!(observed.value.1, expected);
+            assert_eq!(
+                observed.value.2,
+                expected.map(|sign| sign == RealSign::Positive)
+            );
+            assert_eq!(
+                observed.certainty,
+                if policy == CurveContext::STRICT {
+                    crate::CurveCertainty::Certified
+                } else {
+                    crate::CurveCertainty::Approximate512Consumed
+                }
+            );
+        }
+        assert_eq!(
+            curve
+                .parallel_derivative_scale_sign_at_exact(&Real::one(), &CurveContext::STRICT)
+                .unwrap(),
+            Classification::Decided(RealSign::Positive)
+        );
+    }
+
+    /// The denominator of X/W = -t²/(1-2t²) vanishes at the selected positive
+    /// root even though the homogeneous tangent numerator -2t is nonzero.
+    #[test]
+    fn lifted_normal_sheet_excludes_an_algebraic_source_pole() {
+        let parallel = RationalBezier2::try_new(
+            vec![pt!(0, 0), pt!(0, 0), pt!(1, 0)],
+            vec![Real::one(), Real::one(), -Real::one()],
+        )
+        .unwrap()
+        .parallel_left(Real::one())
+        .unwrap();
+        let polynomial = crate::test_support::decided_ok(
+            BezierParameterPolynomial::try_new_power_basis_with_policy(
+                vec![-Real::one(), Real::zero(), Real::from(2)],
+                &CurveContext::STRICT,
+            ),
+        );
+        let interval =
+            crate::test_support::decided_ok(BezierParameterInterval::try_new_with_policy(
+                q(1, 2),
+                Real::one(),
+                &CurveContext::STRICT,
+            ));
+        let pole = BezierParameter2::Algebraic(crate::test_support::decided_ok(
+            BezierAlgebraicParameter2::try_isolate_with_policy(
+                polynomial,
+                interval,
+                &CurveContext::STRICT,
+            ),
+        ));
+        let regular = BezierParameter2::Exact(q(1, 2));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_eq!(
+                parallel
+                    .parallel_derivative_scale_sign(&pole.clone().into(), &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::Boundary)
+            );
+            for axis in [
+                CurveResultantParameter::First,
+                CurveResultantParameter::Second,
+            ] {
+                let constraint =
+                    parallel.derivative_scale_constraint(axis, RealSign::Positive, None);
+                let selector = constraint.polynomials().unwrap();
+                let (first, second) = match axis {
+                    CurveResultantParameter::First => (&pole, &regular),
+                    CurveResultantParameter::Second => (&regular, &pole),
+                };
+                // At least one partition boundary must isolate the pole from a regular cell.
+                // The identically zero curvature polynomial alone cannot do so.
+                assert!(selector.boundary_polynomials().any(|boundary| {
+                    signed_bivariate_at_parameter_pair(boundary, first, second, &policy).unwrap()
+                        == Classification::Decided(RealSign::Zero)
+                        && matches!(
+                            signed_bivariate_at_parameter_pair(
+                                boundary, &regular, &regular, &policy
+                            )
+                            .unwrap(),
+                            Classification::Decided(RealSign::Positive | RealSign::Negative)
+                        )
+                }));
+                assert_eq!(
+                    selector.selected_at(first, second, &policy).unwrap(),
+                    Classification::Decided(false)
+                );
+                assert_eq!(
+                    selector.selected_at(&regular, &regular, &policy).unwrap(),
+                    Classification::Decided(true)
+                );
+            }
+        }
+    }
+
+    /// A one-sided limit distinguishes a regular-source cusp from an undefined normal
+    /// or a parallel that collapses along its entire support.
     #[test]
     fn incident_cusp_side_does_not_create_undefined_or_collapsed_tangents() {
         let stationary = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0))
@@ -2249,6 +2398,11 @@ mod incident_offset_cusp_side_regression {
         .parallel_left(Real::one())
         .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_eq!(
+                pole.parallel_derivative_scale_sign_at_exact(&Real::from(2), &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::Boundary)
+            );
             for side in [
                 BezierParameterRayDirection2::Decreasing,
                 BezierParameterRayDirection2::Increasing,

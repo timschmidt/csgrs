@@ -11804,14 +11804,15 @@ All 400 Interface workspace tests and doctests, both strict Clippy runs,
 formatting, the strict local zizmor audit and the release browser build passed.
 The optimized browser WASM validated at 10,660,425 bytes, and all workflow
 compression checks passed. This change affects verification and adds no
-production memory charge. The revisions are committed locally. A hosted run
-requires the pinned sibling commits on GitHub. Board timing and physical
+production memory charge. The archived run used local commits and recorded
+the sibling pins required by the hosted workflow. Board timing and physical
 hardware execution remain open. [Reproduction material and artifact hashes](docs/evidence-archive.tsv)
 
 ## Phase 7 finite-difference Jacobian memory reassessment
 
-The public Jacobian still returns −5 for a forward difference of `x²` with
-model value 1, context binding 3 and step 1. The expected value is 7.
+At `3cd22cc86` the public Jacobian returned −5 for a forward difference of
+`x²` with model value 1, context binding 3 and step 1. The later repair at
+`454550ae9` perturbs the context binding and returns the expected value of 7.
 Primary `3cd22cc86` documents the defect and how to supply the intended
 center. Its new public corpus checks 392 matrices on supported inputs,
 including independent fixed-variable bindings, and checks the typed
@@ -11824,8 +11825,8 @@ borrowed-center repair at `9268e4371` corrects the bad derivative with zero
 incremental or cumulative measured stack growth across 48 workload groups.
 Peak requested heap, allocation events and cleanup also matched. The linked
 native and WASM public clients passed their size caps, and the WASM repair
-passed 1,568 matrix entries in each of two fresh instances. Two independent
-gates keep the change on `interval-jacobian-borrowed-context-review`. The
+passed 1,568 matrix entries in each of two fresh instances. At the time, two independent
+gates kept this candidate on `interval-jacobian-borrowed-context-review`. The
 default measurement executable added 840 bytes of allocated RELRO padding;
 the trace-enabled weighted case was 4.22–5.15% slower across three cores in
 the reversed-order confirmation. No production memory allowance was charged.

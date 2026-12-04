@@ -6505,19 +6505,28 @@ pub(super) fn transform_parallel_pair_system_for_component_chart<'a>(
     }))
 }
 
+/// Controls which correspondences survive component discovery and whether the original
+/// contact curves must satisfy a normal-sheet selection at each candidate.
 #[derive(Clone, Copy)]
 pub(crate) enum ParameterComponentQuery2<'a> {
     /// Stop at the first selected component; contacts and other components
     /// are intentionally not enumerated after that point. Optional constraints
     /// select the original contact curves' normal sheets.
-    FirstComponent(Option<&'a [BezierParallelDerivativeConstraint2; 2]>),
+    FirstComponent(
+        /// Optional orientation predicates for the two original parallels in operand order.
+        Option<&'a [BezierParallelDerivativeConstraint2; 2]>,
+    ),
     /// Retain every finite or incident component together with residual contacts.
-    AllComponents(Option<&'a [BezierParallelDerivativeConstraint2; 2]>),
+    AllComponents(
+        /// Optional orientation predicates for the two original parallels in operand order.
+        Option<&'a [BezierParallelDerivativeConstraint2; 2]>,
+    ),
     /// Finite intersections retain every correspondence and residual contact.
     RetainFinite,
 }
 
 impl<'a> ParameterComponentQuery2<'a> {
+    /// Borrow the original parallel constraints supplied by a component query.
     pub(super) fn normal_constraints(self) -> Option<&'a [BezierParallelDerivativeConstraint2; 2]> {
         match self {
             Self::FirstComponent(constraints) | Self::AllComponents(constraints) => constraints,
@@ -6525,6 +6534,8 @@ impl<'a> ParameterComponentQuery2<'a> {
         }
     }
 
+    /// Omit both predicates when both requested signs are positive and the caller's
+    /// policy resolves both signed distances to zero. Preserve the enumeration mode.
     pub(super) fn without_identity_constraints(self, policy: &CurveContext) -> Self {
         let identity = self.normal_constraints().is_some_and(|constraints| {
             constraints.iter().all(|constraint| {
@@ -6546,10 +6557,15 @@ impl<'a> ParameterComponentQuery2<'a> {
 /// Polynomial sign evidence for the orientation of one original parallel.
 /// The center support's own derivative does not select the fillet normal.
 pub(crate) struct BezierParallelDerivativeConstraint2 {
+    /// Original contact curve whose offset orientation selects the fillet sheet.
     pub(in crate::bezier_offset) parallel: BezierParallel2,
+    /// Pair parameter belonging to that curve.
     pub(in crate::bezier_offset) axis: CurveResultantParameter,
+    /// Required derivative multiplier sign, positive or negative.
     pub(in crate::bezier_offset) expected: RealSign,
+    /// Incident parameter direction used to resolve a parallel cusp, when supplied.
     pub(in crate::bezier_offset) side: Option<BezierParameterRayDirection2>,
+    /// Shared result of deriving the sign polynomials, including any construction error.
     pub(in crate::bezier_offset) polynomials:
         OnceLock<CurveResult<BezierParallelDerivativePolynomials2>>,
 }
@@ -6571,6 +6587,7 @@ impl BezierParallelDerivativeConstraint2 {
             .map(|sign| sign == self.expected))
     }
 
+    /// Derive the coefficients once on the original axis and borrow them for repeated queries.
     pub(super) fn polynomials(&self) -> CurveResult<&BezierParallelDerivativePolynomials2> {
         match self.polynomials.get_or_init(|| {
             self.parallel
@@ -6582,41 +6599,73 @@ impl BezierParallelDerivativeConstraint2 {
     }
 }
 
+/// Univariate orientation predicates embedded on one axis of a parameter pair.
+/// A structurally zero offset uses the constant signs of the identity map.
+/// The formulas below use the source parameter. On an incident chart each
+/// polynomial clears its own power of the positive chart denominator 1 − x,
+/// preserving its sign for x < 1. The endpoint x = 1 represents infinity.
 pub(super) struct BezierParallelDerivativePolynomials2 {
+    /// Axis carrying every nonconstant coefficient.
     pub(super) axis: CurveResultantParameter,
+    /// Signed left distance, retained to distinguish an identity offset at zero speed.
     pub(super) offset_distance: Real,
+    /// Original rational denominator on this axis, used to exclude poles before sheet replay.
+    pub(super) source_weight: Option<BivariatePolynomial>,
+    /// Squared homogeneous tangent numerator S, equal to squared source speed times W⁴.
     pub(super) speed_squared: BivariatePolynomial,
+    /// K = d W² (H′ₓ Hᵧ − H′ᵧ Hₓ) for tangent numerator H and weight W.
     pub(super) signed_curvature: BivariatePolynomial,
+    /// K² − S³, whose sign selects the scale only after checking the unsquared sign of K.
     pub(super) cusp_norm: BivariatePolynomial,
+    /// Requested positive or negative orientation relative to the source traversal.
     pub(super) expected: RealSign,
+    /// Direction in the current parameter chart for one-sided replay at a cusp.
     pub(super) side: Option<BezierParameterRayDirection2>,
 }
 
 impl BezierParallelDerivativePolynomials2 {
-    pub(super) fn boundary_polynomials(&self) -> [&BivariatePolynomial; 3] {
+    /// Partition candidates at zeros of the orientation predicates before replaying their signs.
+    pub(super) fn boundary_polynomials(&self) -> impl Iterator<Item = &BivariatePolynomial> {
         [&self.speed_squared, &self.signed_curvature, &self.cusp_norm]
+            .into_iter()
+            .chain(&self.source_weight)
     }
 
+    /// Select the requested sheet at this pair. At zero source speed only the identity
+    /// offset can select a positive sheet. At a regular-source cusp an incident direction
+    /// selects the one-sided sign using strict polynomial derivatives.
     pub(super) fn selected_at(
         &self,
         first: &BezierParameter2,
         second: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        if real_sign(&self.offset_distance, policy) == Some(RealSign::Zero) {
+        let distance_sign = real_sign(&self.offset_distance, policy);
+        if distance_sign == Some(RealSign::Zero) {
             return Ok(Classification::Decided(self.expected == RealSign::Positive));
         }
         let sign =
             |polynomial| signed_bivariate_at_parameter_pair(polynomial, first, second, policy);
-        match sign(&self.speed_squared)? {
-            Classification::Decided(RealSign::Positive) => {}
-            Classification::Decided(RealSign::Zero) => return Ok(Classification::Decided(false)),
-            Classification::Decided(RealSign::Negative) => {
-                return Err(CurveError::Topology(
-                    "parallel source speed squared was certified negative".into(),
-                ));
+        let speed = decided!(sign(&self.speed_squared)?, Ok);
+        if speed == RealSign::Negative {
+            return Err(CurveError::Topology(
+                "parallel source speed squared was certified negative".into(),
+            ));
+        }
+        if let Some(weight) = &self.source_weight
+            && decided!(sign(weight)?, Ok) == RealSign::Zero
+        {
+            return Ok(Classification::Decided(false));
+        }
+        if speed == RealSign::Zero {
+            // Neither possible stationary result selects a negative sheet.
+            if self.expected == RealSign::Negative {
+                return Ok(Classification::Decided(false));
             }
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+            return Ok(
+                stationary_parallel_scale(&self.offset_distance, distance_sign)
+                    .map(|scale| scale == self.expected),
+            );
         }
         let scale =
             parallel_derivative_scale_from_curvature_sign(sign(&self.signed_curvature)?, || {
@@ -6670,6 +6719,8 @@ impl BezierParallelDerivativePolynomials2 {
         .map(|scale| scale == self.expected))
     }
 
+    /// Substitute the pair charts and transport an incident direction through the original
+    /// axis mapping. Return None if substitution fails or that direction cannot be transported.
     pub(super) fn in_charts(
         &self,
         first: ParameterComponentChart2<'_>,
@@ -6711,6 +6762,10 @@ impl BezierParallelDerivativePolynomials2 {
             axis: self.axis,
             side,
             offset_distance: self.offset_distance.clone(),
+            source_weight: match &self.source_weight {
+                Some(weight) => Some(transform(weight)?),
+                None => None,
+            },
             speed_squared: transform(&self.speed_squared)?,
             signed_curvature: transform(&self.signed_curvature)?,
             cusp_norm: transform(&self.cusp_norm)?,
@@ -6719,24 +6774,35 @@ impl BezierParallelDerivativePolynomials2 {
     }
 }
 
+/// Output of selecting component cells in one chart pair. First-component queries
+/// may return as soon as one positive-length correspondence has been proved.
 pub(super) struct ParameterComponentSelection2 {
+    /// Positive-length correspondences on the retained parameter domains, including incident charts.
     pub(super) components: Vec<CurveParameterComponent2>,
+    /// Finite overlap records carrying the branch correspondence back to the source parameters.
     pub(super) component_overlaps: Vec<BezierParameterComponentOverlap2>,
+    /// Selected parameter pairs mapped from component events to the two source axes.
     pub(super) selected_pairs: Vec<BezierParallelIntersectionParameterPair2>,
+    /// Isolated closed-boundary contacts retaining their exact source parameter evidence.
     pub(super) retained_contacts: Vec<BezierParallelPairIntersectionContact2>,
 }
 
 impl ParameterComponentSelection2 {
+    /// True when either representation contains a positive-length correspondence.
     pub(super) fn has_components(&self) -> bool {
         !self.components.is_empty() || !self.component_overlaps.is_empty()
     }
 }
 
+/// Shared compact charts and the intervals each still owns after subtracting any finite owner.
 pub(super) type RetainedComponentDomains2 = (
     Arc<[ComponentParameterChart2; 2]>,
     [Vec<ComponentParameterInterval2>; 2],
 );
 
+/// Materialize both charts and their owned intervals once for this chart pair. The caller
+/// keeps the slot local to one discovery. An unresolved endpoint or construction error
+/// returns before publication, so the slot remains available for another attempt.
 pub(super) fn retained_component_domains<'a>(
     slot: &'a std::cell::OnceCell<RetainedComponentDomains2>,
     charts: [ParameterComponentChart2<'_>; 2],

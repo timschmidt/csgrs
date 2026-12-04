@@ -1,3 +1,5 @@
+//! Integer oracle shared by the finite line-route regression and its fuzz target.
+
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
     CornerLookaheadJoinClass, FeedPathElement, LinePathSegment, LookaheadFeedPlanningLimits,
@@ -7,17 +9,27 @@ use hyperpath::{
 use hyperreal::{Real, RealSign};
 use hypersolve::{CandidateCertificationReport, CertifiedCandidateStatus, ConstraintKind};
 
+/// Connected planar line route with integral lengths and caller limits at every node.
 struct Path {
+    /// Vertices in traversal order, including both endpoints.
     points: Vec<(i64, i64)>,
+    /// Positive Euclidean lengths, one per line segment.
     lengths: Vec<i64>,
+    /// Quarter-turn indices relative to the chosen integer frame, one per segment.
     directions: Vec<u8>,
+    /// Caller feed ceilings in vertex order.
     caps: Vec<i64>,
+    /// Radius associated with each interior join.
     radii: Vec<i64>,
+    /// Positive feed ceiling shared by every span.
     global: i64,
+    /// Positive acceleration magnitude used for braking and corner limits.
     acceleration: i64,
 }
 
 impl Path {
+    /// Decode a three-byte header and up to six complete two-byte edges. A missing header
+    /// or first edge yields no route. Both allowed frames have exact integral segment lengths.
     fn decode(data: &[u8]) -> Option<Self> {
         let (&[flags, limits, entry], tail) = data.split_first_chunk()?;
         let mut p = Self {
@@ -46,6 +58,7 @@ impl Path {
         Some(p)
     }
 
+    /// Reverse traversal together with every node limit, turning direction and join radius.
     fn reverse(&mut self) {
         self.points.reverse();
         self.directions.reverse();
@@ -57,6 +70,7 @@ impl Path {
         self.radii.reverse();
     }
 
+    /// Classify adjacent quarter-turn indices as straight through, a reversal or a right-angle turn.
     fn join(&self, j: usize) -> CornerLookaheadJoinClass {
         match self.directions[j].abs_diff(self.directions[j + 1]) {
             0 => CornerLookaheadJoinClass::StraightThrough,
@@ -65,6 +79,9 @@ impl Path {
         }
     }
 
+    /// Compute each squared node feed from every local ceiling and its route distance. Verify
+    /// the forward pass, the planned schedule and replay before and after replacing one feed.
+    /// Return the original squared feeds for comparison under traversal reversal.
     fn check(&self, edit: u8, policy: PredicatePolicy) -> Vec<i64> {
         let point = |(x, y): (i64, i64)| Point2::new(x.into(), y.into());
         let lines: Vec<_> = self
@@ -177,6 +194,8 @@ impl Path {
         original
     }
 
+    /// Verify span and corner rows in order against integer squared speeds, including violation
+    /// signs, first failed span and the aggregate feasibility result.
     fn check_report(&self, report: &LookaheadFeedScheduleReport, speeds: &[i64]) {
         assert_eq!(report.spans.len(), self.lengths.len());
         assert_eq!(report.corners.joins.len(), self.radii.len());
@@ -248,6 +267,7 @@ impl Path {
     }
 }
 
+/// Iterate span proof statuses followed by join proof statuses in certificate order.
 fn statuses(
     report: &LookaheadFeedScheduleReport,
 ) -> impl Iterator<Item = &CertifiedCandidateStatus> {
@@ -259,13 +279,16 @@ fn statuses(
         .flat_map(|cert| cert.rows.iter().map(|row| &row.status))
 }
 
+/// Require the nonnegative square root of the independently computed squared speed.
 fn check_speed(speed: &Real, sq: i64) {
     assert!(speed >= &Real::zero());
     assert_eq!(speed * speed, Real::from(sq));
 }
 
+/// Row label, predicate kind, signed residual and whether the candidate satisfies it.
 type ExpectedRow = (&'static str, ConstraintKind, Real, bool);
 
+/// Build an upper-bound expectation from its signed excess, accepting equality.
 fn upper_row(name: &'static str, excess: i64) -> ExpectedRow {
     (
         name,
@@ -275,6 +298,7 @@ fn upper_row(name: &'static str, excess: i64) -> ExpectedRow {
     )
 }
 
+/// Recover the unsquared feed residual while deciding its sign by the integral squared comparison.
 fn cap_row(name: &'static str, squared_speed: i64, maximum: i64) -> ExpectedRow {
     (
         name,
@@ -284,6 +308,8 @@ fn cap_row(name: &'static str, squared_speed: i64, maximum: i64) -> ExpectedRow 
     )
 }
 
+/// Check row counts, order, kind, exact radical residual and certified status. Return true
+/// when every independently specified row is satisfied.
 fn check_rows(report: &CandidateCertificationReport, expected: &[ExpectedRow]) -> bool {
     let satisfied = expected.iter().filter(|row| row.3).count();
     assert_eq!(report.certified_satisfied_rows, satisfied);
@@ -327,6 +353,8 @@ fn check_rows(report: &CandidateCertificationReport, expected: &[ExpectedRow]) -
     satisfied == expected.len()
 }
 
+/// Exercise each decodable route in both traversal directions under the policy in the header.
+/// Require their planned squared feeds to agree after restoring node order.
 pub fn check(data: &[u8]) {
     let Some(mut path) = Path::decode(data) else {
         return;

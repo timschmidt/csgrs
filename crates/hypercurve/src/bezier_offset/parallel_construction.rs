@@ -1153,6 +1153,25 @@ pub(super) fn parameter_polynomial_side_sign(
     Ok(Classification::Decided(RealSign::Zero))
 }
 
+/// At zero source speed the identity offset retains multiplier +1. A nonzero offset
+/// has no regular source tangent here and uses the zero marker for side replay.
+/// An unresolved sign can still carry an independent proof that the distance is nonzero.
+pub(super) fn stationary_parallel_scale(
+    distance: &Real,
+    distance_sign: Option<RealSign>,
+) -> Classification<RealSign> {
+    match distance_sign {
+        Some(RealSign::Zero) => Classification::Decided(RealSign::Positive),
+        Some(_) => Classification::Decided(RealSign::Zero),
+        None if distance.zero_status() == ZeroKnowledge::NonZero => {
+            Classification::Decided(RealSign::Zero)
+        }
+        None => crate::policy::classification_after_work(Classification::Uncertain(
+            UncertaintyReason::RealSign,
+        )),
+    }
+}
+
 /// On a regular source, sign(1-d*kappa) is sign(S^(3/2)+K).
 /// K>=0 needs no squared equation; K<0 reverses sign(K^2-S^3).
 pub(super) fn parallel_derivative_scale_from_curvature_sign(

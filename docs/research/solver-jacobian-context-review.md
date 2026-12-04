@@ -1,5 +1,12 @@
 # Solver Jacobian context review
 
+The repair at `454550ae9` uses the current context binding for each perturbed
+column. The rebound-square regression expects 7, and the weighted regression
+expects 14. The resource and timing measurements below belong to the earlier
+candidate revisions. [Current Jacobian regressions](../../crates/hypersolve/src/jacobian_tests.rs)
+
+## Initial investigation
+
 The required phase-7 review of `hypersolve/src/jacobian.rs` found a public
 forward-difference bug at `557a349f9`. For `x²`, model value `1`, context value
 `3`, and step `1`, the implementation returns `-5` instead of `7`: it evaluates
@@ -127,6 +134,6 @@ symbol. A fixed coordinate can be rebound independently and still alter the
 derivative of another coordinate. Free and unused columns preserve IEEE signed
 zero for negative steps, and fixed columns retain positive zero. Restoring all
 authored bindings, forcing every zero positive and perturbing a fixed column
-each failed the new tests. Public documentation gives the reproducible
+each failed the new tests. The documentation at that revision gave the reproducible
 free-coordinate defect and the model/context update that supplies the intended
 center. [Raw measurements and reproduction material](../evidence-archive.tsv)

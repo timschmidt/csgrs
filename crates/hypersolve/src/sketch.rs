@@ -13220,7 +13220,8 @@ impl SketchSolveProblem {
     }
 }
 
-/// Retain the sign check lost when squaring a radius for distance membership.
+/// Retain the unsquared circle radius for candidate replay. Squared incidence also
+/// holds for a negative radius; this guard admits zero and rejects negative bindings.
 fn circle_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchResidualForm {
     SketchResidualForm {
         kind: SketchResidualFormKind::NonnegativeCircleRadius,
@@ -13230,7 +13231,8 @@ fn circle_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchR
     }
 }
 
-/// Retain the unsquared positive radius obligation of a circle tangency row.
+/// Retain the unsquared radius of a circle used for tangency. The exact-proof row
+/// requires a positive candidate binding to give the circle a regular tangent.
 fn positive_circle_radius_form(
     radius: Expr,
     strategy: SketchResidualStrategy,
@@ -13243,7 +13245,8 @@ fn positive_circle_radius_form(
     }
 }
 
-/// Expose the unsquared arc radius that must be strictly positive at replay.
+/// Retain the unsquared arc radius for candidate replay. A zero-radius candidate
+/// can satisfy squared incidence while having no circular tangent or sweep.
 fn positive_arc_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchResidualForm {
     SketchResidualForm {
         kind: SketchResidualFormKind::PositiveArcRadius,
@@ -13253,7 +13256,8 @@ fn positive_arc_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> S
     }
 }
 
-/// Record strict positivity of one direction in the coordinates used by the constraint.
+/// Retain squared length in the plane used by the constraint. Candidate replay
+/// checks strict positivity there, including when a spatial direction projects to zero.
 fn direction_guard_form(
     direction: &[Expr; 2],
     strategy: SketchResidualStrategy,
@@ -13266,7 +13270,8 @@ fn direction_guard_form(
     }
 }
 
-/// Retain the denominator expression as a strict positivity obligation for the metric strategy.
+/// Retain one supporting line’s squared length before clearing a distance denominator.
+/// Replay requires a positive value for each support at the candidate coordinates.
 fn support_guard_form(
     squared_length: Expr,
     strategy: SketchResidualStrategy,
@@ -13411,7 +13416,8 @@ fn expr_cube(value: Expr) -> Expr {
 }
 
 /// Evaluate both planar coordinates in the cubic Bernstein basis. The caller supplies the
-/// parameter domain.
+/// parameter domain. Outside the unit interval the same expression evaluates the polynomial
+/// extension of the span.
 fn cubic_bezier_point2_exprs(
     p0: &[Expr; 2],
     p1: &[Expr; 2],

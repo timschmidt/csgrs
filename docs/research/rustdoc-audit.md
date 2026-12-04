@@ -43180,13 +43180,106 @@ registrations in the native test binary and inspected their docs and the fixture
 helper in a separate private test build with those four harness attributes
 removed. The 15 inventory-tool tests and workspace formatting check passed.
 
+## Original-parallel orientation and sketch candidate guards
+
+Reviewed `ParameterComponentQuery2` through `retained_component_domains`
+in `crates/hypercurve/src/bezier_offset/parallel_components.rs`, including the
+two query payloads, chart direction reversal, one-sided replay and retained
+interval ownership. The two charts and their intervals publish together after
+all endpoint comparisons succeed. Traced
+construction and scalar/selected-parameter replay in
+`crates/hypercurve/src/bezier_offset/parallel.rs` and sign predicates in
+`crates/hypercurve/src/bezier_offset/parallel_construction.rs`. The original
+source selects the contact normal even when the center support differs.
+
+Two regressions exercise P6, P8, P9 and the source-domain obligations for
+generated geometry. For the straight quadratic `(t², 0)` at its stationary
+endpoint, a signed distance whose equality to zero was undecided gave a zero
+multiplier under strict replay. The identity offset has multiplier +1 there.
+Scalar, parameter-polynomial and component selection now preserve the
+undecided strict result. The approximate policy can resolve the fixture with
+a terminal receipt. At a regular point on this straight source the multiplier
+is positive independently of the signed distance.
+
+The second witness uses `X/W = −t²/(1−2t²)` at the selected positive root of
+`2t²−1`. Its tangent numerator is nonzero at the pole. The original
+parameter-polynomial replay returned a positive multiplier. Nonidentity
+rational parallels now check the denominator before classifying orientation.
+Component selectors carry its polynomial through chart substitutions, split
+at its roots and exclude a proved pole on either parameter axis. The formal
+identity multiplier alone does not certify source-domain membership. Both
+witnesses are retained in `crates/hypercurve/src/bezier_offset/regression_tests.rs`.
+
+Reviewed `circle_radius_form` through `arc_tangency_branch_sign` in
+`crates/hypersolve/src/sketch.rs`. Traced candidate replay of the original
+radius, measured or projected directions and each supporting line denominator.
+The G2 expressions compare signed curvature after length scaling. C2
+compares both derivatives in the supplied parameterizations. The cubic
+polynomials also evaluate on extended parameters. Both native and WASI runs
+passed the 27 sketch guard and cubic-domain tests, the seven fixed Jacobian
+projection tests and the two public finite-difference tests. Six native
+Jacobian unit tests checked rebound coordinates and failure paths.
+
+Reviewed the locked sibling sources and finite-difference memory entries in
+`INTERVAL_REFACTOR_PROGRESS.md` and reconciled the historical defect in
+`docs/research/solver-jacobian-context-review.md` with repair `454550ae9`.
+Verified all 38 source-policy and 212 Jacobian memory payloads against
+their archived SHA-256 manifests. All nine locked target graphs replayed
+on the three pinned checkouts and their seven lockfiles matched the archive
+afterward. Four current sibling audit tests passed. The 48 archived
+borrowed-center groups matched on stack, allocation events, requested peak,
+returned and post-drop bytes. The trace-enabled weighted medians were 4.22%,
+5.15% and 4.96% slower on the three archived cores. These describe the
+candidate at the measured revision. No timing or hardware campaign was rerun.
+
+The four cusp-side tests and three normal-constraint and rational sheet
+regressions passed on native and WASI. The scalar residual pole control,
+ten component construction and transport tests, thirteen analytic-region
+tests and 34 stationary-fillet tests passed on native. Both strict and
+approximate runs compared the round offset of a stationary fillet with
+the independent expected region. Strict Clippy passed for the Hypercurve
+and Hypersolve library and test targets. Warning-denied private HTML built for both libraries. The
+four Hypercurve source ranges contained 41 named authored items with
+prose and the sketch range contained 48, in both all-feature native and
+minimal WASI private Rustdoc JSON. Checked all four expanded test
+registrations and all seven documented items in the incident-cusp module
+in a private test-source rendering with those four harness attributes
+removed. Workspace formatting and the 15 Rustdoc inventory tests passed.
+
+Reviewed the lookahead schedule equivalence section of
+`INTERVAL_REFACTOR_PROGRESS.md`, the complete regression
+`crates/hyperpath/tests/schedule_equivalence.rs`, its integer oracle
+`crates/hyperpath/tests/support/schedule_equivalence.rs`, the target
+`crates/hyperpath/fuzz/fuzz_targets/schedule_equivalence.rs` and its six
+binary seeds. The oracle forms every squared speed bound from a local
+ceiling and the distance to the requested node. It checks each signed
+residual and proof status, then replaces a feed and replays the schedule.
+All 256 flag, turn and edit cases and the six seeds passed on native and
+WASI. The standalone fuzz executable also replayed the six original files.
+
+Verified all 88 archived payload digests at `2a41d70cb` and the matching
+26,406-row transcript hashes. The eight recorded workload groups matched
+on requested heap and increased from 12,232 to 12,552 whole-call stack
+bytes in the candidate. The original sanitizer campaigns and size
+measurements are historical. Clippy passed for the integration and fuzz targets.
+Cargo’s direct test-target Rustdoc invocation omitted the Hyperpath library
+dependency. Rendering the same test source with the test compiler’s dependency
+arguments and removing the two harness attributes produced private HTML and
+JSON with all 24 named authored items documented. Checked both compiler test
+registrations and the generated fuzz callback and its oracle adapter. The
+fuzz target’s private Rustdoc JSON contained prose on all 22 named source
+items it emitted.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 14 locked sibling sources and linked consumers”.
-Continue the sequential sketch source review at `circle_radius_form`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 3 finite dyadic scalar maps”.
+Continue the sequential sketch source review at `ProjectedPointDistanceExprs`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `ParameterComponentQuery2`. Follow normal-sheet selection for zero and unresolved signed distances. Check lazy rational-pair contact storage and whether a temporarily strict or bounded first read can retain an incomplete result after its scope ends. Check resource
+at `select_axis_parameter_components_on_chart`. Follow `RationalBezierIntersectionContext::contacts_ref` from the retained
+`PreparedRationalPair` through `replay_intersection_candidate_set`. Test
+whether a temporarily strict or bounded first read can retain an incomplete
+result after its scope ends. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

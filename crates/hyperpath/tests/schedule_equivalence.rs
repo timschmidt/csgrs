@@ -1,6 +1,10 @@
+//! Public lookahead schedule checks on connected straight spans with independently known lengths.
+
+/// Shared route decoder, all-node speed oracle and certificate checks.
 #[path = "support/schedule_equivalence.rs"]
 mod oracle;
 
+/// Exercise the 256 combinations of orientation flags, turns and feed-edit selectors.
 #[test]
 fn caller_caps_corner_limits_and_reachability_survive_route_reversal() {
     for orientation in 0..4 {
@@ -16,6 +20,7 @@ fn caller_caps_corner_limits_and_reachability_survive_route_reversal() {
     }
 }
 
+/// Replay the six checked-in fuzz seeds through the same forward and reversed route checks.
 #[test]
 fn retained_equivalence_corpus() {
     let seeds: &[&[u8]] = &[

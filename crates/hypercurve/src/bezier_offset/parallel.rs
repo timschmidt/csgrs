@@ -5797,12 +5797,16 @@ impl BezierParallel2 {
         )
     }
 
+    /// Replay the sign of the derivative multiplier at the retained parameter. A zero
+    /// distance has formal identity scale. Otherwise a rational source requires a
+    /// nonzero denominator, including where its homogeneous tangent numerator vanishes.
     pub(super) fn parallel_derivative_scale_sign_from_polynomials(
         &self,
         parameter: &CurveParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
+        let distance_sign = real_sign(self.distance(), policy);
+        if distance_sign == Some(RealSign::Zero) {
             return Ok(Classification::Decided(RealSign::Positive));
         }
         let source = self.source_power_basis()?;
@@ -5810,19 +5814,19 @@ impl BezierParallel2 {
         let speed_squared = parallel_speed_squared_polynomial(differential);
         let signed_curvature =
             parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
-        match parameter.polynomial_sign(&speed_squared, policy)? {
-            Classification::Decided(RealSign::Positive) => {}
-            Classification::Decided(RealSign::Zero) => {
-                return Ok(Classification::Decided(RealSign::Zero));
-            }
-            Classification::Decided(RealSign::Negative) => {
-                return Err(CurveError::Topology(
-                    "parallel source speed squared was certified negative".into(),
-                ));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
+        let speed = decided!(parameter.polynomial_sign(&speed_squared, policy)?, Ok);
+        if speed == RealSign::Negative {
+            return Err(CurveError::Topology(
+                "parallel source speed squared was certified negative".into(),
+            ));
+        }
+        if let Some(weight) = source.weight
+            && decided!(parameter.polynomial_sign(weight, policy)?, Ok) == RealSign::Zero
+        {
+            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+        }
+        if speed == RealSign::Zero {
+            return Ok(stationary_parallel_scale(self.distance(), distance_sign));
         }
         parallel_derivative_scale_from_curvature_sign(
             parameter.polynomial_sign(&signed_curvature, policy)?,
@@ -5836,6 +5840,8 @@ impl BezierParallel2 {
         )
     }
 
+    /// Bind an original contact curve to one axis of a parameter pair. The caller requests
+    /// a positive or negative multiplier and may supply a side for a cusp contact.
     pub(crate) fn derivative_scale_constraint(
         &self,
         axis: CurveResultantParameter,
@@ -5852,6 +5858,8 @@ impl BezierParallel2 {
         }
     }
 
+    /// Embed the source denominator and orientation predicates on the selected pair axis.
+    /// A structurally zero distance uses constant identity predicates without differentiation.
     pub(super) fn derivative_scale_polynomials(
         &self,
         axis: CurveResultantParameter,
@@ -5864,6 +5872,7 @@ impl BezierParallel2 {
         if self.distance().zero_status() == hyperreal::ZeroKnowledge::Zero {
             return Ok(BezierParallelDerivativePolynomials2 {
                 offset_distance: self.distance().clone(),
+                source_weight: None,
                 speed_squared: BivariatePolynomial::new(vec![vec![Real::one()]]),
                 signed_curvature: BivariatePolynomial::new(vec![vec![Real::zero()]]),
                 cusp_norm: BivariatePolynomial::new(vec![vec![-Real::one()]]),
@@ -5892,6 +5901,7 @@ impl BezierParallel2 {
         };
         Ok(BezierParallelDerivativePolynomials2 {
             offset_distance: self.distance().clone(),
+            source_weight: source.weight.map(|weight| lift(weight.to_vec())),
             speed_squared: lift(speed),
             signed_curvature: lift(curvature),
             cusp_norm: lift(norm),
@@ -6057,7 +6067,8 @@ impl BezierParallel2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
+        let distance_sign = real_sign(self.distance(), policy);
+        if distance_sign == Some(RealSign::Zero) {
             return Ok(Classification::Decided(RealSign::Positive));
         }
         let source = self.source_power_basis()?;
@@ -6067,28 +6078,34 @@ impl BezierParallel2 {
         let tangent_derivative_x = Real::eval_poly(&differential.tangent_derivative_x, parameter);
         let tangent_derivative_y = Real::eval_poly(&differential.tangent_derivative_y, parameter);
         let speed_squared = &tangent_x * &tangent_x + &tangent_y * &tangent_y;
-        match real_sign(&speed_squared, policy) {
-            Some(RealSign::Positive) => {}
-            Some(RealSign::Zero) => return Ok(Classification::Decided(RealSign::Zero)),
+        let speed = match real_sign(&speed_squared, policy) {
             Some(RealSign::Negative) => {
                 return Err(CurveError::Topology(
                     "parallel source speed squared was certified negative".into(),
                 ));
             }
+            Some(sign) => sign,
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
-        let curvature_cross =
-            &tangent_derivative_x * &tangent_y - &tangent_derivative_y * &tangent_x;
-        let mut signed_curvature = curvature_cross * self.distance();
-        if let Some(weight) = source.weight {
-            let weight = Real::eval_poly(weight, parameter);
-            match real_sign(&weight, policy) {
+        };
+        let weight = source
+            .weight
+            .map(|weight| Real::eval_poly(weight, parameter));
+        if let Some(weight) = &weight {
+            match real_sign(weight, policy) {
                 Some(RealSign::Positive | RealSign::Negative) => {}
                 Some(RealSign::Zero) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                 }
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
+        }
+        if speed == RealSign::Zero {
+            return Ok(stationary_parallel_scale(self.distance(), distance_sign));
+        }
+        let curvature_cross =
+            &tangent_derivative_x * &tangent_y - &tangent_derivative_y * &tangent_x;
+        let mut signed_curvature = curvature_cross * self.distance();
+        if let Some(weight) = weight {
             signed_curvature = signed_curvature * &weight * weight;
         }
         match real_sign(&signed_curvature, policy) {
