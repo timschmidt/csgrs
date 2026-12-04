@@ -370,3 +370,278 @@ fn a_quotient_degree_limit_preserves_the_general_incidence_projection() {
         );
     }
 }
+
+/// Once the base specializes to 1/2, the selected positive root of u² = 1/2
+/// still needs native bisections. Denying the last one must stop publication.
+#[test]
+fn represented_base_refinement_keeps_the_native_work_denial() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+
+    let half = fraction(1, 2);
+    let base = BezierAlgebraicParameter2::try_isolate(
+        BezierParameterPolynomial::try_new_power_basis(vec![-half.clone(), Real::one()]).unwrap(),
+        BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+    )
+    .unwrap();
+    let authority = BezierAlgebraicSelectedFiberAuthority2::new(
+        BivariatePolynomial::new(vec![
+            vec![Real::zero(), Real::zero(), Real::one()],
+            vec![Real::from(-1)],
+        ]),
+        base,
+        &CurveContext::STRICT,
+    );
+    assert_eq!(
+        authority.retained_parameter_refined(64),
+        BezierParameter2::Exact(half.clone())
+    );
+    let selected = authority.parameter(IsolatedRootInterval {
+        lower: Real::zero(),
+        upper: Real::one(),
+        exact_root: None,
+        distinct_root_count: 1,
+    });
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let reference = with_budget(WorkBudget::UNLIMITED, || {
+            selected.refined(8, &policy).unwrap()
+        });
+        let Classification::Decided(reference_root) = reference.result.unwrap() else {
+            panic!("positive square root");
+        };
+        let budget = WorkBudget {
+            refinements: reference.usage.refinements.checked_sub(1).unwrap(),
+            ..WorkBudget::UNLIMITED
+        };
+        let limited = with_budget(budget, || {
+            assert_eq!(
+                selected.refined(8, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(limited.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Classification::Decided(retry) = selected.refined(8, &policy).unwrap() else {
+            panic!("unrestricted retry");
+        };
+        assert_eq!(retry.root(), reference_root.root());
+        let (lo, hi) = retry.isolating_bounds();
+        assert_eq!(lo, &fraction(181, 256));
+        assert_eq!(hi, &fraction(182, 256));
+    }
+}
+
+/// The bounded quotient norm must stop on work denial even when its general
+/// fallback could immediately establish that the candidate set is empty.
+#[test]
+fn reduced_fiber_projection_preserves_denial_on_a_rootless_fiber() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+
+    let alpha = BezierParameter2::Algebraic(retained(base()));
+    let equation = BivariatePolynomial::new(vec![vec![Real::one(), Real::zero(), Real::one()]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let project = || {
+            selected_parameter_fiber_parameters(
+                &equation,
+                &alpha,
+                8,
+                2,
+                &CurveParameterRange2::unit(),
+                &policy,
+            )
+            .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            #[cfg(feature = "dispatch-trace")]
+            let blocked = {
+                hyperreal::dispatch_trace::reset();
+                let value = hyperreal::dispatch_trace::with_recording(project);
+                let trace = hyperreal::dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count(
+                        "hypercurve",
+                        "algebraic-selected-fiber-projection",
+                        "general-resultant-fallback"
+                    ),
+                    0
+                );
+                value
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let blocked = project();
+            assert!(
+                matches!(
+                    blocked,
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ),
+                "{blocked:?}"
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        assert!(
+            matches!(project(), Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) if roots.is_empty())
+        );
+    }
+}
+
+/// At α² = 1/2 the fiber has isolated roots α and 2. At α² = 1/8
+/// the same equation vanishes on the whole ray. The full base norm is zero in both cases.
+#[test]
+fn a_foreign_vertical_component_keeps_the_selected_finite_and_exterior_roots() {
+    let x2 = |k: i32| vec![-fraction(1, k), Real::zero(), Real::one()];
+    let polynomial =
+        BezierParameterPolynomial::try_new_power_basis(polynomial_multiply(&x2(2), &x2(8)))
+            .unwrap();
+    let content = bivariate_outer_product(&x2(8), &[Real::one()]);
+    let repeated = bivariate_multiply(&content, &content);
+    let diagonal =
+        BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![Real::from(-1)]]);
+    let two = bivariate_outer_product(&[Real::one()], &[Real::from(-2), Real::one()]);
+    let incidence = bivariate_multiply(&repeated, &bivariate_multiply(&diagonal, &two));
+    let range = CurveParameterRange2::unit();
+    let anchor = Real::one();
+    for wide in [false, true] {
+        let interval = if wide {
+            (Real::zero(), fraction(1, 2))
+        } else {
+            (fraction(1, 2), Real::one())
+        };
+        let alpha = BezierAlgebraicParameter2::try_isolate(
+            polynomial.clone(),
+            BezierParameterInterval::try_new(interval.0, interval.1).unwrap(),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (quotient_limit, resultant_limit) in [(4, 0), (0, 32)] {
+                let finite = algebraic_selected_fiber_parameters_with_resultant_limit(
+                    &incidence,
+                    &alpha,
+                    resultant_limit,
+                    quotient_limit,
+                    &range,
+                    &policy,
+                )
+                .unwrap();
+                if wide {
+                    assert!(
+                        matches!(
+                            finite,
+                            Classification::Decided(
+                                BezierAlgebraicFiberProjection2::IdenticallyZero
+                            )
+                        ),
+                        "{finite:?}"
+                    );
+                } else {
+                    let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(
+                        finite_roots,
+                    )) = finite
+                    else {
+                        panic!("selected finite roots: {finite:?}")
+                    };
+                    assert_eq!(finite_roots.len(), 1);
+                    assert_eq!(
+                        finite_roots[0]
+                            .cmp_by_refinement_with_policy(
+                                &BezierParameter2::Algebraic(alpha.clone()),
+                                &policy
+                            )
+                            .unwrap(),
+                        Classification::Decided(std::cmp::Ordering::Equal)
+                    );
+                }
+                let domain = CurveParameterDomain2::new(
+                    &range,
+                    Some(BezierParameterRay2 {
+                        anchor: &anchor,
+                        direction: BezierParameterRayDirection2::Increasing,
+                        barrier: None,
+                    }),
+                );
+                let outcome = crate::policy::resolve_certified_operation(&policy, |p| {
+                    algebraic_selected_fiber_parameters_with_incident_ray(
+                        &incidence,
+                        &alpha,
+                        domain,
+                        resultant_limit,
+                        quotient_limit,
+                        p,
+                    )
+                })
+                .unwrap();
+                assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
+                if wide {
+                    assert!(matches!(
+                        outcome.value,
+                        Classification::Decided(BezierAlgebraicFiberProjection2::IdenticallyZero)
+                    ));
+                } else {
+                    let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
+                        outcome.value
+                    else {
+                        panic!(
+                            "foreign vertical component hid isolated roots: {:?}",
+                            outcome.value
+                        )
+                    };
+                    assert_eq!(roots.len(), 2);
+                    for (root, expected) in roots.iter().zip([
+                        BezierParameter2::Algebraic(alpha.clone()),
+                        BezierParameter2::Exact(Real::from(2)),
+                    ]) {
+                        assert_eq!(
+                            root.cmp_by_refinement_with_policy(&expected, &policy)
+                                .unwrap(),
+                            Classification::Decided(std::cmp::Ordering::Equal)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// On opposite sides of 1/2, p = t − 1/2 changes sign. At speeds 2 and 3,
+/// p − p/2 and p − 2p have opposite signs, while p(1 + 2 + 3 − 6) vanishes.
+#[test]
+fn positive_and_inverse_speeds_retain_the_selected_branch() {
+    let p = BivariatePolynomial::new(vec![vec![-fraction(1, 2), Real::one()]]);
+    let negative = bivariate_scale(p.clone(), &Real::from(-1));
+    let expression = BezierAlgebraicCuspTwoTermExpression2 {
+        rational: p.clone(),
+        radical: negative.clone(),
+    };
+    let two_normal = BezierParallelTwoNormalExpression2 {
+        rational: p.clone(),
+        center: p.clone(),
+        candidate: p,
+        product: negative,
+    };
+    let four = BivariatePolynomial::new(vec![vec![Real::from(4)]]);
+    let nine = BivariatePolynomial::new(vec![vec![Real::from(9)]]);
+    for (upper, inverse, positive) in [
+        (false, RealSign::Negative, RealSign::Positive),
+        (true, RealSign::Positive, RealSign::Negative),
+    ] {
+        let point = selected(base(), incidence(1, false), upper);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                [
+                    point.radical_sum_sign(&expression, &four, &policy).unwrap(),
+                    point
+                        .square_root_sum_sign(&expression, &four, &policy)
+                        .unwrap(),
+                    point
+                        .two_normal_sum_sign(&two_normal, &four, &nine, &policy)
+                        .unwrap(),
+                ]
+            });
+            assert_eq!(outcome.certainty(), crate::CurveCertainty::Certified);
+            assert_eq!(
+                outcome.certified().unwrap(),
+                [inverse, positive, RealSign::Zero].map(Classification::Decided)
+            );
+        }
+    }
+}

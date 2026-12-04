@@ -42134,19 +42134,82 @@ Rustdoc. The Hypercurve selected-fiber implementation file has attached docs on
 all 42 emitted named items in this configuration. The index contains 4,648
 tracked paths including 3,055 Rust paths after fixture consolidation.
 
+## Selected-fiber projection, work denial and chamfer replay
+
+| Reviewed source | Scope and evidence |
+| --- | --- |
+| `crates/hypercurve/src/bezier_offset/fiber_sign.rs` | Reviewed projection onto finite cells and incident rays, candidate membership, local root refinement, dependent sign predicates, transverse and subresultant certificates, and the positive and reciprocal speed expressions. Documented the range envelope, selected versus common components, positive-speed prerequisites and where opposite signs require a squared comparison. |
+| `crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs` | Reviewed both local branches, reducible base selectors, repeated equations, policy and budget transitions. Added exact fixtures for false fiber-wide classification, denied specialization and fallback, and branch-dependent radical signs. |
+| `crates/hypersolve/tests/dense_proposal_steps.rs` | Reviewed all nine public solver regressions against the dense proposal, inverse BFGS update, stopping criteria and projected displacement. They distinguish unrepresentable active values from nonbinding bounds, and preserve the evaluated rows on terminal failure. |
+| `crates/hypersolve/tests/selected_chamfer_enclosure.rs` | Reviewed the complete integration target, its embedded graph, shared decoder, policy counter, child selection and output checks. Documented the private fixture items and local constants. The child verifies the original field, strict signs, zero-budget refusal, retry and bounds before emitting its completion record. |
+
+On `f23e1ee28`, a zero global norm caused the incident projection to return a
+whole fiber for a selected base with two isolated solutions. The regression uses
+`(x² − 1/2)(x² − 1/8) = 0` and
+`(x² − 1/8)²(u − x)(u − 2) = 0`. The positive root of the first factor gives
+one finite root and one exterior root. The positive root of the second gives
+the whole fiber. Both selected base intervals run through quotient and general
+resultant schedules under both policies. Exact first-coordinate content
+division preserves the target-only factor and its exterior root. This repair
+concerns degenerate projections with certifiable axis factors.
+
+Two other regressions distinguish exhausted attempts from completed roots.
+A former general-resultant fallback ran after its quotient promotion was denied.
+Specializing the base to exactly 1/2 also used to publish a purported refinement
+after denial of the final native bisection. The unrestricted retry recovers the
+positive root of `u² = 1/2` in [181/256, 182/256]. The radical tests sign
+`p − p/2`, `p − 2p` and `p(1 + 2 + 3 − 6)` on opposite sides of a branch
+separator with certified receipts.
+
+The original chamfer parent accepted a successful empty replay driver. Rebuilding
+the test with `HYPERSOLVE_REPLAY_DRIVER=/bin/true` reproduced that false pass.
+The repaired parent rejects it and accepts the fresh native child. The fixture
+checks [−15/16, −7/8] after four refinements and verifies shared field identity.
+
+Reviewed the unsigned, oriented and workplane-projected angle arms of
+`SketchSolveProblem::lower_constraint` in `crates/hypersolve/src/sketch.rs`.
+The unsigned proof requires equal squared cosines, compatible dot-product
+signs and four strictly positive squared lengths. The oriented proofs use
+collinearity and a strictly positive dot product of the angle vectors. The
+projected proof also replays the unit quaternion. Seven angle-domain tests and
+three public smoke tests passed, including candidate rebinding and invalid handles.
+
+Reviewed the trace materialization entry of `INTERVAL_REFACTOR_PROGRESS.md`.
+Verified the archived 917-file digest and recomputed all 184 account dispositions
+from their metric rows. Batch sorting failed 68 of 92 accounts and increased
+requested peak by up to 228,688 bytes. Incremental aggregation failed 88 of 92
+and increased requested traffic by up to 8,328 bytes. Corrected the historical
+peak unit. All ten current Hyperreal trace tests passed, including ordered
+snapshots, merging equal labels and clearing the collector.
+
+The 13 Hypercurve fiber-sign tests passed on native and WASI Preview 1. The
+native selected-fiber filter passed 62 with the existing end-to-end benchmark
+ignored. Both image consumer targets passed all 29 cases, including native
+replay. The all-feature private library HTML and JSON built with warnings denied.
+The JSON contained attached documentation on all 44 named items emitted for
+the selected-fiber sign implementation. Hypercurve's library totals in that
+configuration are 6,689/12,583 declarations, 93/173 explicit trait members
+and 0/1,656 derived members with directly attached documentation.
+
+All ten Hypersolve dense-proposal and chamfer cases passed on native and in the
+WASI guest, with the native parent covering subprocess launch. Checked all ten
+expanded libtest registrations and rendered their functions as private HTML and
+JSON from temporary copies with only the test markers removed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “trace materialization tradeoffs and regression coverage”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `EqualAngleLines2`. Consult earlier per-family reviews alongside the current implementation.
-Continue the Hypercurve private audit in the selected-fiber sign and refinement
-implementation. Check operation boundaries when a terminal-qualified result
+`INTERVAL_REFACTOR_PROGRESS.md` at “trace key storage and event-time qualification”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedParallelLines3`. Consult earlier per-family reviews alongside the current implementation.
+Continue the Hypercurve audit at the compact incident-ray endpoint comparisons
+and strict-to-terminal fallback paths for correlated pairs. Exercise denied or
+undecided order before a candidate is discarded. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers
 of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/dense_proposal_steps.rs` and
-`crates/hypersolve/tests/selected_chamfer_enclosure.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/selected_polynomial_normalization.rs` and
+`crates/hypersolve/tests/symbolic_inequality_jacobian.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

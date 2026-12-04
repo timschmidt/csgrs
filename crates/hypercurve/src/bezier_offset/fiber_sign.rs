@@ -68,11 +68,19 @@ pub(super) fn selected_fiber_square_root_polynomial_is_identically_zero(
     Ok(Classification::Decided(true))
 }
 
+/// Zero set of a projected two-normal equation after selecting the center branch.
 pub(super) enum SelectedParallelEquationProjection2 {
-    Candidates(Vec<BezierAlgebraicSelectedFiberParameter2>),
+    /// Isolated target roots that still require unsquared branch replay.
+    Candidates(
+        /// Selected singletons from the finite range and any incident extension.
+        Vec<BezierAlgebraicSelectedFiberParameter2>,
+    ),
+    /// Every target parameter satisfies this equation at the selected center.
     IdenticallyZero,
 }
 
+/// Isolate candidate contacts over one selected center, including any open incident ray.
+/// Remove duplicates in the finite range and propagate undecided domain membership.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn selected_parallel_normal_positive_dimensional_projection(
     circle: &BezierParallelTwoNormalExpression2,
@@ -152,6 +160,9 @@ pub(super) fn selected_parallel_normal_positive_dimensional_projection(
     )
 }
 
+/// Reduce a two-normal equation on a regular target cell. A polynomial speed uses the
+/// positive sheet at an interior point. Project the remaining branch equations to distinguish
+/// finite candidates, coincidence and unresolved degeneracy before contact replay.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn parallel_normal_positive_dimensional_projection(
     circle: &BezierParallelTwoNormalExpression2,
@@ -310,6 +321,8 @@ pub(super) fn parallel_normal_positive_dimensional_projection(
     }
 }
 
+/// Enumerate a fiber in the finite range envelope. Specialize a represented base directly
+/// and try the bounded quotient norm first for an isolated algebraic base.
 pub(super) fn selected_parameter_fiber_parameters(
     incidence: &BivariatePolynomial,
     parameter: &BezierParameter2,
@@ -378,6 +391,52 @@ pub(crate) fn selected_fiber_parameters(
                 policy,
             )
         }
+    }
+}
+
+/// Resolve a zero norm at the selected first coordinate. A vertical component
+/// may belong to a different root of the same defining polynomial. A zero
+/// first-axis content value proves the whole target fiber is present. Otherwise
+/// divide out exactly that content, keeping all target factors and their powers.
+fn selected_fiber_without_vertical_content(
+    incidence: &BivariatePolynomial,
+    cusp: &BezierAlgebraicParameter2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<Option<BivariatePolynomial>>> {
+    let report = extract_bivariate_polynomial_system_axis_factors(incidence, incidence);
+    match report.status {
+        BivariatePolynomialAxisFactorStatus::ZeroSystem => {
+            return Ok(Classification::Decided(None));
+        }
+        BivariatePolynomialAxisFactorStatus::BudgetExhausted => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        BivariatePolynomialAxisFactorStatus::UnsupportedCoefficient => {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        }
+        BivariatePolynomialAxisFactorStatus::Reduced if report.first_parameter_factor.len() > 1 => {
+        }
+        _ => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
+    }
+    let factor = report.first_parameter_factor;
+    let base = BezierParameter2::Algebraic(cusp.clone());
+    let sign = decided!(
+        policy
+            .strict_predicate_pass(|| signed_coefficients_at_parameter(&factor, &base, policy))?,
+        Ok
+    );
+    if sign == RealSign::Zero {
+        return Ok(Classification::Decided(None));
+    }
+    let divisor = bivariate_outer_product(&factor, &[Real::one()]);
+    match divide_bivariate_polynomial_exact(incidence, &divisor) {
+        Some(residual) => Ok(Classification::Decided(Some(residual))),
+        None if hypersolve::work_budget::exhaustion().is_some() => Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        )),
+        None => Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
     }
 }
 
@@ -458,6 +517,19 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
         .iter()
         .all(|coefficient| real_sign(coefficient, policy) == Some(RealSign::Zero))
     {
+        if let Some(residual) = decided!(
+            selected_fiber_without_vertical_content(incidence, cusp, policy)?,
+            Ok
+        ) {
+            return algebraic_selected_fiber_parameters_with_incident_ray(
+                &residual,
+                cusp,
+                domain,
+                max_resultant_degree,
+                max_quotient_degree,
+                policy,
+            );
+        }
         return Ok(Classification::Decided(
             BezierAlgebraicFiberProjection2::IdenticallyZero,
         ));
@@ -810,6 +882,9 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
     Ok(Classification::Decided(Some(parameters)))
 }
 
+/// Project into the finite range envelope with the caller’s resultant degree limit.
+/// On degree overflow, try the bounded quotient norm. Filter conjugate candidates by
+/// selected-fiber root counts or individual membership proofs before returning them.
 pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -905,6 +980,28 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
                 return Ok(Classification::Decided(
                     BezierAlgebraicFiberProjection2::Parameters(Vec::new()),
                 ));
+            }
+            if full_fiber.status == AlgebraicFiberRootCountStatus::Counted
+                && full_fiber
+                    .distinct_root_count
+                    .is_some_and(|count| count > 0)
+            {
+                match selected_fiber_without_vertical_content(incidence, cusp, policy)? {
+                    Classification::Decided(Some(residual)) => {
+                        return algebraic_selected_fiber_parameters_with_resultant_limit(
+                            &residual,
+                            cusp,
+                            max_resultant_degree,
+                            max_quotient_degree,
+                            range,
+                            policy,
+                        );
+                    }
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    _ => {}
+                }
             }
             return Ok(Classification::Decided(
                 BezierAlgebraicFiberProjection2::Degenerate,
@@ -1299,8 +1396,8 @@ pub(super) fn algebraic_selected_parameters_from_norm(
 /// then rejects norm roots contributed only by conjugate roots. The same
 /// unsquared polynomial is both incidence and predicate, so one correlated
 /// replay proves selected-fiber membership without the general resultant plus
-/// batched Sturm pass. Any degenerate or undecided quotient falls back to that
-/// complete authority.
+/// batched Sturm pass. An inconclusive quotient permits the bounded general
+/// resultant. Work denial terminates the attempt.
 pub(super) fn algebraic_selected_reduced_fiber_parameters(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -1317,6 +1414,9 @@ pub(super) fn algebraic_selected_reduced_fiber_parameters(
     )
 }
 
+/// Try the bounded quotient norm first. Replay unselected norm candidates against the
+/// original incidence. An inconclusive projection or sign permits the general resultant
+/// within its separate degree limit. Resource denial terminates the attempt.
 pub(super) fn algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -1363,6 +1463,9 @@ pub(super) fn algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
                 BezierAlgebraicFiberProjection2::Parameters(candidates),
             ));
         }
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
+        }
         Classification::Decided(ResultantParameterProjection::Degenerate)
         | Classification::Uncertain(_) => {
             #[cfg(feature = "dispatch-trace")]
@@ -1393,6 +1496,9 @@ pub(super) fn algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
         )? {
             Classification::Decided(RealSign::Zero) => retained.push(candidate),
             Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(_) => {
                 return algebraic_selected_fiber_parameters_with_resultant_limit(
                     incidence,
@@ -1410,6 +1516,9 @@ pub(super) fn algebraic_selected_reduced_fiber_parameters_with_resultant_limit(
     ))
 }
 
+/// Check one projected candidate against the selected first coordinate. For an algebraic
+/// target its isolator must separate a single root of a projection containing all selected
+/// fiber roots. Under that condition a fiber root in the isolator identifies the candidate.
 pub(super) fn algebraic_selected_fiber_contains_parameter(
     incidence: &BivariatePolynomial,
     cusp_parameter: &BezierParameter2,
@@ -1488,6 +1597,9 @@ pub(super) fn algebraic_selected_fiber_contains_parameter(
     }
 }
 
+/// Sign a query using the incidence and the two selected parameter isolators. Equal
+/// selectors allow diagonal substitution. Otherwise try the independent sign and refine
+/// the parameter box before comparing common-fiber roots within the target isolator.
 pub(crate) fn algebraic_selected_correlated_predicate_sign(
     incidence: &BivariatePolynomial,
     predicate: &BivariatePolynomial,
@@ -1603,11 +1715,9 @@ pub(crate) fn algebraic_selected_correlated_predicate_sign(
     }
 }
 
-/// Refines one exact root retained directly in a selected algebraic fiber.
-///
-/// The returned interval continues to name a root of `incidence(t, u)` over
-/// the already selected `t = alpha`; it is deliberately not converted into a
-/// univariate norm whose degree multiplies by the degree of `alpha`.
+/// Specialize the incidence at a represented base and bind the target to its existing
+/// singleton interval under strict predicates. A stored exact target can be returned
+/// directly. An identically zero specialization contradicts singleton evidence.
 pub(super) fn selected_fiber_parameter_at_exact_retained(
     incidence: &BivariatePolynomial,
     retained: &Real,
@@ -1648,6 +1758,9 @@ pub(super) fn selected_fiber_parameter_at_exact_retained(
     .map(BezierParameter2::Algebraic))
 }
 
+/// Narrow the certified singleton over its selected base. A represented base allows native
+/// univariate refinement. An algebraic base shares a local-field refiner across its roots.
+/// Both routes propagate work denial and preserve the original selection on retry.
 pub(super) fn algebraic_selected_fiber_root_interval_refined(
     authority: &BezierAlgebraicSelectedFiberAuthority2,
     root: &IsolatedRootInterval,
@@ -1659,6 +1772,11 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
     }
     let incidence = &authority.data.incidence;
     let retained_parameter = authority.retained_parameter_refined(refinement_steps.max(64));
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let BezierParameter2::Algebraic(retained_parameter) = retained_parameter else {
         let BezierParameter2::Exact(retained_parameter) = retained_parameter else {
             unreachable!()
@@ -1673,6 +1791,11 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
                     return Ok(Classification::Uncertain(reason));
                 }
             };
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         return Ok(Classification::Decided(match parameter {
             BezierParameter2::Exact(root) => IsolatedRootInterval {
                 lower: root.clone(),
@@ -1751,7 +1874,7 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
 
 /// Signs a polynomial at one root retained locally over `Q(alpha)`.
 ///
-/// Strict Bernstein boxes decide every separated nonzero value. Exact
+/// Strict Bernstein boxes can certify nonzero values. Exact
 /// common-fiber counting decides zero without a primitive element. Only the
 /// final 512-step equality query may consume APPROXIMATE_512; STRICT continues
 /// exact isolation without treating that schedule as a mathematical bound.
@@ -2041,6 +2164,8 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
     }
 }
 
+/// Require matching retained base selectors before treating two fiber roots as dependent
+/// on the same algebraic value. Incompatible selectors are a topology error.
 pub(super) fn validate_selected_fiber_pair_base(
     first: &BezierAlgebraicSelectedFiberParameter2,
     second: &BezierAlgebraicSelectedFiberParameter2,
@@ -2508,6 +2633,9 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants(
     })
 }
 
+/// In the enclosing strict predicate pass, specialize degrees at the selected source
+/// and test the first nonzero subresultant in the image variable. A known incidence
+/// binds source and image directly. Otherwise use the image’s base-dependent equation.
 pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_strict(
     source: &BezierAlgebraicSelectedFiberParameter2,
     image: &BezierAlgebraicSelectedFiberParameter2,
@@ -2837,6 +2965,8 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
     }
 }
 
+/// Sign A + B√S at two correlated roots with S strictly positive. Opposite signs require
+/// a magnitude comparison. The caller may supply a proof that its squared difference vanishes.
 pub(super) fn algebraic_selected_fiber_pair_square_root_sum_sign(
     source: &BezierAlgebraicSelectedFiberParameter2,
     image: &BezierAlgebraicSelectedFiberParameter2,
@@ -2865,6 +2995,8 @@ pub(super) fn algebraic_selected_fiber_pair_square_root_sum_sign(
     })
 }
 
+/// Substitute the selected source and image speed polynomials on their respective axes
+/// into the rational, single-speed and product terms of the two-normal equation.
 pub(super) fn collapse_two_normal_polynomial_speeds(
     expression: &BezierParallelTwoNormalExpression2,
     source_speed: &[Real],
@@ -2885,6 +3017,9 @@ pub(super) fn collapse_two_normal_polynomial_speeds(
     )
 }
 
+/// Return a polynomial square root with strictly positive value at the selected parameter
+/// when available. A zero speed is a boundary uncertainty. Use across a whole cell
+/// requires a separate proof that its speed never vanishes there.
 pub(super) fn positive_polynomial_speed_at(
     speed_squared: &[Real],
     parameter: &CurveParameter2,
@@ -2914,6 +3049,9 @@ pub(super) fn positive_polynomial_speed_at(
     Ok(Classification::Decided(Some(speed)))
 }
 
+/// Sign the rational, source-speed, image-speed and product terms at two correlated
+/// roots with positive squared speeds. Collapse polynomial speeds when possible.
+/// A certified projected root can supply squared-magnitude equality after sign checks.
 pub(super) fn algebraic_selected_fiber_pair_two_normal_sum_sign(
     source: &BezierAlgebraicSelectedFiberParameter2,
     image: &BezierAlgebraicSelectedFiberParameter2,
@@ -3024,6 +3162,8 @@ pub(super) fn algebraic_selected_fiber_pair_two_normal_sum_sign(
     )
 }
 
+/// Sign A + B/√S for a selected fiber singleton with S strictly positive. Opposite
+/// term signs require comparing A²S with B² on the same selected branch.
 pub(super) fn algebraic_selected_fiber_root_radical_sum_sign(
     authority: &BezierAlgebraicSelectedFiberAuthority2,
     expression: &BezierAlgebraicCuspTwoTermExpression2,
@@ -3062,7 +3202,7 @@ pub(super) fn algebraic_selected_fiber_root_radical_sum_sign(
     })
 }
 
-/// Signs `A + B*sqrt(S)` at one root retained in `Q(alpha)`.
+/// Signs `A + B*sqrt(S)` at a selected real root over `Q(alpha)` for strictly positive S.
 ///
 /// This is the positive-speed counterpart of
 /// [`algebraic_selected_fiber_root_radical_sum_sign`], whose expression uses
@@ -3174,6 +3314,8 @@ pub(super) fn algebraic_selected_fiber_root_two_normal_sum_sign(
     })
 }
 
+/// Sign A + B/√S using the cusp incidence to retain the candidate branch. The
+/// caller establishes positive S. Opposite signs require the sign of A²S − B².
 pub(super) fn algebraic_cusp_correlated_radical_sum_sign(
     incidence: &BivariatePolynomial,
     expression: &BezierAlgebraicCuspTwoTermExpression2,
@@ -3261,5 +3403,6 @@ pub(super) fn algebraic_cusp_independent_radical_sum_sign(
     })
 }
 
+/// Branch, conjugate, radical-sign and resource regression fixtures.
 #[cfg(test)]
 mod tests;

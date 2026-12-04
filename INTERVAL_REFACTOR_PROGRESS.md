@@ -10801,7 +10801,7 @@ repository budget, whitespace and the new archive manifest row.
 Two isolated collector alternatives complete 828 native controls with exact
 independent outputs and 736 full comparisons. All nine owner tests and strict
 owner/consumer Clippy checks pass for each source. Batch sorting fails 68 of 92
-local accounts, including about 229 KiB peak growth with heavily aliased labels.
+local accounts, including 228,688 bytes of requested peak growth with heavily aliased labels.
 Incremental sorted aggregation fails 88 accounts: peak never grows in this
 corpus, but traffic grows by up to 8,328 requested bytes and new reallocations
 remain. Both are rejected; prior charges and allowances are unchanged. See the
