@@ -6223,6 +6223,8 @@ fn algebraic_point_linear_numerator(
     )
 }
 
+/// Sign a query on two retained cusp-point selectors. Shared selectors permit diagonal
+/// substitution. Independent selectors try strict box separation before algebraic replay.
 fn selected_bivariate_parameter_pair_sign(
     polynomial: &BivariatePolynomial,
     first: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -6240,12 +6242,15 @@ fn selected_bivariate_parameter_pair_sign(
             policy,
         );
     }
-    if let Some(sign) = bivariate_parameter_pair_strict_sign_by_refinement(
-        polynomial,
-        first.retained_parameter(),
-        second.retained_parameter(),
-        policy,
-    )? {
+    if let Some(sign) = decided!(
+        bivariate_parameter_pair_strict_sign_by_refinement(
+            polynomial,
+            first.retained_parameter(),
+            second.retained_parameter(),
+            policy,
+        )?,
+        Ok
+    ) {
         return Ok(Classification::Decided(sign));
     }
     signed_bivariate_at_parameter_pair(

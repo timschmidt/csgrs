@@ -2337,6 +2337,9 @@ pub(super) fn positive_recursive_projective_point(
     }
 }
 
+/// Decide whether every coefficient in the third variable vanishes at the two retained
+/// parameters. A nonzero coefficient suffices to disprove the identity. Each coefficient
+/// first uses a strict box and may require algebraic sign replay.
 pub(super) fn selected_trivariate_third_axis_is_identically_zero(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -2359,12 +2362,15 @@ pub(super) fn selected_trivariate_third_axis_is_identically_zero(
                 })
                 .collect(),
         );
-        let sign = if let Some(sign) = bivariate_parameter_pair_strict_sign_by_refinement(
-            &coefficient,
-            first_parameter,
-            second_parameter,
-            policy,
-        )? {
+        let sign = if let Some(sign) = decided!(
+            bivariate_parameter_pair_strict_sign_by_refinement(
+                &coefficient,
+                first_parameter,
+                second_parameter,
+                policy,
+            )?,
+            Ok
+        ) {
             Classification::Decided(sign)
         } else {
             signed_bivariate_at_parameter_pair(

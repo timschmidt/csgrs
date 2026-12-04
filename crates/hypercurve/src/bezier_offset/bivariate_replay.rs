@@ -2,9 +2,14 @@
 
 use super::*;
 
+/// Exercise denial, retry and reuse of rational cofactor evidence.
 #[cfg(test)]
 mod budget_tests;
 
+/// Build the squared contact equations and unsquared side selectors for two nonzero
+/// normal offsets. Supplied tangent fields override the source derivatives. The unit-chart
+/// path checks finite sources and regular fields and may prove disjoint bounds. Extended
+/// domains require separate weight and regularity checks at each candidate.
 pub(super) fn parallel_pair_equation_system_with_tangent_fields(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -196,6 +201,8 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
     )))
 }
 
+/// Evaluate a sign from an admitted parameter pair, either directly or by substitution
+/// through its validated rational lift. The lift index belongs to this system’s report.
 pub(super) fn signed_bivariate_for_replay(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -231,6 +238,8 @@ pub(super) fn signed_bivariate_for_replay(
     }
 }
 
+/// Try strict separation on the two isolators before consuming the pair’s replay evidence.
+/// A box meeting zero can still give a decided sign through the selected lift.
 pub(super) fn signed_bivariate_for_replay_or_parameter_box(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -239,12 +248,15 @@ pub(super) fn signed_bivariate_for_replay_or_parameter_box(
     parameter_lifts: &[Option<CurveIntersectionParameterLiftReport>; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    if let Some(sign) = bivariate_parameter_pair_strict_sign_by_refinement(
-        polynomial,
-        first_parameter,
-        second_parameter,
-        policy,
-    )? {
+    if let Some(sign) = decided!(
+        bivariate_parameter_pair_strict_sign_by_refinement(
+            polynomial,
+            first_parameter,
+            second_parameter,
+            policy,
+        )?,
+        Ok
+    ) {
         return Ok(Classification::Decided(sign));
     }
     let replayed = signed_bivariate_for_replay(
@@ -258,6 +270,8 @@ pub(super) fn signed_bivariate_for_replay_or_parameter_box(
     Ok(replayed)
 }
 
+/// Sign a shared query at a pair admitted by two systems. Try the parameter box, then
+/// the first system’s replay and, when that is inconclusive, the second system’s replay.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn signed_bivariate_for_either_replay(
     polynomial: &BivariatePolynomial,
@@ -269,12 +283,15 @@ pub(super) fn signed_bivariate_for_either_replay(
     second_lifts: &[Option<CurveIntersectionParameterLiftReport>; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    if let Some(sign) = bivariate_parameter_pair_strict_sign_by_refinement(
-        polynomial,
-        first_parameter,
-        second_parameter,
-        policy,
-    )? {
+    if let Some(sign) = decided!(
+        bivariate_parameter_pair_strict_sign_by_refinement(
+            polynomial,
+            first_parameter,
+            second_parameter,
+            policy,
+        )?,
+        Ok
+    ) {
         return Ok(Classification::Decided(sign));
     }
     let first = signed_bivariate_for_replay(
@@ -285,7 +302,7 @@ pub(super) fn signed_bivariate_for_either_replay(
         first_lifts,
         policy,
     )?;
-    if matches!(first, Classification::Decided(_)) {
+    if first.is_decided() || first.is_resource_failure() {
         return Ok(first);
     }
     let second = signed_bivariate_for_replay(
@@ -299,6 +316,7 @@ pub(super) fn signed_bivariate_for_either_replay(
     Ok(second)
 }
 
+/// Multiply two known nonzero signs by comparing their orientations.
 pub(super) fn multiply_nonzero_signs(first: RealSign, second: RealSign) -> RealSign {
     debug_assert!(first != RealSign::Zero && second != RealSign::Zero);
     if first == second {
@@ -308,6 +326,8 @@ pub(super) fn multiply_nonzero_signs(first: RealSign, second: RealSign) -> RealS
     }
 }
 
+/// Check the unsquared side conditions for a point on a candidate common component
+/// using its two parameter selectors directly. The squared contact equations are prerequisites.
 pub(super) fn parallel_pair_component_selected_at(
     system: &BezierParallelPairEquationSystem2,
     first_parameter: &BezierParameter2,
@@ -327,6 +347,10 @@ pub(super) fn parallel_pair_component_selected_at(
     )
 }
 
+/// Test the branch of a solution to the squared offset equations. Weight, cross and
+/// projection signs recover the orientations of the two offsets. For parallel tangents,
+/// the signed normal separation distinguishes the remaining candidates. A zero weight or
+/// undefined normal excludes a pair. Contradictory projection evidence is a topology error.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn parallel_pair_selected_branch(
     system: &BezierParallelPairEquationSystem2,
@@ -448,6 +472,9 @@ pub(super) fn parallel_pair_selected_branch(
     ))
 }
 
+/// Form the tangent-orthogonality and squared-distance equations for a normal offset
+/// against a rational curve. Clearing weights admits candidates requiring denominator,
+/// regularity and normal-side replay.
 pub(super) fn parallel_rational_intersection_equations(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
@@ -489,6 +516,9 @@ pub(super) fn parallel_rational_intersection_equations(
     )
 }
 
+/// Form the signed orientation selector for a nonzero offset and a rational target.
+/// Multiplication by both homogeneous weights restores the displacement orientation.
+/// A positive value selects the prescribed side at a regular contact.
 pub(super) fn parallel_rational_selected_branch(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
@@ -522,6 +552,8 @@ pub(super) fn parallel_rational_selected_branch(
     )
 }
 
+/// Return the product of squared weights, positive precisely where both rational charts
+/// have nonzero denominators.
 pub(super) fn rational_pair_defined_selector(
     first_weight: &[Real],
     second_weight: &[Real],
@@ -532,6 +564,8 @@ pub(super) fn rational_pair_defined_selector(
     )
 }
 
+/// Select the component guard using the supplied sign of the offset distance. At zero
+/// distance only chart definedness is required here. Otherwise use the normal-side selector.
 pub(super) fn parallel_rational_component_branch(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
@@ -547,18 +581,36 @@ pub(super) fn parallel_rational_component_branch(
     }
 }
 
+/// Outcome of replaying two independently projected candidates in their source system.
+/// Copies carry the variant, axis and map index. Equality and debug formatting use
+/// those fields. The referenced map belongs to the caller’s report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum BivariateParameterPairReplay {
+    /// The selected pair fails the equations or a defined rational lift.
     Rejected,
+    /// The pair is admitted and subsequent predicates use its two parameter selectors.
     Direct,
-    LinearLift(CurveResultantParameter, usize),
+    /// A cofactor map identifies the other coordinate from the retained selector.
+    LinearLift(
+        /// Axis retained by the rational map.
+        CurveResultantParameter,
+        /// Index into that axis’s completed map report.
+        usize,
+    ),
 }
 
+/// Reuse cofactor maps across candidate pairs of a single ordered bivariate system.
+/// The default cache has two empty slots and builds its first report on demand.
 #[derive(Default)]
 pub(crate) struct BivariateParameterPairReplayCache {
+    /// Reports indexed by retained coordinate, first then second. Denied builds remain retryable.
     pub(in crate::bezier_offset) parameter_lifts: [Option<CurveIntersectionParameterLiftReport>; 2],
 }
 
+/// Test a candidate pair from both coordinate projections of one equation system.
+/// Try direct signs, local common-root counts in both orientations, then rational cofactor
+/// lifts. The projection isolators must separate the respective candidates. Reuse the
+/// axis caches only for the same ordered equations and construction configuration.
 pub(super) fn replay_bivariate_parameter_pair(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -704,6 +756,9 @@ pub(crate) fn replay_projected_bivariate_parameter_pair(
     .map(|replay| replay != BivariateParameterPairReplay::Rejected))
 }
 
+/// Replay both squared contact equations, then require a positive normal-side selector.
+/// A rejected pair or negative side gives no contact. A zero selector contradicts the
+/// regular-contact premise.
 pub(super) fn replay_parallel_rational_contact_pair(
     orthogonality: &BivariatePolynomial,
     distance_relation: &BivariatePolynomial,
@@ -752,6 +807,9 @@ pub(super) fn replay_parallel_rational_contact_pair(
     )
 }
 
+/// Test both equations on a selected pair. A nonzero sign excludes the pair. If one
+/// equation vanishes and depends on a single axis, its polynomial remainder may decide
+/// the other sign. Acceptance requires two zero signs.
 pub(super) fn bivariate_pair_satisfies_system(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -761,6 +819,11 @@ pub(super) fn bivariate_pair_satisfies_system(
 ) -> CurveResult<Classification<bool>> {
     let first_sign =
         signed_bivariate_at_parameter_pair(first, first_parameter, second_parameter, policy)?;
+    if let Classification::Uncertain(reason) = first_sign
+        && reason.is_resource_failure()
+    {
+        return Ok(Classification::Uncertain(reason));
+    }
     if matches!(
         first_sign,
         Classification::Decided(RealSign::Positive | RealSign::Negative)
@@ -769,6 +832,11 @@ pub(super) fn bivariate_pair_satisfies_system(
     }
     let mut second_sign =
         signed_bivariate_at_parameter_pair(second, first_parameter, second_parameter, policy)?;
+    if let Classification::Uncertain(reason) = second_sign
+        && reason.is_resource_failure()
+    {
+        return Ok(Classification::Uncertain(reason));
+    }
     if matches!(
         second_sign,
         Classification::Decided(RealSign::Positive | RealSign::Negative)
@@ -823,6 +891,8 @@ pub(super) fn bivariate_pair_satisfies_system(
     }
 }
 
+/// Try a nonconstant single-axis equation as a modulus, inspecting the first axis first.
+/// Its remainder agrees with the target on the equation’s zero set.
 pub(super) fn reduce_bivariate_by_single_axis_equation(
     vanishing: &BivariatePolynomial,
     target: &BivariatePolynomial,
@@ -851,6 +921,9 @@ pub(super) fn reduce_bivariate_by_single_axis_equation(
     Ok(Classification::Decided(None))
 }
 
+/// Match the proposed second selector with the rational image of the retained one.
+/// A decided comparison identifies or rejects a pair. Return the map index on a match
+/// so later signs can replay the same denominator and parameter orientation.
 pub(super) fn parameter_pair_matches_linear_lift(
     report: &CurveIntersectionParameterLiftReport,
     retained_parameter: &BezierParameter2,
@@ -902,6 +975,9 @@ pub(super) fn parameter_pair_matches_linear_lift(
     Ok(Classification::Uncertain(blocker))
 }
 
+/// Count common roots over one algebraic base within the other projection’s isolator.
+/// A positive count identifies the candidate only because its projection separates all
+/// possible common roots there. A whole common fiber is a boundary uncertainty.
 pub(super) fn parameter_pair_matches_specialized_fiber(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -951,6 +1027,9 @@ pub(super) fn parameter_pair_matches_specialized_fiber(
     })
 }
 
+/// Substitute the admitted rational map for the lifted coordinate. Sign its cleared
+/// numerator at the retained parameter and restore the denominator sign for odd degree.
+/// The map must already have a nonzero denominator at that selection.
 pub(super) fn signed_bivariate_on_parameter_lift(
     polynomial: &BivariatePolynomial,
     retained_parameter: &BezierParameter2,
@@ -995,6 +1074,9 @@ pub(super) fn signed_bivariate_on_parameter_lift(
     ))
 }
 
+/// Try to certify vanishing at independent algebraic selectors by counting common roots
+/// with the other coordinate’s defining equation in its isolator. Prefer the lower-degree
+/// base. A false return means this route supplied no positive certificate.
 pub(super) fn bivariate_parameter_pair_is_exact_common_root(
     polynomial: &BivariatePolynomial,
     first: &BezierAlgebraicParameter2,
@@ -1050,6 +1132,9 @@ pub(super) fn bivariate_parameter_pair_is_exact_common_root(
     orientations.into_iter().find_map(attempt).unwrap_or(false)
 }
 
+/// Evaluate a bivariate query at represented or isolated parameters. Specialize represented
+/// coordinates directly. For two isolators try box signs, univariate and separable factors,
+/// parameter relations and remainders. Return uncertainty when these routes cannot decide.
 pub(crate) fn signed_bivariate_at_parameter_pair(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -1084,12 +1169,15 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
             // are nonzero and separate under a small number of exact interval
             // refinements. Prove that cheap case before attempting structural
             // reduction or concluding that the two-field value is unknown.
-            if let Some(sign) = bivariate_parameter_pair_strict_sign_by_refinement(
-                polynomial,
-                first,
-                second,
-                &CurveContext::STRICT,
-            )? {
+            if let Some(sign) = decided!(
+                bivariate_parameter_pair_strict_sign_by_refinement(
+                    polynomial,
+                    first,
+                    second,
+                    &CurveContext::STRICT,
+                )?,
+                Ok
+            ) {
                 return Ok(Classification::Decided(sign));
             }
             let mut blocker = UncertaintyReason::Predicate;
@@ -1191,6 +1279,9 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
     }
 }
 
+/// Check a separable coefficient matrix by its pivot minors, treating missing entries
+/// as zero. Sign its pivot row and column at their respective selectors and compensate
+/// for the pivot sign. A nonzero minor declines the factorization.
 pub(super) fn signed_rank_one_bivariate_at_parameter_pair(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -1299,6 +1390,8 @@ pub(super) fn signed_rank_one_bivariate_at_parameter_pair(
     })
 }
 
+/// Take successive remainders by the first and second coordinate equations. The result
+/// agrees with the original query wherever both selected parameters satisfy those equations.
 pub(super) fn bivariate_reduce_parameter_polynomials(
     polynomial: &BivariatePolynomial,
     first: &BezierParameterPolynomial,
@@ -1317,6 +1410,8 @@ pub(super) fn bivariate_reduce_parameter_polynomials(
     )
 }
 
+/// Reduce each power-basis column or row modulo the given univariate equation on its
+/// axis. Lower-degree inputs pass through. Missing coefficients in ragged rows are zero.
 pub(super) fn bivariate_reduce_axis(
     polynomial: &BivariatePolynomial,
     modulus: &BezierParameterPolynomial,
@@ -1387,6 +1482,9 @@ pub(super) fn bivariate_reduce_axis(
     }
 }
 
+/// Extract ascending coefficients on one axis if all coefficients of positive powers of
+/// the other axis vanish. A nonzero off-axis term disproves the representation. An
+/// undecided off-axis sign can prevent extraction.
 pub(super) fn bivariate_single_axis_coefficients(
     polynomial: &BivariatePolynomial,
     axis: CurveResultantParameter,
@@ -1439,7 +1537,8 @@ pub(super) fn bivariate_single_axis_coefficients(
     }
 }
 
-/// `true` when every root on the closed range is an endpoint.
+/// Confirm that a known vanishing speed has roots only at the closed range endpoints.
+/// A rootless result conflicts with the caller’s prior vanishing test and yields uncertainty.
 ///
 /// An identically zero polynomial is an interior singularity. An uncertain
 /// endpoint comparison stays uncertain instead of dropping a one-sided frame.

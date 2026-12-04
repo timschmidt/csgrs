@@ -1,9 +1,11 @@
 //! Common positive scaling preserves root sets and oriented sign decisions.
 
+/// Supply strict and terminal policy counters, exact literals and constant tensors.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
 mod support;
 
+/// Round-trip the original selected definitions through the fixture codec.
 #[path = "support/selected_polynomial_replay.rs"]
 mod codec;
 
@@ -17,6 +19,7 @@ use hypersolve::selected_polynomial_field::{
 };
 use support::*;
 
+/// Build the source-free recursive field with unit radicands for rational coefficients.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -27,18 +30,26 @@ fn base() -> SelectedPolynomialField {
         .unwrap(),
     )
 }
+
+/// Require completion of a strict field operation and print the blocker on failure.
 fn decided<T: std::fmt::Debug>(result: Classification<T>) -> T {
     match result {
         Classification::Decided(value) => value,
         other => panic!("expected certified result: {other:?}"),
     }
 }
+
+/// Embed ascending integer coefficients into one selected field.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
     values
         .iter()
         .map(|value| field.constant((*value).into()).unwrap())
         .collect()
 }
+
+/// Check a common positive scale at every index, distinct roots between −3 and 3,
+/// original definition replay and rejection of division by zero. The fixture
+/// supplies at least one nonzero coefficient and its independent root count.
 fn check(field: &SelectedPolynomialField, original: Vec<SelectedPolynomialValue>, roots: usize) {
     let policy = TestContext::strict();
     let mut context = SelectedPolynomialContext {
@@ -87,6 +98,7 @@ fn check(field: &SelectedPolynomialField, original: Vec<SelectedPolynomialValue>
             .replay(10000, &policy)
             .unwrap(),
     );
+    assert_eq!(original.len(), replayed.len());
     for (before, after) in original.iter().zip(replayed) {
         let join = decided(before.field().joined_with(after.field(), &policy).unwrap());
         assert_eq!(
@@ -107,6 +119,8 @@ fn check(field: &SelectedPolynomialField, original: Vec<SelectedPolynomialValue>
     ));
 }
 
+/// The polynomial (t² − 4)/24 has two distinct roots in the test interval.
+/// Scaling must preserve both zero coefficient positions, including the trailing one.
 #[test]
 fn rational_denominators_preserve_two_roots_and_zero_coefficients() {
     let field = base();
@@ -119,6 +133,8 @@ fn rational_denominators_preserve_two_roots_and_zero_coefficients() {
     );
 }
 
+/// Select a = ∛2 and b = √a. The negative denominator (a − 3)b must preserve
+/// the common orientation and the distinct roots a and −1 of the scaled cubic.
 #[test]
 fn dependent_local_denominators_preserve_repeated_roots_and_signs() {
     let q = base();
@@ -171,6 +187,8 @@ fn dependent_local_denominators_preserve_repeated_roots_and_signs() {
     check(&field, polynomial, 2);
 }
 
+/// Query an algebraically zero row over the positive square-root selector with
+/// signed perturbations of 2⁻¹⁰⁰, then put a defining root at its excluded bound.
 #[test]
 fn selected_zero_coefficients_keep_nearby_signs_and_selector_validation() {
     use hypersolve::{IsolatedRootInterval, ordered_field_sign_at_selected_root};

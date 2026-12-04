@@ -1,6 +1,9 @@
+//! Work limits for bivariate sign replay and shared rational cofactor maps.
+
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
 
+/// Allow enough root subdivisions for the fixture and independently cap promotions.
 fn allowance(promotions: usize) -> WorkBudget {
     WorkBudget {
         refinements: 4096,
@@ -8,6 +11,7 @@ fn allowance(promotions: usize) -> WorkBudget {
     }
 }
 
+/// Select x³ = 1/2 with y = 1/2 in the system y − x³ = y − 1/2 = 0.
 fn fixture() -> ([BivariatePolynomial; 2], BezierParameter2, BezierParameter2) {
     let half = r!(1 / 2);
     let first = BivariatePolynomial::new(vec![
@@ -33,6 +37,8 @@ fn fixture() -> ([BivariatePolynomial; 2], BezierParameter2, BezierParameter2) {
     ([first, second], retained, BezierParameter2::Exact(half))
 }
 
+/// Denial must leave a fresh cache free to retry. A completed report can be reused
+/// under zero new work, while an already exhausted enclosing scope still wins.
 #[test]
 fn cofactor_lift_cache_does_not_retain_exhaustion_and_reuses_complete_evidence() {
     let ([first, second], _, _) = fixture();
@@ -114,6 +120,7 @@ fn cofactor_lift_cache_does_not_retain_exhaustion_and_reuses_complete_evidence()
     }
 }
 
+/// Preserve the denial on a detached lift report and admit the correct axis on retry.
 #[test]
 fn cofactor_lift_adapter_keeps_resource_failure_distinct_and_retries_certified_pairing() {
     let ([first, second], retained, lifted) = fixture();
@@ -176,5 +183,58 @@ fn cofactor_lift_adapter_keeps_resource_failure_distinct_and_retries_certified_p
             WorkKind::RootRefinement
         );
         assert!(cache.iter().all(Option::is_none));
+    }
+}
+
+/// The first query vanishes at x = √(1/2), regardless of the independent positive
+/// root y = √(1/8). A denied box refinement must survive single-axis sign replay.
+#[test]
+fn independent_and_correlated_signs_propagate_a_denied_box_refinement() {
+    let parameter = |k: i32| {
+        let constant = (-Real::one() / Real::from(k)).unwrap();
+        BezierParameter2::Algebraic(
+            BezierAlgebraicParameter2::try_isolate(
+                BezierParameterPolynomial::try_new_power_basis(vec![
+                    constant,
+                    Real::zero(),
+                    Real::one(),
+                ])
+                .unwrap(),
+                BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+            )
+            .unwrap(),
+        )
+    };
+    let query = bivariate_outer_product(&[r!(-1 / 2), Real::zero(), Real::one()], &[Real::one()]);
+    let incidence =
+        BivariatePolynomial::new(vec![vec![Real::zero(), Real::from(-2)], vec![Real::one()]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for correlated in [false, true] {
+            let x = parameter(2);
+            let y = parameter(8);
+            let sign = || {
+                if correlated {
+                    algebraic_selected_correlated_predicate_sign(
+                        &incidence, &query, &x, &y, &policy,
+                    )
+                    .unwrap()
+                } else {
+                    signed_bivariate_at_parameter_pair(&query, &x, &y, &policy).unwrap()
+                }
+            };
+            let denied = evaluate_with_budget(policy.predicate_policy(), WorkBudget::ZERO, || {
+                assert_eq!(
+                    sign(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let retry =
+                evaluate_with_budget(policy.predicate_policy(), WorkBudget::UNLIMITED, sign);
+            assert_eq!(
+                retry.result.unwrap().certified().unwrap(),
+                Classification::Decided(RealSign::Zero)
+            );
+        }
     }
 }

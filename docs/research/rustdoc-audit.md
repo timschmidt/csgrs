@@ -42196,20 +42196,107 @@ WASI guest, with the native parent covering subprocess launch. Checked all ten
 expanded libtest registrations and rendered their functions as private HTML and
 JSON from temporary copies with only the test markers removed.
 
+## Compact ray roots, bivariate sign replay and signed Jacobian rows (3 December 2026)
+
+P4, P6 and the generated-geometry closure requirements apply when the caller
+maps isolated roots on [0, 1] back to an open incident ray. At a limit of 72
+root refinements the former caller found an interior root, retried an endpoint
+comparison and published an empty ray. Both closed-interval isolation paths
+record exact endpoint roots separately. The caller now consumes that evidence
+to exclude the anchor and chart pole. Regressions sweep refinement cutoffs for
+both ray directions and check a degree drop with a finite root at u = 2.
+
+Reviewed all of `crates/hypercurve/src/bezier_offset/bivariate_replay.rs` and
+`crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs`, including
+cofactor specialization, denominator guards, parameter order, cache lifetime
+and strict-sign dispatch. With x² = 1/2, y² = 1/8 and x − 2y = 0, both
+independent and correlated predicate replay formerly certified zero after a
+denied box refinement. The box filter and its consumers now propagate typed
+work denial. A separate trace regression checks that a terminal policy stops
+after the same number of direct sign attempts as the strict policy on denied
+selected-pair sign and projected membership. Each regression checks unrestricted
+retry. Applied the same denial contract at subresultant and candidate-promotion
+boundaries in the selected-fiber callers.
+
+All 16 Hypercurve fiber-sign fixtures and three bivariate replay budget fixtures
+passed on native and WASI Preview 1. The native selected-fiber filter passed 62
+with the existing benchmark ignored, and all 22 parallel-pair cases passed.
+The public analytic-parallel region, rational Bézier, rational-image location
+and selected-fiber image targets passed all 65 cases on native.
+The all-feature private host Rustdoc build
+contains attached docs for all 36 named declarations in bivariate replay.
+It emits seven anonymous items and four derived trait members there. The
+derived members have no directly attached docs. For Hypercurve as a whole,
+the host inventory is 6,727/12,583 named declarations, 93/173 explicit trait
+members and 0/1,656 derived members with direct docs. The WASI library
+configuration checked here has 6,222/11,957, 81/156 and 0/1,619 respectively.
+Matched the 19 test registrations to native libtest expansion and rendered
+their functions from private test-configured copies with the test markers
+removed. The two fixture files had attached docs on all 24 and six named
+items respectively.
+
+Reviewed `crates/hypersolve/tests/selected_polynomial_normalization.rs`,
+`crates/hypersolve/tests/symbolic_inequality_jacobian.rs` and
+`crates/hypersolve/src/jacobian.rs`. The normalization fixture now requires
+the native replay to preserve coefficient count as well as each coefficient.
+The public symbolic Jacobian documents the signed inequality hinge, exact
+sign and fallback decisions, binary64 underflow, and active row order.
+All six integration tests passed on native and WASI. Matched all six test
+registrations to libtest expansion and rendered their functions in private
+HTML and JSON from test-marker-free copies.
+
+In `crates/hypersolve/src/sketch.rs`, reviewed the projected parallel,
+perpendicular and same-direction constraints through the midpoint and five
+symmetry arms of `SketchSolveProblem::lower_constraint`. Checked the projected
+length, positive dot-product, workplane quaternion and reflection conditions
+against their consumers. Five direction fixtures passed on both targets.
+Four reflection cases, two midpoint and eight symmetry smoke cases passed on
+native.
+
+Reviewed the trace key storage and borrowed trace runtime entries of
+`INTERVAL_REFACTOR_PROGRESS.md`. Verified the 2,011-file and 1,645-file
+archive digests against the tracked index. Recomputed all 184 resource accounts
+for each key-storage candidate. Original canonical storage failed 32 accounts,
+capacity-fixed canonical storage passed all and borrowed keys failed three.
+All 96 active event-time CPU pairs were slower. With 32 KiB labels and 16,384
+events the increase was 701–726 ms. All 552 shared-input logs agreed on
+results and allocation traffic. In the borrowed-runtime archive, 672 paired
+source-runtime observations covered 224,027,904 rounds. Snapshot medians for
+4,096 unique labels increased 6.34% and 7.31% in the two recorded cases.
+Verified iteration and output agreement in 192 shared-input logs. All ten
+current Hyperreal trace tests passed, including unwinding out of recording.
+
+The standalone cancellation publication entry preserves the implementation candidate’s
+original scope and disposition. Verified the three-file archive and all 3,861
+member sizes, modes and digests, including 46 images. The archived owner,
+resultant and adapter test logs total 1,301 passing invocations. Checked the two
+expected WASM traps on the control and three candidate successes. Compared all
+2,232 matching output/trace logs and 2,760 output-only logs across 3,294
+observations, including six expected publication failures and 18,944 history
+cycles. Recounted failures from the metric verdicts for all 288 resource accounts
+before and after historical reconciliation. The recorded floors preserve 254
+positive observations across 1,632 metrics and raise the failure count from
+12 to 17, all with active tracing. Nine current Hypersolve cancellation publication
+regressions and the Hypercurve provisional-publication adapter passed on native.
+
+Focused Hypercurve and Hypersolve Clippy checks passed with warnings denied, as
+did workspace formatting and the 15 Rustdoc inventory-tool tests. The session
+used the owner’s full-workflow waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “trace key storage and event-time qualification”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedParallelLines3`. Consult earlier per-family reviews alongside the current implementation.
-Continue the Hypercurve audit at the compact incident-ray endpoint comparisons
-and strict-to-terminal fallback paths for correlated pairs. Exercise denied or
-undecided order before a candidate is discarded. Check operation boundaries when a terminal-qualified result
+`INTERVAL_REFACTOR_PROGRESS.md` at “bounded cancellation bytes and focused runtime”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `PointOnCircle`. Consult earlier per-family reviews alongside the current implementation.
+Continue the Hypercurve audit in `crates/hypercurve/src/bezier_offset/multivariate_sign.rs`,
+including selected trivariate predicates and strict common-root proofs. Check
+resource and terminal outcomes before promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers
 of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/selected_polynomial_normalization.rs` and
-`crates/hypersolve/tests/symbolic_inequality_jacobian.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/ordered_field_resultant.rs` and
+`crates/hypersolve/tests/sketch_supporting_distances.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

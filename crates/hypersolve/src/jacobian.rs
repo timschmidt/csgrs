@@ -76,10 +76,16 @@ pub fn finite_difference_jacobian(
     Ok(jacobian)
 }
 
-/// Differentiate active weighted rows in declaration order at the supplied bindings.
-/// Inequality hinges use a zero row on a structurally satisfied branch or at zero.
-/// An unknown sign uses the violated-branch derivative as a proposal. Expression
-/// replay and projection errors propagate to the caller.
+/// Differentiate active weighted residuals in declaration order at the supplied bindings.
+///
+/// For a residual `g`, the lower-bound inequality proposal uses `max(-g, 0)`
+/// and the upper-bound proposal uses `max(g, 0)`, each multiplied by the
+/// constraint weight. A structurally satisfied hinge, including zero at a strict
+/// boundary, contributes a zero row. If the sign is unknown, the proposal uses
+/// the violated branch. Exact candidate replay checks the original constraint.
+///
+/// Derivatives are weighted before binary64 projection. Expression and projection
+/// failures propagate. Entries can underflow to signed zero.
 pub fn symbolic_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
@@ -87,14 +93,10 @@ pub fn symbolic_jacobian(
     symbolic_jacobian_with_sparsity(problem, context, None)
 }
 
-/// Evaluate a symbolic Jacobian using cached dependency sparsity.
-///
-/// The returned matrix is still the dense `f64` adapter shape required by the
-/// current normal-equation backend. The difference is semantic ownership:
-/// structural zero columns are selected from [`ProblemAnalysis`] facts instead
-/// of rediscovered by differentiating every variable in every row. That follows
-/// the exact-geometric-computation split between preserved object structure
-/// and approximate arithmetic adapters; see the exact-geometric-computation model.
+/// Evaluate the weighted proposal from [`symbolic_jacobian`] using the prepared
+/// problem’s dependency rows. A structurally independent variable contributes a
+/// zero entry without differentiating or evaluating that column. The result has
+/// one dense binary64 row per active constraint in the original order.
 pub fn symbolic_jacobian_with_analysis(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,

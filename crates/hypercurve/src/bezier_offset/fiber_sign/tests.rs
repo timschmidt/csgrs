@@ -645,3 +645,156 @@ fn positive_and_inverse_speeds_retain_the_selected_branch() {
         }
     }
 }
+
+/// Select α² = 1/2 with α positive. The affine root of q·u = ±α lies
+/// strictly inside its incident ray even when its compact isolator touches 0 or 1.
+#[test]
+fn compact_endpoint_evidence_preserves_the_incident_root_at_all_refinement_limits() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+
+    for (q, direction, sign) in [
+        (
+            Real::from(1024),
+            BezierParameterRayDirection2::Increasing,
+            -1,
+        ),
+        (
+            fraction(1, 1024),
+            BezierParameterRayDirection2::Decreasing,
+            1,
+        ),
+    ] {
+        let incidence =
+            BivariatePolynomial::new(vec![vec![Real::zero(), q], vec![Real::from(sign)]]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let project = |base: &BezierAlgebraicParameter2| {
+                selected_fiber_parameters_on_incident_ray(
+                    &incidence,
+                    base,
+                    &Real::zero(),
+                    direction,
+                    None,
+                    &policy,
+                )
+                .unwrap()
+            };
+            let alpha = retained(base());
+            let reference = with_budget(WorkBudget::UNLIMITED, || project(&alpha));
+            let Classification::Decided(Some(roots)) = reference.result.unwrap() else {
+                panic!("expected the selected affine root");
+            };
+            assert_eq!(roots.len(), 1);
+            for refinements in 0..reference.usage.refinements {
+                let alpha = retained(base());
+                let budget = WorkBudget {
+                    refinements,
+                    ..WorkBudget::UNLIMITED
+                };
+                let outcome = with_budget(budget, || {
+                    let result = project(&alpha);
+                    if hypersolve::work_budget::exhaustion().is_some() {
+                        assert!(
+                            matches!(
+                                result,
+                                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                            ),
+                            "refinement limit {refinements}: {result:?}"
+                        );
+                    } else {
+                        assert!(
+                            matches!(result, Classification::Decided(Some(roots)) if roots.len() == 1)
+                        );
+                    }
+                });
+                if let Err(denial) = outcome.result {
+                    assert_eq!(
+                        denial.kind(),
+                        hypersolve::work_budget::WorkKind::RootRefinement
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Specializing x² = 1/2 lowers the target degree. Compactification then
+/// contributes a root at the pole, while u = 0 is the excluded ray anchor.
+#[test]
+fn a_specialized_degree_drop_excludes_the_chart_pole_and_the_ray_anchor() {
+    let alpha = retained(base());
+    let leading = BivariatePolynomial::new(vec![
+        vec![Real::one(), -fraction(1, 2)],
+        vec![],
+        vec![Real::zero(), Real::one()],
+    ]);
+    // u(u−2)[1 + (x²−1/2)u] has only u=2 on the open increasing ray.
+    let incidence = bivariate_multiply(
+        &leading,
+        &BivariatePolynomial::new(vec![vec![Real::zero(), Real::from(-2), Real::one()]]),
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let Classification::Decided(Some(roots)) = selected_fiber_parameters_on_incident_ray(
+            &incidence,
+            &alpha,
+            &Real::zero(),
+            BezierParameterRayDirection2::Increasing,
+            None,
+            &policy,
+        )
+        .unwrap() else {
+            panic!("expected one finite positive root");
+        };
+        let [root] = roots.as_slice() else {
+            panic!("expected only u=2");
+        };
+        assert_eq!(
+            root.order_to_real(&Real::from(2), &policy).unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
+    }
+}
+
+/// Opposite roots of (4t−2)² = α sum to one. A denied strict sign or
+/// membership proof must terminate before the terminal policy repeats it.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn paired_selected_roots_stop_after_a_denied_strict_pass() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+
+    let relation =
+        BivariatePolynomial::new(vec![vec![Real::from(-1), Real::one()], vec![Real::one()]]);
+    for membership in [false, true] {
+        let run = |policy: &CurveContext| {
+            let first = selected(base(), incidence(1, false), false);
+            let second = selected(base(), incidence(1, false), true);
+            let evaluate = || {
+                if membership {
+                    algebraic_selected_fiber_pair_projected_root(&first, &second, &relation, policy)
+                        .unwrap()
+                } else {
+                    algebraic_selected_fiber_pair_predicate_sign(&first, &second, &relation, policy)
+                        .unwrap()
+                        .map(|s| s == RealSign::Zero)
+                }
+            };
+            dispatch_trace::reset();
+            let limited = with_budget(WorkBudget::ZERO, || {
+                assert_eq!(
+                    dispatch_trace::with_recording(evaluate),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert!(limited.result.is_err());
+            let attempts = dispatch_trace::take_trace()
+                .operation_count("hyperlimit", "resolve_real_sign_direct");
+            assert!(attempts > 0);
+            assert_eq!(evaluate(), Classification::Decided(true));
+            attempts
+        };
+        assert_eq!(
+            run(&CurveContext::STRICT),
+            run(&CurveContext::APPROXIMATE_512)
+        );
+    }
+}

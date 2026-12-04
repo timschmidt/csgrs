@@ -503,6 +503,8 @@ fn trivariate_repeated_cubic_factor_coefficients(
     Some((raw, remaining))
 }
 
+/// Try the independent-parameter sign, then an exact common-root witness for two
+/// algebraic selectors. If neither settles the query, try strict box separation again.
 pub(super) fn signed_bivariate_at_parameter_pair_exact_first(
     polynomial: &BivariatePolynomial,
     first: &BezierParameter2,
@@ -510,7 +512,7 @@ pub(super) fn signed_bivariate_at_parameter_pair_exact_first(
 ) -> CurveResult<Classification<RealSign>> {
     let policy = &CurveContext::STRICT;
     let direct = signed_bivariate_at_parameter_pair(polynomial, first, second, policy)?;
-    if matches!(direct, Classification::Decided(_)) {
+    if direct.is_decided() || direct.is_resource_failure() {
         return Ok(direct);
     }
     if let (BezierParameter2::Algebraic(first), BezierParameter2::Algebraic(second)) =
@@ -519,23 +521,27 @@ pub(super) fn signed_bivariate_at_parameter_pair_exact_first(
     {
         return Ok(Classification::Decided(RealSign::Zero));
     }
-    if let Some(sign) =
-        bivariate_parameter_pair_strict_sign_by_refinement(polynomial, first, second, policy)?
-    {
+    if let Some(sign) = decided!(
+        bivariate_parameter_pair_strict_sign_by_refinement(polynomial, first, second, policy)?,
+        Ok
+    ) {
         return Ok(Classification::Decided(sign));
     }
     Ok(direct)
 }
 
+/// Try strict box separation before independent-parameter sign replay. Propagate a
+/// refinement denial even when a later algebraic path might decide the same query.
 pub(super) fn signed_bivariate_at_parameter_pair_refinement_first(
     polynomial: &BivariatePolynomial,
     first: &BezierParameter2,
     second: &BezierParameter2,
 ) -> CurveResult<Classification<RealSign>> {
     let policy = &CurveContext::STRICT;
-    if let Some(sign) =
-        bivariate_parameter_pair_strict_sign_by_refinement(polynomial, first, second, policy)?
-    {
+    if let Some(sign) = decided!(
+        bivariate_parameter_pair_strict_sign_by_refinement(polynomial, first, second, policy)?,
+        Ok
+    ) {
         return Ok(Classification::Decided(sign));
     }
     signed_bivariate_at_parameter_pair(polynomial, first, second, policy)

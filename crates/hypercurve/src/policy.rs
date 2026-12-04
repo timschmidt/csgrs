@@ -1191,7 +1191,7 @@ fn resolve_uncached_classification<'a, T, E>(
 }
 
 /// Return a shared work blocker if the callback exhausted the scope before producing its classification.
-fn classification_after_work<T>(value: Classification<T>) -> Classification<T> {
+pub(crate) fn classification_after_work<T>(value: Classification<T>) -> Classification<T> {
     if hypersolve::work_budget::exhaustion().is_some() {
         Classification::Uncertain(UncertaintyReason::BudgetExhausted)
     } else {

@@ -1229,6 +1229,9 @@ fn retain_unordered_rational_self_contacts(
     retain_rational_contact_tangent_cross_signs(replayed, tangent_cross.as_ref(), policy)
 }
 
+/// Attach available tangent-cross signs to replayed isolated contacts while retaining
+/// prior transverse evidence. An inconclusive box leaves the sign optional. A denied
+/// refinement stops the classification before any partial list is returned.
 fn retain_rational_contact_tangent_cross_signs(
     replayed: RationalBezierIntersectionContacts2,
     tangent_cross: Option<&BivariatePolynomial>,
@@ -1240,12 +1243,13 @@ fn retain_rational_contact_tangent_cross_signs(
         for contact in contacts.iter() {
             let tangent_cross_sign = match tangent_cross {
                 Some(tangent_cross) => {
-                    crate::bezier_offset::bivariate_parameter_pair_strict_sign_by_refinement(
+                    let sign = crate::bezier_offset::bivariate_parameter_pair_strict_sign_by_refinement(
                         tangent_cross,
                         &contact.first_parameter,
                         &contact.second_parameter,
                         policy,
-                    )?
+                    )?;
+                    decided!(sign, Ok)
                 }
                 None => None,
             };

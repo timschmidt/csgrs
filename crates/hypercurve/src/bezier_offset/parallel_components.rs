@@ -1604,18 +1604,24 @@ pub(super) fn projected_bivariate_parameter_pair_has_box_root(
     .is_some())
 }
 
+/// Seek a strict sign on successively narrower Cartesian boxes. Completing the
+/// scheduled refinements without separation permits algebraic replay. A work
+/// denial is terminal for this attempt even if an earlier box is still valid.
 pub(crate) fn bivariate_parameter_pair_strict_sign_by_refinement(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
     policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
-    refine_parameter_pair_for_certificate(
+) -> CurveResult<Classification<Option<RealSign>>> {
+    let sign = refine_parameter_pair_for_certificate(
         first_parameter,
         second_parameter,
         policy,
         |first, second| bivariate_parameter_box_strict_sign(polynomial, first, second, policy),
-    )
+    )?;
+    Ok(crate::policy::classification_after_work(
+        Classification::Decided(sign),
+    ))
 }
 
 /// Shares incremental parameter refinement across the predicates of one

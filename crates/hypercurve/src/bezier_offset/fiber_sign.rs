@@ -832,14 +832,13 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
     };
     let mut parameters = Vec::with_capacity(roots.len());
     for root in roots {
-        let compact = compact_authority.parameter(root);
-        if compact.order_to_real(&zero, policy)?
-            != Classification::Decided(std::cmp::Ordering::Greater)
-            || compact.order_to_real(&one, policy)?
-                != Classification::Decided(std::cmp::Ordering::Less)
-        {
+        // Both closed-interval isolation paths deflate endpoint roots and return
+        // their represented values. Every other singleton is strictly interior,
+        // even if an isolating bound touches the anchor or the chart pole.
+        if root.exact_root.as_ref() == Some(&zero) || root.exact_root.as_ref() == Some(&one) {
             continue;
         }
+        let compact = compact_authority.parameter(root);
         let mut refinement_steps = 0_usize;
         let compact = loop {
             let refined = decided!(compact.refined(refinement_steps, policy)?, Ok);
@@ -1627,10 +1626,10 @@ pub(crate) fn algebraic_selected_correlated_predicate_sign(
             }
         };
     }
-    if let Classification::Decided(sign) =
-        signed_bivariate_at_parameter_pair(predicate, cusp_parameter, other_parameter, policy)?
-    {
-        return Ok(Classification::Decided(sign));
+    let independent =
+        signed_bivariate_at_parameter_pair(predicate, cusp_parameter, other_parameter, policy)?;
+    if independent.is_decided() || independent.is_resource_failure() {
+        return Ok(independent);
     }
     if !matches!(cusp_parameter, BezierParameter2::Algebraic(_))
         || !matches!(other_parameter, BezierParameter2::Algebraic(_))
@@ -2195,11 +2194,11 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
     first.validate_policy(policy)?;
     second.validate_policy(policy)?;
     if policy.permits_approximate_512() {
-        match policy.strict_predicate_pass(|| {
+        let strict = policy.strict_predicate_pass(|| {
             algebraic_selected_fiber_pair_predicate_sign(first, second, predicate, policy)
-        })? {
-            decided @ Classification::Decided(_) => return Ok(decided),
-            Classification::Uncertain(_) => {}
+        })?;
+        if strict.is_decided() || strict.is_resource_failure() {
+            return Ok(strict);
         }
     }
     if matches!(bivariate_exact_nonzero_metadata(predicate), Some(None)) {
@@ -2292,7 +2291,8 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
                     return Ok(Classification::Decided(RealSign::Zero));
                 }
                 Classification::Decided(false) => certified_nonzero = true,
-                Classification::Uncertain(_) if steps == 0 && !stalled => {}
+                Classification::Uncertain(reason)
+                    if steps == 0 && !stalled && !reason.is_resource_failure() => {}
                 Classification::Uncertain(UncertaintyReason::Predicate)
                     if policy.permits_approximate_512() =>
                 {
@@ -2768,6 +2768,9 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
                     any_nonzero = true;
                     break;
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => uncertainty = Some(reason),
             }
         }
@@ -2820,11 +2823,11 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
     source.validate_policy(policy)?;
     image.validate_policy(policy)?;
     if policy.permits_approximate_512() {
-        match policy.strict_predicate_pass(|| {
+        let strict = policy.strict_predicate_pass(|| {
             algebraic_selected_fiber_pair_projected_root(source, image, projected_incidence, policy)
-        })? {
-            decided @ Classification::Decided(_) => return Ok(decided),
-            Classification::Uncertain(_) => {}
+        })?;
+        if strict.is_decided() || strict.is_resource_failure() {
+            return Ok(strict);
         }
     }
     if source.represented_value().is_some() || image.represented_value().is_some() {
@@ -2843,10 +2846,16 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root(
         let retained = source.data.authority.data.retained_parameter.clone();
         let box_source = match selected_fiber_simple_parameter(source, strict)? {
             Classification::Decided(parameter) => Some(parameter),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(_) => None,
         };
         let box_image = match selected_fiber_simple_parameter(image, strict)? {
             Classification::Decided(parameter) => Some(parameter),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(_) => None,
         };
         let mut previous = None;
