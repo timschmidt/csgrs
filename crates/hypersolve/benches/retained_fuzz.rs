@@ -1,4 +1,11 @@
-use criterion::{Criterion, criterion_group, criterion_main};
+//! Replay the Hypersolve fuzz manifest through deterministic benchmark fixtures.
+//!
+//! The smoke path runs seed zero for each label. Timed runs rank cases, refresh
+//! the promotion history and measure each promoted replay and their combined cost.
+//! Several sketch labels share distance fixtures. The vertical-component and
+//! interval-Jacobian adapters use the assertions compiled into their fuzz targets.
+
+use criterion::Criterion;
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::{
@@ -24,19 +31,21 @@ use std::time::Duration;
 mod benchmark_report;
 #[path = "../fuzz/fuzz_targets/support/jacobian_matrix.rs"]
 mod jacobian_matrix;
-#[path = "support/retained_fuzz.rs"]
-mod retained_fuzz;
+use perf_atlas::retained_fuzz;
 #[path = "../fuzz/fuzz_targets/support/vertical_components.rs"]
 mod vertical_components;
 
+/// Identifies the Hypersolve reports and the environment controls for case count and report writes.
 const CONFIG: retained_fuzz::Config = retained_fuzz::Config {
     crate_title: "Hypersolve",
     command: "cargo bench --bench retained_fuzz --features interval-lattice",
     skip_env: "HYPERSOLVE_SKIP_BENCHMARK_REPORTS",
     case_count_env: "HYPERSOLVE_RETAINED_FUZZ_CASES",
 };
+/// Policy used by the algebraic transformation fixtures, including possible qualified decisions.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 
+/// Derive a reproducible 64-bit word for a seed and input position using wrapping arithmetic.
 fn mix(seed: u64, lane: u64) -> u64 {
     let mut value = seed.wrapping_add(lane.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -44,18 +53,22 @@ fn mix(seed: u64, lane: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// Reduce one word modulo a positive fixture bound that fits in a signed 64-bit integer.
 fn bounded(seed: u64, lane: u64, modulus: u64) -> i64 {
     i64::try_from(mix(seed, lane) % modulus).expect("bounded fuzz word fits i64")
 }
 
+/// Map a word into the inclusive range from minus the supplied bound to plus that bound.
 fn signed(seed: u64, lane: u64, modulus: u64) -> i64 {
     bounded(seed, lane, modulus * 2 + 1) - i64::try_from(modulus).unwrap()
 }
 
+/// Embed a generated signed integer exactly into the solver scalar.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct the exact singleton isolator of x − root and bind it to the supplied symbol and row index.
 fn represented_rational_root(root: i64, symbol: u32) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: symbol as usize,
@@ -75,6 +88,7 @@ fn represented_rational_root(root: i64, symbol: u32) -> AlgebraicRootRepresentat
     }
 }
 
+/// Exercise a mismatched 3–4–5 distance diagnostic, a projected distance, or an ordinary 3–4–5 row according to the label.
 fn sketch_case(target: &str, seed: u64) {
     let scale = bounded(seed, 0, 15) + 1;
     let ax = signed(seed, 1, 64);
@@ -118,6 +132,7 @@ fn sketch_case(target: &str, seed: u64) {
     ));
 }
 
+/// Replay a named rational-root transformation or a zero-refinement difference comparison. Generated divisors can vanish.
 fn algebraic_case(target: &str, seed: u64) {
     let root = signed(seed, 0, 24);
     let left = represented_rational_root(root, 0);
@@ -185,6 +200,7 @@ fn algebraic_case(target: &str, seed: u64) {
     }
 }
 
+/// Solve one upper-triangular two-variable system for two generated right-hand sides with nonzero diagonal entries.
 fn dense_case(seed: u64) {
     let a = bounded(seed, 0, 15) + 1;
     let b = signed(seed, 1, 15);
@@ -204,6 +220,7 @@ fn dense_case(seed: u64) {
     ));
 }
 
+/// Solve the three-entry triangular system for a right-hand side formed from a known integer solution.
 fn sparse_case(seed: u64) {
     let a = bounded(seed, 0, 15) + 1;
     let b = signed(seed, 1, 15);
@@ -233,6 +250,7 @@ fn sparse_case(seed: u64) {
     ));
 }
 
+/// Regenerate candidates for a quadratic equality with its lower-bound row marked inactive.
 fn active_set_case(seed: u64) {
     let root = bounded(seed, 0, 31) + 1;
     let bound = signed(seed, 1, 31);
@@ -255,6 +273,7 @@ fn active_set_case(seed: u64) {
     ));
 }
 
+/// Run at most one modified-Newton iteration for a bounded scalar quadratic or a bounded two-variable substitution.
 fn modified_newton_case(target: &str, seed: u64) {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
@@ -290,6 +309,7 @@ fn modified_newton_case(target: &str, seed: u64) {
     }));
 }
 
+/// Search removals of up to three equalities whose targets all miss the generated starting value.
 fn failed_removal_case(seed: u64) {
     let value = signed(seed, 0, 32);
     let x = Expr::symbol(SymbolId(0), "x");
@@ -309,6 +329,7 @@ fn failed_removal_case(seed: u64) {
     ));
 }
 
+/// Substitute the two control points of a line into the power basis or eliminate a parameter from a parabola and a horizontal line.
 fn curve_case(target: &str, seed: u64) {
     let x0 = signed(seed, 0, 31);
     let y0 = signed(seed, 1, 31);
@@ -340,6 +361,7 @@ fn curve_case(target: &str, seed: u64) {
     }
 }
 
+/// Check an identity constraint at a seeded multiple of π, square root of a positive integer, or signed integer.
 fn representation_case(seed: u64) {
     let value = match seed % 3 {
         0 => Real::pi() * real(bounded(seed, 0, 7) + 1),
@@ -358,10 +380,12 @@ fn representation_case(seed: u64) {
     ));
 }
 
+/// Take the low byte of ten successive seed lanes for the shared byte-oriented fuzz adapters.
 fn fuzz_bytes(seed: u64) -> [u8; 10] {
     std::array::from_fn(|lane| mix(seed, lane as u64) as u8)
 }
 
+/// Dispatch a registered label and seed to its workload. Unmapped non-sketch labels fail the smoke run.
 fn run_case(target: &str, seed: u64) {
     match target {
         target if target.starts_with("sketch_") => sketch_case(target, seed),
@@ -381,11 +405,13 @@ fn run_case(target: &str, seed: u64) {
     }
 }
 
+/// Skip discovery for help and listing. Smoke runs exercise the adapters once. Benchmark runs also collect and time the promoted seeds.
 fn bench_retained_fuzz(c: &mut Criterion) {
     if std::env::args().any(|arg| matches!(arg.as_str(), "--list" | "--help")) {
         return;
     }
-    let targets = retained_fuzz::fuzz_targets_from_manifest(include_str!("../fuzz/Cargo.toml"));
+    let targets = retained_fuzz::fuzz_targets_from_manifest(include_str!("../fuzz/Cargo.toml"))
+        .expect("valid fuzz binary declarations in the embedded Cargo manifest");
     // Cargo's benchmark tests exercise every registered adapter without timing or writing reports.
     if !std::env::args().any(|arg| arg == "--bench") || std::env::args().any(|arg| arg == "--test")
     {
@@ -395,13 +421,19 @@ fn bench_retained_fuzz(c: &mut Criterion) {
         return;
     }
     let current = retained_fuzz::collect_cases(CONFIG, &targets, run_case);
-    let refresh = retained_fuzz::refresh(CONFIG, &targets, &current, run_case);
+    let promoted = retained_fuzz::refresh(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        CONFIG,
+        &targets,
+        &current,
+        run_case,
+    );
 
     let mut group = c.benchmark_group("promoted_fuzz_worst_performers");
     group.sample_size(10);
     group.warm_up_time(Duration::from_millis(25));
     group.measurement_time(Duration::from_millis(100));
-    for case in &refresh.promoted {
+    for case in &promoted {
         let name = case.criterion_name();
         let target = case.target.clone();
         let seed = case.seed;
@@ -411,7 +443,6 @@ fn bench_retained_fuzz(c: &mut Criterion) {
     }
     group.finish();
 
-    let promoted = refresh.promoted;
     let mut score = c.benchmark_group("promoted_slow_offender_score");
     score.sample_size(10);
     score.warm_up_time(Duration::from_millis(25));
@@ -426,9 +457,15 @@ fn bench_retained_fuzz(c: &mut Criterion) {
     score.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_retained_fuzz,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Apply Criterion's command-line settings, run the workloads, then update the crate report.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_retained_fuzz(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the retained-case group and print the final Criterion summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

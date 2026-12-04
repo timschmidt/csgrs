@@ -34,6 +34,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "benchmark-report")]
 pub mod benchmark_report;
+#[cfg(feature = "benchmark-report")]
+pub mod retained_fuzz;
 
 mod memory;
 #[cfg(feature = "hyperreal")]

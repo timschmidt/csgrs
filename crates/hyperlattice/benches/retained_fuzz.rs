@@ -11,12 +11,10 @@
 //! score probes, not collection or promotion re-probes. Timings are not correctness,
 //! source-fidelity, deterministic-performance or comparable-workload certificates.
 //!
-//! Criterion's macros generate a public benches function that configures from argv
-//! and invokes the workload then report callbacks, plus a main that runs the group
-//! and final summary. Their generated items have no attached Rustdoc in Criterion
-//! 0.7.0; documenting their behavior here does not close that generated-item gap.
+//! The entry point configures the workload and report callbacks from the command
+//! line, then prints the final Criterion summary.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperlattice::{Complex, Matrix3, Rational, Real, Vector3};
 use std::hint::black_box;
 use std::time::Duration;
@@ -25,16 +23,15 @@ use std::time::Duration;
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 /// Seed selection, timing, history rotation and best-effort report persistence for this callback.
-#[path = "support/retained_fuzz.rs"]
-mod retained_fuzz;
+use perf_atlas::retained_fuzz;
 
 /// Crate title, benchmark name and environment-variable names for retained-case collection/reporting.
 ///
 /// The skip variable is presence-based; the case-count variable chooses a total
-/// across all targets. Paths still derive from the support module's manifest root.
+/// across all targets. Reports use this benchmark crate's manifest root.
 const CONFIG: retained_fuzz::Config = retained_fuzz::Config {
     crate_title: "Hyperlattice",
-    bench_target: "retained_fuzz",
+    command: "cargo bench --bench retained_fuzz",
     skip_env: "HYPERLATTICE_SKIP_BENCHMARK_REPORTS",
     case_count_env: "HYPERLATTICE_RETAINED_FUZZ_CASES",
 };
@@ -137,15 +134,22 @@ fn bench_retained_fuzz(c: &mut Criterion) {
     if retained_fuzz::metadata_only_invocation() {
         return;
     }
-    let targets = retained_fuzz::fuzz_targets_from_manifest(include_str!("../fuzz/Cargo.toml"));
+    let targets = retained_fuzz::fuzz_targets_from_manifest(include_str!("../fuzz/Cargo.toml"))
+        .expect("valid fuzz binary declarations in the embedded Cargo manifest");
     let current = retained_fuzz::collect_cases(CONFIG, &targets, run_case);
-    let refresh = retained_fuzz::refresh(CONFIG, &targets, &current, run_case);
+    let promoted = retained_fuzz::refresh(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        CONFIG,
+        &targets,
+        &current,
+        run_case,
+    );
 
     let mut group = c.benchmark_group("promoted_fuzz_worst_performers");
     group.sample_size(10);
     group.warm_up_time(Duration::from_millis(25));
     group.measurement_time(Duration::from_millis(100));
-    for case in &refresh.promoted {
+    for case in &promoted {
         let name = case.criterion_name();
         let target = case.target.clone();
         let seed = case.seed;
@@ -155,7 +159,6 @@ fn bench_retained_fuzz(c: &mut Criterion) {
     }
     group.finish();
 
-    let promoted = refresh.promoted;
     let mut score = c.benchmark_group("promoted_slow_offender_score");
     score.sample_size(10);
     score.warm_up_time(Duration::from_millis(25));
@@ -170,9 +173,15 @@ fn bench_retained_fuzz(c: &mut Criterion) {
     score.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_retained_fuzz,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Apply Criterion's command-line settings, run the workloads, then update the crate report.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_retained_fuzz(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the retained-case group and print the final Criterion summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

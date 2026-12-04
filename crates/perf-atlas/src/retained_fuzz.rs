@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hint::black_box;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 /// Crate-relative Markdown history file used for retaining worst observed probe values.
@@ -44,14 +44,13 @@ const SCORE_DELTA_PREFIX: &str = "<!-- promoted_slow_score_delta_nanos:";
 
 /// Names configuring this crate's retained-case benchmark reporting.
 ///
-/// Paths still derive from compile-time CARGO_MANIFEST_DIR. Names do not validate
-/// target replayability, results, measurement comparability, or resource bounds.
+/// The caller supplies its report directory to [`refresh`].
 #[derive(Clone, Copy)]
 pub struct Config {
     /// Display name in history and score reports.
     pub crate_title: &'static str,
-    /// Benchmark target name interpolated into generated commands.
-    pub bench_target: &'static str,
+    /// Cargo command recorded in the reports, including required features.
+    pub command: &'static str,
     /// Presence-based switch suppressing persistence and score probes during refresh.
     pub skip_env: &'static str,
     /// Environment variable selecting the total initial probe-case count.
@@ -70,7 +69,7 @@ pub struct TimedCase {
     /// Deterministic callback seed, not an encoded libFuzzer input.
     pub seed: u64,
     /// Probe duration or retained/parsed historical value, without measurement provenance.
-    pub nanos: u128,
+    nanos: u128,
 }
 
 impl TimedCase {
@@ -85,12 +84,6 @@ impl TimedCase {
     pub fn criterion_name(&self) -> String {
         format!("{}_seed_{}", sanitize(&self.target), self.seed)
     }
-}
-
-/// Promoted cases selected for subsequent Criterion replay, without persistence-success status.
-pub struct Refresh {
-    /// Rotated cases for Criterion replay, possibly fewer than 100 or containing pre-existing duplicates.
-    pub promoted: Vec<TimedCase>,
 }
 
 /// Current arithmetic-mean probe score and finite differences from stored score metadata.
@@ -122,32 +115,31 @@ pub fn metadata_only_invocation() -> bool {
             .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
 }
 
-/// Extract, sort, and deduplicate the first quoted name in each explicit bin block.
-///
-/// Uses a line scan, not a TOML parser: strips everything after # even in strings,
-/// recognizes exact `[[bin]]` headers, and ends a block at another table header or
-/// its first name. Does not validate paths, executability, or generator mappings.
-pub fn fuzz_targets_from_manifest(manifest: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    let mut in_bin = false;
-    for raw_line in manifest.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line == "[[bin]]" {
-            in_bin = true;
-            continue;
-        }
-        if line.starts_with('[') {
-            in_bin = false;
-            continue;
-        }
-        if in_bin && let Some(name) = assignment_string(line, "name") {
-            targets.push(name);
-            in_bin = false;
-        }
+/// Read the distinct names of explicit Cargo binary targets in lexical order.
+/// An absent bin list yields an empty registry. Malformed TOML or an unnamed
+/// binary returns an error before any benchmark history is read or updated.
+pub fn fuzz_targets_from_manifest(manifest: &str) -> std::io::Result<Vec<String>> {
+    let table = manifest
+        .parse::<toml::Table>()
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let Some(bins) = table.get("bin") else {
+        return Ok(Vec::new());
+    };
+    let malformed = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "expected named Cargo binary targets",
+        )
+    };
+    let mut targets = BTreeSet::new();
+    for bin in bins.as_array().ok_or_else(malformed)? {
+        let name = bin
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(malformed)?;
+        targets.insert(name.to_owned());
     }
-    targets.sort();
-    targets.dedup();
-    targets
+    Ok(targets.into_iter().collect())
 }
 
 /// Probe a configured total number of target/seed pairs, then sort slowest first.
@@ -207,28 +199,25 @@ fn time_case(target: &str, seed: u64, run_case: fn(&str, u64)) -> TimedCase {
 
 /// Merge history, rotate the promoted set, and optionally write reports and a fresh score.
 ///
-/// Uses the crate's compile-time manifest root. Rotation, including re-timing all
-/// accepted existing promoted rows, happens even when the skip environment variable
-/// is present. With writes enabled, writes promoted data, history, then scored
-/// Markdown in that order. Write errors only log; updates are not transactional.
-/// Returns the rotated set, not the freshly re-timed score rows or write status.
-///
-/// Previous-score eligibility depends only on whether the promoted file existed
-/// before refresh, not whether its contents parsed. Historical rows are not filtered
-/// against current targets before promotion; callers need replayable history or a
-/// later callback can panic. No workload-equivalence or completion check occurs.
+/// The supplied root owns the history, promoted list and benchmark catalog.
+/// Retired targets keep their place in historical measurements. Only currently
+/// registered targets enter a replay. Existing promotions are re-timed even
+/// when report writing is disabled. With writing enabled, score comparisons
+/// use the caller's previous catalog if its promotion file already existed.
+/// Write failures are reported on stderr and the selected cases are returned.
 pub fn refresh(
+    root: &Path,
     config: Config,
     targets: &[String],
     current: &[TimedCase],
     run_case: fn(&str, u64),
-) -> Refresh {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+) -> Vec<TimedCase> {
     let report_path = root.join(REPORT_NAME);
     let promoted_path = root.join(PROMOTED_NAME);
     let had_promoted_history = promoted_path.exists();
-    let historical = merge_historical_cases(&report_path, current);
+    let mut historical = merge_historical_cases(&report_path, current);
     let promoted = rotate_promoted_cases(&promoted_path, &historical, targets, run_case);
+    historical.truncate(REPORT_LIMIT);
 
     if std::env::var_os(config.skip_env).is_none() {
         write_promoted_cases(config, &promoted_path, &promoted);
@@ -240,29 +229,18 @@ pub fn refresh(
             &historical,
             &promoted,
         );
-        if let Some((score, timed)) =
-            score_promoted_cases(&promoted, run_case, had_promoted_history)
-        {
+        if let Some((score, timed)) = score_promoted_cases(
+            &promoted,
+            run_case,
+            had_promoted_history
+                .then(|| root.join(BENCHMARKS_NAME))
+                .as_deref(),
+        ) {
             update_benchmarks_score(config, &root.join(BENCHMARKS_NAME), score, &timed);
         }
     }
 
-    Refresh { promoted }
-}
-
-/// Read a matching key and a wholly double-quoted right side, returning its literal interior.
-///
-/// Does not decode escapes or implement TOML string syntax.
-fn assignment_string(line: &str, key: &str) -> Option<String> {
-    let (left, right) = line.split_once('=')?;
-    if left.trim() != key {
-        return None;
-    }
-    right
-        .trim()
-        .strip_prefix('"')?
-        .strip_suffix('"')
-        .map(ToOwned::to_owned)
+    promoted
 }
 
 /// Keep ASCII letters, digits, and underscores; replace each other character with an underscore.
@@ -372,7 +350,7 @@ fn read_existing_cases(report_path: &Path) -> Vec<TimedCase> {
         .collect()
 }
 
-/// Deduplicate by target/seed, retain each maximum nanos, and keep the 1,000 slowest rows.
+/// Deduplicate by target/seed, retain each maximum nanos, and sort the complete pool from slowest to fastest.
 ///
 /// Current probes cannot reduce retained history times. Does not compare revisions,
 /// measurement conditions, validity, or policy, nor filter inactive target names.
@@ -386,7 +364,6 @@ fn merge_case_sets(previous: Vec<TimedCase>, current: &[TimedCase]) -> Vec<Timed
     }
     let mut merged: Vec<_> = merged.into_values().collect();
     sort_worst_first(&mut merged);
-    merged.truncate(REPORT_LIMIT);
     merged
 }
 
@@ -398,14 +375,13 @@ fn merge_historical_cases(report_path: &Path, current: &[TimedCase]) -> Vec<Time
 /// Read tab-separated promoted rows whose target is currently registered and seed/time parse.
 ///
 /// Requires four fields but ignores the saved Criterion name; skips comments, blank
-/// lines, malformed rows, and inactive targets. Read failure returns empty. Keeps
-/// duplicates and zero timings, with no input-size or row-count bound at this stage.
-fn read_promoted_cases(promoted_path: &Path, targets: &[String]) -> Vec<TimedCase> {
+/// lines, malformed rows, and inactive targets. Read failure returns empty. Repeated identities
+/// retain the first replay position and greatest recorded time.
+fn read_promoted_cases(promoted_path: &Path, valid: &BTreeSet<&str>) -> Vec<TimedCase> {
     let Ok(contents) = fs::read_to_string(promoted_path) else {
         return Vec::new();
     };
-    let valid: BTreeSet<_> = targets.iter().map(String::as_str).collect();
-    contents
+    let rows = contents
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
         .filter_map(|line| {
@@ -419,8 +395,19 @@ fn read_promoted_cases(promoted_path: &Path, targets: &[String]) -> Vec<TimedCas
                 seed: parse_seed(input)?,
                 nanos,
             })
-        })
-        .collect()
+        });
+    let mut positions = BTreeMap::new();
+    let mut cases: Vec<TimedCase> = Vec::new();
+    for row in rows {
+        let key = (row.target.clone(), row.seed);
+        let index = *positions.entry(key).or_insert(cases.len());
+        if let Some(previous) = cases.get_mut(index) {
+            previous.nanos = previous.nanos.max(row.nanos);
+        } else {
+            cases.push(row);
+        }
+    }
+    cases
 }
 
 /// Re-probe one promoted case and keep the maximum of its prior time and current best-of-five.
@@ -430,18 +417,12 @@ fn time_promoted_case(case: &TimedCase, run_case: fn(&str, u64)) -> TimedCase {
     timed
 }
 
-/// Re-time existing promotions, release the fastest one, and backfill from ordered history.
-///
-/// Existing timings remain maxima after re-probing. Excludes released target/seed
-/// keys from additions in this refresh; adds the first eligible historical row,
-/// then backfills toward 100 before sorting/truncating. History order is trusted
-/// to be worst-first. Existing duplicates are not removed, historical target names
-/// are not validated, and new historical additions are not re-timed here. The
-/// result can have fewer than 100 rows when eligible history is insufficient.
-/// All existing rows are timed before truncation; callback panics propagate.
-fn rotate_case_sets(
+/// Re-probe the unique registered promotions, release the fastest one, and
+/// fill available places from eligible worst-first history. A released seed
+/// can reenter on a later refresh. Its current rotation skips it.
+fn rotate_case_sets<'a>(
     existing: Vec<TimedCase>,
-    historical: &[TimedCase],
+    historical: impl Iterator<Item = &'a TimedCase> + Clone,
     run_case: fn(&str, u64),
 ) -> Vec<TimedCase> {
     let mut retained: Vec<_> = existing
@@ -461,7 +442,7 @@ fn rotate_case_sets(
         .map(|case| (case.target.as_str(), case.seed))
         .collect();
     let mut added = 0;
-    for candidate in historical {
+    for candidate in historical.clone() {
         let key = (candidate.target.as_str(), candidate.seed);
         if retained
             .iter()
@@ -496,19 +477,20 @@ fn rotate_case_sets(
     retained
 }
 
-/// Filter existing promoted rows by current targets, then rotate against unfiltered history.
-///
-/// The historical input must remain replayable; only the loaded existing file is
-/// checked against targets. Inherits re-probing, duplicate, and short-set behavior.
+/// Use the current target registry for both the saved promotions and the
+/// complete historical candidate pool before applying the report cutoff.
 fn rotate_promoted_cases(
     promoted_path: &Path,
     historical: &[TimedCase],
     targets: &[String],
     run_case: fn(&str, u64),
 ) -> Vec<TimedCase> {
+    let valid: BTreeSet<_> = targets.iter().map(String::as_str).collect();
     rotate_case_sets(
-        read_promoted_cases(promoted_path, targets),
-        historical,
+        read_promoted_cases(promoted_path, &valid),
+        historical
+            .iter()
+            .filter(|case| valid.contains(case.target.as_str())),
         run_case,
     )
 }
@@ -519,10 +501,7 @@ fn rotate_promoted_cases(
 /// replayability. The header's 100-case/replayable wording is not validated here.
 /// The direct write is neither atomic nor coordinated with other report updates.
 fn write_promoted_cases(config: Config, path: &Path, cases: &[TimedCase]) {
-    let mut out = format!(
-        "# Generated by `cargo bench --bench {}`.\n",
-        config.bench_target
-    );
+    let mut out = format!("# Generated by `{}`.\n", config.command);
     out.push_str("# Each refresh promotes the worst replayable historical fuzz offender and releases the fastest promoted case.\n");
     out.push_str(
         "# The set is backfilled from worst historical offenders until it contains 100 cases.\n",
@@ -559,8 +538,8 @@ fn write_report(
 ) {
     let mut out = format!("# {} Slow Performer History\n\n", config.crate_title);
     out.push_str(&format!(
-        "Generated by `cargo bench --bench {}`. Timings are best-of-five wall-clock probes of deterministic inputs shaped by the registered cargo-fuzz targets.\n\n",
-        config.bench_target
+        "Generated by `{}`. Timings are best-of-five wall-clock probes of deterministic inputs shaped by the registered cargo-fuzz targets.\n\n",
+        config.command
     ));
     out.push_str(&format!(
         "Latest run sampled {} deterministic fuzz cases. This table merges crate-local history by `family + target + input`, keeps each case's worst observed time, and retains the {REPORT_LIMIT} worst cases.\n\n",
@@ -641,7 +620,7 @@ fn average_nanos(cases: &[TimedCase]) -> Option<u128> {
 fn score_promoted_cases(
     promoted: &[TimedCase],
     run_case: fn(&str, u64),
-    use_previous_score: bool,
+    previous_catalog: Option<&Path>,
 ) -> Option<(PromotedScore, Vec<TimedCase>)> {
     let mut timed: Vec<_> = promoted
         .iter()
@@ -649,13 +628,7 @@ fn score_promoted_cases(
         .collect();
     sort_worst_first(&mut timed);
     let average_nanos = average_nanos(&timed)?;
-    let previous = use_previous_score
-        .then(|| {
-            read_previous_promoted_score(
-                &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(BENCHMARKS_NAME),
-            )
-        })
-        .flatten();
+    let previous = previous_catalog.and_then(read_previous_promoted_score);
     let previous_nanos = previous
         .map(|score| score.average_nanos)
         .unwrap_or(average_nanos);
@@ -768,5 +741,74 @@ fn update_benchmarks_score(config: Config, path: &Path, score: PromotedScore, ti
     });
     if let Err(error) = fs::write(path, replace_section(&contents, &section)) {
         eprintln!("failed to write {}: {error}", path.display());
+    }
+}
+
+#[cfg(test)]
+/// Persisted history, active replay eligibility and score provenance across a refresh.
+mod tests {
+    use super::*;
+
+    /// Inline tables and array-of-tables spellings select the same sorted names.
+    /// An unreadable declaration must stop a refresh before it can retire live seeds.
+    #[test]
+    fn registry_accepts_cargo_toml_and_rejects_malformed_binary_names() {
+        for manifest in [
+            "bin = [{name = 'z'}, {name = 'a'}]",
+            "[[bin]]\nname = 'z' # trailing comment\n[[bin]]\nname = \"a\"",
+        ] {
+            assert_eq!(fuzz_targets_from_manifest(manifest).unwrap(), ["a", "z"]);
+        }
+        for malformed in ["[[bin", "bin = 4", "[[bin]]\npath = 'target.rs'"] {
+            assert_eq!(
+                fuzz_targets_from_manifest(malformed).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+        }
+    }
+
+    /// Retired targets fill the historical top thousand. Two distinct live seeds
+    /// must still be replayable, even when a promoted row was saved twice.
+    #[test]
+    fn retired_history_and_duplicate_promotions_preserve_live_replay() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut history = String::new();
+        for seed in 0..REPORT_LIMIT {
+            history.push_str(&format!(
+                "| 1 | 1 s | `cargo-fuzz` | `retired` | `seed[{seed}]` |\n"
+            ));
+        }
+        fs::write(root.join(REPORT_NAME), history).unwrap();
+        fs::write(root.join(PROMOTED_NAME), format!(
+            "retired\tseed[7]\t99\told\nlive\tseed[1]\t9\tfirst\nlive\tseed[1]\t{}\tduplicate\nlive\tseed[2]\t8\trelease\n", u128::MAX
+        )).unwrap();
+        fs::write(
+            root.join(BENCHMARKS_NAME),
+            format!("{SCORE_NANOS_PREFIX} 1234 -->\n"),
+        )
+        .unwrap();
+        let config = Config {
+            crate_title: "Fixture",
+            command: "cargo bench --bench fixture",
+            skip_env: "PERF_ATLAS_TEST_SKIP_FIXTURE_REPORTS",
+            case_count_env: "PERF_ATLAS_TEST_FIXTURE_CASES",
+        };
+        let current = [TimedCase {
+            target: "live".into(),
+            seed: 3,
+            nanos: 7,
+        }];
+        let promoted = refresh(root, config, &["live".into()], &current, |target, seed| {
+            assert_eq!(target, "live");
+            assert!((1..=3).contains(&seed));
+        });
+        assert_eq!(promoted.len(), 2);
+        assert_eq!((promoted[0].seed, promoted[0].nanos), (1, u128::MAX));
+        assert_eq!((promoted[1].seed, promoted[1].nanos), (3, 7));
+        let history = fs::read_to_string(root.join(REPORT_NAME)).unwrap();
+        assert_eq!(history.matches(" | `retired` | ").count(), REPORT_LIMIT);
+        let catalog = fs::read_to_string(root.join(BENCHMARKS_NAME)).unwrap();
+        assert!(catalog.contains(&format!("{SCORE_PREVIOUS_NANOS_PREFIX} 1234 -->")));
     }
 }

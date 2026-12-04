@@ -1,4 +1,8 @@
-use criterion::{Criterion, criterion_group, criterion_main};
+//! Time seed-generated triangulations and translated polygon fixtures under
+//! the approximate-512 predicate policy. The callback consumes each returned
+//! result, including failures. Its timing measures the attempted operation.
+
+use criterion::Criterion;
 use hypertri::{
     Constraint, Point2, PointD, PolygonInput, PredicatePolicy, Rational, Real,
     TriangulationContext, TriangulationOptions,
@@ -8,17 +12,19 @@ use std::time::Duration;
 
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
-#[path = "support/retained_fuzz.rs"]
-mod retained_fuzz;
+use perf_atlas::retained_fuzz;
 
+/// Report command, crate identity and environment controls for the promotion history.
 const CONFIG: retained_fuzz::Config = retained_fuzz::Config {
     crate_title: "Hypertri",
-    bench_target: "retained_fuzz",
+    command: "cargo bench --bench retained_fuzz",
     skip_env: "HYPERTRI_SKIP_BENCHMARK_REPORTS",
     case_count_env: "HYPERTRI_RETAINED_FUZZ_CASES",
 };
+/// Predicate policy used for every triangulation in this benchmark.
 const CONTEXT: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Generate one reproducible 64-bit word from the seed and fixture lane.
 fn mix(seed: u64, lane: u64) -> u64 {
     let mut value = seed.wrapping_add(lane.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -26,14 +32,17 @@ fn mix(seed: u64, lane: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// Embed a signed numerator divided by a positive denominator as an exact rational.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::from(Rational::fraction(numerator, denominator).expect("positive denominator"))
 }
 
+/// Construct an exact planar point from integer coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Use the seed to select a notched polygon, constrained planar segments, planar interior point or five-point 3D complex.
 fn topology_case(seed: u64) {
     let x = i64::try_from(mix(seed, 0) % 101).unwrap() - 50;
     let y = i64::try_from(mix(seed, 1) % 101).unwrap() - 50;
@@ -97,6 +106,7 @@ fn topology_case(seed: u64) {
     }
 }
 
+/// Triangulate a rectangle translated by rational, π-based or radical coordinates.
 fn representation_case(seed: u64) {
     let width = i64::try_from(mix(seed, 0) % 19).unwrap() + 3;
     let height = i64::try_from(mix(seed, 1) % 19).unwrap() + 3;
@@ -135,6 +145,7 @@ fn representation_case(seed: u64) {
     }
 }
 
+/// Dispatch one registered replay label. An unknown label fails the benchmark.
 fn run_case(target: &str, seed: u64) {
     match target {
         "topology_invariants" => topology_case(seed),
@@ -143,19 +154,27 @@ fn run_case(target: &str, seed: u64) {
     }
 }
 
+/// In timing mode, rank seeds, refresh the crate history and register individual and combined promoted replays.
 fn bench_retained_fuzz(c: &mut Criterion) {
     if retained_fuzz::metadata_only_invocation() {
         return;
     }
-    let targets = retained_fuzz::fuzz_targets_from_manifest(include_str!("../fuzz/Cargo.toml"));
+    let targets = retained_fuzz::fuzz_targets_from_manifest(include_str!("../fuzz/Cargo.toml"))
+        .expect("valid fuzz binary declarations in the embedded Cargo manifest");
     let current = retained_fuzz::collect_cases(CONFIG, &targets, run_case);
-    let refresh = retained_fuzz::refresh(CONFIG, &targets, &current, run_case);
+    let promoted = retained_fuzz::refresh(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        CONFIG,
+        &targets,
+        &current,
+        run_case,
+    );
 
     let mut group = c.benchmark_group("promoted_fuzz_worst_performers");
     group.sample_size(10);
     group.warm_up_time(Duration::from_millis(25));
     group.measurement_time(Duration::from_millis(100));
-    for case in &refresh.promoted {
+    for case in &promoted {
         let name = case.criterion_name();
         let target = case.target.clone();
         let seed = case.seed;
@@ -165,7 +184,6 @@ fn bench_retained_fuzz(c: &mut Criterion) {
     }
     group.finish();
 
-    let promoted = refresh.promoted;
     let mut score = c.benchmark_group("promoted_slow_offender_score");
     score.sample_size(10);
     score.warm_up_time(Duration::from_millis(25));
@@ -180,9 +198,15 @@ fn bench_retained_fuzz(c: &mut Criterion) {
     score.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_retained_fuzz,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Apply Criterion's command-line settings, run the workloads, then update the crate report.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_retained_fuzz(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the retained-case group and print the final Criterion summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
