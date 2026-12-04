@@ -11592,8 +11592,9 @@ impl SketchSolveProblem {
         Some(projected_distance_squared(&delta, quaternion))
     }
 
-    /// Retain the signed determinant, its square, squared projected direction and distance
-    /// parameter for the exact metric row and signed proposals.
+    /// Return the projected supporting-line determinant, its square, squared direction
+    /// length and signed input distance. The caller requires a unit frame, positive
+    /// squared direction length and nonnegative distance when lowering the metric row.
     fn projected_point_line_distance_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11685,8 +11686,9 @@ impl SketchSolveProblem {
         })
     }
 
-    /// Resolve the spatial geometry and evaluate its squared determinant and squared line
-    /// length using the supplied workplane quaternion.
+    /// Return the squared projected determinant and squared projected direction length.
+    /// Their ratio is squared distance to the supporting line in a unit frame with a
+    /// nonzero projected direction. The constraint owns both guards.
     fn projected_point_line_distance_squared_parts(
         &self,
         point: SketchEntityHandle,

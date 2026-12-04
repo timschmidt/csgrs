@@ -664,3 +664,148 @@ fn overlap_rank_evidence_preserves_work_denial_and_both_ranks_on_retry() {
         }
     }
 }
+
+/// On the fiber at t=1/√2, the distinct unit roots are zero, t and one.
+/// The repeated lifted root t has rank one even when supplied as a radical scalar.
+#[test]
+fn algebraic_fiber_ranks_a_represented_irrational_lifted_value() {
+    let retained = BezierParameter2::Algebraic(
+        BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 2.into()])
+                .unwrap(),
+            BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+        )
+        .unwrap(),
+    );
+    let diagonal = polynomial(&[&[0, 1], &[-1]]);
+    let support = bivariate_multiply(
+        &bivariate_multiply(&diagonal, &diagonal),
+        &polynomial(&[&[0, -1, 1]]),
+    );
+    let value = r!(1 / 2).sqrt().unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (lifted, expected) in [(Real::zero(), 0), (value.clone(), 1), (Real::one(), 2)] {
+            let pair = BezierParallelIntersectionParameterPair2 {
+                parallel_parameter: retained.clone(),
+                other_parameter: BezierParameter2::Exact(lifted),
+            };
+            assert_eq!(
+                parameter_component_point_root_rank(&support, &pair, 3, &policy).unwrap(),
+                Classification::Decided(Some(expected))
+            );
+        }
+        // 181² = 32761 < 32768 = 256²/2. The extra root is below the
+        // positive diagonal root and lies inside its first coarse bracket.
+        let close = bivariate_multiply(&support, &polynomial(&[&[-181, 256]]));
+        for lifted in [BezierParameter2::Exact(value.clone()), retained.clone()] {
+            let pair = BezierParallelIntersectionParameterPair2 {
+                parallel_parameter: retained.clone(),
+                other_parameter: lifted,
+            };
+            let rank = || parameter_component_point_root_rank(&close, &pair, 4, &policy).unwrap();
+            let denied = hypersolve::work_budget::with_budget(
+                WorkBudget {
+                    refinements: 0,
+                    promotions: usize::MAX,
+                },
+                || {
+                    assert_eq!(
+                        rank(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(rank(), Classification::Decided(Some(2)));
+        }
+    }
+}
+
+/// On u=t a sample half a unit away crosses the event bracket, a quarter
+/// touches its edge, and an eighth is inside. Both sample moves consume work.
+#[test]
+fn side_sample_retries_charge_subdivisions_on_either_side_of_an_event() {
+    use hypersolve::work_budget::with_budget;
+    let diagonal = polynomial(&[&[0, 1], &[-1]]);
+    let exact = |x: Real| BezierParameter2::Exact(x);
+    let fibers = [Real::zero(), Real::one()].map(|coordinate| ImplicitParameterComponentFiber {
+        retained_parameter: exact(coordinate.clone()),
+        events: vec![ImplicitParameterComponentEvent {
+            point: ParameterComponentPoint {
+                retained_parameter: exact(coordinate.clone()),
+                lifted_parameter: exact(coordinate),
+            },
+            domain_boundary: true,
+            singular: false,
+            selection_boundary: false,
+        }],
+    });
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (i, lower, upper, edge, inside) in [
+            (0, Real::zero(), r!(1 / 4), r!(1 / 4), r!(1 / 8)),
+            (1, r!(3 / 4), Real::one(), r!(3 / 4), r!(7 / 8)),
+        ] {
+            let parameter = &fibers[i].retained_parameter;
+            let window = [ImplicitParameterEventNeighborhood {
+                parameter: parameter.clone(),
+                lower,
+                upper,
+            }];
+            let checks = with_budget(WorkBudget::UNLIMITED, || {
+                for (j, sample) in [r!(1 / 2), edge, inside.clone()].into_iter().enumerate() {
+                    let side = implicit_parameter_fiber_side(
+                        &diagonal, parameter, &sample, &window, &policy,
+                    )
+                    .unwrap();
+                    if j < 2 {
+                        assert!(matches!(
+                            side,
+                            Classification::Decided(ImplicitParameterFiberSideAttempt::Retry)
+                        ));
+                    } else {
+                        assert!(matches!(
+                            side,
+                            Classification::Decided(ImplicitParameterFiberSideAttempt::Certified(
+                                _
+                            ))
+                        ));
+                    }
+                }
+            });
+            checks.result.unwrap();
+            let limit = checks.usage.refinements + 2;
+            let run = |units| {
+                with_budget(
+                    WorkBudget {
+                        refinements: units,
+                        promotions: usize::MAX,
+                    },
+                    || {
+                        implicit_parameter_fiber_incidence(&diagonal, &fibers, i, &window, &policy)
+                            .unwrap()
+                    },
+                )
+            };
+            let retry = run(limit);
+            let Classification::Decided(Some(incidence)) = retry.result.unwrap() else {
+                panic!("missing side incidence");
+            };
+            let side = if i == 0 {
+                assert!(incidence.left.is_none());
+                incidence.right.unwrap()
+            } else {
+                assert!(incidence.right.is_none());
+                incidence.left.unwrap()
+            };
+            assert_eq!(side.sample, inside);
+            assert_eq!(side.event_ranks, [vec![0]]);
+            assert!(side.gap_ranks.iter().all(Vec::is_empty));
+            assert_eq!(retry.usage.refinements, limit);
+            let denied = run(limit - 1);
+            let Err(error) = denied.result else {
+                panic!("side subdivision escaped its work limit");
+            };
+            assert_eq!(error.kind(), WorkKind::RootRefinement);
+        }
+    }
+}

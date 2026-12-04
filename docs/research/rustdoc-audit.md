@@ -42735,13 +42735,86 @@ private HTML generation. The Hypersolve fixtures passed focused Clippy.
 Workspace formatting, all 15 inventory-tool regressions and the repository
 retention check passed under the owner's full-check waiver.
 
+## Implicit fiber incidence and selected affine coordinates (3 December 2026)
+
+On `3015573af`, Hypercurve could certify a point on the fiber at
+`t = 1/√2` and still return predicate uncertainty for its lifted-root rank.
+For `(u−t)² u (u−1) = 0`, the distinct lifted roots in order are zero, t
+and one. The represented radical had no rank on the algebraic retained fiber.
+The new regression checks all three ranks. Inserting the factor `256u−181`
+puts another root just below t and moves its rank to two. The fixture checks
+both representations of t, a denied refinement and exact retry under both
+policies. The repair isolates the lifted value with exact separators and uses
+the existing distinct-root counter on the retained fiber. The caller must
+already have established that the selected point lies on this component.
+
+On the diagonal `u = t`, both end fibers require two inward sample moves
+to certify incidence with a quarter-width event bracket. The original
+schedule charged 11 refinements for 13 units of work. The fixture measures
+the three side classifications separately, then requires the incidence
+operation to account for both moves. It checks the selected sample, the
+branch rank, the empty gaps and exhaustion one unit below completion. A
+denied native refinement also stops rank recovery before a new attempt.
+These witnesses exercise P6, P11, P14 and P17.
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+event-fiber incidence through lifted-boundary turning events. Reviewed the
+expanded `crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs`
+in full. Its private source render documents 18/18 declarations. The native
+harness registers 15 tests in the module.
+
+Reviewed the following files in full.
+
+| Source | Behavior checked against its callers |
+| --- | --- |
+| `crates/hypercurve/src/bezier_offset/algebraic_chord/selected_points.rs` | Field joins retain coordinate dependencies. Translation at zero distance bypasses normalization. Tangent and normal displacements select the positive speed. Chord intersections solve for infinite supports and decline parallel lines. Policy and work checks precede cache reuse. |
+| `crates/hypersolve/src/bivariate_components.rs` | Exact quotient verification authorizes removing a discovered component. A retained factor can carry multiplicity. A subsequent discovery can decline while leaving a component in the residual. The cross-multiplied rational support needs separate denominator and domain guards. |
+| `crates/hypersolve/src/selected_polynomial_field/normalize.rs` | Prefix and suffix products clear all positive denominators under a common scale. Extension coefficients normalize recursively before reconstruction. The optional caller can keep the original tuple on failure. |
+| `crates/hypercurve/tests/selected_fiber_images.rs`, `crates/hypercurve/tests/support/selected_fiber_images.rs` | The positive solution of x² = 2, y³ = x selects a root of the sextic for x + y. The fixture now compares it with both real roots and checks the promotion-denial receipt. It also inverts an affine map and rebuilds a transformed endpoint. |
+| `crates/hyperbrep/tests/selected_fiber_images.rs`, `crates/hyperbrep/tests/support/selected_fiber_images.rs` | Three selected affine forms feed spatial edges. Reload validates their source references, rejects corrupted evidence, enforces the degree cap and preserves a translated vertex. |
+| `crates/hyperbrep/tests/support/archive_graph.rs` | Fixture pointer resolution follows typed point and chord references, recognizes array endpoints, and bounds traversal by the parameter table length. |
+
+Continued `crates/hypersolve/src/sketch.rs` through projected line-length
+equality. The projected supporting-line distance uses a signed determinant
+for proposals and its square in the metric equation. Its consuming constraint
+supplies the unit-frame, nonzero-direction and nonnegative-distance guards.
+
+Reviewed the dyadic bisection and Taylor coefficient-sharing sections of
+`INTERVAL_REFACTOR_PROGRESS.md` and verified both archive manifests.
+The bisection logs reproduce the 29,432-byte stack maximum and both pairs
+of scalar work counts. Later commit `c49fb8af7` introduced the Cartesian
+delegation now used by `bisect_axis`. The Taylor logs show 48 retained-memory
+increases of 16 bytes and 240 reductions, with matching post-drop live bytes.
+The archived linked images reproduce the 4,296-byte file increase and the
+1,655-byte increase in defined functions after merging overlapping ranges.
+These are historical measurements.
+
+Host all-feature and no-default WASI private Rustdoc both report 151/323
+documented declarations in the Hypercurve component source, 9/9 in the
+selected chord source, 12/12 in Hypersolve bivariate components and 3/3 in
+selected-field normalization. Hypercurve totals are 6,968/12,587 declarations
+and 94/173 explicit trait members on the host, and 6,463/11,961 and 82/156 on
+WASI. The respective 1,698 and 1,656 derived members have no attached docs.
+
+The selected-fiber integration render documents all 8 Hypercurve declarations
+and all 14 Hyperbrep declarations, including their shared fixture modules.
+The 34 component and rank tests passed on the all-feature host and no-default
+WASI build. Both selected-fiber integration tests passed on each target.
+The host also passed all 13 analytic parallel region tests, three selected
+chord tests, six Hyperbrep downstream tests, 47 Hypersolve tests covering
+metric guards, component extraction and coefficient normalization, and ten
+scalar and Cartesian dyadic tests. Both owner libraries passed warning-denied
+private Rustdoc and strict Clippy. The two selected-fiber integration targets
+passed strict Clippy. Workspace formatting and the 15 inventory-tool tests
+passed under the owner's full-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Exact dyadic midpoint partition and consumer qualification”.
-Continue the sequential sketch source review at `SketchSolveProblem::projected_point_line_distance_exprs`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 solver radius certification and bounded stack”.
+Continue the sequential sketch source review at `SketchSolveProblem::projected_line_radius_equality_exprs`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `implicit_parameter_fiber_incidence`. Audit side-sample retries and rank recovery when native root refinement makes no progress. Check resource
+at `bivariate_polynomial_is_independent_of_parameter`. Review the downstream analytic parallel region fixture and its exact expectations. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

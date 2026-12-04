@@ -1,7 +1,11 @@
+//! Exact affine-image witnesses shared with the boundary-representation fixtures.
+
 use hypercurve::*;
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval, work_budget};
 use std::cmp::Ordering;
 
+/// Isolate the selected real root of an ascending power-basis polynomial
+/// between integer endpoints. Invalid fixture evidence fails the test.
 fn root(coefficients: Vec<Real>, lower: i32, upper: i32) -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -11,6 +15,9 @@ fn root(coefficients: Vec<Real>, lower: i32, upper: i32) -> BezierParameter2 {
         .unwrap(),
     )
 }
+
+/// Select the positive point with x² = 2 and y³ = x. The x isolator is
+/// (1, 2) and the dependent y isolator is (1, 3/2).
 pub fn source() -> CurvePoint2 {
     CurvePointDefinition2::PolynomialFiber {
         equation: BivariatePolynomial::new(vec![
@@ -29,24 +36,30 @@ pub fn source() -> CurvePoint2 {
     .unwrap()
 }
 
+/// Compare x + y against both real conjugates of its eliminant, invert an
+/// affine map, and recover the same selection from a planar image. The small
+/// positive shift must remain distinguishable from the original parameter.
 pub fn mixed_affine_parameters_replay_and_compose() {
     let point = source();
     // From beta^3=alpha and alpha^2=2: z=alpha+beta satisfies
     // z^3+6z=3alpha(z^2+1), hence z^6-6z^4-18=0, z in (2,3).
-    let expected: CurveParameter2 = root(
-        vec![
-            (-18).into(),
-            0.into(),
-            0.into(),
-            0.into(),
-            (-6).into(),
-            0.into(),
-            1.into(),
-        ],
-        2,
-        3,
-    )
-    .into();
+    let sum_root = |lower, upper| -> CurveParameter2 {
+        root(
+            vec![
+                (-18).into(),
+                0.into(),
+                0.into(),
+                0.into(),
+                (-6).into(),
+                0.into(),
+                1.into(),
+            ],
+            lower,
+            upper,
+        )
+        .into()
+    };
+    let expected = sum_root(2, 3);
     let value = point
         .affine_form(1.into(), 1.into(), 0.into())
         .parameter()
@@ -58,6 +71,7 @@ pub fn mixed_affine_parameters_replay_and_compose() {
         .expect("retain the source and recipe");
     assert_eq!(form.source(), &point);
     assert_eq!(value.compare(&expected).unwrap(), Ordering::Equal);
+    assert_eq!(value.compare(&sum_root(-3, -2)).unwrap(), Ordering::Greater);
     assert_eq!(
         form.parameter().unwrap().compare(&value).unwrap(),
         Ordering::Equal
@@ -112,6 +126,9 @@ pub fn mixed_affine_parameters_replay_and_compose() {
     );
 }
 
+/// Transform a chord with a selected endpoint and recheck its first coordinate
+/// after definition replay. Require certified source retention across policy
+/// switches and a successful retry of the same form after promotion denial.
 pub fn conjugate_selection_similarity_and_policy_recovery() {
     let original = source();
     let transform = Similarity2::try_from_real_affine(
@@ -190,7 +207,10 @@ pub fn conjugate_selection_similarity_and_policy_recovery() {
             );
         },
     );
-    assert!(denied.result.is_err());
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        work_budget::WorkKind::AlgebraicPromotion
+    );
     original
         .affine_form(1.into(), 1.into(), 0.into())
         .parameter()

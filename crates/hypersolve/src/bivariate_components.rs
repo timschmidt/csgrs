@@ -1,8 +1,8 @@
 //! Exact common components of two-equation bivariate systems.
 //!
-//! Positive-dimensional common components are extracted by exact division
-//! before a zero-dimensional residual is solved. Discovery reports may
-//! propose a factor; exact division is the authority that removes it.
+//! Discovery proposes common factors. Exact division removes accepted
+//! factors from both equations. Consumers receive their supports and the
+//! residual equations for further solving.
 
 use hyperreal::Real;
 
@@ -15,7 +15,7 @@ use crate::curve_resultant::*;
 
 /// Common components of a two-equation bivariate system and its residual.
 pub struct BivariateSystemComponents {
-    /// Product of the distinct extracted component supports, if any.
+    /// Product of the extracted support equations, if any. Factors can retain multiplicity.
     pub support: Option<BivariatePolynomial>,
     /// The system after exact division by every extracted component.
     pub residual_equations: [BivariatePolynomial; 2],
@@ -23,6 +23,8 @@ pub struct BivariateSystemComponents {
 
 /// The bivariate support `denominator(t)*u - numerator(t)` of a rational
 /// component `u = numerator(t)/denominator(t)` on the retained parameter `t`.
+/// Both coefficient slices must be nonempty. The resulting equation does not
+/// enforce a nonzero denominator or a parameter domain. The caller retains those guards.
 pub fn rational_parameter_component_support(
     retained_parameter: CurveResultantParameter,
     numerator: &[Real],
@@ -54,7 +56,7 @@ pub fn rational_parameter_component_support(
 
 /// Common components fixed on one parameter axis.
 pub struct BivariateAxisComponents {
-    /// Square-free supports of the extracted axis fibers.
+    /// One support equation per extracted axis. Keep the full factor when square-free reduction declines.
     pub supports: Vec<BivariatePolynomial>,
     /// The system after exact division by those fibers.
     pub residual_equations: [BivariatePolynomial; 2],
@@ -128,16 +130,14 @@ pub fn extract_bivariate_axis_components(
     }))
 }
 
-/// Extracts every exactly published common factor and retains its geometric
-/// support separately from the zero-dimensional residual system.
-///
-/// Hypersolve's reduced equations are useful discovery evidence, but exact
-/// division here is the authority that permits saturation. Multiplicity is
-/// removed from the residual while each distinct support is multiplied only
-/// once into the union that must subsequently be intersected with the exact
-/// norm eliminant. This is the essential distinction from the
-/// historical blanket saturation path: no radical component is discarded
-/// before all of its possible selected-branch points have been replayed.
+/// Remove common axis fibers first, then try both retained axes for a
+/// rational or implicit component. Each accepted generic factor must divide
+/// both equations exactly and lower the combined stored bidegree. Accumulate
+/// the removed supports so the consumer can replay them alongside the residual.
+/// Discovery can stop with a partial factorization. In particular, once a
+/// support is retained, a declined further extraction can leave an unresolved
+/// component in the residual. A successful report alone does not certify that
+/// the residual has dimension zero or that the support product is square-free.
 pub fn extract_bivariate_system_components(
     mut residual_equations: [BivariatePolynomial; 2],
     config: CurveIntersectionResultantConfig,
@@ -248,7 +248,9 @@ pub fn extract_bivariate_system_components(
     }
 }
 
-/// The union of two optional component supports.
+/// Form an equation for the union of the two zero sets. Multiplying both
+/// equations preserves their factors, including duplicates. A missing input
+/// contributes no component.
 pub fn merge_parameter_component_support(
     first: Option<BivariatePolynomial>,
     second: Option<BivariatePolynomial>,

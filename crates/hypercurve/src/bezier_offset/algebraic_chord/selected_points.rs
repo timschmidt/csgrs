@@ -3,6 +3,8 @@
 use super::*;
 use crate::selected_field::{self as field, Value};
 
+/// Query x and y as coordinate polynomials over the retained point, then
+/// embed them in a common selected field so later arithmetic keeps their dependence.
 fn coordinates(point: &CurvePoint2, policy: &CurveContext) -> field::Result<[Value; 2]> {
     let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
     let coordinate = |polynomial| {
@@ -24,6 +26,8 @@ fn coordinates(point: &CurvePoint2, policy: &CurveContext) -> field::Result<[Val
     field::joined(&values[0], &values[1], policy)
 }
 
+/// Embed a nonempty tuple into successive common fields in input order.
+/// Re-embed the preceding values after each join and propagate any failed join or lift.
 fn common_values(values: Vec<Value>, policy: &CurveContext) -> field::Result<Vec<Value>> {
     let mut iter = values.into_iter();
     let mut values = vec![iter.next().expect("source coordinates are nonempty")];
@@ -39,6 +43,7 @@ fn common_values(values: Vec<Value>, policy: &CurveContext) -> field::Result<Vec
 }
 
 impl BezierAlgebraicChordParallelPoint2 {
+    /// Cache whether an explicit origin or either chord endpoint retains a joint field.
     pub(crate) fn uses_selected_field(&self) -> bool {
         // Without an explicit origin the source endpoint is one of the source
         // chord's endpoints, so the answer is shared by the whole pair.
@@ -52,6 +57,9 @@ impl BezierAlgebraicChordParallelPoint2 {
         })
     }
 
+    /// Return the chosen translated or displaced endpoint in selected-field coordinates.
+    /// Check source policy and work state before cache reuse. Only a successful strict
+    /// construction of the immutable endpoint pair enters the shared cache.
     pub(crate) fn selected_field_values(&self, policy: &CurveContext) -> field::Result<[Value; 2]> {
         if !self.accepts_policy(policy) {
             return Err(field::FieldError::Uncertain(UncertaintyReason::Unsupported));
@@ -86,6 +94,10 @@ impl BezierAlgebraicChordParallelPoint2 {
         .clone())
     }
 
+    /// Translate both origins directly at structurally zero distance. Otherwise join the
+    /// origins with the direction endpoints, select the positive square root of the
+    /// squared chord length, and scale the tangent or left normal by signed distance.
+    /// A nonpositive squared direction cannot supply a unit displacement.
     fn build_selected_points(&self, policy: &CurveContext) -> field::Result<[[Value; 2]; 2]> {
         let origins = match self.data.source_point.as_deref() {
             Some(origin) => [origin, origin],
@@ -169,6 +181,7 @@ impl BezierAlgebraicChordParallelPoint2 {
 }
 
 impl BezierAlgebraicChordPairPoint2 {
+    /// Cache whether any of the four defining endpoints retains a joint field.
     pub(crate) fn uses_selected_field(&self) -> bool {
         *self.data.selected_field_hint.get_or_init(|| {
             [&self.data.first, &self.data.second]
@@ -178,6 +191,9 @@ impl BezierAlgebraicChordPairPoint2 {
         })
     }
 
+    /// Return the two selected coordinates of the support intersection. Check both
+    /// source policies and work state before cache reuse. Only successful strict
+    /// coordinate construction enters the immutable point cache.
     pub(crate) fn selected_field_values(&self, policy: &CurveContext) -> field::Result<[Value; 2]> {
         if !self.accepts_policy(policy) {
             return Err(field::FieldError::Uncertain(UncertaintyReason::Unsupported));
@@ -215,6 +231,9 @@ impl BezierAlgebraicChordPairPoint2 {
         .clone())
     }
 
+    /// Intersect the two supporting lines in one common endpoint field. The
+    /// determinant gives the first line parameter. A zero denominator reports
+    /// parallel supports. This computation imposes no segment parameter bounds.
     fn build_selected_point(&self, policy: &CurveContext) -> field::Result<[Value; 2]> {
         let mut endpoints = Vec::with_capacity(8);
         for line in [&self.data.first, &self.data.second] {

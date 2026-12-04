@@ -11230,7 +11230,9 @@ the dependency cover from 227,460 to 227,189 scalar work units and the affine
 sphere from 3,624,110 to 3,623,512. Both peaks and post-drop live bytes
 agree. Its release reachability executable is 1,856 bytes smaller, but its
 allocated RELRO padding grows from 560 to 1,880 bytes. Two assembly variants
-also crossed existing size gates. The migration remains isolated. The
+also crossed existing size gates. That migration stayed isolated at qualification.
+The later Cartesian implementation in `c49fb8af7` delegates to the scalar
+split and moves the selected lane's two children into the output boxes. The
 scalar-only change charges eight file bytes to the SDF client, sixteen to
 the reachability-only example and four unwind bytes per native SDF or
 reachability configuration. Measured native function bytes and existing

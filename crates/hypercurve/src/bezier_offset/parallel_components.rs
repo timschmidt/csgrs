@@ -3200,7 +3200,8 @@ pub(super) fn implicit_parameter_event_neighborhood(
 }
 
 /// Narrow a bracket around its selected parameter. Exact coordinates move each
-/// distinct bound halfway toward the value. Algebraic coordinates attempt up to
+/// distinct bound strictly toward the value, preferring rational separators.
+/// Rational endpoints use their exact midpoint. Algebraic isolators attempt up to
 /// eight native subdivisions. Report whether the bounds or the parameter
 /// representation advanced. An exhausted refinement cannot count as progress.
 pub(super) fn refine_implicit_parameter_event_neighborhood(
@@ -3231,7 +3232,7 @@ pub(super) fn refine_implicit_parameter_event_neighborhood(
                         UncertaintyReason::BudgetExhausted,
                     ));
                 }
-                *bound = ((left + right) / Real::from(2_i8))?;
+                *bound = hypersolve::represented_root::scalar_in_open_interval(left, right);
                 progressed = true;
             }
         }
@@ -3331,6 +3332,11 @@ pub(super) fn implicit_parameter_fiber_root_count(
     })
 }
 
+/// Choose one sample between the event fiber and each adjacent fiber. Move the
+/// samples inward until the bracket crossings and branch counts certify local
+/// incidence on both available sides. Each replacement sample costs a
+/// refinement unit, in addition to root isolation and algebraic refinement.
+/// A side on the domain boundary can decline the chart.
 pub(super) fn implicit_parameter_fiber_incidence(
     component: &BivariatePolynomial,
     fibers: &[ImplicitParameterComponentFiber],
@@ -3338,6 +3344,11 @@ pub(super) fn implicit_parameter_fiber_incidence(
     neighborhoods: &[ImplicitParameterEventNeighborhood],
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<ImplicitParameterFiberIncidence>>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let fiber = &fibers[fiber_index];
     let mut left_sample = if fiber_index == 0 {
         None
@@ -3423,10 +3434,21 @@ pub(super) fn implicit_parameter_fiber_incidence(
             )));
         }
 
+        let moves = usize::from(left_sample.is_some()) + usize::from(right_sample.is_some());
+        if hypersolve::work_budget::consume(crate::WorkKind::RootRefinement, moves).is_err() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         retained_refinement_steps = retained_refinement_steps.saturating_add(8);
         let refined_retained = retained_refinement
             .refine_to(retained_refinement_steps)
             .clone();
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         if let Some(sample) = left_sample.take() {
             left_sample = match BezierParameter2::Exact(sample)
                 .strict_scalar_between_ordered(&refined_retained, policy)?
@@ -3450,6 +3472,12 @@ pub(super) fn implicit_parameter_fiber_incidence(
     }
 }
 
+/// Certify the root order at a sample strictly to one side of the event. Require
+/// each bracket edge to be free of crossings in the open interval between the
+/// sample and event. Classify each ordered sample root into a bracket or gap.
+/// An edge crossing or a root on a bracket edge requests a closer sample.
+/// A whole boundary equation or a sample root on the unit-square boundary
+/// prevents this chart from supplying the side.
 pub(super) fn implicit_parameter_fiber_side(
     component: &BivariatePolynomial,
     retained_parameter: &BezierParameter2,
@@ -3578,6 +3606,11 @@ pub(super) fn implicit_parameter_fiber_side(
     ))
 }
 
+/// Check the number of neighboring branches at each event. An interior regular
+/// event needs two incidences, an interior singular event needs even parity,
+/// and a regular boundary event admits at most two. Corresponding gaps must
+/// carry equal counts across the fiber and be empty on a lone exterior side.
+/// The two side partitions use the event order of this same fiber.
 pub(super) fn implicit_parameter_fiber_incidence_counts_are_valid(
     fiber: &ImplicitParameterComponentFiber,
     left: &Option<ImplicitParameterFiberSide>,
@@ -3615,6 +3648,9 @@ pub(super) fn implicit_parameter_fiber_incidence_counts_are_valid(
     }
 }
 
+/// Start a track at the event using the specified sample root on its right.
+/// Evaluate the selector on the open branch and keep that witness in authored
+/// axis order, separately from the selector's inclusion of the starting point.
 pub(super) fn implicit_parameter_track_from_side(
     selector: &ParameterComponentSelector2<'_>,
     retained_parameter: CurveResultantParameter,
@@ -3648,6 +3684,10 @@ pub(super) fn implicit_parameter_track_from_side(
     })))
 }
 
+/// Require increasing retained coordinates and distinct lifted endpoints to
+/// finish a monotone piece. Append a selected piece with its oriented ranges,
+/// endpoint inclusion and interior branch witness. An unselected piece with
+/// valid endpoint order finishes without adding an overlap.
 pub(super) fn finish_implicit_parameter_track(
     track: ImplicitParameterTrack,
     end: &ParameterComponentPoint,
@@ -3696,6 +3736,9 @@ pub(super) fn finish_implicit_parameter_track(
     Ok(Classification::Decided(Some(())))
 }
 
+/// Isolate the unit roots of this power-basis polynomial and test for a root
+/// strictly between the two ordered unit parameters. Roots at either endpoint
+/// are allowed. An invalid or identically zero polynomial supplies no test.
 pub(super) fn polynomial_is_rootless_on_open_parameter_range(
     coefficients: &[Real],
     start: &BezierParameter2,
@@ -3721,12 +3764,24 @@ pub(super) fn polynomial_is_rootless_on_open_parameter_range(
     Ok(Classification::Decided(Some(true)))
 }
 
+/// Find the zero-based lifted-root rank of a point already certified on this
+/// component. The caller supplies the positive number of distinct unit roots
+/// on the retained fiber. Exact retained values use ordered root comparison.
+/// At an algebraic retained value, the unit endpoints have known ranks. For
+/// an interior point, isolate its lifted coordinate from the other fiber roots
+/// and count the distinct roots below it. The point-on-component relation is
+/// a prerequisite for interpreting a singleton count as identifying this root.
 pub(super) fn parameter_component_point_root_rank(
     component: &BivariatePolynomial,
     point: &BezierParallelIntersectionParameterPair2,
     branch_count: usize,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<usize>>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     if let BezierParameter2::Exact(retained_parameter) = &point.parallel_parameter {
         let roots = match polynomial_unit_interval_roots(
             &bivariate_specialize_first(component, retained_parameter),
@@ -3743,6 +3798,9 @@ pub(super) fn parameter_component_point_root_rank(
                     return Ok(Classification::Decided(Some(rank)));
                 }
                 Classification::Decided(_) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => blocker = Some(reason),
             }
         }
@@ -3771,25 +3829,28 @@ pub(super) fn parameter_component_point_root_rank(
                 }
                 Some(std::cmp::Ordering::Less) => {}
             }
-            if lifted_parameter.exact_rational_ref().is_none() {
-                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-            }
-            let mut lower = (lifted_parameter / Real::from(2_i8))?;
-            let mut upper = ((lifted_parameter + Real::one()) / Real::from(2_i8))?;
+            let mut window = ImplicitParameterEventNeighborhood {
+                parameter: point.other_parameter.clone(),
+                lower: Real::zero(),
+                upper: Real::one(),
+            };
             loop {
+                if !decided!(
+                    refine_implicit_parameter_event_neighborhood(&mut window, policy)?,
+                    Ok
+                ) {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                }
                 match algebraic_fiber_root_rank_in_isolator(
                     component,
                     &retained_representation,
-                    &lower,
-                    &upper,
+                    &window.lower,
+                    &window.upper,
                     branch_count,
                     policy,
                 )? {
                     Classification::Decided(Some(rank)) => break rank,
-                    Classification::Decided(None) => {
-                        lower = ((lower + lifted_parameter) / Real::from(2_i8))?;
-                        upper = ((upper + lifted_parameter) / Real::from(2_i8))?;
-                    }
+                    Classification::Decided(None) => {}
                     Classification::Uncertain(reason) => {
                         return Ok(Classification::Uncertain(reason));
                     }
@@ -3799,9 +3860,9 @@ pub(super) fn parameter_component_point_root_rank(
         BezierParameter2::Algebraic(_) => {
             let mut refinement = BezierParameterRefinement2::new(&point.other_parameter, policy);
             let mut refinement_steps = 0_usize;
+            let mut current = point.other_parameter.clone();
             loop {
-                let refined = refinement.refine_to(refinement_steps);
-                match refined {
+                match &current {
                     BezierParameter2::Exact(lifted_parameter) => {
                         return parameter_component_point_root_rank(
                             component,
@@ -3823,21 +3884,35 @@ pub(super) fn parameter_component_point_root_rank(
                             policy,
                         )? {
                             Classification::Decided(Some(rank)) => break rank,
-                            Classification::Decided(None) => {
-                                refinement_steps = refinement_steps.saturating_add(8);
-                            }
+                            Classification::Decided(None) => {}
                             Classification::Uncertain(reason) => {
                                 return Ok(Classification::Uncertain(reason));
                             }
                         }
                     }
                 }
+                refinement_steps = refinement_steps.saturating_add(8);
+                let next = refinement.refine_to(refinement_steps);
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
+                }
+                if *next == current {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                }
+                current = next.clone();
             }
         }
     };
     Ok(Classification::Decided(Some(rank)))
 }
 
+/// Accept a bracket strictly inside the unit interval when its open interior
+/// has one fiber root and neither endpoint is a root. Counting distinct roots
+/// from zero through the lower bound then gives the rank, including a root at
+/// zero. Return no rank for a bracket requiring further separation. Transport
+/// the solver’s certainty and propagate a resource refusal from either count.
 pub(super) fn algebraic_fiber_root_rank_in_isolator(
     component: &BivariatePolynomial,
     retained_parameter: &hypersolve::AlgebraicRootRepresentation,
@@ -3924,6 +3999,9 @@ pub(super) fn algebraic_fiber_root_rank_in_isolator(
     })
 }
 
+/// Insert a turning point in retained-coordinate order on a single graph.
+/// Reuse an equal pair. Different lifted coordinates over the same retained
+/// coordinate cannot both describe that graph.
 pub(super) fn insert_parameter_component_point(
     points: &mut Vec<ParameterComponentPoint>,
     point: ParameterComponentPoint,
@@ -3960,6 +4038,9 @@ pub(super) fn insert_parameter_component_point(
     Ok(Classification::Decided(()))
 }
 
+/// Check that every contact with this lifted boundary is either at a retained
+/// unit endpoint or among the paired turning points. Compare both coordinates
+/// before accepting an interior match.
 pub(super) fn lifted_boundary_roots_are_turning_events(
     roots: &[BezierParameter2],
     lifted_boundary: &Real,

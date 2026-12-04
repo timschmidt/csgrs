@@ -1,3 +1,5 @@
+//! Construct B-rep edges from dependent planar coordinates and check archive replay.
+
 #[path = "archive_graph.rs"]
 mod archive_graph;
 use hyperbrep::*;
@@ -8,6 +10,10 @@ use std::cmp::Ordering;
 #[path = "../../../hypercurve/tests/support/selected_fiber_images.rs"]
 mod curve_recipe;
 
+/// Embed three planar charts as edges along (1, 2, 3). Verify the retained
+/// selection, reject a corrupted isolator and a cyclic reference, exercise
+/// the archive degree limit, and compare the translated vertex after reload.
+/// Native runs write the final archives when a fixture directory is requested.
 pub fn mixed_fiber_charts_survive_brep_archives_and_transforms() {
     let source = curve_recipe::source();
     for coefficients in [[1, 1, 0], [3, -4, 2], [0, 1, 0]] {
