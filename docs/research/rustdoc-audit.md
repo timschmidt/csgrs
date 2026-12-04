@@ -42808,13 +42808,80 @@ private Rustdoc and strict Clippy. The two selected-fiber integration targets
 passed strict Clippy. Workspace formatting and the 15 inventory-tool tests
 passed under the owner's full-check waiver.
 
+## Unit-square projection and analytic region acceptance (3 December 2026)
+
+At `7fd6d1616`, all four projection queries in the new budget fixture
+lost a previous promotion denial. For the diagonal and the constant one,
+the direct projection, existence test, degeneracy gate and pair enumeration
+all took constant or Bernstein shortcuts in the exhausted scope. Each now
+propagates the denial. A fresh scope with both allowances set to zero still
+proves emptiness without consuming a unit. On retry, crossing the diagonal
+with the line `2t = 1` returns the sole pair (1/2, 1/2). Resource refusal
+during pair replay also stops further candidate visits.
+
+The renamed private degeneracy query identifies a projected system that
+requires component analysis. Its result alone cannot establish a real arc.
+The fixture supplies two identical copies of `16(t−1/2)² + 16(u−1/2)² + 1`.
+Their resultant vanishes despite the polynomial being at least one
+everywhere. The unit-square queries keep their existing order of Bernstein
+sign tests and exact projections. This review covers P6, P11, P14 and P37
+in `crates/hypercurve/src/bezier_offset/parallel_components.rs` through
+finite solution-pair enumeration, and the associated shared-component
+witness in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+
+Reviewed `crates/hypercurve/tests/hypercurve_analytic_parallel_region.rs`
+in full, including its 13 registered tests. The tests exercise analytic
+boundaries after reversal, Boolean re-entry, cusp splitting, mixed-weight
+fillets and successive chamfers. The first chamfer now checks the defining
+equation `(x−cx)² + (y−cy)² = 1/16` at both endpoints of the generated
+chord, using each endpoint's retained coordinates together. The cut runs
+at both corners and under both policies. The fillet, intersection and
+cusp-offset fixtures now inspect the certainty of their advertised exact
+results. The past-center fixture checks completion and circular pieces on
+both traversals. Its assertions do not measure a tangent vector directly.
+
+Rechecked `crates/hypercurve/tests/support/mod.rs`, including the distinction
+between projecting a callback payload and requiring its certified receipt.
+The private fixture render has docs on 28/28 declarations from the region
+file. Across its shared modules all 51 declarations and the explicit trait
+member have attached docs. The derived `Debug::fmt` renders the outcome's
+fields. The component budget fixture has docs on 19/19 declarations and its
+harness registers 16 tests. Both host and WASI library inventories now show
+156/324 documented declarations in the component source.
+
+Continued `crates/hypersolve/src/sketch.rs` through planar arc-line endpoint
+tangency. The projected line/radius equality uses radius magnitude. The
+length/point-to-line-distance comparison requires a positive projected
+denominator. Rechecked `crates/hypersolve/src/sketch_workplane_symmetry.rs`
+in full. Its midpoint-plane and normal-alignment equations include fixed
+points on the plane without dividing by the length between the points.
+
+Reviewed the Phase 7 radius certification and bounded stack section of
+`INTERVAL_REFACTOR_PROGRESS.md`. Recomputed the archive manifest at
+`33fa0155c`, the charges on its 120 stack rows (32 bytes maximum incremental,
+48 cumulative), both native file-size deltas and the Wasm file and code
+sizes. Current owner tests check the six radius-validation paths. The
+center-only and approximate-row examples now pass on primary after
+`1fa941889`. The progress narrative and the affected historical passage in
+`docs/research/interval-box-proof-scope.md` now identify that repair.
+
+The 36 selected component tests passed on the all-feature native and
+no-default WASI builds. The zero-allowance assertions also passed on both.
+The native consumer run passed all 13 analytic region tests and both
+selected-fiber tests. WASI passed the two focused chamfer and past-center
+fillet tests. Hypersolve passed 19 sketch tests and eight box-radius and
+coverage tests. Both owner libraries passed private warning-denied Rustdoc
+and strict Clippy. The analytic region test target also passed strict Clippy.
+Workspace formatting and all 15 inventory-tool tests passed. The owner’s
+session waiver applies to the full workflow suite.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 solver radius certification and bounded stack”.
-Continue the sequential sketch source review at `SketchSolveProblem::projected_line_radius_equality_exprs`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 quadratic proof corpus and whole-box replay”.
+Continue the sequential sketch source review at `SketchSolveProblem::projected_arc_line_tangent_exprs`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `bivariate_polynomial_is_independent_of_parameter`. Review the downstream analytic parallel region fixture and its exact expectations. Check resource
+at `certify_rational_parameter_component_map`. Check the original denominator at every selected range and isolated event. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

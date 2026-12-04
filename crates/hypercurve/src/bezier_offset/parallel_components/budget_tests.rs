@@ -809,3 +809,114 @@ fn side_sample_retries_charge_subdivisions_on_either_side_of_an_event() {
         }
     }
 }
+
+/// A spent scope cannot publish an empty projection via a constant equation or
+/// Bernstein exclusion. Fresh queries must distinguish emptiness, an isolated
+/// crossing at (1/2, 1/2), and a degenerate projection on coincident diagonals.
+#[test]
+fn unit_square_queries_preserve_denial_before_exclusion_and_retry() {
+    use hypersolve::work_budget::{consume, with_budget};
+
+    let positive = polynomial(&[&[1]]);
+    let diagonal = polynomial(&[&[0, 1], &[-1]]);
+    let vertical = polynomial(&[&[-1], &[2]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let project = || {
+            project_parallel_intersection_system(
+                &diagonal,
+                &positive,
+                [CurveParameterDomain2::new(&CurveParameterRange2::unit(), None); 2],
+                &policy,
+            )
+            .unwrap()
+        };
+        let exists = |equation| {
+            bivariate_system_has_unit_square_solution(
+                &diagonal,
+                equation,
+                &policy,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        let degenerate = |equation| {
+            bivariate_unit_square_projection_is_degenerate(&diagonal, equation, &policy).unwrap()
+        };
+        let pairs = |equation| {
+            bivariate_system_unit_square_solution_pairs(
+                &diagonal,
+                equation,
+                &policy,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        let denied = with_budget(allowance(0), || {
+            consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert!(matches!(
+                project(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert_eq!(
+                exists(&positive),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                degenerate(&positive),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                pairs(&positive),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        // Zero allowance can still finish a strictly signed constant without
+        // asking for any work. Only an actual refusal makes the scope exhausted.
+        with_budget(
+            WorkBudget {
+                refinements: 0,
+                promotions: 0,
+            },
+            || {
+                assert!(matches!(
+                    project(),
+                    Classification::Decided(CurveIntersectionCandidates2::NoIntersection)
+                ));
+                assert_eq!(exists(&positive), Classification::Decided(false));
+                assert_eq!(pairs(&positive), Classification::Decided(Vec::new()));
+                assert_eq!(degenerate(&positive), Classification::Decided(false));
+            },
+        )
+        .result
+        .unwrap();
+        // 16(t − 1/2)² + 16(u − 1/2)² + 1 has no real zero.
+        // Identical equations still have a common factor over the polynomial ring.
+        let no_real_roots = polynomial(&[&[9, -16, 16], &[-16], &[16]]);
+        assert_eq!(
+            bivariate_unit_square_projection_is_degenerate(&no_real_roots, &no_real_roots, &policy)
+                .unwrap(),
+            Classification::Decided(true)
+        );
+        assert_eq!(degenerate(&diagonal), Classification::Decided(true));
+        assert_eq!(degenerate(&vertical), Classification::Decided(false));
+        assert_eq!(exists(&vertical), Classification::Decided(true));
+        let Classification::Decided(roots) = pairs(&vertical) else {
+            panic!("missing isolated pair");
+        };
+        let [root] = roots.as_slice() else {
+            panic!("expected one crossing");
+        };
+        for value in [&root.parallel_parameter, &root.other_parameter] {
+            assert_eq!(
+                value
+                    .cmp_by_refinement_with_policy(&BezierParameter2::Exact(r!(1 / 2)), &policy)
+                    .unwrap(),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
+        }
+    }
+}

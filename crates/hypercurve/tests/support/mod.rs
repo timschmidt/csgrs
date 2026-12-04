@@ -54,6 +54,7 @@ pub(crate) trait IntoCertified<T> {
 }
 
 impl<T> IntoCertified<T> for Outcome<T> {
+    /// Assert that this callback's receipt is certified before moving out its value.
     fn into_certified(self) -> T {
         assert_eq!(self.certainty, hypercurve::CurveCertainty::Certified);
         self.value

@@ -257,7 +257,8 @@ failing witnesses are available on
 stress memory limits and the linked-size limits. In matched one-variable
 multivariate benchmarks, its median rose from 4.538 to 4.604 µs on one pinned
 CPU and from 4.551 to 4.614 µs on another. The full repair remains in review.
-The independent whole-box replay and row-aggregation issues above also remain open.
+The independent whole-box replay and row-aggregation issues were open at
+that revision. The later repair is present on primary in `1fa941889`.
 
 The rational affine oracle also checks the prefix of certified coordinates
 when a later coordinate is outside its ball. Each step must preserve its

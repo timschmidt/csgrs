@@ -69,6 +69,11 @@ pub(super) fn project_parallel_intersection_system(
     domains: [CurveParameterDomain2<'_>; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurveIntersectionCandidates2>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     // Exact saturation can leave (c,0). Its nonzero constant equation
     // proves the whole domain empty even though its resultant is zero.
     for equation in [first_equation, second_equation] {
@@ -2167,7 +2172,7 @@ pub(super) fn certify_regular_implicit_parameter_component_fallback(
     }
 
     let support = multiplicity_reduced.as_ref().unwrap_or(component);
-    match bivariate_system_has_positive_dimensional_relation(support, branch, policy)? {
+    match bivariate_unit_square_projection_is_degenerate(support, branch, policy)? {
         Classification::Decided(true) => {}
         Classification::Decided(false) => return Ok(fallback),
         Classification::Uncertain(reason) if reason.is_resource_failure() => {
@@ -4093,6 +4098,9 @@ pub(super) fn lifted_boundary_roots_are_turning_events(
     Ok(Classification::Decided(true))
 }
 
+/// Inspect coefficients of positive powers in the indicated axis. A decided
+/// nonzero coefficient proves dependence even when an earlier coefficient had
+/// undecided sign. Independence requires every such coefficient to vanish.
 pub(super) fn bivariate_polynomial_is_independent_of_parameter(
     polynomial: &BivariatePolynomial,
     parameter: CurveResultantParameter,
@@ -4124,24 +4132,45 @@ pub(super) fn bivariate_polynomial_is_independent_of_parameter(
     }
 }
 
+/// Exclude a common zero when either equation has strictly signed Bernstein
+/// controls on the closed unit square. Otherwise project onto both axes and keep
+/// the finite candidates or the degenerate-resultant outcome for the caller.
+fn project_bivariate_unit_square_system(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+    policy: &CurveContext,
+) -> CurveResult<Classification<CurveIntersectionCandidates2>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    if bivariate_unit_square_has_strict_bernstein_sign(second, policy)?
+        || bivariate_unit_square_has_strict_bernstein_sign(first, policy)?
+    {
+        return Ok(Classification::Decided(
+            CurveIntersectionCandidates2::NoIntersection,
+        ));
+    }
+    project_parallel_intersection_system(
+        first,
+        second,
+        [CurveParameterDomain2::new(&CurveParameterRange2::unit(), None); 2],
+        policy,
+    )
+}
+
+/// Test existence on the closed unit square. One accepted pair suffices.
+/// If every candidate fails replay, an undecided pair still blocks an empty
+/// result. A degenerate projection needs a component solver.
 pub(super) fn bivariate_system_has_unit_square_solution(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
     policy: &CurveContext,
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<bool>> {
-    if bivariate_unit_square_has_strict_bernstein_sign(second, policy)?
-        || bivariate_unit_square_has_strict_bernstein_sign(first, policy)?
-    {
-        return Ok(Classification::Decided(false));
-    }
     let candidates = decided!(
-        project_parallel_intersection_system(
-            first,
-            second,
-            [CurveParameterDomain2::new(&CurveParameterRange2::unit(), None); 2],
-            policy,
-        )?,
+        project_bivariate_unit_square_system(first, second, policy)?,
         Ok
     );
     let (parallel_parameters, other_parameters) = match candidates {
@@ -4175,6 +4204,9 @@ pub(super) fn bivariate_system_has_unit_square_solution(
                     BivariateParameterPairReplay::Direct
                     | BivariateParameterPairReplay::LinearLift(_, _),
                 ) => return Ok(Classification::Decided(true)),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => blocker = Some(reason),
             }
         }
@@ -4182,52 +4214,38 @@ pub(super) fn bivariate_system_has_unit_square_solution(
     Ok(blocker.map_or(Classification::Decided(false), Classification::Uncertain))
 }
 
+/// Does projection still require common-component analysis after unit-square
+/// exclusion? A vanishing resultant can arise from a factor with no real
+/// zeros in the square. Finite intersections do not trigger this gate.
 #[cold]
 #[inline(never)]
-pub(super) fn bivariate_system_has_positive_dimensional_relation(
+pub(super) fn bivariate_unit_square_projection_is_degenerate(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    if bivariate_unit_square_has_strict_bernstein_sign(second, policy)?
-        || bivariate_unit_square_has_strict_bernstein_sign(first, policy)?
-    {
-        return Ok(Classification::Decided(false));
-    }
     Ok(
-        match project_parallel_intersection_system(
-            first,
-            second,
-            [CurveParameterDomain2::new(&CurveParameterRange2::unit(), None); 2],
-            policy,
-        )? {
-            Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant) => {
-                Classification::Decided(true)
-            }
-            Classification::Decided(_) => Classification::Decided(false),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        },
+        project_bivariate_unit_square_system(first, second, policy)?.map(|candidates| {
+            matches!(
+                candidates,
+                CurveIntersectionCandidates2::DegenerateResultant
+            )
+        }),
     )
 }
 
+/// Replay every pair of projected parameters against the original equations.
+/// Keep each accepted parameter pair once. An unresolved pair prevents
+/// publication of a partial list, and a degenerate projection requires
+/// component analysis before finite pairs can be reported.
 pub(super) fn bivariate_system_unit_square_solution_pairs(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
     policy: &CurveContext,
     config: CurveIntersectionResultantConfig,
 ) -> CurveResult<Classification<Vec<BezierParallelIntersectionParameterPair2>>> {
-    if bivariate_unit_square_has_strict_bernstein_sign(second, policy)?
-        || bivariate_unit_square_has_strict_bernstein_sign(first, policy)?
-    {
-        return Ok(Classification::Decided(Vec::new()));
-    }
     let candidates = decided!(
-        project_parallel_intersection_system(
-            first,
-            second,
-            [CurveParameterDomain2::new(&CurveParameterRange2::unit(), None); 2],
-            policy,
-        )?,
+        project_bivariate_unit_square_system(first, second, policy)?,
         Ok
     );
     let (parallel_parameters, other_parameters) = match candidates {
@@ -4269,6 +4287,9 @@ pub(super) fn bivariate_system_unit_square_solution_pairs(
                     if !pairs.contains(&pair) {
                         pairs.push(pair);
                     }
+                }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(reason) => blocker = Some(reason),
             }

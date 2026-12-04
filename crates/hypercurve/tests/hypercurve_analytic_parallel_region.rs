@@ -1,3 +1,5 @@
+//! Region acceptance for retained analytic parallels, mixed corner edits and Boolean re-entry.
+
 #[macro_use]
 mod support;
 use hypercurve::{
@@ -9,8 +11,10 @@ use hypercurve::{
 use hypercurve::{
     CurveCornerMode2, CurveCornerNoSolution2, CurveCornerSolutions2, RationalQuadraticBezier2,
 };
+use support::IntoCertified;
 
-/// Contacts of one unit-domain analytic parallel with a line segment.
+/// Require complete, certified intersection evidence between the full forward
+/// parallel and the finite line segment. Return its discrete contacts.
 fn line_contacts(
     parallel: hypercurve::BezierParallel2,
     line: LineSeg2,
@@ -30,15 +34,17 @@ fn line_contacts(
         .into_value();
     let evidence = crate::support::under(policy, || parallel.intersect_curve(&Curve2::from(line)))
         .unwrap()
-        .value;
+        .into_certified();
     assert!(evidence.is_complete());
     evidence.contacts().to_vec()
 }
 
+/// Build an exact Cartesian fixture point from signed integer coordinates.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Require a decided, oriented parameter range between two distinct integers.
 fn range(start: i64, end: i64, policy: &PredicatePolicy) -> BezierParameterRange2 {
     match crate::support::under_classified_result(policy, || {
         BezierParameterRange2::try_new(
@@ -53,16 +59,18 @@ fn range(start: i64, end: i64, policy: &PredicatePolicy) -> BezierParameterRange
     }
 }
 
+/// Take the signed left parallel of a collinear quadratic and restrict it to
+/// the supplied source parameters, preserving decreasing traversal.
 fn line_parallel_fragment(
     start: Point2,
-    midpoint: Point2,
+    control: Point2,
     end: Point2,
     distance: i64,
     start_parameter: i64,
     end_parameter: i64,
     policy: &PredicatePolicy,
 ) -> Curve2 {
-    let parallel = QuadraticBezier2::new(start, midpoint, end)
+    let parallel = QuadraticBezier2::new(start, control, end)
         .parallel_left(Real::from(distance))
         .unwrap();
     crate::support::under(policy, || {
@@ -72,10 +80,13 @@ fn line_parallel_fragment(
     .into_value()
 }
 
+/// Require scalar comparison to decide equality, including for different representations.
 fn assert_real_equal(left: &Real, right: &Real) {
     assert_eq!(left.partial_cmp(right), Some(std::cmp::Ordering::Equal));
 }
 
+/// Find the curve starting at the given point on the sole reconstructed loop.
+/// Use exact coincidence because a generated vertex can carry a selected point.
 fn loop_vertex_at(region: &CurveRegion2, point: Point2, policy: &PredicatePolicy) -> usize {
     let paths = crate::support::under(policy, || region.boundary_paths())
         .unwrap()
@@ -95,17 +106,20 @@ fn loop_vertex_at(region: &CurveRegion2, point: Point2, policy: &PredicatePolicy
         .expect("the authored corner survives normalization")
 }
 
-fn analytic_square(min_x: i64, max_x: i64, policy: &PredicatePolicy) -> CurveRegion2 {
-    let midpoint_x = (min_x + max_x) / 2;
+/// Build the height-four material rectangle between the supplied integer x bounds
+/// using zero-distance analytic parallels. The horizontal quadratic controls use
+/// integer division, so a unit-width fixture can have a stationary endpoint.
+fn analytic_rectangle(min_x: i64, max_x: i64, policy: &PredicatePolicy) -> CurveRegion2 {
+    let control_x = (min_x + max_x) / 2;
     let edges = [
-        (point(min_x, 0), point(midpoint_x, 0), point(max_x, 0)),
+        (point(min_x, 0), point(control_x, 0), point(max_x, 0)),
         (point(max_x, 0), point(max_x, 2), point(max_x, 4)),
-        (point(max_x, 4), point(midpoint_x, 4), point(min_x, 4)),
+        (point(max_x, 4), point(control_x, 4), point(min_x, 4)),
         (point(min_x, 4), point(min_x, 2), point(min_x, 0)),
     ];
     let fragments = edges
         .into_iter()
-        .map(|(start, midpoint, end)| line_parallel_fragment(start, midpoint, end, 0, 0, 1, policy))
+        .map(|(start, control, end)| line_parallel_fragment(start, control, end, 0, 0, 1, policy))
         .collect();
     crate::support::under(policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -122,10 +136,12 @@ fn analytic_square(min_x: i64, max_x: i64, policy: &PredicatePolicy) -> CurveReg
     .into_value()
 }
 
+/// Rebuild a path from its retained analytic edges, then intersect and unite
+/// the reconstructed region with a disjoint rectangle.
 #[test]
 fn boundary_curves_reenter_boolean_without_native_conversion() {
     let policy = PredicatePolicy::STRICT;
-    let region = analytic_square(0, 4, &policy);
+    let region = analytic_rectangle(0, 4, &policy);
     let curves = region.boundary_loops()[0].curves();
     assert!(curves.iter().any(|curve| {
         curve.family() == CurveFamily2::AnalyticParallel && curve.geometry().is_none()
@@ -138,7 +154,7 @@ fn boundary_curves_reenter_boolean_without_native_conversion() {
     })
     .expect("the exact boundary path re-enters region construction")
     .into_value();
-    let disjoint = analytic_square(10, 14, &policy);
+    let disjoint = analytic_rectangle(10, 14, &policy);
     let batch = crate::support::under(&policy, || replay.boolean_regions(&disjoint))
         .expect("an analytic boundary re-enters Boolean operations");
     assert_eq!(batch.certainty, CurveCertainty::Certified);
@@ -152,11 +168,14 @@ fn boundary_curves_reenter_boolean_without_native_conversion() {
     );
 }
 
+/// Parameterize the segment as a quadratic with its control at the exact midpoint.
 fn quadratic_line(start: Point2, end: Point2) -> Curve2 {
     let midpoint = start.lerp(&end, r!(1 / 2));
     QuadraticBezier2::new(start, midpoint, end).into()
 }
 
+/// Close a reversed unit left parallel of a quadratic arch against y = −2.
+/// The side segments start at the evaluated radical endpoints.
 fn curved_parallel_cap(policy: &PredicatePolicy) -> CurveRegion2 {
     let parallel = QuadraticBezier2::new(point(0, 0), point(2, 2), point(4, 0))
         .parallel_left(Real::one())
@@ -202,6 +221,9 @@ fn curved_parallel_cap(policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
+/// Join a zero-distance quadratic parallel and a rational quarter circle at (1, 1).
+/// Choose either weight representation and optionally reverse the whole boundary.
+/// Return the vertex index recovered after region normalization.
 fn analytic_rational_arc_corner_region(
     unit_end_weights: bool,
     reversed: bool,
@@ -268,6 +290,8 @@ fn analytic_rational_arc_corner_region(
     (region, vertex)
 }
 
+/// Trim the mixed corner at radius 1/4 for both weight forms and traversals.
+/// Require a circular piece and a subsequent disjoint Boolean for every solution.
 #[test]
 fn retained_rational_arc_and_analytic_parallel_fillet_exactly() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -287,7 +311,7 @@ fn retained_rational_arc_and_analytic_parallel_fillet_exactly() {
                     panic!("retained rational-arc/analytic fillet must decide: {error:?}")
                 });
                 let candidates = {
-                    let solutions = solved.value;
+                    let solutions = solved.into_certified();
                     let candidates = solutions.into_solutions();
                     assert!(
                         !candidates.is_empty(),
@@ -303,10 +327,11 @@ fn retained_rational_arc_and_analytic_parallel_fillet_exactly() {
                             .iter()
                             .any(|fragment| fragment.family() == CurveFamily2::CircularArc)
                     );
-                    let disjoint = analytic_square(5, 6, &policy);
+                    let disjoint = analytic_rectangle(5, 6, &policy);
                     let replay =
                         crate::support::under(&policy, || candidate.boolean_regions(&disjoint))
                             .expect("the retained mixed fillet must re-enter the Boolean kernel");
+                    assert_eq!(replay.certainty, CurveCertainty::Certified);
                     assert!(replay.value.intersection().is_empty());
                     assert_eq!(replay.value.union().boundary_loops().len(), 2);
                 }
@@ -315,6 +340,7 @@ fn retained_rational_arc_and_analytic_parallel_fillet_exactly() {
     }
 }
 
+/// At radius 1/4, allowing extension must produce more isolated fillets than trimming alone.
 #[test]
 fn retained_rational_arc_and_analytic_parallel_fillet_extends_exactly() {
     let radius = r!(1 / 4);
@@ -337,7 +363,7 @@ fn retained_rational_arc_and_analytic_parallel_fillet_extends_exactly() {
                     .unwrap_or_else(|error| {
                         panic!("retained trim-only fillet must decide: {error:?}")
                     })
-                    .value,
+                    .into_certified(),
                 );
                 let extended = crate::support::under(&policy, || {
                     source.fillet_loop_vertex(
@@ -350,7 +376,7 @@ fn retained_rational_arc_and_analytic_parallel_fillet_extends_exactly() {
                 .unwrap_or_else(|error| {
                     panic!("retained trim-or-extend fillet must decide: {error:?}")
                 })
-                .value;
+                .into_certified();
                 let extended_count = count(extended);
                 assert!(
                     extended_count > trim_count,
@@ -361,6 +387,8 @@ fn retained_rational_arc_and_analytic_parallel_fillet_extends_exactly() {
     }
 }
 
+/// Exercise trimming at radius 5/4, larger than the incident circle radius.
+/// Require surviving circular solutions under both traversals and weight forms.
 #[test]
 fn retained_arc_fillet_preserves_past_center_tangent_orientation() {
     let radius = r!(5 / 4);
@@ -379,7 +407,7 @@ fn retained_arc_fillet_preserves_past_center_tangent_orientation() {
                 })
                 .unwrap_or_else(|error| panic!("past-center arc fillet must decide: {error:?}"));
                 let candidates = {
-                    let solutions = solved.value;
+                    let solutions = solved.into_certified();
                     let candidates = solutions.into_solutions();
                     assert!(
                         !candidates.is_empty(),
@@ -398,6 +426,8 @@ fn retained_arc_fillet_preserves_past_center_tangent_orientation() {
     }
 }
 
+/// Close a unit left parallel with rational endpoints (−1, 0) and (4, 3)
+/// against the horizontal line y = −2, traversing the parallel backwards.
 fn rational_endpoint_curved_parallel_cap(policy: &PredicatePolicy) -> CurveRegion2 {
     let parallel = QuadraticBezier2::new(point(0, 0), point(0, 2), point(4, 2))
         .parallel_left(Real::one())
@@ -443,6 +473,8 @@ fn rational_endpoint_curved_parallel_cap(policy: &PredicatePolicy) -> CurveRegio
     .into_value()
 }
 
+/// Check traversal, projection, material side, bounds, contact signs and overlapping
+/// edges on exact rectangles. Clip a curved cap whose contacts need selected parameters.
 fn check_policy(policy: PredicatePolicy) {
     let fragment = line_parallel_fragment(point(0, 0), point(2, 0), point(4, 0), 1, 1, 0, &policy);
     // The parallel y = 1 of the degenerate quadratic is traversed backwards.
@@ -458,7 +490,7 @@ fn check_policy(policy: PredicatePolicy) {
         );
     }
 
-    let region = analytic_square(0, 4, &policy);
+    let region = analytic_rectangle(0, 4, &policy);
     let boundary = &region.boundary_loops()[0];
 
     let projected = crate::support::under(&policy, || {
@@ -481,7 +513,6 @@ fn check_policy(policy: PredicatePolicy) {
         .unwrap()
         .value
         .expect("a nonempty region has bounds");
-    let envelope = envelope;
     assert_real_equal(envelope.min_x(), &Real::zero());
     assert_real_equal(envelope.min_y(), &Real::zero());
     assert_real_equal(envelope.max_x(), &Real::from(4));
@@ -519,7 +550,7 @@ fn check_policy(policy: PredicatePolicy) {
     assert_eq!(contacts.len(), 1);
     assert!(!contacts[0].is_certified_transverse());
 
-    let shifted = analytic_square(2, 6, &policy);
+    let shifted = analytic_rectangle(2, 6, &policy);
     let evidence = crate::support::under(&policy, || region.intersect_region(&shifted))
         .unwrap()
         .value;
@@ -544,7 +575,7 @@ fn check_policy(policy: PredicatePolicy) {
     }
 
     let curved = curved_parallel_cap(&policy);
-    let cutter = analytic_square(1, 5, &policy);
+    let cutter = analytic_rectangle(1, 5, &policy);
     let evidence = crate::support::under(&policy, || curved.intersect_region(&cutter))
         .unwrap()
         .value;
@@ -572,6 +603,8 @@ fn check_policy(policy: PredicatePolicy) {
     }
 }
 
+/// Split the unit left parallel of (t, t²) at its sole cusp, then close the
+/// two pieces by a quadratic line and admit the nonzero-fill material region.
 fn radical_cusp_split_parallel_region(policy: &PredicatePolicy) -> CurveRegion2 {
     let half = r!(1 / 2);
     let parallel = QuadraticBezier2::new(point(0, 0), Point2::new(half, Real::zero()), point(1, 1))
@@ -642,6 +675,8 @@ fn radical_cusp_split_parallel_region(policy: &PredicatePolicy) -> CurveRegion2 
     .into_value()
 }
 
+/// Split the cubic’s half-unit parallel at its two cusps and close it by
+/// a segment before regularized nonzero-fill admission.
 fn self_crossing_cusp_split_parallel_region(policy: &PredicatePolicy) -> CurveRegion2 {
     let source = CubicBezier2::new(point(0, 0), point(0, 4), point(4, -4), point(4, 0));
     let parallel = source.parallel_left(r!(1 / 2)).unwrap();
@@ -710,19 +745,23 @@ fn self_crossing_cusp_split_parallel_region(policy: &PredicatePolicy) -> CurveRe
     .into_value()
 }
 
+/// Exercise the rectangle and curved-cap evidence checks under each predicate policy.
 #[test]
 fn analytic_parallel_fragments_retain_exact_region_evidence_under_both_policies() {
     check_policy(PredicatePolicy::STRICT);
     check_policy(PredicatePolicy::APPROXIMATE_512);
 }
 
+/// Check quarter-unit chord setbacks at both rational cap corners and consume
+/// the result in a union. Also require a unique one-sided cut and a typed
+/// out-of-domain result for an excessive trim-only setback.
 #[test]
 fn analytic_parallel_chamfers_retain_normalized_cut_points() {
     let setback = r!(1 / 4);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (corner, analytic_next) in [(point(4, 3), true), (point(-1, 0), false)] {
             let source = rational_endpoint_curved_parallel_cap(&policy);
-            let vertex = loop_vertex_at(&source, corner, &policy);
+            let vertex = loop_vertex_at(&source, corner.clone(), &policy);
             let outcome = crate::support::under(&policy, || {
                 source.chamfer_loop_vertex_by_setbacks(
                     0,
@@ -769,6 +808,29 @@ fn analytic_parallel_chamfers_retain_normalized_cut_points() {
                 "one chamfer endpoint retains selected evidence and the other has coordinates",
             );
 
+            // Evaluate (x − cx)² + (y − cy)² on each retained endpoint.
+            let squared_distance = hypersolve::BivariatePolynomial::new(vec![
+                vec![
+                    corner.x() * corner.x() + corner.y() * corner.y(),
+                    corner.y() * Real::from(-2),
+                    Real::one(),
+                ],
+                vec![corner.x() * Real::from(-2)],
+                vec![Real::one()],
+            ]);
+            for endpoint in [chord.start(), chord.end()] {
+                let measured = support::under(&policy, || {
+                    endpoint
+                        .rational_form(
+                            squared_distance.clone(),
+                            hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]),
+                        )?
+                        .compare_to_real(&(&setback * &setback))
+                })
+                .expect("the retained endpoint must decide its Euclidean chord setback");
+                assert_eq!(measured.into_certified(), std::cmp::Ordering::Equal);
+            }
+
             for (sample, expected) in [
                 (point(2, 0), RegionPointLocation::Inside),
                 (point(6, 0), RegionPointLocation::Outside),
@@ -784,7 +846,7 @@ fn analytic_parallel_chamfers_retain_normalized_cut_points() {
 
             let union = crate::support::under(&policy, || {
                 region.boolean_region(
-                    &analytic_square(10, 14, &policy),
+                    &analytic_rectangle(10, 14, &policy),
                     hypercurve::BooleanOp::Union,
                 )
             })
@@ -847,6 +909,8 @@ fn analytic_parallel_chamfers_retain_normalized_cut_points() {
     }
 }
 
+/// Chamfer the new analytic/chord junction created by a first cut. Check both
+/// corner orientations, certified uniqueness, carrier counts and material membership.
 #[test]
 fn algebraic_endpoint_analytic_parallel_chamfers_replay_selected_distance() {
     let first_setback = r!(1 / 4);
@@ -936,10 +1000,11 @@ fn algebraic_endpoint_analytic_parallel_chamfers_replay_selected_distance() {
     }
 }
 
+/// Clip a horizontal line through the rectangle interior and require both exact cut endpoints.
 #[test]
 fn curve_trim_intersects_analytic_parallel_region_boundaries() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let region = analytic_square(0, 4, &policy);
+        let region = analytic_rectangle(0, 4, &policy);
         let source = Curve2::from(LineSeg2::try_new(point(-1, 2), point(5, 2)).unwrap());
         let outcome =
             crate::support::under(&policy, || source.trim_inside_region(&region)).unwrap();
@@ -952,10 +1017,11 @@ fn curve_trim_intersects_analytic_parallel_region_boundaries() {
     }
 }
 
+/// Clip a collinear line to the closed bottom edge, retaining exactly the interval from x = 0 to 4.
 #[test]
 fn curve_trim_retains_an_analytic_parallel_boundary_overlap() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let region = analytic_square(0, 4, &policy);
+        let region = analytic_rectangle(0, 4, &policy);
         let source = Curve2::from(LineSeg2::try_new(point(-1, 0), point(5, 0)).unwrap());
         let outcome =
             crate::support::under(&policy, || source.trim_inside_region(&region)).unwrap();
@@ -968,6 +1034,7 @@ fn curve_trim_retains_an_analytic_parallel_boundary_overlap() {
     }
 }
 
+/// Require both selected cusp spans and the closing segment to survive in one three-piece boundary.
 #[test]
 fn radical_parallel_cusp_spans_connect_under_both_policies() {
     assert_eq!(
@@ -981,6 +1048,8 @@ fn radical_parallel_cusp_spans_connect_under_both_policies() {
     );
 }
 
+/// Require a certified nonempty round offset of the cusp cap. Compare the loop roles
+/// and per-loop curve families obtained under the two policies.
 #[test]
 fn radical_parallel_cusp_offsets_exactly_under_both_policies() {
     let distance = r!(1 / 10);
@@ -991,6 +1060,7 @@ fn radical_parallel_cusp_offsets_exactly_under_both_policies() {
             source.offset(distance.clone(), &OffsetCornerStyle2::Round)
         })
         .expect("the represented radical cusp offset must complete");
+        assert_eq!(offset.certainty, CurveCertainty::Certified);
         assert!(!offset.value.is_empty());
         let fragment_kinds = offset
             .value
@@ -1016,6 +1086,8 @@ fn radical_parallel_cusp_offsets_exactly_under_both_policies() {
     }
 }
 
+/// Require three material-left loops after resolving the self-crossing boundary
+/// and check that a second regularization preserves the admitted region.
 #[test]
 fn cusp_split_analytic_self_crossing_normalizes_at_admission() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1036,6 +1108,8 @@ fn cusp_split_analytic_self_crossing_normalizes_at_admission() {
     }
 }
 
+/// Reverse a selected analytic edge and its path, rebuild the filled region,
+/// then clip it and classify three points with certified decisions.
 #[test]
 fn general_boundary_paths_preserve_analytic_carriers_and_boolean_reentry() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1080,7 +1154,7 @@ fn general_boundary_paths_preserve_analytic_carriers_and_boolean_reentry() {
         assert_eq!(restored.certainty, CurveCertainty::Certified);
         let clipped = crate::support::under(&policy, || {
             restored.value.boolean_region(
-                &analytic_square(1, 3, &policy),
+                &analytic_rectangle(1, 3, &policy),
                 hypercurve::BooleanOp::Intersection,
             )
         })

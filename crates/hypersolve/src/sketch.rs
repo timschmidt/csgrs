@@ -11893,8 +11893,9 @@ impl SketchSolveProblem {
         })
     }
 
-    /// Pair a segment’s squared projected direction with the retained radius symbol of a planar
-    /// circle or arc.
+    /// Pair a segment’s squared projected length with the radius of a planar circle or arc.
+    /// The consuming equality squares the radius and constrains the frame to be unit.
+    /// A sign restriction on the radius requires a separate row.
     fn projected_line_radius_equality_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -11948,8 +11949,9 @@ impl SketchSolveProblem {
         ))
     }
 
-    /// Resolve both projected segments and the query, keeping the supporting-line distance
-    /// numerator and denominator separate for cross multiplication.
+    /// Keep the squared projected length and the two parts of the squared distance to
+    /// the supporting line. The consuming row cross-multiplies the squared determinant
+    /// and requires positive squared length for the projected supporting direction.
     fn projected_equal_length_point_line_distance_exprs(
         &self,
         workplane: SketchEntityHandle,

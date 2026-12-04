@@ -11263,8 +11263,10 @@ and all 11 downstream reachability tests passed.
 The first native stack exception charges up to 32 bytes per completed workload
 and 48 bytes cumulatively. Requested heap remained within its previous peak,
 and individually measured native and WASM size growth fits the existing target
-caps. The separate center-replay and approximate-row aggregation defects remain
-open. Their broader repair exceeded the per-section binary-size gate.
+caps. The separate center-replay and approximate-row aggregation defects
+remained open at this qualification. The broader candidate exceeded the
+per-section binary-size gate. Commit `1fa941889` subsequently added the
+whole-box evidence check and preserved residual certainty through diagnostics.
 [Admission, measurements and remaining defects](docs/research/interval-box-proof-scope.md)
 
 ## Phase 7 quadratic proof corpus and whole-box replay

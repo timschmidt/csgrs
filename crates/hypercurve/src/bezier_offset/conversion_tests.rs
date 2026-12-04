@@ -56416,6 +56416,8 @@ fn regular_implicit_parameter_cells_connect_multiple_disjoint_ovals() {
     }
 }
 
+/// A product and its quadratic factor require further common-component analysis.
+/// Pairing the same quadratic with a crossing line gives a finite projection.
 #[test]
 fn positive_dimensional_branch_gate_distinguishes_shared_support_from_crossings() {
     let lower = BivariatePolynomial::new(vec![
@@ -56433,12 +56435,11 @@ fn positive_dimensional_branch_gate_distinguishes_shared_support_from_crossings(
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         assert_eq!(
-            bivariate_system_has_positive_dimensional_relation(&component, &lower, &policy)
-                .unwrap(),
+            bivariate_unit_square_projection_is_degenerate(&component, &lower, &policy).unwrap(),
             Classification::Decided(true)
         );
         assert_eq!(
-            bivariate_system_has_positive_dimensional_relation(&lower, &crossing, &policy).unwrap(),
+            bivariate_unit_square_projection_is_degenerate(&lower, &crossing, &policy).unwrap(),
             Classification::Decided(false)
         );
     }
