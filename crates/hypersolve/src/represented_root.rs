@@ -2372,13 +2372,19 @@ fn strict_coefficients_identically_zero(coefficients: &[Real]) -> Classification
 }
 
 /// Copy a tensor into working storage and determine its sign at the selected roots.
-/// A failed copy returns `StorageUnavailable` before consulting the root authority.
+/// A prior work denial returns `BudgetExhausted` before allocation. A failed
+/// copy returns `StorageUnavailable` before consulting the root authority.
 #[track_caller]
 pub fn dense_polynomial_tuple_sign<C: SelectedAlgebraContext>(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let Some(polynomial) = try_clone_dense_tensor(polynomial) else {
         return Ok(Classification::Uncertain(
             UncertaintyReason::StorageUnavailable,

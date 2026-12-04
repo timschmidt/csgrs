@@ -266,3 +266,32 @@ fn fused_tensor_products_check_the_materialized_coefficients() {
     let zero = with_coefficient_bit_limit(1, || DenseTensorPolynomial::sum_products(&cancel));
     assert_eq!(zero.result.unwrap(), Some(tensor(&[0, 0, 0])));
 }
+
+/// A symbolic coefficient may share a product with rationals that still own a size observation.
+#[test]
+fn mixed_tensor_products_check_the_largest_stored_rational() {
+    use hyperreal::Real;
+    use hypersolve::DenseTensorPolynomial;
+
+    let unit = DenseTensorPolynomial::try_new(vec![1], vec![Real::one()]).unwrap();
+    let mixed = DenseTensorPolynomial::try_new(
+        vec![2],
+        vec![Real::from(2).sqrt().unwrap(), Real::from(256)],
+    )
+    .unwrap();
+    for fused in [false, true] {
+        let product = || {
+            if fused {
+                DenseTensorPolynomial::sum_products(&[(&mixed, &unit, false)])
+            } else {
+                mixed.multiply(&unit)
+            }
+        };
+        let denied = with_coefficient_bit_limit(9, || assert!(product().is_none()));
+        let receipt = denied.result.unwrap_err();
+        assert_eq!(receipt.kind(), WorkKind::CoefficientGrowth);
+        assert_eq!((receipt.limit(), receipt.requested()), (9, 10));
+        let retry = with_coefficient_bit_limit(10, product);
+        assert_eq!(retry.result.unwrap().as_ref(), Some(&mixed));
+    }
+}

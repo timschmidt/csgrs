@@ -181,3 +181,32 @@ fn intervals_consume_the_existing_tensor_when_a_second_copy_will_not_fit() {
         assert_eq!(range.upper, Real::from(upper));
     }
 }
+
+/// A retryable copy refusal must not replace an earlier work receipt. The
+/// borrowed entry can return that receipt without reserving either buffer.
+#[test]
+fn exhausted_borrowed_sign_stops_before_tensor_copy() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let sources = [sqrt2()];
+    let query = on_axis(1, 0, ints(&[0, 1]));
+    let context = Context::strict();
+    let denied = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        let refusal = Some((size_of::<usize>(), 0));
+        REFUSAL.set(refusal);
+        let sign = dense_polynomial_tuple_sign(&query, &sources, &context);
+        let unused = REFUSAL.replace(None);
+        assert_eq!(
+            sign.unwrap(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(unused, refusal);
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(context.authority_calls.get(), 0);
+    assert_eq!(
+        dense_polynomial_tuple_sign(&query, &sources, &context).unwrap(),
+        Classification::Decided(RealSign::Positive)
+    );
+}

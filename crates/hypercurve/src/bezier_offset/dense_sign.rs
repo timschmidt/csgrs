@@ -1,8 +1,8 @@
 //! Hypercurve's evaluation context for exact selected-algebra constructions.
 //!
 //! Dense tuple signs live in Hypersolve; Hypercurve supplies its policy
-//! protocol and the retained algebraic-parameter sign authority, whose
-//! interval, replay and witness caches serve every one-root query.
+//! protocol and imports each one-root selection into the parameter sign
+//! evaluator. Its finite chart may extend outside the unit interval.
 
 use super::*;
 
@@ -37,12 +37,18 @@ impl hypersolve::SelectedAlgebraContext for CurveContext {
 
     /// Adopt the selected finite root on its own chart, including roots outside the unit
     /// interval. Sign the ascending power coefficients with the retained parameter and
-    /// propagate selection failures. Dispatch tracing counts only decided queries.
+    /// propagate selection failures. Prior work denial skips the import. Dispatch
+    /// tracing counts only decisions that survive the final work check.
     fn univariate_sign_at_root(
         &self,
         coefficients: &[Real],
         root: &AlgebraicRootRepresentation,
     ) -> CurveResult<Classification<RealSign>> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         let result =
             match BezierParameter2::from_algebraic_root_representation_unbounded(root, self)? {
                 Classification::Decided(parameter) => {
@@ -50,6 +56,7 @@ impl hypersolve::SelectedAlgebraContext for CurveContext {
                 }
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             };
+        let result = crate::policy::classification_after_work(result);
         #[cfg(feature = "dispatch-trace")]
         if result.is_decided() {
             hyperreal::dispatch_trace::record(

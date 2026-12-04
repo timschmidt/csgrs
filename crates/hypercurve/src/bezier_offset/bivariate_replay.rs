@@ -1135,12 +1135,18 @@ pub(super) fn bivariate_parameter_pair_is_exact_common_root(
 /// Evaluate a bivariate query at represented or isolated parameters. Specialize represented
 /// coordinates directly. For two isolators try box signs, univariate and separable factors,
 /// parameter relations and remainders. Return uncertainty when these routes cannot decide.
+/// An exhausted scope declines before any specialization or box evaluation.
 pub(crate) fn signed_bivariate_at_parameter_pair(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     match (first_parameter, second_parameter) {
         (BezierParameter2::Exact(first), BezierParameter2::Exact(second)) => {
             match real_sign(

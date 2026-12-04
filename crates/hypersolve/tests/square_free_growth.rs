@@ -1,7 +1,11 @@
+//! Primitive square-free reduction of a heavily repeated, rationally scaled polynomial.
+
 use hyperreal::{Rational, Real};
 use hypersolve::{PredicatePolicy, square_free_part};
 use num::BigInt;
 
+/// Expand two distinct primitive linear factors of multiplicities twelve and eight,
+/// then compare all three coefficients with the independently signed primitive product.
 #[test]
 fn wide_repeated_factors_preserve_the_exact_square_free_scale() {
     let b = (BigInt::from(1) << 128_usize) + 13_u8;
@@ -21,7 +25,7 @@ fn wide_repeated_factors_preserve_the_exact_square_free_scale() {
     }
     // A negative rational scale must not survive into the primitive result.
     let scale = Rational::fraction(-5, 7).unwrap();
-    let input = polynomial
+    let input: Vec<_> = polynomial
         .into_iter()
         .map(|coefficient| Real::new(Rational::from_bigint(coefficient) * &scale))
         .collect();
@@ -32,8 +36,9 @@ fn wide_repeated_factors_preserve_the_exact_square_free_scale() {
         .into_iter()
         .map(|coefficient| Real::new(Rational::from_bigint(-coefficient)))
         .collect::<Vec<_>>();
-    assert_eq!(
-        square_free_part(input, PredicatePolicy::STRICT),
-        Some(expected)
-    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let reduced = square_free_part(input.clone(), policy).unwrap();
+        assert_eq!(reduced, expected);
+        assert_eq!(square_free_part(reduced, policy).as_ref(), Some(&expected));
+    }
 }

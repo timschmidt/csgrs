@@ -2,9 +2,13 @@
 
 use super::*;
 
+/// Check that failed component and parameter-box proofs preserve the shared work receipt.
 #[cfg(test)]
 mod budget_tests;
 
+/// Retain the replay equations for projected candidates. For a degenerate resultant,
+/// try removing axis factors proved rootless on the closed unit square and project
+/// the reduced system again. An inconclusive saturation propagates its reason.
 pub(super) fn parallel_intersection_candidate_system(
     equations: [BivariatePolynomial; 2],
     candidates: CurveIntersectionCandidates2,
@@ -44,6 +48,8 @@ pub(super) fn parallel_intersection_candidate_system(
     )))
 }
 
+/// Package independent parameter projections with the equations needed to test pairs.
+/// A proved empty projection needs no replay equations.
 pub(super) fn parallel_candidate_system(
     candidates: CurveIntersectionCandidates2,
     equations: [BivariatePolynomial; 2],
@@ -53,6 +59,10 @@ pub(super) fn parallel_candidate_system(
     BezierParallelIntersectionCandidateSystem2::projected(candidates, replay_equations)
 }
 
+/// Project the pair of power-basis equations onto the two parameter domains. A strictly
+/// nonzero constant or an empty first projection settles emptiness immediately. A
+/// degenerate first projection requires component analysis. When both lists are finite,
+/// their entries still require pairing and verification against the equations.
 pub(super) fn project_parallel_intersection_system(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -167,11 +177,17 @@ pub(super) fn sampled_fibers_suggest_component(
     true
 }
 
+/// Collected component evidence and the equations left for isolated-intersection replay.
 pub(super) struct ParameterComponentSystem2 {
+    /// Parameter ranges, traversal and endpoint ownership of the certified overlap cells.
     pub(super) overlaps: Arc<[RationalBezierIntersectionOverlap2]>,
+    /// Correspondences with support and branch witnesses for mapping parameters across cells.
     pub(super) component_overlaps: Arc<[BezierParameterComponentOverlap2]>,
+    /// Isolated parameter pairs from extracted components, selected pairs followed by exclusions.
     pub(super) component_pairs: Arc<[BezierParallelIntersectionParameterPair2]>,
+    /// Index where the excluded pairs begin in the shared array.
     pub(super) selected_component_pair_count: usize,
+    /// The two equations after removing certified components, in the original axis order.
     pub(super) residual_equations: [BivariatePolynomial; 2],
 }
 
@@ -184,18 +200,26 @@ pub(super) struct ParameterComponentSystem2 {
 /// small selector lets both systems reuse the same rational-map and implicit
 /// cylindrical decomposition without flattening either predicate to samples.
 pub(super) enum ParameterComponentSelector2<'a> {
+    /// Select the strictly positive side of a polynomial after any derivative-scale checks.
     Positive(
+        /// Branch polynomial in first- then second-parameter power order.
         &'a BivariatePolynomial,
+        /// Optional derivative-scale conditions for the two source parallels.
         Option<&'a [BezierParallelDerivativePolynomials2; 2]>,
     ),
+    /// Select the physical branch of the squared parallel-pair equations.
     ParallelPair {
+        /// Support and side equations used to distinguish transverse and parallel tangents.
         system: &'a BezierParallelPairEquationSystem2,
+        /// Optional additional polynomial required to be strictly positive.
         parameter_filter: Option<&'a BivariatePolynomial>,
+        /// Optional derivative-scale conditions checked before the filter and pair equations.
         normal_constraints: Option<&'a [BezierParallelDerivativePolynomials2; 2]>,
     },
 }
 
 impl ParameterComponentSelector2<'_> {
+    /// Borrow the derivative-scale conditions attached to this selector.
     pub(super) fn normal_constraints(&self) -> Option<&[BezierParallelDerivativePolynomials2; 2]> {
         match self {
             Self::Positive(_, constraints) => *constraints,
@@ -205,6 +229,8 @@ impl ParameterComponentSelector2<'_> {
         }
     }
 
+    /// Collect the polynomials whose zeros can change branch selection. Include filter and
+    /// derivative boundaries so subdivision can isolate changes before classifying a cell.
     pub(super) fn boundary_polynomials(&self) -> Vec<BivariatePolynomial> {
         let mut boundaries = match self {
             Self::Positive(branch, _) => vec![(*branch).clone()],
@@ -239,6 +265,8 @@ impl ParameterComponentSelector2<'_> {
         boundaries
     }
 
+    /// Restore the original axis order, apply derivative constraints, then test the branch
+    /// at the selected pair. Propagate an uncertain sign or a kernel error to the caller.
     pub(super) fn selected_at(
         &self,
         retained_parameter: CurveResultantParameter,
@@ -291,6 +319,8 @@ impl ParameterComponentSelector2<'_> {
 }
 
 impl ParameterComponentSystem2 {
+    /// Freeze the supplied overlaps and pair lists with the selected prefix length. The caller
+    /// has already certified each pair and assigned it to its partition.
     pub(super) fn from_partitioned_pairs(
         overlaps: Vec<RationalBezierIntersectionOverlap2>,
         component_overlaps: Vec<BezierParameterComponentOverlap2>,
@@ -313,36 +343,51 @@ impl ParameterComponentSystem2 {
         }
     }
 
+    /// Expose the certified selected prefix for component replay fixtures.
     #[cfg(test)]
     pub(super) fn selected_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
         &self.component_pairs[..self.selected_component_pair_count]
     }
 
+    /// Expose the excluded suffix for checking branch rejection at component boundaries.
     #[cfg(test)]
     pub(super) fn excluded_pairs(&self) -> &[BezierParallelIntersectionParameterPair2] {
         &self.component_pairs[self.selected_component_pair_count..]
     }
 }
 
+/// A monotone parameter correspondence with the support and branch selection needed
+/// to recover one curve parameter from the other.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierParameterComponentOverlap2 {
+    /// Ranges and endpoint ownership in the chart where the cell was certified.
     pub(in crate::bezier_offset) overlap: RationalBezierIntersectionOverlap2,
+    /// Shared bivariate equation relating both parameters in the certification chart.
     pub(in crate::bezier_offset) support: Arc<BivariatePolynomial>,
+    /// Lifted root index for each choice of retained axis, or the deferred-rank sentinel.
     pub(in crate::bezier_offset) fiber_root_ranks: [usize; 2],
+    /// A pair on the selected branch used to replay a deferred fiber rank.
     pub(in crate::bezier_offset) witness: BezierParallelIntersectionParameterPair2,
+    /// Affine transport to the published source ranges when the component was proved locally.
     pub(in crate::bezier_offset) parameter_charts: Option<Arc<ParameterComponentAffineCharts2>>,
 }
 
+/// Bidirectional orientation-preserving affine maps between local and source parameters.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ParameterComponentAffineCharts2 {
+    /// Maps from each certified local coordinate to its original source parameter.
     pub(super) to_source: [ParameterComponentAffineMap2; 2],
+    /// Inverse maps for evaluating a source query in the certified component chart.
     pub(super) to_local: [ParameterComponentAffineMap2; 2],
+    /// Transported ranges with their original traversal relation and endpoint inclusion.
     pub(super) overlap: RationalBezierIntersectionOverlap2,
 }
 
+/// Defer a fiber index until the support and witness can establish the branch rank.
 pub(super) const UNKNOWN_PARAMETER_COMPONENT_FIBER_ROOT_RANK: usize = usize::MAX;
 
 impl PartialEq for BezierParameterComponentOverlap2 {
+    /// Compare ranges, support, branch ranks, witness and chart data structurally.
     fn eq(&self, other: &Self) -> bool {
         self.overlap == other.overlap
             && self.support == other.support
@@ -353,6 +398,7 @@ impl PartialEq for BezierParameterComponentOverlap2 {
 }
 
 impl BezierParameterComponentOverlap2 {
+    /// Return the published ranges in source coordinates, using the local record for identity transport.
     pub(crate) fn overlap(&self) -> &RationalBezierIntersectionOverlap2 {
         self.parameter_charts
             .as_ref()
@@ -521,6 +567,9 @@ impl BezierParameterComponentOverlap2 {
         Ok(Classification::Decided(contacts))
     }
 
+    /// Map a source parameter to the other source on this correspondence. Endpoints
+    /// map to their paired limits, including open limits. For transported cells,
+    /// map through the local proof chart and restore the other source coordinate.
     pub(crate) fn map_curve_parameter(
         &self,
         retained_parameter: CurveResultantParameter,
@@ -561,6 +610,9 @@ impl BezierParameterComponentOverlap2 {
             .map(Some))
     }
 
+    /// Dispatch a local parameter to its retained representation. Selected-fiber and
+    /// recursive projective images require a strict predicate pass. Other representations
+    /// without a supported replay return uncertainty.
     pub(super) fn map_local_curve_parameter(
         &self,
         retained_parameter: CurveResultantParameter,
@@ -812,6 +864,8 @@ impl BezierParameterComponentOverlap2 {
         Ok(Classification::Decided(Some(mapped)))
     }
 
+    /// Return the stored lifted-root index for the retained axis, or recompute it at
+    /// the branch witness in the original proof chart.
     pub(super) fn resolved_fiber_root_rank(
         &self,
         retained_parameter: CurveResultantParameter,
@@ -832,6 +886,10 @@ impl BezierParameterComponentOverlap2 {
         )
     }
 
+    /// Map a local Bézier parameter along this cell. Known endpoints map directly.
+    /// For interior points, specialize the support at a represented value or intersect
+    /// it with the selected root equation. Filter by lifted range and fiber rank. An
+    /// empty candidate set gives no image, and unresolved branch multiplicity is typed.
     pub(super) fn map_parameter(
         &self,
         retained_parameter: CurveResultantParameter,
@@ -1034,6 +1092,8 @@ impl BezierParameterComponentOverlap2 {
         Ok(Classification::Uncertain(UncertaintyReason::Boundary))
     }
 
+    /// Intersect both published parameter ranges with the two fragments, transporting
+    /// any new cuts through the same correspondence to preserve paired endpoints.
     pub(crate) fn clipped_ranges(
         &self,
         first_fragment: &CurveParameterRange2,
@@ -1079,6 +1139,8 @@ impl BezierParameterComponentOverlap2 {
     }
 }
 
+/// Certify the unit-square graph of `u = t²` for mapping and clipping fixtures.
+/// The test setup requires exactly one supported overlap.
 #[cfg(test)]
 pub(crate) fn nonlinear_parameter_component_overlap_for_test(
     policy: &CurveContext,
@@ -1106,11 +1168,17 @@ pub(crate) fn nonlinear_parameter_component_overlap_for_test(
     overlap.clone()
 }
 
+/// A certified overlap range paired with a branch witness before attaching its shared support.
 pub(super) struct ParameterComponentOverlapDraft2 {
+    /// Endpoint ranges, orientation and inclusion of this overlap.
     pub(super) overlap: RationalBezierIntersectionOverlap2,
+    /// A selected pair on this branch for replaying its two fiber ranks.
     pub(super) witness: BezierParallelIntersectionParameterPair2,
 }
 
+/// Carry extracted overlaps and isolated pairs into the residual projection. A
+/// strict Bernstein sign on either residual proves there are no further pairs on
+/// the unit square. Otherwise project and retain the equations for replay.
 pub(super) fn parallel_candidate_system_from_parameter_components(
     component: ParameterComponentSystem2,
     policy: &CurveContext,

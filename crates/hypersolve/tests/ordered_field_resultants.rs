@@ -187,6 +187,7 @@ fn perturbation_counts_inner_field_work_and_retries_after_exhaustion() {
     )
     .unwrap()
     .unwrap();
+    assert_eq!(retry.first_nonzero_power, report.first_nonzero_power);
     assert_eq!(retry.coefficients, report.coefficients);
     assert_eq!(retry.coefficient_operations, report.coefficient_operations);
     assert!(matches!(
@@ -358,6 +359,11 @@ fn perturbation_does_not_publish_after_cancellation_in_the_final_coefficient_sca
     let retry = perturbation(&f, &g, Config::default(), &mut Scalars { fail: false })
         .unwrap()
         .unwrap();
+    assert_eq!(retry.first_nonzero_power, complete.first_nonzero_power);
+    assert_eq!(
+        retry.coefficient_operations,
+        complete.coefficient_operations
+    );
     assert_eq!(retry.coefficients, complete.coefficients);
 }
 impl OrderedFieldPolynomialContext<Real> for Scalars {
@@ -523,7 +529,9 @@ fn resource_and_coefficient_failures_never_become_partial_polynomials() {
         max_coefficient_operations: result.coefficient_operations,
         ..Config::default()
     };
-    assert!(resultant(&f, &g, exact_budget, &mut field).is_ok());
+    let retry = resultant(&f, &g, exact_budget, &mut field).unwrap();
+    assert_eq!(retry.coefficients, result.coefficients);
+    assert_eq!(retry.coefficient_operations, result.coefficient_operations);
     assert!(matches!(
         resultant(
             &f,

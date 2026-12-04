@@ -1126,6 +1126,7 @@ pub(super) fn selected_parameter_representations<const N: usize>(
 /// For bounded tensors, use box signs and selected-root relations or exact
 /// factorizations. If refinement completes without separation, strict policy
 /// reports uncertainty and the permitted terminal records an approximate zero.
+/// A previously exhausted scope declines even the constant-zero shortcut.
 #[cold]
 pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     polynomial: &TrivariatePolynomial,
@@ -1134,6 +1135,11 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     third: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     if trivariate_coefficients_are_zero(polynomial, policy) {
         return Ok(Classification::Decided(RealSign::Zero));
     }
@@ -1434,12 +1440,22 @@ pub(super) fn quadrivariate_specialize_axis_trivariate(
 
 /// Sign a four-axis tensor on a parameter tuple. Try strict coefficient zero,
 /// then specialize the first represented coordinate for trivariate replay.
-/// Four isolated parameters use the dense selected-root sign authority.
+/// Four isolated parameters use the dense selected-root sign authority. A prior
+/// work denial takes precedence over rank validation and the zero shortcut.
+/// Failure to reserve specialization buffers yields `StorageUnavailable`.
 pub(super) fn quadrivariate_parameter_tuple_sign_by_refinement(
     polynomial: &DenseTensorPolynomial,
     parameters: [&BezierParameter2; 4],
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    if polynomial.dimensions().len() != parameters.len() {
+        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    }
     if quadrivariate_coefficients_are_zero(polynomial) {
         return Ok(Classification::Decided(RealSign::Zero));
     }
@@ -1450,7 +1466,9 @@ pub(super) fn quadrivariate_parameter_tuple_sign_by_refinement(
         let Some((specialized, remaining)) =
             quadrivariate_specialize_axis_trivariate(polynomial, axis, value)
         else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
         };
         return trivariate_parameter_triple_sign_by_refinement(
             &specialized,
@@ -1461,7 +1479,7 @@ pub(super) fn quadrivariate_parameter_tuple_sign_by_refinement(
         );
     }
     let sources = selected_parameter_representations(parameters);
-    dense_polynomial_tuple_sign_owned(polynomial.clone(), &sources, policy)
+    hypersolve::dense_polynomial_tuple_sign(polynomial, &sources, policy)
 }
 
 /// Exercise tuple sign certificates and work denial at their private entry points.

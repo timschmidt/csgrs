@@ -42373,21 +42373,110 @@ Focused Hypercurve and Hypersolve Clippy checks, warning-denied private
 library docs, workspace formatting and all 15 Rustdoc inventory-tool tests
 passed under the owner's full-workflow waiver.
 
+## Dense selected-root signs and parameter-component charts (3 December 2026)
+
+Hypercurve owns the parameter signs and Hypersolve owns the checked tensor
+copy and the shared work receipt (P6, P11, P17, P37). On `59112291b`, a zero
+tensor with no axes signed as zero at four selectors. An already denied
+refinement also allowed zero at the univariate, trivariate and quadrivariate
+entry points. A separate regression covered the same shortcut for two exact
+parameters. In the borrowed solver path, refusing the first tensor reservation
+after a work denial produced a storage error and consumed the allocation
+injection. The regression now requires the original work denial, an untouched
+reservation, zero root callbacks and a positive sign on retry.
+
+Reviewed all of `crates/hypercurve/src/bezier_offset/dense_sign.rs` against
+the solver trait, curve policy, finite root import and its callers. The
+univariate authority accepts finite charts beyond the unit interval and checks
+the shared receipt before import and before counting a decided dispatch.
+Rank precedes the quadrivariate zero shortcut. Four isolated roots use the
+solver's checked tensor copy. For a represented coordinate on a valid four-axis
+tensor, a failed specialization reservation yields storage uncertainty.
+The storage-injection test exercises the solver copy. The private curve test
+covers ranks zero, three, four and five, both policies, four arities, retry
+and the decided-only dispatch count.
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+the opening through `parallel_candidate_system_from_parameter_components`.
+A nonzero constant or an empty projection certifies emptiness. Finite
+projection lists still need equation and branch replay. The selected pair
+prefix and excluded suffix retain the component classification. Traced affine
+chart transport in both directions, endpoint ownership in rectangle contacts,
+local fiber ordering, deferred rank selection, and clipping against both
+fragments. The comparison of correspondence records checks structural evidence.
+The next sequential declaration is `bivariate_unit_square_strict_bernstein_sign`.
+
+Host all-feature private JSON including hidden items records 6,790/12,583
+Hypercurve declarations and 94/173 explicit trait members with directly
+attached docs. No directly attached docs appear on its 1,698 derived members.
+The no-default WASI inventory has 6,285/11,957 declarations, 82/156 explicit
+members and 0/1,656 derived members. Both inventories contain docs on all
+seven explicit members of the dense sign adapter and on 75/323 declarations in
+the component module. Host Hypersolve has 6,737/6,737 declarations and
+200/200 explicit members, with 0/1,588 directly documented derived members.
+These counts describe the emitted libraries and do not establish semantic
+review of every item.
+
+Reviewed `crates/hypersolve/tests/coefficient_bit_budget.rs`,
+`crates/hypersolve/tests/ordered_field_resultants.rs`,
+`crates/hypersolve/tests/tensor_sign_storage.rs`,
+`crates/hypersolve/tests/program_affine.rs` and
+`crates/hypersolve/tests/square_free_growth.rs`. A child coefficient denial
+leaves an enclosing scope usable only when the enclosing limit admitted the
+observation. Mixed tensor products now exercise a symbolic coefficient
+beside 256, whose stored rational representation requires ten bits. Both
+fused and ordinary products decline at nine and preserve the whole tensor on
+retry at ten. Bounded resultant retries check all coefficients and callback
+counts, plus the first nonzero perturbation power where applicable.
+Zero affine time scale preserves the original division guard at its mapped
+node in both exact scalar and dyadic evaluation. Wide repeated rational
+factors retain the expected signed primitive product on reduction and reentry
+under both policies.
+
+Private test-configured JSON rendered from copies with the test markers
+removed contains docs on all 8, 37, 11, 7 and 2 named items in those five
+fixtures respectively. Also checked their private HTML and native test
+expansions. The private Hypercurve tuple fixture has six directly documented
+items including its module and five test functions. Native and WASI passed the
+five tuple cases, the 52 represented-root sign, storage, coefficient and
+resultant cases, and the four affine and square-free cases. The eight cubic
+incidence and parameter-range smoke and property cases passed on both targets.
+Reviewed the three cubic incidence lowering arms, their retained forms and
+expression builders, and the inclusive `ParameterRange` rows in
+`crates/hypersolve/src/sketch.rs`. All three cubic constraints leave
+parameter bounds to an explicit range on candidate replay. Projected cases
+add the unit quaternion guard and constrain only the two in-plane coordinates.
+
+Verified the three-file finish-borrow archive for the next integration record
+in `INTERVAL_REFACTOR_PROGRESS.md`, including all 1,434 payload members, modes,
+sizes and hashes. Recounted 1,303 successful test invocations from the archived
+command outputs and checked the 608 output/trace controls. All 96 paired
+comparisons recomputed from the 4,560 samples. All eight case medians were
+lower than the earlier candidate. Against primary seven decreased and the
+one-variable approximate active-trace case increased by 0.94%. These are
+historical comparisons. Nine current cancellation-publication tests passed.
+
+All four component chart cases and the bivariate projection budget fixture
+passed. The trivariate filter ran twelve tests. The public analytic parallel
+region and selected-fiber image suites exercised fifteen downstream cases.
+Warning-denied private docs, focused Clippy, workspace formatting and all
+fifteen Rustdoc inventory-tool tests passed under the owner's full-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “cancellation finish-borrow candidate”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `PointOnCubic2`. Consult earlier per-family reviews alongside the current implementation.
-Continue the Hypercurve audit through the selected-tuple dense sign entry in
-`crates/hypercurve/src/bezier_offset/dense_sign.rs` and its callers. Check resource
+`INTERVAL_REFACTOR_PROGRESS.md` at “finish-borrow complete consumer resources”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ParameterOrdering`. Consult earlier per-family reviews alongside the current implementation.
+Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
+at the unit-square Bernstein sign and box-root certificates. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers
 of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/ordered_field_resultants.rs` and
-`crates/hypersolve/tests/coefficient_bit_budget.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/program_coefficients.rs` and
+`crates/hypersolve/tests/program_composition.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

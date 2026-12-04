@@ -125,3 +125,79 @@ fn trivariate_sign_preserves_denied_box_refinement() {
         }
     }
 }
+
+/// An identically zero polynomial still needs one tensor axis per selector.
+#[test]
+fn quadrivariate_zero_shortcut_requires_four_axes() {
+    let point = BezierParameter2::Exact(Real::zero());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for rank in [0, 3, 4, 5] {
+            let zero = DenseTensorPolynomial::zero(vec![1; rank]).unwrap();
+            let sign =
+                quadrivariate_parameter_tuple_sign_by_refinement(&zero, [&point; 4], &policy)
+                    .unwrap();
+            assert_eq!(
+                sign,
+                if rank == 4 {
+                    Classification::Decided(RealSign::Zero)
+                } else {
+                    Classification::Uncertain(UncertaintyReason::Unsupported)
+                },
+                "rank {rank}"
+            );
+        }
+    }
+}
+
+/// A prior denial remains observable at each tuple-sign shortcut. A fresh scope
+/// can evaluate the same exact constant at the same selected point.
+#[test]
+fn tuple_sign_shortcuts_preserve_prior_work_denial() {
+    use hypersolve::SelectedAlgebraContext;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let point = BezierParameter2::Exact(Real::one());
+    let root = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let two = BivariatePolynomial::new(vec![]);
+    let three = TrivariatePolynomial::new(vec![]);
+    let four = DenseTensorPolynomial::zero(vec![1; 4]).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let signs = || {
+            [
+                policy
+                    .univariate_sign_at_root(&[Real::zero()], &root)
+                    .unwrap(),
+                signed_bivariate_at_parameter_pair(&two, &point, &point, &policy).unwrap(),
+                trivariate_parameter_triple_sign_by_refinement(
+                    &three, &point, &point, &point, &policy,
+                )
+                .unwrap(),
+                quadrivariate_parameter_tuple_sign_by_refinement(&four, [&point; 4], &policy)
+                    .unwrap(),
+            ]
+        };
+        #[cfg(feature = "dispatch-trace")]
+        let signs = || {
+            hyperreal::dispatch_trace::reset();
+            let result = hyperreal::dispatch_trace::with_recording(signs);
+            let expected = u64::from(result[0].is_decided());
+            assert_eq!(
+                hyperreal::dispatch_trace::take_trace().path_count(
+                    "hypercurve",
+                    "dense-polynomial-tuple-sign",
+                    "retained-univariate-parameter"
+                ),
+                expected
+            );
+            result
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                signs(),
+                [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 4]
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(signs(), [Classification::Decided(RealSign::Zero); 4]);
+    }
+}

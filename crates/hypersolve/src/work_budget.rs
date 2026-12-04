@@ -573,7 +573,8 @@ pub fn with_cancellable_budget<T>(
 /// The scope admits any number of work units; nest it inside [`with_budget`]
 /// or [`with_cancellable_budget`] to combine limits. An observed coefficient
 /// larger than `bits` fails with [`WorkKind::CoefficientGrowth`] and no value
-/// is published. A nested limit that fails leaves its parent running. See the
+/// is published. The outermost exceeded limit owns the failure. Scopes nested
+/// inside it inherit the denial, and enclosing scopes may continue. See the
 /// [module documentation](self) for the constructions that report sizes.
 pub fn with_coefficient_bit_limit<T>(bits: u64, operation: impl FnOnce() -> T) -> BudgetOutcome<T> {
     enter::<false, T>(WorkBudget::UNLIMITED, None, Some(bits), operation)

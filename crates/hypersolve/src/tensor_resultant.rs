@@ -177,7 +177,9 @@ impl DenseTensorPolynomial {
     }
 
     /// Accumulates same-rank products in one tensor, subtracting flagged terms.
-    /// The coefficient bit limit applies to the final exact rational coefficients.
+    /// At publication, stored rational coefficients contribute their numerator
+    /// and denominator bit counts to the limit. Other representations and
+    /// intermediate products supply no size observation here.
     pub fn sum_products(terms: &[(&Self, &Self, bool)]) -> Option<Self> {
         let rank = terms.first()?.0.dimensions.len();
         if terms
@@ -288,7 +290,9 @@ impl DenseTensorPolynomial {
 
     /// Convolve equal-rank tensors, retaining the sum of the input power bounds
     /// on each axis. Rank mismatch, unrepresentable output, failed reservations
-    /// and an observed resource denial return `None`.
+    /// and an observed resource denial return `None`. The coefficient bit limit
+    /// checks the largest stored rational numerator-plus-denominator size in
+    /// the result, including when other coefficients have symbolic representations.
     pub fn multiply(&self, other: &Self) -> Option<Self> {
         if self.dimensions.len() != other.dimensions.len() {
             return None;
