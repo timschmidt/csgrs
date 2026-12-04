@@ -43270,16 +43270,124 @@ registrations and the generated fuzz callback and its oracle adapter. The
 fuzz target’s private Rustdoc JSON contained prose on all 22 named source
 items it emitted.
 
+## Prepared rational contact replay, projected constraints and dyadic maps
+
+At `b7148b86b`, a zero-work read of the rational cubics `(t²,t³)` and
+`(u²,1−u³)` returned an incomplete contact report and prevented a later
+unlimited read from finding their intersection. On the unit interval, equal
+first coordinates force equal parameters. The second coordinates then give
+`2t³−1=0`, with a unique root. The regression checks this equation on
+both recovered parameters under both policies, verifies the enclosing
+intersection is complete and reuses the recovered pair with zero new work.
+
+The prepared pair retains either the native report or both resultant
+projections with a fallible replay cache. Preparation and replay each carry
+their own certainty. Only retained projections are converted to fixed-length
+slices. A second regression uses rational circular spans with a
+terminal-qualified center comparison and checks its receipt on fresh reads.
+Two cache regressions cover temporary strict and bounded passes, including
+successful partial evidence and cancellation of a warm read. The selected
+policy can finish the query when the temporary restriction ends (P4, P6,
+P8, P9, P12 and P19).
+
+Reviewed `select_axis_parameter_components_on_chart` and
+`owned_parameter_component_pair_from_chart`, including positive-length
+domain clipping, finite axis events and ownership in the target chart.
+Reviewed the remaining Hypersolve records from `ProjectedPointDistanceExprs`
+through `ProjectedDirectionRelationExprs` against the UV expressions and
+their consumers.
+The squared radius comparison accepts either radius sign. The circle
+tangency rows require positive radius and nonzero projected direction.
+C2 compares parametric derivatives. The G2 rows use oriented tangent and
+signed curvature conditions. Supporting-line distance requires a positive
+squared projected direction. Projected arc length retains the requested
+sweep, the inverse cosine and a positive-radius guard. Directed equal-angle
+rows require a positive dot product of the two angle vectors.
+
+Read the remaining helpers in `crates/hypersolve/src/sketch.rs` through
+the end of the file. Distance bounds check lower sign, upper sign and then
+endpoint order before squaring. A missing structural sign produces an
+unresolved diagnostic. Ratio validation permits a zero numerator and
+requires a positive denominator. Traced the dimension checks at every
+`squared_distance` caller and the separate direction guards and dot-product
+sign condition at unsigned-angle replay. The all-feature host and minimal
+WASI private inventories each emitted 1,422 named items for this file.
+All 1,185 authored items had attached documentation. The other 237 were
+compiler-derived trait members. Forty projected smoke cases, thirteen
+angle, margin and ratio cases, and seven projected range tests passed
+on each target.
+
+Reviewed all of `crates/hypersolve/src/sketch_workplanes.rs`, including
+source lookup, the scalar-first quaternion columns, certified unit comparison
+and the lift and projection consumers. The module introduction said that
+unit certification preceded construction of the columns. The implementation
+returns the polynomial columns whenever the references resolve. Lift and
+projection consult the separate status before using them. A new public
+doctest checks that quaternion `(2,0,0,0)` reports squared norm four
+and retains the first column `(4,0,0)`. The updated host private inventory
+has prose on all 53 named authored items and identifies twelve derived methods.
+
+Reviewed “Phase 3 finite dyadic scalar maps” against the current scale and
+translation code, exponent repair and the caller’s cumulative work budget.
+Verified 156 archived payload digests and the 224 historical resource samples
+at evidence revision `ec7a135ab6f`. The maximum recorded stack was 2,512
+bytes before the change and 1,840 after it. Peak requested heap was 432 and
+240 bytes respectively. All final live-byte counts were zero. The archived
+32,768-case oracle passed for the current implementation with Rust 1.88
+and 1.95 on native and bare Wasm. The historical timing and binary-size
+measurements were not repeated.
+
+Reviewed “Hyperinterval native coverage and arctangent refinement”.
+Verified all 46 payloads at `9642c2685` and summed the per-file LLVM
+metrics for all four archived builds. Each used 48 executables and 151
+profiles. The stable compiler had no branch denominator. The nightly
+report retained 23 uncovered branches including seven in the IEEE module.
+Recomputed the archived file-size increases of 928 and 2,696 bytes.
+Traced the current half-pi refinement and its common budget, and the
+integer empty-product and empty-difference checks at all twelve widths.
+All five current arctangent and seven boundary-composition tests passed.
+These historical instrumented totals describe execution coverage.
+
+Compared with `b7148b86b` using the same Rust 1.100 host compiler, the
+prepared rational pair occupies 296 bytes on both revisions. A standalone
+client constructed the cubics, ran a public intersection under each policy,
+checked the complete report and certified receipt, and dropped its operands
+and report. Across three fresh processes per case and revision, the crossing
+used 2,531 allocator calls, peaked at 49,128 requested bytes above entry
+and ended 12,888 bytes above entry. The identical-curve overlap used 34
+calls, peaked at 6,432 bytes and ended 552 bytes above entry. These two
+debug-build observations matched the baseline. Other inputs, runtime,
+stack and binary size were not measured.
+
+The native all-feature and minimal WASI private library JSON each carried
+documentation on the 37 named authored Hypercurve items checked in the
+affected ranges and the three Hyperinterval dyadic-affine items. The host
+private HTML builds passed with warnings denied. Rendered the four new test
+functions in private JSON using the Cargo harness dependencies and an isolated
+source copy with their harness attributes removed.
+
+Native checks passed for all 59 rational Bézier unit cases, 14 dispatch
+tests, the finite parallel projection witness, 60 curve intersection
+integration tests, ten component construction and transport tests, and seven
+dyadic affine cases. WASI passed the contact retry and receipt regressions,
+all 14 dispatch tests and all ten component tests. Four native frame tests,
+eight preflight tests and the new public workplane doctest passed. Strict
+Clippy passed for the three affected crates’ libraries and tests, as did
+workspace formatting, all 15 Rustdoc tooling tests and the repository budget.
+The staged scope scan accounted for 4,649 files and 76 manifests. The owner
+waived the full workflow matrix for this session.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 3 finite dyadic scalar maps”.
-Continue the sequential sketch source review at `ProjectedPointDistanceExprs`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Strict IEEE guest-stack measurements and WASI qualification attempt”.
+The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
+Reconcile the earlier grouped sketch reviews and audit the remaining sibling modules,
+including sketch degeneracy and entity-domain certification.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `select_axis_parameter_components_on_chart`. Follow `RationalBezierIntersectionContext::contacts_ref` from the retained
-`PreparedRationalPair` through `replay_intersection_candidate_set`. Test
-whether a temporarily strict or bounded first read can retain an incomplete
-result after its scope ends. Check resource
+at `select_parameter_component_in_domain`. Trace prepared pair outcomes into
+path and region aggregates. Check whether the refusal handling in
+`curve_region_boolean/pair_kernels.rs` preserves storage failures. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

@@ -6825,6 +6825,12 @@ pub(super) fn retained_component_domains<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Isolate the fixed-coordinate roots on the compact unit chart. For each owned root,
+/// split the other coordinate at every selector boundary. Replay endpoints separately
+/// from the open sign cells and clip each selected cell to both operands’ owned intervals.
+/// Append owned event pairs even when they are isolated. A true return indicates a
+/// positive-length cell. Finite-only queries report its existence without storing it.
+/// The caller discards accumulated output if classification or construction fails.
 pub(super) fn select_axis_parameter_components_on_chart(
     factor: &[Real],
     fixed_axis: CurveResultantParameter,
@@ -7042,6 +7048,9 @@ pub(super) fn select_axis_parameter_components_on_chart(
     Ok(Classification::Decided(found))
 }
 
+/// Map both coordinates back to the source parameters, checking first-axis ownership
+/// before the second. An excluded coordinate yields no pair; an undecided boundary
+/// comparison propagates its reason.
 pub(super) fn owned_parameter_component_pair_from_chart(
     pair: &BezierParallelIntersectionParameterPair2,
     first_chart: ParameterComponentChart2<'_>,

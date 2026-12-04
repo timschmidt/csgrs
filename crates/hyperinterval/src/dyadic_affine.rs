@@ -1,3 +1,5 @@
+//! Finite dyadic scalar maps with budgeted endpoint products and grid alignment.
+
 use super::{BigInt, DyadicBudget, DyadicInterval, IntervalError, Zero};
 
 impl DyadicInterval {
@@ -7,6 +9,10 @@ impl DyadicInterval {
     /// determines which endpoint is the minimum. A nonconstant product uses
     /// two endpoint multiplications and shares any exponent repair with the
     /// same budget. Empty maps to empty, and zero times a nonempty set is zero.
+    /// A product below the minimum grid exponent requires enough factors of two in the
+    /// scalar mantissa to repair the exponent exactly, otherwise it yields [`IntervalError::Overflow`].
+    /// A reservation can return [`IntervalError::SizeExhausted`] for its bit bound or
+    /// [`IntervalError::WorkExhausted`] for its work charge.
     #[inline]
     pub fn scale(
         &self,
@@ -59,7 +65,9 @@ impl DyadicInterval {
     ///
     /// The two endpoint products, any exponent repair and common-grid addition
     /// share the supplied budget. An endpoint requiring a grid finer than the
-    /// minimum stored exponent returns [`IntervalError::Overflow`].
+    /// minimum stored exponent returns [`IntervalError::Overflow`]. Reservations made
+    /// for the product remain charged if the later alignment or addition exhausts the
+    /// budget. The borrowed source remains available for a fresh-budget retry.
     #[inline]
     pub fn affine(
         &self,

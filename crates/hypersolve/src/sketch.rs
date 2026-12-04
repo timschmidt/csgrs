@@ -13456,7 +13456,8 @@ fn arc_tangency_branch_sign(branch: SketchArcTangencyBranch) -> i8 {
     }
 }
 
-/// Point-pair metric terms for comparison with a distance carrier.
+/// Differences of two spatial points projected onto the workplane axes. The signed
+/// distance parameter is squared in the metric equality, and the normal separation is free.
 #[derive(Clone, Debug)]
 struct ProjectedPointDistanceExprs {
     /// Retained scalar-first workplane quaternion used by the unit-frame guard.
@@ -13533,7 +13534,7 @@ struct ProjectedArcCubicCurveSecondOrderContactExprs {
 struct ProjectedLineSymmetryExprs {
     /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
-    /// Determinant testing incidence of the point-pair midpoint on the projected axis.
+    /// Determinant using twice the midpoint displacement from the axis origin, avoiding division by two.
     midpoint_on_axis: Expr,
     /// Dot product testing perpendicularity of the interpoint displacement to the axis.
     perpendicular_offset: Expr,
@@ -13561,7 +13562,8 @@ struct ProjectedEqualPointPointDistancesExprs {
     second_squared: Expr,
 }
 
-/// Terms for comparing a projected spatial point pair to a planar radius.
+/// Compare squared projected separation to squared planar radius. Both signs of the
+/// radius parameter satisfy the magnitude equation, including for an arc support.
 #[derive(Clone, Debug)]
 struct ProjectedPointRadiusEqualityExprs {
     /// Retained scalar-first workplane quaternion used by the unit-frame guard.
@@ -13600,7 +13602,8 @@ struct ProjectedPointLineIncidenceExprs {
     direction: [Expr; 2],
 }
 
-/// Point-on-cubic equations in the common workplane chart.
+/// Point-on-cubic equations in the common workplane chart. The two UV rows
+/// share the same curve parameter. Any span restriction is a separate obligation.
 #[derive(Clone, Debug)]
 struct ProjectedCubicBezierIncidenceExprs {
     /// Scalar-first quaternion for the workplane unit equation.

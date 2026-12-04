@@ -30,6 +30,8 @@ impl RationalBezier2 {
         }
     }
 
+    /// Prepare a contact set with the first applicable native construction, or retain the
+    /// two resultant projections for affine replay. A projection pair still needs joint incidence.
     pub(super) fn intersection_context_classified(
         &self,
         other: &Self,
@@ -37,7 +39,16 @@ impl RationalBezier2 {
         circle_relation: Option<&CircleCircleRelation>,
         first_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
         second_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
-    ) -> CurveResult<Classification<RationalBezierIntersectionContext>> {
+    ) -> CurveResult<Classification<RationalBezierIntersectionContextData>> {
+        let prepared = |contacts| {
+            Ok(Classification::Decided(
+                RationalBezierIntersectionContextData {
+                    first: self.clone(),
+                    second: other.clone(),
+                    evidence: RationalBezierPairEvidence::Contacts(contacts),
+                },
+            ))
+        };
         if self == other {
             let overlap = RationalBezierIntersectionOverlap2 {
                 first_range: BezierParameterRange2::new_validated(
@@ -52,18 +63,7 @@ impl RationalBezier2 {
                 endpoint_inclusion: [true, true],
             };
             let contacts = RationalBezierIntersectionContacts2::Overlap(overlap);
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
         if self
             .homogeneous_controls()
@@ -85,48 +85,14 @@ impl RationalBezier2 {
                 endpoint_inclusion: [true, true],
             };
             let contacts = RationalBezierIntersectionContacts2::Overlap(overlap);
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
         if self.certified_bounds_are_disjoint(other, policy) {
-            let contacts = OnceLock::new();
-            let _ = contacts.set(Ok(Classification::Decided(
-                RationalBezierIntersectionContacts2::NoIntersection,
-            )));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates: CurveIntersectionCandidates2::NoIntersection,
-                    contacts,
-                },
-            }));
+            return prepared(RationalBezierIntersectionContacts2::NoIntersection);
         }
         if let Some(contacts) = self.retained_lineage_intersection_contacts(other, policy)? {
             let contacts = decided!(contacts, Ok);
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
         if let Some(contacts) = self.circular_conic_intersection_contacts(
             other,
@@ -136,49 +102,16 @@ impl RationalBezier2 {
             second_circle_parameters,
         )? {
             let contacts = decided!(contacts, Ok);
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
         if let Some(contacts) = self.retained_linear_image_contacts(other, policy)? {
             let contacts = decided!(contacts, Ok);
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
         if let Some(Classification::Decided(contacts)) =
             self.certified_linear_image_contacts(other, policy)?
         {
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
 
         // A line image can arrive degree-elevated through several native
@@ -224,18 +157,7 @@ impl RationalBezier2 {
                     .map(|contacts| contacts.map(reverse_rational_intersection_contacts))
             };
         if let Some(Classification::Decided(contacts)) = line_image_contacts {
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
         if matches!(
             self.shares_implicit_quadratic_conic(other, policy),
@@ -243,25 +165,14 @@ impl RationalBezier2 {
         ) {
             match self.replay_intersection_candidate_set(
                 other,
-                &CurveIntersectionCandidates2::DegenerateResultant,
+                &CurveIntersectionCandidates2::<Vec<BezierParameter2>>::DegenerateResultant,
                 policy,
             )? {
                 Classification::Decided(
                     RationalBezierIntersectionContacts2::DegenerateResultant,
                 ) => {}
                 Classification::Decided(contacts) => {
-                    let candidates = intersection_candidates_from_contacts(&contacts);
-                    let contact_cache = OnceLock::new();
-                    let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-                    return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                        data: RationalBezierIntersectionContextData {
-                            first: self.clone(),
-                            second: other.clone(),
-                            policy: *policy,
-                            candidates,
-                            contacts: contact_cache,
-                        },
-                    }));
+                    return prepared(contacts);
                 }
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
@@ -277,34 +188,22 @@ impl RationalBezier2 {
                     .map(|contacts| contacts.map(reverse_rational_intersection_contacts))
             };
         if let Some(Classification::Decided(contacts)) = special {
-            let candidates = intersection_candidates_from_contacts(&contacts);
-            let contact_cache = OnceLock::new();
-            let _ = contact_cache.set(Ok(Classification::Decided(contacts)));
-            return Ok(Classification::Decided(RationalBezierIntersectionContext {
-                data: RationalBezierIntersectionContextData {
-                    first: self.clone(),
-                    second: other.clone(),
-                    policy: *policy,
-                    candidates,
-                    contacts: contact_cache,
-                },
-            }));
+            return prepared(contacts);
         }
         // Bounds were already checked before the implicit-conic fast path.
         // Continue directly so an overlapping pair is not boxed and compared
         // a second time before resultant construction.
         match self.intersection_candidates_after_bounds_check(other, policy)? {
-            Classification::Decided(candidates) => {
-                Ok(Classification::Decided(RationalBezierIntersectionContext {
-                    data: RationalBezierIntersectionContextData {
-                        first: self.clone(),
-                        second: other.clone(),
-                        policy: *policy,
-                        candidates,
-                        contacts: OnceLock::new(),
+            Classification::Decided(candidates) => Ok(Classification::Decided(
+                RationalBezierIntersectionContextData {
+                    first: self.clone(),
+                    second: other.clone(),
+                    evidence: RationalBezierPairEvidence::Candidates {
+                        projections: candidates.into_fixed_projections(),
+                        contacts: Default::default(),
                     },
-                }))
-            }
+                },
+            )),
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
     }
@@ -528,7 +427,7 @@ impl RationalBezier2 {
         ) {
             return self.replay_intersection_candidate_set(
                 other,
-                &CurveIntersectionCandidates2::DegenerateResultant,
+                &CurveIntersectionCandidates2::<Vec<BezierParameter2>>::DegenerateResultant,
                 policy,
             );
         }
@@ -1499,10 +1398,12 @@ impl RationalBezier2 {
         })))
     }
 
+    /// Verify each projected parameter pair on the original finite curves. A vanishing
+    /// resultant needs separate overlap or shared-component evidence.
     pub(super) fn replay_intersection_candidate_set(
         &self,
         other: &Self,
-        candidates: &CurveIntersectionCandidates2,
+        candidates: &CurveIntersectionCandidates2<impl AsRef<[BezierParameter2]>>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
         match candidates {
@@ -1566,8 +1467,8 @@ impl RationalBezier2 {
                 second_parameters,
             } => self.replay_intersection_candidates(
                 other,
-                first_parameters,
-                second_parameters,
+                first_parameters.as_ref(),
+                second_parameters.as_ref(),
                 policy,
             ),
         }

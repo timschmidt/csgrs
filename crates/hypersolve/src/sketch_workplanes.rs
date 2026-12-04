@@ -7,9 +7,23 @@
 //! boundary: geometric decisions consume certified facts or return explicit
 //! uncertainty.
 //!
-//! The `U/V/N` frame below uses the standard unit-quaternion rotation matrix;
-//! the exact polynomial form is evaluated only after the retained quaternion's
-//! squared norm is certified to be one. See the unit-quaternion construction.
+//! Once the origin and quaternion references resolve, the frame report includes
+//! the three polynomial columns for that quaternion. They form an orthonormal
+//! basis when its squared norm is proved to be one. Lift and projection require
+//! this proof, including when the caller selects the approximate predicate policy.
+//!
+//! ```
+//! use hyperreal::Real;
+//! use hypersolve::{SketchSolveProblem, SketchWorkplaneFrameStatus, sketch_workplane_frame};
+//!
+//! let mut sketch = SketchSolveProblem::new();
+//! let origin = sketch.add_point3d("origin", 0.into(), 0.into(), 0.into());
+//! let normal = sketch.add_normal3d("nonunit", 2.into(), 0.into(), 0.into(), 0.into());
+//! let plane = sketch.add_workplane("plane", origin, normal);
+//! let frame = sketch_workplane_frame(&sketch, plane);
+//! assert_eq!(frame.status, SketchWorkplaneFrameStatus::NonunitNormal { squared_norm: 4.into() });
+//! assert_eq!(frame.u_axis, Some([Real::from(4), 0.into(), 0.into()]));
+//! ```
 
 use std::cmp::Ordering;
 
@@ -64,7 +78,7 @@ impl SketchWorkplaneFrameStatus {
     }
 }
 
-/// Exact `U/V/N` basis facts for a retained sketch workplane.
+/// Resolved source values, polynomial frame columns and the separate unit-norm decision.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchWorkplaneFrameReport {
     /// Workplane entity requested by the caller.
@@ -79,11 +93,11 @@ pub struct SketchWorkplaneFrameReport {
     pub quaternion: Option<[Real; 4]>,
     /// Exact squared norm of the retained quaternion.
     pub squared_norm: Option<Real>,
-    /// Exact workplane `U` axis derived from the retained quaternion.
+    /// Polynomial `U` column when references resolve. Unit length requires a certified frame.
     pub u_axis: Option<[Real; 3]>,
-    /// Exact workplane `V` axis derived from the retained quaternion.
+    /// Polynomial `V` column when references resolve. Unit length requires a certified frame.
     pub v_axis: Option<[Real; 3]>,
-    /// Exact workplane `N` axis derived from the retained quaternion.
+    /// Polynomial `N` column when references resolve. Unit length requires a certified frame.
     pub n_axis: Option<[Real; 3]>,
     /// Certification status for the frame.
     pub status: SketchWorkplaneFrameStatus,

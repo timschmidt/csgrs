@@ -18,6 +18,7 @@ mod polynomial_curve_rational;
 mod polynomial_curve_section;
 
 use once_cell::sync::OnceCell;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use hyperreal::Real;
@@ -609,21 +610,39 @@ impl PartialEq for CurveIntersectionOverlap2 {
 /// operand chart. Projection alone does not prove incidence: replay must pair
 /// roots, reject excluded poles and select the intended geometric branches.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum CurveIntersectionCandidates2 {
+pub(crate) enum CurveIntersectionCandidates2<Parameters = Vec<BezierParameter2>> {
     /// At least one projection has no root in the queried parameter domains.
     NoIntersection,
     /// Both projections contain every possible isolated contact parameter.
     Candidates {
         /// Ordered represented or algebraically isolated first-operand parameters.
-        first_parameters: Vec<BezierParameter2>,
+        first_parameters: Parameters,
         /// Ordered represented or algebraically isolated second-operand parameters.
-        second_parameters: Vec<BezierParameter2>,
+        second_parameters: Parameters,
     },
     /// Elimination requires shared-component or other degenerate replay.
     DegenerateResultant,
 }
 
 impl CurveIntersectionCandidates2 {
+    /// Keep both projections at their final lengths for the lifetime of a prepared pair.
+    pub(crate) fn into_fixed_projections(
+        self,
+    ) -> CurveIntersectionCandidates2<Box<[BezierParameter2]>> {
+        match self {
+            Self::NoIntersection => CurveIntersectionCandidates2::NoIntersection,
+            Self::DegenerateResultant => CurveIntersectionCandidates2::DegenerateResultant,
+            Self::Candidates {
+                first_parameters,
+                second_parameters,
+            } => CurveIntersectionCandidates2::Candidates {
+                first_parameters: first_parameters.into_boxed_slice(),
+                second_parameters: second_parameters.into_boxed_slice(),
+            },
+        }
+    }
+
+    /// Exchange the two completed projection lists when the operands are reversed.
     pub(crate) fn swapped(mut self) -> Self {
         if let Self::Candidates {
             first_parameters,
@@ -716,17 +735,31 @@ struct UnitParallelSelfIntersections {
 }
 
 /// One policy-local publication slot. A failed work or storage reservation leaves it open.
-type IntersectionEvidenceCell<T> = OnceCell<CurveOutcome<ExactCurveResult<T>>>;
+pub(crate) type IntersectionEvidenceCell<T> = OnceCell<CurveOutcome<ExactCurveResult<T>>>;
 
 /// Serialize cold evaluations and publish a stable outcome with its actual certainty.
 /// Readers of a warm approximate outcome record the terminal in their own operation scope.
-fn intersection_evidence<'a, T>(
+/// A cold read under a temporary restriction owns its report. Later reads can use the
+/// full selected policy even when the restricted pass returned a partial success.
+pub(crate) fn intersection_evidence<'a, T: Clone>(
     cell: &'a IntersectionEvidenceCell<T>,
     policy: &CurveContext,
     families: impl Fn() -> [CurveFamily2; 2],
     evaluate: impl FnOnce() -> ExactCurveResult<T>,
-) -> ExactCurveResult<&'a T> {
-    let outcome = cell.get_or_try_init(|| {
+) -> ExactCurveResult<Cow<'a, T>> {
+    let budget_error = || {
+        let [first, second] = families();
+        ExactCurveError::blocked_pair(
+            CurveOperation2::Intersection,
+            first,
+            second,
+            UncertaintyReason::BudgetExhausted,
+        )
+    };
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Err(budget_error());
+    }
+    let discover = || {
         let outcome = resolve_certified_value(policy, |_| evaluate());
         if let Err(ExactCurveError::Blocked(blocker)) = &outcome.value
             && blocker.reason().is_resource_failure()
@@ -734,16 +767,20 @@ fn intersection_evidence<'a, T>(
             return Err(ExactCurveError::Blocked(*blocker));
         }
         if hypersolve::work_budget::exhaustion().is_some() {
-            let families = families();
-            return Err(ExactCurveError::blocked_pair(
-                CurveOperation2::Intersection,
-                families[0],
-                families[1],
-                UncertaintyReason::BudgetExhausted,
-            ));
+            return Err(budget_error());
         }
         Ok(outcome)
-    })?;
+    };
+    let outcome = if let Some(warm) = cell.get() {
+        warm
+    } else if policy.has_bounded_exact_predicate_budget()
+        || (policy.selects_approximate_512() && !policy.permits_approximate_512())
+        || policy.is_edge_preview()
+    {
+        return discover()?.value.map(Cow::Owned);
+    } else {
+        cell.get_or_try_init(discover)?
+    };
     if !consume_intersection_certainty(outcome.certainty, policy) {
         let [first, second] = families();
         return Err(ExactCurveError::blocked_pair(
@@ -753,11 +790,18 @@ fn intersection_evidence<'a, T>(
             UncertaintyReason::Unsupported,
         ));
     }
-    outcome.value.as_ref().map_err(Clone::clone)
+    outcome
+        .value
+        .as_ref()
+        .map(Cow::Borrowed)
+        .map_err(Clone::clone)
 }
 
 /// Consume retained evidence in this observation only if the active pass permits its certainty.
-fn consume_intersection_certainty(certainty: CurveCertainty, policy: &CurveContext) -> bool {
+pub(crate) fn consume_intersection_certainty(
+    certainty: CurveCertainty,
+    policy: &CurveContext,
+) -> bool {
     if certainty == CurveCertainty::Certified {
         return true;
     }
@@ -770,7 +814,7 @@ fn consume_intersection_certainty(certainty: CurveCertainty, policy: &CurveConte
 
 impl UnitParallelSelfIntersections {
     /// Reuse whole-unit discoveries under this policy. Refused work can be retried by any reader.
-    fn result(&self) -> ExactCurveResult<&crate::BezierParallelPairIntersectionSet2> {
+    fn result(&self) -> ExactCurveResult<Cow<'_, crate::BezierParallelPairIntersectionSet2>> {
         let family = CurveFamily2::AnalyticParallel;
         intersection_evidence(
             &self.result,
@@ -2752,12 +2796,12 @@ impl CurveIntersectionContext {
 
     /// Share the retained pair report with the caller, propagating failures from discovery.
     pub(crate) fn result(&self) -> ExactCurveResult<CurveIntersectionResult2> {
-        self.result_view().cloned()
+        self.result_view().map(Cow::into_owned)
     }
 
-    /// Borrow evidence on this context’s original operands and policy. A refused work or
+    /// Read evidence on the original operands, borrowing a published report when available. A refused work or
     /// storage request allows the same context to retry, including after whole-unit discovery.
-    pub(crate) fn result_view(&self) -> ExactCurveResult<&CurveIntersectionResult2> {
+    pub(crate) fn result_view(&self) -> ExactCurveResult<Cow<'_, CurveIntersectionResult2>> {
         if !consume_intersection_certainty(self.preparation_certainty, &self.data.policy) {
             return Err(ExactCurveError::blocked_pair(
                 CurveOperation2::Intersection,
@@ -2875,7 +2919,7 @@ impl CurveIntersectionContext {
     /// Collect each operand’s contact parameters, overlap endpoints and point-preimage boundaries in its own
     /// span charts. Return the two split sequences with the intersection report after both splits succeed.
     fn build_topology(&self) -> ExactCurveResult<CurveIntersectionTopology2> {
-        let result = self.result_view()?.clone();
+        let result = self.result()?;
         if let Some(blocker) = result.blockers().first() {
             let reason = match blocker.kind() {
                 CurveIntersectionPairBlockerKind2::Uncertain(reason) => *reason,
@@ -3933,8 +3977,8 @@ mod native_dispatch_tests {
                 Some(hyperreal::RealSign::Negative | hyperreal::RealSign::Positive)
             ));
             assert!(std::ptr::eq(
-                context.result_view().unwrap(),
-                context.result_view().unwrap()
+                context.result_view().unwrap().as_ref(),
+                context.result_view().unwrap().as_ref()
             ));
         }
     }
@@ -3971,7 +4015,7 @@ mod native_dispatch_tests {
                 )
             });
             assert_eq!(observed.certainty, CurveCertainty::Approximate512Consumed);
-            assert_eq!(observed.value, Ok(&7));
+            assert_eq!(observed.value.as_deref(), Ok(&7));
         }
         let suppressed = policy.strict_predicate_pass(|| {
             intersection_evidence(
@@ -3986,6 +4030,85 @@ mod native_dispatch_tests {
         );
         let independent = resolve_certified_value(&policy, |_| 11);
         assert_eq!(independent.certainty, CurveCertainty::Certified);
+    }
+
+    /// A cold strict subpass cannot publish its unresolved sign as the answer
+    /// for the enclosing approximate query. Only that later read consumes a terminal.
+    #[test]
+    fn intersection_cell_retries_after_a_temporarily_strict_read() {
+        let policy = CurveContext::APPROXIMATE_512;
+        let zero = crate::test_support::terminally_unresolved_zero();
+        for bounded in [false, true] {
+            let cell = IntersectionEvidenceCell::new();
+            let read = || {
+                intersection_evidence(
+                    &cell,
+                    &policy,
+                    || [CurveFamily2::RationalBezier; 2],
+                    || {
+                        crate::classify::real_sign(&zero, &policy).ok_or_else(|| {
+                            ExactCurveError::blocked(
+                                CurveOperation2::Intersection,
+                                CurveFamily2::RationalBezier,
+                                UncertaintyReason::RealSign,
+                            )
+                        })
+                    },
+                )
+                .map(|value| *value)
+            };
+            let first = if bounded {
+                policy.bounded_exact_predicate_pass(read)
+            } else {
+                policy.strict_predicate_pass(read)
+            };
+            assert!(
+                matches!(first, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::RealSign)
+            );
+            for _ in 0..2 {
+                let report = resolve_certified_operation(&policy, |_| read()).unwrap();
+                assert_eq!(report.value, hyperreal::RealSign::Zero);
+                assert_eq!(report.certainty, CurveCertainty::Approximate512Consumed);
+            }
+        }
+    }
+
+    /// A bounded sign query may return a successful report with its sign still unknown.
+    /// Preserve that report for its caller while allowing ordinary discovery to finish.
+    #[test]
+    fn bounded_intersection_cell_returns_partial_evidence_without_publishing_it() {
+        let policy = CurveContext::APPROXIMATE_512;
+        let cell = IntersectionEvidenceCell::new();
+        let zero = crate::test_support::terminally_unresolved_zero();
+        let read = || {
+            intersection_evidence(
+                &cell,
+                &policy,
+                || [CurveFamily2::RationalBezier; 2],
+                || Ok(crate::classify::real_sign(&zero, &policy)),
+            )
+        };
+        assert_eq!(*policy.bounded_exact_predicate_pass(read).unwrap(), None);
+        assert!(cell.get().is_none());
+        let observed = resolve_certified_operation(&policy, |_| read()).unwrap();
+        assert_eq!(*observed.value, Some(hyperreal::RealSign::Zero));
+        assert_eq!(observed.certainty, CurveCertainty::Approximate512Consumed);
+        let token = crate::CancellationToken::new();
+        token.cancel();
+        let cancelled = hypersolve::work_budget::with_cancellable_budget(
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert!(
+                    matches!(read(), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(
+            cancelled.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        assert_eq!(*read().unwrap(), Some(hyperreal::RealSign::Zero));
     }
 
     /// The ambiguous semicircle requires an approximate terminal. Each read of its
@@ -4232,6 +4355,41 @@ mod native_dispatch_tests {
             assert!(report.value.is_complete());
             assert!(report.value.contacts().is_empty());
             assert_eq!(report.certainty, CurveCertainty::Approximate512Consumed);
+        }
+    }
+
+    /// A rational span pair prepared from concentric semicircles must carry the
+    /// terminal center comparison into every later read of its native empty report.
+    #[test]
+    fn rational_contact_replay_preserves_prepared_circle_certainty() {
+        let policy = CurveContext::APPROXIMATE_512;
+        let first = upper_to_lower_semicircle(Real::zero(), 1);
+        let second =
+            upper_to_lower_semicircle(crate::test_support::terminally_unresolved_zero(), 2);
+        let spans = |curve: &Curve2| {
+            curve
+                .rational_evaluators_for_operation(&policy, CurveOperation2::Intersection)
+                .unwrap()[0]
+                .clone()
+        };
+        let first = spans(&first);
+        let second = spans(&second);
+        let prepared = resolve_certified_operation(&policy, |p| {
+            RationalBezierIntersectionContext::try_new(&first, &second, p)
+        })
+        .unwrap();
+        assert_eq!(prepared.certainty, CurveCertainty::Approximate512Consumed);
+        assert!(
+            matches!(policy.strict_predicate_pass(|| prepared.value.try_contacts()), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+        );
+        for _ in 0..2 {
+            let report =
+                resolve_certified_operation(&policy, |_| prepared.value.try_contacts()).unwrap();
+            assert_eq!(report.certainty, CurveCertainty::Approximate512Consumed);
+            assert!(matches!(
+                report.value,
+                crate::rational_bezier_general::RationalBezierIntersectionContacts2::NoIntersection
+            ));
         }
     }
 

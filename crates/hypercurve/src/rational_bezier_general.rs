@@ -823,21 +823,51 @@ enum RationalBezierSharedComponentReplay {
     Unresolved,
 }
 
+/// Operands and evidence retained by rational-pair discovery. The enclosing curve
+/// intersection caches the complete report after clipping it to the selected domains.
 #[derive(Debug)]
 pub(crate) struct RationalBezierIntersectionContext {
+    /// The original pair or its exact degree-elevated equivalent.
     data: RationalBezierIntersectionContextData,
+    /// Policy chosen for discovery and replay of this pair.
+    policy: CurveContext,
+    /// Qualification consumed while discovering contacts or constructing projections.
+    preparation_certainty: crate::CurveCertainty,
 }
 
+/// Inputs needed to recover affine contacts and source parameter correspondences.
 #[derive(Debug)]
 struct RationalBezierIntersectionContextData {
+    /// Curve parameterized on the first projection axis.
     first: RationalBezier2,
+    /// Curve parameterized on the second projection axis.
     second: RationalBezier2,
-    policy: CurveContext,
-    candidates: CurveIntersectionCandidates2,
-    contacts: OnceLock<CurveResult<Classification<RationalBezierIntersectionContacts2>>>,
+    /// Retain precisely the result supplied by the selected discovery path.
+    evidence: RationalBezierPairEvidence,
+}
+
+/// A native construction may already have paired the parameters. Elimination
+/// alone leaves the two projections to be paired in the consuming operation.
+#[derive(Debug)]
+enum RationalBezierPairEvidence {
+    /// The native construction's report, including any unresolved component.
+    Contacts(
+        /// Paired contacts, overlap evidence or the construction's partial result.
+        RationalBezierIntersectionContacts2,
+    ),
+    /// Projections whose affine images still require comparison.
+    Candidates {
+        /// Both parameter lists or the disjoint/shared-component elimination outcome.
+        projections: CurveIntersectionCandidates2<Box<[BezierParameter2]>>,
+        /// Reuse ordinary replay and its certainty even if a later pair in the batch fails.
+        contacts: crate::curve_intersection::IntersectionEvidenceCell<
+            RationalBezierIntersectionContacts2,
+        >,
+    },
 }
 
 impl RationalBezierIntersectionContext {
+    /// Discover the rational pair without precomputed circular-support evidence.
     pub(crate) fn try_new(
         first: &RationalBezier2,
         second: &RationalBezier2,
@@ -846,6 +876,8 @@ impl RationalBezierIntersectionContext {
         Self::try_new_with_circle_relation(first, second, policy, None, None, None)
     }
 
+    /// Reuse a supplied supporting-circle relation and point preimages during preparation.
+    /// Record the certainty of the predicates consumed by this discovery.
     pub(crate) fn try_new_with_circle_relation(
         first: &RationalBezier2,
         second: &RationalBezier2,
@@ -854,51 +886,82 @@ impl RationalBezierIntersectionContext {
         first_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
         second_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
     ) -> ExactCurveResult<Self> {
-        match first.intersection_context_classified(
-            second,
-            policy,
-            circle_relation,
-            first_circle_parameters,
-            second_circle_parameters,
-        ) {
-            Ok(Classification::Decided(context)) => Ok(context),
-            Ok(Classification::Uncertain(reason)) => Err(ExactCurveError::blocked(
-                CurveOperation2::Intersection,
-                CurveFamily2::RationalBezier,
-                reason,
-            )),
-            Err(cause) => Err(ExactCurveError::invalid(
-                CurveOperation2::Intersection,
-                CurveFamily2::RationalBezier,
-                cause,
-            )),
-        }
+        let family = CurveFamily2::RationalBezier;
+        let op = CurveOperation2::Intersection;
+        let prepared = crate::policy::resolve_certified_operation(policy, |policy| {
+            let result = first
+                .intersection_context_classified(
+                    second,
+                    policy,
+                    circle_relation,
+                    first_circle_parameters,
+                    second_circle_parameters,
+                )
+                .map_err(|cause| ExactCurveError::invalid(op, family, cause))?;
+            ExactCurveError::decided_for(
+                op,
+                family,
+                crate::policy::classification_after_work(result),
+            )
+        })?;
+        Ok(Self {
+            data: prepared.value,
+            policy: *policy,
+            preparation_certainty: prepared.certainty,
+        })
     }
 
-    fn try_contact_view(&self) -> ExactCurveResult<&RationalBezierIntersectionContacts2> {
-        match self.contacts_ref() {
-            Ok(Classification::Decided(contacts)) => Ok(contacts),
-            Ok(Classification::Uncertain(reason)) => Err(ExactCurveError::blocked(
-                CurveOperation2::Intersection,
-                CurveFamily2::RationalBezier,
-                *reason,
-            )),
-            Err(cause) => Err(ExactCurveError::invalid(
-                CurveOperation2::Intersection,
-                CurveFamily2::RationalBezier,
-                cause.clone(),
-            )),
-        }
-    }
-
+    /// Consume the preparation receipt. Replay any unpaired candidates under the active
+    /// work and predicate scope so a later attempt can recover from refused work.
     pub(crate) fn try_contacts(&self) -> ExactCurveResult<RationalBezierIntersectionContacts2> {
-        self.try_contact_view().cloned()
+        let op = CurveOperation2::Intersection;
+        let family = CurveFamily2::RationalBezier;
+        if !crate::curve_intersection::consume_intersection_certainty(
+            self.preparation_certainty,
+            &self.policy,
+        ) {
+            return Err(ExactCurveError::blocked(
+                op,
+                family,
+                UncertaintyReason::Unsupported,
+            ));
+        }
+        match &self.data.evidence {
+            RationalBezierPairEvidence::Contacts(contacts) => ExactCurveError::decided_for(
+                op,
+                family,
+                crate::policy::classification_after_work(Classification::Decided(contacts.clone())),
+            ),
+            RationalBezierPairEvidence::Candidates {
+                projections,
+                contacts,
+            } => crate::curve_intersection::intersection_evidence(
+                contacts,
+                &self.policy,
+                || [family; 2],
+                || {
+                    let result = self
+                        .data
+                        .first
+                        .replay_intersection_candidate_set(
+                            &self.data.second,
+                            projections,
+                            &self.policy,
+                        )
+                        .map_err(|cause| ExactCurveError::invalid(op, family, cause))?;
+                    ExactCurveError::decided_for(op, family, result)
+                },
+            )
+            .map(std::borrow::Cow::into_owned),
+        }
     }
 
+    /// Borrow the two curves in projection order for domain clipping.
     pub(crate) fn curves(&self) -> [&RationalBezier2; 2] {
         [&self.data.first, &self.data.second]
     }
 
+    /// Recover the parameter map for a discovered common image using the original operands.
     pub(crate) fn overlap_parameter_correspondence(
         &self,
         overlap: &RationalBezierIntersectionOverlap2,
@@ -907,18 +970,8 @@ impl RationalBezierIntersectionContext {
             &self.data.first,
             &self.data.second,
             overlap,
-            &self.data.policy,
+            &self.policy,
         )
-    }
-
-    fn contacts_ref(&self) -> &CurveResult<Classification<RationalBezierIntersectionContacts2>> {
-        self.data.contacts.get_or_init(|| {
-            self.data.first.replay_intersection_candidate_set(
-                &self.data.second,
-                &self.data.candidates,
-                &self.data.policy,
-            )
-        })
     }
 }
 
@@ -5657,34 +5710,6 @@ const fn negated_real_sign(sign: RealSign) -> RealSign {
     }
 }
 
-fn intersection_candidates_from_contacts(
-    contacts: &RationalBezierIntersectionContacts2,
-) -> CurveIntersectionCandidates2 {
-    match contacts {
-        RationalBezierIntersectionContacts2::NoIntersection => {
-            CurveIntersectionCandidates2::NoIntersection
-        }
-        RationalBezierIntersectionContacts2::Contacts(contacts) => {
-            CurveIntersectionCandidates2::Candidates {
-                first_parameters: contacts
-                    .iter()
-                    .map(|contact| contact.first_parameter.clone())
-                    .collect(),
-                second_parameters: contacts
-                    .iter()
-                    .map(|contact| contact.second_parameter.clone())
-                    .collect(),
-            }
-        }
-        RationalBezierIntersectionContacts2::Incomplete { candidates, .. } => candidates.clone(),
-        RationalBezierIntersectionContacts2::Overlap(_)
-        | RationalBezierIntersectionContacts2::ContactsAndOverlap { .. }
-        | RationalBezierIntersectionContacts2::DegenerateResultant => {
-            CurveIntersectionCandidates2::DegenerateResultant
-        }
-    }
-}
-
 fn trim_power_polynomial(
     mut coefficients: Vec<Real>,
     policy: &CurveContext,
@@ -6724,6 +6749,96 @@ mod tests {
     }
 
     use super::*;
+
+    /// The unit curves (t², t³) and (u², 1−u³) meet only at t = u = ∛(1/2).
+    /// A refused algebraic replay must allow a fresh read of the same projections.
+    #[test]
+    fn rational_contact_replay_retries_after_work_refusal() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let curve = |reverse_y: bool| {
+                let y = i32::from(reverse_y);
+                RationalBezier2::try_new(
+                    vec![
+                        Point2::from_values(0, y),
+                        Point2::from_values(0, y),
+                        Point2::new(r!(1 / 3), Real::from(y)),
+                        Point2::from_values(1, 1 - y),
+                    ],
+                    vec![Real::one(); 4],
+                )
+                .unwrap()
+            };
+            let context =
+                RationalBezierIntersectionContext::try_new(&curve(false), &curve(true), &policy)
+                    .unwrap();
+            let mut reported_denial = false;
+            let attempt = crate::evaluate_with_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::ZERO,
+                || {
+                    reported_denial = matches!(context.try_contacts(), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted);
+                },
+            );
+            assert!(attempt.result.is_err());
+            let result = context.try_contacts().unwrap();
+            let RationalBezierIntersectionContacts2::Contacts(contacts) = result else {
+                panic!("the larger-budget retry must recover the unique contact")
+            };
+            assert!(reported_denial, "the first read must report exhausted work");
+            assert_eq!(contacts.len(), 1);
+            for parameter in [&contacts[0].first_parameter, &contacts[0].second_parameter] {
+                assert_eq!(
+                    signed_coefficients_at_parameter(
+                        &[(-1).into(), Real::zero(), Real::zero(), 2.into()],
+                        parameter,
+                        &policy
+                    )
+                    .unwrap(),
+                    Classification::Decided(RealSign::Zero)
+                );
+            }
+
+            // If a later span pair refuses work, these established contacts still belong
+            // to the prepared pair and can be reused by the enclosing query's retry.
+            let warm = crate::evaluate_with_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::ZERO,
+                || {
+                    let RationalBezierIntersectionContacts2::Contacts(warm) =
+                        context.try_contacts().unwrap()
+                    else {
+                        panic!("expected the completed pair report")
+                    };
+                    assert!(Arc::ptr_eq(&warm, &contacts));
+                },
+            );
+            assert!(warm.result.is_ok());
+
+            let prepared = crate::curve_intersection::CurveIntersectionContext::try_new(
+                &curve(false).into(),
+                &curve(true).into(),
+                &policy,
+            )
+            .unwrap();
+            let denied = crate::evaluate_with_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::ZERO,
+                || {
+                    assert!(
+                        matches!(prepared.result(), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert!(denied.result.is_err());
+            for _ in 0..2 {
+                let report = prepared.result().unwrap();
+                assert!(report.is_complete());
+                assert_eq!(report.contacts().len(), 1);
+                assert!(report.overlaps().is_empty());
+            }
+        }
+    }
+
     use crate::bezier_parameter::BezierParameterRay2;
 
     fn exact_f64(value: f64) -> Real {

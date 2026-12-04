@@ -1970,7 +1970,7 @@ impl Pair<'_> {
                 Some(cached) => {
                     debug_assert_eq!(cached.source, *source);
                     debug_assert_eq!(cached.policy, *self.policy);
-                    cached.result().cloned()
+                    cached.result().map(std::borrow::Cow::into_owned)
                 }
                 None => decided(
                     source.unit_self_intersections(self.policy),
