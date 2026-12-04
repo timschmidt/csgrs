@@ -2346,7 +2346,7 @@ pub(super) fn selected_trivariate_third_axis_is_identically_zero(
     second_parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    if trivariate_structurally_zero(polynomial, policy) {
+    if trivariate_coefficients_are_zero(polynomial, policy) {
         return Ok(Classification::Decided(true));
     }
     let (_, _, third_count) = polynomial.dimensions();

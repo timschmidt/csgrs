@@ -42283,20 +42283,111 @@ Focused Hypercurve and Hypersolve Clippy checks passed with warnings denied, as
 did workspace formatting and the 15 Rustdoc inventory-tool tests. The session
 used the owner’s full-workflow waiver.
 
+## Trivariate sign certificates, supporting distances and resultant replay (3 December 2026)
+
+Reviewed `crates/hypercurve/src/bezier_offset/multivariate_sign.rs`, its sign
+callers and `crates/hypercurve/src/bezier_offset/multivariate_sign/tests.rs`.
+The P6/P11/P17 witnesses cover ragged power-basis tensors, parameter enclosures
+on extended charts and denied work in a three-coordinate box pass.
+
+- The Bernstein filter previously certified 1 − 2xy positive throughout the
+  unit cube. The first stored plane lacked the y row, which hid the negative
+  control at x = y = 1. The filter now fills omitted rows with zero before
+  conversion on the second axis. The regression also covers 1 + y + xz,
+  where a later plane is shorter, and consumes the mixed-sign polynomial
+  again at the corner through factor replay.
+- The factor 2 − x is strictly positive throughout the unit cube. Applying
+  that sign to x = 3 gave the opposite of its actual sign. Factor replay now
+  checks enclosure containment and uses the selected box when necessary. The
+  fixture covers x = 3 and the isolated positive square root of five.
+- With two refinements available the first coordinate separated 4x − 1 from
+  zero at x = √(1/2). A later coordinate exhausted the budget. The old tuple
+  sign returned positive from the partial box. The repaired caller checks the
+  work outcome before consuming the box. Both policies propagate the denial
+  and certify the positive sign on unrestricted retry. The regression also
+  exercises a four-axis tensor specialized at its fourth coordinate.
+
+The private coefficient-zero helpers now have names that describe the sign
+test they perform. The trivariate predicate consumes the supplied policy and
+the dense quadrivariate predicate uses strict policy. Reviewed quotient
+reduction, content signs, bounded factor recursion, affine and arithmetic
+substitution, cubic repeated factors, and the resultant plus isolator signs
+that distinguish a selected linear-axis root from a foreign conjugate.
+
+The host all-feature private library inventory has direct docs on all 34
+named declarations in the module. Its derived Clone method has no directly
+attached documentation. Three anonymous impls are emitted. Hypercurve totals
+are 6,749/12,583 declarations, 93/173 explicit trait members and 0/1,656 derived
+members. The no-default-feature WASI Preview 1 inventory has 6,244/11,957,
+81/156 and 0/1,619 respectively. Both configurations emit the same 34
+documented declarations for this module. Matched the three regression functions
+to native libtest expansion and rendered their private test-configured JSON
+from a copy with their test markers removed. All four named items in the
+fixture file have attached docs. Native and WASI passed all 12 trivariate-filtered cases.
+Native also passed the four quadrivariate cases, five component work-budget
+cases, the signed quadratic product, nine coupled factor cases and the
+separable-content case. The public analytic parallel region and selected
+fiber image targets passed all 15 cases.
+
+Reviewed `crates/hypersolve/tests/sketch_supporting_distances.rs`. Every rebound
+candidate must account for all executable rows as satisfied or violated.
+A zero measured segment length agrees with a point on the extension of a
+regular supporting line, including a spatial segment of positive length whose
+projection has zero length. Collapsing the support still violates its positive
+denominator guard. The two planar comparison variants now document how to
+inspect their executable rows and the current limit of the retained-form API.
+In `crates/hypersolve/src/sketch.rs`, reviewed the `PointOnCircle` and
+`PointOnArc2` lowering arms and their expression builders. Circle incidence
+retains a nonnegative radius. Arc incidence requires a strictly positive
+radius, endpoint and query radius equations, and inclusive sweep and point
+branch inequalities. All 12 supporting-distance, circle-incidence and
+arc-incidence fixtures passed on native and WASI.
+
+Reviewed `crates/hypersolve/tests/ordered_field_resultant.rs`, including
+the signed pairwise-difference oracle, sparse callback budgets, zero
+specializations, dependent coefficient fields and child replay. Building
+the original parent with a successful empty replay driver reproduced a false
+pass. The repaired parent requires a unique receipt after the child checks
+all six values, all three resultant coefficients, both isolators and the wire.
+The empty driver now fails the test. Launch errors also clean up the temporary
+wire before propagation. The cancellation retry checks the zero coefficient
+between the constant and quadratic terms. All 16 cases passed on native.
+Fifteen ran directly in WASI and the native parent exercised the replay
+case in a fresh WASI guest. Matched the 16 resultant and four supporting-distance
+libtest registrations and rendered their functions in private HTML and JSON
+from copies with only the test markers removed. The two source files have
+attached docs on all 48 and six named items emitted for them.
+
+Reviewed the bounded cancellation byte and focused runtime entry of
+`INTERVAL_REFACTOR_PROGRESS.md`. Verified the three-file archive and all
+4,677 member sizes, modes and hashes. The 288 archived resource accounts
+retain 17 original failures. The proposed allowances change 72 metric caps
+and 42 metric verdicts, leaving one allocation/free account failing.
+Verified all 432 public output/trace matches and recomputed the 252 paired
+process comparisons from the 16,560 timing samples.
+All 64 default-consumer pairs were faster. Of 128 trace pairs, 96 were slower
+and two passive cases were slower in all four pairs. These are historical
+observations for the isolated candidate.
+
+Focused Hypercurve and Hypersolve Clippy checks, warning-denied private
+library docs, workspace formatting and all 15 Rustdoc inventory-tool tests
+passed under the owner's full-workflow waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “bounded cancellation bytes and focused runtime”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `PointOnCircle`. Consult earlier per-family reviews alongside the current implementation.
-Continue the Hypercurve audit in `crates/hypercurve/src/bezier_offset/multivariate_sign.rs`,
-including selected trivariate predicates and strict common-root proofs. Check
-resource and terminal outcomes before promotion. Check operation boundaries when a terminal-qualified result
+`INTERVAL_REFACTOR_PROGRESS.md` at “cancellation finish-borrow candidate”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `PointOnCubic2`. Consult earlier per-family reviews alongside the current implementation.
+Continue the Hypercurve audit through the selected-tuple dense sign entry in
+`crates/hypercurve/src/bezier_offset/dense_sign.rs` and its callers. Check resource
+outcomes where optional symbolic relations or common-root counts decline before
+promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers
 of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/ordered_field_resultant.rs` and
-`crates/hypersolve/tests/sketch_supporting_distances.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/ordered_field_resultants.rs` and
+`crates/hypersolve/tests/coefficient_bit_budget.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

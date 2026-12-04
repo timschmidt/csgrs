@@ -7,6 +7,8 @@ use hypersolve::{
 
 /// Replay one edited coordinate against the original lowering. Report exactly the source
 /// constraints whose rows prove a violation, including repeated uses of a shared line.
+/// All remaining rows must be certified satisfied. Compare each reported exact
+/// form with its executable row in order, including supporting-line domain guards.
 fn check_candidate(
     sketch: &SketchSolveProblem,
     parameter: &str,
@@ -39,6 +41,10 @@ fn check_candidate(
         })
         .collect();
     assert_eq!(failed, expected);
+    assert_eq!(
+        replay.certified_satisfied_rows + failed.len(),
+        replay.rows.len()
+    );
     assert_eq!(replay.all_satisfied(), expected.is_empty());
     assert!(certify_candidate(&analysis, &initial).all_satisfied());
     for constraint in sketch.constraints() {
@@ -202,6 +208,37 @@ fn projected_metrics_recheck_only_the_supports_they_measure() {
     check_candidate(&sketch, "second.x", 0, &[both]);
     check_candidate(&sketch, "target.value", -2, &[direct]);
     check_candidate(&sketch, "first.x", -1, &[]);
+}
+
+/// A zero compared length can equal zero distance to an infinite regular line.
+/// Only the measured support needs a positive denominator. This checks executable
+/// rows on the rebound candidate, independently of construction preflight.
+#[test]
+fn zero_compared_length_on_a_regular_support_satisfies_the_metric() {
+    let mut planar = SketchSolveProblem::new();
+    let o = planar.add_point2d("origin", 0.into(), 0.into());
+    let x = planar.add_point2d("end", 1.into(), 0.into());
+    let p = planar.add_point2d("query", 3.into(), 0.into());
+    let t = planar.add_point2d("length end", 0.into(), 0.into());
+    let support = planar.add_line_segment2("support", o, x);
+    let length = planar.add_line_segment2("length", o, t);
+    let comparison = planar.add_equal_length_point_line_distance2("compare", length, p, support);
+    check_candidate(&planar, "length end.x", 1, &[comparison]);
+    check_candidate(&planar, "end.x", 0, &[comparison]);
+
+    let mut projected = SketchSolveProblem::new();
+    let o = projected.add_point3d("origin", 0.into(), 0.into(), 0.into());
+    let x = projected.add_point3d("end", 1.into(), 0.into(), 3.into());
+    let p = projected.add_point3d("query", 3.into(), 0.into(), 5.into());
+    let t = projected.add_point3d("length end", 0.into(), 0.into(), 7.into());
+    let frame = projected.add_normal3d("normal", 1.into(), 0.into(), 0.into(), 0.into());
+    let plane = projected.add_workplane("XY", o, frame);
+    let support = projected.add_line_segment3("support", o, x);
+    let length = projected.add_line_segment3("length", o, t);
+    let comparison = projected
+        .add_projected_equal_length_point_line_distance3("compare", plane, length, p, support);
+    check_candidate(&projected, "length end.x", 1, &[comparison]);
+    check_candidate(&projected, "end.x", 0, &[comparison]);
 }
 
 /// A point on the extension of a regular support has distance zero. Giving an off-line point

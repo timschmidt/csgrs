@@ -35707,7 +35707,7 @@ fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
         &parameters[2],
     )
     .expect("the large tensor must reduce in each selected quotient ring");
-    assert!(!trivariate_structurally_zero(
+    assert!(!trivariate_coefficients_are_zero(
         &reduced,
         &CurveContext::STRICT
     ));

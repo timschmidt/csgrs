@@ -1010,7 +1010,10 @@ pub enum SketchConstraintKind {
     },
     /// Equate a planar segment length with the unsigned distance to an infinite supporting line.
     /// Replay cross-multiplies their squared lengths and requires the squared direction of the
-    /// supporting line to be positive. The compared length may be zero in the metric equation.
+    /// supporting line to be positive. A zero compared length satisfies the metric precisely
+    /// when the query lies on that regular support. Inspect the executable rows through
+    /// [`SketchSolveProblem::lower_to_problem`]. The retained-form report currently returns
+    /// [`SketchResidualFormsStatus::UnsupportedConstraint`] for this driving constraint.
     EqualLengthPointLineDistance2 {
         /// Line whose length is compared.
         length_line: SketchEntityHandle,
@@ -1021,7 +1024,9 @@ pub enum SketchConstraintKind {
     },
     /// Equate the unsigned distances of two planar queries to their respective infinite lines.
     /// Replay cross-multiplies the squared determinants and direction lengths and checks strict
-    /// positivity of each supporting direction's squared length at the candidate.
+    /// positivity of each supporting direction's squared length at the candidate. Inspect
+    /// both guards through [`SketchSolveProblem::lower_to_problem`]. The retained-form report
+    /// currently returns [`SketchResidualFormsStatus::UnsupportedConstraint`] for this driving constraint.
     EqualPointLineDistances2 {
         /// First point entity.
         a_point: SketchEntityHandle,

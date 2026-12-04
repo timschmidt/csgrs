@@ -500,6 +500,7 @@ fn actual_entry_denial_mid_computation_cancellation_and_retry() {
     .unwrap();
     assert_eq!(result.len(), 3);
     same(&result[0], &a.scale(&(-1).into()).unwrap(), &policy);
+    same(&result[1], &c(0), &policy);
     same(&result[2], &c(1), &policy);
 }
 /// Pair an empty first equation with coefficients from a foreign field and require their validation error.
@@ -534,6 +535,10 @@ fn eliminated_coefficients_replay_cold_and_reselect_their_dependent_root() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialDefinition;
     /// Environment variable carrying the fixture path to the replay process.
     const INPUT: &str = "HYPERSOLVE_FIELD_RESULTANT_REPLAY";
+    /// Libtest must select this case in the fresh process.
+    const CASE: &str = "eliminated_coefficients_replay_cold_and_reselect_their_dependent_root";
+    /// Printed only after the child validates the coefficients, roots and wire.
+    const RECEIPT: &str = "verified selected-field resultant replay";
     /// Rebuild the quintic and square-root extension, compare coefficients and check deterministic re-encoding.
     fn verify(wire: &str) {
         let policy = TestContext::strict();
@@ -571,6 +576,7 @@ fn eliminated_coefficients_replay_cold_and_reselect_their_dependent_root() {
             &mut context,
         )
         .unwrap();
+        assert_eq!(result.len(), 3);
         for (actual, expected) in result.iter().zip([p0, p1, p2]) {
             same(actual, expected, &policy);
         }
@@ -588,6 +594,7 @@ fn eliminated_coefficients_replay_cold_and_reselect_their_dependent_root() {
     }
     if let Some(path) = std::env::var_os(INPUT) {
         verify(&std::fs::read_to_string(path).unwrap());
+        println!("{RECEIPT}");
         return;
     }
     let policy = TestContext::strict();
@@ -632,21 +639,18 @@ fn eliminated_coefficients_replay_cold_and_reselect_their_dependent_root() {
         "hypersolve-field-resultant-{}.json",
         std::process::id()
     ));
+    let driver = replay_binary::path().unwrap();
     std::fs::write(&path, &wire).unwrap();
-    let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "eliminated_coefficients_replay_cold_and_reselect_their_dependent_root",
-            "--nocapture",
-        ])
+    let child = std::process::Command::new(driver)
+        .args(["--exact", CASE, "--nocapture"])
         .env(INPUT, &path)
-        .output()
-        .unwrap();
+        .output();
     std::fs::remove_file(path).unwrap();
+    let child = child.unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
     assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
+        child.status.success() && replay_record::unique(&stdout, CASE, RECEIPT) == Some(RECEIPT),
+        "missing successful selected-field resultant replay\n{stdout}\n{}",
         String::from_utf8_lossy(&child.stderr)
     );
 }
@@ -1054,3 +1058,8 @@ fn native_and_selected_coefficient_bezout_schedules_keep_factored_magnitudes() {
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+/// Read the single completion record emitted after verification in the child.
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
+#[path = "support/replay_record.rs"]
+mod replay_record;

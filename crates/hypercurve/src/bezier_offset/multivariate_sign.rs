@@ -3,8 +3,10 @@
 
 use super::*;
 
+/// Test whether every stored coefficient signs as zero under the supplied policy.
+/// An empty tensor passes. An undecided coefficient prevents a zero result.
 #[inline]
-pub(super) fn trivariate_structurally_zero(
+pub(super) fn trivariate_coefficients_are_zero(
     polynomial: &TrivariatePolynomial,
     policy: &CurveContext,
 ) -> bool {
@@ -103,7 +105,9 @@ pub(super) fn trivariate_reduce_selected_root_relations(
 }
 
 /// Removes separable univariate tensor content and returns its selected sign.
-/// A zero content factor proves the original tensor zero immediately.
+/// An inconclusive factor sign leaves the multiplier unknown. A proved zero
+/// factor suffices immediately. No outer result means no content was removed
+/// or the division could not be constructed.
 pub(super) fn trivariate_strip_axis_contents(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -136,6 +140,8 @@ pub(super) fn trivariate_strip_axis_contents(
     Ok(changed.then_some((reduced, factor_sign)))
 }
 
+/// Borrow the represented scalar twice for a point parameter, or the endpoints
+/// of the current isolating interval for an algebraic selector.
 pub(super) fn parameter_bounds(parameter: &BezierParameter2) -> (&Real, &Real) {
     match parameter {
         BezierParameter2::Exact(parameter) => (parameter, parameter),
@@ -228,13 +234,18 @@ pub(super) fn exact_parameter_binary_relation(
     ) && comparison.ordering == Some(std::cmp::Ordering::Equal)
 }
 
+/// Arithmetic to replay when substituting one selected parameter in terms of two
+/// others. Copying the tag selects the same operation and carries no root evidence.
 #[derive(Clone, Copy)]
 pub(super) enum TrivariateParameterBinaryRelation2 {
+    /// The result parameter equals the sum of the two retained parameters.
     Sum,
+    /// The result parameter equals their product.
     Product,
 }
 
 impl TrivariateParameterBinaryRelation2 {
+    /// Select the Hypersolve arithmetic image used to establish this relation.
     const fn operation(self) -> hypersolve::AlgebraicRootArithmeticOp {
         match self {
             Self::Sum => hypersolve::AlgebraicRootArithmeticOp::Add,
@@ -244,8 +255,8 @@ impl TrivariateParameterBinaryRelation2 {
 }
 
 /// Exact interval rejection keeps unrelated root triples out of resultant
-/// construction. Bezier parameters lie in `[0, 1]`, so endpoint products are
-/// ordered without a four-corner enclosure.
+/// construction. Endpoint products bound the image when
+/// both operand intervals are proved nonnegative. Otherwise retain the candidate.
 pub(super) fn parameter_binary_relation_may_overlap(
     left: &BezierParameter2,
     right: &BezierParameter2,
@@ -281,6 +292,9 @@ pub(super) fn parameter_binary_relation_may_overlap(
             != Some(std::cmp::Ordering::Less)
 }
 
+/// Try each choice of result axis, first for addition and then for multiplication.
+/// Substitute only after proving the arithmetic image equals that selected root.
+/// Return the first decided bivariate sign, or no witness.
 pub(super) fn trivariate_binary_related_parameter_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -347,6 +361,9 @@ pub(super) fn trivariate_binary_related_parameter_sign(
     Ok(None)
 }
 
+/// Substitute a proved affine relation between a pair of axes and evaluate the
+/// remaining bivariate polynomial at its two selectors under the caller’s policy.
+/// Return no sign if every attempted relation or evaluation is inconclusive.
 pub(super) fn trivariate_affinely_related_parameter_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -427,6 +444,9 @@ pub(super) fn trivariate_repeated_cubic_axis_factorizations(
     )
 }
 
+/// Propose constant and linear coefficients of a repeated factor along a cubic
+/// axis. Reject a nonzero derivative remainder or an inconsistent triple-root
+/// invariant. The caller must still divide the original tensor and its quotient.
 fn trivariate_repeated_cubic_factor_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
@@ -547,6 +567,10 @@ pub(super) fn signed_bivariate_at_parameter_pair_refinement_first(
     signed_bivariate_at_parameter_pair(polynomial, first, second, policy)
 }
 
+/// Try axes linear in an isolated parameter, highest defining degree first.
+/// A vanishing slope leaves the constant term. Otherwise a zero resultant and
+/// opposite endpoint signs identify the selected root of the defining equation.
+/// Without either witness this path contributes no sign.
 pub(super) fn trivariate_linear_axis_resultant_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -652,6 +676,8 @@ pub(super) fn trivariate_linear_axis_resultant_sign(
     Ok(None)
 }
 
+/// Pull the three parameter enclosures back to a unit cube by affine substitution.
+/// A represented parameter specializes that axis to a single value.
 pub(super) fn trivariate_restrict_to_parameter_box(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -672,6 +698,10 @@ pub(super) fn trivariate_restrict_to_parameter_box(
     )
 }
 
+/// Convert all three power-basis axes to Bernstein form on the closed unit cube.
+/// Missing powers in ragged planes and rows contribute zero. A common nonzero
+/// sign of every control bounds the polynomial throughout the cube, with the
+/// certainty of the sign policy. Empty or mixed controls supply no strict sign.
 pub(super) fn trivariate_unit_cube_strict_bernstein_sign(
     polynomial: TrivariatePolynomial,
     policy: &CurveContext,
@@ -682,9 +712,12 @@ pub(super) fn trivariate_unit_cube_strict_bernstein_sign(
     }
     let mut controls = polynomial.coefficients;
     for rows in &mut controls {
-        for row in rows {
+        for row in rows.iter_mut() {
             *row = power_to_bernstein_coefficients(row, c_count - 1)?;
         }
+        // An omitted power of the second variable contributes an all-zero
+        // row before the second-axis conversion mixes it with lower powers.
+        rows.resize_with(b_count, || vec![Real::zero(); c_count]);
     }
     for rows in &mut controls {
         let first_row = rows.first().cloned().unwrap_or_default();
@@ -721,6 +754,10 @@ pub(super) fn trivariate_unit_cube_strict_bernstein_sign(
     Ok(strict_sign)
 }
 
+/// Evaluate all eight corners of the current parameter box by nested power-basis
+/// evaluation. For degree at most one in each variable, a
+/// common strict sign at the corners holds throughout the box. A zero corner
+/// or an undecided sign prevents this certificate.
 pub(super) fn trivariate_multi_affine_parameter_box_strict_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -797,19 +834,37 @@ pub(super) fn trivariate_multi_affine_parameter_box_strict_sign(
     strict_sign
 }
 
+/// Try strict coefficient and Bernstein signs, then affine, linear-resultant
+/// and binary parameter relations before introducing any further factor split.
+/// Reuse a unit-cube sign only for a tuple enclosed in that cube. Extended
+/// parameter ranges require a certificate on their own box.
 pub(super) fn trivariate_existing_symbolic_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
     second: &BezierParameter2,
     third: &BezierParameter2,
 ) -> CurveResult<Option<RealSign>> {
-    if trivariate_structurally_zero(polynomial, &CurveContext::STRICT) {
+    if trivariate_coefficients_are_zero(polynomial, &CurveContext::STRICT) {
         return Ok(Some(RealSign::Zero));
     }
     if let Some(sign) =
         trivariate_unit_cube_strict_bernstein_sign(polynomial.clone(), &CurveContext::STRICT)?
     {
-        return Ok(Some(sign));
+        let inside_unit_cube = [first, second, third].into_iter().all(|parameter| {
+            let (lower, upper) = parameter_bounds(parameter);
+            crate::classify::in_closed_unit_interval(lower, &CurveContext::STRICT) == Some(true)
+                && crate::classify::in_closed_unit_interval(upper, &CurveContext::STRICT)
+                    == Some(true)
+        });
+        if inside_unit_cube {
+            return Ok(Some(sign));
+        }
+        let restricted = trivariate_restrict_to_parameter_box(polynomial, first, second, third);
+        if let Some(sign) =
+            trivariate_unit_cube_strict_bernstein_sign(restricted, &CurveContext::STRICT)?
+        {
+            return Ok(Some(sign));
+        }
     }
     if let Some(sign) = trivariate_affinely_related_parameter_sign(
         polynomial,
@@ -826,6 +881,9 @@ pub(super) fn trivariate_existing_symbolic_sign(
     trivariate_binary_related_parameter_sign(polynomial, first, second, third)
 }
 
+/// Sign one verified factor by the existing strict predicates. If needed and
+/// split depth remains, try its own factorizations. A shared work denial blocks
+/// the result even when symbolic replay returned a value.
 pub(super) fn trivariate_factored_component_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -853,6 +911,10 @@ pub(super) fn trivariate_factored_component_sign(
     trivariate_bounded_factor_sign_with_budget(polynomial, first, second, third, remaining_splits)
 }
 
+/// Try verified tensor splits in order of axis extent and leading-slice density.
+/// Zero in either factor decides the product. Other products require both signs.
+/// The remaining split depth limits recursive searches. Shared work exhaustion
+/// is reported independently of an unsuccessful bounded search.
 pub(super) fn trivariate_bounded_factor_sign_with_budget(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -1013,7 +1075,7 @@ pub(super) fn trivariate_content_and_bounded_factor_sign(
         return Ok(Classification::Decided(None));
     };
     if factor_sign == Some(RealSign::Zero)
-        || trivariate_structurally_zero(&primitive, &CurveContext::STRICT)
+        || trivariate_coefficients_are_zero(&primitive, &CurveContext::STRICT)
     {
         return Ok(Classification::Decided(Some(RealSign::Zero)));
     }
@@ -1029,6 +1091,8 @@ pub(super) fn trivariate_content_and_bounded_factor_sign(
     ))
 }
 
+/// Select the dense tuple path when any axis exceeds the factor schedule or
+/// the rectangular control count exceeds the fast path, including size overflow.
 pub(super) fn trivariate_exceeds_bounded_symbolic_schedule(
     polynomial: &TrivariatePolynomial,
 ) -> bool {
@@ -1043,6 +1107,8 @@ pub(super) fn trivariate_exceeds_bounded_symbolic_schedule(
             .is_none_or(|count| count > MAX_TRIVARIATE_BOUNDED_FAST_PATH_CONTROLS)
 }
 
+/// Build strict root representations in input order, preserving the defining
+/// equation and interval of each isolated parameter for dense sign replay.
 pub(super) fn selected_parameter_representations<const N: usize>(
     parameters: [&BezierParameter2; N],
 ) -> [AlgebraicRootRepresentation; N] {
@@ -1055,6 +1121,11 @@ pub(super) fn selected_parameter_representations<const N: usize>(
     })
 }
 
+/// Sign the power-basis tensor at three selected parameters. Specialize a
+/// represented coordinate first and route large tensors to dense tuple replay.
+/// For bounded tensors, use box signs and selected-root relations or exact
+/// factorizations. If refinement completes without separation, strict policy
+/// reports uncertainty and the permitted terminal records an approximate zero.
 #[cold]
 pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     polynomial: &TrivariatePolynomial,
@@ -1063,7 +1134,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     third: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    if trivariate_structurally_zero(polynomial, policy) {
+    if trivariate_coefficients_are_zero(polynomial, policy) {
         return Ok(Classification::Decided(RealSign::Zero));
     }
     let parameters = [first, second, third];
@@ -1099,6 +1170,11 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
         let first_refined = first_refinement.refine_to(target_steps);
         let second_refined = second_refinement.refine_to(target_steps);
         let third_refined = third_refinement.refine_to(target_steps);
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         let strict_sign = if is_multi_affine {
             trivariate_multi_affine_parameter_box_strict_sign(
                 polynomial,
@@ -1169,7 +1245,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
                 // roots, but preserves its value at this selected root tuple
                 // exactly. A strict sign over the selected box is therefore
                 // still valid.
-                if trivariate_structurally_zero(reduced, &CurveContext::STRICT) {
+                if trivariate_coefficients_are_zero(reduced, &CurveContext::STRICT) {
                     return Ok(Classification::Decided(RealSign::Zero));
                 }
                 let restricted = trivariate_restrict_to_parameter_box(
@@ -1207,7 +1283,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
             let stripped = trivariate_strip_axis_contents(symbolic, first, second, third)?;
             if let Some((primitive, factor_sign)) = &stripped {
                 if *factor_sign == Some(RealSign::Zero)
-                    || trivariate_structurally_zero(primitive, &CurveContext::STRICT)
+                    || trivariate_coefficients_are_zero(primitive, &CurveContext::STRICT)
                 {
                     return Ok(Classification::Decided(RealSign::Zero));
                 }
@@ -1295,13 +1371,18 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
     }
 }
 
-pub(super) fn quadrivariate_structurally_zero(polynomial: &DenseTensorPolynomial) -> bool {
+/// Check all stored dense coefficients with the strict sign predicate. Any
+/// nonzero or undecided coefficient rules out this all-zero shortcut.
+pub(super) fn quadrivariate_coefficients_are_zero(polynomial: &DenseTensorPolynomial) -> bool {
     polynomial
         .coefficients()
         .iter()
         .all(|coefficient| real_sign(coefficient, &CurveContext::STRICT) == Some(RealSign::Zero))
 }
 
+/// Evaluate one power-basis axis at a represented scalar. Return the three
+/// remaining input axes in their original order alongside the specialized tensor.
+/// Wrong rank, an invalid axis or a failed checked allocation gives no result.
 pub(super) fn quadrivariate_specialize_axis_trivariate(
     polynomial: &DenseTensorPolynomial,
     axis: usize,
@@ -1351,12 +1432,15 @@ pub(super) fn quadrivariate_specialize_axis_trivariate(
     Some((TrivariatePolynomial { coefficients }, remaining))
 }
 
+/// Sign a four-axis tensor on a parameter tuple. Try strict coefficient zero,
+/// then specialize the first represented coordinate for trivariate replay.
+/// Four isolated parameters use the dense selected-root sign authority.
 pub(super) fn quadrivariate_parameter_tuple_sign_by_refinement(
     polynomial: &DenseTensorPolynomial,
     parameters: [&BezierParameter2; 4],
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    if quadrivariate_structurally_zero(polynomial) {
+    if quadrivariate_coefficients_are_zero(polynomial) {
         return Ok(Classification::Decided(RealSign::Zero));
     }
     for (axis, parameter) in parameters.into_iter().enumerate() {
@@ -1379,3 +1463,7 @@ pub(super) fn quadrivariate_parameter_tuple_sign_by_refinement(
     let sources = selected_parameter_representations(parameters);
     dense_polynomial_tuple_sign_owned(polynomial.clone(), &sources, policy)
 }
+
+/// Exercise tuple sign certificates and work denial at their private entry points.
+#[cfg(test)]
+mod tests;
