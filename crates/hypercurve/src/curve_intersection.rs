@@ -683,15 +683,23 @@ struct CurveIntersectionResultData {
     parameter_components: Option<Arc<[CurveIntersectionParameterComponent2]>>,
 }
 
+/// Intersection dispatch and lazy evidence for two retained curves under one policy.
 #[derive(Debug)]
 pub(crate) struct CurveIntersectionContext {
+    /// Qualification of the decisions that selected the dispatch and its geometric inputs.
+    preparation_certainty: CurveCertainty,
+    /// Operands, prepared dispatch, and any materialized result.
     data: CurveIntersectionContextData,
 }
 
+/// Common support and point computations reused while preparing several span pairs.
 #[derive(Debug, Default)]
 pub(crate) struct CurveIntersectionBatchCache {
+    /// Completed relations keyed by both ordered circle centers and squared radii.
     circular_support_relations: Vec<CircularSupportRelationCacheEntry>,
+    /// Finite preimages keyed by retained curve data and point storage.
     circular_point_parameters: Vec<CircularPointParameterCacheEntry>,
+    /// Lazy whole-unit self-contacts keyed by source parallel and requested policy.
     unit_parallel_self_intersections: Vec<Arc<UnitParallelSelfIntersections>>,
 }
 
@@ -715,7 +723,7 @@ type IntersectionEvidenceCell<T> = OnceCell<CurveOutcome<ExactCurveResult<T>>>;
 fn intersection_evidence<'a, T>(
     cell: &'a IntersectionEvidenceCell<T>,
     policy: &CurveContext,
-    families: impl FnOnce() -> [CurveFamily2; 2],
+    families: impl Fn() -> [CurveFamily2; 2],
     evaluate: impl FnOnce() -> ExactCurveResult<T>,
 ) -> ExactCurveResult<&'a T> {
     let outcome = cell.get_or_try_init(|| {
@@ -736,10 +744,28 @@ fn intersection_evidence<'a, T>(
         }
         Ok(outcome)
     })?;
-    if outcome.certainty == CurveCertainty::Approximate512Consumed {
-        policy.observe_approximate_512();
+    if !consume_intersection_certainty(outcome.certainty, policy) {
+        let [first, second] = families();
+        return Err(ExactCurveError::blocked_pair(
+            CurveOperation2::Intersection,
+            first,
+            second,
+            UncertaintyReason::Unsupported,
+        ));
     }
     outcome.value.as_ref().map_err(Clone::clone)
+}
+
+/// Consume retained evidence in this observation only if the active pass permits its certainty.
+fn consume_intersection_certainty(certainty: CurveCertainty, policy: &CurveContext) -> bool {
+    if certainty == CurveCertainty::Certified {
+        return true;
+    }
+    if !policy.permits_approximate_512() {
+        return false;
+    }
+    policy.observe_approximate_512();
+    true
 }
 
 impl UnitParallelSelfIntersections {
@@ -760,27 +786,39 @@ impl UnitParallelSelfIntersections {
     }
 }
 
+/// Relation of two supporting circles, before any finite sweep clips the candidate points.
 #[derive(Debug)]
 struct CircularSupportRelationCacheEntry {
+    /// Center and squared radius of the first support.
     first: RationalQuadraticCircle2,
+    /// Center and squared radius of the second support in the original query order.
     second: RationalQuadraticCircle2,
-    relation: CircleCircleRelation,
+    /// Completed relation and the weakest predicate consumed while classifying the supports.
+    relation: CurveOutcome<CircleCircleRelation>,
 }
 
+/// Borrowed circle equation shared by certified arcs and retained rational circle charts.
 #[derive(Clone, Copy)]
 struct CircularSupportRef<'a> {
+    /// Center in the plane of both operands.
     center: &'a Point2,
+    /// Stored squared radius used directly by the relation predicate.
     radius_squared: &'a Real,
 }
 
+/// Finite-chart inverse for a point supplied by the support relation.
 #[derive(Debug)]
 struct CircularPointParameterCacheEntry {
+    /// Rational curve whose local unit parameters were recovered.
     curve: RationalBezier2,
+    /// Support point used for the inverse, including its shared scalar storage.
     point: Point2,
-    parameters: Classification<Arc<[BezierParameter2]>>,
+    /// Decided finite preimages of this point and the certainty of their endpoint tests.
+    parameters: CurveOutcome<Arc<[BezierParameter2]>>,
 }
 
 impl CurveIntersectionBatchCache {
+    /// Reuse a policy-local discovery slot across finite restrictions of one parallel.
     fn unit_parallel_self_intersections(
         &mut self,
         source: crate::BezierParallel2,
@@ -803,6 +841,8 @@ impl CurveIntersectionBatchCache {
         cached
     }
 
+    /// Classify the ordered supporting circles before sweep clipping. Missing support evidence
+    /// yields `None`. A terminal-dependent relation can only answer a terminal-permitting pass.
     fn circular_support_relation(
         &mut self,
         first_curve: &Curve2,
@@ -815,24 +855,48 @@ impl CurveIntersectionBatchCache {
         ) else {
             return Ok(None);
         };
-        if let Some(entry) = self.circular_support_relations.iter().find(|entry| {
-            entry.first.center == *first.center
-                && entry.first.radius_squared == *first.radius_squared
-                && entry.second.center == *second.center
-                && entry.second.radius_squared == *second.radius_squared
-        }) {
-            return Ok(Some(entry.relation.clone()));
+        let check_work = || {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                Err(ExactCurveError::blocked_pair(
+                    CurveOperation2::Intersection,
+                    first_curve.family(),
+                    second_curve.family(),
+                    UncertaintyReason::BudgetExhausted,
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        if !policy.is_edge_preview()
+            && let Some(entry) = self.circular_support_relations.iter().find(|entry| {
+                entry.first.center == *first.center
+                    && entry.first.radius_squared == *first.radius_squared
+                    && entry.second.center == *second.center
+                    && entry.second.radius_squared == *second.radius_squared
+                    && consume_intersection_certainty(entry.relation.certainty, policy)
+            })
+        {
+            check_work()?;
+            return Ok(Some(entry.relation.value.clone()));
         }
-        let relation = circle_relation_from_supports(
-            first.center,
-            first.radius_squared,
-            second.center,
-            second.radius_squared,
-            policy,
-        )
+        let relation = resolve_certified_operation(policy, |policy| {
+            circle_relation_from_supports(
+                first.center,
+                first.radius_squared,
+                second.center,
+                second.radius_squared,
+                policy,
+            )
+        })
         .map_err(|cause| {
             ExactCurveError::invalid(CurveOperation2::Intersection, first_curve.family(), cause)
         })?;
+        check_work()?;
+        if policy.is_edge_preview()
+            || matches!(relation.value, CircleCircleRelation::Uncertain { .. })
+        {
+            return Ok(Some(relation.value));
+        }
         self.circular_support_relations
             .push(CircularSupportRelationCacheEntry {
                 first: RationalQuadraticCircle2 {
@@ -847,32 +911,48 @@ impl CurveIntersectionBatchCache {
                 },
                 relation: relation.clone(),
             });
-        Ok(Some(relation))
+        Ok(Some(relation.value))
     }
 
+    /// Recover finite preimages of a known support point. Cache decided inverses with their
+    /// observed certainty and leave undecided or exhausted attempts available for retry.
     fn circular_point_parameters(
         &mut self,
         curve: &RationalBezier2,
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Arc<[BezierParameter2]>>> {
-        if let Some(entry) = self.circular_point_parameters.iter().find(|entry| {
-            entry.curve.shares_retained_data(curve) && entry.point.shares_storage(point)
-        }) {
-            return Ok(entry.parameters.clone());
+        if !policy.is_edge_preview()
+            && let Some(entry) = self.circular_point_parameters.iter().find(|entry| {
+                entry.curve.shares_retained_data(curve)
+                    && entry.point.shares_storage(point)
+                    && consume_intersection_certainty(entry.parameters.certainty, policy)
+            })
+        {
+            return Ok(crate::policy::classification_after_work(
+                Classification::Decided(entry.parameters.value.clone()),
+            ));
         }
-        let parameters = curve
-            .retained_circle_point_parameters(point, policy)?
+        let outcome = resolve_certified_operation(policy, |p| {
+            curve.retained_circle_point_parameters(point, p)
+        })?;
+        let parameters = crate::policy::classification_after_work(outcome.value)
             .map(Arc::<[BezierParameter2]>::from);
-        self.circular_point_parameters
-            .push(CircularPointParameterCacheEntry {
-                curve: curve.clone(),
-                point: point.clone(),
-                parameters: parameters.clone(),
-            });
+        if !policy.is_edge_preview()
+            && let Classification::Decided(values) = &parameters
+        {
+            self.circular_point_parameters
+                .push(CircularPointParameterCacheEntry {
+                    curve: curve.clone(),
+                    point: point.clone(),
+                    parameters: CurveOutcome::new(Arc::clone(values), outcome.certainty),
+                });
+        }
         Ok(parameters)
     }
 
+    /// Build one row per finite curve, in tangent or secant point order. Relations without
+    /// isolated points have no such table.
     fn circular_parameter_table(
         &mut self,
         curves: &[RationalBezier2],
@@ -903,6 +983,7 @@ impl CurveIntersectionBatchCache {
     }
 }
 
+/// Borrow circle data only when the native endpoint incidences or rational conic were certified.
 fn retained_curve_circular_support(curve: &Curve2) -> Option<CircularSupportRef<'_>> {
     match curve.geometry() {
         Some(CurveGeometry2::CircularArc(curve))
@@ -931,12 +1012,18 @@ fn retained_curve_circular_support(curve: &Curve2) -> Option<CircularSupportRef<
     }
 }
 
+/// Stored inputs and dispatch for replay in the same operand order.
 #[derive(Debug)]
 struct CurveIntersectionContextData {
+    /// Original first operand, including its selected parameter domain.
     first: Curve2,
+    /// Original second operand, used to attribute preimages and failures.
     second: Curve2,
+    /// Predicate policy under which the pair was prepared.
     policy: CurveContext,
+    /// Number of span pairs represented by this dispatch.
     span_pair_count: usize,
+    /// Prepared support evidence or specialized pair evaluator.
     dispatch: CurveIntersectionDispatch,
     /// Evidence for this prepared pair, with its policy-local certainty receipt.
     result: IntersectionEvidenceCell<CurveIntersectionResult2>,
@@ -2456,6 +2543,7 @@ fn identical_native_bezier_intersection(
 }
 
 impl CurveIntersectionContext {
+    /// Prepare a curve pair for repeated evidence or topology queries under the supplied policy.
     pub(crate) fn try_new(
         first: &Curve2,
         second: &Curve2,
@@ -2479,6 +2567,7 @@ impl CurveIntersectionContext {
             }
         });
         Self {
+            preparation_certainty: CurveCertainty::Certified,
             data: CurveIntersectionContextData {
                 first: curve.clone(),
                 second: curve.clone(),
@@ -2490,6 +2579,7 @@ impl CurveIntersectionContext {
         }
     }
 
+    /// Prepare a pair while sharing support classifications and known point preimages with the batch.
     pub(crate) fn try_new_with_batch_cache(
         first: &Curve2,
         second: &Curve2,
@@ -2499,12 +2589,29 @@ impl CurveIntersectionContext {
         Self::try_new_with_optional_batch_cache(first, second, policy, Some(batch_cache))
     }
 
+    /// Observe the certainty of preparation separately from later contact materialization.
     fn try_new_with_optional_batch_cache(
         first: &Curve2,
         second: &Curve2,
         policy: &CurveContext,
-        mut batch_cache: Option<&mut CurveIntersectionBatchCache>,
+        batch_cache: Option<&mut CurveIntersectionBatchCache>,
     ) -> ExactCurveResult<Self> {
+        let prepared = resolve_certified_operation(policy, |p| {
+            Self::prepare_pair(first, second, p, batch_cache)
+        })?;
+        Ok(Self {
+            data: prepared.value,
+            preparation_certainty: prepared.certainty,
+        })
+    }
+
+    /// Select native, support or rational dispatch and retain the evidence required for replay.
+    fn prepare_pair(
+        first: &Curve2,
+        second: &Curve2,
+        policy: &CurveContext,
+        mut batch_cache: Option<&mut CurveIntersectionBatchCache>,
+    ) -> ExactCurveResult<CurveIntersectionContextData> {
         if first.geometry().is_none() || second.geometry().is_none() {
             let result =
                 match polynomial_curve_section::polynomial_line_section(first, second, policy)? {
@@ -2521,27 +2628,23 @@ impl CurveIntersectionContext {
                         }
                     },
                 };
-            return Ok(Self {
-                data: CurveIntersectionContextData {
-                    first: first.clone(),
-                    second: second.clone(),
-                    policy: *policy,
-                    span_pair_count: result.span_pair_count(),
-                    dispatch: CurveIntersectionDispatch::SupportEvidence(result),
-                    result: OnceCell::new(),
-                },
+            return Ok(CurveIntersectionContextData {
+                first: first.clone(),
+                second: second.clone(),
+                policy: *policy,
+                span_pair_count: result.span_pair_count(),
+                dispatch: CurveIntersectionDispatch::SupportEvidence(result),
+                result: OnceCell::new(),
             });
         }
         if let Some(result) = identical_native_bezier_intersection(first, second, policy)? {
-            return Ok(Self {
-                data: CurveIntersectionContextData {
-                    first: first.clone(),
-                    second: second.clone(),
-                    policy: *policy,
-                    span_pair_count: result.span_pair_count(),
-                    dispatch: CurveIntersectionDispatch::SupportEvidence(result),
-                    result: OnceCell::new(),
-                },
+            return Ok(CurveIntersectionContextData {
+                first: first.clone(),
+                second: second.clone(),
+                policy: *policy,
+                span_pair_count: result.span_pair_count(),
+                dispatch: CurveIntersectionDispatch::SupportEvidence(result),
+                result: OnceCell::new(),
             });
         }
         let (span_pair_count, dispatch) = match native_line_intersection(first, second, policy)? {
@@ -2637,15 +2740,13 @@ impl CurveIntersectionContext {
                 }
             }
         };
-        Ok(Self {
-            data: CurveIntersectionContextData {
-                first: first.clone(),
-                second: second.clone(),
-                policy: *policy,
-                span_pair_count,
-                dispatch,
-                result: OnceCell::new(),
-            },
+        Ok(CurveIntersectionContextData {
+            first: first.clone(),
+            second: second.clone(),
+            policy: *policy,
+            span_pair_count,
+            dispatch,
+            result: OnceCell::new(),
         })
     }
 
@@ -2657,6 +2758,14 @@ impl CurveIntersectionContext {
     /// Borrow evidence on this context’s original operands and policy. A refused work or
     /// storage request allows the same context to retry, including after whole-unit discovery.
     pub(crate) fn result_view(&self) -> ExactCurveResult<&CurveIntersectionResult2> {
+        if !consume_intersection_certainty(self.preparation_certainty, &self.data.policy) {
+            return Err(ExactCurveError::blocked_pair(
+                CurveOperation2::Intersection,
+                self.data.first.family(),
+                self.data.second.family(),
+                UncertaintyReason::Unsupported,
+            ));
+        }
         intersection_evidence(
             &self.data.result,
             &self.data.policy,
@@ -2680,10 +2789,12 @@ impl CurveIntersectionContext {
         )
     }
 
+    /// Split both curves at their retained incidence boundaries. An incomplete pair blocks arrangement.
     pub(crate) fn topology(&self) -> ExactCurveResult<CurveIntersectionTopology2> {
         self.build_topology()
     }
 
+    /// Materialize the prepared native relation, support report or rational span pairs in original operand order.
     fn build_evidence(&self) -> ExactCurveResult<CurveIntersectionResult2> {
         if let CurveIntersectionDispatch::SupportSelf(unit_parallel) = &self.data.dispatch {
             return curve_support_intersection::self_intersections(
@@ -2761,6 +2872,8 @@ impl CurveIntersectionContext {
         )
     }
 
+    /// Collect each operand’s contact parameters, overlap endpoints and point-preimage boundaries in its own
+    /// span charts. Return the two split sequences with the intersection report after both splits succeed.
     fn build_topology(&self) -> ExactCurveResult<CurveIntersectionTopology2> {
         let result = self.result_view()?.clone();
         if let Some(blocker) = result.blockers().first() {
@@ -3860,6 +3973,17 @@ mod native_dispatch_tests {
             assert_eq!(observed.certainty, CurveCertainty::Approximate512Consumed);
             assert_eq!(observed.value, Ok(&7));
         }
+        let suppressed = policy.strict_predicate_pass(|| {
+            intersection_evidence(
+                &cell,
+                &policy,
+                || families,
+                || panic!("the warm entry is already populated"),
+            )
+        });
+        assert!(
+            matches!(suppressed, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+        );
         let independent = resolve_certified_value(&policy, |_| 11);
         assert_eq!(independent.certainty, CurveCertainty::Certified);
     }
@@ -4071,6 +4195,184 @@ mod native_dispatch_tests {
                 .unwrap(),
             Classification::Decided(r!(1 / 2).into())
         );
+    }
+
+    /// Antipodal vertical radii give a certified support even when the center has a symbolic abscissa.
+    fn upper_to_lower_semicircle(x: Real, radius: i32) -> Curve2 {
+        Curve2::from(
+            CircularArc2::try_from_center(
+                Point2::new(x.clone(), Real::from(radius)),
+                Point2::new(x.clone(), Real::from(-radius)),
+                Point2::new(x, Real::zero()),
+                false,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// Two concentric semicircles of distinct radii have no contacts. Preparing this pair
+    /// consumes the terminal center comparison before the empty result is materialized.
+    #[test]
+    fn prepared_disjoint_circles_keep_the_certainty_of_preparation() {
+        let first = upper_to_lower_semicircle(Real::zero(), 1);
+        let second =
+            upper_to_lower_semicircle(crate::test_support::terminally_unresolved_zero(), 2);
+        let policy = CurveContext::APPROXIMATE_512;
+        let prepared = resolve_certified_operation(&policy, |p| {
+            CurveIntersectionContext::try_new(&first, &second, p)
+        })
+        .unwrap();
+        assert_eq!(prepared.certainty, CurveCertainty::Approximate512Consumed);
+        let suppressed = policy.strict_predicate_pass(|| prepared.value.result_view());
+        assert!(
+            matches!(suppressed, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+        );
+        for _ in 0..2 {
+            let report = resolve_certified_operation(&policy, |_| prepared.value.result()).unwrap();
+            assert!(report.value.is_complete());
+            assert!(report.value.contacts().is_empty());
+            assert_eq!(report.certainty, CurveCertainty::Approximate512Consumed);
+        }
+    }
+
+    /// Reconstruct a quarter-circle endpoint whose y coordinate requires a terminal
+    /// equality. A strict inverse on the same point keeps its undecided endpoint test.
+    #[test]
+    fn circular_point_batch_preserves_endpoint_policy() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
+        let spans = arc
+            .rational_bezier_decomposition_with_policy(&CurveContext::STRICT)
+            .unwrap()
+            .into_value();
+        let curve = RationalBezier2::from(spans.spans()[0].curve().clone());
+        let endpoint = Point2::new(
+            Real::one(),
+            crate::test_support::terminally_unresolved_zero(),
+        );
+        let mut batch = CurveIntersectionBatchCache::default();
+        for policy in [
+            CurveContext::STRICT,
+            CurveContext::APPROXIMATE_512,
+            CurveContext::APPROXIMATE_512,
+            CurveContext::STRICT,
+        ] {
+            let read = resolve_certified_operation(&policy, |p| {
+                batch.circular_point_parameters(&curve, &endpoint, p)
+            })
+            .unwrap();
+            if policy == CurveContext::STRICT {
+                assert!(
+                    matches!(read.value, Classification::Uncertain(_)),
+                    "{read:?}"
+                );
+            } else {
+                let Classification::Decided(parameters) = read.value else {
+                    panic!("expected the start endpoint")
+                };
+                assert_eq!(parameters.len(), 1);
+                assert_eq!(
+                    parameters[0]
+                        .cmp_by_refinement_with_policy(
+                            &BezierParameter2::Exact(Real::zero()),
+                            &policy
+                        )
+                        .unwrap(),
+                    Classification::Decided(std::cmp::Ordering::Equal)
+                );
+                assert_eq!(read.certainty, CurveCertainty::Approximate512Consumed);
+            }
+        }
+    }
+
+    /// Cancellation at publication leaves both circular caches retryable, on cold and warm reads.
+    #[test]
+    fn cancelled_circular_batch_retries_relation_and_point_inverse() {
+        let first = upper_to_lower_semicircle(Real::zero(), 1);
+        let second = upper_to_lower_semicircle(Real::zero(), 2);
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
+        let policy = CurveContext::STRICT;
+        let spans = arc
+            .rational_bezier_decomposition_with_policy(&policy)
+            .unwrap()
+            .into_value();
+        let curve = RationalBezier2::from(spans.spans()[0].curve().clone());
+        let endpoint = curve.start();
+        let mut batch = CurveIntersectionBatchCache::default();
+        for warm in [false, true] {
+            let token = crate::CancellationToken::new();
+            let denied = hypersolve::work_budget::with_cancellable_budget(
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    token.cancel();
+                    let relation = batch.circular_support_relation(&first, &second, &policy);
+                    assert!(
+                        matches!(relation, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted),
+                        "warm={warm}: {relation:?}"
+                    );
+                    assert_eq!(
+                        batch
+                            .circular_point_parameters(&curve, endpoint, &policy)
+                            .unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert_eq!(batch.circular_support_relations.len(), usize::from(warm));
+            assert_eq!(batch.circular_point_parameters.len(), usize::from(warm));
+            assert!(matches!(
+                batch
+                    .circular_support_relation(&first, &second, &policy)
+                    .unwrap(),
+                Some(CircleCircleRelation::Disjoint)
+            ));
+            let Classification::Decided(preimages) = batch
+                .circular_point_parameters(&curve, endpoint, &policy)
+                .unwrap()
+            else {
+                panic!("expected the certified start endpoint")
+            };
+            assert_eq!(&*preimages, &[BezierParameter2::Exact(Real::zero())]);
+        }
+    }
+
+    /// The two unit circles have the same center up to a trigonometric identity.
+    /// A terminal answer must not certify a later strict query or a warm approximate read.
+    #[test]
+    fn circular_batch_preserves_the_policy_of_a_concentricity_decision() {
+        let first = upper_to_lower_semicircle(Real::zero(), 1);
+        let second =
+            upper_to_lower_semicircle(crate::test_support::terminally_unresolved_zero(), 1);
+        let mut batch = CurveIntersectionBatchCache::default();
+        for policy in [
+            CurveContext::APPROXIMATE_512,
+            CurveContext::APPROXIMATE_512,
+            CurveContext::STRICT,
+            CurveContext::APPROXIMATE_512,
+        ] {
+            let read = resolve_certified_operation(&policy, |p| {
+                batch.circular_support_relation(&first, &second, p)
+            })
+            .unwrap();
+            if policy == CurveContext::STRICT {
+                assert!(
+                    matches!(read.value, Some(CircleCircleRelation::Uncertain { .. })),
+                    "{read:?}"
+                );
+            } else {
+                assert!(
+                    matches!(read.value, Some(CircleCircleRelation::Coincident)),
+                    "{read:?}"
+                );
+                assert_eq!(read.certainty, CurveCertainty::Approximate512Consumed);
+            }
+        }
     }
 
     #[test]
