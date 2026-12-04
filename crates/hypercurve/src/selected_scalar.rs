@@ -156,7 +156,9 @@ impl SelectedScalar2 {
         }
     }
 
-    /// Refines the isolating bounds while preserving the native authority.
+    /// Attempt the requested subdivisions in the selected scalar's own field.
+    /// A denied subdivision propagates even when the native refiner returns
+    /// the previous valid enclosure.
     pub(crate) fn refined(
         &self,
         refinement_steps: usize,
@@ -166,11 +168,14 @@ impl SelectedScalar2 {
             Self::Polynomial(parameter) => Ok(parameter
                 .refined(refinement_steps, policy)?
                 .map(|value| Self::Polynomial(std::sync::Arc::new(value)))),
-            Self::Bezier(parameter) => Ok(Classification::Decided(Self::Bezier(
-                parameter
+            Self::Bezier(parameter) => {
+                let refined = parameter
                     .clone()
-                    .refined_isolating_interval(refinement_steps, policy),
-            ))),
+                    .refined_isolating_interval(refinement_steps, policy);
+                Ok(crate::policy::classification_after_work(
+                    Classification::Decided(Self::Bezier(refined)),
+                ))
+            }
             Self::SelectedFiber(parameter) => Ok(parameter
                 .refined(refinement_steps, policy)?
                 .map(Self::SelectedFiber)),

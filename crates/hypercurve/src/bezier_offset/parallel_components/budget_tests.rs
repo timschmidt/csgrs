@@ -987,3 +987,157 @@ fn rational_component_certification_preserves_denial_and_the_isolated_event() {
         }
     }
 }
+
+/// The off-diagonal self-contact filter may defer an unresolved equality, but
+/// exhaustion during its comparison must stop candidate replay. Both roots
+/// are in (0, 1), and 1/√3 is strictly smaller than 1/√2.
+#[test]
+fn off_diagonal_selection_propagates_comparison_exhaustion_and_retries() {
+    use BezierParallelPairParameterSelection2::{Increasing, OffDiagonal};
+    use hypersolve::work_budget::with_budget;
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let [lower, upper] = [3, 2].map(|factor| {
+            let polynomial = BezierParameterPolynomial::try_new_power_basis(vec![
+                (-1).into(),
+                0.into(),
+                factor.into(),
+            ])
+            .unwrap();
+            let interval = BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap();
+            BezierParameter2::Algebraic(
+                BezierAlgebraicParameter2::try_isolate(polynomial, interval).unwrap(),
+            )
+        });
+        let denied = with_budget(
+            WorkBudget {
+                refinements: 0,
+                promotions: usize::MAX,
+            },
+            || {
+                assert_eq!(
+                    OffDiagonal.admits(&lower, &upper, &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        for (first, second, increasing, off_diagonal) in [
+            (&lower, &upper, true, true),
+            (&upper, &lower, false, true),
+            (&lower, &lower, false, false),
+        ] {
+            assert_eq!(
+                Increasing.admits(first, second, &policy).unwrap(),
+                Classification::Decided(increasing)
+            );
+            assert_eq!(
+                OffDiagonal.admits(first, second, &policy).unwrap(),
+                Classification::Decided(off_diagonal)
+            );
+        }
+    }
+}
+
+/// The selected endpoint t²=1/2 has a regular source frame. Its initial
+/// isolator contains the stationary parameter 1/2 of the source Bézier.
+/// A denied subdivision must stop extension construction. Reversal sends
+/// the open extension (1/2, t) to (1−t, 1/2).
+#[test]
+fn incident_bridge_keeps_subdivision_denial_and_transports_its_open_domain() {
+    use hypersolve::work_budget::with_budget;
+    let parallel = QuadraticBezier2::new(pt!(1, 0), pt!(0, 0), pt!(1, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 2.into()])
+                .unwrap(),
+            BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+        )
+        .unwrap();
+        let endpoint = CurveParameter2::from(BezierParameter2::Algebraic(root));
+        let no_refinement = WorkBudget {
+            refinements: 0,
+            promotions: usize::MAX,
+        };
+        let denied_envelope = with_budget(no_refinement, || {
+            let result = endpoint.refined_for_finite_envelope(1, &policy).unwrap();
+            assert!(
+                matches!(
+                    result,
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ),
+                "{result:?}"
+            );
+        });
+        assert_eq!(
+            denied_envelope.result.unwrap_err().kind(),
+            WorkKind::RootRefinement
+        );
+        let Classification::Decided(narrower) =
+            endpoint.refined_for_finite_envelope(1, &policy).unwrap()
+        else {
+            panic!("one admitted bisection must retain the root");
+        };
+        let (lower, upper) = narrower.finite_envelope_bounds().unwrap();
+        assert_eq!((lower, upper), (&r!(1 / 2), &Real::one()));
+        let extend = || {
+            parallel
+                .incident_domain_from_parameter(
+                    &endpoint,
+                    BezierParameterRayDirection2::Decreasing,
+                    &policy,
+                )
+                .unwrap()
+        };
+        let denied = with_budget(no_refinement, || {
+            let result = extend();
+            assert!(
+                matches!(
+                    result,
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ),
+                "{result:?}"
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Classification::Decided(domain) = extend() else {
+            panic!("expected a regular bridge");
+        };
+        let opposite = domain.reversed();
+        assert_eq!(opposite.anchor(), &(Real::one() - domain.anchor()));
+        let bridge = domain.bridge().unwrap();
+        let reflected = opposite.bridge().unwrap();
+        assert_eq!(reflected.start(), &(Real::one() - bridge.end()));
+        assert_eq!(reflected.end(), &(Real::one() - bridge.start()));
+        for (t, member) in [
+            (r!(1 / 3), false),
+            (r!(1 / 2), false),
+            (r!(2 / 3), true),
+            (r!(3 / 4), false),
+        ] {
+            for (cell, value) in [(&domain, t.clone()), (&opposite, Real::one() - &t)] {
+                assert_eq!(
+                    cell.contains_extension_parameter(&value.into(), &policy)
+                        .unwrap(),
+                    Classification::Decided(member)
+                );
+            }
+        }
+        for cell in [&domain, &opposite] {
+            assert_eq!(
+                cell.contains_extension_parameter(cell.endpoint(), &policy)
+                    .unwrap(),
+                Classification::Decided(false)
+            );
+            assert_eq!(
+                cell.barrier()
+                    .unwrap()
+                    .cmp_by_refinement_with_policy(&BezierParameter2::Exact(r!(1 / 2)), &policy)
+                    .unwrap(),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
+        }
+    }
+}

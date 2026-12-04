@@ -15045,6 +15045,8 @@ fn first_incident_ray_polynomial_root(
     Ok(Classification::Decided(first))
 }
 
+/// Prepare the optional source weight and required squared tangent speed for
+/// root isolation. An identically zero polynomial leaves no regular chart.
 fn regular_barrier_polynomials(
     weight_coefficients: Option<&[Real]>,
     speed_squared: &[Real],
@@ -15075,8 +15077,11 @@ fn regular_barrier_polynomials(
     Ok(Classification::Decided((weight, speed)))
 }
 
+/// Finite search enclosure and scalar origin of an incident source ray.
 struct BezierIncidentRayAnchor2 {
+    /// Regular isolator covering the gap from the selected endpoint to the ray.
     adjacent_interval: Option<BezierParameterInterval>,
+    /// Exact scalar at the directional edge of that enclosure, or the endpoint itself.
     represented_anchor: Real,
 }
 
@@ -15163,6 +15168,9 @@ fn retained_incident_ray_regular_anchor_from_polynomials(
             .strict_predicate_pass(|| endpoint.refined_for_finite_envelope(steps, policy))?
         {
             Classification::Decided(refined) => refined,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(_) => continue,
         };
         let Some((lower, upper)) = refined.finite_envelope_bounds() else {
@@ -15182,6 +15190,9 @@ fn retained_incident_ray_regular_anchor_from_polynomials(
             &CurveContext::STRICT,
         )? {
             Classification::Decided(interval) => interval,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(_) => continue,
         };
         let anchor = match direction {
@@ -15261,9 +15272,14 @@ fn algebraic_incident_ray_regular_anchor_from_polynomials(
         };
         let mut rootless = true;
         for polynomial in std::iter::once(&speed).chain(weight.as_ref()) {
-            match polynomial.root_count_in_interval_with_policy(&interval, strict)? {
-                Classification::Decided(0) => {}
-                Classification::Decided(_) | Classification::Uncertain(_) => {
+            match crate::policy::classification_after_work(
+                polynomial.is_rootless_on_closed_interval(&interval, strict)?,
+            ) {
+                Classification::Decided(true) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+                Classification::Decided(false) | Classification::Uncertain(_) => {
                     rootless = false;
                     break;
                 }
@@ -15280,6 +15296,11 @@ fn algebraic_incident_ray_regular_anchor_from_polynomials(
             }));
         }
         let next = refined.clone().refined_isolating_interval(1, strict);
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         if next == refined {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         }
@@ -15287,6 +15308,9 @@ fn algebraic_incident_ray_regular_anchor_from_polynomials(
     }
 }
 
+/// Stop at the nearest weight or speed root in the chosen direction. A pole
+/// at the anchor blocks construction. A stationary finite anchor is itself
+/// the excluded barrier and therefore has an empty open extension.
 fn regular_incident_ray_barrier_from_polynomials(
     weight_coefficients: Option<&[Real]>,
     speed_squared: &[Real],

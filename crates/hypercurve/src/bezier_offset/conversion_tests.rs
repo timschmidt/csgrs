@@ -252,6 +252,8 @@ fn independent_oblique_chords_support_constrained_fillet_families() {
     }
 }
 
+/// Extend translated selected parameters outside the unit chart in either direction,
+/// retaining the bridge and respecting the original source pole.
 #[test]
 fn retained_incident_domains_admit_exterior_affine_endpoints() {
     let half = r!(1 / 2);
@@ -349,6 +351,80 @@ fn retained_incident_domains_admit_exterior_affine_endpoints() {
                 }
             }
         }
+    }
+}
+
+/// A stationary source point at the lower bound of a selected fiber isolator
+/// forces the bridge search to narrow it. Exhaustion must survive refinement
+/// and the same retained endpoint must admit a regular chart on retry.
+#[test]
+fn retained_incident_bridge_reports_denied_refinement_at_a_stationary_bound() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (selected, _, _) = selected_fiber_quartile_parameters(&policy);
+        let endpoint = CurveParameter2::from_selected_fiber(selected);
+        let bound = endpoint.finite_envelope_bounds().unwrap().0.clone();
+        let parallel = QuadraticBezier2::new(
+            pt!(0, 0),
+            Point2::new(-bound.clone(), Real::zero()),
+            Point2::new(Real::one() - Real::from(2) * &bound, Real::zero()),
+        )
+        .parallel_left(Real::one())
+        .unwrap();
+        let extend = || {
+            parallel
+                .incident_domain_from_parameter(
+                    &endpoint,
+                    BezierParameterRayDirection2::Decreasing,
+                    &policy,
+                )
+                .unwrap()
+        };
+        let speed = parallel_speed_squared_polynomial(parallel.differential().unwrap());
+        let prefix = with_budget(WorkBudget::UNLIMITED, || {
+            for coefficients in [&[Real::one()][..], speed.as_slice()] {
+                assert_eq!(
+                    policy
+                        .strict_predicate_pass(|| endpoint.polynomial_sign(coefficients, &policy))
+                        .unwrap(),
+                    Classification::Decided(RealSign::Positive)
+                );
+            }
+        });
+        prefix.result.unwrap();
+        let refinements = prefix.usage.refinements;
+        let denied = with_budget(
+            WorkBudget {
+                refinements,
+                promotions: usize::MAX,
+            },
+            || {
+                let result = extend();
+                assert!(
+                    matches!(
+                        result,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ),
+                    "after {refinements} refinements: {result:?}"
+                );
+            },
+        );
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Classification::Decided(domain) = extend() else {
+            panic!("expected a regular bridge");
+        };
+        assert_eq!(
+            domain
+                .barrier()
+                .unwrap()
+                .cmp_by_refinement_with_policy(&BezierParameter2::Exact(bound.clone()), &policy)
+                .unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
+        assert_eq!(
+            compare_reals(domain.anchor(), &bound, &policy),
+            Some(std::cmp::Ordering::Greater)
+        );
     }
 }
 
@@ -6030,6 +6106,7 @@ fn mapped_circle_diameter_cache_preserves_consumed_policy() {
     }
 }
 
+/// Build the fixture’s regular extension from an exact scalar in the requested direction.
 fn incident_domain(
     parallel: &BezierParallel2,
     anchor: Real,
@@ -6045,6 +6122,8 @@ fn incident_domain(
     }
 }
 
+/// Select both roots of (2u−t)(2u−t−1) on the positive fiber t²=1/2.
+/// Return them in increasing order together with the independently represented t.
 fn selected_fiber_quartile_parameters(
     policy: &CurveContext,
 ) -> (
@@ -38618,6 +38697,8 @@ fn incident_parabola_parallel_circle_retains_exact_and_algebraic_contacts() {
     }
 }
 
+/// Extend from the positive root of t²=1/2 toward the stationary source endpoint.
+/// Check the finite search envelope and membership before and after reversal.
 #[test]
 fn algebraic_parallel_incident_domain_bridges_and_stops_at_speed_barrier() {
     let half = r!(1 / 2);

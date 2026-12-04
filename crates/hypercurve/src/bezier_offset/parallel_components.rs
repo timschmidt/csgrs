@@ -5449,17 +5449,24 @@ pub(super) struct BezierParallelFixedDistanceSystem2 {
 /// represented scalar in the same regular cell and starts the compact open-ray
 /// chart; for an algebraic endpoint the certified rootless interval between
 /// the two is covered by the caller's expanded finite projection. `barrier`
-/// is the first source pole or tangent-speed zero beyond that anchor.
+/// is the first source pole or tangent-speed zero along the ray. A stationary
+/// represented anchor can itself be the barrier, making the extension empty.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierParallelIncidentDomain2 {
+    /// Original finite scalar parameter in its native representation. Extension membership excludes it.
     pub(in crate::bezier_offset) endpoint: CurveParameter2,
+    /// Rootless enclosure containing the selected endpoint and the represented ray anchor, when needed.
     pub(in crate::bezier_offset) bridge: Option<BezierParameterInterval>,
+    /// Represented parameter at which the open-ray chart begins.
     pub(in crate::bezier_offset) anchor: Real,
+    /// Direction of increasing or decreasing source parameter away from the endpoint.
     pub(in crate::bezier_offset) direction: BezierParameterRayDirection2,
+    /// Excluded first singular parameter in the chosen direction, if present.
     pub(in crate::bezier_offset) barrier: Option<BezierParameter2>,
 }
 
 impl BezierParallelIncidentDomain2 {
+    /// Borrow the open ray starting at the represented anchor. The finite projection covers the bridge.
     pub(crate) fn parameter_ray(&self) -> BezierParameterRay2<'_> {
         BezierParameterRay2 {
             anchor: &self.anchor,
@@ -5468,26 +5475,33 @@ impl BezierParallelIncidentDomain2 {
         }
     }
 
+    /// Borrow the exact boundary used to filter candidates from the bridge and ray.
     pub(crate) const fn endpoint(&self) -> &CurveParameter2 {
         &self.endpoint
     }
 
+    /// Borrow the represented parameter used to attach the ray to the finite search.
     pub(crate) const fn anchor(&self) -> &Real {
         &self.anchor
     }
 
+    /// Return the extension direction in the current source chart.
     pub(crate) const fn direction(&self) -> BezierParameterRayDirection2 {
         self.direction
     }
 
+    /// Borrow the first excluded pole or stationary parameter, if found.
     pub(crate) const fn barrier(&self) -> Option<&BezierParameter2> {
         self.barrier.as_ref()
     }
 
+    /// Borrow the regular enclosure used to search from an isolated endpoint to the ray anchor.
     pub(super) const fn bridge(&self) -> Option<&BezierParameterInterval> {
         self.bridge.as_ref()
     }
 
+    /// Transport the entire domain through t ↦ 1 − t, reversing the ray and
+    /// complementing the isolator, anchor and barrier. Construction admits only scalar endpoints.
     pub(super) fn reversed(&self) -> Self {
         Self {
             endpoint: self
@@ -5512,7 +5526,9 @@ impl BezierParallelIncidentDomain2 {
     }
 
     /// Enlarges an authored retained range only through the certified
-    /// rootless bridge between an algebraic endpoint and the ray chart.
+    /// rootless bridge between an algebraic endpoint and the ray chart. Returns
+    /// the ordered hull of the supplied range and anchor. A range missing the
+    /// authored endpoint is a topology error.
     pub(crate) fn expanded_range(
         &self,
         range: &CurveParameterRange2,
@@ -5546,6 +5562,8 @@ impl BezierParallelIncidentDomain2 {
         ))
     }
 
+    /// Compare strictly against the authored endpoint and optional barrier.
+    /// This includes the admissible part of the bridge. An undecided comparison propagates.
     pub(crate) fn contains_extension_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -5581,36 +5599,61 @@ impl BezierParallelIncidentDomain2 {
 /// `product*x*y + center*x + candidate*y + rational`.
 #[derive(Clone, Debug)]
 pub(super) struct BezierParallelTwoNormalExpression2 {
+    /// Coefficient of the product of the two positive source speeds.
     pub(super) product: BivariatePolynomial,
+    /// Coefficient of the center speed alone.
     pub(super) center: BivariatePolynomial,
+    /// Coefficient of the candidate speed alone.
     pub(super) candidate: BivariatePolynomial,
+    /// Term independent of both speed radicals.
     pub(super) rational: BivariatePolynomial,
 }
 
+/// Polynomial candidates and unsquared predicates for a selected normal semicircle
+/// and a second analytic parallel. The first axis carries the center parameter.
 pub(super) struct BezierSelectedParallelNormalCircleParallelSystem2 {
+    /// Fixed-distance elimination polynomial for finding candidate pairs.
     pub(super) incidence: BivariatePolynomial,
+    /// Once-squared circle condition retaining the center speed radical.
     pub(super) squared_branch: BezierAlgebraicCuspTwoTermExpression2,
+    /// Unsquared circle condition for selecting the positive speed sheets.
     pub(super) circle: BezierParallelTwoNormalExpression2,
+    /// Signed half-plane test selecting the intended semicircle on the supporting circle.
     pub(super) selected_half_plane: BezierAlgebraicCuspTwoTermExpression2,
+    /// Signed radial projection onto the diameter used to recover a circle parameter.
     pub(super) diameter: BezierParallelTwoNormalExpression2,
+    /// Radius squared times the square of the common source weight, used in diameter normalization.
     pub(super) radius_squared_denominator: BivariatePolynomial,
+    /// Scaled determinant of the oriented circle tangent and candidate source tangent.
     pub(super) tangent_cross_source: BezierAlgebraicCuspTwoTermExpression2,
+    /// Scaled dot product of the oriented circle tangent and candidate source tangent.
     pub(super) tangent_dot_source: BezierParallelTwoNormalExpression2,
+    /// Squared length of the center tangent numerator in the first parameter.
     pub(super) center_speed_squared: BivariatePolynomial,
+    /// Squared length of the candidate tangent numerator in the second parameter.
     pub(super) candidate_speed_squared: BivariatePolynomial,
 }
 
+/// Result of projecting a candidate equation on the selected center fiber, before contact replay.
 pub(super) enum BezierSelectedParallelNormalPositiveProjection2 {
-    Candidates(Vec<BezierAlgebraicSelectedFiberParameter2>),
+    /// Finite candidate parameters on the selected fiber. Each still needs branch replay.
+    Candidates(
+        /// Isolated candidate roots in the retained parameter domain.
+        Vec<BezierAlgebraicSelectedFiberParameter2>,
+    ),
     /// Candidates projected directly from the authored equation after both
     /// positive speed radicals collapsed polynomially. Pair replay of this
     /// incidence certifies the unsquared sheet without reconstructing either
     /// speed root globally.
     AuthoredPolynomialCandidates {
+        /// Candidate roots of the collapsed, unsquared equation.
         parameters: Vec<BezierAlgebraicSelectedFiberParameter2>,
+        /// Original polynomial after replacing the positive speed radicals on the active cell.
         incidence: BivariatePolynomial,
     },
+    /// The selected circle equation vanishes on a component. Half-plane and domain tests still apply.
     CoincidentCircleComponent,
+    /// Projection has no separating polynomial for this branch.
     Degenerate,
 }
 
@@ -5618,12 +5661,17 @@ pub(super) enum BezierSelectedParallelNormalPositiveProjection2 {
 /// queries retain both operand orders; unit self queries publish one order.
 #[derive(Clone, Copy)]
 pub(super) enum BezierParallelPairParameterSelection2 {
+    /// Pass every candidate pair through to equation replay.
     All,
+    /// Skip certified equal self-parameters. Defer geometric uncertainty to the final self-contact filter.
     OffDiagonal,
+    /// Require the first parameter to be strictly smaller, selecting one order of a self-contact.
     Increasing,
 }
 
 impl BezierParallelPairParameterSelection2 {
+    /// Decide whether to replay this pair. Only the off-diagonal prefilter may
+    /// pass an unresolved geometric comparison to the final contact filter.
     pub(super) fn admits(
         self,
         first: &BezierParameter2,
@@ -5643,29 +5691,44 @@ impl BezierParallelPairParameterSelection2 {
                 let order = policy.bounded_exact_predicate_pass(|| {
                     first.cmp_by_refinement_with_policy(second, policy)
                 })?;
-                Ok(Classification::Decided(!matches!(
-                    order,
-                    Classification::Decided(std::cmp::Ordering::Equal)
-                )))
+                Ok(match crate::policy::classification_after_work(order) {
+                    Classification::Decided(order) => Classification::Decided(!order.is_eq()),
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        Classification::Uncertain(reason)
+                    }
+                    Classification::Uncertain(_) => Classification::Decided(true),
+                })
             }
         }
     }
 }
 
+/// Identifies which two equations produced the candidate projection for later replay.
 #[derive(Clone, Copy)]
 pub(super) enum BezierParallelPairProjectionBasis2 {
+    /// The two squared tangent-projection equations.
     ProjectionEquations,
+    /// The first squared tangent projection and the squared separation equation.
     FirstAndNorm,
 }
 
+/// Projected candidates and component evidence used to replay intersections of two analytic parallels.
 pub(super) struct BezierParallelPairProjection2 {
+    /// Candidate parameters and lift data from projecting the selected equation pair.
     pub(super) candidates: CurveIntersectionCandidates2,
+    /// Identifies the equation pair used for projection and the remaining replay checks.
     pub(super) basis: BezierParallelPairProjectionBasis2,
+    /// A certified overlap retained alongside isolated candidates, when available.
     pub(super) overlap: Option<RationalBezierIntersectionOverlap2>,
+    /// Selected overlaps with their common supports and branch witnesses.
     pub(super) component_overlap_evidence: Arc<[BezierParameterComponentOverlap2]>,
+    /// Component events in operand order, partitioned into selected and excluded pairs.
     pub(super) component_pairs: Arc<[BezierParallelIntersectionParameterPair2]>,
+    /// Length of the selected prefix in the component event list.
     pub(super) selected_component_pair_count: usize,
+    /// Equation pair after component removal, when replay uses the reduced system.
     pub(super) residual_equations: Option<Box<[BivariatePolynomial; 2]>>,
+    /// Additional projection to replay along with this one, including isolated residual intersections.
     pub(super) radical_component_projection: Option<Box<BezierParallelPairProjection2>>,
 }
 

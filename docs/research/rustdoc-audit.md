@@ -42939,13 +42939,94 @@ documentation for all nine selected conversion helpers and fixtures and all
 20 named budget-module items. Workspace formatting and all 15 Rustdoc
 inventory-tool tests passed under the owner’s focused-check waiver.
 
+## Incident extension boundaries and off-diagonal self-contact replay
+
+The regular source extension belongs to Hypercurve. For a selected endpoint
+it combines the finite search enclosure with an open ray, stopping before
+the first weight or speed zero. Reviewed
+`crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+`BezierParallelIncidentDomain2` through `BezierParallelPairProjection2` and
+traced the builders in `crates/hypercurve/src/bezier_offset.rs`, the two
+candidate replay sites in `crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`
+and the normal-circle projection in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`.
+Reversal maps the endpoint, entire isolator, anchor and barrier through
+`1−t`. Finite range expansion orders the hull of the range and anchor.
+Extension membership excludes the endpoint and barrier. The selected center
+and candidate speed radicals have separate roles in branch replay.
+
+On `ff58573fb`, comparing the positive roots of `3t²−1` and `2t²−1` in
+overlapping isolators with zero refinements caused the off-diagonal prefilter
+to admit the pair after denial. It now propagates resource failure. A geometric
+comparison that remains undecided during this optional pass still reaches the
+final self-contact test. On retry, both orders of distinct parameters survive
+the prefilter and the increasing-order selection retains exactly one.
+
+The quadratic source with x controls (1, 0, 1) is stationary at 1/2.
+A decreasing extension from the positive root of `2t²−1` reproduced a
+predicate blocker on subdivision denial. Direct finite-envelope refinement
+also published the original enclosure as a decided result after denial.
+Traced the scalar adapter in `crates/hypercurve/src/selected_scalar.rs`, the
+finite scalar dispatch in `crates/hypercurve/src/bezier_split.rs` and
+the best-effort isolator refiner in `crates/hypercurve/src/bezier_parameter.rs`.
+The classified callers now retain the work failure. With adequate resources,
+an intermediate enclosure can put the stationary point exactly at a bound.
+The old nonroot-endpoint counting routine rejected that valid bridge search.
+The closed-interval test now checks both bounds for roots and compares Sturm
+variations across the interior. On retry, both the extension and its reverse
+keep the selected endpoint and stationary limit excluded. The selected-fiber
+case uses a stationary parameter at its initial lower bound, checks the
+resource receipt, and recovers the original barrier on retry (P6, P14, P17).
+
+Continued `crates/hypersolve/src/sketch.rs` through planar line direction.
+Rechecked `crates/hypersolve/src/sketch_oriented_angle.rs`. The retained
+angle pair uses both the determinant and scalar product, with strict branch
+selection. Projection uses the same workplane for all four directions.
+Coincident line endpoints yield zero direction before the constraint’s own
+guard. Missing handles and wrong dimensions enter the diagnostic rows.
+
+Reviewed the multivariate Krawczyk, inventory refresh, closed real-ball
+and translated enclosure sections of `INTERVAL_REFACTOR_PROGRESS.md`.
+Verified all four evidence manifests. In the multivariate campaign the 120 regular stack rows had a
+maximum increment of 48 bytes, and the 60 heap rows held their peak and
+ended at zero. Rechecked the 600-report affine oracle, including the
+coordinate prefix when the second coordinate is outside. Updated
+`docs/research/interval-box-proof-scope.md` with the integrated affine and
+univariate repairs. At `7d4687ae8` the TSV had 4,125 lexical sites in 473
+files and 239 historical reviews. The eight archived refresh timings
+produced one digest. The current three-checkout scan reproduced identical
+output in two temporary destinations. The closed-ball fallback trial added
+208 native file bytes, 84 Wasm file bytes and 58 Wasm code bytes. The
+current membership regressions cover exact rational boundaries and refusal
+and retry for a translated symbolic displacement. Archived size and timing
+figures were checked against the records, without a new performance claim.
+
+The archived bare-Wasm bridge completed four calls in two fresh instances
+with zero imports. Checked the integrated sole-operand translation repair
+against both operand orders, cancellation and retry. The two native
+translation-signal tests, two dyadic lifecycle tests and eight real-ball
+tests passed.
+
+The 13 focused Hypercurve tests passed on native all-features and WASI
+no-default-features builds. Native consumers passed 15 Hypercurve integration
+tests and one Hyperbrep selected-fiber image test. The 18 Krawczyk tests and
+seven sketch smoke tests passed. Strict Clippy passed for both owners’ library
+and test targets. Private all-feature Rustdoc built with warnings denied.
+Inspected the expanded Hypercurve test registrations and generated private
+test documentation, including all 22 items in the budget-test module.
+Across the five checked source ranges, the private library JSON contained
+prose on all 84 named authored Hypercurve items and ten Hypersolve items in
+both configurations. The compiler emitted four additional derived members in
+the parallel-components range. The scope tool’s 15 tests and the interval
+inventory’s nine tests passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 multivariate Krawczyk proof policy, 18 November 2026”.
-Continue the sequential sketch source review at `SketchSolveProblem::arc_cubic_second_order_contact_exprs`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 3 and 6 finite dyadic order, 18 November 2026”.
+Continue the sequential sketch source review at `SketchSolveProblem::point_on_cubic2_exprs`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `BezierParallelIncidentDomain2`. Check endpoint complements, retained bridge intervals and extension barriers. Check resource
+at `parallel_source_equality_equations`. Follow support extraction into exact division and residual contact replay. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

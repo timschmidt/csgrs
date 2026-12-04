@@ -450,6 +450,8 @@ impl CurveParameter2 {
             .map(|ordering| ordering == Ordering::Equal))
     }
 
+    /// Reverse a scalar parameter in its own representation. Algebraic chord
+    /// and cusp coordinates use geometric charts with separate reversal rules.
     pub(crate) fn unit_complement(&self) -> Option<Self> {
         match &self.data {
             CurveParameterData2::Scalar(scalar) => {

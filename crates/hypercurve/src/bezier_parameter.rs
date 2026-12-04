@@ -451,6 +451,28 @@ impl BezierParameterPolynomial {
         self.root_count_in_interval_with_sequence(interval, &sequence, policy)
     }
 
+    /// Prove that a closed isolator contains no root, including at either bound.
+    /// A root at a bound can obstruct a regular bridge even when the selected
+    /// parameter inside the isolator is regular.
+    pub(crate) fn is_rootless_on_closed_interval(
+        &self,
+        interval: &BezierParameterInterval,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<bool>> {
+        let sequence = decided!(sturm_sequence(&self.coefficients, policy)?, Ok);
+        let variations = |bound| sturm_point_evidence(&sequence, bound, policy);
+        let SturmPointEvidence::NonRoot(start) = decided!(variations(interval.start())?, Ok) else {
+            return Ok(Classification::Decided(false));
+        };
+        let SturmPointEvidence::NonRoot(end) = decided!(variations(interval.end())?, Ok) else {
+            return Ok(Classification::Decided(false));
+        };
+        let count = start
+            .checked_sub(end)
+            .ok_or(CurveError::InvalidBezierAlgebraicParameter)?;
+        Ok(Classification::Decided(count == 0))
+    }
+
     fn root_count_in_interval_with_sequence(
         &self,
         interval: &BezierParameterInterval,
@@ -1150,6 +1172,7 @@ impl BezierParameterInterval {
         &self.end
     }
 
+    /// Map the closed isolator through t ↦ 1 − t. The upper bound maps to the new lower bound.
     pub(crate) fn unit_complement(&self) -> Self {
         Self {
             start: Real::one() - &self.end,
@@ -1868,6 +1891,8 @@ impl BezierParameter2 {
         }
     }
 
+    /// Map the selected parameter through t ↦ 1 − t, including outside the unit interval.
+    /// An isolated root keeps its transformed polynomial, isolator and projective source relation.
     pub(crate) fn unit_complement(&self) -> Self {
         match self {
             Self::Exact(value) => Self::Exact(Real::one() - value),
@@ -5528,6 +5553,32 @@ mod conversion_tests {
             Classification::Decided(value) => value,
             Classification::Uncertain(reason) => {
                 panic!("{context} unexpectedly uncertain: {reason:?}")
+            }
+        }
+    }
+
+    /// A double root obstructs a regular interval even at one of its bounds.
+    /// Exercise both endpoints, an interior root and a disjoint interval.
+    #[test]
+    fn closed_interval_rootlessness_keeps_endpoint_and_interior_roots() {
+        let square = polynomial(&[1, -4, 4]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (lo, hi, rootless) in [
+                (0, 1, true),
+                (0, 2, false),
+                (2, 3, false),
+                (1, 3, false),
+                (2, 2, false),
+                (3, 3, true),
+            ] {
+                let interval =
+                    BezierParameterInterval::try_new(rational(lo, 4), rational(hi, 4)).unwrap();
+                assert_eq!(
+                    square
+                        .is_rootless_on_closed_interval(&interval, &policy)
+                        .unwrap(),
+                    Classification::Decided(rootless)
+                );
             }
         }
     }

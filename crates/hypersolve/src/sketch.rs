@@ -12248,7 +12248,8 @@ impl SketchSolveProblem {
 
     #[allow(clippy::too_many_arguments)]
     /// Compare the planar cubic position and its first two derivatives with a circular arc at the
-    /// selected endpoint and orientation.
+    /// selected endpoint and orientation. The second-order row vanishes when
+    /// squared speed plus radial acceleration is zero at the same parameter.
     fn arc_cubic_second_order_contact_exprs(
         &self,
         arc: SketchEntityHandle,
@@ -12273,7 +12274,8 @@ impl SketchSolveProblem {
     }
 
     /// Resolve four planar segment directions and compare the two ordered angle pairs using their
-    /// determinant and inner-product invariants.
+    /// determinant and inner-product invariants. The two (dot, cross) vectors
+    /// must be collinear with positive mutual dot product. This excludes zero directions.
     fn oriented_angle_exprs(
         &self,
         a: SketchEntityHandle,
@@ -12292,7 +12294,8 @@ impl SketchSolveProblem {
 
     #[allow(clippy::too_many_arguments)]
     /// Compare two ordered angle pairs after projecting all four spatial segment directions into a
-    /// common workplane.
+    /// common workplane. Replay requires a unit quaternion and excludes any
+    /// direction whose projection vanishes.
     fn projected_oriented_angle_exprs(
         &self,
         workplane: SketchEntityHandle,

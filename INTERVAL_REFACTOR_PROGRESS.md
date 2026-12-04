@@ -11323,9 +11323,10 @@ checks 600 reports and the exact coordinates of every accepted root.
 The regular and adversarial memory workloads passed their individual caps.
 Peak requested heap held, and the largest new stack charge was 48 bytes.
 The existing linked WASM client and its code section each grew by one byte.
-Affine and univariate quadratic Krawczyk callers still require `STRICT` for
-root certificates. The full repair remains on `interval-krawczyk-proof-review`
-after a reproducible one-variable runtime regression.
+At this revision, affine and univariate quadratic callers required `STRICT`
+for root certificates. A runtime regression kept the combined candidate on
+its review branch. The univariate and affine repairs subsequently landed in
+`0783f2ddc` and `bd5542118` respectively.
 [Proof witnesses, costs and remaining scope](docs/research/interval-box-proof-scope.md#krawczyk-containment-contraction-and-elimination)
 
 ## Phase 0 inventory refresh and review preservation, 18 November 2026
@@ -11344,8 +11345,9 @@ writes a temporary file and checks for intervening review edits before
 replacement. It reproduced the same TSV bytes both in place and in a fresh
 destination. From a named worktree its default CSGRS source is that checkout.
 
-The inventory contains **4,125 current declaration sites in 473 Rust files**
-(3,463 CSGRS, 337 Interface, 325 Firmware) and **239 review records**. Every
+At `7d4687ae8` the inventory contained **4,125 declaration sites in 473
+Rust files** (3,463 CSGRS, 337 Interface, 325 Firmware) and **239 review
+records**. Every
 current line was checked against its source and every package name against
 Cargo metadata, including four manifests outside the initial workspace
 metadata. Nine new records cover the six dyadic set queries and the three
@@ -11384,7 +11386,8 @@ We evaluated three repairs on ten newly decidable and ten control fixtures
 (including a repeated symbolic control). Each produced the expected results
 in a native client and 80 WASM calls across two module instances. The
 fallback additionally passed 1,485 integer-oracle comparisons across closed
-rational balls. The unchanged primary still has the off-grid membership gap.
+rational balls. The off-grid membership gap persisted at that revision.
+The later fallback in `85b155ace` admits the exact rational endpoints.
 
 | Candidate | Measurements against the primary | Disposition |
 | --- | --- | --- |
@@ -11405,8 +11408,10 @@ With an active abort on `sqrt(2)`, its own scalar enclosure returns
 With the nonzero shift `7/5`, the derived scalar supplies bounds and the
 ball returns a verdict while the signal is active, cold or warm. The
 original negative witness remains executable on the review branch.
-These runs demonstrate a cancellation defect. They did not demonstrate
-a wrong geometric answer on that fixture.
+These runs demonstrated publication during cancellation. The fixture
+returned the expected geometric answer when permitted to complete.
+When a symbolic displacement needs refinement, membership now observes both
+input cancellation signals and supports retry on the same values.
 
 On the primary, 273 Hyperinterval tests and doctests passed with all
 features. The release real-ball targets passed five tests, the disabled
@@ -11445,7 +11450,7 @@ the returned dyadic interval to its lower endpoint independently caused
 the maintained native tests to fail and the WASM client to trap.
 [Lifecycle tests](crates/hyperinterval/tests/real_dyadic_lifecycle.rs) · [WASM invocation](crates/hyperinterval/conformance/README.md#real-to-dyadic-cancellation-and-retry)
 
-**Open scalar defect.** On `8fe441513` a nonrational operand can lose its
+**Historical scalar defect.** On `8fe441513` a nonrational operand could lose its
 registered abort signal when translated by a nonzero rational. An exact
 arithmetic fold preserves the flag on an operand, but a new computable sum
 can acquire a root with no signal. Descendant evaluation takes the signal
@@ -11455,7 +11460,9 @@ WASM records returned scalar bounds, dyadic bounds and ball verdicts. Each
 returned bound and membership verdict agreed with the independent numerical
 expectation on these cases. The failure was publication during cancellation.
 Attaching the signal to the completed expression is the demonstrated
-working case on the primary.
+working case on that revision. The subsequent repair in `ea846698d` carries
+the sole refining operand’s signal through rational addition and subtraction.
+The maintained regression exercises both operand orders and retry.
 
 **Candidate disposition.** We compared four implementations for carrying the
 sole refining operand’s flag through a rational translation. The final candidate

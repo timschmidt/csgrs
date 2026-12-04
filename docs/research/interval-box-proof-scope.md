@@ -259,7 +259,9 @@ failing witnesses are available on
 `interval-krawczyk-proof-review` at `0dcfb17ba`. It passed the regular and
 stress memory limits and the linked-size limits. In matched one-variable
 multivariate benchmarks, its median rose from 4.538 to 4.604 µs on one pinned
-CPU and from 4.551 to 4.614 µs on another. The full repair remains in review.
+CPU and from 4.551 to 4.614 µs on another. That combined trial stayed on
+its review branch. Primary subsequently integrated the univariate row
+classifier in `0783f2ddc` and the affine repair in `bd5542118`.
 The independent whole-box replay and row-aggregation issues were open at
 that revision. The later repair is present on primary in `1fa941889`.
 
@@ -267,7 +269,7 @@ The rational affine oracle also checks the prefix of certified coordinates
 when a later coordinate is outside its ball. Each step must preserve its
 symbol, candidate, displacement, root and radius. A solver that dropped the
 prefix previously passed all 600 cases. The certified-stage affine repair
-described above is now on the interval branch. The subsequent pivot-normalization
+described above is on primary. The subsequent pivot-normalization
 trial, its public regression witnesses and its Linux and WASI measurements
 are recorded in the [Phase 7 ledger](../../INTERVAL_REFACTOR_PROGRESS.md#phase-7-partial-affine-reports-and-certified-elimination).
 
