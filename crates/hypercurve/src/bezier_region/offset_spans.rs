@@ -2,49 +2,78 @@
 
 use super::*;
 
+/// Oriented boundary direction used to order incident curves and construct offset joins.
+/// An endpoint whose coordinates live in a selected field can carry a tangent relation
+/// with its source curve or an incident chord.
 pub(crate) enum CurveTangent2 {
     /// Represented traversal direction. Its magnitude is arbitrary; metric
     /// constructions must request a certified unit direction explicitly.
-    RepresentedDirection((Real, Real)),
+    RepresentedDirection(
+        /// Components (dx, dy) in traversal order.
+        (Real, Real),
+    ),
     /// Traversal tangent of an analytic parallel at an algebraic parameter.
     /// `source_direction` is the nonzero orientation relative to the
     /// parallel source's homogeneous tangent numerator.
     RetainedParallel {
+        /// Parallel whose tangent is needed at the selected parameter.
         parallel: BezierParallel2,
+        /// Incident boundary before this offset, used to recover the corner and its normal.
         source_parallel: BezierParallel2,
+        /// Regular interval on that boundary for which the orientation was certified.
         source_range: CurveParameterRange2,
+        /// Source parameter at the incident end, possibly an isolated real root.
         parameter: BezierParameter2,
         /// Original compact selected-fiber scalar, when this tangent came
         /// from a selected region fragment. Keeping its one-word authority
         /// avoids re-proving equality against the promoted global root.
         selected_source_parameter:
             Option<crate::bezier_offset::BezierAlgebraicSelectedFiberParameter2>,
+        /// Sign relating the traversal to increasing source parameter after normal reversal.
         source_direction: RealSign,
     },
-    AlgebraicChord(crate::BezierAlgebraicChord2),
+    /// The direction from the chord’s selected start to its selected end.
+    AlgebraicChord(
+        /// Chord whose endpoint order supplies the tangent sign.
+        crate::BezierAlgebraicChord2,
+    ),
+    /// Traversal tangent obtained by turning the radius through a right angle.
     CircularPoint {
+        /// Incident point on the circle, retained in its original representation.
         point: CurvePoint2,
+        /// Circle relation supplying the exact center and any known tangencies.
         circle: Arc<crate::rational_bezier::RationalQuadraticCircle2>,
+        /// Select the clockwise quarter-turn of the radius when true.
         clockwise: bool,
     },
+    /// Tangent retained in the selected circle chart when no Cartesian vector is available.
     SelectedCircularEndpoint {
         /// Source carrier before the concentric offset.  Smooth carrier
         /// switches can need its exact overlap map after the two offset
         /// endpoint images have moved into independent selected fields.
         source_fragment: crate::BezierAlgebraicCuspSemicircleFragment2,
+        /// Selected circle fragment carrying the incident tangent.
         fragment: crate::BezierAlgebraicCuspSemicircleFragment2,
+        /// Select the traversal start when true and the traversal end otherwise.
         at_start: bool,
     },
+    /// Circle tangent at an endpoint with a certified relation to an incident chord.
     ChordContact {
+        /// Selected circle fragment carrying the incident tangent.
         fragment: crate::BezierAlgebraicCuspSemicircleFragment2,
+        /// Select the traversal start when true and the traversal end otherwise.
         at_start: bool,
+        /// Directed chord used for the two tangent comparisons.
         chord: crate::BezierAlgebraicChord2,
+        /// Sign of the oriented circle tangent crossed with the chord direction.
         circle_cross_chord: RealSign,
+        /// Sign of their inner product when separately proved.
         circle_dot_chord: Option<RealSign>,
     },
 }
 
 impl CurveTangent2 {
+    /// Rotate the center-to-point vector according to traversal when both coordinates are available.
     pub(super) fn circular_represented_direction(&self) -> Option<(Real, Real)> {
         let Self::CircularPoint {
             point,
@@ -58,6 +87,8 @@ impl CurveTangent2 {
         Some(if *clockwise { (y, -x) } else { (-y, x) })
     }
 
+    /// Test the circle’s retained contact witness against the supplied parallel and parameter.
+    /// A missing witness leaves the relation unproved.
     pub(super) fn has_circle_parallel_tangent_contact(
         &self,
         other: &Self,
@@ -245,6 +276,7 @@ impl CurveTangent2 {
     }
 }
 
+/// Identify tangent variants whose selected circular endpoint can accept a bevel transversality witness.
 pub(super) fn exact_offset_tangent_is_selected_circle(tangent: &CurveTangent2) -> bool {
     matches!(
         tangent,
@@ -346,10 +378,14 @@ pub(super) fn exact_offset_bevel_parameter_axis(
     None
 }
 
+/// Store the exact chord as a boundary piece, preserving both endpoint constructions.
 pub(super) fn retained_chord_fragment(chord: crate::BezierAlgebraicChord2) -> BezierSplitFragment2 {
     BezierSplitFragment2::AlgebraicChord(chord)
 }
 
+/// Append a directed connector between distinct offset ends. Coincident ends need no piece.
+/// Represented endpoints give a native line. Selected endpoints carry the available
+/// axis, distinctness and circle-contact evidence into an algebraic chord.
 pub(super) fn append_exact_algebraic_line_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     from: &crate::CurvePoint2,
@@ -420,6 +456,8 @@ pub(super) fn append_exact_algebraic_line_join(
     }
 }
 
+/// Differentiate at a represented parameter and apply traversal reversal. An isolated root
+/// keeps its point and oriented circle so later predicates can use the radial relation.
 pub(super) fn exact_circular_algebraic_endpoint_tangent(
     curve: &RationalBezier2,
     parameter: &BezierParameter2,
@@ -450,6 +488,9 @@ pub(super) fn exact_circular_algebraic_endpoint_tangent(
     }
 }
 
+/// Offset an interval with retained Bézier parameters. A recognized rational quadratic
+/// circle transports the endpoints to its concentric image, including collapse to its
+/// center. Other sources use the signed parallel on the same interval and traversal.
 pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
     reversed: bool,
     start: &BezierParameter2,
@@ -623,6 +664,9 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
     }]))
 }
 
+/// Partition the unit chart at stationary source parameters and offset cusps. Keep
+/// one-sided point and tangent evidence for each regular branch. Coalesce adjacent
+/// spans only when their offset endpoints coincide and their tangents agree in direction.
 pub(super) fn exact_offset_spans_from_source_singular_parallel(
     curve: &BezierSubcurve2,
     parallel: &BezierParallel2,
@@ -878,29 +922,44 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
     Ok(Classification::Decided(merged))
 }
 
+/// Offset a complete Bézier chart to its traversal left. A line image requires a
+/// traversal certificate before one directed line can supply its normal everywhere.
+/// A directed circle has a concentric image. Other charts retain analytic parallels,
+/// partitioned at source singularities and offset cusps as required.
 pub(super) fn exact_offset_spans_from_materialized_curve(
     curve: &BezierSubcurve2,
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<ExactOffsetSpan2>>> {
-    if let Classification::Decided(segment) = materialized_native_subcurve_segment(curve, policy)? {
-        let native_offset = match &segment {
-            Segment2::Line(line) => {
-                Classification::Decided(Segment2::Line(line.offset_left(distance.clone())?))
-            }
-            Segment2::Arc(arc) => {
-                match exact_offset_span_from_native_arc(curve, arc, distance, policy)? {
-                    Classification::Decided(span) => {
-                        return Ok(Classification::Decided(vec![span]));
-                    }
-                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
+    match materialized_native_subcurve_segment(curve, policy)? {
+        Classification::Decided(Segment2::Line(line)) => {
+            match native_fragments::line_chart_has_consistent_traversal(curve, policy)? {
+                Classification::Decided(true) => {
+                    let offset = Segment2::Line(line.offset_left(distance.clone())?);
+                    return exact_offset_span_from_native_segment(curve, &offset, policy)
+                        .map(|span| span.map(|span| vec![span]));
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+                Classification::Decided(false) | Classification::Uncertain(_) => {}
             }
-        };
-        if let Classification::Decided(offset) = native_offset {
-            return exact_offset_span_from_native_segment(curve, &offset, policy)
-                .map(|span| span.map(|span| vec![span]));
         }
+        Classification::Decided(Segment2::Arc(arc)) => {
+            match crate::policy::classification_after_work(exact_offset_span_from_native_arc(
+                curve, &arc, distance, policy,
+            )?) {
+                Classification::Decided(span) => return Ok(Classification::Decided(vec![span])),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+                Classification::Uncertain(_) => {}
+            }
+        }
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
+        }
+        Classification::Uncertain(_) => {}
     }
 
     let source = match curve {
@@ -986,6 +1045,8 @@ pub(super) fn exact_offset_spans_from_materialized_curve(
     }]))
 }
 
+/// Scale each radius about the exact center using the signed left offset. Zero scale
+/// produces a span at the center with no boundary pieces or endpoint tangents.
 pub(super) fn exact_offset_span_from_native_arc(
     source: &BezierSubcurve2,
     arc: &CircularArc2,
@@ -1029,6 +1090,8 @@ pub(super) fn exact_offset_span_from_native_arc(
     }
 }
 
+/// Offset a directed chord on its left. Represented endpoints use the native line.
+/// Selected endpoints share the displacement construction and retain the chord direction.
 pub(super) fn exact_offset_span_from_algebraic_chord(
     chord: &crate::BezierAlgebraicChord2,
     distance: &Real,
@@ -1064,6 +1127,8 @@ pub(super) fn exact_offset_span_from_algebraic_chord(
     }))
 }
 
+/// Resolve one traversal endpoint in its selected circle chart. An absent point
+/// witness is reported as unsupported and predicate uncertainty keeps its reason.
 pub(super) fn exact_algebraic_cusp_semicircle_endpoint(
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
     at_start: bool,
@@ -1078,6 +1143,8 @@ pub(super) fn exact_algebraic_cusp_semicircle_endpoint(
     }
 }
 
+/// Recover a concentric endpoint through a cardinal translation, a shared radial
+/// construction or evaluation in the offset chart, in that order.
 pub(super) fn exact_offset_algebraic_cusp_semicircle_endpoint(
     source: &crate::BezierAlgebraicCuspSemicircleFragment2,
     offset: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -1122,6 +1189,8 @@ pub(super) fn exact_offset_algebraic_cusp_semicircle_endpoint(
     }
 }
 
+/// Prefer the retained relation to an incident chord, then a represented tangent.
+/// Otherwise keep the source and offset charts together at the selected endpoint.
 pub(super) fn selected_circle_endpoint_tangent(
     source: &crate::BezierAlgebraicCuspSemicircleFragment2,
     offset: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -1179,6 +1248,8 @@ pub(super) fn selected_circle_endpoint_tangent(
     Ok(tangent)
 }
 
+/// Offset a selected circular fragment and carry its source end, both offset ends
+/// and their tangent evidence into the span used to construct adjacent joins.
 pub(super) fn exact_offset_span_from_algebraic_cusp_semicircle(
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
     distance: &Real,
@@ -1309,6 +1380,7 @@ pub(super) fn exact_offset_span_from_algebraic_cusp_semicircle(
     }))
 }
 
+/// Borrow the first parameter visited, accounting for reversal of the stored interval.
 pub(super) fn analytic_parallel_traversal_start(
     fragment: &crate::BezierParallelFragment2,
 ) -> &BezierParameter2 {
@@ -1319,6 +1391,7 @@ pub(super) fn analytic_parallel_traversal_start(
     }
 }
 
+/// Borrow the last parameter visited, accounting for reversal of the stored interval.
 pub(super) fn analytic_parallel_traversal_end(
     fragment: &crate::BezierParallelFragment2,
 ) -> &BezierParameter2 {
@@ -1329,13 +1402,24 @@ pub(super) fn analytic_parallel_traversal_end(
     }
 }
 
+/// Borrowed view of the two fragment representations accepted by repeated parallel offsets.
+/// Copies and clones borrow the same fragment and endpoint evidence.
 #[derive(Clone, Copy)]
 pub(super) enum RetainedParallelOffsetFragmentRef2<'a> {
-    Analytic(&'a crate::BezierParallelFragment2),
-    Selected(&'a crate::bezier_split::BezierSelectedFiberFragment2),
+    /// Analytic parallel with exact or isolated Bézier parameters.
+    Analytic(
+        /// Borrow the fragment together with its finite parameter interval.
+        &'a crate::BezierParallelFragment2,
+    ),
+    /// Rational or parallel source restricted by selected-fiber endpoints.
+    Selected(
+        /// Borrow the selected endpoints and their shared source.
+        &'a crate::bezier_split::BezierSelectedFiberFragment2,
+    ),
 }
 
 impl<'a> RetainedParallelOffsetFragmentRef2<'a> {
+    /// Borrow the analytic parallel or selected-fiber variant for a common offset query.
     pub(super) fn from_fragment(fragment: &'a BezierSplitFragment2) -> Option<Self> {
         match fragment {
             BezierSplitFragment2::Polynomial(_) => None,
@@ -1349,6 +1433,7 @@ impl<'a> RetainedParallelOffsetFragmentRef2<'a> {
         }
     }
 
+    /// Return the supporting parallel. A selected rational source starts at displacement zero.
     pub(super) fn parallel(self) -> BezierParallel2 {
         match self {
             Self::Analytic(fragment) => fragment.parallel().clone(),
@@ -1362,6 +1447,7 @@ impl<'a> RetainedParallelOffsetFragmentRef2<'a> {
         }
     }
 
+    /// Return the source interval with its selected endpoints in increasing parameter order.
     pub(super) fn range(self) -> CurveParameterRange2 {
         match self {
             Self::Analytic(fragment) => {
@@ -1371,6 +1457,7 @@ impl<'a> RetainedParallelOffsetFragmentRef2<'a> {
         }
     }
 
+    /// Report whether traversal runs from the upper parameter to the lower one.
     pub(super) fn is_reversed(self) -> bool {
         match self {
             Self::Analytic(fragment) => fragment.is_reversed(),
@@ -1378,6 +1465,8 @@ impl<'a> RetainedParallelOffsetFragmentRef2<'a> {
         }
     }
 
+    /// Compare stored source definitions for run coalescing. A zero-distance rational
+    /// parallel can match the same rational source in a selected-fiber fragment.
     pub(super) fn same_carrier(self, other: Self) -> bool {
         match (self, other) {
             (Self::Analytic(first), Self::Analytic(second)) => {
@@ -1401,6 +1490,7 @@ impl<'a> RetainedParallelOffsetFragmentRef2<'a> {
     }
 }
 
+/// Borrow an exact scalar already available on the parameter or its selected fiber.
 pub(super) fn retained_parallel_represented_parameter(
     parameter: &CurveParameter2,
 ) -> Option<&Real> {
@@ -1411,6 +1501,7 @@ pub(super) fn retained_parallel_represented_parameter(
     })
 }
 
+/// Select the first endpoint in traversal order with its source chart intact.
 pub(super) fn retained_parallel_traversal_start(
     fragment: RetainedParallelOffsetFragmentRef2<'_>,
 ) -> CurveParameter2 {
@@ -1422,6 +1513,7 @@ pub(super) fn retained_parallel_traversal_start(
     }
 }
 
+/// Select the last endpoint in traversal order with its source chart intact.
 pub(super) fn retained_parallel_traversal_end(
     fragment: RetainedParallelOffsetFragmentRef2<'_>,
 ) -> CurveParameter2 {
@@ -1433,6 +1525,8 @@ pub(super) fn retained_parallel_traversal_end(
     }
 }
 
+/// Build a parallel fragment on the supplied interval when both endpoints already
+/// have Bézier parameters or can be promoted. An unavailable promotion returns None.
 pub(super) fn exact_retained_parallel_fragment(
     parallel: BezierParallel2,
     range: &CurveParameterRange2,
@@ -1464,6 +1558,8 @@ pub(super) fn exact_retained_parallel_fragment(
     )))
 }
 
+/// Evaluate a represented parameter or retain a point construction on the selected
+/// parallel. Unsupported parameter carriers return a typed blocker.
 pub(super) fn exact_parallel_region_point_evidence(
     parallel: &BezierParallel2,
     parameter: &CurveParameter2,
@@ -1485,6 +1581,9 @@ pub(super) fn exact_parallel_region_point_evidence(
     Ok(Classification::Decided(CurvePoint2::from(point)))
 }
 
+/// Orient the source tangent using the nonzero derivative scale and traversal.
+/// Preserve a selected fiber alongside its promoted parameter when available. The
+/// chord fallback anchors the unit tangent on the original boundary for round joins.
 pub(super) fn exact_parallel_region_endpoint_tangent(
     parallel: &BezierParallel2,
     source_parallel: &BezierParallel2,
@@ -1544,6 +1643,8 @@ pub(super) fn exact_parallel_region_endpoint_tangent(
     )
 }
 
+/// Expose a retained Bézier interval as a zero-distance parallel for corner solving,
+/// carrying its original parameter range and traversal.
 pub(super) fn promoted_endpoint_image_corner_fragment(
     fragment: &BezierSplitFragment2,
     operation: CurveOperation2,
@@ -1646,22 +1747,42 @@ pub(super) fn promoted_endpoint_image_corner_chord(
 /// `prepare` then promotes at most once and owns that evidence through solving
 /// and retained publication.
 pub(crate) struct CornerCarrierPreparation2<'a> {
+    /// Owned or borrowed modeling curve available for native corner dispatch.
     pub(super) top_level: Option<std::borrow::Cow<'a, Curve2>>,
+    /// Incident boundary fragment when admission began from retained geometry.
     pub(super) fragment: Option<&'a BezierSplitFragment2>,
+    /// Carrier recovered during preparation and reused by the corner solver.
     pub(super) evidence: CornerCarrierEvidence2,
+    /// For a borrowed curve, choose the last restricted span at an incoming corner.
     pub(super) source_endpoint_is_end: bool,
     /// Derived scale and borrowed origin for a prepared restricted source.
     source_chart: Option<(Real, &'a Real)>,
 }
 
+/// Prepared supporting geometry for one side of a fillet or chamfer.
 pub(super) enum CornerCarrierEvidence2 {
+    /// Consult the original curve or fragment on demand.
     Source,
-    Chord(crate::BezierAlgebraicChord2),
-    Parallel(crate::BezierParallelFragment2),
-    Circular(std::sync::Arc<crate::curve::RetainedRationalCornerArc2>),
+    /// Directed line segment with selected endpoint evidence.
+    Chord(
+        /// Promoted endpoint pair and its line construction.
+        crate::BezierAlgebraicChord2,
+    ),
+    /// Analytic source and exact parameter interval used for solving.
+    Parallel(
+        /// Promoted source chart and retained interval.
+        crate::BezierParallelFragment2,
+    ),
+    /// Retained rational arc with its native circle relation and source chart.
+    Circular(
+        /// Shared oriented arc defining the incident circular support.
+        std::sync::Arc<crate::curve::RetainedRationalCornerArc2>,
+    ),
 }
 
 impl<'a> CornerCarrierPreparation2<'a> {
+    /// Record the incident fragment before selecting a corner carrier. Materialized
+    /// Béziers and polynomial branches also supply an owned modeling curve.
     pub(super) fn admit(fragment: &'a BezierSplitFragment2) -> Self {
         let top_level = match fragment {
             BezierSplitFragment2::Polynomial(branch) => Some(std::borrow::Cow::Owned(
@@ -1686,6 +1807,8 @@ impl<'a> CornerCarrierPreparation2<'a> {
         }
     }
 
+    /// Use retained fragment evidence when available. Otherwise borrow the modeling
+    /// curve and remember which end of a source restriction meets the corner.
     pub(crate) fn from_curve(curve: &'a Curve2, previous: bool) -> Self {
         if let Some(fragment) = curve.retained_fragment() {
             return Self::admit(fragment);
@@ -1699,12 +1822,15 @@ impl<'a> CornerCarrierPreparation2<'a> {
         }
     }
 
+    /// Return the top-level diagnostic family, with rational Bézier as the retained-fragment fallback.
     pub(super) fn family(&self) -> CurveFamily2 {
         self.top_level
             .as_ref()
             .map_or(CurveFamily2::RationalBezier, |curve| curve.family())
     }
 
+    /// Select the incident restriction span and retain its affine chart. Recover circular,
+    /// chord or parallel evidence where available for reuse during solving and publication.
     pub(crate) fn prepare(
         &mut self,
         operation: CurveOperation2,
@@ -1783,6 +1909,8 @@ impl<'a> CornerCarrierPreparation2<'a> {
         Ok(())
     }
 
+    /// Borrow the prepared carrier or resolve the incident source on demand. Unsupported
+    /// materialized or retained Bézier cases carry the caller’s operation in the blocker.
     pub(crate) fn exact_carrier(
         &self,
         previous: bool,
@@ -1839,6 +1967,7 @@ impl<'a> CornerCarrierPreparation2<'a> {
         }
     }
 
+    /// Borrow the parallel only when preparation retained one in the evidence record.
     pub(crate) fn promoted_parallel(&self) -> Option<&crate::BezierParallelFragment2> {
         match &self.evidence {
             CornerCarrierEvidence2::Parallel(parallel) => Some(parallel),
@@ -1854,6 +1983,8 @@ impl<'a> CornerCarrierPreparation2<'a> {
     }
 }
 
+/// Evaluate the derivative scale at a strict interior scalar. On a regular range its
+/// sign relates increasing parallel traversal to increasing source traversal.
 pub(super) fn retained_parallel_range_scale_sign(
     parallel: &BezierParallel2,
     range: &CurveParameterRange2,
@@ -1868,6 +1999,8 @@ pub(super) fn retained_parallel_range_scale_sign(
     parallel.parallel_derivative_scale_sign(&parameter.into(), policy)
 }
 
+/// Split at certified singular events and compose the requested offset on each regular
+/// interval in traversal order. Reuse the selected final endpoint when present.
 pub(super) fn exact_offset_spans_from_retained_parallel_fragment(
     fragment: RetainedParallelOffsetFragmentRef2<'_>,
     distance: &Real,
@@ -1906,6 +2039,9 @@ pub(super) fn exact_offset_spans_from_retained_parallel_fragment(
     Ok(Classification::Decided(spans))
 }
 
+/// Compose a signed normal displacement on one regular incident range. The derivative
+/// scale and traversal determine the sign of the added distance. Partition the result
+/// at its own events and retain the endpoint constructions for subsequent joins.
 pub(super) fn exact_offset_span_from_regular_parallel_range(
     parallel: &BezierParallel2,
     range: &CurveParameterRange2,
@@ -2262,6 +2398,8 @@ pub(super) fn coalesced_algebraic_circle_offset_run(
     Ok((consumed > 1).then_some((coalesced, consumed)))
 }
 
+/// Evaluate an exact scalar directly. Keep the parallel and an isolated root together
+/// when the point is selected algebraically.
 pub(super) fn exact_parallel_point_evidence(
     parallel: &BezierParallel2,
     parameter: &BezierParameter2,
@@ -2277,6 +2415,8 @@ pub(super) fn exact_parallel_point_evidence(
     )))
 }
 
+/// Record the tangent at a Bézier parameter along with the original regular range.
+/// Its orientation combines the nonzero derivative scale with traversal reversal.
 pub(super) fn exact_parallel_endpoint_tangent(
     parallel: &BezierParallel2,
     source_parallel: &BezierParallel2,
@@ -2301,6 +2441,8 @@ pub(super) fn exact_parallel_endpoint_tangent(
     }))
 }
 
+/// Make one analytic parallel fragment per adjacent pair of ordered boundaries.
+/// Reverse both traversal and fragment order when requested.
 pub(super) fn exact_parallel_fragments(
     parallel: &BezierParallel2,
     boundaries: &[BezierParameter2],
@@ -2324,6 +2466,7 @@ pub(super) fn exact_parallel_fragments(
     fragments
 }
 
+/// Wrap a materialized offset curve in its local closed unit parameter interval.
 pub(super) fn materialized_offset_fragment(curve: BezierSubcurve2) -> BezierSplitFragment2 {
     BezierSplitFragment2::Materialized {
         start: BezierParameter2::Exact(Real::zero()),
@@ -2332,6 +2475,8 @@ pub(super) fn materialized_offset_fragment(curve: BezierSubcurve2) -> BezierSpli
     }
 }
 
+/// Publish a native line as an affine quadratic or decompose a directed arc into
+/// rational quadratic pieces. Preserve the original source end for join construction.
 pub(super) fn exact_offset_span_from_native_segment(
     source: &BezierSubcurve2,
     offset: &Segment2,
@@ -2399,6 +2544,8 @@ pub(super) fn exact_offset_span_from_native_segment(
     }))
 }
 
+/// Offset one source fragment or a certified contiguous run of a shared carrier.
+/// Return the number of input fragments consumed along with the resulting spans.
 pub(super) fn exact_offset_span_from_source_run(
     source_fragments: &[BezierSplitFragment2],
     fragment_index: usize,
@@ -2484,6 +2631,8 @@ pub(super) fn exact_offset_span_from_source_run(
     Ok(offset.map(|span| (span, consumed)))
 }
 
+/// Walk the boundary cyclically from a represented cut when one is needed for
+/// coalescing. Charge each consumed input run to its first output span.
 pub(super) fn exact_offset_span_runs_from_boundary_loop(
     boundary_loop: &CurveRegionBoundaryLoop2,
     distance: &Real,
@@ -2583,6 +2732,7 @@ pub(super) fn exact_offset_span_runs_from_boundary_loop(
     Ok(Classification::Decided(runs))
 }
 
+/// Use the directed line displacement or rotate the selected circle radius according to traversal.
 pub(super) fn native_segment_endpoint_tangent(segment: &Segment2, start: bool) -> (Real, Real) {
     match segment {
         Segment2::Line(line) => line.delta(),
@@ -2598,6 +2748,9 @@ pub(super) fn native_segment_endpoint_tangent(segment: &Segment2, start: bool) -
     }
 }
 
+/// Join consecutive offset spans using their incident directions and signed distance.
+/// An outer turn uses the requested round, bevel or limited miter join. An inward turn
+/// uses the intersection of the offset tangents through the inner miter construction.
 pub(super) fn append_exact_offset_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     previous: &ExactOffsetSpan2,

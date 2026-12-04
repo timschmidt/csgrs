@@ -66,6 +66,71 @@ pub(crate) fn represented_native_subcurve(
         .map(|curve| Some(if reversed { curve.reversed() } else { curve })))
 }
 
+/// A known affine line keeps its direction throughout its chart. Other fitted
+/// lines need one strictly monotone coordinate to rule out a reversal.
+pub(super) fn line_chart_has_consistent_traversal(
+    curve: &BezierSubcurve2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<bool>> {
+    let proof = match curve {
+        BezierSubcurve2::Quadratic(curve) if curve.retained_exact_line_image().is_some() => {
+            Classification::Decided(true)
+        }
+        BezierSubcurve2::Rational(curve) if curve.retained_exact_line_image().is_some() => {
+            Classification::Decided(true)
+        }
+        _ => curve.certified_injective_axis(&policy.strict_counterpart())?,
+    };
+    Ok(crate::policy::classification_after_work(proof))
+}
+
+/// For a fitted line, certify consistent traversal on the consumed parameter
+/// range. Reuse a unit-chart proof only inside its domain. Otherwise test
+/// a pole-free affine restriction enclosing both selected parameters. Its
+/// endpoints bound the proof domain; the caller retains the actual selections.
+pub(super) fn certify_retained_line_traversal(
+    source: &BezierSubcurve2,
+    start: &BezierParameter2,
+    end: &BezierParameter2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<()>> {
+    let strict = policy.strict_counterpart();
+    let lower = decided!(start.known_interval_with_policy(&strict)?, Ok);
+    let upper = decided!(end.known_interval_with_policy(&strict)?, Ok);
+    let a = lower.start();
+    let b = upper.end();
+    if matches!(
+        compare_reals(a, &Real::zero(), &strict),
+        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+    ) && matches!(
+        compare_reals(b, &Real::one(), &strict),
+        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less)
+    ) {
+        match line_chart_has_consistent_traversal(source, &strict)? {
+            Classification::Decided(true) => return Ok(Classification::Decided(())),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
+            Classification::Decided(false) | Classification::Uncertain(_) => {}
+        }
+    }
+    let trimmed = decided!(
+        crate::policy::classification_after_work(
+            source.subcurve_between_affine_exact(a, b, &strict)?
+        ),
+        Ok
+    );
+    Ok(
+        match line_chart_has_consistent_traversal(&trimmed, &strict)? {
+            Classification::Decided(true) => Classification::Decided(()),
+            Classification::Decided(false) => {
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            }
+            Classification::Uncertain(reason) => Classification::Uncertain(reason),
+        },
+    )
+}
+
 /// Recover a native primitive from retained endpoints, supporting geometry and traversal.
 /// Consumers requiring a simple directed segment must also certify injectivity.
 pub(crate) fn retained_native_fragment_segment(
@@ -107,6 +172,11 @@ pub(crate) fn retained_native_fragment_segment(
                         }
                     }
                 }
+            } else {
+                decided!(
+                    certify_retained_line_traversal(source_curve, start, end, policy)?,
+                    Ok
+                );
             }
             // Endpoint evaluation below reuses the selected root and source
             // image; it never samples or replaces the retained source chart.
@@ -214,6 +284,10 @@ pub(crate) fn native_endpoint(
 
 /// Recover a primitive image from a materialized Bézier, consulting retained
 /// line or circle evidence and then the supported line and conic recognizers.
+/// An exact endpoint-line fit certifies the complete image as a set. A consumer
+/// using its tangent throughout the span must also establish consistent traversal.
+/// An ordinary line-fit decline permits independent circle recognition. A resource
+/// failure in the fit stops that fallback.
 pub(crate) fn materialized_native_subcurve_segment(
     curve: &BezierSubcurve2,
     policy: &CurveContext,
@@ -226,22 +300,27 @@ pub(crate) fn materialized_native_subcurve_segment(
     if let BezierSubcurve2::RationalQuadratic(curve) = curve
         && curve.retained_circular_conic().is_some()
     {
-        return crate::arc_bezier::rational_quadratic_circular_arc(curve, policy).map(
-            |arc| match arc {
+        return crate::arc_bezier::rational_quadratic_circular_arc(curve, policy).map(|arc| {
+            match crate::policy::classification_after_work(arc) {
                 Classification::Decided(Some(arc)) => Classification::Decided(Segment2::Arc(arc)),
                 Classification::Decided(None) => {
                     Classification::Uncertain(UncertaintyReason::Unsupported)
                 }
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            },
-        );
+            }
+        });
     }
-    let line_blocker = match subcurve_fit_exact_line_image(curve, policy)? {
+    let fit =
+        crate::policy::classification_after_work(subcurve_fit_exact_line_image(curve, policy)?);
+    let line_blocker = match fit {
         Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
             return Ok(Classification::Decided(Segment2::Line(fit.line().clone())));
         }
         Classification::Decided(BezierLineImageFitRelation::NotLine) => {
             UncertaintyReason::Unsupported
+        }
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
         }
         // A line recognizer can decline zero or mixed-sign homogeneous
         // weights even when an independent circle certificate succeeds.
@@ -258,7 +337,7 @@ pub(crate) fn materialized_native_subcurve_segment(
             return Ok(Classification::Uncertain(line_blocker));
         }
     }?;
-    Ok(match arc {
+    Ok(match crate::policy::classification_after_work(arc) {
         Classification::Decided(Some(arc)) => Classification::Decided(Segment2::Arc(arc)),
         Classification::Decided(None) => Classification::Uncertain(line_blocker),
         Classification::Uncertain(reason) => Classification::Uncertain(reason),

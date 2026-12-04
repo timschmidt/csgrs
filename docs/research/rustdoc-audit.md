@@ -43819,19 +43819,105 @@ finding has since acquired a production repair. On the current revision all
 seven WASI algebraic tests passed, including the rootless middle row and
 the unresolved strict contraction bound under both policies.
 
+## Traversal on fitted lines and resource failures in primitive recognition
+
+Reviewed `crates/hypercurve/src/bezier_region/offset_spans.rs`, the native
+fragment recognizers in `bezier_region/native_fragments.rs`, the public
+`curve_native_segment.rs` consumer and the stroke integration target. The
+offset review covers source parameters, signed distances, stationary points,
+one-sided tangents, offset cusps, circular collapse and generated fragment
+reentry. Documented the six fields carrying an offset span between the offset
+and corner-edit owners. The remainder of `corner_edit.rs` and the surrounding
+region implementation still have independent review obligations.
+
+On the integrated revision, a unit-weight Bézier with horizontal controls
+at 0, 2, 1, 0 and 2 returned a single offset line. Its image covers the
+segment from 0 to 2, but its coordinate 12t³ − 18t² + 8t reverses at 1/3
+and 2/3. The normals on the three open intervals alternate. The regression
+checks all three branches in both directions and evaluates the generated
+curves again. A public round stroke of half-width two with butt caps covers
+the probes at x = −1 and 3 and excludes those at −2 and 4 on the source axis.
+
+The same source exposed a second error under restriction. The trim from
+1/4 to 3/4 returned a line from 17/16 to 15/16, although it also visits
+10/9 and 8/9. Reconstruction now requires a traversal proof covering the
+consumed interval before using the line between the selected endpoints.
+A unit-chart proof can serve its subranges. A tighter affine chart can
+certify a monotone piece of a retraced source. The tests cover the rejected
+trim and the accepted first quarter, forward and reversed, for retained
+Béziers and zero-distance parallels. Selected endpoint evidence stays on the
+original source. The certificate search can decline when an enclosing chart
+is too broad to prove monotonicity.
+
+A denied algebraic promotion also let primitive recognizers lose the first
+resource failure. Ordinary line-fit declines still allow the independent
+circle recognizer to recover a clockwise major arc from mixed weights.
+The resource regression checks both the native view and the offset operation,
+then retries and verifies the radius, direction and output endpoints.
+
+The all-feature Linux and minimal WASI private Rustdoc inventories both
+document all 100 authored declarations in
+`crates/hypercurve/src/bezier_region/offset_spans.rs`, seven in
+`crates/hypercurve/src/bezier_region/native_fragments.rs` and thirteen in
+`crates/hypercurve/src/curve_native_segment.rs`. The derived trait members
+are counted separately. The integration harness expansion retains documentation
+on all 24 authored functions in
+`crates/hypercurve/tests/hypercurve_curve_region_stroke.rs`. Across Hypercurve,
+5,102 host and 4,981 guest declarations still lack attached documentation,
+as do 78 and 73 explicit trait implementation members, respectively.
+
+The final Linux runs passed 97 Hypercurve cases: eight focused unit
+regressions, seven retained circular and algebraic clients, all 52 Bézier
+offset tests, all 19 stroke tests, nine native image tests and two native
+linear stroke contracts. Ran the three explicitly ignored stroke cases in
+release mode. Minimal WASI passed the same eight focused unit cases and
+both public regression probes. The host private HTML build and both private
+JSON builds passed with warnings denied. Affected library/test Clippy,
+workspace formatting, the ten scope tests and the tracked-path inventory
+passed. The inventory read all 4,649 paths, including 3,056 Rust files.
+Full CI and performance measurements were outside this focused run.
+
+## Whole-solver WASI qualification and coefficient budget history
+
+Reviewed the next three sections of `INTERVAL_REFACTOR_PROGRESS.md` against
+the 885, 237 and 1,795 payloads at evidence revisions `fac3d8dd4`,
+`fad081103` and `00380f685`. Verified their index rows and payload hashes.
+Each archived compiler inventory reports 1,511 direct guest tests, 17 native
+parents with 26 fresh guest calls, five native platform cases and two Horner
+comparisons covering 4,212 windows. Eight replay transcripts agree between
+compilers, with 15 emitted output records across 14 recorded calls.
+
+Checked both the narrowed-width and innermost-scope mutations across both
+compilers and targets. Recomputed the scoped coverage denominator from
+the 124 owner rows: 53,085 covered and 6,004 missed. The empty report and
+zero-executable-line case both exit with status 2. The historical 32-bit
+receipt saturated counts above the machine word ceiling. The present
+`coefficient_bit_budget` and `tensor_resultant_contract` suites passed all
+14 cases on Linux and WASI, including full-width diagnostic counts, outermost
+denial, denominator growth, cancellation in fused sums and retry.
+
+The following scalar replay section matches the 1,200 archived payloads at
+`b4dd312bf`. Matched the five original serialized values across all three
+compilers and checked the thirteen rejected substitutions on each. Both
+Horner variants preserved all six heap and allocation columns across 100
+workload and cache combinations. The cold tensor stack rose from 12,424
+bytes to 12,440 and 12,504 respectively. The targeted candidate grew the
+certification executable by 38,896 bytes. All five current native
+fresh-process replay tests passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 and 14 whole-solver WASI qualification, 18 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 2 and 14, tight fixed-point arithmetic hulls, 18 November 2026”.
 The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
 Reconcile the earlier grouped reviews and the remaining sibling modules.
 Continue the resource audit at mixed projection and orientation replay. Trace
 optional tangent-sign proofs, retained-range filters, and fallback after
 shared-component analysis in the rational and parallel-pair kernels.
 Check path topology split storage and shared report allocation. Trace cached optional region bounds and
-resource failures in line and arc recognition beneath the native dispatcher,
-including `materialized_native_subcurve_segment` and
-`retained_circular_component_on_range`. Check resource
+resource failures in `retained_circular_component_on_range` and the retained
+parallel endpoint and tangent fallbacks. Check whether a later unsupported
+fragment can displace an earlier resource failure in retained loop recognition. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Follow other consumers

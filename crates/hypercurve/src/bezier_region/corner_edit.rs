@@ -1690,11 +1690,20 @@ pub(super) fn curve_region_boundary_loop_from_native_material_contour(
         .without_arrangement_sources())
 }
 
+/// A traversal-contiguous piece of the offset boundary, together with the evidence
+/// needed to join it to the next piece. A collapsed circle can retain its location
+/// with an empty fragment list and no tangents.
 pub(super) struct ExactOffsetSpan2 {
+    /// Boundary pieces ordered along the offset traversal.
     pub(super) fragments: Vec<BezierSplitFragment2>,
+    /// Original corner at the end of the source span, used as the center of a round join.
     pub(super) source_end: CurvePoint2,
+    /// Start of the offset image, with its point construction when available.
     pub(super) offset_start: CurvePoint2,
+    /// End of the offset image to connect to the following span.
     pub(super) offset_end: CurvePoint2,
+    /// Outgoing traversal direction at the offset start when defined.
     pub(super) start_tangent: Option<CurveTangent2>,
+    /// Incoming traversal direction at the offset end when defined.
     pub(super) end_tangent: Option<CurveTangent2>,
 }

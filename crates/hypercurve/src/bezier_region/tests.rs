@@ -811,6 +811,82 @@ fn selected_fiber_line_image_fit_rejects_nonmonotone_subrange_excursions() {
     }
 }
 
+/// A line fit on the original chart cannot bound an arbitrary trim by its endpoints.
+/// The same source also has a monotone trim with an exactly recoverable line image.
+#[test]
+fn retained_line_reconstruction_checks_the_consumed_range() {
+    let source = RationalBezier2::try_new(
+        vec![p(0, 0), p(2, 0), p(1, 0), p(0, 0), p(2, 0)],
+        vec![Real::one(); 5],
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (a, b, expected) in [
+            (q(1, 4), q(3, 4), None),
+            (
+                Real::zero(),
+                q(1, 4),
+                Some((p(0, 0), Point2::new(q(17, 16), Real::zero()))),
+            ),
+        ] {
+            let range = BezierParameterRange2::new_validated(
+                BezierParameter2::Exact(a),
+                BezierParameter2::Exact(b),
+            );
+            let retained = BezierSplitFragment2::RetainedBezier {
+                source_curve: BezierSubcurve2::Rational(source.clone()),
+                reversed: false,
+                start: range.start().clone(),
+                end: range.end().clone(),
+                start_image: None,
+                end_image: None,
+            };
+            let parallel = BezierSplitFragment2::AnalyticParallel(
+                crate::BezierParallelFragment2::from_certified_range(
+                    source.parallel_left(Real::zero()).unwrap(),
+                    range,
+                    false,
+                ),
+            );
+            for fragment in [retained, parallel] {
+                for reversed in [false, true] {
+                    let fragment = if reversed {
+                        fragment.reversed().unwrap()
+                    } else {
+                        fragment.clone()
+                    };
+                    let expected = match expected.clone() {
+                        Some((start, end)) if reversed => Classification::Decided((end, start)),
+                        Some(points) => Classification::Decided(points),
+                        None => Classification::Uncertain(UncertaintyReason::Unsupported),
+                    };
+                    assert_eq!(
+                        retained_line_fragment_endpoints(&fragment, &policy).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        retained_native_fragment_segment(&fragment, &policy)
+                            .unwrap()
+                            .map(|segment| { (segment.start().clone(), segment.end().clone()) }),
+                        expected,
+                    );
+                    let curve = Curve2::from_retained_fragment(fragment);
+                    match expected {
+                        Classification::Decided((start, end)) => {
+                            let native = curve.native_segment().unwrap();
+                            assert_eq!(native.segment().start(), &start);
+                            assert_eq!(native.segment().end(), &end);
+                        }
+                        Classification::Uncertain(reason) => assert!(matches!(
+                            curve.native_segment(), Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == reason
+                        )),
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn material_component_reentry_shares_single_region_evidence() {
     let vertices = [p(0, 0), p(4, 0), p(4, 4), p(0, 4)];
@@ -1278,6 +1354,130 @@ fn boundary_tangent_does_not_assign_a_direction_to_a_stationary_endpoint() {
                 CurveTangent2::at_boundary_endpoint(&fragment, reversed, &policy).unwrap(),
                 Classification::Decided(_)
             ));
+        }
+    }
+}
+
+/// Mixed weights decline the line hull proof but admit a clockwise major circle.
+/// A denied promotion in the same operation must survive both the recognizer
+/// and its materialized offset consumer. A fresh budget recovers radius two.
+#[test]
+fn native_circle_fallback_preserves_exhaustion_and_recovers_the_major_arc() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let curve = BezierSubcurve2::RationalQuadratic(
+        RationalQuadraticBezier2::try_unit_end_weights(
+            p(1, 0),
+            p(1, 1),
+            p(0, 1),
+            -Real::from(2).sqrt().unwrap() * q(1, 2),
+        )
+        .unwrap(),
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let denied = with_budget(crate::WorkBudget::ZERO, || {
+            consume(crate::WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert!(matches!(
+                materialized_native_subcurve_segment(&curve, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                exact_offset_spans_from_materialized_curve(&curve, &Real::one(), &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            crate::WorkKind::AlgebraicPromotion
+        );
+        let Classification::Decided(Segment2::Arc(arc)) =
+            materialized_native_subcurve_segment(&curve, &policy).unwrap()
+        else {
+            panic!("expected a major arc");
+        };
+        assert_eq!(arc.center(), &p(0, 0));
+        assert_eq!(arc.radius_squared_ref(), &Real::one());
+        assert!(arc.is_clockwise());
+        let Classification::Decided(spans) =
+            exact_offset_spans_from_materialized_curve(&curve, &Real::one(), &policy).unwrap()
+        else {
+            panic!("expected the concentric offset");
+        };
+        let [span] = spans.as_slice() else {
+            panic!("expected one span");
+        };
+        assert_eq!(span.fragments.len(), 3);
+        assert_eq!(
+            span.offset_start.same_point(&p(2, 0).into(), &policy),
+            Classification::Decided(true)
+        );
+        assert_eq!(
+            span.offset_end.same_point(&p(0, 2).into(), &policy),
+            Classification::Decided(true)
+        );
+    }
+}
+
+/// The unit-weight quartic represents x(t) = 12t³ − 18t² + 8t on the x-axis.
+/// All controls lie between its endpoints. Its derivative changes sign at
+/// 1/3 and 2/3, so the middle third selects the opposite offset line.
+#[test]
+fn materialized_line_image_offset_preserves_both_normal_reversals() {
+    let source = RationalBezier2::try_new(
+        vec![p(0, 0), p(2, 0), p(1, 0), p(0, 0), p(2, 0)],
+        vec![Real::one(); 5],
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reverse in [false, true] {
+            let curve = BezierSubcurve2::Rational(if reverse {
+                source.reversed()
+            } else {
+                source.clone()
+            });
+            let Classification::Decided(Segment2::Line(line)) =
+                materialized_native_subcurve_segment(&curve, &policy).unwrap()
+            else {
+                panic!("the full image is a segment");
+            };
+            assert_eq!(line.start(), curve.start());
+            assert_eq!(line.end(), curve.end());
+            let Classification::Decided(spans) =
+                exact_offset_spans_from_materialized_curve(&curve, &Real::one(), &policy).unwrap()
+            else {
+                panic!("expected three regular offset branches");
+            };
+            assert_eq!(spans.len(), 3);
+            let xs = [Real::zero(), q(10, 9), q(8, 9), Real::from(2)];
+            for (i, span) in spans.iter().enumerate() {
+                let (start, end) = if reverse { (3 - i, 2 - i) } else { (i, i + 1) };
+                let y = Real::from(if (i == 1) ^ reverse { -1 } else { 1 });
+                let [fragment] = span.fragments.as_slice() else {
+                    panic!("expected one regular interval");
+                };
+                let midpoint = [q(1, 6), q(1, 2), q(5, 6)];
+                let mid_x = [q(8, 9), Real::one(), q(10, 9)];
+                let curve = Curve2::from_retained_fragment(fragment.clone());
+                let middle = curve
+                    .point_at_with_policy(&midpoint[i].clone().into(), &policy)
+                    .unwrap();
+                assert_eq!(middle.certainty, CurveCertainty::Certified);
+                let expected =
+                    Point2::new(mid_x[if reverse { 2 - i } else { i }].clone(), y.clone());
+                assert_eq!(
+                    middle.value.same_point(&expected.into(), &policy),
+                    Classification::Decided(true)
+                );
+                for (point, x) in [
+                    (&span.offset_start, &xs[start]),
+                    (&span.offset_end, &xs[end]),
+                ] {
+                    let expected = CurvePoint2::from(Point2::new(x.clone(), y.clone()));
+                    assert_eq!(
+                        point.same_point(&expected, &policy),
+                        Classification::Decided(true)
+                    );
+                }
+            }
         }
     }
 }

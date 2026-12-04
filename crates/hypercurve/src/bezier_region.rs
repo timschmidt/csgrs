@@ -6672,8 +6672,8 @@ fn retained_line_loop_to_contour(
 /// line-contour topology only through exact construction evidence, not by
 /// sampling isolating intervals. The native fit certificate proves every
 /// control point lies on the endpoint segment, preserving the exact
-/// object/predicate split while allowing non-affine parameterizations whose
-/// image is still exactly one line segment.
+/// object/predicate split. A retained trim and a parallel additionally prove
+/// consistent traversal over their consumed range before using its endpoints.
 fn retained_line_fragment_endpoints(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -6714,6 +6714,15 @@ fn retained_line_fragment_endpoints(
                     return Ok(Classification::Uncertain(reason));
                 }
             }
+            decided!(
+                native_fragments::certify_retained_line_traversal(
+                    source_curve,
+                    start,
+                    end,
+                    policy
+                )?,
+                Ok
+            );
             let start = decided!(
                 retained_bezier_endpoint_point(start, start_image.as_ref(), source_curve, policy,),
                 Ok
@@ -6730,17 +6739,14 @@ fn retained_line_fragment_endpoints(
             Ok(Classification::Decided(points))
         }
         BezierSplitFragment2::AnalyticParallel(fragment) => {
-            let relation = match fragment.parallel().source() {
-                crate::BezierParallelSource2::Quadratic(source) => {
-                    source.fit_exact_line_image_with_policy(policy)?
+            let source = match fragment.parallel().source() {
+                BezierParallelSource2::Quadratic(curve) => {
+                    BezierSubcurve2::Quadratic(curve.clone())
                 }
-                crate::BezierParallelSource2::Cubic(source) => {
-                    source.fit_exact_line_image_with_policy(policy)?
-                }
-                crate::BezierParallelSource2::Rational(source) => {
-                    source.fit_exact_line_image_with_policy(policy)?
-                }
+                BezierParallelSource2::Cubic(curve) => BezierSubcurve2::Cubic(curve.clone()),
+                BezierParallelSource2::Rational(curve) => BezierSubcurve2::Rational(curve.clone()),
             };
+            let relation = subcurve_fit_exact_line_image(&source, policy)?;
             match relation {
                 Classification::Decided(BezierLineImageFitRelation::Fit(_)) => {}
                 Classification::Decided(BezierLineImageFitRelation::NotLine) => {
@@ -6753,6 +6759,15 @@ fn retained_line_fragment_endpoints(
             let Some((start_parameter, end_parameter)) = fragment.range().scalar_endpoints() else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
             };
+            decided!(
+                native_fragments::certify_retained_line_traversal(
+                    &source,
+                    fragment.range().start(),
+                    fragment.range().end(),
+                    policy,
+                )?,
+                Ok
+            );
             let start = decided!(
                 fragment
                     .parallel()

@@ -1,15 +1,12 @@
 //! Source-bound proofs of complete native line and circular-arc images.
 
-use std::cmp::Ordering;
-
 use crate::bezier_region::{
     materialized_native_subcurve_segment, native_endpoint, retained_native_fragment_segment,
 };
 use crate::policy::resolve_certified_operation;
 use crate::{
-    BezierParallelSource2, BezierParameter2, BezierSplitFragment2, BezierSubcurve2, Classification,
-    Curve2, CurveContext, CurveGeometry2, CurveOperation2, CurveResult, ExactCurveError,
-    ExactCurveResult, Real, Segment2, UncertaintyReason,
+    BezierSplitFragment2, BezierSubcurve2, Classification, Curve2, CurveContext, CurveGeometry2,
+    CurveOperation2, CurveResult, ExactCurveError, ExactCurveResult, Segment2, UncertaintyReason,
 };
 
 /// A proved native segment image that retains its exact source curve.
@@ -52,9 +49,9 @@ impl Curve2 {
     /// Native line/arc carriers return directly. A recognized single Bezier
     /// span, retained chord, regular line parallel, or supported selected
     /// restriction reuses the shared exact native-image proof. Restricted
-    /// Bezier sources additionally need a certified injective unit image and
-    /// range containment; a support fit alone cannot justify replacing a
-    /// nonmonotone trim by the segment between its endpoints.
+    /// lines require a traversal proof covering the selected range. A retained
+    /// Bézier can use a monotone subrange of a retraced source. A retained
+    /// circular chart supplies its orientation only within its certified domain.
     ///
     /// Proof search is strict even inside an ambient approximate scope. A
     /// missing representation or sufficient traversal proof is an unsupported
@@ -159,76 +156,16 @@ fn certified_native_span_segment(
     }
 }
 
-/// Check the selected endpoints against the unit chart before reusing its injectivity certificate.
-fn source_interval_certificate(
-    source: &BezierSubcurve2,
-    start: &BezierParameter2,
-    end: &BezierParameter2,
-    policy: &CurveContext,
-) -> CurveResult<Classification<()>> {
-    for (lower, upper) in [
-        (&BezierParameter2::Exact(Real::zero()), start),
-        (end, &BezierParameter2::Exact(Real::one())),
-    ] {
-        match lower.cmp_by_refinement_with_policy(upper, policy)? {
-            Classification::Decided(Ordering::Less | Ordering::Equal) => {}
-            Classification::Decided(Ordering::Greater) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-    }
-    Ok(match source.certified_injective_image(policy)? {
-        Classification::Decided(true) => Classification::Decided(()),
-        Classification::Decided(false) => Classification::Uncertain(UncertaintyReason::Unsupported),
-        Classification::Uncertain(reason) => Classification::Uncertain(reason),
-    })
-}
-
 /// Rebuild an oriented segment from the fragment and its endpoint evidence.
 /// Each retained family supplies its own range or traversal checks.
 fn certified_fragment_segment(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Segment2>> {
-    let range_proof = match fragment {
-        BezierSplitFragment2::Polynomial(_) => {
-            return Ok(Classification::Uncertain(
-                crate::UncertaintyReason::Unsupported,
-            ));
-        }
+    match fragment {
         BezierSplitFragment2::Materialized { curve, .. } => {
-            return certified_native_span_segment(curve, policy);
+            certified_native_span_segment(curve, policy)
         }
-        BezierSplitFragment2::RetainedBezier {
-            source_curve,
-            start,
-            end,
-            ..
-        } => source_interval_certificate(source_curve, start, end, policy)?,
-        BezierSplitFragment2::AnalyticParallel(fragment) => {
-            let source = match fragment.parallel().source() {
-                BezierParallelSource2::Quadratic(curve) => {
-                    BezierSubcurve2::Quadratic(curve.clone())
-                }
-                BezierParallelSource2::Cubic(curve) => BezierSubcurve2::Cubic(curve.clone()),
-                BezierParallelSource2::Rational(curve) => BezierSubcurve2::Rational(curve.clone()),
-            };
-            source_interval_certificate(
-                &source,
-                fragment.range().start(),
-                fragment.range().end(),
-                policy,
-            )?
-        }
-        // A chord's defining carrier is exactly the complete segment. The
-        // selected-fiber native helper owns its range and monotonicity proof.
-        BezierSplitFragment2::AlgebraicChord(_)
-        | BezierSplitFragment2::SelectedFiber(_)
-        | BezierSplitFragment2::AlgebraicCuspSemicircle(_) => Classification::Decided(()),
-    };
-    match range_proof {
-        Classification::Decided(()) => retained_native_fragment_segment(fragment, policy),
-        Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+        _ => retained_native_fragment_segment(fragment, policy),
     }
 }

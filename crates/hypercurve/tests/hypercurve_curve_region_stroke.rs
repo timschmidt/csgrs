@@ -1,3 +1,5 @@
+//! Public stroke contracts for cap extent, joins, source singularities and policy receipts.
+
 mod support;
 use hypercurve::CurveFamily2;
 
@@ -7,26 +9,32 @@ use hypercurve::{
     PredicatePolicy, QuadraticBezier2, RationalBezier2, Real, RegionPointLocation,
 };
 
+/// Construct an exact integer coordinate or stroke dimension.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a reduced rational fixture value. All denominators in these tests are nonzero.
 fn q(numerator: i32, denominator: i32) -> Real {
     (s(numerator) / s(denominator)).unwrap()
 }
 
+/// Build a represented planar point from exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Build a directed path segment from two distinct integer-coordinate endpoints.
 fn line(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> Curve2 {
     Curve2::from(LineSeg2::try_new(p(start_x, start_y), p(end_x, end_y)).unwrap())
 }
 
+/// Classify a represented point in a completed stroke using the public region query.
 fn location(region: &CurveRegion2, point: Point2) -> RegionPointLocation {
     region.classify_point(&point.clone().into()).unwrap()
 }
 
+/// Distinguish butt, round and square caps at rational points beyond the ends of a horizontal line.
 #[test]
 fn exact_path_stroke_cap_styles_have_their_defined_extent() {
     let path = CurvePath2::try_new(vec![line(0, 0, 4, 0)]).unwrap();
@@ -64,6 +72,7 @@ fn exact_path_stroke_cap_styles_have_their_defined_extent() {
     );
 }
 
+/// Distinguish bevel, round and miter joins with two points outside a right-angle turn.
 #[test]
 fn exact_path_stroke_corner_styles_share_the_region_offset_solver() {
     let path = CurvePath2::try_new(vec![line(0, 0, 4, 0), line(4, 0, 4, 4)]).unwrap();
@@ -88,6 +97,7 @@ fn exact_path_stroke_corner_styles_share_the_region_offset_solver() {
     assert_eq!(location(&miter, miter_only), RegionPointLocation::Inside);
 }
 
+/// Check material beyond a reversal for each join convention and beyond both turns of a closed retraced line.
 #[test]
 fn exact_path_stroke_regularizes_a_parallel_reversal_corner() {
     let path = CurvePath2::try_new(vec![line(0, 0, 2, 0), line(2, 0, 1, 0)]).unwrap();
@@ -133,6 +143,36 @@ fn exact_path_stroke_regularizes_a_parallel_reversal_corner() {
     );
 }
 
+/// A fitted segment with two internal reversals has round turns at x=10/9 and 8/9.
+/// At half-width two the turns extend beyond both butt ends of the authored curve.
+#[test]
+fn round_turns_on_a_retraced_bezier_extend_beyond_its_butt_caps() {
+    let source = RationalBezier2::try_new(
+        vec![p(0, 0), p(2, 0), p(1, 0), p(0, 0), p(2, 0)],
+        vec![Real::one(); 5],
+    )
+    .unwrap();
+    let path = CurvePath2::try_new(vec![source.into()]).unwrap();
+    let stroke = crate::support::under(&PredicatePolicy::STRICT, || {
+        CurveRegion2::stroke_path(&path, s(2), &OffsetCornerStyle2::Round, OffsetCap::Butt)
+    })
+    .unwrap();
+    assert_eq!(stroke.certainty, CurveCertainty::Certified);
+    for x in [-1, 3] {
+        assert_eq!(
+            location(&stroke.value, p(x, 0)),
+            RegionPointLocation::Inside
+        );
+    }
+    for x in [-2, 4] {
+        assert_eq!(
+            location(&stroke.value, p(x, 0)),
+            RegionPointLocation::Outside
+        );
+    }
+}
+
+/// A collinear split adds no corner. The two constructed strokes have empty regularized symmetric difference.
 #[test]
 fn exact_path_stroke_is_invariant_to_a_collinear_partition() {
     let stroke = |path: CurvePath2| {
@@ -145,6 +185,7 @@ fn exact_path_stroke_is_invariant_to_a_collinear_partition() {
     assert!(symmetric_difference.is_empty());
 }
 
+/// Check invalid nonpositive widths and the policy-specific outcome when a width cannot be separated from zero.
 #[test]
 fn path_stroke_requires_a_policy_positive_half_width() {
     let path = CurvePath2::try_new(vec![line(0, 0, 4, 0)]).unwrap();
@@ -191,6 +232,7 @@ fn path_stroke_requires_a_policy_positive_half_width() {
     ));
 }
 
+/// A strict stroke of crossing segments includes their crossing in the material interior.
 #[test]
 fn self_crossing_source_is_regularized_instead_of_rejected() {
     let path =
@@ -207,6 +249,7 @@ fn self_crossing_source_is_regularized_instead_of_rejected() {
     );
 }
 
+/// All three cap styles produce the same closed-square stroke, including its center hole.
 #[test]
 fn closed_path_stroke_is_cyclic_and_does_not_apply_caps() {
     let path = CurvePath2::try_new(vec![
@@ -228,6 +271,7 @@ fn closed_path_stroke_is_cyclic_and_does_not_apply_caps() {
     );
 }
 
+/// At half-width equal to the source radius the inner semicircle collapses. Check the surviving stroke under strict policy.
 #[test]
 fn exact_path_stroke_handles_an_arc_parallel_radius_collapse() {
     let path = CurvePath2::try_new(vec![Curve2::from(
@@ -249,6 +293,7 @@ fn exact_path_stroke_handles_an_arc_parallel_radius_collapse() {
     );
 }
 
+/// Probe the circular endpoint in its oriented tangent frame to distinguish butt, round and square caps.
 #[test]
 fn curved_endpoint_caps_use_the_exact_one_sided_tangent() {
     let path = CurvePath2::try_new(vec![Curve2::from(
@@ -278,6 +323,7 @@ fn curved_endpoint_caps_use_the_exact_one_sided_tangent() {
     );
 }
 
+/// Check the square extension at either end of a straight quadratic whose first derivative vanishes there.
 #[test]
 fn square_cap_uses_the_first_nonzero_endpoint_derivative() {
     let start_singular = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
@@ -317,6 +363,7 @@ fn square_cap_uses_the_first_nonzero_endpoint_derivative() {
     );
 }
 
+/// Reverse the cusp (u²,u³) and check the cap on both source traversals using exact inside and outside points.
 #[test]
 fn nonlinear_source_cusp_endpoint_uses_its_exact_one_sided_frame() {
     // P(u)=(u^2,u^3) has a nonlinear source cusp at its first endpoint.
@@ -375,6 +422,7 @@ fn nonlinear_source_cusp_endpoint_uses_its_exact_one_sided_frame() {
     }
 }
 
+/// Compare strict and approximate-policy stroke values and inspect the boundary for a retained analytic parallel.
 #[test]
 fn nonlinear_path_stroke_retains_exact_parallels_under_both_policies() {
     let path = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
@@ -412,6 +460,7 @@ fn nonlinear_path_stroke_retains_exact_parallels_under_both_policies() {
 
 #[test]
 #[ignore = "long exact end-to-end source-cusp regression; run explicitly in release mode"]
+/// The two incident branches of the semicubical cusp at u=1/2 have opposite one-sided tangents. Check their regularized stroke.
 fn exact_path_stroke_splits_an_interior_source_cusp() {
     // P(u) = ((2u - 1)^2, (2u - 1)^3).  Both first derivatives vanish at
     // u=1/2, while the two regular incident branches have exact opposite
@@ -465,6 +514,7 @@ fn exact_path_stroke_splits_an_interior_source_cusp() {
 
 #[test]
 #[ignore = "long exact degree-four end-to-end regression; about 24 seconds in release mode"]
+/// Exercise a quartic with a double tangent zero. Its two incident intervals share a normal sheet at the stationary point.
 fn exact_path_stroke_preserves_an_even_multiplicity_stationary_source() {
     // With s=2u-1, P(u)=(s^3,s^4) has P'(u)=s^2(6,8s).
     // The common hodograph factor has even multiplicity, so the two regular
@@ -523,6 +573,7 @@ fn exact_path_stroke_preserves_an_even_multiplicity_stationary_source() {
 
 #[test]
 #[ignore = "long exact rational-cusp end-to-end regression; run explicitly in release mode"]
+/// Reparameterize the semicubical cusp by u/(2−u), moving its stationary parameter to 2/3 while retaining the same geometric branches.
 fn exact_path_stroke_splits_a_nonuniform_rational_source_cusp() {
     // These controls and weights are the projective reparameterization
     // t=u/(2-u) of P(t)=((2t-1)^2,(2t-1)^3). The geometric cusp is unchanged,
@@ -577,6 +628,7 @@ fn exact_path_stroke_splits_a_nonuniform_rational_source_cusp() {
     }
 }
 
+/// Verify policy agreement and retained analytic boundary pieces after decomposition of a rational spline path.
 #[test]
 fn rational_nurbs_path_stroke_retains_exact_parallels_under_both_policies() {
     let curve = Curve2::try_nurbs(
@@ -606,6 +658,7 @@ fn rational_nurbs_path_stroke_retains_exact_parallels_under_both_policies() {
     }));
 }
 
+/// Exercise unresolved endpoint connectivity and check the inherited terminal receipt when querying the completed stroke.
 #[test]
 fn path_stroke_obeys_the_approximate_512_connectivity_terminal() {
     let (left_form, right_form) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -664,6 +717,7 @@ fn path_stroke_obeys_the_approximate_512_connectivity_terminal() {
     }
 }
 
+/// Exercise unresolved cyclic closure and require the approximation receipt when the terminal permits construction.
 #[test]
 fn path_stroke_obeys_the_approximate_512_closure_terminal() {
     let (left_form, right_form) = support::terminally_equal_pair(Real::pi() + Real::e());
