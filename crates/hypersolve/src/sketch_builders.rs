@@ -3,14 +3,10 @@
 //! Each builder appends one constraint and requires an available 32-bit constraint handle.
 //! [`SketchSolveProblem::check_capacity`] checks a batch size before construction.
 //!
-//! These builders are a semantic layer over [`SketchSolveProblem`]. They record
-//! whether a relation is incidence, distance, or orientation before lowering to
-//! generic residuals, so exact replay can later choose the correct proof
-//! package. This follows the exact-geometric-computation model:
-//! the builder creates proof obligations, but certification remains the trust
-//! boundary. The family split mirrors geometric-constraint-solver practice as
-//! used by geometric constraint solvers, while the
-//! public entity names are SolveSpaceLib-compatible reference vocabulary.
+//! Builders store the supplied handles and values as active, driving constraints.
+//! Each returns the new handle together with its source payload, family and expected
+//! lowering strategy. Lowering resolves the handles and generates residual rows.
+//! Candidate certification checks those rows at the proposed parameter values.
 
 use hyperreal::Real;
 
@@ -665,9 +661,9 @@ pub mod tangency {
 pub mod incidence {
     use super::*;
 
-    /// Retain [`SketchSolveProblem::add_points_coincident`] as an active incidence relation. The
-    /// report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::CoordinateEquality`] strategy.
+    /// Require equal coordinates for two points of the same dimension. Lowering emits one equality
+    /// per coordinate. See [`SketchSolveProblem::add_points_coincident`] and
+    /// [`SketchResidualStrategy::CoordinateEquality`].
     pub fn points_coincident(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -891,9 +887,10 @@ pub mod incidence {
 pub mod distance {
     use super::*;
 
-    /// Retain [`SketchSolveProblem::add_point_point_distance`] as an active distance relation. The
-    /// report identifies the source handle, operands and [`SketchResidualStrategy::SquaredDistance`]
-    /// strategy.
+    /// Compare the squared separation of two points with the squared distance scalar. Either
+    /// scalar sign yields the same equality. A sign requirement needs its own constraint. See
+    /// [`SketchSolveProblem::add_point_point_distance`] and
+    /// [`SketchResidualStrategy::SquaredDistance`].
     pub fn point_point_distance(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -911,9 +908,10 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_point_point_distance_range`] as an active distance relation.
-    /// The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::BoundedSquaredDistance`] strategy.
+    /// Bound the separation of two points of equal dimension. Lowering checks nonnegative, ordered
+    /// bounds before emitting the inclusive squared-distance rows. Omitting both bounds leaves a
+    /// reference-only row. See [`SketchSolveProblem::add_point_point_distance_range`] and
+    /// [`SketchResidualStrategy::BoundedSquaredDistance`].
     pub fn point_point_distance_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -932,9 +930,11 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_projected_point_point_distance_range`] as an active distance
-    /// relation. The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::BoundedSquaredProjectedDistance`] strategy.
+    /// Bound the distance between two spatial points after projection into the workplane. Finite
+    /// bounds generate a unit-frame guard and inclusive squared comparisons. With no bounds the
+    /// resolved relation has no equation. See
+    /// [`SketchSolveProblem::add_projected_point_point_distance_range`] and
+    /// [`SketchResidualStrategy::BoundedSquaredProjectedDistance`].
     pub fn projected_point_point_distance_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -960,9 +960,10 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_projected_point_point_distance`] as an active distance
-    /// relation. The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::SquaredProjectedDistance`] strategy.
+    /// Compare squared point separation in workplane coordinates with the squared distance scalar.
+    /// The unit-frame row accompanies the metric row. Separation along the frame normal is
+    /// unrestricted. See [`SketchSolveProblem::add_projected_point_point_distance`] and
+    /// [`SketchResidualStrategy::SquaredProjectedDistance`].
     pub fn projected_point_point_distance(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -986,9 +987,10 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_projected_point_radius_equality3`] as an active distance
-    /// relation. The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::SquaredProjectedPointRadiusEquality`] strategy.
+    /// Compare the squared projected point separation with the squared radius of a planar circle
+    /// or arc. The metric row ignores the sign of the radius and the selection of arc endpoints.
+    /// See [`SketchSolveProblem::add_projected_point_radius_equality3`] and
+    /// [`SketchResidualStrategy::SquaredProjectedPointRadiusEquality`].
     pub fn projected_point_radius_equality3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1037,9 +1039,10 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_projected_equal_point_point_distances3`] as an active distance
-    /// relation. The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::SquaredProjectedEqualPointPointDistances`] strategy.
+    /// Compare two squared point-pair distances in the same workplane. A unit-quaternion row
+    /// guards the two projected measurements. See
+    /// [`SketchSolveProblem::add_projected_equal_point_point_distances3`] and
+    /// [`SketchResidualStrategy::SquaredProjectedEqualPointPointDistances`].
     pub fn projected_equal_point_point_distances3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1117,9 +1120,10 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchSolveProblem::add_equal_length_lines2`] as an active distance constraint. The
-    /// report retains its operands, source handle and
-    /// [`SketchResidualStrategy::SquaredLineLengthEquality`] strategy.
+    /// Require equal squared lengths of two planar segments using their endpoint displacements.
+    /// Construction preflight checks segment degeneracy separately. See
+    /// [`SketchSolveProblem::add_equal_length_lines2`] and
+    /// [`SketchResidualStrategy::SquaredLineLengthEquality`].
     pub fn equal_length_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1319,8 +1323,9 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchSolveProblem::add_equal_radius2`] as an active distance constraint. The report
-    /// retains its operands, source handle and [`SketchResidualStrategy::RadiusEquality`] strategy.
+    /// Equate the signed radius parameters of two planar circles or arcs. Lowering subtracts the
+    /// parameters. Positivity and incidence require separate obligations. See
+    /// [`SketchSolveProblem::add_equal_radius2`] and [`SketchResidualStrategy::RadiusEquality`].
     pub fn equal_radius2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1337,8 +1342,9 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchSolveProblem::add_concentric2`] as an active distance constraint. The report
-    /// retains its operands, source handle and [`SketchResidualStrategy::Concentricity`] strategy.
+    /// Equate both center coordinates of two planar circles or arcs. Their radii and endpoint
+    /// selections are independent of these two rows. See [`SketchSolveProblem::add_concentric2`]
+    /// and [`SketchResidualStrategy::Concentricity`].
     pub fn concentric2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1355,9 +1361,10 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchSolveProblem::add_projected_point_concentric3`] as an active distance
-    /// constraint. The report retains its operands, source handle and
-    /// [`SketchResidualStrategy::ProjectedConcentricity`] strategy.
+    /// Equate the projected spatial point with a planar circle or arc center in workplane
+    /// coordinates. Radius and arc endpoints do not enter the center equations. See
+    /// [`SketchSolveProblem::add_projected_point_concentric3`] and
+    /// [`SketchResidualStrategy::ProjectedConcentricity`].
     pub fn projected_point_concentric3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1379,9 +1386,10 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_projected_equal_length_lines3`] as an active distance
-    /// relation. The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::SquaredProjectedLineLengthEquality`] strategy.
+    /// Require two segments to have the same squared length after projection into a unit
+    /// workplane. Their spatial lengths may differ. See
+    /// [`SketchSolveProblem::add_projected_equal_length_lines3`] and
+    /// [`SketchResidualStrategy::SquaredProjectedLineLengthEquality`].
     pub fn projected_equal_length_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1399,9 +1407,10 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_projected_line_radius_equality3`] as an active distance
-    /// relation. The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::SquaredProjectedLineRadiusEquality`] strategy.
+    /// Compare the squared length of a projected segment with the squared radius of a planar
+    /// circle or arc. Lowering checks the unit frame. The metric alone admits either radius sign.
+    /// See [`SketchSolveProblem::add_projected_line_radius_equality3`] and
+    /// [`SketchResidualStrategy::SquaredProjectedLineRadiusEquality`].
     pub fn projected_line_radius_equality3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1423,9 +1432,11 @@ pub mod distance {
         }
     }
 
-    /// Retain [`SketchSolveProblem::add_projected_line_length_range3`] as an active distance relation.
-    /// The report identifies the source handle, operands and
-    /// [`SketchResidualStrategy::BoundedSquaredProjectedLineLength`] strategy.
+    /// Bound the length of a spatial segment in workplane coordinates. Present bounds guard the
+    /// frame and give inclusive squared inequalities. Omitting both bounds validates the
+    /// references without adding a metric row. See
+    /// [`SketchSolveProblem::add_projected_line_length_range3`] and
+    /// [`SketchResidualStrategy::BoundedSquaredProjectedLineLength`].
     pub fn projected_line_length_range3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1645,9 +1656,9 @@ pub mod distance {
 pub mod orientation {
     use super::*;
 
-    /// Record [`SketchSolveProblem::add_horizontal`] as an active orientation constraint. The report
-    /// retains its operands, source handle and [`SketchResidualStrategy::CoordinateEquality`]
-    /// strategy.
+    /// Equate the y coordinates of the endpoints of a planar segment. Preflight checks segment
+    /// degeneracy separately. See [`SketchSolveProblem::add_horizontal`] and
+    /// [`SketchResidualStrategy::CoordinateEquality`].
     pub fn horizontal(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1663,9 +1674,9 @@ pub mod orientation {
         }
     }
 
-    /// Record [`SketchSolveProblem::add_vertical`] as an active orientation constraint. The report
-    /// retains its operands, source handle and [`SketchResidualStrategy::CoordinateEquality`]
-    /// strategy.
+    /// Equate the x coordinates of the endpoints of a planar segment. Preflight checks segment
+    /// degeneracy separately. See [`SketchSolveProblem::add_vertical`] and
+    /// [`SketchResidualStrategy::CoordinateEquality`].
     pub fn vertical(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1934,8 +1945,9 @@ pub mod symmetry {
 pub mod ranges {
     use super::*;
 
-    /// Retain the [scalar relation](SketchConstraintKind::ParameterRange) and return its handle,
-    /// source operands and lowering strategy.
+    /// Register inclusive bounds on candidate values of one parameter. Lowering emits an
+    /// inequality for each supplied bound. With both absent and the handle resolved,
+    /// it records a reference-only row. See [the range payload](SketchConstraintKind::ParameterRange).
     pub fn parameter_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1957,8 +1969,9 @@ pub mod ranges {
         }
     }
 
-    /// Retain the [scalar relation](SketchConstraintKind::ParameterOrdering) and return its handle,
-    /// source operands and lowering strategy.
+    /// Require the candidate value of `upper` to be at least that of `lower`.
+    /// The [ordering payload](SketchConstraintKind::ParameterOrdering) retains both handles
+    /// even if lowering later reports a missing parameter.
     pub fn parameter_ordering(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1975,8 +1988,9 @@ pub mod ranges {
         }
     }
 
-    /// Retain the [scalar relation](SketchConstraintKind::ParameterMargin) and return its handle,
-    /// source operands and lowering strategy.
+    /// Require `upper - lower >= margin` on candidate bindings. Lowering checks the
+    /// retained margin before emitting the inequality. A negative or unresolved margin
+    /// produces a [bound diagnostic](SketchConstraintKind::ParameterMargin).
     pub fn parameter_margin(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2003,8 +2017,9 @@ pub mod ranges {
 pub mod objective {
     use super::*;
 
-    /// Retain the [scalar relation](SketchConstraintKind::StayNearParameter) and return its handle,
-    /// source operands and lowering strategy.
+    /// Register a weighted objective whose residual is `parameter - target`.
+    /// Candidate certification checks that residual for zero independently of the
+    /// weight. See [the objective payload](SketchConstraintKind::StayNearParameter).
     pub fn stay_near_parameter(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

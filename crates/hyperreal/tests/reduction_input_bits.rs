@@ -2,6 +2,7 @@
 use hyperreal::{ExactDyadicLine2, Rational};
 use num::BigInt;
 
+/// Canonical integers and fractions require zero reduction width even for a 1,025-bit magnitude.
 #[test]
 fn canonical_parts_need_no_reduction_regardless_of_size_or_sign() {
     for value in [
@@ -14,6 +15,9 @@ fn canonical_parts_need_no_reduction_regardless_of_size_or_sign() {
     }
 }
 
+/// Intersect signed dyadic lines at x = ±3. Probing the 7- or 98-bit raw
+/// ratio through an alias preserves its width before and after canonicalization.
+/// With tracing enabled, only the first canonical read records a reduction.
 #[test]
 fn generated_coordinate_width_is_available_before_and_after_reduction() {
     for span in [6., 281_474_976_710_662.] {

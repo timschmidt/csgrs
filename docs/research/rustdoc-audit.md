@@ -43975,18 +43975,251 @@ stable report reached 4,930/4,963 lines and 9,944/10,405 regions. Nightly
 added one covered branch. All four current rational/dyadic periodic
 refinement tests passed on Linux.
 
+## Circular parallel incidence and PH offset publication
+
+Reviewed the three circle methods in
+`crates/hypercurve/src/bezier_offset/parallel/circular_incidence.rs`,
+the complete unit-chart PH construction and cache regression in
+`crates/hypercurve/src/bezier_offset/parallel/pythagorean_hodograph.rs`,
+and the eight circle fixtures and their helpers in
+`crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs`.
+Traced circle recognition through unit-domain rational materialization,
+circle incidence and the Boolean parallel/line pair. P4, P6 and P19 govern
+the cached result, typed refusal and reuse of exact source parameters.
+
+- At `176ece8ed`, rational component recognition on a unit quarter-circle
+  with left offset 1/2 lost an already-denied promotion. The regression also
+  failed at the concentric curve constructor after the first consumer repair.
+  Both policies now return the work blocker. Retry evaluates to (1/2, 0)
+  at parameter zero and proves that a radius-1/2 circle centered at (3, 0)
+  has no contacts.
+- A rational tangency immediately below a selected algebraic trim actually
+  exhausts root refinement with zero budget. The existing general incidence
+  query already preserved that failure. The regression now also checks the
+  circular shortcut's own reason, before fallback or scope exit. A larger
+  budget certifies the empty contact set. Positive boundary incidence,
+  clockwise/reversed traversal, negative gauges, stationary charts,
+  extension, collapse and coincidence retain their earlier fixtures.
+- The public PH query on a straight segment also lost a work denial, without
+  going through the circle shortcut. The cache regression checks both
+  source-wide speed and distance-specific offset slots before and after a
+  denied call, cold and warm. A fresh call translates (0, 0)–(2, 0) up one
+  unit with speed 2. The parabola (2t, t²) instead records a completed
+  decline because 4 + 4t² has no polynomial square root.
+- Resource failures returned by optional recognition now stop its consumer.
+  An ordinary decline still permits general geometry. The retained circle
+  contact carries its point, original parameter and crossing sign through
+  the range check. A qualified policy still uses strict structural PH proofs.
+
+Linux all-feature and WASI no-default private Rustdoc JSON include attached
+docs on all four named circle declarations and all seven PH declarations.
+Across Hypercurve the inventories still have 5,073 and 4,952 ordinary
+declarations without attached documentation, respectively. Linux private
+HTML and all-feature library/test Clippy passed with warnings denied.
+The focused suites passed 17 Linux and 11 WASI tests. All nine public Linux
+PH tests passed, including stationary offsets, boundary reconstruction,
+regularized Boolean equivalence and cancellation under both policies. The
+public circle predicate and curve intersection suites passed all six and 60
+tests, respectively. The latter includes the retained fillet against a finite
+analytic parallel over four charts, both traversals and both operand orders.
+
+## Hypersolve sketch module reconciliation
+
+Compared the review revisions with the current files for `sketch.rs` and all
+17 `sketch_*.rs` siblings registered in the crate root. The completed sequential
+pass over `sketch.rs` still matches `c35bd9697`. The source for arc incidence,
+arc tangency, certificates, circle tangency, degeneracy, parameter domains,
+entity domains, failed rows, oriented angles, projection, units, workplane
+symmetry and workplanes matches its earlier review. Rechecked the three
+changes since the other focused reviews:
+
+| Source | Current evidence |
+| --- | --- |
+| `crates/hypersolve/src/sketch_arc_length.rs` | Compared against `e642a26e8`. The selected cross-product row is inclusive. Checked the nonnegative selector and the collinear minor/major endpoint cases. |
+| `crates/hypersolve/src/sketch_cubic_tangent.rs` | Compared against `769858f2d`. The polynomial and its two derivatives extend past the unit interval. Candidate range and initial parameter preflight have distinct roles. |
+| `crates/hypersolve/src/sketch_fixtures.rs` | Compared against `815960395`. The planar constraint fixture expects seven lowered rows. The compatibility test exercises all six catalog entries. |
+
+In `crates/hypersolve/src/sketch_builders.rs`, checked all 81 public builder
+bodies against the kind they retain, their argument mapping, the active and
+driving flags, their eight families and the strategy of the corresponding
+lowering arm in `sketch.rs`. The two point-pair array forms select the first
+and second member of each pair in order. The other 79 use the named payload
+fields directly. The new docs explain which rows compare signed values or
+squared magnitudes, what projection leaves unconstrained, and how absent
+bounds and objective weights affect replay. The earlier grouped reviews
+cover the lowering and candidate predicates. This reconciliation concerns
+these source modules. Separate integration tests, fuzz targets and feature
+configurations remain part of the repository audit.
+
+Private all-feature Rustdoc included docs for all 104 ordinary declarations
+in the builder file. Six generated trait methods were counted separately.
+The Linux runs passed 119 sketch smoke tests, three arc-radius tests, nine
+cubic contact-domain tests, seven projected-range tests and three generated
+scalar range, order and margin tests. Private HTML and library Clippy passed
+with warnings denied.
+
+The previous Taylor integration reviews used crate-relative paths. Confirmed
+that `crates/hypersolve/tests/program_taylor_ode.rs` and
+`crates/hypersolve/tests/program_taylor_recurrence.rs` are byte-identical
+to their whole-file reviews at `262a642d03` and that
+`crates/hypersolve/tests/program_taylor_model.rs` matches `4b0a906a8b`.
+The recurrence fixture compares overlapping enclosures at sample points,
+checks exact rational coefficients when available, and separately bounds the
+width of each remainder. Its minimum-power case checks the exact coefficient
+`p(p−1)/2`. These three targets were reconciled against the earlier checks.
+
+## Stored rational ingress and the WebAssembly release checker
+
+Advanced `INTERVAL_REFACTOR_PROGRESS.md` through the periodic and monotone
+rational ingress sections and the strict IEEE WebAssembly release checks.
+Verified the archive listings and all 1,254, 1,628 and 403 payload hashes at
+`75fe6caa9`, `908fa5774` and `1c0f2ccd6`, respectively.
+
+- Summed the per-file periodic coverage after excluding the archived test
+  modules. Stable had 4,940/4,973 production lines and 519/519 functions.
+  Nightly had 987/1,009 branches. The four lifetime accounts show zero heap
+  increase and at most 16 bytes additional WASI stack. The guest reports
+  contain 181, 238 and 238 test passes.
+- Checked the monotone review's 24 unchanged linked artifacts and the
+  rejected native arctangent file increases of 4,424 and 4,432 bytes
+  against the 4,096-byte caps. The admitted memory register records 181,
+  241 and 241 guest tests. The rejected experiment and the admitted
+  conformance fixtures have separate coverage and size records.
+- Rechecked `crates/hyperinterval/tests/periodic_ingress.rs` and
+  `crates/hyperinterval/tests/monotone_ingress.rs` against the current
+  source and ran both with and without dispatch tracing. The tracing
+  lanes passed three and six cases. The ordinary lanes passed three and
+  five. Current monotone ingress checks pre-reduction refusal, the exact
+  work cutoff and reentry of the outward image into the next operation.
+- Reviewed every function in `crates/hyperreal/tests/reduction_input_bits.rs`,
+  `crates/hyperreal/tests/quotient_factor_reduction.rs` and
+  `crates/hyperreal/tests/rational_translation_signal.rs`. Checked the
+  stored 7- and 98-bit widths across canonicalization, cancellation of
+  a guarded difference of squares, both tiny nonzero remainders and
+  cancellation/retry of translated symbolic operands. Verified all nine
+  authored function docs and six libtest registrations in expanded test
+  targets. The three targets passed on Linux with and without the
+  applicable optional features.
+- Compared all 28 matched-path WebAssembly artifacts in the archived
+  compiler reports. The six releases each checked 55,802 arithmetic cases
+  and 24 endpoint traps. Replayed the archived ordinary and relaxed opcode
+  controls with the current scanner.
+
+On `176ece8ed`, an assembled module with export name
+`memory.grow (import (f32.add)` triggered both the growth and import tests in
+`scripts/check_interval_wasm.py`. Its only function had an empty body.
+The scanner now applies each client's restrictions to tokens outside quoted
+strings and line comments in folded Binaryen disassembly.
+`crates/hyperinterval/conformance/wasm-float/codegen-control.wat` exercises
+the decoy name, six restricted numeric instructions and allowed bit transfers
+and integer SIMD. `crates/hyperinterval/conformance/wasm-float/codegen-memory-control.wat`
+supplies an actual import and memory-growth instruction to distinguish the
+two checks.
+
+Both Rust 1.95 release qualification commands passed for bare WebAssembly
+and WASI Preview 1. Each ran 61,575 arithmetic cases, 13,866 set-property
+cases, 38 endpoint traps and 172,284 fixed-layout calls. The WASI driver
+also passed 105 lattice guest tests. The preceding and repaired bare
+reports agreed on every field except the expanded opcode control.
+
+## Historical shared timing record and host simulator
+
+Checked the next three sections of `INTERVAL_REFACTOR_PROGRESS.md` against
+Interface `96dd1b4fb4`, firmware `56c2c28`, and their evidence. The archive
+index and every payload digest matched for the 97-member source map at
+`dac8b51cc` and the 249-member simulator record at `35cadfca8`.
+
+- The archived syntax inventory and the 2,807 lexical entries for the same
+  36 files at `6a8ca3de3` agree on path, line, kind and name. The old scan
+  found 617 there. All 278 earlier review rows survive in the new 312.
+  All nine tests in the current inventory scanner suite passed.
+- Independently decoded the 104-byte shared timing fixture and compared its
+  bytes with the Interface regression. It selects a 4,151/4,096 dilation,
+  20 rounds and 40 preflights for a 64,597-byte transcript. The archived
+  transcript-version mutation changed bytes 16 through 47. Swapping the
+  serialized factor fields changed bytes 56 and 60. The predecessor tests
+  accepted both mutations and the repaired test rejected each. Rechecked
+  both compiler size accounts and the peak of 14,991,360 bytes in 18 runs.
+- Read the firmware counter fix and its maintained failure case. Both
+  currents and the transition count are committed together after the
+  checked increment. Verified the 2,097-record digest from 81 seeds on both
+  archived compilers and recomputed the public client's million-step integer
+  recurrence and checksum. The 36 recorded process groups peaked at
+  12,431,360 bytes. The 36 allocation runs recorded a public-client peak of
+  1,736 bytes across both compilers and all revisions.
+- At `56f976d80`, all 40 simulator FOC declarations have matching review
+  entries. Read the coefficient guards, Q30 to Q31.32 displacement conversion,
+  trace count preflight and the encoder and cascade fixtures. The current
+  simulator module matches firmware `56c2c28`. All seven FOC tests passed
+  locally on Rust 1.88, including the counter failure and unchanged state.
+  The recorded measurements apply to the host simulator.
+
+## Historical rounded IEEE interval powers
+
+Checked all 444 payload hashes and the indexed record digest at `3e0e5662b`.
+Regenerated the power-test corpora at `56f976d80` and `c60e2eae1`. All old
+arithmetic and property rows form exact prefixes and the lattice inputs match.
+The 186 new arithmetic cases include 66 normal and 27 exponent-boundary
+cases for each width. There are 26 additional property queries. The expanded
+corpus reproduced the archived SHA-256.
+
+The archived inward-rounding and truncated-exponent implementations both
+passed the preceding corpus. Checked the failures on normal and full-width
+powers for binary32 and binary64. The control accepted all 66 tight outputs
+and rejected all 66 whole-format outputs at each width. Checked the six
+final runtime logs and three browser logs against 55,988 cases, 8,862
+properties and 24 runtime traps per final Node run. Four earlier build
+reports used a 55,968-case corpus before the last 20 near-one cases. The
+expanded Node and generator peaks were 65,933,312 and 100,048,896 bytes.
+Current bare and WASI runtime checks are recorded above.
+
+## Historical inequality gradients and quadratic proof statuses
+
+Verified the index and all 319 payloads in `bf2059a15`. Compared the
+independent syntax listing with the inventory at `8bbda7850`. All 1,101
+syntax declarations in the 24 files are present. Each of the 38 additional
+names appears in the compiled test list. At the earlier scan there were
+241 lexical declarations in the same files.
+
+The review-branch account records four changed dispatch windows for the
+structural zero check on greater-or-equal derivatives. The source now on
+main includes the gradient repair and subsequent support for strict lower
+bounds in `062af5b4b`. Read the active-row filtering, signed weight,
+structural sparsity and proposal conversion in `crates/hypersolve/src/jacobian.rs`
+against `crates/hypersolve/tests/symbolic_inequality_jacobian.rs`. The
+boundary case now covers magnitudes 1/4, 1/2, 3/4, 1 and 3/2 in units of the
+smallest subnormal. Both weight signs, both lower-bound kinds and both
+Jacobian APIs check the exact projected bits, including the unused column.
+The rational conversion test in `crates/hyperreal/src/real/convert.rs`
+now compares the positive underflow zero by bits as well. The three
+Jacobian tests passed with all features and without defaults. The affected
+Clippy target and the scalar underflow and overflow test passed.
+
+For the quadratic alpha repair, compared all 126 archived ordinary proof
+windows byte for byte. Counted 1,541 passes in the original final host log
+and verified the optimized browser module size of 10,678,893 bytes. The
+point-certificate fixture at `crates/hypersolve/tests/alpha_proof_classification.rs`
+checks the exact statuses and counts under both policies. All four current
+alpha integration tests passed on Linux.
+
+The final file inventory found 4,654 tracked paths including 3,060 Rust
+files. The ten scope-tool tests and workspace formatting passed. The owner
+waived the full CI matrix for this session. Repository-wide semantic and
+Rustdoc coverage remain open.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 3, 5 and 14, rational source budgets for four periodic functions, 18 November 2026”.
-The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
-Reconcile the earlier grouped reviews and the remaining sibling modules.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Hypersolve retained-fuzz replay, 19 November 2026”.
+The sequential sketch review and its sibling-module reconciliation are recorded above.
+Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 optional tangent-sign proofs, retained-range filters, and fallback after
 shared-component analysis in the rational and parallel-pair kernels.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
-resource failures in `retained_circular_component_on_range` and the retained
-parallel endpoint and tangent fallbacks. Check resource
+resource failures in retained parallel endpoint and tangent fallbacks. Follow
+the optional rational component in retained winding, PH speed selection on
+extended domains and generic circle-incidence multiplicity and tangent proofs. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Follow other consumers

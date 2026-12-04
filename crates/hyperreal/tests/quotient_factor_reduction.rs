@@ -1,6 +1,9 @@
 //! Exact polynomial factors retain their divisor-domain obligations.
 use hyperreal::{Rational, Real, RealSign};
 
+/// Return (a² − b² + remainder)/(a − b) and a + b. A common nonzero
+/// rational scale on numerator and denominator exercises factor recovery.
+/// The chosen positive operands satisfy a − b > 1.
 fn quotient_and_polynomial(scale: Rational, remainder: Rational) -> (Real, Real) {
     let a = Real::from(4) + Real::e().sin();
     let b = Real::one() + (Real::pi() / Real::from(8)).unwrap().sin();
@@ -14,6 +17,7 @@ fn quotient_and_polynomial(scale: Rational, remainder: Rational) -> (Real, Real)
     )
 }
 
+/// Square three times so the quotient must compose through repeated multiplication.
 fn eighth_power(mut value: Real) -> Real {
     for _ in 0..3 {
         value = &value * &value;
@@ -21,6 +25,9 @@ fn eighth_power(mut value: Real) -> Real {
     value
 }
 
+/// With zero remainder, the eighth powers cancel exactly. Check both signed
+/// rational displacements and, under serde, the stored expression before and
+/// after the normal-form and sign queries.
 #[test]
 fn polynomial_quotients_compose_without_expanding_unused_factors() {
     for scale in [
@@ -45,6 +52,8 @@ fn polynomial_quotients_compose_without_expanding_unused_factors() {
     }
 }
 
+/// A remainder of either sign survives division by the positive denominator
+/// and raising the two positive bases to the eighth power.
 #[test]
 fn a_nonzero_polynomial_remainder_is_never_cancelled() {
     for numerator in [-1, 1] {
