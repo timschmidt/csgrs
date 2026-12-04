@@ -7075,6 +7075,12 @@ pub(super) fn owned_parameter_component_pair_from_chart(
     )))
 }
 
+/// Select support branches and isolated events on the finite and incident parameter charts.
+/// Transform the selector with the support, then clip positive-length pieces to intervals
+/// owned by both source domains. Closed-boundary contacts carry their original parameters.
+/// First-component queries return at the first owned positive-length piece. Finite replay
+/// requires a branch correspondence and reports `Boundary` for a positive-length axis
+/// component. Undecided predicates and construction errors discard the local accumulation.
 pub(super) fn select_parameter_component_in_domain(
     support: &BivariatePolynomial,
     selector: &ParameterComponentSelector2<'_>,

@@ -1,11 +1,28 @@
 //! Sketch entity degeneracy preflight certificates.
 //!
-//! Degeneracy explanations belong to retained sketch objects, not only to the
-//! residual rows they later lower into. This module checks simple entity-level
-//! degeneracies with exact arithmetic and returns report rows instead of
-//! applying epsilon repairs. That follows the exact-geometric-computation
-//! boundary: topology/validity decisions consume certified facts or remain
-//! explicit uncertainty.
+//! Each row answers one question about the retained parameter values. A circle's
+//! zero-radius check uses the squared radius. The sign of the authored radius
+//! belongs to the separate [positive-radius obligation](crate::SketchEntityDomain::PositiveRadius).
+//!
+//! ```
+//! use hypersolve::{SketchDegeneracyStatus, SketchEntityDomain, SketchEntityDomainStatus,
+//!     SketchSolveProblem, preflight_sketch_degeneracies, preflight_sketch_entity_domains};
+//!
+//! let mut sketch = SketchSolveProblem::new();
+//! let origin = sketch.add_point2d("center", 0.into(), 0.into());
+//! let radius = sketch.add_distance("radius", (-3).into());
+//! let circle = sketch.add_circle2("circle", origin, radius);
+//! sketch.add_entity_domain(circle, SketchEntityDomain::PositiveRadius);
+//!
+//! let checks = preflight_sketch_degeneracies(&sketch).checks;
+//! let zero_radius = checks.iter().find(|row| row.entity == circle).unwrap();
+//! assert_eq!(zero_radius.witness, Some(9.into()));
+//! assert_eq!(zero_radius.status, SketchDegeneracyStatus::CertifiedNondegenerate);
+//! let domains = preflight_sketch_entity_domains(&sketch).checks;
+//! let positive = domains.iter().find(|row| row.entity == circle).unwrap();
+//! assert_eq!(positive.witness, Some((-3).into()));
+//! assert_eq!(positive.status, SketchEntityDomainStatus::CertifiedInvalid);
+//! ```
 
 use std::cmp::Ordering;
 
@@ -33,7 +50,7 @@ pub enum SketchDegeneracyKind {
     NonunitNormal2,
     /// A 3D normal/quaternion does not have squared length exactly one.
     NonunitNormal3,
-    /// A workplane references a missing or nonunit normal.
+    /// Unit-norm check on the referenced planar normal or spatial quaternion. The row records the origin handle.
     SingularWorkplane,
 }
 
@@ -81,7 +98,8 @@ pub struct SketchDegeneracyCheck {
     pub entity_name: String,
     /// Degeneracy family.
     pub kind: SketchDegeneracyKind,
-    /// Related entity handles used by the check.
+    /// Referenced entities in source order. Some identify the carrier without entering the witness,
+    /// such as the circle center in a zero-radius check.
     pub related_entities: Vec<SketchEntityHandle>,
     /// Exact witness value when the check reduced to a scalar expression.
     pub witness: Option<Real>,

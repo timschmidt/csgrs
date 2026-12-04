@@ -2,7 +2,84 @@
 
 use super::*;
 
+/// A geometric blocker permits the enclosing Boolean to try its general pair kernel.
+/// Keep invalid inputs and resource failures attributed to the native operation.
+fn optional_native_pair<T>(attempt: ExactCurveResult<T>) -> ExactCurveResult<Option<T>> {
+    match attempt {
+        Ok(value) => Ok(Some(value)),
+        Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Exercise the Boolean fallback boundary with the exact typed outcome produced by
+/// native pair preparation or replay. The family order identifies the original pair.
+#[cfg(test)]
+#[test]
+fn native_pair_fallback_preserves_resource_and_validation_errors() {
+    let region = super::certified_successor_tests::square_region(0, 0, 2, 2);
+    let context =
+        CurveRegionBooleanContext::try_new(&region, &region, &CurveContext::STRICT).unwrap();
+    let pair = context
+        .data
+        .pairs
+        .first()
+        .expect("coincident squares have candidate pairs");
+    let error = |reason| {
+        ExactCurveError::blocked_pair(
+            CurveOperation2::Intersection,
+            CurveFamily2::RationalBezier,
+            CurveFamily2::Line,
+            reason,
+        )
+    };
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        assert_eq!(
+            context.optional_pair_decision::<bool>(pair, Classification::Uncertain(reason)),
+            Err(context.blocked_pair(pair, reason))
+        );
+        let refusal = error(reason);
+        assert_eq!(
+            optional_native_pair::<()>(Err(refusal.clone())),
+            Err(refusal)
+        );
+    }
+    let invalid = ExactCurveError::invalid(
+        CurveOperation2::Intersection,
+        CurveFamily2::Line,
+        CurveError::InvalidCurveRange,
+    );
+    assert_eq!(
+        optional_native_pair::<()>(Err(invalid.clone())),
+        Err(invalid)
+    );
+    assert_eq!(
+        optional_native_pair::<()>(Err(error(UncertaintyReason::RealSign))),
+        Ok(None)
+    );
+    assert_eq!(optional_native_pair(Ok(7)), Ok(Some(7)));
+    assert_eq!(
+        context.optional_pair_decision::<bool>(
+            pair,
+            Classification::Uncertain(UncertaintyReason::Ordering)
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        context.optional_pair_decision(pair, Classification::Decided(false)),
+        Ok(Some(false))
+    );
+}
+
 impl<'a> CurveRegionBooleanContext<'a> {
+    /// Recover the common loop endpoint’s scalar parallel parameter and signed crossing
+    /// against the supporting line. At tangency a nonzero dot product establishes a usable
+    /// direction. An undecided geometric relation leaves the univariate query to find the root.
     pub(super) fn authored_parallel_support_contact(
         &self,
         pair: &RegionCarrierPair,
@@ -47,7 +124,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             ),
         }
         .map_err(|cause| self.invalid(parallel_index, cause))?;
-        let Classification::Decided((cross, dot)) = tangent_relation else {
+        let Some((cross, dot)) = self.optional_pair_decision(pair, tangent_relation)? else {
             return Ok(None);
         };
         Ok((cross != RealSign::Zero || dot != RealSign::Zero).then_some((parameter, cross)))
@@ -120,6 +197,25 @@ impl<'a> CurveRegionBooleanContext<'a> {
         result
     }
 
+    /// A pair specialization may decline an undecided geometric fact. Attribute a denied
+    /// resource to the original Boolean pair before the general kernel can run.
+    fn optional_pair_decision<T>(
+        &self,
+        pair: &RegionCarrierPair,
+        decision: Classification<T>,
+    ) -> ExactCurveResult<Option<T>> {
+        match decision {
+            Classification::Decided(value) => Ok(Some(value)),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                Err(self.blocked_pair(pair, reason))
+            }
+            Classification::Uncertain(_) => Ok(None),
+        }
+    }
+
+    /// Try the retained line image of a rational parallel over its exact finite trim.
+    /// Reuse native line or arc contacts and map each local parameter back to that trim.
+    /// Overlaps, incomplete images and undecided geometry pass to general discovery.
     pub(super) fn affine_parallel_native_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -144,17 +240,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
             return decline();
         };
         let strict = self.data.policy.strict_counterpart();
-        let Classification::Decided(_) =
-            crate::bezier_region::materialized_native_subcurve_segment(curve, &strict)
-                .map_err(|cause| self.invalid(parallel_index, cause))?
-        else {
+        let geometry = crate::bezier_region::materialized_native_subcurve_segment(curve, &strict)
+            .map_err(|cause| self.invalid(parallel_index, cause))?;
+        if self.optional_pair_decision(pair, geometry)?.is_none() {
             return decline();
-        };
-        if CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
+        }
+        let contains = CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
             .contains_finite_range(range, &strict)
-            .map_err(|cause| self.invalid(parallel_index, cause))?
-            != Classification::Decided(true)
-        {
+            .map_err(|cause| self.invalid(parallel_index, cause))?;
+        if self.optional_pair_decision(pair, contains)? != Some(true) {
             return decline();
         }
         let Some((start, end)) = range.scalar_endpoints() else {
@@ -189,23 +283,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
         } else {
             (&other_curve, &line_curve)
         };
-        let native = match CurveIntersectionContext::try_new(first, second, &strict) {
-            Ok(context) => context,
-            Err(ExactCurveError::Blocked(blocker))
-                if blocker.reason() != UncertaintyReason::BudgetExhausted =>
-            {
-                return decline();
-            }
-            Err(error) => return Err(error),
+        let Some(native) =
+            optional_native_pair(CurveIntersectionContext::try_new(first, second, &strict))?
+        else {
+            return decline();
         };
-        let native = match native.result_view() {
-            Ok(result) => result,
-            Err(ExactCurveError::Blocked(blocker))
-                if blocker.reason() != UncertaintyReason::BudgetExhausted =>
-            {
-                return decline();
-            }
-            Err(error) => return Err(error),
+        let Some(native) = optional_native_pair(native.result_view())? else {
+            return decline();
         };
         if !native.is_complete()
             || !native.overlaps().is_empty()
@@ -228,10 +312,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 let Some(local) = local.as_bezier_parameter() else {
                     return decline();
                 };
-                let Classification::Decided(mapped) = local
+                let image = local
                     .affine_image_unbounded(&(end - start), start, &strict)
-                    .map_err(|cause| self.invalid(parallel_index, cause))?
-                else {
+                    .map_err(|cause| self.invalid(parallel_index, cause))?;
+                let Some(mapped) = self.optional_pair_decision(pair, image)? else {
                     return decline();
                 };
                 CurveParameter2::from(mapped)
@@ -254,6 +338,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }))
     }
 
+    /// Intersect the parallel with a retained line. On a regular circular piece try native
+    /// incidence first, then clip its contacts in the source domain. A geometric decline
+    /// leaves the supporting-line kernel responsible for the contact classification.
     pub(super) fn parallel_line_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -358,18 +445,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         } else {
                             evidence.second_parameter()
                         };
-                        match domain
+                        let contains = domain
                             .contains_finite_parameter(parameter, &strict)
-                            .map_err(|cause| self.invalid(0, cause))?
-                        {
-                            Classification::Decided(true) => contacts.push(evidence),
-                            Classification::Decided(false) => {}
-                            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                                return Err(
-                                    self.blocked_pair(pair, UncertaintyReason::BudgetExhausted)
-                                );
-                            }
-                            Classification::Uncertain(_) => {
+                            .map_err(|cause| self.invalid(0, cause))?;
+                        match self.optional_pair_decision(pair, contains)? {
+                            Some(true) => contacts.push(evidence),
+                            Some(false) => {}
+                            None => {
                                 complete = false;
                                 break;
                             }
@@ -388,12 +470,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
             }
-            match native {
-                Ok(Some(result)) => return Ok(Classification::Decided(Some(result))),
-                Ok(None) => {}
-                Err(ExactCurveError::Blocked(blocker))
-                    if blocker.reason() != UncertaintyReason::BudgetExhausted => {}
-                Err(error) => return Err(error),
+            if let Some(result) = optional_native_pair(native)?.flatten() {
+                return Ok(Classification::Decided(Some(result)));
             }
         }
         let certified_tangent_contacts = match curve {

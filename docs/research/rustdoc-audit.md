@@ -43377,17 +43377,107 @@ workspace formatting, all 15 Rustdoc tooling tests and the repository budget.
 The staged scope scan accounted for 4,649 files and 76 manifests. The owner
 waived the full workflow matrix for this session.
 
+## Region pair fallback, path reports, finite parameter domains and sketch preflight
+
+The Hypercurve Boolean pair dispatcher owns the P14/P16/P20 decision to try a
+general intersection kernel. On the implementation from `c35bd9697`, a
+regression supplied the typed native intersection refusal for a rational Bézier
+and line to the extracted fallback match. It returned `Ok(None)` for
+`StorageUnavailable`, losing the original operation, both families and the
+storage refusal. This test exercises the native error boundary directly.
+It does not simulate a process-wide allocator failure.
+
+Native preparation and replay now propagate both storage refusal and work
+exhaustion. Geometrically undecided pairs can still fall through. The same
+distinction applies to the region pair's tangent relation, native recognition,
+finite-range containment, local contact mapping and circular contact clipping.
+The regression checks both error carriers, invalid input, undecided geometry,
+a decided false predicate and success. The existing native circular-trim
+fixture exercises actual exhaustion and retry.
+
+Reviewed `crates/hypercurve/src/curve_path_intersection.rs` through its final splitter alongside
+the curve-pair result types and path topology tests. Each candidate contributes
+its authored curve indices to contacts, overlaps, point-image components and
+blockers. A pair replay error propagates immediately. A successful report may
+contain incomplete span pairs. Building topology rejects the first such
+blocker before splitting either path. Both split lists and the report are
+shared by clones. The bounds filter keeps undecided candidates, and a single
+pair bypasses that filter entirely.
+
+Reviewed `select_parameter_component_in_domain` and the finite parameter
+domain and root helpers in `bezier_split.rs`. The chosen chart transforms the
+support and selector together. Positive-length pieces require ownership by
+both domains. Finite replay needs a branch correspondence. A point on a
+closed boundary retains its original parameters. The finite interval stores
+lower and upper inclusion independently of traversal and of the incident ray.
+Moved the root-isolation contract onto the isolation method. The existing
+endpoint regression checks independent selected roots, both traversal orders
+and every endpoint inclusion combination.
+
+Reviewed all of `crates/hypersolve/src/sketch_entity_domains.rs` and
+`crates/hypersolve/src/sketch_degeneracy.rs`,
+including witness construction and use by the sketch certificate and
+preflight consumers. A signed circle radius of −3 has squared witness 9 for
+the zero-radius check and signed witness −3 for an explicit positive-radius
+obligation. The executable example checks the two statuses and both witnesses.
+Workplane degeneracy uses the referenced normal and records the origin handle.
+Domain rows apply to the retained values at preflight time.
+
+Reviewed “Strict IEEE guest-stack measurements and WASI qualification attempt”
+in `INTERVAL_REFACTOR_PROGRESS.md`. Verified the 198 archive payload hashes at
+evidence revision `994182434`, the four retained image comparisons, the
+zero code-section size deltas and the signed raw-file deltas in both
+checkouts. The historical cold and warm observations ran 55,802 arithmetic
+cases and 8,836 properties per observation with 704 stack bytes touched.
+Current Rust 1.95 bare Wasm ran 61,575 arithmetic cases and 13,866 properties
+per observation with both sentinels, measuring 704 bytes touched and 704
+reserved. Ordinary Preview 1 returned status 21 for the unqualified targets,
+empty status 1 and 16 endpoint traps. Its explicitly qualified build ran the
+expanded corpus. Chromium, the threaded target and the historical
+multi-toolchain and malformed-disassembly matrix were not rerun.
+
+Reviewed “Direct binary32 scalar ingress” against the signed integer decoding
+in `DyadicInterval::from_f32` and its pre-normalization work reservation.
+Verified the archive listing against the tracked index and all 81 payload
+hashes. Checked the 35,370-input archived oracle report, all six linked
+client size pairs and both sets of 48 timing pairs. Their median direct to
+widening ratios were 0.848 and 0.805. The standalone bare-Wasm client used
+320 touched stack bytes with direct import and 336 with widening. Direct
+import avoided a 65,536-byte memory growth in that build. These measurements
+describe the archived builds. Both current maintained ingress tests passed
+on the native proposal feature and in a WASI enclosure client. The in-tree
+WASI test build picked up incompatible 64-bit GMP limb settings for Rug.
+The isolated client compiled the original test file against the same
+production crates and ran both cases without the MPFR development dependency.
+
+Host all-feature and minimal WASI private library inventories each contained
+Rustdoc on all 81 authored path-intersection declarations, all 63 entity-domain
+and 55 degeneracy declarations, and the 23 selected region, component and
+parameter-domain items. They also reported 22 generated trait members in the
+path module and 13 in each sketch module without individual documentation.
+Private host HTML passed with warnings denied. The sketch example, four
+focused native sketch cases and all eight preflight integration cases passed.
+WASI also passed the eight preflight cases. Native validation passed 14
+focused Hypercurve unit cases, 13 analytic-parallel region cases, ten
+component construction and transport cases and three mixed or circular
+Boolean cases. The three path report and topology cases passed on host and
+WASI. The native fallback regression, trim retry, affine parameter mapping
+and endpoint ownership tests passed on both targets. Strict Clippy passed
+for the affected libraries and tests, together with workspace formatting
+and all 15 Rustdoc tooling tests. The owner waived the full workflow matrix.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Strict IEEE guest-stack measurements and WASI qualification attempt”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Three-variable affine certificate replay and bounded stack review”.
 The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
-Reconcile the earlier grouped sketch reviews and audit the remaining sibling modules,
-including sketch degeneracy and entity-domain certification.
-Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `select_parameter_component_in_domain`. Trace prepared pair outcomes into
-path and region aggregates. Check whether the refusal handling in
-`curve_region_boolean/pair_kernels.rs` preserves storage failures. Check resource
+Reconcile the earlier grouped reviews and the remaining sibling modules.
+Continue the Hypercurve review in `bezier_offset/parallel_components.rs` at
+`project_parallel_pair_without_components_in_domain`. Check path pair count
+overflow and aggregate reservations. Trace cached optional region bounds and
+resource failures in line and arc recognition beneath the native dispatcher,
+including `materialized_native_subcurve_segment` and
+`retained_circular_component_on_range`. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

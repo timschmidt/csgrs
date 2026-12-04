@@ -623,7 +623,9 @@ impl CurveParameter2 {
 /// Oriented exact parameter range on one curve carrier.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveParameterRange2 {
+    /// Parameter where traversal of this range begins.
     start: CurveParameter2,
+    /// Parameter reached at the end of traversal, which may be the smaller value.
     end: CurveParameter2,
 }
 
@@ -632,14 +634,17 @@ pub struct CurveParameterRange2 {
 /// caller includes any certified endpoint-to-anchor bridge in that interval.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CurveParameterDomain2<'a> {
+    /// Source interval with both original endpoint authorities in traversal order.
     pub(crate) finite: &'a CurveParameterRange2,
     /// Inclusion of the numerically lower and upper finite endpoints,
     /// independent of the range's traversal direction.
     pub(crate) inclusion: [bool; 2],
+    /// Optional incident ray used by queries that continue beyond the finite interval.
     pub(crate) extension: Option<crate::bezier_parameter::BezierParameterRay2<'a>>,
 }
 
 impl<'a> CurveParameterDomain2<'a> {
+    /// Give the finite interval ownership of both endpoints and attach the supplied ray.
     pub(crate) const fn new(
         finite: &'a CurveParameterRange2,
         extension: Option<crate::bezier_parameter::BezierParameterRay2<'a>>,
@@ -651,6 +656,7 @@ impl<'a> CurveParameterDomain2<'a> {
         }
     }
 
+    /// Set ownership of the lower and upper finite endpoints in increasing parameter order.
     pub(crate) const fn with_finite_inclusion(mut self, inclusion: [bool; 2]) -> Self {
         self.inclusion = inclusion;
         self
@@ -674,6 +680,7 @@ impl<'a> CurveParameterDomain2<'a> {
         })
     }
 
+    /// Compare against the ordered finite endpoints under strict predicates, honoring both inclusion flags.
     pub(crate) fn contains_finite_parameter(
         self,
         parameter: &CurveParameter2,
@@ -704,10 +711,8 @@ impl<'a> CurveParameterDomain2<'a> {
         Ok(Classification::Decided(true))
     }
 
-    /// Isolates in an outward envelope, then clips against the original
-    /// endpoint authorities. The polynomial and every retained root stay in
-    /// the original chart, including finite intervals outside the unit span.
-    /// Returns whether this is the closed unit parameter interval.
+    /// Recognize the increasing, closed finite chart with represented endpoints zero and one.
+    /// The optional incident ray has no bearing on finite root isolation.
     pub(crate) fn is_closed_unit(&self) -> bool {
         self.finite
             .as_bezier_parameters()
@@ -717,6 +722,9 @@ impl<'a> CurveParameterDomain2<'a> {
             && self.inclusion == [true; 2]
     }
 
+    /// Isolate roots on the finite interval in the polynomial’s original chart. For a general
+    /// range, isolate on an outer envelope and compare each root to the retained endpoints under
+    /// strict predicates. An undecided comparison prevents publishing a partial root list.
     pub(crate) fn finite_roots(
         self,
         polynomial: &crate::BezierParameterPolynomial,
@@ -753,6 +761,7 @@ impl<'a> CurveParameterDomain2<'a> {
     }
 }
 
+/// Test the lower bound first, then the upper if needed, preserving undecided comparisons.
 fn parameter_is_in_ordered_range(
     parameter: &CurveParameter2,
     lower: &CurveParameter2,

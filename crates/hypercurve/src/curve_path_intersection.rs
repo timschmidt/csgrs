@@ -1,4 +1,4 @@
-//! Immediate exact intersections and Booleans between top-level curve paths.
+//! Intersections between the authored curves of two paths and the source pieces split at their incidences.
 
 use std::sync::Arc;
 
@@ -14,24 +14,33 @@ use crate::{
 /// One path-pair contact with authored curve and span indices.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePathIntersectionContact2 {
+    /// Position of the contributing curve in the first input path.
     first_curve_index: usize,
+    /// Position of the contributing curve in the second input path.
     second_curve_index: usize,
+    /// Both span locations and their common point, as reported by the curve pair.
     contact: CurveIntersectionContact2,
 }
 
 /// One certified shared span between authored curves in two paths.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePathIntersectionOverlap2 {
+    /// Position of the contributing curve in the first input path.
     first_curve_index: usize,
+    /// Position of the contributing curve in the second input path.
     second_curve_index: usize,
+    /// The two parameter ranges, their correspondence, endpoint ownership and relative traversal.
     overlap: CurveIntersectionOverlap2,
 }
 
 /// One point-image parameter component between authored curves in two paths.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePathIntersectionParameterComponent2 {
+    /// Position of the contributing curve in the first input path.
     first_curve_index: usize,
+    /// Position of the contributing curve in the second input path.
     second_curve_index: usize,
+    /// The full parameter sets on both spans that map to one geometric point.
     component: CurveIntersectionParameterComponent2,
 }
 
@@ -55,63 +64,92 @@ impl CurvePathIntersectionParameterComponent2 {
 /// One incomplete authored curve pair in a path-pair result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePathIntersectionBlocker2 {
+    /// Position of the contributing curve in the first input path.
     first_curve_index: usize,
+    /// Position of the contributing curve in the second input path.
     second_curve_index: usize,
+    /// The unresolved span indices and the reason their contribution remains incomplete.
     blocker: CurveIntersectionPairBlocker2,
 }
 
-/// Clone-shared complete replay result for a retained path pair.
+/// Evidence for a path pair. An incomplete report retains its span-pair blockers alongside any contacts.
 #[derive(Clone, Debug)]
 pub struct CurvePathIntersectionResult2 {
+    /// Shared pair evidence and broad-phase counts for this observation.
     data: Arc<CurvePathIntersectionResultData>,
 }
 
+/// Immutable report assembled from every candidate before returning to the caller.
 #[derive(Debug)]
 struct CurvePathIntersectionResultData {
+    /// Cartesian product of the authored curve counts, saturating at `usize::MAX`.
     authored_curve_pair_count: usize,
+    /// Number of curve pairs that reached preparation after the bounds filter.
     candidate_curve_pair_count: usize,
+    /// Point contacts grouped in first-path then second-path curve order.
     contacts: Arc<[CurvePathIntersectionContact2]>,
+    /// Positive-length shared images with their curve-pair provenance.
     overlaps: Arc<[CurvePathIntersectionOverlap2]>,
+    /// Unresolved span pairs retained alongside any available evidence.
     blockers: Arc<[CurvePathIntersectionBlocker2]>,
+    /// Point-image components, with empty storage represented by `None`.
     parameter_components: Option<Arc<[CurvePathIntersectionParameterComponent2]>>,
 }
 
 /// Exact pieces of one authored path curve, in traversal order.
 #[derive(Clone, Debug)]
 pub struct CurvePathSplit2 {
+    /// Position of the source curve in its authored path.
     curve_index: usize,
+    /// Exact restrictions of that curve in traversal order.
     curves: Arc<[Curve2]>,
 }
 
-/// Clone-shared exact path pieces and their certified arrangement.
+/// Complete intersection evidence and the resulting split pieces on both source paths.
 #[derive(Clone, Debug)]
 pub struct CurvePathIntersectionTopology2 {
+    /// Shared complete evidence and both ordered split lists.
     data: Arc<CurvePathIntersectionTopologyData>,
 }
 
+/// Evidence and source restrictions published together after both paths split successfully.
 #[derive(Debug)]
 struct CurvePathIntersectionTopologyData {
+    /// Complete evidence whose parameters supplied the cuts.
     result: CurvePathIntersectionResult2,
+    /// One split record per authored curve of the first path.
     first: Arc<[CurvePathSplit2]>,
+    /// One split record per authored curve of the second path.
     second: Arc<[CurvePathSplit2]>,
 }
 
+/// Borrows both input paths while preparing pair evidence for one policy attempt.
 #[derive(Debug)]
 struct CurvePathIntersectionContext<'a> {
+    /// Source of the outer iteration and the first local parameter of each pair.
     first: &'a CurvePath2,
+    /// Source of the inner iteration and the second local parameter of each pair.
     second: &'a CurvePath2,
+    /// Decision policy used during pair preparation and subsequent splitting.
     policy: CurveContext,
+    /// Cartesian product of the authored curve counts, saturating at `usize::MAX`.
     authored_curve_pair_count: usize,
+    /// Prepared candidates in row-major source order, including geometrically undecided bounds.
     pairs: Vec<CurvePathPair>,
 }
 
+/// Retains both source positions alongside the prepared intersection.
 #[derive(Debug)]
 struct CurvePathPair {
+    /// Position of the contributing curve in the first input path.
     first_curve_index: usize,
+    /// Position of the contributing curve in the second input path.
     second_curve_index: usize,
+    /// Prepared curve-pair kernel queried when the path report is built.
     context: CurveIntersectionContext,
 }
 
+/// Discard a candidate only when both bounds are available and their separation is decided.
 fn curve_pair_bounds_decided_disjoint(
     first: &Curve2,
     second: &Curve2,
@@ -146,6 +184,7 @@ impl CurvePath2 {
         resolve_certified_operation(policy, |attempt| self.intersect_path_raw(other, attempt))
     }
 
+    /// Prepare candidates and collect their evidence under the active operation attempt.
     pub(crate) fn intersect_path_raw(
         &self,
         other: &Self,
@@ -175,6 +214,7 @@ impl CurvePath2 {
         })
     }
 
+    /// Prepare the path pair, require complete evidence and split both sources under this attempt.
     pub(crate) fn intersection_topology_raw(
         &self,
         other: &Self,
@@ -185,6 +225,8 @@ impl CurvePath2 {
 }
 
 impl<'a> CurvePathIntersectionContext<'a> {
+    /// Visit curve pairs in authored order. A single pair bypasses the bounds filter.
+    /// Any preparation error ends the attempt before a path report is available.
     fn try_new(
         first_path: &'a CurvePath2,
         second_path: &'a CurvePath2,
@@ -223,6 +265,8 @@ impl<'a> CurvePathIntersectionContext<'a> {
         })
     }
 
+    /// Attach source indices to each pair report. A failed replay propagates its error, while a
+    /// returned span blocker remains available to callers inspecting incomplete evidence.
     fn build_evidence(&self) -> ExactCurveResult<CurvePathIntersectionResult2> {
         let pair_count = self.pairs.len();
         let mut contacts = Vec::with_capacity(pair_count);
@@ -273,6 +317,8 @@ impl<'a> CurvePathIntersectionContext<'a> {
         })
     }
 
+    /// Stop at the first reported blocker. Otherwise use the contacts, overlap ends and
+    /// point-image component boundaries to split each path in its own charts.
     fn build_topology(&self) -> ExactCurveResult<CurvePathIntersectionTopology2> {
         let result = self.build_evidence()?;
         if let Some(blocker) = result.blockers().first() {
@@ -431,7 +477,7 @@ impl CurvePathIntersectionBlocker2 {
 }
 
 impl CurvePathIntersectionResult2 {
-    /// Returns the Cartesian authored curve-pair count before broad-phase filtering.
+    /// Returns the Cartesian authored curve-pair count before filtering, saturating at `usize::MAX`.
     pub fn authored_curve_pair_count(&self) -> usize {
         self.data.authored_curve_pair_count
     }
@@ -504,6 +550,8 @@ impl CurvePathIntersectionTopology2 {
     }
 }
 
+/// Group cuts by authored curve and pass its span indices and exact local parameters to the
+/// curve splitter. Preserve source order, including the curves with no cuts.
 fn split_path(
     path: &CurvePath2,
     parameters: impl Iterator<Item = (usize, usize, CurveParameter2)>,

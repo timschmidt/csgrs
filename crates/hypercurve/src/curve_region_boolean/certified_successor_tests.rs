@@ -6590,7 +6590,8 @@ fn monotone_parallel_ranges_remove_only_proven_unary_pairs() {
     assert_monotone_parallel_pair_proofs_match_complete_solver(&reversed_context, false);
 }
 
-fn square_region(min_x: i8, min_y: i8, max_x: i8, max_y: i8) -> CurveRegion2 {
+/// Build a counterclockwise rectangular line loop and admit it with the strict even-odd fill rule.
+pub(super) fn square_region(min_x: i8, min_y: i8, max_x: i8, max_y: i8) -> CurveRegion2 {
     let points = [
         pt!(min_x, min_y),
         pt!(max_x, min_y),

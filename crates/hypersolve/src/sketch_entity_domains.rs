@@ -142,11 +142,10 @@ pub fn preflight_sketch_entity_domains(sketch: &SketchSolveProblem) -> SketchEnt
 /// Certify retained sketch entity-domain obligations with an explicit
 /// predicate policy.
 ///
-/// These checks inspect the exact retained entity parameters, not a later
-/// proposed candidate. Candidate-time entity-domain obligations should be
-/// represented as residual or predicate certificates alongside that candidate.
-///
-/// Only certified signs can establish or disprove an entity obligation. An unresolved sign retains the exact witness.
+/// Visits entities and their declared obligations in insertion order at the current
+/// parameter values. An entity with no declarations contributes to the entity count
+/// and emits no row. A candidate at different parameter values needs its own replay.
+/// Both policies require a certified sign. An undecided sign retains the exact witness.
 pub fn preflight_sketch_entity_domains_with_policy(
     sketch: &SketchSolveProblem,
     policy: PredicatePolicy,
