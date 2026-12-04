@@ -17,11 +17,10 @@ impl BezierParallel2 {
     ///
     /// `(Delta²-(d²+e²)W²)^2 Sp Sq-4d²e²T²W⁴ = 0`.
     ///
-    /// The two lower-degree projection equations are preferred. If their
-    /// resultant has a shared component, the first and norm equations provide
-    /// an independent fallback basis. Projection remains unsigned candidate
-    /// evidence; [`Self::parallel_intersections`] replays all three radical
-    /// equations and their selected normal branches.
+    /// This unit-domain probe projects the first two equations. A recognized shared
+    /// source component or a degenerate resultant leaves the projection degenerate.
+    /// Rationally materializable operands use the mixed projection in operand order.
+    /// [`Self::parallel_intersections`] performs component analysis and signed replay.
     pub(crate) fn parallel_intersection_candidates(
         &self,
         other: &Self,
@@ -178,7 +177,9 @@ impl BezierParallel2 {
     /// predicate selects its direction. No square root is numerically evaluated.
     /// The structural parameter diagonal is divided from both equations before
     /// projection, so ordinary identity is not mistaken for overlap evidence.
-    /// Any further shared component remains explicit incomplete replay.
+    /// Replay retains discovered component events. If the projection cannot enumerate
+    /// the residual events, the result carries a degenerate-resultant supplement.
+    /// A separately returned parameter family exceeds this finite-query interface.
     pub(crate) fn unit_self_intersections(
         &self,
         policy: &CurveContext,
@@ -299,6 +300,9 @@ impl BezierParallel2 {
         self.parallel_intersections_without_regular_frame(other, policy)
     }
 
+    /// Queries the two full unit charts using their source tangents. Disjoint bounds
+    /// give a complete empty set. Replay combines selected events and residual roots.
+    /// A separately retained domain component requires a component-aware query.
     pub(in crate::bezier_offset) fn parallel_intersections_without_regular_frame(
         &self,
         other: &Self,
@@ -2153,12 +2157,7 @@ impl BezierParallel2 {
                     tangent_cross_sign,
                     tangent_dot_sign,
                 };
-                match parallel_pair_contact_parameters_are_retained(
-                    &contacts,
-                    &first_parameter.clone().into(),
-                    &second_parameter.clone().into(),
-                    policy,
-                )? {
+                match merge_matching_parallel_pair_contact(&mut contacts, &contact, policy)? {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => contacts.push(contact),
                     Classification::Uncertain(_) => {
@@ -2300,12 +2299,7 @@ impl BezierParallel2 {
                 tangent_cross_sign,
                 tangent_dot_sign,
             };
-            match parallel_pair_contact_parameters_are_retained(
-                &contacts,
-                &first_parameter.clone().into(),
-                &second_parameter.clone().into(),
-                policy,
-            )? {
+            match merge_matching_parallel_pair_contact(&mut contacts, &contact, policy)? {
                 Classification::Decided(true) => {}
                 Classification::Decided(false) => contacts.push(contact),
                 Classification::Uncertain(_) => {

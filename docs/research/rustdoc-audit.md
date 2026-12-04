@@ -43558,14 +43558,76 @@ fixed-distance cases and all eight sketch preflight tests. Both owning
 crates passed strict Clippy and private host Rustdoc with warnings denied.
 The session-specific full workflow waiver applies.
 
+## Duplicate parallel contacts and incident-branch evidence
+
+Reviewed the complete `crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs`
+against its rational and parallel replay consumers. The source overlap
+classification compares signed distances in a common traversal. Isolated
+source parameter pairs still require selected-branch replay. Transposing
+operands exchanges both chart maps, fiber ranks and the witness, negates the
+tangent determinant and preserves the inner product. A constant image can
+occupy a whole parameter axis. Projection evidence alone cannot certify an
+isolated contact. Reviewed the full-unit projection and self-contact entry
+points and the two duplicate-contact insertion paths in
+`crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`.
+Corrected the test projection documentation to describe the two equations
+it actually projects.
+
+At `362db89ed`, feeding a second proof for the same ordered contact through
+component replay lost the certified negative inner-product sign. Both the
+set merge and finite projection replay kept only the first contact.
+The P15/P19 regression now checks both insertion orders and policies, the
+exact parameter pair, one retained event, completeness, transversality and
+both tangent signs. Conflicting determinant or inner-product signs, or a
+zero determinant paired with certified transversality on the same incident
+branches, produce a topology error before a merged result is published.
+This operation preserves the first contact's parameter objects.
+
+Private host all-feature and minimal WASI library inventories each report
+Rustdoc on all 127 declarations in the result module and its explicit
+`Debug::fmt`. Each inventory also has 27 derived trait members without
+separately attached docs. Checked the rendered reconciliation, source-overlap
+and transposition pages. Across Hypercurve the host inventory still has
+5,209 declarations and 78 explicit trait members without docs. The WASI
+inventory has 5,088 and 73 respectively. The test-only items were reviewed
+in source and exercised in the applicable test builds.
+
+Five native replay cases and thirteen native kernel cases passed, with the
+new regression included in both selections. Sixteen overlap integration
+cases passed, including nodal parameter pairs, generated chamfer boundaries,
+reconstruction and promoted region Booleans. The new regression and structural
+overlap replay also passed on WASI. Private Rustdoc and all-feature Hypercurve
+library/test Clippy passed with warnings denied. All fifteen Rustdoc tooling
+tests and workspace formatting passed. The session waiver applies to full
+workflow validation.
+
+Reviewed three further entries of `INTERVAL_REFACTOR_PROGRESS.md`. Verified
+the archived fixed Cartesian, FOC endpoint and dynamics coverage records
+against the evidence index and all 24, 181 and 51 payload hashes. The Rust
+1.95 fixed guest passed 172,284 checked calls on two instances. The Rust
+1.88 FOC guest, built with firmware `96ac22cad`, passed 825 transform and
+251 range cases per instance. Compared all 1,076 archived return/fuel rows
+across both controls and the retained guest and checked the three historical
+mutation diagnostics. The two published inventory hashes match `700888155`
+and the subsequent FOC qualification commit `a7dd0ccd8`.
+
+Recomputed the stable and nightly dynamics coverage totals from all 19
+mapped files before and after the graph-budget fixture. Compared both test
+executable charges with the raw sizes. The historical coverage gate stayed
+below 100 percent on both compilers. The current owner graph counter and
+aggregate overflow test passed, as did the two physical consumer provenance
+and cancellation/retry tests.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Fixed-point Cartesian WASM replay in coordinated validation”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 9 Cortex-M4 execution of the firmware transform corpus”.
 The sequential sketch pass reached the end of `crates/hypersolve/src/sketch.rs`.
 Reconcile the earlier grouped reviews and the remaining sibling modules.
-Continue the Hypercurve review at the source-overlap classification and pair-result
-conversions in `crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs`.
+Continue the Hypercurve pair-kernel review at regular-domain clipping and
+one-sided tangent transport in `crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`.
+Trace mixed rational replay when a retained component pair coincides with an
+already enumerated contact. Check whether equality scans preserve typed resource failures.
 Check path topology split storage and shared report allocation. Trace cached optional region bounds and
 resource failures in line and arc recognition beneath the native dispatcher,
 including `materialized_native_subcurve_segment` and
