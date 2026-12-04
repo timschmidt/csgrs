@@ -12037,7 +12037,8 @@ impl SketchSolveProblem {
 
     #[allow(clippy::too_many_arguments)]
     /// Project the spatial line endpoint relative to the plane origin and its inward direction
-    /// before comparing with the selected planar arc endpoint.
+    /// before comparing with the selected planar arc endpoint. The lowering requires a unit
+    /// quaternion, a positive arc radius and a strictly oriented projected tangent.
     fn projected_arc_line_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12075,7 +12076,8 @@ impl SketchSolveProblem {
 
     #[allow(clippy::too_many_arguments)]
     /// Evaluate the projected spatial cubic and its derivative for oriented contact with the
-    /// chosen planar arc endpoint.
+    /// chosen planar arc endpoint. The signed cross product uses the projected derivative,
+    /// so a spatial tangent parallel to the plane normal cannot satisfy strict orientation.
     fn projected_arc_cubic_curve_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12113,7 +12115,8 @@ impl SketchSolveProblem {
 
     #[allow(clippy::too_many_arguments)]
     /// Evaluate the spatial cubic in workplane coordinates through second order. Compare with the
-    /// selected arc endpoint using the orientation supplied by the constraint.
+    /// selected arc endpoint using the orientation supplied by the constraint. The extra row
+    /// sums projected speed squared and projected radial acceleration at the same parameter.
     fn projected_arc_cubic_curve_second_order_contact_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12202,7 +12205,8 @@ impl SketchSolveProblem {
     }
 
     /// Test whether the projected axis bisects the interpoint displacement perpendicularly. A
-    /// geometric reflection requires a nonzero projected axis.
+    /// zero displacement permits coincident projected points on the axis. The lowering enforces
+    /// a unit workplane quaternion and strictly positive projected axis length squared.
     fn projected_line_symmetry_exprs(
         &self,
         workplane: SketchEntityHandle,

@@ -4298,6 +4298,7 @@ pub(super) fn bivariate_system_unit_square_solution_pairs(
     Ok(blocker.map_or(Classification::Decided(pairs), Classification::Uncertain))
 }
 
+/// Test the positive-branch specialization of rational component certification.
 #[cfg(test)]
 pub(super) fn certify_rational_parameter_component_map(
     equations: &[BivariatePolynomial; 2],
@@ -4315,6 +4316,10 @@ pub(super) fn certify_rational_parameter_component_map(
     )
 }
 
+/// Replay both equations on the rational graph and partition its unit-square
+/// intersection at selector events. Keep isolated pairs and endpoint inclusion
+/// alongside selected ranges. A declined chart leaves the component for another
+/// method. A certified empty partition permits removal of this component.
 pub(super) fn certify_rational_parameter_component_map_with_selector(
     equations: &[BivariatePolynomial; 2],
     selector: &ParameterComponentSelector2<'_>,
@@ -4322,6 +4327,11 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
     map: &CurveIntersectionParameterLiftMap,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<ParameterComponentEvidence2>>> {
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let Some(support) = rational_parameter_component_support(
         retained_parameter,
         &map.numerator_coefficients,
@@ -4554,6 +4564,9 @@ pub(super) fn certify_rational_parameter_component_map_with_selector(
     )
 }
 
+/// Test the selector at a strict interior sample of a monotone cell whose
+/// selector boundaries have already been isolated. Save the witness and both
+/// endpoint decisions when the open cell is selected.
 pub(super) fn append_selected_rational_parameter_component_domain(
     overlaps: &mut Vec<ParameterComponentOverlapDraft2>,
     selector: &ParameterComponentSelector2<'_>,
@@ -4607,6 +4620,8 @@ pub(super) fn append_selected_rational_parameter_component_domain(
     Ok(Classification::Decided(Some(())))
 }
 
+/// Insert a selector event in increasing projection order. Equal algebraic
+/// values share an entry even when their isolating descriptions differ.
 pub(super) fn insert_ordered_parameter_component_boundary(
     boundaries: &mut Vec<BezierParameter2>,
     boundary: BezierParameter2,
@@ -4631,6 +4646,8 @@ pub(super) fn insert_ordered_parameter_component_boundary(
     Ok(Classification::Decided(()))
 }
 
+/// Evaluate the selector at an exact event and record the pair in authored
+/// axis order in the corresponding partition. Return its endpoint inclusion.
 pub(super) fn partition_parameter_component_selector_point(
     selector: &ParameterComponentSelector2<'_>,
     retained_parameter: CurveResultantParameter,
@@ -4947,19 +4964,31 @@ pub(super) struct ImplicitParameterTrack {
     pub(super) start_included: bool,
 }
 
+/// Pieces of the graph inside the closed unit square before branch selection.
 pub(super) struct RationalParameterComponentPartition {
+    /// Maximal monotone runs paired with the ordering of their lifted endpoints.
     pub(super) domains: Vec<(ParameterComponentDomain, std::cmp::Ordering)>,
+    /// Boundary contacts outside the closure of every retained run.
     pub(super) isolated_points: Vec<ParameterComponentPoint>,
 }
 
+/// A partition event retaining the polynomial conditions that vanish there.
 #[derive(Clone)]
 pub(super) struct RationalParameterComponentBoundary {
+    /// Retained coordinate in the closed unit interval.
     pub(super) parameter: BezierParameter2,
+    /// The original denominator vanishes here.
     pub(super) denominator_root: bool,
-    pub(super) zero_image: bool,
-    pub(super) unit_image: bool,
+    /// The numerator vanishes here, including at possible common roots.
+    pub(super) numerator_root: bool,
+    /// The numerator minus the denominator vanishes here.
+    pub(super) unit_equation_root: bool,
 }
 
+/// Clip the nonconstant graph of N/D to the closed unit square. Denominator,
+/// derivative and square-edge roots bound cells on which one interior sign
+/// sample decides direction and membership. Retain isolated boundary touches.
+/// Decline a graph chart when the cleared support contains an entire fiber.
 pub(super) fn rational_parameter_component_domains(
     map: &CurveIntersectionParameterLiftMap,
     derivative_numerator: &[Real],
@@ -4997,11 +5026,11 @@ pub(super) fn rational_parameter_component_domains(
         boundaries.push(RationalParameterComponentBoundary {
             parameter: BezierParameter2::Exact(boundary),
             denominator_root: false,
-            zero_image: false,
-            unit_image: false,
+            numerator_root: false,
+            unit_equation_root: false,
         });
     }
-    for (roots, denominator_root, zero_image, unit_image) in [
+    for (roots, denominator_root, numerator_root, unit_equation_root) in [
         (denominator_roots, true, false, false),
         (derivative_roots, false, false, false),
         (zero_roots, false, true, false),
@@ -5011,8 +5040,8 @@ pub(super) fn rational_parameter_component_domains(
             let boundary = RationalParameterComponentBoundary {
                 parameter,
                 denominator_root,
-                zero_image,
-                unit_image,
+                numerator_root,
+                unit_equation_root,
             };
             if let Classification::Uncertain(reason) =
                 insert_rational_parameter_component_boundary(&mut boundaries, boundary, policy)?
@@ -5020,6 +5049,14 @@ pub(super) fn rational_parameter_component_domains(
                 return Ok(Classification::Uncertain(reason));
             }
         }
+    }
+
+    // At a common root the equation D(t)u - N(t) vanishes for every u.
+    // The graph partition has no authority to discharge that fiber.
+    if boundaries.iter().any(|boundary| {
+        boundary.denominator_root && (boundary.numerator_root || boundary.unit_equation_root)
+    }) {
+        return Ok(Classification::Decided(None));
     }
 
     let zero = Real::zero();
@@ -5101,8 +5138,8 @@ pub(super) fn rational_parameter_component_domains(
     let last_boundary = boundaries.len().saturating_sub(1);
     for (index, boundary) in boundaries.iter().enumerate() {
         if covered_boundaries[index]
-            || (!boundary.zero_image
-                && !boundary.unit_image
+            || (!boundary.numerator_root
+                && !boundary.unit_equation_root
                 && index != 0
                 && index != last_boundary)
         {
@@ -5127,6 +5164,8 @@ pub(super) fn rational_parameter_component_domains(
     )))
 }
 
+/// Isolate the distinct roots in the closed unit interval. The zero polynomial
+/// returns no finite root list. A rootless polynomial yields an empty list.
 pub(super) fn polynomial_unit_interval_roots(
     coefficients: &[Real],
     policy: &CurveContext,
@@ -5141,6 +5180,8 @@ pub(super) fn polynomial_unit_interval_roots(
         .map(Some))
 }
 
+/// Insert a boundary by certified parameter order, combining vanishing
+/// conditions at equal roots from independently isolated polynomials.
 pub(super) fn insert_rational_parameter_component_boundary(
     boundaries: &mut Vec<RationalParameterComponentBoundary>,
     boundary: RationalParameterComponentBoundary,
@@ -5155,8 +5196,8 @@ pub(super) fn insert_rational_parameter_component_boundary(
             Classification::Decided(std::cmp::Ordering::Less) => break,
             Classification::Decided(std::cmp::Ordering::Equal) => {
                 boundaries[index].denominator_root |= boundary.denominator_root;
-                boundaries[index].zero_image |= boundary.zero_image;
-                boundaries[index].unit_image |= boundary.unit_image;
+                boundaries[index].numerator_root |= boundary.numerator_root;
+                boundaries[index].unit_equation_root |= boundary.unit_equation_root;
                 return Ok(Classification::Decided(()));
             }
             Classification::Decided(std::cmp::Ordering::Greater) => index += 1,
@@ -5169,6 +5210,8 @@ pub(super) fn insert_rational_parameter_component_boundary(
     Ok(Classification::Decided(()))
 }
 
+/// Enforce the original denominator guard before using an edge equation to
+/// return zero or one. Other values require a bounded image in the same chart.
 pub(super) fn rational_parameter_component_boundary_image(
     boundary: &RationalParameterComponentBoundary,
     parameter_image_map: &mut RationalParameterImageMap2,
@@ -5176,12 +5219,12 @@ pub(super) fn rational_parameter_component_boundary_image(
     if boundary.denominator_root {
         return Ok(Classification::Decided(None));
     }
-    if boundary.zero_image {
+    if boundary.numerator_root {
         return Ok(Classification::Decided(Some(BezierParameter2::Exact(
             Real::zero(),
         ))));
     }
-    if boundary.unit_image {
+    if boundary.unit_equation_root {
         return Ok(Classification::Decided(Some(BezierParameter2::Exact(
             Real::one(),
         ))));
@@ -5189,6 +5232,8 @@ pub(super) fn rational_parameter_component_boundary_image(
     parameter_image_map.image(&boundary.parameter)
 }
 
+/// Convert a monotone component with both endpoints included to an overlap in
+/// authored parameter order.
 pub(super) fn parameter_component_overlap_from_domain(
     retained_parameter: CurveResultantParameter,
     domain: ParameterComponentDomain,
@@ -5202,6 +5247,9 @@ pub(super) fn parameter_component_overlap_from_domain(
     )
 }
 
+/// Order the overlap by increasing first operand parameter, carrying each
+/// inclusion bit with its endpoint. The direction compares the two lifted
+/// endpoints and must be strict.
 pub(super) fn parameter_component_overlap_from_domain_with_endpoint_inclusion(
     retained_parameter: CurveResultantParameter,
     domain: ParameterComponentDomain,
@@ -5250,6 +5298,7 @@ pub(super) fn parameter_component_overlap_from_domain_with_endpoint_inclusion(
     }
 }
 
+/// Restore authored operand order for a point obtained in either projection.
 pub(super) fn rational_parameter_component_pair(
     retained_parameter: CurveResultantParameter,
     point: ParameterComponentPoint,
@@ -5266,6 +5315,7 @@ pub(super) fn rational_parameter_component_pair(
     }
 }
 
+/// Append a pair in authored order if this list has no equal stored pair.
 pub(super) fn push_unique_parameter_component_pair(
     pairs: &mut Vec<BezierParallelIntersectionParameterPair2>,
     retained_parameter: CurveResultantParameter,
@@ -5277,6 +5327,8 @@ pub(super) fn push_unique_parameter_component_pair(
     }
 }
 
+/// Check that a nonzero polynomial has no roots between ordered closed
+/// endpoints in the unit interval. An identically zero polynomial fails.
 #[cfg(test)]
 pub(super) fn polynomial_is_rootless_on_parameter_range(
     coefficients: &[Real],
@@ -5296,6 +5348,7 @@ pub(super) fn polynomial_is_rootless_on_parameter_range(
     parameter_roots_are_outside_range(&roots, start, end, policy)
 }
 
+/// Compare each isolated root with both inclusive bounds under the supplied policy.
 #[cfg(test)]
 pub(super) fn parameter_roots_are_outside_range(
     roots: &[BezierParameter2],
@@ -5319,6 +5372,8 @@ pub(super) fn parameter_roots_are_outside_range(
     Ok(Classification::Decided(true))
 }
 
+/// Evaluate the affine quotient without clipping its image. A zero original
+/// denominator gives a boundary blocker and an unresolved sign propagates.
 pub(super) fn rational_parameter_map_at(
     map: &CurveIntersectionParameterLiftMap,
     parameter: &Real,
@@ -5335,29 +5390,56 @@ pub(super) fn rational_parameter_map_at(
     ))
 }
 
+/// Candidate equations and unsquared branch data for intersections of two
+/// nonzero signed parallels. In the source chart, W is the product of the two
+/// rational weights and Δ = W(P₂ − P₁) is the cleared source displacement.
+/// Each chart change carries
+/// the equation and sign polynomials together.
 #[derive(Clone)]
 pub(super) struct BezierParallelPairEquationSystem2 {
+    /// First squared projection equation, using first tangent speed and first offset magnitude.
     pub(super) first_equation: BivariatePolynomial,
+    /// Second squared projection equation, using second tangent speed and second offset magnitude.
     pub(super) second_equation: BivariatePolynomial,
+    /// Squared separation equation involving both speeds and the tangent dot product.
     pub(super) norm_equation: BivariatePolynomial,
+    /// Dot product of Δ with the second tangent field, used to recover the first offset sign.
     pub(super) first_projection: BivariatePolynomial,
+    /// Dot product of Δ with the first tangent field, used to recover the second offset sign.
     pub(super) second_projection: BivariatePolynomial,
+    /// Ordered determinant of the two tangent fields. Zero triggers parallel-tangent replay.
     pub(super) tangent_cross: BivariatePolynomial,
+    /// Dot product of the tangent fields, including the relative direction when they are parallel.
     pub(super) tangent_dot: BivariatePolynomial,
+    /// Squared length of Δ minus W squared times the sum of squared offset distances.
     pub(super) norm_residual: BivariatePolynomial,
+    /// Determinant of the first tangent field and Δ for replaying signed normal separation.
     pub(super) first_normal_projection: BivariatePolynomial,
+    /// Signed first offset used to resolve collinear normal displacements.
     pub(super) first_distance: Real,
+    /// Signed second offset combined with the first according to tangent orientation.
     pub(super) second_distance: Real,
+    /// Nonzero sign of the first offset established when the system was built.
     pub(super) first_distance_sign: RealSign,
+    /// Nonzero sign of the second offset established when the system was built.
     pub(super) second_distance_sign: RealSign,
+    /// W, used to recover the sign of a displacement after clearing rational weights.
     pub(super) weight_product: BivariatePolynomial,
 }
 
+/// Polynomial candidates and radical branch checks for two parallel points
+/// at a prescribed squared distance. The center uses the first parameter.
+/// A zero offset can remove its speed radical from the incidence equation.
 pub(super) struct BezierParallelFixedDistanceSystem2 {
+    /// Eliminated polynomial whose zeros need replay against the selected speed radicals.
     pub(super) incidence: BivariatePolynomial,
+    /// Squared tangent numerator length on the center source, lifted onto the first axis.
     pub(super) center_speed_squared: BivariatePolynomial,
+    /// Squared tangent numerator length on the candidate source, lifted onto the second axis.
     pub(super) candidate_speed_squared: BivariatePolynomial,
+    /// Intermediate equation after eliminating the candidate speed radical. Its remaining radical is the center speed.
     pub(super) squared_branch: BezierAlgebraicCuspTwoTermExpression2,
+    /// Original distance equation with both positive speed roots retained for branch replay.
     pub(super) circle: BezierParallelTwoNormalExpression2,
 }
 

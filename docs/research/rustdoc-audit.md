@@ -42875,13 +42875,77 @@ and strict Clippy. The analytic region test target also passed strict Clippy.
 Workspace formatting and all 15 inventory-tool tests passed. The owner’s
 session waiver applies to the full workflow suite.
 
+## Rational parameter maps and exceptional fibers
+
+On `d7b26f7fd`, the private rational component certifier could authorize
+empty evidence for the cleared equation `(t−h)(u−t−2) = 0` on the closed
+unit square. Substitution proved the graph equation, but all lifted values
+satisfy the original equation at an in-domain common root. The graph alone
+cannot authorize dividing out that factor. A second regression reproduced an
+ordinary chart miss inside an already exhausted promotion scope.
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel_components.rs` from
+rational map certification through the parallel-pair and fixed-distance system
+records. Traced both projections, denominator guards, selector boundaries,
+endpoint inclusion, exact event ordering, branch replay and equation
+construction. The certifier now declines a common denominator and numerator
+root in the square. The solver can recover the whole fiber from the original
+equations. An already exhausted scope reports its resource blocker before
+equation replay. These witnesses exercise the component certifier directly.
+Neither establishes a failure of the higher-level normalized solver path.
+
+The regression in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+checks both endpoints, an interior rational root, the positive root of
+`2t²−1`, and an out-of-domain control. For each in-domain root it checks
+that the extracted axis support vanishes on the fiber and that each quotient
+has a strict sign throughout the square. The retry test in
+`crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs`
+checks both selector outcomes for a single isolated boundary touch in both
+axis orders under both policies (P6, P14, P17, P19).
+
+Continued `crates/hypersolve/src/sketch.rs` from projected arc-line tangency
+through projected line symmetry and reread
+`crates/hypersolve/src/sketch_arc_tangent.rs`. Checked the positive-radius,
+orientation, unit-quaternion and projected-axis guards in the consuming
+rows. The projected second-order residual includes both speed squared and
+radial acceleration.
+
+Reviewed the quadratic proof corpus and both dyadic overlap sections in
+`INTERVAL_REFACTOR_PROGRESS.md`. Verified the three archive manifests. The
+84-case historical quadratic client changed 24 verdicts with matching heap
+and evidence rows on the trace-preserving candidates. The current independent
+extrema tests exercise 6,750 reports including strict inequalities. Updated
+the historical whole-box defect description in
+`docs/research/interval-box-proof-scope.md` to identify its subsequent repair.
+Rechecked `crates/hyperinterval/tests/dyadic_set_relations.rs` and the query
+and qualification records for closed endpoint contact and split-set gaps.
+All 228 recorded size metrics across nine artifacts passed their two caps.
+The 580 memory rows have 24 positive charges, each 16 stack bytes. Minimum
+recorded thread headroom was 2,085,520 bytes. These are archived measurements.
+
+The focused Hypercurve run passed 47 tests on the all-feature native host
+and the no-default WASI target. Native analytic-region and selected-fiber
+consumers passed all 15 tests. Hypersolve passed 19 sketch, extrema,
+coverage and receipt tests. Hyperinterval passed the ten dyadic tests.
+Strict all-feature Clippy passed for both changed crates’ libraries and test
+targets. Warning-denied private HTML rendered the two equation records and
+projected sketch rows. In both the all-feature host and no-default WASI
+private JSON, all 91 authored declarations in the Hypercurve source range
+and all six reviewed sketch methods have attached docs. Hypercurve also
+emitted six derived trait members in the range. Verified both new test
+registrations in compiler expansion. A separate private test-source rendering retained the fixture
+bodies while omitting their harness attributes. The matching JSON contained
+documentation for all nine selected conversion helpers and fixtures and all
+20 named budget-module items. Workspace formatting and all 15 Rustdoc
+inventory-tool tests passed under the owner’s focused-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 quadratic proof corpus and whole-box replay”.
-Continue the sequential sketch source review at `SketchSolveProblem::projected_arc_line_tangent_exprs`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 multivariate Krawczyk proof policy, 18 November 2026”.
+Continue the sequential sketch source review at `SketchSolveProblem::arc_cubic_second_order_contact_exprs`. Consult earlier per-family reviews alongside the current implementation.
 Continue the Hypercurve review in `crates/hypercurve/src/bezier_offset/parallel_components.rs`
-at `certify_rational_parameter_component_map`. Check the original denominator at every selected range and isolated event. Check resource
+at `BezierParallelIncidentDomain2`. Check endpoint complements, retained bridge intervals and extension barriers. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Check operation boundaries when a terminal-qualified result
 precedes an independent construction on the same thread. Follow other consumers

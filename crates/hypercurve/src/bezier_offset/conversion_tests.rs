@@ -52187,6 +52187,7 @@ fn exact_parallel_reflection_negates_scaled_left_distance() {
     }
 }
 
+/// Construct a test graph from ascending power coefficients. Its cofactor row is unused.
 fn parameter_lift_map(
     numerator: Vec<Real>,
     denominator: Vec<Real>,
@@ -52198,6 +52199,7 @@ fn parameter_lift_map(
     }
 }
 
+/// Clip the supplied map with a fresh image cache under the requested policy.
 fn rational_component_partition(
     map: &CurveIntersectionParameterLiftMap,
     derivative_numerator: &[Real],
@@ -52216,6 +52218,7 @@ fn rational_component_partition(
     )
 }
 
+/// Check both image orientations against the exact retained interval from one quarter to three quarters.
 #[test]
 fn rational_component_domain_clips_increasing_and_decreasing_maps_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -52277,6 +52280,7 @@ fn rational_component_domain_clips_increasing_and_decreasing_maps_exactly() {
     }
 }
 
+/// A double derivative root preserves the single increasing run of the cubic.
 #[test]
 fn rational_component_monotonicity_allows_stationary_points_without_sign_reversal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -52315,6 +52319,7 @@ fn rational_component_monotonicity_allows_stationary_points_without_sign_reversa
     }
 }
 
+/// Check both sides of a turning point and the two disjoint finite ranges separated by a pole.
 #[test]
 fn rational_component_domains_split_noninjective_and_pole_separated_maps() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -52393,6 +52398,7 @@ fn rational_component_domains_split_noninjective_and_pole_separated_maps() {
     }
 }
 
+/// The negative square reaches the closed unit square only at its double numerator root.
 #[test]
 fn rational_component_domains_retain_isolated_closed_square_touches() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -52424,6 +52430,7 @@ fn rational_component_domains_retain_isolated_closed_square_touches() {
     }
 }
 
+/// A root outside a restricted interval leaves it rootless, while an interior root prevents certification.
 #[test]
 fn rational_component_range_checks_reject_only_relevant_roots() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -52464,6 +52471,93 @@ fn rational_component_range_checks_reject_only_relevant_roots() {
     }
 }
 
+/// A cleared rational lift can contain a whole unit fiber even when its finite
+/// graph misses the square. The chart cannot authorize division by that fiber.
+#[test]
+fn rational_component_common_denominator_root_keeps_the_exceptional_fiber() {
+    let selected = BivariatePolynomial::new(vec![vec![Real::one()]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for axis in [
+            CurveResultantParameter::First,
+            CurveResultantParameter::Second,
+        ] {
+            for (hole, denominator, in_square) in [
+                (Real::zero(), vec![0.into(), 1.into()], true),
+                (r!(1 / 2), vec![(-1).into(), 2.into()], true),
+                (Real::one(), vec![(-1).into(), 1.into()], true),
+                (
+                    r!(1 / 2).sqrt().unwrap(),
+                    vec![(-1).into(), 0.into(), 2.into()],
+                    true,
+                ),
+                (Real::from(-1), vec![1.into(), 1.into()], false),
+            ] {
+                let numerator = polynomial_multiply(&denominator, &[Real::from(2), Real::one()]);
+                let map = parameter_lift_map(numerator, denominator);
+                let support = rational_parameter_component_support(
+                    axis,
+                    &map.numerator_coefficients,
+                    &map.denominator_coefficients,
+                )
+                .unwrap();
+                let fiber = match axis {
+                    CurveResultantParameter::First => bivariate_specialize_first(&support, &hole),
+                    CurveResultantParameter::Second => bivariate_specialize_second(&support, &hole),
+                };
+                assert!(
+                    fiber
+                        .iter()
+                        .all(|v| real_sign(v, &policy) == Some(RealSign::Zero))
+                );
+                let equations = [support.clone(), support];
+                let certificate = certify_rational_parameter_component_map(
+                    &equations, &selected, axis, &map, &policy,
+                )
+                .unwrap();
+                if !in_square {
+                    let Classification::Decided(Some(evidence)) = certificate else {
+                        panic!("a common factor outside the square cannot obstruct clipping");
+                    };
+                    assert!(evidence.overlaps.is_empty());
+                    assert!(evidence.component_pairs.is_empty());
+                    continue;
+                }
+                assert!(
+                    matches!(certificate, Classification::Decided(None)),
+                    "the graph u=t+2 misses the unit square, but the fiber at {hole:?} remains"
+                );
+                let Classification::Decided(Some(factors)) =
+                    extract_bivariate_axis_components(&equations)
+                else {
+                    panic!("the axis factor must remain recoverable");
+                };
+                for residual in &factors.residual_equations {
+                    assert!(
+                        bivariate_unit_square_has_strict_bernstein_sign(residual, &policy).unwrap()
+                    );
+                }
+                let [axis_support] = factors.supports.as_slice() else {
+                    panic!("expected one extracted axis support");
+                };
+                let restrict = |t: &Real| match axis {
+                    CurveResultantParameter::First => bivariate_specialize_first(axis_support, t),
+                    CurveResultantParameter::Second => bivariate_specialize_second(axis_support, t),
+                };
+                assert!(
+                    restrict(&hole)
+                        .iter()
+                        .all(|v| real_sign(v, &policy) == Some(RealSign::Zero))
+                );
+                assert!(restrict(&(&hole + Real::one())).iter().any(|v| matches!(
+                    real_sign(v, &policy),
+                    Some(RealSign::Positive | RealSign::Negative)
+                )));
+            }
+        }
+    }
+}
+
+/// Exercise the positive, negative and vanishing branch conditions, equation replay and pole clipping.
 #[test]
 fn rational_component_certificate_replays_equations_branch_and_poles() {
     let identity_equation = BivariatePolynomial::new(vec![

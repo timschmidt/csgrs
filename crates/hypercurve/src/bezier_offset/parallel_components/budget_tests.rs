@@ -920,3 +920,70 @@ fn unit_square_queries_preserve_denial_before_exclusion_and_retry() {
         }
     }
 }
+
+/// The graph u = −(2t−1)²/(1+t) touches the closed square only at (1/2, 0).
+/// An exhausted scope cannot decline a mismatched equation as an ordinary
+/// chart miss. A fresh retry keeps the isolated point in authored axis order.
+#[test]
+fn rational_component_certification_preserves_denial_and_the_isolated_event() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let map = CurveIntersectionParameterLiftMap {
+        cofactor_row: 0,
+        numerator_coefficients: vec![(-1).into(), 4.into(), (-4).into()],
+        denominator_coefficients: vec![1.into(), 1.into()],
+    };
+    let positive = polynomial(&[&[1]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for axis in [
+            CurveResultantParameter::First,
+            CurveResultantParameter::Second,
+        ] {
+            let support = rational_parameter_component_support(
+                axis,
+                &map.numerator_coefficients,
+                &map.denominator_coefficients,
+            )
+            .unwrap();
+            let mismatched = [support.clone(), positive.clone()];
+            let certify = |equations, selector| {
+                certify_rational_parameter_component_map(equations, selector, axis, &map, &policy)
+                    .unwrap()
+            };
+            let denied = with_budget(allowance(0), || {
+                consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+                assert!(matches!(
+                    certify(&mismatched, &positive),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                WorkKind::AlgebraicPromotion
+            );
+            assert!(matches!(
+                certify(&mismatched, &positive),
+                Classification::Decided(None)
+            ));
+            let equations = [support.clone(), support];
+            let zero = polynomial(&[&[0]]);
+            for (selector, selected) in [(&positive, true), (&zero, false)] {
+                let Classification::Decided(Some(evidence)) = certify(&equations, selector) else {
+                    panic!("the isolated graph touch must be classified");
+                };
+                assert!(evidence.overlaps.is_empty());
+                assert_eq!(evidence.selected_pairs().len(), usize::from(selected));
+                assert_eq!(evidence.excluded_pairs().len(), usize::from(!selected));
+                let [pair] = evidence.component_pairs.as_ref() else {
+                    panic!("expected one event");
+                };
+                let (t, u) = if axis == CurveResultantParameter::First {
+                    (&pair.parallel_parameter, &pair.other_parameter)
+                } else {
+                    (&pair.other_parameter, &pair.parallel_parameter)
+                };
+                assert_eq!(t.scalar(), Some(&r!(1 / 2)));
+                assert_eq!(u.scalar(), Some(&Real::zero()));
+            }
+        }
+    }
+}

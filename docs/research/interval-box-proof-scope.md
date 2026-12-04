@@ -134,8 +134,11 @@ inequality directions must agree with the independent extrema. Singletons
 and large positive and negative shifts must produce decisions. Removing the
 quadratic remainder from either package made the test fail, and restoring
 each remainder restored the passing result. The corpus qualifies the retained
-polynomial packages on these cases. Point replay on unsupported residuals
-remains a separate open defect. [Extrema tests](../../crates/hypersolve/tests/interval_quadratic_extrema.rs)
+polynomial packages on these cases. The current fixture also exercises strict
+inequalities, bringing the totals to 6,000 quadratic and 750 bilinear reports.
+At the time of qualification, point-only replay could still decide a whole
+box. The subsequent repair in `1fa941889` checks each decisive row’s scope
+and preserves approximate receipts through diagnostics. [Extrema tests](../../crates/hypersolve/tests/interval_quadratic_extrema.rs)
 
 The composed candidate at `88beac671` produces summaries after residual-ball
 replay, distinguishes certified and approximate receipts in the owning row
