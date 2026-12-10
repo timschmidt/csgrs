@@ -1,7 +1,9 @@
 //! Retained NURBS carrier with policy-isolated exact decomposition caches.
 
 use crate::HomogeneousControl2;
-use crate::bspline::{RationalBSplineCurve2, SpanParameterLocation, select_span_indices};
+use crate::bspline::{
+    RationalBSplineCurve2, SpanParameterLocation, require_matching_span_points, select_span_indices,
+};
 use std::sync::{Arc, OnceLock};
 
 use crate::bspline::{RationalBSplineBezierExtraction2, RationalBezierSpan2};
@@ -16,19 +18,32 @@ use crate::{
     RationalBezier2, Real, Similarity2, SplinePeriodicity2, UncertaintyReason,
 };
 
+/// Maximum distinct insertion batches stored on one source curve.
 const MAX_RETAINED_KNOT_REFINEMENTS: usize = 8;
+/// Maximum knot-removal keys retained, including proved negative results.
 const MAX_RETAINED_KNOT_REMOVALS: usize = 8;
+/// Capacity of each target-degree cache, one for span lists and one for rebuilt splines.
 const MAX_RETAINED_DEGREE_ELEVATIONS: usize = 8;
 
+/// Immutable projective source, its finite active endpoints and the results shared by clones.
 #[derive(Debug)]
 struct NurbsData2 {
+    /// Authoritative degree, homogeneous controls, knots and periodicity in the authored
+    /// parameter.
     retained: RationalBSplineCurve2,
+    /// Finite images at the active start and end, in traversal order.
     endpoints: [Point2; 2],
+    /// Policy-aware extraction of the nonempty knot spans and their homogeneous Bézier controls.
     decomposition: PolicyEvaluationCache<RationalBSplineBezierExtraction2>,
+    /// Policy-aware promotion of those spans to the representations consumed by topology.
     native_subcurves: PolicyEvaluationCache<Vec<BezierSubcurve2>>,
+    /// Maps an ordered knot batch to its insertion result under the requesting policy.
     knot_refinements: BoundedPolicyResultCache<Vec<Real>, NurbsCurve2>,
+    /// Maps one proposed knot to its inverse-insertion result, including a proved absence.
     knot_removals: BoundedPolicyResultCache<Real, Option<NurbsCurve2>>,
+    /// Caches elevated local Bézier spans by requested degree for reuse during assembly.
     degree_elevations: BoundedPolicyResultCache<usize, NurbsDegreeElevation2>,
+    /// Caches the assembled spline after restoring the original continuity at each joint.
     elevated_curves: BoundedPolicyResultCache<usize, NurbsCurve2>,
 }
 
@@ -40,23 +55,31 @@ struct NurbsData2 {
 /// evaluation cannot certify a later strict request.
 #[derive(Clone, Debug)]
 pub struct NurbsCurve2 {
+    /// Cloning this handle shares the unchanged control net, endpoints and evaluation caches.
     data: Arc<NurbsData2>,
 }
 
 /// Clone-shared exact degree elevation of every NURBS knot span.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NurbsDegreeElevation2 {
+    /// Degree of every source span before elevation.
     source_degree: usize,
+    /// Common degree of the resulting homogeneous Bézier spans.
     target_degree: usize,
+    /// Positive-width spans in source order, each with its original parameter interval.
     spans: Arc<[NurbsElevatedBezierSpan2]>,
 }
 
 /// One exact elevated rational Bezier span with its original knot interval.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NurbsElevatedBezierSpan2 {
+    /// Zero-based position in the source Bézier extraction, skipping zero-width knot intervals.
     span_index: usize,
+    /// Authored knot at which the elevated span's local parameter is zero.
     parameter_start: Real,
+    /// Authored knot at which the elevated span's local parameter is one.
     parameter_end: Real,
+    /// Rational Bézier with elevated homogeneous coefficients and the original local parameter.
     curve: RationalBezier2,
 }
 
@@ -80,8 +103,11 @@ impl NurbsCurve2 {
 
     /// Constructs a degree-one-or-higher NURBS curve over its active knot domain.
     ///
-    /// The outcome records any terminal decision consumed while validating
-    /// weights, knot ordering, endpoints, or a periodic seam.
+    /// For degree `p` and `n` affine controls, supply one nonzero weight per
+    /// control and `n + p + 1` nondecreasing knots, with `n > p` and a
+    /// positive-width active domain. Mixed weight signs can give interior poles.
+    /// Indeterminate validation predicates block strict construction.
+    /// An enclosing [`crate::provisional`] scope records any terminal decision.
     pub fn try_new(
         degree: usize,
         control_points: Vec<Point2>,
@@ -111,6 +137,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Validate affine controls and weights against the expanded nonperiodic knot vector under the
+    /// caller's policy.
     pub(crate) fn try_new_raw(
         degree: usize,
         control_points: Vec<Point2>,
@@ -132,8 +160,10 @@ impl NurbsCurve2 {
     ///
     /// `period_knots` must contain exactly one more entry than the unique
     /// control count. Hypercurve extends the cyclic control and knot sequences
-    /// exactly and certifies closure at the canonical seam. The outcome records
-    /// any terminal decision consumed by that complete construction.
+    /// using the first `degree` controls and weights and the adjacent periods'
+    /// knot breaks. The supplied breaks
+    /// must be nondecreasing and span a positive period. Construction checks
+    /// finite endpoint coincidence at the seam under the active policy.
     pub fn try_new_periodic(
         degree: usize,
         control_points: Vec<Point2>,
@@ -163,6 +193,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Extend one period of controls, weights and knots cyclically, then validate the active
+    /// endpoints at the seam.
     pub(crate) fn try_new_periodic_raw(
         degree: usize,
         control_points: Vec<Point2>,
@@ -197,6 +229,8 @@ impl NurbsCurve2 {
         )
     }
 
+    /// Construct the rational B-spline from expanded affine data, then establish finite endpoints
+    /// and any periodic seam.
     pub(crate) fn try_new_expanded_with_policy(
         degree: usize,
         control_points: Vec<Point2>,
@@ -253,6 +287,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Validate the expanded projective net and its endpoints without requiring every interior
+    /// control to project.
     pub(crate) fn from_homogeneous_raw(
         degree: usize,
         controls: Vec<HomogeneousControl2>,
@@ -273,6 +309,9 @@ impl NurbsCurve2 {
         Self::from_retained(retained, None, policy)
     }
 
+    /// Reuse preserved endpoints after a shape-preserving edit. Otherwise project clamped end
+    /// controls or extract the first and last spans. Seed only certified extraction and check
+    /// periodic closure before returning.
     fn from_retained(
         retained: RationalBSplineCurve2,
         preserved_endpoints: Option<(Point2, Point2)>,
@@ -335,7 +374,8 @@ impl NurbsCurve2 {
         self.data.retained.degree()
     }
 
-    /// Returns the affine control net when every control projects to a finite point.
+    /// Borrow authored affine controls or project the homogeneous net on first use.
+    /// A zero weight or an unresolved strict projection leaves this view unavailable.
     pub fn affine_control_points(&self) -> Option<&[Point2]> {
         self.data.retained.affine_control_points()
     }
@@ -418,6 +458,8 @@ impl NurbsCurve2 {
         resolve_certified_operation(policy, |attempt| self.insert_knots_raw(knots, attempt))
     }
 
+    /// Return the source for an empty batch. Resolve other batches through the bounded, shared
+    /// insertion cache.
     pub(crate) fn insert_knots_raw(
         &self,
         knots: Vec<Real>,
@@ -458,6 +500,8 @@ impl NurbsCurve2 {
         resolve_certified_operation(policy, |attempt| self.remove_knot_raw(knot, attempt))
     }
 
+    /// Require a strict interior parameter, then look up or compute the result of exact inverse
+    /// insertion.
     fn remove_knot_raw(&self, knot: Real, policy: &CurveContext) -> ExactCurveResult<Option<Self>> {
         resolve_bounded_cached_result(
             &self.data.knot_removals,
@@ -476,6 +520,8 @@ impl NurbsCurve2 {
         )
     }
 
+    /// Reject degree reduction and resolve the local elevated spans for this target degree and
+    /// policy.
     fn degree_elevation_with_policy(
         &self,
         target_degree: usize,
@@ -536,6 +582,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Share the source at equal degree or retrieve the assembled elevated spline for the
+    /// requested degree.
     fn elevated_to_degree_raw(
         &self,
         target_degree: usize,
@@ -553,6 +601,8 @@ impl NurbsCurve2 {
         )
     }
 
+    /// Elevate each extracted rational span on the unit interval and pair it with the original
+    /// source knots.
     fn degree_elevation_uncached(
         &self,
         target_degree: usize,
@@ -636,6 +686,8 @@ impl NurbsCurve2 {
         Ok(())
     }
 
+    /// Check assembly dimensions, join elevated spans and remove their excess knots. Required
+    /// inverse insertions must all succeed.
     fn elevated_to_degree_uncached(
         &self,
         target_degree: usize,
@@ -664,6 +716,9 @@ impl NurbsCurve2 {
         Ok(elevated)
     }
 
+    /// Assemble a clamped net for the elevated spans. Rescale homogeneous controls at shared
+    /// endpoints, retain both one-sided controls at jumps, and return the removals needed for
+    /// source continuity.
     fn piecewise_elevated_curve(
         &self,
         elevation: &NurbsDegreeElevation2,
@@ -730,6 +785,8 @@ impl NurbsCurve2 {
         Ok((curve, removable_knots))
     }
 
+    /// Apply homogeneous insertion, preserving known endpoints and returning the same carrier when
+    /// no knot was inserted.
     fn insert_knots_uncached_with_policy(
         &self,
         knots: Vec<Real>,
@@ -749,6 +806,8 @@ impl NurbsCurve2 {
         )
     }
 
+    /// Use the inverse insertion proof and carry the existing endpoints into a successfully
+    /// reduced net.
     fn remove_knot_uncached_with_policy(
         &self,
         knot: Real,
@@ -786,6 +845,8 @@ impl NurbsCurve2 {
         resolve_certified_operation(policy, |attempt| self.split_at_raw(parameter, attempt))
     }
 
+    /// Refine a strict interior parameter to Bézier multiplicity and form two nonperiodic
+    /// children. At full discontinuity each child retains its own endpoint control.
     pub(crate) fn split_at_raw(
         &self,
         parameter: Real,
@@ -846,8 +907,8 @@ impl NurbsCurve2 {
 
     /// Returns an exact NURBS subcurve over an ordered source-parameter range.
     ///
-    /// One operation outcome covers range validation, every split, and exact
-    /// reconstructed-carrier validation.
+    /// A full-domain request can reuse the source. A proper trim preserves the
+    /// original parameter values and reports an invalid range for reversed or equal limits.
     #[inline(always)]
     pub fn subcurve(&self, start: Real, end: Real) -> crate::ExactCurveResult<Self> {
         self.subcurve_with_policy(start, end, &crate::policy::principal_context())
@@ -871,6 +932,8 @@ impl NurbsCurve2 {
         resolve_certified_operation(policy, |attempt| self.subcurve_raw(start, end, attempt))
     }
 
+    /// Keep the left child at the requested end, then the right child at the requested start.
+    /// Reuse any uncut endpoint and keep the authored parameter values.
     pub(crate) fn subcurve_raw(
         &self,
         start: Real,
@@ -924,6 +987,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Trim to the requested range, then retain an already clamped nonperiodic carrier or rebuild
+    /// it from exact spans.
     pub(crate) fn clamped_subcurve_raw(
         &self,
         start: Real,
@@ -946,6 +1011,8 @@ impl NurbsCurve2 {
         subcurve.clamped_piecewise_bezier_form(policy)
     }
 
+    /// Clamp the outer knots and assemble the extracted spans into a nonperiodic net, aligning
+    /// projective scales only at continuous joints.
     fn clamped_piecewise_bezier_form(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let decomposition =
             self.bezier_decomposition_for_operation(policy, CurveOperation2::Subdivision)?;
@@ -1029,6 +1096,8 @@ impl NurbsCurve2 {
         resolve_certified_operation(policy, |attempt| self.reversed_raw(attempt))
     }
 
+    /// Reverse the homogeneous control order and reflect the knots about the active-domain
+    /// midpoint before validating the new carrier.
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let (start, end) = self.parameter_domain();
         let knot_sum = start + end;
@@ -1066,6 +1135,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Apply the affine matrix to weighted coordinate numerators, multiplying translation by each
+    /// weight. Keep the weights, knots and periodicity.
     pub(crate) fn transform_similarity_raw(
         &self,
         transform: &Similarity2,
@@ -1114,6 +1185,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Borrow the policy-admissible exact extraction, preserving unresolved predicates as
+    /// classified outcomes.
     pub(crate) fn bezier_decomposition_with_policy(
         &self,
         policy: &CurveContext,
@@ -1126,6 +1199,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Require a decided extraction and attribute validation failures or blockers to the consuming
+    /// operation.
     fn bezier_decomposition_for_operation(
         &self,
         policy: &CurveContext,
@@ -1138,11 +1213,12 @@ impl NurbsCurve2 {
         )
     }
 
-    /// Returns native conic/polynomial Bezier spans when every span supports them.
+    /// Return the positive-width spans in knot order, each on its own local unit interval.
     ///
-    /// Linear rational spans are elevated exactly in homogeneous coordinates,
-    /// quadratics use native conics, equal-weight cubics collapse to polynomial
-    /// cubics, and all remaining spans use exact general rational Beziers.
+    /// A projectable quadratic can use the conic carrier. A projectable cubic
+    /// with certified equal weights can use a polynomial cubic. All other
+    /// spans, including rational lines, retain the general rational evaluator
+    /// at their original degree.
     pub fn native_subcurves(&self) -> crate::ExactCurveResult<Vec<crate::CurveGeometry2>> {
         self.native_subcurves_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1165,6 +1241,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Borrow the promoted span slice from the shared cache, propagating any unresolved
+    /// decomposition predicate.
     pub(crate) fn native_subcurves_raw(
         &self,
         policy: &CurveContext,
@@ -1182,6 +1260,7 @@ impl NurbsCurve2 {
         )
     }
 
+    /// Require a decided native span slice and report errors in the calling operation.
     fn native_subcurves_for_operation(
         &self,
         policy: &CurveContext,
@@ -1197,8 +1276,9 @@ impl NurbsCurve2 {
     /// Evaluates the NURBS at an exact source-domain parameter.
     ///
     /// The exact homogeneous Bezier decomposition is retained on first use.
-    /// Evaluation then selects the source knot span and applies homogeneous de
-    /// Casteljau interpolation without finite projection.
+    /// Evaluation selects the source knot span and returns its affine point.
+    /// An interior pole has no finite value. At an interior knot the two
+    /// positions must agree, or the caller must select a side with [`Self::point_at_side`].
     pub fn point_at(&self, parameter: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_with_policy(parameter, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1235,6 +1315,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Interpret both ends of a periodic domain as the seam. Use the requested one-sided value or
+    /// require both positions to agree.
     pub(crate) fn point_at_side_raw(
         &self,
         parameter: &Real,
@@ -1253,7 +1335,8 @@ impl NurbsCurve2 {
             if side == CurveParameterSide2::Right {
                 return Ok(right);
             }
-            return matching_nurbs_point(left, right, policy);
+            require_matching_span_points(&left, &right, CurveFamily2::Nurbs, policy)?;
+            return Ok(left);
         }
         self.point_at_canonical_side(parameter, side, policy)
     }
@@ -1295,6 +1378,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Reduce the parameter modulo the period, preserving the side at a seam, then evaluate in the
+    /// active domain.
     pub(crate) fn point_at_wrapped_side_raw(
         &self,
         parameter: &Real,
@@ -1314,6 +1399,8 @@ impl NurbsCurve2 {
         self.point_at_side_raw(&wrapped, side, policy)
     }
 
+    /// Find the containing spans on the active chart. At their common knot return the requested
+    /// one-sided point or compare both coordinates.
     fn point_at_canonical_side(
         &self,
         parameter: &Real,
@@ -1337,9 +1424,12 @@ impl NurbsCurve2 {
         if side == CurveParameterSide2::Right {
             return Ok(last_point);
         }
-        matching_nurbs_point(first_point, last_point, policy)
+        require_matching_span_points(&first_point, &last_point, CurveFamily2::Nurbs, policy)?;
+        Ok(first_point)
     }
 
+    /// Reuse the projected endpoint at a span boundary. In the interior, map to the unit interval
+    /// and evaluate the rational point under the supplied policy.
     fn point_on_span(
         &self,
         span_index: usize,
@@ -1364,6 +1454,8 @@ impl NurbsCurve2 {
     }
 
     /// Evaluates the exact first derivative in the authored knot parameter.
+    /// At an interior knot or periodic seam, the one-sided positions and first derivatives
+    /// must agree. Use [`Self::derivative_at_side`] to request either one-sided value.
     pub fn derivative_at(&self, parameter: &Real) -> crate::ExactCurveResult<CurveDerivative2> {
         self.derivative_at_with_policy(parameter, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1456,6 +1548,9 @@ impl NurbsCurve2 {
     /// The returned vector stores orders `1..=max_order`. Each local rational
     /// Bezier derivative is scaled by the corresponding power of the inverse
     /// source-span width, preserving the authored NURBS parameterization.
+    ///
+    /// For a positive order at a joint, the one-sided positions and all derivatives through
+    /// `max_order` must agree. Use [`Self::derivatives_at_side`] for a one-sided jet.
     pub fn derivatives_at(
         &self,
         parameter: &Real,
@@ -1509,6 +1604,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Evaluate in the authored parameter. At a periodic seam the left jet comes from the end of
+    /// the period and the right jet from the start.
     pub(crate) fn derivatives_at_side_raw(
         &self,
         parameter: &Real,
@@ -1535,6 +1632,14 @@ impl NurbsCurve2 {
             )?;
             if side == CurveParameterSide2::Right {
                 return Ok(right);
+            }
+            if max_order > 0 {
+                require_matching_span_points(
+                    self.end(),
+                    self.start(),
+                    CurveFamily2::Nurbs,
+                    policy,
+                )?;
             }
             return matching_nurbs_derivatives(left, right, policy);
         }
@@ -1599,6 +1704,8 @@ impl NurbsCurve2 {
         })
     }
 
+    /// Reduce the parameter modulo the period before applying the ordinary side and
+    /// derivative-order rules.
     pub(crate) fn derivatives_at_wrapped_side_raw(
         &self,
         parameter: &Real,
@@ -1619,6 +1726,8 @@ impl NurbsCurve2 {
         self.derivatives_at_side_raw(&wrapped, max_order, side, policy)
     }
 
+    /// Select the incident knot spans, return the requested one-sided jet, or verify that the two
+    /// spans agree in position and through the requested positive derivative order.
     fn derivatives_at_canonical_side(
         &self,
         parameter: &Real,
@@ -1645,9 +1754,20 @@ impl NurbsCurve2 {
         if side == CurveParameterSide2::Right {
             return Ok(last_derivatives);
         }
+        if max_order > 0 {
+            let spans = decomposition.spans();
+            require_matching_span_points(
+                spans[first.index].curve().end(),
+                spans[last.index].curve().start(),
+                CurveFamily2::Nurbs,
+                policy,
+            )?;
+        }
         matching_nurbs_derivatives(first_derivatives, last_derivatives, policy)
     }
 
+    /// Use the local rational derivative kernel, then multiply derivative k by the inverse
+    /// knot-span width to the power k.
     fn derivatives_on_span(
         &self,
         span_index: usize,
@@ -1694,6 +1814,8 @@ impl NurbsCurve2 {
             .collect())
     }
 
+    /// Compare the two finite endpoint coordinates for a periodic carrier. Report an invalid seam
+    /// on proved mismatch or a blocker on unresolved equality.
     fn validate_periodic_seam(&self, policy: &CurveContext) -> ExactCurveResult<()> {
         if !self.periodicity().is_periodic() {
             return Ok(());
@@ -1716,6 +1838,8 @@ impl NurbsCurve2 {
         }
     }
 
+    /// Test either active endpoint on a periodic carrier. An unresolved comparison can block when
+    /// neither endpoint has proved equal.
     fn is_periodic_seam_parameter(
         &self,
         parameter: &Real,
@@ -1741,6 +1865,8 @@ impl NurbsCurve2 {
 }
 
 impl PartialEq for NurbsCurve2 {
+    /// Compare the stored rational spline definition. Cache contents and allocation identity do
+    /// not participate.
     fn eq(&self, other: &Self) -> bool {
         self.data.retained == other.data.retained
     }
@@ -1778,6 +1904,8 @@ impl NurbsElevatedBezierSpan2 {
     }
 }
 
+/// Require a decided kernel value, keeping invalid inputs and unresolved predicates distinct in
+/// the operation error.
 fn exact_value<T>(
     result: crate::CurveResult<Classification<T>>,
     operation: CurveOperation2,
@@ -1797,6 +1925,8 @@ fn exact_value<T>(
     }
 }
 
+/// Attribute an invalid kernel input to this NURBS operation while preserving the returned
+/// classification.
 fn map_classified_curve_result<T>(
     result: crate::CurveResult<Classification<T>>,
     operation: CurveOperation2,
@@ -1804,6 +1934,7 @@ fn map_classified_curve_result<T>(
     result.map_err(|cause| ExactCurveError::invalid(operation, CurveFamily2::Nurbs, cause))
 }
 
+/// Turn an unresolved classification into its typed blocker for the consuming NURBS operation.
 fn require_classification<T>(
     classification: Classification<T>,
     operation: CurveOperation2,
@@ -1818,6 +1949,8 @@ fn require_classification<T>(
     }
 }
 
+/// Attribute a failed span operation to NURBS degree elevation, retaining its cause or uncertainty
+/// reason.
 fn remap_degree_elevation_error(error: ExactCurveError) -> ExactCurveError {
     match error {
         ExactCurveError::Invalid { cause, .. } => {
@@ -1831,6 +1964,7 @@ fn remap_degree_elevation_error(error: ExactCurveError) -> ExactCurveError {
     }
 }
 
+/// Check that a proposed split lies strictly between the active endpoints.
 fn validate_strict_interior_parameter(
     curve: &NurbsCurve2,
     parameter: &Real,
@@ -1839,6 +1973,8 @@ fn validate_strict_interior_parameter(
     validate_strict_interior(curve, parameter, CurveOperation2::Subdivision, policy)
 }
 
+/// Compare against both active endpoints. Return a parameter error outside the open interval and
+/// an ordering blocker for unresolved comparisons.
 fn validate_strict_interior(
     curve: &NurbsCurve2,
     parameter: &Real,
@@ -1864,6 +2000,8 @@ fn validate_strict_interior(
     }
 }
 
+/// On the validated nondecreasing knot vector, compare each outer knot to its corresponding active
+/// endpoint to test clamping at both ends.
 fn has_clamped_endpoints(
     knots: &[Real],
     degree: usize,
@@ -1889,6 +2027,8 @@ fn has_clamped_endpoints(
     }
 }
 
+/// Require an increasing nonempty trim within the closed active domain, allowing either original
+/// endpoint.
 fn validate_subcurve_range(
     curve: &NurbsCurve2,
     start: &Real,
@@ -1919,6 +2059,7 @@ fn validate_subcurve_range(
     }
 }
 
+/// Verify that adjacent elevated span endpoints coincide before sharing one homogeneous control.
 fn exact_points_equal(
     first: &Point2,
     second: &Point2,
@@ -1943,10 +2084,14 @@ fn exact_points_equal(
     }
 }
 
+/// Preserve the underlying error and family while attributing a failed nested operation to the
+/// caller.
 fn remap_nurbs_operation(error: ExactCurveError, operation: CurveOperation2) -> ExactCurveError {
     error.with_operation(operation)
 }
 
+/// Compare both coordinates through every requested order and return the first jet on agreement.
+/// Differing values require an explicit side.
 fn matching_nurbs_derivatives(
     first: Vec<CurveDerivative2>,
     second: Vec<CurveDerivative2>,
@@ -1978,29 +2123,8 @@ fn matching_nurbs_derivatives(
     Ok(first)
 }
 
-fn matching_nurbs_point(
-    first: Point2,
-    second: Point2,
-    policy: &CurveContext,
-) -> ExactCurveResult<Point2> {
-    match (
-        crate::classify::compare_reals(first.x(), second.x(), policy),
-        crate::classify::compare_reals(first.y(), second.y(), policy),
-    ) {
-        (Some(std::cmp::Ordering::Equal), Some(std::cmp::Ordering::Equal)) => Ok(first),
-        (Some(_), Some(_)) => Err(ExactCurveError::blocked(
-            CurveOperation2::Evaluation,
-            CurveFamily2::Nurbs,
-            UncertaintyReason::Boundary,
-        )),
-        _ => Err(ExactCurveError::blocked(
-            CurveOperation2::Evaluation,
-            CurveFamily2::Nurbs,
-            UncertaintyReason::RealSign,
-        )),
-    }
-}
-
+/// Map the authored parameter affinely to the local unit interval using the nonempty knot-span
+/// width.
 fn local_span_parameter(span: &RationalBezierSpan2, parameter: &Real) -> ExactCurveResult<Real> {
     let (start, end) = span.knot_interval();
     let width = end - start;
@@ -2013,6 +2137,7 @@ fn local_span_parameter(span: &RationalBezierSpan2, parameter: &Real) -> ExactCu
     })
 }
 
+/// Extract the decided value or retain the uncertainty reason in a NURBS operation blocker.
 fn exact_classification<T>(
     classification: Classification<T>,
     operation: CurveOperation2,
@@ -2027,10 +2152,12 @@ fn exact_classification<T>(
     }
 }
 
+/// Guard the 64-bit storage costs of the public handle and its shared state.
 #[cfg(all(test, target_pointer_width = "64"))]
 mod layout_tests {
     use super::{NurbsCurve2, NurbsData2};
 
+    /// Check the pointer-sized handle and the size of the shared data including its cache slots.
     #[test]
     fn nurbs_carrier_keeps_compact_policy_aware_storage() {
         assert_eq!(core::mem::size_of::<NurbsCurve2>(), 8);
@@ -2038,10 +2165,12 @@ mod layout_tests {
     }
 }
 
+/// Exercise borrowing of the retained native representation across repeated topology requests.
 #[cfg(test)]
 mod native_span_cache_tests {
     use crate::{CurveContext, NurbsCurve2, Point2, Real};
 
+    /// Require two successive strict queries to borrow the same two-span allocation.
     #[test]
     fn native_spans_are_promoted_once_and_borrowed() {
         let p = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -2063,5 +2192,7 @@ mod native_span_cache_tests {
     }
 }
 
+/// Exercise construction, side selection, periodic replay and exact edits through the modeling
+/// API.
 #[cfg(test)]
 mod api_tests;

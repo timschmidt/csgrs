@@ -643,3 +643,79 @@ fn selected_query_derivatives_keep_similarity_and_retained_chart() {
         assert_vector(&jet[2], &constant(point, 0), &constant(point, 0));
     }
 }
+
+/// Translate the second linear span vertically without changing either one-sided jet.
+/// An automatic derivative exists only when both positions also agree at the knot.
+fn check_translated_spline_joint(make_curve: impl Fn(Vec<Point2>, Vec<Real>) -> Curve2) {
+    let selected = constant(&cube_point(2), 1).parameter().unwrap();
+    for height in [0, 5] {
+        let controls = vec![
+            Point2::from_values(0, 0),
+            Point2::from_values(1, 0),
+            Point2::from_values(1, height),
+            Point2::from_values(2, height),
+        ];
+        let knots = [0, 0, 1, 1, 2, 2].map(Real::from).to_vec();
+        let curve = make_curve(controls, knots);
+        for knot in [&CurveParameter2::from(Real::one()), &selected] {
+            for (side, y) in [
+                (CurveParameterSide2::Left, 0),
+                (CurveParameterSide2::Right, height),
+            ] {
+                let position = curve.point_at_side(knot, side).unwrap();
+                assert!(
+                    position
+                        .coincides_with(&Point2::from_values(1, y).into())
+                        .unwrap()
+                );
+                let jet = curve.derivatives_at_side(knot, 2, side).unwrap();
+                assert_eq!(jet.len(), 2);
+                assert_eq!(
+                    jet[0].represented_coordinates(),
+                    Some((&Real::one(), &Real::zero()))
+                );
+                assert_eq!(
+                    jet[1].represented_coordinates(),
+                    Some((&Real::zero(), &Real::zero()))
+                );
+            }
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let automatic = evaluate_under(policy, || curve.derivative_at(knot))
+                    .certified()
+                    .expect("rational span limits need no approximate decisions");
+                if height == 0 {
+                    assert_eq!(
+                        automatic.unwrap().represented_coordinates(),
+                        Some((&Real::one(), &Real::zero()))
+                    );
+                } else {
+                    assert!(
+                        matches!(&automatic, Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::Boundary && blocker.operation() == CurveOperation2::Evaluation),
+                        "{automatic:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Check continuity of the position before publishing an automatic polynomial spline derivative.
+#[test]
+fn polynomial_derivative_at_a_jump_requires_a_side() {
+    check_translated_spline_joint(|controls, knots| {
+        PolynomialSplineCurve2::try_new(1, controls, knots)
+            .unwrap()
+            .into()
+    });
+}
+
+/// Check the same joint with homogeneous endpoints represented at different weights.
+#[test]
+fn nurbs_derivative_at_a_jump_requires_a_side() {
+    check_translated_spline_joint(|controls, knots| {
+        NurbsCurve2::try_new(1, controls, [2, 2, 3, 3].map(Real::from).to_vec(), knots)
+            .unwrap()
+            .into()
+    });
+}

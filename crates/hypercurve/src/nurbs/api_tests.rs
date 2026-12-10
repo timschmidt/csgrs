@@ -6,18 +6,22 @@ use crate::{
     CurveParameterSide2, ExactCurveError, NurbsCurve2, Point2, Real, SplinePeriodicity2,
 };
 
+/// Embed an integer knot, coordinate or weight exactly.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a fixture ratio from integer parts with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).unwrap()
 }
 
+/// Build a planar control point from two integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Construct the clamped two-span quadratic with weights 1, 2, 4 and 1.
 fn quadratic_nurbs() -> NurbsCurve2 {
     NurbsCurve2::try_new_with_policy(
         2,
@@ -30,6 +34,8 @@ fn quadratic_nurbs() -> NurbsCurve2 {
     .into_value()
 }
 
+/// Construct a quadratic with a symbolically repeated half knot under the terminal policy and
+/// return the disputed parameter.
 fn terminal_nurbs() -> (NurbsCurve2, Real) {
     let half = q(1, 2);
     let symbolic_half = &half + support::terminally_unresolved_zero();
@@ -54,6 +60,8 @@ fn terminal_nurbs() -> (NurbsCurve2, Real) {
     (curve, symbolic_half)
 }
 
+/// Verify strict ordering blockers, terminal receipts and the original symbolic knots during
+/// construction and reuse.
 #[test]
 fn nurbs_construction_obeys_terminal_policy_without_replacing_knots() {
     let undecidable_zero = support::terminally_unresolved_zero();
@@ -236,6 +244,8 @@ fn nurbs_construction_obeys_terminal_policy_without_replacing_knots() {
     );
 }
 
+/// Check the two reconstructed knot domains and the receipt when deciding a symbolic split
+/// requires the terminal.
 #[test]
 fn nurbs_subdivision_reconstruction_obeys_terminal_policy() {
     let curve = quadratic_nurbs();
@@ -303,6 +313,8 @@ fn nurbs_subdivision_reconstruction_obeys_terminal_policy() {
     ));
 }
 
+/// Exercise policy transitions and clone-shared evidence through insertion, inverse removal and
+/// degree elevation.
 #[test]
 fn nurbs_exact_edits_isolate_terminal_policy_and_replay_retained_proofs() {
     let (curve, symbolic_half) = terminal_nurbs();
@@ -478,6 +490,8 @@ fn nurbs_exact_edits_isolate_terminal_policy_and_replay_retained_proofs() {
     ));
 }
 
+/// Check the unequal-weight midpoint, its derivative and the unchanged rational degree and source
+/// chart after native promotion.
 #[test]
 fn linear_nurbs_evaluates_and_promotes_with_source_provenance() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -537,6 +551,7 @@ fn linear_nurbs_evaluates_and_promotes_with_source_provenance() {
     assert_eq!(fragments[0].parameter_range(), (&r(0), &r(1)));
 }
 
+/// Check the first derivative on `[2,6]` after rescaling from the local rational chart.
 #[test]
 fn nurbs_derivative_uses_authored_knot_parameter_and_shared_span_evaluators() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -566,6 +581,8 @@ fn nurbs_derivative_uses_authored_knot_parameter_and_shared_span_evaluators() {
     );
 }
 
+/// Verify three successive rational derivatives using exact coordinate ratios in the authored
+/// knot parameter.
 #[test]
 fn nurbs_higher_derivatives_use_each_authored_parameter_chain_power() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -598,6 +615,8 @@ fn nurbs_higher_derivatives_use_each_authored_parameter_chain_power() {
     );
 }
 
+/// Require a boundary blocker at a right angle and recover each exact tangent with an explicit
+/// side.
 #[test]
 fn nurbs_internal_corner_requires_explicit_derivative_side() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -648,6 +667,7 @@ fn nurbs_internal_corner_requires_explicit_derivative_side() {
     );
 }
 
+/// Check positions (2,0) and (10,0) on the two sides of a jump and preserve both when splitting.
 #[test]
 fn discontinuous_nurbs_knot_requires_explicit_point_side() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -703,6 +723,8 @@ fn discontinuous_nurbs_knot_requires_explicit_point_side() {
     );
 }
 
+/// Refine to Bézier multiplicity, compare values with the source and verify a further insertion
+/// reuses the saturated net.
 #[test]
 fn nurbs_knot_insertion_preserves_exact_image_source_and_full_multiplicity_cache() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -774,6 +796,8 @@ fn nurbs_knot_insertion_preserves_exact_image_source_and_full_multiplicity_cache
     assert_eq!(no_op, twice);
 }
 
+/// Compare sequential insertion with the batch result and require a repeated batch to share its
+/// control net.
 #[test]
 fn nurbs_batch_knot_refinement_projects_once_and_reuses_clone_shared_result() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -824,6 +848,7 @@ fn nurbs_batch_knot_refinement_projects_once_and_reuses_clone_shared_result() {
     ));
 }
 
+/// Repeat a failing batch and check its attributed error and the unchanged source net.
 #[test]
 fn nurbs_batch_knot_refinement_retains_contextual_failure_without_mutating_source() {
     let curve = quadratic_nurbs();
@@ -844,6 +869,8 @@ fn nurbs_batch_knot_refinement_retains_contextual_failure_without_mutating_sourc
     assert_eq!(curve.homogeneous_controls().len(), source_control_count);
 }
 
+/// Recover the original knots, weights and homogeneous controls, then check reuse of the
+/// successful removal.
 #[test]
 fn nurbs_knot_removal_exactly_inverts_insertion_and_reuses_clone_shared_proof() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -896,6 +923,7 @@ fn nurbs_knot_removal_exactly_inverts_insertion_and_reuses_clone_shared_proof() 
     ));
 }
 
+/// Distinguish a valid but unsuccessful removal from an invalid exterior knot request.
 #[test]
 fn nurbs_knot_removal_retains_exact_negative_result_and_contextual_domain_errors() {
     let curve = quadratic_nurbs();
@@ -931,6 +959,8 @@ fn nurbs_knot_removal_retains_exact_negative_result_and_contextual_domain_errors
     }
 }
 
+/// Remove an inserted knot and compare the period, seam and five wrapped evaluations with the
+/// source.
 #[test]
 fn periodic_nurbs_knot_removal_preserves_period_and_wrapped_image() {
     let curve = NurbsCurve2::try_new_periodic_with_policy(
@@ -1019,6 +1049,8 @@ fn nurbs_degree_elevation_checks_assembled_storage_before_elevating_spans() {
     }
 }
 
+/// Elevate both quadratic spans to degree four and compare each local curve, original interval
+/// and cached extraction.
 #[test]
 fn nurbs_degree_elevation_retains_exact_span_image_intervals_and_source() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1073,6 +1105,8 @@ fn nurbs_degree_elevation_retains_exact_span_image_intervals_and_source() {
     ));
 }
 
+/// Verify the reconstructed degree-four NURBS has the source domain, continuity multiplicities
+/// and evaluated image.
 #[test]
 fn nurbs_elevated_carrier_preserves_image_source_and_source_continuity() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1130,6 +1164,8 @@ fn nurbs_elevated_carrier_preserves_image_source_and_source_continuity() {
     ));
 }
 
+/// Keep the full-multiplicity jump after elevation and check both positions and the automatic
+/// blocker.
 #[test]
 fn nurbs_elevated_carrier_preserves_discontinuous_knot_sides() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1174,6 +1210,8 @@ fn nurbs_elevated_carrier_preserves_discontinuous_knot_sides() {
     ));
 }
 
+/// Compare wrapped points and first derivatives across the seam before and after degree
+/// elevation.
 #[test]
 fn periodic_nurbs_elevated_carrier_preserves_wrapped_points_and_derivatives() {
     let curve = NurbsCurve2::try_new_periodic_with_policy(
@@ -1205,6 +1243,8 @@ fn periodic_nurbs_elevated_carrier_preserves_wrapped_points_and_derivatives() {
     }
 }
 
+/// Preserve the pole at one half and the zero interior weight introduced by elevating the
+/// mixed-sign line.
 #[test]
 fn nurbs_degree_elevation_retains_homogeneous_spans_and_actual_poles() {
     let curve = quadratic_nurbs();
@@ -1239,6 +1279,7 @@ fn nurbs_degree_elevation_retains_homogeneous_spans_and_actual_poles() {
     assert!(span.certified_bounds().is_err());
 }
 
+/// Require the NURBS family and knot-insertion operation on an exterior request.
 #[test]
 fn out_of_domain_nurbs_knot_insertion_has_contextual_error() {
     let curve = quadratic_nurbs();
@@ -1250,6 +1291,8 @@ fn out_of_domain_nurbs_knot_insertion_has_contextual_error() {
     assert_eq!(error.family(), Some(CurveFamily2::Nurbs));
 }
 
+/// Compare the split domains, common endpoint and trimmed values against the original
+/// parameterization.
 #[test]
 fn nurbs_split_and_subcurve_preserve_authored_parameters_and_exact_image() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1327,6 +1370,7 @@ fn nurbs_split_and_subcurve_preserve_authored_parameters_and_exact_image() {
     );
 }
 
+/// Check swapped endpoints, reflected parameters and derivative sign under reversal.
 #[test]
 fn nurbs_reversal_preserves_domain_source_and_exact_parameter_mapping() {
     let curve = quadratic_nurbs();
@@ -1367,6 +1411,7 @@ fn nurbs_reversal_preserves_domain_source_and_exact_parameter_mapping() {
     );
 }
 
+/// Require out-of-domain splits and invalid trims to identify NURBS subdivision.
 #[test]
 fn invalid_nurbs_split_and_trim_ranges_evidence_subdivision_context() {
     let curve = quadratic_nurbs();
@@ -1386,6 +1431,8 @@ fn invalid_nurbs_split_and_trim_ranges_evidence_subdivision_context() {
     }
 }
 
+/// Inspect the authored degree, finite endpoints, control count and weights of the retained
+/// quadratic.
 #[test]
 fn top_level_nurbs_retains_source_and_exact_geometry_under_explicit_policy() {
     let curve = quadratic_nurbs();
@@ -1397,6 +1444,7 @@ fn top_level_nurbs_retains_source_and_exact_geometry_under_explicit_policy() {
     assert_eq!(curve.weights(), &[r(1), r(2), r(4), r(1)]);
 }
 
+/// Require pointer-identical extraction from clones, with two spans and one effective insertion.
 #[test]
 fn nurbs_clones_share_one_retained_bezier_decomposition() {
     let curve = quadratic_nurbs();
@@ -1416,6 +1464,7 @@ fn nurbs_clones_share_one_retained_bezier_decomposition() {
     assert_eq!(first.inserted_knot_count(), 1);
 }
 
+/// Check both returned native representations and their corresponding retained source intervals.
 #[test]
 fn native_nurbs_spans_are_cached_and_borrowed() {
     let curve = quadratic_nurbs();
@@ -1446,6 +1495,7 @@ fn native_nurbs_spans_are_cached_and_borrowed() {
     assert_eq!(retained.spans()[1].knot_interval(), (&r(1), &r(2)));
 }
 
+/// Require the interior knot to evaluate to (10/3,4) and check reuse of the extracted charts.
 #[test]
 fn nurbs_evaluation_reuses_decomposition_and_preserves_exact_coordinates() {
     let curve = quadratic_nurbs();
@@ -1479,6 +1529,7 @@ fn nurbs_evaluation_reuses_decomposition_and_preserves_exact_coordinates() {
     );
 }
 
+/// Require an exterior knot parameter to report the NURBS family and evaluation operation.
 #[test]
 fn out_of_domain_nurbs_evaluation_has_contextual_error() {
     let curve = quadratic_nurbs();
@@ -1498,6 +1549,7 @@ fn out_of_domain_nurbs_evaluation_has_contextual_error() {
     ));
 }
 
+/// Check that both unequal-weight cubic spans stay rational and retain their source intervals.
 #[test]
 fn unequal_weight_cubic_nurbs_promotes_once_with_provenance() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1533,6 +1585,8 @@ fn unequal_weight_cubic_nurbs_promotes_once_with_provenance() {
     assert_eq!(spans.len(), 2);
 }
 
+/// Evaluate the higher-degree rational span and check both children meet at (2,2) after splitting
+/// at one half.
 #[test]
 fn higher_degree_nurbs_promotes_evaluates_and_splits_exactly() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1573,6 +1627,8 @@ fn higher_degree_nurbs_promotes_evaluates_and_splits_exactly() {
     assert_eq!(right.start(), &p(2, 2));
 }
 
+/// Compare evaluated active endpoints and exact parameter values through edits on the unclamped
+/// curve.
 #[test]
 fn unclamped_nurbs_retains_active_endpoints_and_exact_editing() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1639,6 +1695,7 @@ fn unclamped_nurbs_retains_active_endpoints_and_exact_editing() {
     );
 }
 
+/// Check the finite endpoints of the weighted unclamped net and nonzero refined control weights.
 #[test]
 fn unclamped_weighted_nurbs_projects_homogeneous_endpoint_evidence() {
     let curve = NurbsCurve2::try_new_with_policy(
@@ -1678,6 +1735,7 @@ fn unclamped_weighted_nurbs_projects_homogeneous_endpoint_evidence() {
     );
 }
 
+/// Require invalid source data to retain the NURBS construction context and underlying cause.
 #[test]
 fn invalid_nurbs_construction_returns_contextual_error() {
     let error = NurbsCurve2::try_new_with_policy(
@@ -1700,6 +1758,8 @@ fn invalid_nurbs_construction_returns_contextual_error() {
     ));
 }
 
+/// Check finite seam closure and compare wrapped points and derivatives with canonical-chart
+/// evaluation.
 #[test]
 fn periodic_nurbs_wraps_exact_points_derivatives_and_retains_source() {
     let curve = NurbsCurve2::try_new_periodic_with_policy(
@@ -1771,6 +1831,7 @@ fn periodic_nurbs_wraps_exact_points_derivatives_and_retains_source() {
     );
 }
 
+/// Compare strict refusal and qualified seam evaluation through the direct and Curve2 APIs.
 #[test]
 fn periodic_nurbs_wrapping_obeys_terminal_policy() {
     let curve = NurbsCurve2::try_new_periodic_with_policy(
@@ -1842,6 +1903,8 @@ fn periodic_nurbs_wrapping_obeys_terminal_policy() {
     );
 }
 
+/// Check periodicity through whole-curve edits and finite endpoints after splitting, trimming and
+/// clamping.
 #[test]
 fn periodic_nurbs_editing_preserves_period_only_for_whole_curve_operations() {
     let curve = NurbsCurve2::try_new_periodic_with_policy(
@@ -1954,6 +2017,8 @@ fn periodic_nurbs_editing_preserves_period_only_for_whole_curve_operations() {
     );
 }
 
+/// Check periodic evaluation with a nonuniform knot sequence, repeated interior knots and
+/// nonconstant weights.
 #[test]
 fn nonuniform_weighted_periodic_nurbs_supports_repeated_interior_knots() {
     let curve = NurbsCurve2::try_new_periodic_with_policy(
@@ -2001,6 +2066,7 @@ fn nonuniform_weighted_periodic_nurbs_supports_repeated_interior_knots() {
     );
 }
 
+/// Distinguish malformed periodic construction from requesting a wrapped point on an open NURBS.
 #[test]
 fn periodic_nurbs_rejects_invalid_layout_and_nonperiodic_wrapping() {
     let invalid = NurbsCurve2::try_new_periodic_with_policy(
@@ -2033,6 +2099,8 @@ fn periodic_nurbs_rejects_invalid_layout_and_nonperiodic_wrapping() {
     ));
 }
 
+/// Build the finite mixed-weight fixture used to exercise homogeneous edits through zero
+/// intermediate weights.
 fn finite_mixed_weight_nurbs(policy: &CurveContext) -> NurbsCurve2 {
     NurbsCurve2::try_new_with_policy(
         2,
@@ -2045,6 +2113,8 @@ fn finite_mixed_weight_nurbs(policy: &CurveContext) -> NurbsCurve2 {
     .into_value()
 }
 
+/// Consume the elevated homogeneous net in subsequent edits and compare the represented parameter
+/// values.
 #[test]
 fn homogeneous_nurbs_elevation_remains_recomposable_and_refinable() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2081,6 +2151,8 @@ fn homogeneous_nurbs_elevation_remains_recomposable_and_refinable() {
     }
 }
 
+/// Check that an inserted zero-weight control stays homogeneous and the refined curve remains
+/// evaluable.
 #[test]
 fn homogeneous_nurbs_knot_insertion_retains_infinite_controls() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2117,6 +2189,8 @@ fn homogeneous_nurbs_knot_insertion_retains_infinite_controls() {
     }
 }
 
+/// Compare evaluations through homogeneous edits on unclamped spans and at a full-multiplicity
+/// discontinuity.
 #[test]
 fn homogeneous_nurbs_unclamped_and_discontinuous_edits_preserve_parameterization() {
     use crate::HomogeneousControl2;
@@ -2202,6 +2276,7 @@ fn homogeneous_nurbs_unclamped_and_discontinuous_edits_preserve_parameterization
     }
 }
 
+/// Check the selected knot side across a sequence of discontinuous spans in both spline families.
 #[test]
 fn spline_parameter_search_preserves_every_discontinuous_knot_side() {
     const SPANS: i32 = 65;

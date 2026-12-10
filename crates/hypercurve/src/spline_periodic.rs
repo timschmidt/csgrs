@@ -17,9 +17,13 @@ pub enum SplinePeriodicity2 {
     },
 }
 
+/// Expanded spline inputs for the ordinary active-domain constructor.
 pub(crate) struct PeriodicSplineExpansion2 {
+    /// One period of controls followed by the first `degree` controls for cyclic blending.
     pub(crate) control_points: Vec<Point2>,
+    /// Period breaks with `degree` translated knots on each exterior side.
     pub(crate) knots: Vec<Real>,
+    /// Positive parameter difference between the last and first input breaks.
     pub(crate) period: Real,
 }
 
@@ -38,6 +42,8 @@ impl SplinePeriodicity2 {
     }
 }
 
+/// Validate a positive degree below the unique control count and one more break than controls.
+/// Allow repeated breaks, require a positive total period, and extend both sides cyclically.
 pub(crate) fn expand_periodic_spline(
     degree: usize,
     mut control_points: Vec<Point2>,
@@ -110,6 +116,8 @@ pub(crate) fn expand_periodic_spline(
     })
 }
 
+/// Reduce displacement from the active start modulo the period. At a seam, return the end
+/// for a left-sided query and the start otherwise. An open curve rejects wrapping.
 pub(crate) fn wrap_periodic_parameter(
     parameter: &Real,
     domain_start: &Real,
@@ -148,6 +156,8 @@ pub(crate) fn wrap_periodic_parameter(
     }
 }
 
+/// Choose between two adjacent integer quotients under the terminal policy. Subtract the
+/// selected multiple from the original symbolic displacement to preserve the remainder.
 #[cold]
 fn terminal_periodic_remainder(
     displacement: &Real,
@@ -168,6 +178,7 @@ fn terminal_periodic_remainder(
     Ok(displacement - &(floor * period))
 }
 
+/// Report an undecided quotient or seam ordering in the calling spline family.
 fn periodic_evaluation_blocker(family: CurveFamily2) -> ExactCurveError {
     ExactCurveError::blocked(
         CurveOperation2::Evaluation,
@@ -176,14 +187,17 @@ fn periodic_evaluation_blocker(family: CurveFamily2) -> ExactCurveError {
     )
 }
 
+/// Preserve the periodic layout cause under the constructing spline family.
 fn periodic_error(family: CurveFamily2, cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Construction, family, cause)
 }
 
+/// Exercise symbolic displacement reduction near the two neighboring quotient choices.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Both signed half-period displacements of the symbolic unit must wrap to positive one half.
     #[test]
     fn adjacent_integer_remainder_resolves_opaque_half_boundaries() {
         let angle = Real::e();

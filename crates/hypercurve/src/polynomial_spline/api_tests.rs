@@ -6,18 +6,22 @@ use crate::{
     Point2, PolynomialSplineCurve2, Real, SplinePeriodicity2,
 };
 
+/// Embed an integer knot, coordinate or weight exactly.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build a planar control point from two integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Construct a fixture ratio from integer parts with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).unwrap()
 }
 
+/// Create the clamped cubic on `[0,2]` with one interior knot at one.
 fn two_span_cubic() -> PolynomialSplineCurve2 {
     PolynomialSplineCurve2::try_new_with_policy(
         3,
@@ -29,6 +33,7 @@ fn two_span_cubic() -> PolynomialSplineCurve2 {
     .into_value()
 }
 
+/// Retain an interior knot expressed using an unresolved symbolic zero under the terminal policy.
 fn terminal_polynomial_spline() -> (PolynomialSplineCurve2, Real) {
     let half = q(1, 2);
     let symbolic_half = &half + support::terminally_unresolved_zero();
@@ -52,6 +57,8 @@ fn terminal_polynomial_spline() -> (PolynomialSplineCurve2, Real) {
     (curve, symbolic_half)
 }
 
+/// Compare strict blockers and provisional receipts for symbolically repeated knots, then
+/// evaluate the retained source.
 #[test]
 fn polynomial_spline_construction_obeys_terminal_policy_without_replacing_knots() {
     let undecidable_zero = support::terminally_unresolved_zero();
@@ -183,6 +190,8 @@ fn polynomial_spline_construction_obeys_terminal_policy_without_replacing_knots(
     ));
 }
 
+/// Split at the symbolic parameter and check the resulting authored parameter domains and policy
+/// receipts.
 #[test]
 fn polynomial_subdivision_reconstruction_obeys_terminal_policy() {
     let curve = two_span_cubic();
@@ -225,6 +234,8 @@ fn polynomial_subdivision_reconstruction_obeys_terminal_policy() {
     ));
 }
 
+/// Check policy propagation when homogeneous insertion, splitting and trimming reconstruct
+/// polynomial curves.
 #[test]
 fn polynomial_exact_edits_obey_terminal_policy_through_unit_weight_nurbs() {
     let (curve, symbolic_half) = terminal_polynomial_spline();
@@ -306,6 +317,8 @@ fn polynomial_exact_edits_obey_terminal_policy_through_unit_weight_nurbs() {
     ));
 }
 
+/// Exercise point and derivative evaluation of a degree-one source represented by elevated
+/// quadratic spans.
 #[test]
 fn linear_polynomial_spline_evaluates_elevated_spans() {
     let curve = PolynomialSplineCurve2::try_new_with_policy(
@@ -354,6 +367,7 @@ fn linear_polynomial_spline_evaluates_elevated_spans() {
     );
 }
 
+/// Require clones to borrow the same extraction and check its span and insertion counts.
 #[test]
 fn polynomial_spline_clones_share_one_decomposition() {
     let curve = two_span_cubic();
@@ -373,6 +387,7 @@ fn polynomial_spline_clones_share_one_decomposition() {
     assert_eq!(first.intervals(), &[(r(0), r(1)), (r(1), r(2))]);
     assert_eq!(first.intervals().len(), first.spans().len());
 }
+/// Evaluate a quartic through its unit-weight rational span and check its derivative.
 #[test]
 fn higher_degree_polynomial_spline_uses_exact_unit_weight_bezier_spans() {
     let curve = PolynomialSplineCurve2::try_new_with_policy(
@@ -425,6 +440,7 @@ fn higher_degree_polynomial_spline_uses_exact_unit_weight_bezier_spans() {
     );
 }
 
+/// Check the evaluated endpoints at knots two and four and preserve them through exact edits.
 #[test]
 fn unclamped_polynomial_spline_retains_exact_active_domain_endpoints() {
     let curve = PolynomialSplineCurve2::try_new_with_policy(
@@ -472,6 +488,8 @@ fn unclamped_polynomial_spline_retains_exact_active_domain_endpoints() {
     );
 }
 
+/// At a right-angle corner verify the automatic blocker and the horizontal and vertical one-sided
+/// tangents.
 #[test]
 fn polynomial_spline_corner_requires_explicit_derivative_side() {
     let curve = PolynomialSplineCurve2::try_new_with_policy(
@@ -508,6 +526,8 @@ fn polynomial_spline_corner_requires_explicit_derivative_side() {
     assert_eq!((right.dx(), right.dy()), (&r(0), &r(1)));
 }
 
+/// Distinguish the two one-sided positions at a full-multiplicity knot and check the automatic
+/// blocker.
 #[test]
 fn discontinuous_polynomial_knot_requires_explicit_point_side() {
     let curve = PolynomialSplineCurve2::try_new_with_policy(
@@ -548,6 +568,7 @@ fn discontinuous_polynomial_knot_requires_explicit_point_side() {
     );
 }
 
+/// Compare the value at the shared knot with the exact endpoint of its extracted cubic span.
 #[test]
 fn polynomial_spline_interior_knot_uses_retained_span_boundary() {
     let curve = two_span_cubic();
@@ -569,6 +590,8 @@ fn polynomial_spline_interior_knot_uses_retained_span_boundary() {
     );
 }
 
+/// Reverse the traversal, compare values in reflected parameters and recover the original spline
+/// on a second reversal.
 #[test]
 fn polynomial_spline_reversal_preserves_domain_source_and_image() {
     let curve = two_span_cubic();
@@ -599,6 +622,7 @@ fn polynomial_spline_reversal_preserves_domain_source_and_image() {
     );
 }
 
+/// Check the refined net, split domains and a proper trim's endpoints against the authored curve.
 #[test]
 fn polynomial_spline_knot_insertion_split_and_subcurve_are_exact() {
     let curve = PolynomialSplineCurve2::try_new_with_policy(
@@ -684,6 +708,8 @@ fn polynomial_spline_knot_insertion_split_and_subcurve_are_exact() {
     );
 }
 
+/// Require invalid spline data to retain its construction operation, polynomial family and layout
+/// cause.
 #[test]
 fn invalid_polynomial_spline_evidence_context_and_source() {
     let error = PolynomialSplineCurve2::try_new_with_policy(
@@ -705,6 +731,8 @@ fn invalid_polynomial_spline_evidence_context_and_source() {
     ));
 }
 
+/// Require an exterior parameter to report polynomial spline evaluation and the invalid-parameter
+/// cause.
 #[test]
 fn polynomial_spline_out_of_domain_evaluation_is_contextual() {
     let curve = two_span_cubic();
@@ -723,6 +751,7 @@ fn polynomial_spline_out_of_domain_evaluation_is_contextual() {
     ));
 }
 
+/// Compare wrapped evaluation with the active chart, including derivatives through fourth order.
 #[test]
 fn periodic_polynomial_spline_wraps_and_reuses_exact_native_evaluation() {
     let curve = PolynomialSplineCurve2::try_new_periodic_with_policy(
@@ -766,6 +795,8 @@ fn periodic_polynomial_spline_wraps_and_reuses_exact_native_evaluation() {
     );
 }
 
+/// Check the strict ordering blocker at a symbolic seam and the qualified point returned through
+/// Curve2.
 #[test]
 fn periodic_polynomial_wrapping_obeys_terminal_policy() {
     let curve = PolynomialSplineCurve2::try_new_periodic_with_policy(
@@ -831,6 +862,7 @@ fn periodic_polynomial_wrapping_obeys_terminal_policy() {
     );
 }
 
+/// Compare whole-period refinement and reversal with finite split, trim and clamped children.
 #[test]
 fn periodic_polynomial_editing_preserves_only_whole_curve_periodicity() {
     let curve = PolynomialSplineCurve2::try_new_periodic_with_policy(
@@ -904,6 +936,7 @@ fn periodic_polynomial_editing_preserves_only_whole_curve_periodicity() {
     );
 }
 
+/// Distinguish invalid periodic layout from a wrap request on an open spline.
 #[test]
 fn periodic_polynomial_spline_evidence_layout_and_wrapping_errors() {
     let invalid = PolynomialSplineCurve2::try_new_periodic_with_policy(

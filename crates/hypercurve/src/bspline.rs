@@ -26,9 +26,13 @@ use crate::{
 /// Beziers with unit weights, without approximation or degree reduction.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PolynomialBSplineCurve2 {
+    /// Polynomial degree shared by the active knot spans.
     degree: usize,
+    /// Planar de Boor controls in the authored parameter order.
     control_points: Vec<Point2>,
+    /// Expanded nondecreasing knots, including exterior knots and repetitions.
     knots: Vec<Real>,
+    /// Finite-domain or periodic interpretation validated against the active knot width.
     periodicity: SplinePeriodicity2,
 }
 
@@ -39,11 +43,17 @@ pub(crate) struct PolynomialBSplineCurve2 {
 /// treating span conversion as an opaque adapter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PolynomialBSplineBezierExtraction2 {
+    /// Source degree before conversion to native Bézier representations.
     degree: usize,
+    /// Planar control net after raising the active break multiplicities.
     refined_control_points: Vec<Point2>,
+    /// Knot vector after the recorded Boehm insertions.
     refined_knots: Vec<Real>,
+    /// One evaluable curve per positive knot interval, in traversal order.
     spans: Vec<BezierSubcurve2>,
+    /// Global parameter interval paired with each locally parameterized span.
     intervals: Vec<(Real, Real)>,
+    /// Number of effective insertions used to reach the extracted control net.
     inserted_knot_count: usize,
 }
 
@@ -55,15 +65,23 @@ pub(crate) struct PolynomialBSplineBezierExtraction2 {
 /// every control can be projected to a finite point.
 #[derive(Clone, Debug)]
 pub(crate) struct RationalBSplineCurve2 {
+    /// Common homogeneous spline degree on the active domain.
     degree: usize,
+    /// Authoritative weighted coordinate numerators and denominators in source order.
     homogeneous_controls: Vec<HomogeneousControl2>,
+    /// Authored affine points or the first complete strictly certified projection.
     affine_control_points: OnceLock<Vec<Point2>>,
+    /// Weights supplied with affine controls or collected lazily from projective controls.
     weights: OnceLock<Vec<Real>>,
+    /// Expanded knots defining the basis and the parameterization.
     knots: Vec<Real>,
+    /// Finite-domain or periodic semantics carried into knot edits.
     periodicity: SplinePeriodicity2,
 }
 
 impl PartialEq for RationalBSplineCurve2 {
+    /// Compare the defining degree, homogeneous net, knots and periodicity independently of
+    /// cached projections.
     fn eq(&self, other: &Self) -> bool {
         self.degree == other.degree
             && self.homogeneous_controls == other.homogeneous_controls
@@ -79,10 +97,15 @@ impl PartialEq for RationalBSplineCurve2 {
 /// knot interval; specialization to a conic or polynomial is optional.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RationalBSplineBezierExtraction2 {
+    /// Original homogeneous degree shared by the extracted spans.
     degree: usize,
+    /// Projective controls after refinement at all active breaks.
     refined_homogeneous_controls: Vec<HomogeneousControl2>,
+    /// Expanded refined knots, including repeated breaks and inactive exterior knots.
     refined_knots: Vec<Real>,
+    /// Locally parameterized rational spans with their source intervals.
     spans: Vec<RationalBezierSpan2>,
+    /// Count of effective homogeneous knot insertions in this extraction.
     inserted_knot_count: usize,
 }
 
@@ -92,8 +115,11 @@ pub(crate) struct RationalBSplineBezierExtraction2 {
 /// local unit parameter maps to the retained source knot interval.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RationalBezierSpan2 {
+    /// Shared rational evaluator over the local unit interval.
     curve: RationalBezier2,
+    /// Authored parameter mapped to local zero.
     knot_start: Real,
+    /// Authored parameter mapped to local one.
     knot_end: Real,
 }
 
@@ -214,6 +240,7 @@ impl PolynomialBSplineBezierExtraction2 {
             .collect()
     }
 
+    /// Borrow local Bézier spans in knot order without constructing public geometry handles.
     pub(crate) fn native_spans(&self) -> &[BezierSubcurve2] {
         &self.spans
     }
@@ -319,6 +346,8 @@ impl RationalBSplineCurve2 {
         &self.homogeneous_controls
     }
 
+    /// Project only the first and last homogeneous controls, or reuse their authored affine
+    /// values. Clamping is the caller's justification for using these as spline endpoints.
     pub(crate) fn project_endpoint_controls(
         &self,
         policy: &CurveContext,
@@ -382,6 +411,8 @@ impl RationalBSplineCurve2 {
         &self.periodicity
     }
 
+    /// Insert a batch on a temporary homogeneous net and validate it once. Return the number of
+    /// effective insertions and reuse the original definition when this is zero.
     pub(crate) fn insert_knots(
         &self,
         knots: Vec<Real>,
@@ -422,6 +453,8 @@ impl RationalBSplineCurve2 {
         }
     }
 
+    /// Solve for a coarser homogeneous net, reinsert one occurrence, and compare the complete
+    /// resulting net and knots. A proved failure to reproduce them yields no candidate.
     pub(crate) fn remove_knot(
         &self,
         knot: Real,
@@ -553,6 +586,8 @@ impl RationalBSplineBezierExtraction2 {
         &self.spans
     }
 
+    /// Choose a native representation separately for every positive-width rational span in knot
+    /// order.
     pub(crate) fn native_beziers(&self, policy: &CurveContext) -> Vec<BezierSubcurve2> {
         self.spans
             .iter()
@@ -599,6 +634,8 @@ impl RationalBezierSpan2 {
         (&self.knot_start, &self.knot_end)
     }
 
+    /// Use a quadratic conic when its affine controls project, or a polynomial cubic when the
+    /// weights are also provably equal. Otherwise share the rational evaluator.
     pub(crate) fn native_bezier(&self, policy: &CurveContext) -> BezierSubcurve2 {
         let strict = policy.strict_counterpart();
         if let Some(points) = self.curve.affine_control_points() {
@@ -636,23 +673,35 @@ impl RationalBezierSpan2 {
     }
 }
 
+/// A private copy of a planar control net under successive Boehm insertions.
 #[derive(Clone, Debug)]
 struct BSplineWorkingCurve {
+    /// Fixed degree determining the local blend window.
     degree: usize,
+    /// Refined planar controls, updated from right to left within a blend window.
     control_points: Vec<Point2>,
+    /// Current expanded knots, including every effective insertion.
     knots: Vec<Real>,
+    /// Count of inserted knots beyond the source knot vector.
     inserted_knot_count: usize,
 }
 
+/// Temporary homogeneous net for rational refinement, extraction and removal replay.
 #[derive(Clone, Debug)]
 struct HomogeneousBSplineWorkingCurve {
+    /// Fixed degree of the projective basis.
     degree: usize,
+    /// Weighted coordinates and weights interpolated together during insertion.
     controls: Vec<HomogeneousControl2>,
+    /// Current expanded knot vector used to compute exact blend factors.
     knots: Vec<Real>,
+    /// Number of effective insertions since copying the source net.
     inserted_knot_count: usize,
 }
 
 impl HomogeneousControl2 {
+    /// Recover the other control of a homogeneous linear blend by dividing the coordinate
+    /// differences by its nonzero factor.
     fn inverse_lerp(&self, blended: &Self, t: &Real) -> CurveResult<Self> {
         let one_minus_t = Real::one() - t;
         Ok(Self {
@@ -662,6 +711,8 @@ impl HomogeneousControl2 {
         })
     }
 
+    /// Compare all three homogeneous coefficients in order. Equality up to projective rescaling
+    /// is insufficient for knot-removal replay.
     fn exact_eq(&self, other: &Self, policy: &CurveContext) -> Classification<bool> {
         for (first, second) in [
             (&self.x, &other.x),
@@ -679,6 +730,8 @@ impl HomogeneousControl2 {
 }
 
 impl BSplineWorkingCurve {
+    /// Raise a knot's multiplicity by one up to the degree, blending planar controls in reverse
+    /// index order. Callers discard the working net on failure.
     fn insert_knot(
         &mut self,
         knot: Real,
@@ -726,6 +779,8 @@ impl BSplineWorkingCurve {
 }
 
 impl HomogeneousBSplineWorkingCurve {
+    /// Perform the same Boehm refinement on all three homogeneous coordinates before projecting
+    /// any point.
     fn insert_knot(
         &mut self,
         knot: Real,
@@ -767,17 +822,48 @@ impl HomogeneousBSplineWorkingCurve {
     }
 }
 
+/// Index and local position of an incident span in an ordered extraction.
 #[derive(Clone, Copy)]
 pub(crate) struct SelectedSpan {
+    /// Index into the extracted list of positive-width spans.
     pub(crate) index: usize,
+    /// Whether evaluation can reuse an endpoint or must compute a local parameter.
     pub(crate) location: SpanParameterLocation,
 }
 
+/// Location in a nonempty span, as established by comparison with its knot interval.
 #[derive(Clone, Copy)]
 pub(crate) enum SpanParameterLocation {
+    /// The parameter equals the lower knot of this span.
     Start,
+    /// The parameter lies strictly between this span's two knots.
     Interior,
+    /// The parameter equals the upper knot of this span.
     End,
+}
+
+/// Require the two one-sided positions to agree before reporting an automatic
+/// value or derivative at a knot. Distinct positions need a side even when
+/// all requested derivatives coincide.
+pub(crate) fn require_matching_span_points(
+    left: &Point2,
+    right: &Point2,
+    family: crate::CurveFamily2,
+    policy: &CurveContext,
+) -> crate::ExactCurveResult<()> {
+    let position = match (
+        compare_reals(left.x(), right.x(), policy),
+        compare_reals(left.y(), right.y(), policy),
+    ) {
+        (Some(Ordering::Equal), Some(Ordering::Equal)) => Classification::Decided(()),
+        (Some(_), Some(_)) => Classification::Uncertain(UncertaintyReason::Boundary),
+        _ => Classification::Uncertain(UncertaintyReason::RealSign),
+    };
+    crate::ExactCurveError::decided_for(
+        crate::CurveOperation2::Evaluation,
+        family,
+        crate::policy::classification_after_work(position),
+    )
 }
 
 /// Selects both incident spans from a certified, contiguous Bezier decomposition.
@@ -850,6 +936,8 @@ pub(crate) fn select_span_indices<T>(
     Ok((first, last))
 }
 
+/// Require positive degree, at least degree plus one controls and exactly one order more knots
+/// than controls. Reject overflow while checking dimensions.
 fn validate_bspline_layout(
     degree: usize,
     control_count: usize,
@@ -865,6 +953,8 @@ fn validate_bspline_layout(
     }
 }
 
+/// Classify adjacent knots in order. Equal knots are allowed, descending knots invalidate the
+/// layout, and an undecided comparison blocks it.
 fn validate_nondecreasing_knots(
     knots: &[Real],
     policy: &CurveContext,
@@ -879,6 +969,8 @@ fn validate_nondecreasing_knots(
     Ok(Classification::Decided(()))
 }
 
+/// Search the active knot windows for a strictly increasing pair after nondecreasing order has
+/// been validated.
 fn has_positive_span(
     knots: &[Real],
     degree: usize,
@@ -893,6 +985,8 @@ fn has_positive_span(
     Ok(false)
 }
 
+/// For a periodic carrier require a positive period equal to the active domain width. Seam
+/// positions are checked by the spline carrier.
 fn validate_spline_periodicity(
     knots: &[Real],
     degree: usize,
@@ -916,6 +1010,8 @@ fn validate_spline_periodicity(
     }
 }
 
+/// Collect ordered distinct break values from both active endpoints and all intervening knots,
+/// preserving any unresolved ordering.
 fn distinct_bezier_break_knots(
     knots: &[Real],
     degree: usize,
@@ -938,6 +1034,8 @@ fn distinct_bezier_break_knots(
     Ok(Classification::Decided(result))
 }
 
+/// Count consecutive equal knots as the difference between the upper and lower binary partition
+/// indices.
 pub(crate) fn knot_multiplicity(
     knots: &[Real],
     knot: &Real,
@@ -948,6 +1046,8 @@ pub(crate) fn knot_multiplicity(
     Classification::Decided(upper - lower)
 }
 
+/// Compare every weight to the first under the supplied policy for the polynomial-cubic
+/// specialization.
 fn weights_are_all_equal(weights: &[Real], policy: &CurveContext) -> Classification<bool> {
     let Some(first) = weights.first() else {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
@@ -962,6 +1062,8 @@ fn weights_are_all_equal(weights: &[Real], policy: &CurveContext) -> Classificat
     Classification::Decided(true)
 }
 
+/// Find the last usable span beginning at or before the proposed knot, with a separate rule for
+/// insertion at the active end.
 fn find_insertion_span(
     knots: &[Real],
     degree: usize,
@@ -984,6 +1086,8 @@ fn find_insertion_span(
     Classification::Decided((degree..=n).contains(&span).then_some(span))
 }
 
+/// Find the first knot greater than the query when including equal keys, or greater than or equal
+/// to it otherwise. Unresolved ordering stops the search.
 fn knot_partition_point(
     knots: &[Real],
     knot: &Real,
@@ -1006,6 +1110,9 @@ fn knot_partition_point(
     Classification::Decided(left)
 }
 
+/// Read a refined planar net in overlapping control blocks. Record each positive knot interval
+/// alongside its native span, including linear and constant quadratic representations of
+/// degree-one spans.
 fn extract_refined_bezier_spans(
     refined: BSplineWorkingCurve,
     policy: &CurveContext,
@@ -1091,6 +1198,8 @@ fn extract_refined_bezier_spans(
     ))
 }
 
+/// Read homogeneous control windows at positive-width knots, reconstructing each rational span at
+/// the source degree and retaining its global interval.
 fn extract_refined_rational_spans(
     refined: &HomogeneousBSplineWorkingCurve,
     policy: &CurveContext,
@@ -1133,6 +1242,8 @@ fn extract_refined_rational_spans(
     }))
 }
 
+/// Locate the first equal knot or prove absence by a complete scan, stopping on an unresolved
+/// comparison.
 fn exact_knot_index(
     knots: &[Real],
     knot: &Real,
@@ -1148,6 +1259,8 @@ fn exact_knot_index(
     Classification::Decided(None)
 }
 
+/// Compare the representations required for inverse insertion, including dimensions, knots and
+/// homogeneous coefficients.
 fn rational_bspline_exact_eq(
     first: &RationalBSplineCurve2,
     second: &RationalBSplineCurve2,
@@ -1181,14 +1294,18 @@ fn rational_bspline_exact_eq(
     Classification::Decided(true)
 }
 
+/// Check binary knot lookup against traversal and period validation through refinement.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Build an exact planar point from two small integer coordinates.
     fn point(x: i32, y: i32) -> Point2 {
         Point2::new(x.into(), y.into())
     }
 
+    /// Supply the repeated controls used in the periodic insertion and period-validation
+    /// fixtures.
     fn periodic_controls() -> Vec<Point2> {
         vec![
             point(0, 0),
@@ -1200,12 +1317,15 @@ mod tests {
         ]
     }
 
+    /// Supply the expanded unit-spaced knots defining the fixtures' active period.
     fn periodic_knots() -> Vec<Real> {
         (-2..=6).map(Real::from).collect()
     }
 
     use crate::test_support::{decided, decided_ok};
 
+    /// Compare binary insertion and multiplicity against full scans on a large vector with
+    /// repeated knots.
     #[test]
     fn binary_knot_search_matches_complete_scan_on_large_repeated_vectors() {
         let policy = CurveContext::STRICT;
@@ -1270,6 +1390,8 @@ mod tests {
         }
     }
 
+    /// Compare the exact period before and after a homogeneous knot insertion on the periodic
+    /// fixture.
     #[test]
     fn retained_periodicity_survives_knot_insertion() {
         let policy = CurveContext::STRICT;
@@ -1305,6 +1427,7 @@ mod tests {
         assert_eq!(inserted.periodicity(), &periodicity);
     }
 
+    /// Reject a positive period that disagrees with the width of the active source domain.
     #[test]
     fn retained_periodicity_rejects_a_period_different_from_the_active_domain() {
         let result = PolynomialBSplineCurve2::try_new(
@@ -1320,5 +1443,7 @@ mod tests {
     }
 }
 
+/// Exercise extraction, native span selection, refinement evidence and subsequent curve
+/// evaluation.
 #[cfg(test)]
 mod decomposition_tests;

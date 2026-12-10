@@ -15553,7 +15553,7 @@ fn single_rational_quadratic_loop_region() -> CurveRegion2 {
     .expect("one retained rational-quadratic loop")
 }
 
-/// Square [0,2]² with one materialized quadratic per edge in the requested orientation.
+/// Square `[0,2]²` with one materialized quadratic per edge in the requested orientation.
 fn single_quadratic_loop_region(clockwise: bool) -> CurveRegion2 {
     let fragments = if clockwise {
         vec![

@@ -5,29 +5,35 @@ use crate::{
     NurbsCurve2, Point2, PolynomialSplineCurve2, Real, UncertaintyReason,
 };
 
+/// Embed an integer knot, coordinate or weight exactly.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a fixture ratio from integer parts with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Build a planar control point from two integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Use strict predicates throughout extraction and its downstream area checks.
 fn policy() -> CurveContext {
     CurveContext::STRICT
 }
 
 use crate::test_support::decided;
 
+/// Require both coordinate comparisons to decide exact equality.
 fn assert_point_eq(left: &Point2, right: &Point2) {
     assert!(left.x().partial_cmp(right.x()) == Some(std::cmp::Ordering::Equal));
     assert!(left.y().partial_cmp(right.y()) == Some(std::cmp::Ordering::Equal));
 }
 
+/// Check the midpoint control of the first linear interval after exact quadratic elevation.
 #[test]
 fn linear_bspline_spans_are_elevated_exactly() {
     let spline = PolynomialSplineCurve2::try_new_with_policy(
@@ -50,6 +56,7 @@ fn linear_bspline_spans_are_elevated_exactly() {
     assert_point_eq(first.end(), &p(2, 2));
 }
 
+/// Weights one and three put the affine point at x = 3 when the local parameter is one half.
 #[test]
 fn rational_linear_span_preserves_homogeneous_parameterization() {
     let spline = NurbsCurve2::try_new_with_policy(
@@ -74,6 +81,7 @@ fn rational_linear_span_preserves_homogeneous_parameterization() {
     );
 }
 
+/// Opposite endpoint weights preserve finite ends but make the midpoint undefined.
 #[test]
 fn rational_linear_span_retains_its_denominator_pole() {
     let spline = NurbsCurve2::try_new_with_policy(
@@ -96,6 +104,7 @@ fn rational_linear_span_retains_its_denominator_pole() {
     assert!(curve.point_at_with_policy(&q(1, 2), &policy()).is_err());
 }
 
+/// Verify all six quadratic control positions after inserting the interior knot once.
 #[test]
 fn quadratic_bspline_extracts_bezier_spans_by_exact_knot_insertion() {
     let spline = PolynomialSplineCurve2::try_new_with_policy(
@@ -128,6 +137,7 @@ fn quadratic_bspline_extracts_bezier_spans_by_exact_knot_insertion() {
     }
 }
 
+/// Check both cubic nets and their common endpoint after two insertions at knot one.
 #[test]
 fn cubic_bspline_extracts_spans_with_degree_multiplicity_at_internal_knot() {
     let spline = PolynomialSplineCurve2::try_new_with_policy(
@@ -162,6 +172,7 @@ fn cubic_bspline_extracts_spans_with_degree_multiplicity_at_internal_knot() {
     }
 }
 
+/// Reject collapsed active domains and descending knots with the B-spline layout error.
 #[test]
 fn bspline_constructor_rejects_degenerate_knot_vectors() {
     assert!(matches!(
@@ -202,6 +213,7 @@ fn bspline_constructor_rejects_degenerate_knot_vectors() {
     ));
 }
 
+/// Verify the controls and global intervals extracted from an unclamped uniform quadratic.
 #[test]
 fn unclamped_uniform_bspline_refines_active_domain_endpoints_exactly() {
     let spline = PolynomialSplineCurve2::try_new_with_policy(
@@ -246,6 +258,7 @@ fn unclamped_uniform_bspline_refines_active_domain_endpoints_exactly() {
     assert!(rational_extraction.spans()[1].knot_interval() == (&r(3), &r(4)));
 }
 
+/// Assemble upper and lower quadratic spans into an even-odd region and require a decided area.
 #[test]
 fn extracted_bspline_spans_feed_unified_region_area() {
     let upper = PolynomialSplineCurve2::try_new_with_policy(
@@ -300,6 +313,7 @@ fn extracted_bspline_spans_feed_unified_region_area() {
     );
 }
 
+/// Check the controls and weights obtained by inserting one knot into a rational quadratic.
 #[test]
 fn rational_quadratic_bspline_extracts_homogeneous_bezier_spans() {
     let spline = NurbsCurve2::try_new_with_policy(
@@ -347,6 +361,7 @@ fn rational_quadratic_bspline_extracts_homogeneous_bezier_spans() {
     }
 }
 
+/// Compare both quadratic control nets span by span with the equal-weight rational extraction.
 #[test]
 fn equal_weight_quadratic_nurbs_matches_polynomial_bspline_spans() {
     let controls = vec![p(0, 0), p(2, 4), p(4, 4), p(6, 0)];
@@ -389,6 +404,8 @@ fn equal_weight_quadratic_nurbs_matches_polynomial_bspline_spans() {
     }
 }
 
+/// Verify the refined seven-control net, inserted knots and original intervals for the weighted
+/// cubic.
 #[test]
 fn retained_rational_cubic_bspline_extracts_bezier_span_evidence() {
     let spline = NurbsCurve2::try_new_with_policy(
@@ -429,6 +446,7 @@ fn retained_rational_cubic_bspline_extracts_bezier_span_evidence() {
     );
 }
 
+/// Compare all four controls and homogeneous weights of each corresponding cubic span.
 #[test]
 fn equal_weight_retained_rational_cubic_matches_polynomial_cubic_spans() {
     let controls = vec![p(0, 0), p(1, 3), p(3, 3), p(5, 3), p(6, 0)];
@@ -475,6 +493,7 @@ fn equal_weight_retained_rational_cubic_matches_polynomial_cubic_spans() {
     }
 }
 
+/// Require a native conic with the supplied affine controls and projective weights.
 #[test]
 fn retained_rational_quadratic_spans_promote_to_native_conic_topology() {
     let spline = NurbsCurve2::try_new_with_policy(
@@ -497,6 +516,8 @@ fn retained_rational_quadratic_spans_promote_to_native_conic_topology() {
     assert_point_eq(curve.end(), &p(4, 0));
 }
 
+/// Join the two equal-weight cubic splines into a boundary and consume their promoted spans in an
+/// area query.
 #[test]
 fn equal_weight_retained_rational_cubic_spans_feed_unified_region_area() {
     let upper = NurbsCurve2::try_new_with_policy(
@@ -552,6 +573,7 @@ fn equal_weight_retained_rational_cubic_spans_feed_unified_region_area() {
     );
 }
 
+/// Require each weighted native cubic to share the general rational evaluator from extraction.
 #[test]
 fn nonuniform_rational_cubic_spans_promote_without_degree_reduction() {
     let spline = NurbsCurve2::try_new_with_policy(
@@ -578,6 +600,8 @@ fn nonuniform_rational_cubic_spans_promote_without_degree_reduction() {
     }
 }
 
+/// Require two native polynomial cubics and check the source knot intervals of their rational
+/// spans.
 #[test]
 fn equal_weight_rational_cubic_spans_specialize_to_polynomial_cubics() {
     let spline = NurbsCurve2::try_new_with_policy(
@@ -601,6 +625,8 @@ fn equal_weight_rational_cubic_spans_specialize_to_polynomial_cubics() {
     assert!(extraction.spans()[1].knot_interval() == (&r(1), &r(2)));
 }
 
+/// Check typed invalid construction for malformed rational spline data, including zero affine
+/// weights.
 #[test]
 fn retained_rational_bspline_rejects_invalid_degree_and_zero_weight() {
     assert!(matches!(
@@ -632,6 +658,8 @@ fn retained_rational_bspline_rejects_invalid_degree_and_zero_weight() {
     ));
 }
 
+/// Distinguish an authored zero weight from an interior knot whose extracted endpoint is at
+/// infinity.
 #[test]
 fn affine_authoring_rejects_zero_weights_and_extraction_rejects_infinite_endpoints() {
     assert!(matches!(
@@ -662,6 +690,7 @@ fn affine_authoring_rejects_zero_weights_and_extraction_rejects_infinite_endpoin
     );
 }
 
+/// Build a closed boundary from the upper and lower conics and require a decided signed area.
 #[test]
 fn extracted_rational_bspline_spans_feed_conic_region_area() {
     let upper = NurbsCurve2::try_new_with_policy(

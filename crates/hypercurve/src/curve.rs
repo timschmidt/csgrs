@@ -259,10 +259,10 @@ impl From<CurveDerivative2> for CurveVector2 {
     }
 }
 
-/// Side policy for differential evaluation at a retained span boundary.
+/// Select the incident span for point or derivative evaluation at a boundary.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CurveParameterSide2 {
-    /// Require equal left and right derivatives when both spans contain the parameter.
+    /// At a spline joint require a common position and agreement through the requested derivative order.
     #[default]
     Automatic,
     /// Use the span immediately before an internal boundary.

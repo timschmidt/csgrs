@@ -1,6 +1,9 @@
 //! Retained polynomial B-spline carrier with policy-isolated exact caches.
 
-use crate::bspline::{PolynomialBSplineCurve2, SpanParameterLocation, select_span_indices};
+use crate::bspline::{
+    PolynomialBSplineCurve2, SpanParameterLocation, require_matching_span_points,
+    select_span_indices,
+};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -15,20 +18,34 @@ use crate::{
     NurbsCurve2, Point2, RationalBezier2, Real, Similarity2, SplinePeriodicity2, UncertaintyReason,
 };
 
-type Cached<T> = Result<T, ExactCurveError>;
-
+/// Immutable polynomial source with its finite endpoint representation and reusable span
+/// evaluators.
 #[derive(Debug)]
 struct PolynomialSplineData2 {
+    /// Source degree, ordered planar controls, expanded knots and period.
     retained: PolynomialBSplineCurve2,
+    /// Selects direct borrowing from clamped end controls or stored evaluation of unclamped
+    /// ends.
     endpoints: SplineEndpoints2,
+    /// Shared Boehm extraction with source knot intervals and policy-qualified results.
     decomposition: PolicyEvaluationCache<PolynomialBSplineBezierExtraction2>,
+    /// Rational evaluators in extraction order for taking successive derivatives in local
+    /// charts.
     rational_spans: PolicyEvaluationCache<Vec<RationalBezier2>>,
 }
 
+/// Storage for the finite images of the two active-domain endpoints.
 #[derive(Debug)]
 enum SplineEndpoints2 {
+    /// Clamping makes the first and last authored controls the endpoint values.
     AuthoredControls,
-    Extracted { start: Point2, end: Point2 },
+    /// Keep the first and last Bézier images when the source is unclamped.
+    Extracted {
+        /// First extracted span evaluated at its local zero.
+        start: Point2,
+        /// Last extracted span evaluated at its local one.
+        end: Point2,
+    },
 }
 
 /// Exact polynomial B-spline with retained source identity and decomposition.
@@ -38,14 +55,17 @@ enum SplineEndpoints2 {
 /// so approximate-first evaluation cannot certify a later strict request.
 #[derive(Clone, Debug)]
 pub struct PolynomialSplineCurve2 {
+    /// Shared control net and caches, reused when the curve is cloned.
     data: Arc<PolynomialSplineData2>,
 }
 
 impl PolynomialSplineCurve2 {
     /// Constructs a polynomial B-spline of any positive degree.
     ///
-    /// The outcome records any terminal decision consumed while validating
-    /// knot ordering, endpoints, or a periodic seam.
+    /// With degree `p` and `n > p` controls, supply `n + p + 1` nondecreasing
+    /// knots and a positive-width active domain. Unresolved ordering blocks
+    /// strict construction. An enclosing [`crate::provisional`] scope records
+    /// any terminal predicate consumed during validation.
     pub fn try_new(
         degree: usize,
         control_points: Vec<Point2>,
@@ -72,6 +92,7 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Validate an expanded nonperiodic spline and establish its active endpoint values.
     pub(crate) fn try_new_raw(
         degree: usize,
         control_points: Vec<Point2>,
@@ -89,8 +110,9 @@ impl PolynomialSplineCurve2 {
 
     /// Constructs a periodic polynomial B-spline from one period of controls and knots.
     ///
-    /// The outcome covers periodic expansion, carrier validation, and seam
-    /// certification under the selected policy.
+    /// Supply one more nondecreasing break than unique controls. The breaks
+    /// span a positive period. Construction extends the controls and knots
+    /// cyclically and checks that the active endpoints coincide.
     pub fn try_new_periodic(
         degree: usize,
         control_points: Vec<Point2>,
@@ -117,6 +139,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Repeat the initial controls and extend the knot sequence by the period, then validate
+    /// the seam.
     pub(crate) fn try_new_periodic_raw(
         degree: usize,
         control_points: Vec<Point2>,
@@ -141,6 +165,8 @@ impl PolynomialSplineCurve2 {
         )
     }
 
+    /// Validate the control and knot layout. Borrow clamped ends or evaluate the outermost
+    /// spans, seeding certified extraction for later reuse.
     fn try_new_expanded_with_policy(
         degree: usize,
         control_points: Vec<Point2>,
@@ -195,6 +221,8 @@ impl PolynomialSplineCurve2 {
         Ok(curve)
     }
 
+    /// Reconstruct already expanded interchange data and validate its stated periodicity
+    /// under strict predicates.
     #[cfg(feature = "svg")]
     pub(crate) fn try_new_expanded_with_periodicity(
         degree: usize,
@@ -281,6 +309,8 @@ impl PolynomialSplineCurve2 {
         resolve_certified_operation(policy, |attempt| self.insert_knot_raw(knot, attempt))
     }
 
+    /// Refine the equivalent unit-weight NURBS and verify unit weights on return. Share the
+    /// source when insertion leaves the control count unchanged.
     pub(crate) fn insert_knot_raw(
         &self,
         knot: Real,
@@ -315,6 +345,8 @@ impl PolynomialSplineCurve2 {
         resolve_certified_operation(policy, |attempt| self.split_at_raw(parameter, attempt))
     }
 
+    /// Use homogeneous subdivision at a strict interior parameter, then validate and return
+    /// both polynomial children.
     pub(crate) fn split_at_raw(
         &self,
         parameter: Real,
@@ -354,6 +386,8 @@ impl PolynomialSplineCurve2 {
         resolve_certified_operation(policy, |attempt| self.subcurve_raw(start, end, attempt))
     }
 
+    /// Trim the equivalent unit-weight NURBS and recover polynomial controls in the original
+    /// parameter.
     pub(crate) fn subcurve_raw(
         &self,
         start: Real,
@@ -389,6 +423,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Reconstruct a finite clamped NURBS on the requested interval, then require all
+    /// resulting weights to be one.
     pub(crate) fn clamped_subcurve_raw(
         &self,
         start: Real,
@@ -419,6 +455,8 @@ impl PolynomialSplineCurve2 {
         resolve_certified_operation(policy, |attempt| self.reversed_raw(attempt))
     }
 
+    /// Reverse the planar controls and reflect the expanded knots about the active-domain
+    /// midpoint.
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let (start, end) = self.parameter_domain();
         let knot_sum = start + end;
@@ -457,6 +495,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Transform every control point and validate the result with the original knots and
+    /// period.
     pub(crate) fn transform_similarity_raw(
         &self,
         transform: &Similarity2,
@@ -486,6 +526,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Borrow the extracted native spans, retaining any unresolved predicate in the
+    /// classification.
     pub(crate) fn bezier_decomposition_with_policy(
         &self,
         policy: &CurveContext,
@@ -498,6 +540,7 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Require a decided extraction and attribute errors to its consuming operation.
     fn bezier_decomposition_for_operation(
         &self,
         policy: &CurveContext,
@@ -547,6 +590,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Interpret both ends of a periodic domain as the seam. Use the requested one-sided
+    /// value or require both positions to agree.
     pub(crate) fn point_at_side_raw(
         &self,
         parameter: &Real,
@@ -565,7 +610,8 @@ impl PolynomialSplineCurve2 {
             if side == CurveParameterSide2::Right {
                 return Ok(right);
             }
-            return matching_spline_point(left, right, policy);
+            require_matching_span_points(&left, &right, CurveFamily2::PolynomialBSpline, policy)?;
+            return Ok(left);
         }
         self.point_at_canonical_side(parameter, side, policy)
     }
@@ -607,6 +653,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Reduce the parameter modulo the period, preserving the side at a seam, then evaluate
+    /// in the active domain.
     pub(crate) fn point_at_wrapped_side_raw(
         &self,
         parameter: &Real,
@@ -626,6 +674,8 @@ impl PolynomialSplineCurve2 {
         self.point_at_side_raw(&wrapped, side, policy)
     }
 
+    /// Find the containing spans on the active chart. At their common knot return the
+    /// requested one-sided point or compare both coordinates.
     fn point_at_canonical_side(
         &self,
         parameter: &Real,
@@ -665,10 +715,18 @@ impl PolynomialSplineCurve2 {
         if side == CurveParameterSide2::Right {
             return Ok(last_point);
         }
-        matching_spline_point(first_point, last_point, policy)
+        require_matching_span_points(
+            &first_point,
+            &last_point,
+            CurveFamily2::PolynomialBSpline,
+            policy,
+        )?;
+        Ok(first_point)
     }
 
     /// Evaluates the exact first derivative in the authored knot parameter.
+    /// At an interior knot or periodic seam, the one-sided positions and first derivatives
+    /// must agree. Use [`Self::derivative_at_side`] to request either one-sided value.
     pub fn derivative_at(&self, parameter: &Real) -> crate::ExactCurveResult<CurveDerivative2> {
         self.derivative_at_with_policy(parameter, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -757,6 +815,9 @@ impl PolynomialSplineCurve2 {
     }
 
     /// Evaluates exact derivatives through `max_order` in the authored knot parameter.
+    ///
+    /// For a positive order at a joint, the one-sided positions and all derivatives through
+    /// `max_order` must agree. Use [`Self::derivatives_at_side`] for a one-sided jet.
     pub fn derivatives_at(
         &self,
         parameter: &Real,
@@ -810,6 +871,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Evaluate in the authored parameter. At a periodic seam the left jet comes from the end
+    /// of the period and the right jet from the start.
     pub(crate) fn derivatives_at_side_raw(
         &self,
         parameter: &Real,
@@ -836,6 +899,14 @@ impl PolynomialSplineCurve2 {
             )?;
             if side == CurveParameterSide2::Right {
                 return Ok(right);
+            }
+            if max_order > 0 {
+                require_matching_span_points(
+                    self.end(),
+                    self.start(),
+                    CurveFamily2::PolynomialBSpline,
+                    policy,
+                )?;
             }
             return matching_spline_derivatives(left, right, policy);
         }
@@ -900,6 +971,8 @@ impl PolynomialSplineCurve2 {
         })
     }
 
+    /// Reduce the parameter modulo the period before applying the ordinary side and
+    /// derivative-order rules.
     pub(crate) fn derivatives_at_wrapped_side_raw(
         &self,
         parameter: &Real,
@@ -920,6 +993,8 @@ impl PolynomialSplineCurve2 {
         self.derivatives_at_side_raw(&wrapped, max_order, side, policy)
     }
 
+    /// Select the incident knot spans, return the requested one-sided jet, or verify that the
+    /// two spans agree in position and through the requested positive derivative order.
     fn derivatives_at_canonical_side(
         &self,
         parameter: &Real,
@@ -946,9 +1021,20 @@ impl PolynomialSplineCurve2 {
         if side == CurveParameterSide2::Right {
             return Ok(last_derivatives);
         }
+        if max_order > 0 {
+            let spans = decomposition.native_spans();
+            require_matching_span_points(
+                spans[first.index].end(),
+                spans[last.index].start(),
+                CurveFamily2::PolynomialBSpline,
+                policy,
+            )?;
+        }
         matching_spline_derivatives(first_derivatives, last_derivatives, policy)
     }
 
+    /// Use the local rational derivative kernel, then multiply derivative k by the inverse
+    /// knot-span width to the power k.
     fn derivatives_on_span(
         &self,
         span_index: usize,
@@ -991,6 +1077,8 @@ impl PolynomialSplineCurve2 {
             .collect())
     }
 
+    /// Borrow rational evaluators converted from each native span. Cache the list after the
+    /// complete conversion succeeds.
     fn rational_spans_with_policy(
         &self,
         policy: &CurveContext,
@@ -1011,6 +1099,7 @@ impl PolynomialSplineCurve2 {
         )
     }
 
+    /// Require a decided rational evaluator list for the named consuming operation.
     fn rational_spans_for_operation(
         &self,
         policy: &CurveContext,
@@ -1023,6 +1112,8 @@ impl PolynomialSplineCurve2 {
         )
     }
 
+    /// Embed the authored controls with weight one and copy the knots and period for
+    /// homogeneous editing.
     fn as_unit_weight_nurbs(&self, policy: &CurveContext) -> ExactCurveResult<NurbsCurve2> {
         let weights = vec![Real::one(); self.control_points().len()];
         let result = NurbsCurve2::try_new_expanded_with_policy(
@@ -1037,6 +1128,8 @@ impl PolynomialSplineCurve2 {
             .map_err(|error| remap_spline_family_operation(error, CurveOperation2::NativeTopology))
     }
 
+    /// Require each weight to equal one before using its coordinate numerators as polynomial
+    /// controls.
     fn from_unit_weight_nurbs(
         curve: NurbsCurve2,
         operation: CurveOperation2,
@@ -1075,6 +1168,8 @@ impl PolynomialSplineCurve2 {
         result.map_err(|error| remap_spline_operation(error, operation))
     }
 
+    /// Compare the two finite endpoint coordinates for a periodic carrier. Report an invalid
+    /// seam on proved mismatch or a blocker on unresolved equality.
     fn validate_periodic_seam(&self, policy: &CurveContext) -> ExactCurveResult<()> {
         if !self.periodicity().is_periodic() {
             return Ok(());
@@ -1097,6 +1192,8 @@ impl PolynomialSplineCurve2 {
         }
     }
 
+    /// Test either active endpoint on a periodic carrier. An unresolved comparison can block
+    /// when neither endpoint has proved equal.
     fn is_periodic_seam_parameter(
         &self,
         parameter: &Real,
@@ -1122,11 +1219,15 @@ impl PolynomialSplineCurve2 {
 }
 
 impl PartialEq for PolynomialSplineCurve2 {
+    /// Compare the retained source control net, knots, periodicity and degree independently
+    /// of derived caches.
     fn eq(&self, other: &Self) -> bool {
         self.data.retained == other.data.retained
     }
 }
 
+/// On the validated nondecreasing knot vector, compare each outer knot to its corresponding
+/// active endpoint to test clamping at both ends.
 fn has_clamped_endpoints(
     knots: &[Real],
     degree: usize,
@@ -1152,6 +1253,8 @@ fn has_clamped_endpoints(
     }
 }
 
+/// Borrow the boundary value or evaluate the native span in its local unit chart, preserving
+/// rational evaluation blockers.
 fn evaluate_span(
     span: &BezierSubcurve2,
     start: &Real,
@@ -1196,7 +1299,9 @@ fn evaluate_span(
     }
 }
 
-fn rationalize_subcurve(curve: &BezierSubcurve2) -> Cached<RationalBezier2> {
+/// Attach unit weights to polynomial controls, preserve conic weights, or share an existing
+/// general rational evaluator.
+fn rationalize_subcurve(curve: &BezierSubcurve2) -> ExactCurveResult<RationalBezier2> {
     let (control_points, weights) = match curve {
         BezierSubcurve2::Quadratic(curve) => (
             curve.control_points().into_iter().cloned().collect(),
@@ -1221,6 +1326,8 @@ fn rationalize_subcurve(curve: &BezierSubcurve2) -> Cached<RationalBezier2> {
     })
 }
 
+/// Map the authored parameter affinely to the local unit interval using the nonempty
+/// knot-span width.
 fn local_span_parameter(interval: &(Real, Real), parameter: &Real) -> ExactCurveResult<Real> {
     ((parameter - &interval.0) / (&interval.1 - &interval.0)).map_err(|cause| {
         ExactCurveError::invalid(
@@ -1231,6 +1338,8 @@ fn local_span_parameter(interval: &(Real, Real), parameter: &Real) -> ExactCurve
     })
 }
 
+/// Require a decided derivative and attribute an unresolved predicate to polynomial spline
+/// evaluation.
 fn exact_classification<T>(classification: Classification<T>) -> ExactCurveResult<T> {
     match classification {
         Classification::Decided(value) => Ok(value),
@@ -1242,6 +1351,8 @@ fn exact_classification<T>(classification: Classification<T>) -> ExactCurveResul
     }
 }
 
+/// Require equality of both coordinates for each one-sided derivative, reporting a boundary
+/// blocker on a decided mismatch.
 fn matching_spline_derivatives(
     first: Vec<CurveDerivative2>,
     second: Vec<CurveDerivative2>,
@@ -1273,29 +1384,8 @@ fn matching_spline_derivatives(
     Ok(first)
 }
 
-fn matching_spline_point(
-    first: Point2,
-    second: Point2,
-    policy: &CurveContext,
-) -> ExactCurveResult<Point2> {
-    match (
-        crate::classify::compare_reals(first.x(), second.x(), policy),
-        crate::classify::compare_reals(first.y(), second.y(), policy),
-    ) {
-        (Some(Ordering::Equal), Some(Ordering::Equal)) => Ok(first),
-        (Some(_), Some(_)) => Err(ExactCurveError::blocked(
-            CurveOperation2::Evaluation,
-            CurveFamily2::PolynomialBSpline,
-            UncertaintyReason::Boundary,
-        )),
-        _ => Err(ExactCurveError::blocked(
-            CurveOperation2::Evaluation,
-            CurveFamily2::PolynomialBSpline,
-            UncertaintyReason::RealSign,
-        )),
-    }
-}
-
+/// Require a decided construction or extraction, distinguishing invalid input from an
+/// unresolved kernel predicate.
 fn exact_value<T>(
     result: crate::CurveResult<Classification<T>>,
     operation: CurveOperation2,
@@ -1315,6 +1405,8 @@ fn exact_value<T>(
     }
 }
 
+/// Attribute kernel validation errors to the consuming polynomial spline operation and retain
+/// the classification.
 fn map_classified_curve_result<T>(
     result: crate::CurveResult<Classification<T>>,
     operation: CurveOperation2,
@@ -1324,6 +1416,7 @@ fn map_classified_curve_result<T>(
     })
 }
 
+/// Extract a decided value or attribute the predicate blocker to the specified operation.
 fn require_classification<T>(
     classification: Classification<T>,
     operation: CurveOperation2,
@@ -1338,10 +1431,14 @@ fn require_classification<T>(
     }
 }
 
+/// Preserve the error cause and family while reporting the operation that requested the
+/// result.
 fn remap_spline_operation(error: ExactCurveError, operation: CurveOperation2) -> ExactCurveError {
     error.with_operation(operation)
 }
 
+/// Report an error from homogeneous editing under the polynomial spline family, retaining its
+/// cause or blocker.
 fn remap_spline_family_operation(
     error: ExactCurveError,
     operation: CurveOperation2,
@@ -1356,10 +1453,12 @@ fn remap_spline_family_operation(
     }
 }
 
+/// Check the 64-bit footprint of the retained polynomial spline.
 #[cfg(all(test, target_pointer_width = "64"))]
 mod layout_tests {
     use super::{PolynomialSplineCurve2, PolynomialSplineData2};
 
+    /// Guard the pointer-sized handle and its complete cache-bearing state.
     #[test]
     fn polynomial_spline_carrier_keeps_compact_policy_aware_storage() {
         assert_eq!(core::mem::size_of::<PolynomialSplineCurve2>(), 8);
@@ -1367,5 +1466,7 @@ mod layout_tests {
     }
 }
 
+/// Exercise spline construction, edits, periodic evaluation, source preservation and
+/// policy-dependent reuse.
 #[cfg(test)]
 mod api_tests;
