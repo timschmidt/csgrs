@@ -3304,15 +3304,18 @@ fn strict_polynomial_sign_on_refined_parameter_interval(
 /// Cold exact sign fallback for algebraic predicates whose Real coefficients
 /// share deep computable cancellations.
 ///
-/// Every accepted result is a certified nonzero enclosure: refinement may go
-/// beyond the ordinary topology budget, but no finite-precision equality or
-/// approximate sign is accepted. This is reserved for residual replay after
-/// the cheaper algebraic GCD and ordinary Bernstein paths are exhausted.
+/// On an isolating bracket the selected root is interior. Its Bernstein basis
+/// weights are positive there, so zero controls are allowed when every nonzero
+/// control has the same certified sign. At a scalar point the sole control
+/// is the evaluated polynomial. An all-zero control vector yields no strict sign.
+/// Residual replay uses this after algebraic GCD and ordinary Bernstein tests decline.
+/// A failed local search returns a decided `None`. A shared work refusal
+/// remains a blocker even if the previous bracket would separate the sign.
 pub(crate) fn deep_exact_coefficients_sign_at_parameter(
     coefficients: &[Real],
     parameter: &BezierParameter2,
     policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
+) -> CurveResult<Classification<Option<RealSign>>> {
     let strict = policy.strict_counterpart();
     let mut refinement = BezierParameterRefinement2::new(parameter, &strict);
     for (target_steps, min_precision) in [
@@ -3328,6 +3331,11 @@ pub(crate) fn deep_exact_coefficients_sign_at_parameter(
         (128, -4096),
     ] {
         let parameter = refinement.refine_to(target_steps);
+        if work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         let restricted = match parameter {
             BezierParameter2::Exact(parameter) => {
                 vec![Real::eval_poly(coefficients, parameter)]
@@ -3364,10 +3372,14 @@ pub(crate) fn deep_exact_coefficients_sign_at_parameter(
             common_sign = Some(sign);
         }
         if certified && common_sign.is_some() {
-            return Ok(common_sign);
+            return Ok(crate::policy::classification_after_work(
+                Classification::Decided(common_sign),
+            ));
         }
     }
-    Ok(None)
+    Ok(crate::policy::classification_after_work(
+        Classification::Decided(None),
+    ))
 }
 
 /// Evaluate the polynomial at a represented point, including an exact zero.
@@ -5550,14 +5562,17 @@ pub(crate) fn exact_nonnegative_integer_real(value: &BigUint) -> CurveResult<Rea
         .map_err(Into::into)
 }
 
+/// Exact parameter conversion, root selection, replay and work-budget witnesses.
 #[cfg(test)]
 mod conversion_tests {
     use super::*;
 
+    /// Embed a fixture fraction with a nonzero integer denominator.
     fn rational(numerator: i32, denominator: i32) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     }
 
+    /// Require a strict power-basis polynomial from ascending integer coefficients.
     fn polynomial(coefficients: &[i32]) -> BezierParameterPolynomial {
         match BezierParameterPolynomial::try_new_power_basis_with_policy(
             coefficients.iter().copied().map(Real::from).collect(),
@@ -5572,6 +5587,7 @@ mod conversion_tests {
         }
     }
 
+    /// Select the unique interior root of the fixture polynomial between one half and one.
     fn algebraic_parameter(polynomial: &BezierParameterPolynomial) -> BezierParameter2 {
         let policy = CurveContext::STRICT;
         let interval = match BezierParameterInterval::try_new_with_policy(
@@ -5600,6 +5616,7 @@ mod conversion_tests {
         }
     }
 
+    /// Request one multiplicity classification and retain any typed uncertainty.
     fn simple_root_classification(
         polynomial: &BezierParameterPolynomial,
         parameter: &BezierParameter2,
@@ -5612,6 +5629,7 @@ mod conversion_tests {
             .expect("one parameter produces one classification")
     }
 
+    /// Extract a required decision or identify the failing fixture and reason.
     fn decided<T>(classification: Classification<T>, context: &str) -> T {
         match classification {
             Classification::Decided(value) => value,
@@ -6931,6 +6949,38 @@ mod conversion_tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A positive residual on an algebraic bracket cannot publish a sign after
+    /// its first subdivision is refused. Retry on the same retained root.
+    #[test]
+    fn cold_branch_sign_respects_denied_refinement() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+        let root = algebraic_parameter(&polynomial(&[-1, 0, 2]));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let sign = || {
+                deep_exact_coefficients_sign_at_parameter(&[Real::one()], &root, &policy).unwrap()
+            };
+            let denied = with_budget(WorkBudget::ZERO, || {
+                assert_eq!(
+                    sign(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let retried = with_budget(
+                WorkBudget {
+                    refinements: 8,
+                    promotions: 0,
+                },
+                sign,
+            );
+            assert_eq!(retried.usage.refinements, 8);
+            assert_eq!(
+                retried.result.unwrap(),
+                Classification::Decided(Some(RealSign::Positive))
+            );
         }
     }
 

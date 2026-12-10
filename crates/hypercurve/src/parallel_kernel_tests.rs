@@ -218,6 +218,156 @@ fn exact_parallel_point_incidence_rejects_the_opposite_normal_branch() {
     }
 }
 
+/// The zero-distance parallel of (2t,0) lies on y=0. Its whole-line
+/// certificate must respect a prior denial and remain available on a fresh scope.
+#[test]
+fn parallel_line_branch_respects_enclosing_refinement_denial() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
+        .parallel_left(r(0))
+        .unwrap();
+    let line = crate::LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let incidence = || {
+            parallel
+                .supporting_line_incidence_with_direction(
+                    &line,
+                    (&r(1), &r(0)),
+                    None,
+                    &[],
+                    &CurveParameterRange2::unit(),
+                    false,
+                    &policy,
+                )
+                .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                incidence(),
+                Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            with_budget(WorkBudget::UNLIMITED, incidence)
+                .result
+                .unwrap(),
+            Classification::Decided(BezierParallelIncidence2::EntireCurve)
+        );
+    }
+}
+
+/// At t=3/4 the unit parallel of (2t,0) meets the supporting line at
+/// (3/2,1), beyond the unit segment. Check the finite and extended cuts on
+/// retry, and require evaluation and both contact views to respect a denial.
+#[test]
+fn parallel_line_contact_and_scalar_evaluation_preserve_denial() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
+        .parallel_left(r(1))
+        .unwrap();
+    let line = crate::LineSeg2::try_new(p(0, 1), p(1, 1)).unwrap();
+    let t = q(3, 4);
+    let at = BezierParameter2::Exact(t.clone());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let clipped = || {
+            parallel
+                .supporting_line_contact_evidence(&line, &at, &policy)
+                .unwrap()
+        };
+        let affine = || {
+            parallel
+                .supporting_line_contact_evidence_affine(&line, &at, &policy)
+                .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            let blocks_point = matches!(parallel.point_at(&t), Err(crate::ExactCurveError::Blocked(cause)) if cause.reason() == crate::UncertaintyReason::BudgetExhausted);
+            assert_eq!(
+                (
+                    blocks_point,
+                    matches!(
+                        clipped(),
+                        Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+                    ),
+                    matches!(
+                        affine(),
+                        Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+                    )
+                ),
+                (true, true, true)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let retry = with_budget(WorkBudget::ZERO, || {
+            let expected = Point2::new(q(3, 2), r(1));
+            assert_eq!(parallel.point_at(&t).unwrap(), expected);
+            for (contact, cut) in [
+                (clipped(), None),
+                (affine(), Some(BezierParameter2::Exact(q(3, 2)))),
+            ] {
+                let Classification::Decided((point, parameter)) = contact else {
+                    panic!("expected the supporting-line contact");
+                };
+                assert!(point.coincides_with(&expected.clone().into()).unwrap());
+                assert_eq!(parameter, cut);
+            }
+        });
+        retry.result.unwrap();
+    }
+}
+
+/// The squared line equation for two translated supports admits four candidates.
+/// The signs of both original offsets select one intersection. Re-evaluate
+/// its parameter in the original chart and check the unsquared line equation.
+#[test]
+fn parallel_line_branch_selects_both_signed_offsets() {
+    let source = QuadraticBezier2::new(p(-2, 0), p(0, 0), p(2, 0));
+    let base_line = crate::LineSeg2::try_new(p(0, 0), p(3, 4)).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for height in [-1, 1] {
+            let parallel = source.parallel_left(r(height)).unwrap();
+            for side in [-1, 1] {
+                // The support is 3y - 4x = side, at signed distance side/5.
+                let start = Point2::new(q(-4 * side, 25), q(3 * side, 25));
+                let end = Point2::new(start.x() + r(3), start.y() + r(4));
+                let line = crate::LineSeg2::try_new(start, end).unwrap();
+                let result = parallel
+                    .supporting_line_incidence_with_direction(
+                        &line,
+                        (&r(3), &r(4)),
+                        Some((&base_line, &q(side, 5))),
+                        &[],
+                        &CurveParameterRange2::unit(),
+                        false,
+                        &policy,
+                    )
+                    .unwrap();
+                let Classification::Decided(BezierParallelIncidence2::Parameters(parameters)) =
+                    result
+                else {
+                    panic!("expected isolated contacts");
+                };
+                let [parameter] = parameters.as_slice() else {
+                    panic!("expected a single retained contact");
+                };
+                // On the unit chart, x = 4t - 2 and y = height.
+                let expected = q(8 + 3 * height - side, 16);
+                assert_eq!(
+                    parameter
+                        .cmp_by_refinement(&BezierParameter2::Exact(expected.clone()))
+                        .unwrap(),
+                    std::cmp::Ordering::Equal
+                );
+                let point = parallel.point_at(&expected).unwrap();
+                assert_eq!(point.y(), &r(height));
+                assert_eq!(r(3) * point.y() - r(4) * point.x(), r(side));
+            }
+        }
+    }
+}
+
 /// An offset equal to zero through the angle-addition identity leaves strict incidence
 /// unresolved. The approximate receipt records the terminal equality used to locate
 /// the midpoint on the source segment.

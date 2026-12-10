@@ -1,6 +1,7 @@
 //! Exact analytic parallel carrier: construction, evaluation, singularity analysis, incidence and pair intersections.
 
 use super::*;
+use crate::policy::{classification_after_work, optional_specialization};
 use hypersolve::exact_factor::divide_by_linear_root;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 
@@ -4415,6 +4416,10 @@ impl BezierParallel2 {
         self.supporting_line_contact_evidence_impl(line, parameter, true, policy)
     }
 
+    /// Recover the point and its parameter on the supplied line. Clipping may
+    /// remove the segment parameter while retaining the supporting-line point.
+    /// A retained algebraic expression can carry an unresolved scalar image
+    /// when its denominator was already certified. Resource refusal is terminal.
     pub(super) fn supporting_line_contact_evidence_impl(
         &self,
         line: &LineSeg2,
@@ -4437,7 +4442,10 @@ impl BezierParallel2 {
                     None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
                 }
             };
-            return Ok(Classification::Decided((point.into(), line_parameter)));
+            return Ok(classification_after_work(Classification::Decided((
+                point.into(),
+                line_parameter,
+            ))));
         }
 
         let BezierParameter2::Algebraic(algebraic_parameter) = parameter else {
@@ -4573,12 +4581,15 @@ impl BezierParallel2 {
             denominator.clone(),
             policy,
         )?;
-        let image = match image {
+        let image = match classification_after_work(image) {
             Classification::Decided(image) => image,
             Classification::Uncertain(UncertaintyReason::Boundary) => {
                 return Err(CurveError::Topology(
                     "a certified supporting-line contact acquired a zero denominator".into(),
                 ));
+            }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(_) => {
                 // The selected line parameter already certifies this affine denominator.
@@ -4595,12 +4606,17 @@ impl BezierParallel2 {
                 )
             }
         };
-        Ok(Classification::Decided((
+        Ok(classification_after_work(Classification::Decided((
             CurvePoint2::from(image),
             line_parameter,
-        )))
+        ))))
     }
 
+    /// Intersect the selected normal parallel with a supporting line on the retained
+    /// range (the unit range by default). Remove supplied contact factors before
+    /// isolation, reject roots on the conjugate sheet, then restore the known
+    /// contacts in parameter order. A denied proof blocks publication of the
+    /// parameter list and its optional contact kinds.
     pub(super) fn supporting_line_incidence_with_certified_contacts(
         &self,
         line: &LineSeg2,
@@ -4614,6 +4630,11 @@ impl BezierParallel2 {
         retained_range: Option<&CurveParameterRange2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParallelIncidence2>> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         let distance_sign = match real_sign(self.distance(), policy) {
             Some(sign) => sign,
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -4883,31 +4904,39 @@ impl BezierParallel2 {
                 let mut retained_kinds = Vec::with_capacity(candidates.len());
                 let inferred_kind = |candidate: &BezierParameter2| -> CurveResult<_> {
                     let Some(polynomial) = squared_polynomial.as_ref() else {
-                        return Ok(None);
+                        return Ok(Classification::Decided(None));
                     };
-                    Ok(
-                        match polynomial.changes_sign_at_root_with_policy(candidate, policy)? {
-                            Classification::Decided(false) => Some(BezierLineContactKind::Tangent),
-                            Classification::Decided(true) | Classification::Uncertain(_) => None,
-                        },
-                    )
+                    Ok(optional_specialization(
+                        polynomial
+                            .changes_sign_at_root_with_policy(candidate, policy)?
+                            .map(|changes| (!changes).then_some(BezierLineContactKind::Tangent)),
+                    ))
                 };
                 for (candidate_index, candidate) in candidates.iter().cloned().enumerate() {
+                    let sign_at = |coefficients: &[Real]| {
+                        policy.strict_predicate_pass(|| {
+                            signed_coefficients_at_parameter(coefficients, &candidate, policy)
+                        })
+                    };
+                    // Keep evaluating the factors in source order after an ordinary
+                    // decline. A work or storage refusal ends the proof immediately.
+                    let factor_signs = |a: &[Real], b: &[Real]| -> CurveResult<_> {
+                        let optional_sign = |coefficients: &[Real]| {
+                            sign_at(coefficients)
+                                .map(|sign| optional_specialization(sign.map(Some)))
+                        };
+                        let first = decided!(optional_sign(a)?, Ok);
+                        let second = decided!(optional_sign(b)?, Ok);
+                        Ok(Classification::Decided(first.zip(second)))
+                    };
                     // A root of the rational norm lies on the authored offset
                     // line exactly when R and X share their sign there, or
                     // both vanish; the conjugate line carries the others.
                     if let Some((_, rational_part, radical_factor, distance_sign)) =
                         &rational_conjugate
                     {
-                        let sign_at = |coefficients: &[Real]| {
-                            policy.strict_predicate_pass(|| {
-                                signed_coefficients_at_parameter(coefficients, &candidate, policy)
-                            })
-                        };
-                        let (
-                            Classification::Decided(rational_sign),
-                            Classification::Decided(radical_sign),
-                        ) = (sign_at(rational_part)?, sign_at(radical_factor)?)
+                        let Some((rational_sign, radical_sign)) =
+                            decided!(factor_signs(rational_part, radical_factor)?, Ok)
                         else {
                             return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
                         };
@@ -4919,46 +4948,33 @@ impl BezierParallel2 {
                     // local-field GCD cannot certify the sign, consult the two
                     // retained branch factors below before permitting a
                     // terminal approximation.
-                    let branch_sign = match policy.strict_predicate_pass(|| {
-                        signed_coefficients_at_parameter(&branch_product, &candidate, policy)
-                    })? {
+                    let product = classification_after_work(sign_at(&branch_product)?);
+                    let branch_sign = match product {
                         Classification::Decided(sign) => sign,
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         Classification::Uncertain(reason) => {
-                            let separated_branch_sign = match (
-                                policy.strict_predicate_pass(|| {
-                                    signed_coefficients_at_parameter(
-                                        line_polynomial.coefficients(),
-                                        &candidate,
-                                        policy,
-                                    )
-                                })?,
-                                policy.strict_predicate_pass(|| {
-                                    signed_coefficients_at_parameter(
-                                        normal_polynomial.coefficients(),
-                                        &candidate,
-                                        policy,
-                                    )
-                                })?,
-                            ) {
-                                (
-                                    Classification::Decided(line_sign),
-                                    Classification::Decided(normal_sign),
-                                ) => Some(product_sign(line_sign, normal_sign)),
-                                _ => None,
-                            };
+                            let separated_branch_sign = decided!(
+                                factor_signs(
+                                    line_polynomial.coefficients(),
+                                    normal_polynomial.coefficients()
+                                )?,
+                                Ok
+                            )
+                            .map(|(line, normal)| product_sign(line, normal));
                             if let Some(sign) = separated_branch_sign {
                                 sign
                             } else {
                                 let odd_root = match squared_polynomial.as_ref() {
                                     Some(polynomial) => {
-                                        match policy.strict_predicate_pass(|| {
+                                        let parity = policy.strict_predicate_pass(|| {
                                             polynomial.changes_sign_at_root_with_policy(
                                                 &candidate, policy,
                                             )
-                                        })? {
-                                            Classification::Decided(changes) => changes,
-                                            Classification::Uncertain(_) => false,
-                                        }
+                                        })?;
+                                        decided!(optional_specialization(parity.map(Some)), Ok)
+                                            .unwrap_or(false)
                                     }
                                     None => false,
                                 };
@@ -4997,11 +5013,14 @@ impl BezierParallel2 {
                                         RealSign::Positive
                                     }
                                 } else if deep_branch_refinement
-                                    && let Some(sign) = deep_exact_coefficients_sign_at_parameter(
-                                        &branch_product,
-                                        &candidate,
-                                        policy,
-                                    )?
+                                    && let Some(sign) = decided!(
+                                        deep_exact_coefficients_sign_at_parameter(
+                                            &branch_product,
+                                            &candidate,
+                                            policy,
+                                        )?,
+                                        Ok
+                                    )
                                 {
                                     sign
                                 } else {
@@ -5012,7 +5031,7 @@ impl BezierParallel2 {
                     };
                     match branch_sign {
                         RealSign::Negative => {
-                            retained_kinds.push(inferred_kind(&candidate)?);
+                            retained_kinds.push(decided!(inferred_kind(&candidate)?, Ok));
                             retained.push(candidate);
                             continue;
                         }
@@ -5042,7 +5061,7 @@ impl BezierParallel2 {
                         }
                         (RealSign::Positive, RealSign::Negative)
                         | (RealSign::Negative, RealSign::Positive) => {
-                            retained_kinds.push(inferred_kind(&candidate)?);
+                            retained_kinds.push(decided!(inferred_kind(&candidate)?, Ok));
                             retained.push(candidate);
                         }
                         (RealSign::Positive, RealSign::Positive)
@@ -5103,6 +5122,11 @@ impl BezierParallel2 {
                         retained.insert(insert_at, candidate);
                         retained_kinds.insert(insert_at, Some(kind));
                     }
+                }
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
                 }
                 if let Some(inferred_contact_kinds) = inferred_contact_kinds {
                     *inferred_contact_kinds = retained_kinds;
@@ -6622,7 +6646,8 @@ impl BezierParallel2 {
     ///
     /// Fragment and operation ranges own parameter admission. Evaluation
     /// certifies a finite source point and, for nonzero displacement, its
-    /// defined normal at the requested parameter.
+    /// defined normal at the requested parameter. An exhausted enclosing work
+    /// scope blocks publication even when the coordinates are rational.
     pub fn point_at(&self, parameter: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_with_policy(parameter, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -6647,8 +6672,15 @@ impl BezierParallel2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Point2>> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
-            return Ok(self.source_point_at(parameter, policy));
+            return Ok(classification_after_work(
+                self.source_point_at(parameter, policy),
+            ));
         }
         let differential = self.differential()?;
         let source_point = if let Some(source) = self.rational_source() {
@@ -6690,9 +6722,8 @@ impl BezierParallel2 {
         let speed = speed_squared.sqrt()?;
         let normal_x = ((Real::zero() - &tangent_y) / &speed)?;
         let normal_y = (tangent_x / &speed)?;
-        Ok(Classification::Decided(source_point.translated(
-            self.distance() * normal_x,
-            self.distance() * normal_y,
+        Ok(classification_after_work(Classification::Decided(
+            source_point.translated(self.distance() * normal_x, self.distance() * normal_y),
         )))
     }
 
