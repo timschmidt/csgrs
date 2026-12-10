@@ -1062,7 +1062,8 @@ proptest! {
         );
     }
 
-    /// Check the exact zero equations, positive orientation and original radius on generated circular contacts.
+    /// At the arc start, the radial vector (r, 0) and segment direction (0, ℓ) give
+    /// a zero dot product and a counterclockwise determinant of rℓ.
     #[test]
     fn sketch_arc_line_tangent_rows_match_generated_integer_circle_tangents(
         cx in -8_i16..=8,
@@ -1117,10 +1118,11 @@ proptest! {
         prop_assert_eq!(forms.forms[5].kind, SketchResidualFormKind::PositiveArcRadius);
         prop_assert_eq!(forms.forms[5].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
         let orientation = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(orientation, Real::from(radius * tangent_length));
     }
 
-    /// Check the exact zero equations, positive orientation and original radius on generated circular contacts.
+    /// Project the translated line into XY. Independent endpoint heights leave the planar
+    /// direction (0, ℓ), so the counterclockwise determinant must be rℓ.
     #[test]
     fn sketch_projected_arc_line_tangent_rows_match_generated_integer_circle_tangents(
         ox in -4_i16..=4,
@@ -1197,10 +1199,11 @@ proptest! {
         prop_assert_eq!(forms.forms[6].kind, SketchResidualFormKind::PositiveArcRadius);
         prop_assert_eq!(forms.forms[6].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
         let orientation = forms.forms[5].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(orientation, Real::from(radius * tangent_length));
     }
 
-    /// Test radius, tangent direction and endpoint coincidence on a planar cubic.
+    /// At the initial control, the Bézier velocity is three times the first control
+    /// difference. The radial determinant must be 3r times the vertical step.
     #[test]
     fn sketch_arc_cubic_tangent_rows_match_generated_integer_circle_tangents(
         cx in -8_i16..=8,
@@ -1271,10 +1274,11 @@ proptest! {
             SketchResidualFormKind::ArcCubicTangentOrientationPredicate
         );
         let orientation = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(orientation, Real::from(3 * radius * tangent_step));
     }
 
-    /// Test arc contact after projecting the spatial cubic into the workplane.
+    /// Project the four spatial controls before checking their initial velocity. Arbitrary
+    /// control heights leave the radial determinant equal to 3r times the vertical step.
     #[test]
     fn sketch_projected_arc_cubic_curve_tangent_rows_match_projected_circle_tangents(
         ox in -4_i16..=4,
@@ -1376,10 +1380,12 @@ proptest! {
             SketchResidualFormKind::ProjectedArcCubicCurveTangentOrientationPredicate
         );
         let orientation = forms.forms[5].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(orientation, Real::from(3 * radius * tangent_step));
     }
 
-    /// Check regular projected tangent contact and the additional circle-acceleration equation.
+    /// The projected initial jet has speed 30r and radial acceleration −900r.
+    /// Perturbing only the x coordinate of the third control by h changes the
+    /// circle-contact equation by 6rh while preserving first-order contact.
     #[test]
     fn sketch_projected_arc_cubic_curve_second_order_contact_rows_match_projected_circle_jets(
         ox in -4_i16..=4,
@@ -1388,6 +1394,7 @@ proptest! {
         cx in -8_i16..=8,
         cy in -8_i16..=8,
         radius in 1_i16..=8,
+        radial_shift in -2_i16..=2,
         z0 in -6_i16..=6,
         z1 in -6_i16..=6,
         z2 in -6_i16..=6,
@@ -1399,6 +1406,7 @@ proptest! {
         let cx = i64::from(cx);
         let cy = i64::from(cy);
         let radius = i64::from(radius);
+        let radial_shift = i64::from(radial_shift);
         let z0 = i64::from(z0);
         let z1 = i64::from(z1);
         let z2 = i64::from(z2);
@@ -1451,7 +1459,8 @@ proptest! {
 
         let lowered = sketch.lower_to_problem();
         let context = context_from_problem(&lowered.problem);
-        let certification = certify_candidate(&lowered.problem.analyze(), &context);
+        let analysis = lowered.problem.analyze();
+        let certification = certify_candidate(&analysis, &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.rows.len(), 8);
@@ -1480,7 +1489,7 @@ proptest! {
             SketchResidualFormKind::ProjectedArcCubicCurveSecondOrderOrientationPredicate
         );
         let orientation = forms.forms[5].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(orientation, Real::from(30 * radius * radius));
         prop_assert_eq!(
             forms.forms[6].kind,
             SketchResidualFormKind::ProjectedArcCubicCurveSecondOrderContactPolynomial
@@ -1489,18 +1498,32 @@ proptest! {
             forms.forms[6].residual.eval_real(context.bindings()).unwrap(),
             Real::zero()
         );
+
+        let third_x = lowered.problem.variables.iter().find(|v| v.name == "p2.x").unwrap();
+        let mut shifted = context.clone();
+        shifted.bind(third_x.symbol, Real::from(ox + cx - 149 * radius + radial_shift));
+        let contact = &forms.forms[6].residual;
+        prop_assert_eq!(contact.eval_real(shifted.bindings()).unwrap(), Real::from(6 * radius * radial_shift));
+        let replay = certify_candidate(&analysis, &shifted);
+        prop_assert_eq!(replay.certified_violation_rows, usize::from(radial_shift != 0));
+        prop_assert_eq!(replay.certified_satisfied_rows + replay.certified_violation_rows, forms.forms.len());
+        prop_assert_eq!(replay.rows[6].status.is_certified_violation(), radial_shift != 0);
     }
 
-    /// Check regular planar tangent contact and the additional circle-acceleration equation.
+    /// The planar initial velocity (0, 6r) and acceleration (−36r, 0) satisfy
+    /// the second derivative of squared circle incidence. A radial displacement h of
+    /// the third control changes only the contact equation, by 6rh.
     #[test]
     fn sketch_arc_cubic_second_order_contact_rows_match_generated_circle_jets(
         cx in -8_i16..=8,
         cy in -8_i16..=8,
         radius in 1_i16..=12,
+        radial_shift in -2_i16..=2,
     ) {
         let cx = i64::from(cx);
         let cy = i64::from(cy);
         let radius = i64::from(radius);
+        let radial_shift = i64::from(radial_shift);
         let mut sketch = SketchSolveProblem::new();
         let center = sketch.add_point2d("center", Real::from(cx), Real::from(cy));
         let start = sketch.add_point2d("start", Real::from(cx + radius), Real::from(cy));
@@ -1535,7 +1558,8 @@ proptest! {
 
         let lowered = sketch.lower_to_problem();
         let context = context_from_problem(&lowered.problem);
-        let certification = certify_candidate(&lowered.problem.analyze(), &context);
+        let analysis = lowered.problem.analyze();
+        let certification = certify_candidate(&analysis, &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.rows.len(), 7);
@@ -1555,6 +1579,8 @@ proptest! {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
         }
+        let orientation = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
+        prop_assert_eq!(orientation, Real::from(6 * radius * radius));
         prop_assert_eq!(
             forms.forms[5].kind,
             SketchResidualFormKind::ArcCubicSecondOrderContactPolynomial
@@ -1563,18 +1589,31 @@ proptest! {
             forms.forms[5].residual.eval_real(context.bindings()).unwrap(),
             Real::zero()
         );
+
+        let third_x = lowered.problem.variables.iter().find(|v| v.name == "p2.x").unwrap();
+        let mut shifted = context.clone();
+        shifted.bind(third_x.symbol, Real::from(cx - 5 * radius + radial_shift));
+        let contact = &forms.forms[5].residual;
+        prop_assert_eq!(contact.eval_real(shifted.bindings()).unwrap(), Real::from(6 * radius * radial_shift));
+        let replay = certify_candidate(&analysis, &shifted);
+        prop_assert_eq!(replay.certified_violation_rows, usize::from(radial_shift != 0));
+        prop_assert_eq!(replay.certified_satisfied_rows + replay.certified_violation_rows, forms.forms.len());
+        prop_assert_eq!(replay.rows[5].status.is_certified_violation(), radial_shift != 0);
     }
 
-    /// Check selected endpoint incidence, radial collinearity and branch for two positive-radius arcs.
+    /// Externally tangent circles have opposite radii at the shared endpoint. The signed
+    /// branch value is their length product and each positivity guard retains its own radius.
     #[test]
     fn sketch_arc_arc_tangent_rows_match_generated_external_circle_tangents(
         cx in -8_i16..=8,
         cy in -8_i16..=8,
         radius in 1_i16..=12,
+        other in 1_i16..=12,
     ) {
         let cx = i64::from(cx);
         let cy = i64::from(cy);
         let radius = i64::from(radius);
+        let other = i64::from(other);
         let mut sketch = SketchSolveProblem::new();
         let first_center = sketch.add_point2d("first center", Real::from(cx), Real::from(cy));
         let shared = sketch.add_point2d("shared", Real::from(cx + radius), Real::from(cy));
@@ -1588,13 +1627,13 @@ proptest! {
             first_radius,
         );
         let second_center =
-            sketch.add_point2d("second center", Real::from(cx + 2 * radius), Real::from(cy));
+            sketch.add_point2d("second center", Real::from(cx + radius + other), Real::from(cy));
         let second_end = sketch.add_point2d(
             "second end",
-            Real::from(cx + 2 * radius),
-            Real::from(cy + radius),
+            Real::from(cx + radius + other),
+            Real::from(cy + other),
         );
-        let second_radius = sketch.add_distance("second radius", Real::from(radius));
+        let second_radius = sketch.add_distance("second radius", Real::from(other));
         let second = sketch.add_arc_of_circle2(
             "second arc",
             second_center,
@@ -1625,9 +1664,9 @@ proptest! {
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
         prop_assert_eq!(forms.forms.len(), 8);
-        for form in &forms.forms[6..] {
+        for (form, expected) in forms.forms[6..].iter().zip([radius, other]) {
             prop_assert_eq!(form.kind, SketchResidualFormKind::PositiveArcRadius);
-            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
+            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(expected));
         }
         for form in &forms.forms[..5] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
@@ -1638,7 +1677,7 @@ proptest! {
             SketchResidualFormKind::ArcArcTangentRadiusBranchPredicate
         );
         let branch = forms.forms[5].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(branch.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(branch, Real::from(radius * other));
     }
 
     /// Evaluate both signed proposals alongside the squared metric over generated offsets.
@@ -1649,7 +1688,6 @@ proptest! {
         px in -8_i16..=8,
         offset in -12_i16..=12,
     ) {
-        prop_assume!(offset != 0);
         let x0 = i64::from(x0);
         let y0 = i64::from(y0);
         let px = i64::from(px);
@@ -1679,22 +1717,19 @@ proptest! {
         );
         let positive_branch = forms.forms[1].residual.eval_real(context.bindings()).unwrap();
         let negative_branch = forms.forms[2].residual.eval_real(context.bindings()).unwrap();
-        if offset < 0 {
-            prop_assert_eq!(positive_branch, Real::zero());
-            prop_assert_ne!(negative_branch, Real::zero());
-        } else {
-            prop_assert_ne!(positive_branch, Real::zero());
-            prop_assert_eq!(negative_branch, Real::zero());
-        }
+        prop_assert_eq!(positive_branch, Real::from(-5 * (offset + distance_value)));
+        prop_assert_eq!(negative_branch, Real::from(5 * (distance_value - offset)));
     }
 
+    /// Reflect and scale a 3–4–5 triangle around a translated center. The squared and
+    /// radial residuals vanish and the nonnegative-radius guard returns the original 5s.
     #[test]
     fn sketch_point_on_circle_residual_forms_replay_generated_integer_triangles(
         cx in -8_i16..=8,
         cy in -8_i16..=8,
         sx in prop_oneof![Just(-1_i16), Just(1_i16)],
         sy in prop_oneof![Just(-1_i16), Just(1_i16)],
-        scale in 1_i16..=4,
+        scale in 0_i16..=4,
     ) {
         let cx = i64::from(cx);
         let cy = i64::from(cy);
@@ -1782,6 +1817,8 @@ proptest! {
         );
     }
 
+    /// Equally spaced controls evaluate to A + 3tD. Each planar incidence form must
+    /// vanish at that point, including integer parameters outside the unit interval.
     #[test]
     fn sketch_point_on_cubic_rows_replay_generated_affine_cubics(
         ax in -8_i16..=8,
@@ -1827,6 +1864,8 @@ proptest! {
         }
     }
 
+    /// Translate the query by the workplane origin and vary its height. Its projection
+    /// must still equal A + 3tD on the planar cubic at the supplied integer parameter.
     #[test]
     fn sketch_projected_point_on_cubic_rows_replay_identity_workplane_affine_cubics(
         ox in -4_i16..=4,
@@ -1896,6 +1935,8 @@ proptest! {
         }
     }
 
+    /// Assign independent heights to all four controls and the query. In the translated
+    /// XY plane the projected controls are equally spaced and the point is A + 3tD.
     #[test]
     fn sketch_projected_point_on_cubic_curve3_rows_replay_projected_affine_cubics(
         ox in -4_i16..=4,

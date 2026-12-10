@@ -1884,6 +1884,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// parallel. A strict tangent-cross sign proves an authored shared endpoint
     /// is the sole contact, already owned by the loop. Otherwise use the retained
     /// incidence or rational-component evidence and preserve finite trim parameters.
+    /// In the monotone shortcut, a work or storage refusal from the side, order
+    /// or incidence checks blocks the pair before a contact can be published.
     pub(super) fn algebraic_chord_parallel_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -2002,7 +2004,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     return Ok(RegionPairResult::empty());
                 }
                 let endpoint_side = |parameter: &CurveParameter2| {
-                    self.data.policy.strict_predicate_pass(|| {
+                    let side = self.data.policy.strict_predicate_pass(|| {
                         let point = decided!(parallel.point_evidence_on_regular_range(
                             parameter,
                             &retained_range,
@@ -2059,28 +2061,20 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         if std::env::var_os("HYPERCURVE_DEBUG_PARALLEL_ENDPOINT_SIDE").is_some() {
                             eprintln!("parallel endpoint local interval={interval:?}");
                         }
-                        if matches!(interval, Classification::Decided(_)) {
+                        if interval.is_decided() || interval.is_resource_failure() {
                             return Ok(interval);
                         }
                         if chord.certified_unit_tangent().is_some() {
-                            let certified = chord.certified_tangent_side(&point, &self.data.policy);
-                            if matches!(certified, Classification::Decided(_)) {
-                                return Ok(certified);
-                            }
+                            return Ok(chord.certified_tangent_side(&point, &self.data.policy));
                         }
                         Ok(Classification::Uncertain(UncertaintyReason::Predicate))
-                    })
+                    }).map_err(|cause| self.invalid(chord_index, cause))?;
+                    self.optional_pair_decision(pair, side)
                 };
-                let sides = [
-                    endpoint_side(retained_range.start()),
-                    endpoint_side(retained_range.end()),
+                let mut sides = [
+                    endpoint_side(retained_range.start())?,
+                    endpoint_side(retained_range.end())?,
                 ];
-                let mut sides = match sides {
-                    [Ok(first), Ok(second)] => [first, second],
-                    [Err(cause), _] | [_, Err(cause)] => {
-                        return Err(self.invalid(chord_index, cause));
-                    }
-                };
                 // A strict derivative sign orders the two endpoint
                 // incidences. If one retained endpoint has a nonzero side and
                 // moving to the unknown endpoint changes incidence in that
@@ -2089,23 +2083,21 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 // certificate; no endpoint coordinate is materialized.
                 for known_index in 0..2 {
                     let unknown_index = 1 - known_index;
-                    let Classification::Decided(known_side) = &sides[known_index] else {
+                    let Some(known_side) = sides[known_index] else {
                         continue;
                     };
-                    let known_side = *known_side;
-                    if matches!(sides[unknown_index], Classification::Decided(_)) {
+                    if sides[unknown_index].is_some() {
                         continue;
                     }
-                    let parameter_order = match retained_range
+                    let order = retained_range
                         .start()
                         .cmp_by_refinement(retained_range.end(), &self.data.policy)
-                        .map_err(|cause| self.invalid(parallel_index, cause))?
-                    {
-                        Classification::Decided(
-                            order @ (std::cmp::Ordering::Less | std::cmp::Ordering::Greater),
-                        ) => order,
-                        Classification::Decided(std::cmp::Ordering::Equal)
-                        | Classification::Uncertain(_) => continue,
+                        .map_err(|cause| self.invalid(parallel_index, cause))?;
+                    let Some(
+                        parameter_order @ (std::cmp::Ordering::Less | std::cmp::Ordering::Greater),
+                    ) = self.optional_pair_decision(pair, order)?
+                    else {
+                        continue;
                     };
                     let end_minus_start = if parameter_order == std::cmp::Ordering::Less {
                         RealSign::Positive
@@ -2132,8 +2124,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         LineSide::Right => RealSign::Negative,
                     };
                     if known_sign == RealSign::Zero || known_sign == difference_sign {
-                        sides[unknown_index] =
-                            Classification::Decided(LineSide::from_real_sign(difference_sign));
+                        sides[unknown_index] = Some(LineSide::from_real_sign(difference_sign));
                         #[cfg(feature = "dispatch-trace")]
                         hyperreal::dispatch_trace::record(
                             "hypercurve",
@@ -2144,13 +2135,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 }
                 if matches!(
                     sides,
-                    [
-                        Classification::Decided(LineSide::Left),
-                        Classification::Decided(LineSide::Left)
-                    ] | [
-                        Classification::Decided(LineSide::Right),
-                        Classification::Decided(LineSide::Right)
-                    ]
+                    [Some(LineSide::Left), Some(LineSide::Left)]
+                        | [Some(LineSide::Right), Some(LineSide::Right)]
                 ) {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
@@ -2165,27 +2151,31 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 // off it, that endpoint is the only possible contact; it is a
                 // contact exactly when it also lies on the finite chord.
                 let on_endpoint = match sides {
-                    [
-                        Classification::Decided(LineSide::On),
-                        Classification::Decided(LineSide::Left | LineSide::Right),
-                    ] => Some(retained_range.start()),
-                    [
-                        Classification::Decided(LineSide::Left | LineSide::Right),
-                        Classification::Decided(LineSide::On),
-                    ] => Some(retained_range.end()),
+                    [Some(LineSide::On), Some(LineSide::Left | LineSide::Right)] => {
+                        Some(retained_range.start())
+                    }
+                    [Some(LineSide::Left | LineSide::Right), Some(LineSide::On)] => {
+                        Some(retained_range.end())
+                    }
                     _ => None,
                 };
                 if let Some(parameter) = on_endpoint
-                    && let Classification::Decided(point) = parallel
-                        .point_evidence_on_regular_range(
-                            parameter,
-                            &retained_range,
-                            &self.data.policy,
-                        )
-                        .map_err(|cause| self.invalid(parallel_index, cause))?
-                    && let Classification::Decided(chord_parameter) = chord
-                        .parameter_at_certified_point(point.clone(), &self.data.policy)
-                        .map_err(|cause| self.invalid(chord_index, cause))?
+                    && let Some(point) = self.optional_pair_decision(
+                        pair,
+                        parallel
+                            .point_evidence_on_regular_range(
+                                parameter,
+                                &retained_range,
+                                &self.data.policy,
+                            )
+                            .map_err(|cause| self.invalid(parallel_index, cause))?,
+                    )?
+                    && let Some(chord_parameter) = self.optional_pair_decision(
+                        pair,
+                        chord
+                            .parameter_at_certified_point(point.clone(), &self.data.policy)
+                            .map_err(|cause| self.invalid(chord_index, cause))?,
+                    )?
                 {
                     let Some(chord_parameter) = chord_parameter else {
                         return Ok(RegionPairResult::empty());
@@ -2216,12 +2206,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     });
                 }
                 if let [
-                    Classification::Decided(first @ (LineSide::Left | LineSide::Right)),
-                    Classification::Decided(second @ (LineSide::Left | LineSide::Right)),
+                    Some(first @ (LineSide::Left | LineSide::Right)),
+                    Some(second @ (LineSide::Left | LineSide::Right)),
                 ] = sides
                     && first != second
                 {
-                    match chord
+                    let contact = chord
                         .retained_monotone_parallel_contact_on_region_range(
                             parallel,
                             &retained_range,
@@ -2229,15 +2219,15 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             monotonic_sign,
                             &self.data.policy,
                         )
-                        .map_err(|cause| self.invalid(parallel_index, cause))?
-                    {
-                        Classification::Decided(Some(contact)) => {
+                        .map_err(|cause| self.invalid(parallel_index, cause))?;
+                    match self.optional_pair_decision(pair, contact)? {
+                        Some(Some(contact)) => {
                             return Ok(retained_monotone_contact_result(contact));
                         }
-                        Classification::Decided(None) => {
+                        Some(None) => {
                             return Ok(RegionPairResult::empty());
                         }
-                        Classification::Uncertain(_) => {}
+                        None => {}
                     }
                 }
             }

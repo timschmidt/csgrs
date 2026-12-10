@@ -3714,6 +3714,51 @@ fn recursive_circle_contact_tangent_sign_follows_root_branch() {
     );
 }
 
+/// A refused refinement is terminal even when endpoint identity or an integer determinant
+/// would otherwise decide the side for free. A fresh zero-work scope can use either proof.
+#[test]
+fn retained_chord_side_and_finite_incidence_preserve_refinement_denial() {
+    use crate::classify::LineSide;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = crate::tests::decided(
+            BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(2, 1).into(), &policy).unwrap(),
+        );
+        let left = CurvePoint2::from(pt!(1, 2));
+        let side = |point| chord.strict_oriented_side_by_local_interval_refinement(point, &policy);
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            for point in [chord.start(), &left] {
+                assert_eq!(
+                    side(point).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+                assert!(matches!(
+                    chord.point_parameter(point, &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            }
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                side(chord.start()).unwrap(),
+                Classification::Decided(LineSide::On)
+            );
+            assert_eq!(
+                side(&left).unwrap(),
+                Classification::Decided(LineSide::Left)
+            );
+            assert!(matches!(
+                chord.point_parameter(&left, &policy).unwrap(),
+                Classification::Decided(None)
+            ));
+        })
+        .result
+        .unwrap();
+    }
+}
+
 #[test]
 fn retained_chord_rejects_collinear_winding_rays_outside_its_finite_extent() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6846,6 +6891,9 @@ fn retained_parallel_preserves_reversed_finite_chord_domains() {
     }
 }
 
+/// Independently translated 3–4–5 chords have zero tangent cross product.
+/// Reversing the direction negates the dot sign. Reconstructing the original
+/// endpoints in reverse order also yields one oppositely traversed overlap.
 #[test]
 fn independent_represented_unit_tangents_keep_exact_forward_and_reverse_relations() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

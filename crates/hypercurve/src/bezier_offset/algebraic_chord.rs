@@ -1063,6 +1063,9 @@ impl BezierAlgebraicChord2 {
         Some((source, reversed))
     }
 
+    /// Relate this normal-offset descendant to its base chord or to another
+    /// descendant of the same base. The reversal flag combines both traversals.
+    /// Missing ancestry or different bases leave the relation unresolved.
     pub(crate) fn retained_normal_offset_tangent_reversal_to(&self, other: &Self) -> Option<bool> {
         let (base, self_reversed) = self.retained_normal_offset_base_orientation()?;
         let other_reversed =

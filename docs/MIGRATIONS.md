@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Resource refusals in retained chord-side replay (2026-12-10)
+
+Chord-side refinement and the finite-incidence query that consumes it now
+preserve an enclosing work refusal even for a shared endpoint. Previously
+the inner side query could report `On` after a refinement had already been
+refused. The enclosing work-budget receipt still reported the failure.
+Chord/parallel Boolean discovery now checks resource outcomes before using
+endpoint sides, parameter order or monotone contact to finish a pair.
+A fresh scope can reuse the same chord. Exact endpoint identity and a
+simple integer determinant can both succeed with a zero work allowance.
+
 ## Planar supporting-line distance comparison forms (2026-12-10)
 
 Driving `EqualLengthPointLineDistance2` and `EqualPointLineDistances2`

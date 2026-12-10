@@ -826,6 +826,8 @@ fn sketch_projected_point_on_cubic_curve3_replays_projected_control_net_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// At the last cubic control the velocity is (3, 3). The line from that control in
+/// direction (1, 1) has tangent dot product six. Reversing it violates the orientation row.
 #[test]
 fn sketch_cubic_line_tangent_lowers_exact_derivative_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -917,13 +919,13 @@ fn sketch_cubic_line_tangent_lowers_exact_derivative_branch_rows() {
         forms.forms[3]
             .residual
             .eval_real(context.bindings())
-            .unwrap()
-            .structural_facts()
-            .sign,
-        Some(hyperreal::RealSign::Positive)
+            .unwrap(),
+        real(6)
     );
 }
 
+/// The spatial line projects onto the midpoint of a planar cubic with velocity (6, 0).
+/// Reversing the line preserves the projected incidence and reverses the tangent sign.
 #[test]
 fn sketch_projected_cubic_line_tangent_replays_workplane_endpoint_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1039,16 +1041,16 @@ fn sketch_projected_cubic_line_tangent_replays_workplane_endpoint_and_branch_row
         forms.forms[4]
             .residual
             .eval_real(context.bindings())
-            .unwrap()
-            .structural_facts()
-            .sign,
-        Some(hyperreal::RealSign::Positive)
+            .unwrap(),
+        real(36)
     );
 
     let wrong_forms = sketch.residual_forms_for_constraint(wrong);
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Vary the heights of all four spatial controls. Their projected cubic has midpoint
+/// velocity (6, 0) and tangent dot product 36 with the projected line.
 #[test]
 fn sketch_projected_cubic_curve_line_tangent_replays_projected_control_net_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1163,10 +1165,19 @@ fn sketch_projected_cubic_curve_line_tangent_replays_projected_control_net_and_b
         );
     }
 
+    assert_eq!(
+        forms.forms[4]
+            .residual
+            .eval_real(context.bindings())
+            .unwrap(),
+        real(36)
+    );
     let wrong_forms = sketch.residual_forms_for_constraint(wrong);
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// The projected endpoint velocities are (3, 0) and (6, 0), giving positive dot product
+/// 18. Reversing the second projected velocity violates the orientation inequality.
 #[test]
 fn sketch_projected_cubic_curve_cubic_curve_tangent_replays_projected_control_nets_and_branch_rows()
 {
@@ -1285,10 +1296,19 @@ fn sketch_projected_cubic_curve_cubic_curve_tangent_replays_projected_control_ne
         );
     }
 
+    assert_eq!(
+        forms.forms[4]
+            .residual
+            .eval_real(context.bindings())
+            .unwrap(),
+        real(18)
+    );
     let wrong_forms = sketch.residual_forms_for_constraint(wrong);
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// These projected straight cubics have matching endpoint position, velocity and zero
+/// acceleration. Raising the second curve’s third control by one changes its y acceleration by six.
 #[test]
 fn sketch_projected_cubic_curve_cubic_curve_c2_replays_projected_second_derivative_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1409,6 +1429,8 @@ fn sketch_projected_cubic_curve_cubic_curve_c2_replays_projected_second_derivati
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Both projected jets have velocity (3, 6) and acceleration (0, 6). Their curvature
+/// numerators are both 18. Moving one control preserves the tangent but changes curvature.
 #[test]
 fn sketch_projected_cubic_curve_cubic_curve_g2_replays_projected_curvature_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1530,24 +1552,26 @@ fn sketch_projected_cubic_curve_cubic_curve_g2_replays_projected_curvature_rows(
             Real::zero()
         );
     }
-    assert!(
+    assert_eq!(
         forms.forms[4]
             .residual
             .eval_real(context.bindings())
-            .unwrap()
-            > Real::zero()
+            .unwrap(),
+        real(45)
     );
-    assert!(
+    assert_eq!(
         forms.forms[6]
             .residual
             .eval_real(context.bindings())
-            .unwrap()
-            > Real::zero()
+            .unwrap(),
+        real(324)
     );
     let wrong_forms = sketch.residual_forms_for_constraint(wrong);
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Two diagonal cubics meet with velocities (3, 3) at their selected parameters.
+/// Reversing the second velocity preserves the common tangent line and violates orientation.
 #[test]
 fn sketch_cubic_cubic_tangent_lowers_exact_derivative_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1638,10 +1662,8 @@ fn sketch_cubic_cubic_tangent_lowers_exact_derivative_branch_rows() {
         forms.forms[3]
             .residual
             .eval_real(context.bindings())
-            .unwrap()
-            .structural_facts()
-            .sign,
-        Some(hyperreal::RealSign::Positive)
+            .unwrap(),
+        real(18)
     );
 }
 

@@ -45281,17 +45281,86 @@ Rustdoc rendered the 21 reviewed smoke functions (including the two scalar
 helpers) and all six functions in the supporting-distance harness.
 Formatting, scoped all-feature Clippy and both audit-tool suites passed.
 
+## Selected arc lengths, cubic contact and retained chord incidence (10 December 2026)
+
+At `0ee0197d0`, after an enclosing scope refused one root refinement, the
+local interval-side query for the shared start of the chord (0,0) to (2,1)
+returned `Decided(On)`. The work receipt recorded exhaustion. This violated
+the agreement between the inner decision and its enclosing resource contract
+(P6, P19). The regression exercises both the side query and its finite-chord
+parameter consumer at the shared start and at (1,2), under both policies.
+In a fresh zero-work scope it also requires exact endpoint incidence, a
+positive oriented side, and exclusion of (1,2) from the finite chord.
+
+Reviewed single-point side refinement in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs` and the
+monotone endpoint-side and retained contact shortcut in
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`. The side kernel
+now checks work before using storage identity or observing approximate
+incidence. It retains explicit resource refusals from optional proofs.
+The monotone pair shortcut checks the result of each endpoint-side,
+parameter-order and finite-contact query before using it to publish or discard
+a contact. The multi-point chord-pair refinement loop and subsequent analytic
+pair fallbacks require separate review.
+
+Reviewed the retained tangent orientation query, its normal-offset ancestry
+helper in `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`, and their
+use in offset side classification. The direction flag records whether the
+traversals oppose. Translated independent 3–4–5 chords can lack common
+ancestry even when the cross product proves parallelism. Reconstructed
+endpoints in reverse order yield one reversed overlap. Documented those
+distinctions in the two helpers and the existing regression.
+
+Reviewed the circular length fixtures in
+`crates/hypersolve/tests/sketch_arc_length_radius.rs`. At radius √3, endpoints
+(±√3/2, 3/2) select distinct acute and obtuse sweeps with equal oriented
+determinants. A new witness checks exact minor and complementary major lengths.
+Rebinding the segment to the other length violates its magnitude row while
+the endpoint, radius and orientation evidence continues to hold.
+
+Reviewed the next sixteen properties in `crates/hypersolve/tests/residual_props.rs`,
+from semicircle length through projected point incidence on a cubic entity.
+They now check separate arc radii, branch-guard magnitudes, signed distance
+proposals and zero-radius membership. In second-order arc/cubic contact,
+moving the third control by a horizontal displacement changes the curvature
+row by a known multiple of that displacement. Reviewed the seven tests in
+`crates/hypersolve/tests/smoke.rs` from planar cubic/line tangency through
+planar cubic/cubic tangency. The fixtures check the exact derivative products
+for their control nets and the projected curvature product of 324.
+
+Hypersolve passed 375 native and 50 WASI cases across the generated, smoke,
+arc and cubic suites. Compiler expansions on each target registered all
+131 residual properties and retained the sixteen reviewed descriptions.
+Private Rustdoc on scratch copies of the test harnesses rendered the seven
+smoke cases and four arc-length cases with their descriptions. The library
+private docs built with warnings denied for host all features and WASI
+default features. Scoped Hypersolve Clippy passed.
+
+Hypercurve passed sixteen native and five WASI library cases with
+`dispatch-trace`, including refusal, retry and traversal regressions.
+Ten native public integration cases passed across the analytic parallel
+and region Boolean suites, including two successive chamfers and Boolean
+reuse of a selected fillet. Host all-feature and WASI dispatch-trace private
+Rustdoc built with warnings denied. Both builds rendered the five reviewed
+chord methods and the Boolean pair method. Formatting, scoped Hypercurve
+Clippy and all fifteen audit-tool tests passed.
+
+The tracked inventory contains 4,651 paths including 3,057 Rust files.
+All 115 current main-integration file hashes matched their register entries.
+The remaining repository-wide semantic and configuration reviews are open.
+
 ## Next work
 
-Continue the generated residual harness at the semicircle length case. Continue
-the smoke harness at planar cubic/line tangency and reconcile its remaining
-cases with the earlier section reviews.
+Continue the generated residual harness at cubic/line tangency on affine cubics.
+Continue the smoke harness at arc/cubic tangent derivative rows and reconcile
+its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace the endpoint-side, restricted-order and retained-intersection fallbacks
-in `algebraic_chord_parallel_pair_result` after the monotonicity gate.
+parallel-pair kernels. Continue `algebraic_chord_parallel_pair_result` at its strict rational-component
+probe, represented-line fallback and full analytic intersection. Review the
+four endpoint/support relations in `pair_sides_by_refinement`.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

@@ -1,4 +1,4 @@
-//! Candidate-domain regression for the original radius of a measured circular arc.
+//! Exact lengths and candidate-dependent radius and orientation guards for circular sweeps.
 
 use hyperreal::Real;
 use hypersolve::{
@@ -146,6 +146,7 @@ fn coincident_endpoints_keep_zero_and_full_turn_sweeps() {
     }
 }
 
+/// Replay selected sweep rows after changing only their endpoint bindings.
 #[path = "support/sketch_contact.rs"]
 mod sketch_contact;
 
@@ -205,6 +206,89 @@ fn reversing_quarter_circle_endpoints_flips_only_the_sweep_guard() {
                 ],
                 &[2 + usize::from(projected)],
             );
+        }
+    }
+}
+
+/// At radius √3 the upper endpoints (±√3/2, 3/2) have principal angles π/3 and 2π/3.
+/// The clockwise major sweeps complete the corresponding turn. Reuse each lowering
+/// with the complementary segment length and require exactly the length equation to fail.
+#[test]
+fn algebraic_radius_preserves_acute_obtuse_and_major_lengths() {
+    let radius = Real::from(3).sqrt().unwrap();
+    let half_radius = (radius.clone() / Real::from(2)).unwrap();
+    let sixth_turn_length = (radius.clone() * Real::pi() / Real::from(3)).unwrap();
+    for (end_x, thirds) in [(half_radius.clone(), 1), (-half_radius, 2)] {
+        for (sweep, units, other_units) in [
+            (
+                SketchArcLengthSweep::CounterClockwiseMinor,
+                thirds,
+                6 - thirds,
+            ),
+            (SketchArcLengthSweep::ClockwiseMajor, 6 - thirds, thirds),
+        ] {
+            let mut sketch = SketchSolveProblem::new();
+            let center = sketch.add_point2d("center", 0.into(), 0.into());
+            let start = sketch.add_point2d("start", radius.clone(), 0.into());
+            let end = sketch.add_point2d(
+                "end",
+                end_x.clone(),
+                (Real::from(3) / Real::from(2)).unwrap(),
+            );
+            let r = sketch.add_distance("radius", radius.clone());
+            let arc = sketch.add_arc_of_circle2("arc", center, start, end, r);
+            let length = sixth_turn_length.clone() * Real::from(units);
+            let tip = sketch.add_point2d("tip", length, 0.into());
+            let line = sketch.add_line_segment2("length", center, tip);
+            let handle = sketch.add_equal_line_arc_sweep_length2("sweep", line, arc, sweep);
+            let lowering = sketch.lower_to_problem();
+            let analysis = lowering.problem.analyze();
+            let initial = context_from_problem(&lowering.problem);
+            let report = certify_candidate(&analysis, &initial);
+            assert!(
+                report.all_satisfied(),
+                "{sweep:?} at {thirds}π/3: {:?}",
+                report.rows
+            );
+            let forms = sketch.residual_forms_for_constraint(handle);
+            assert_eq!(forms.forms.len(), 5);
+            assert_eq!(
+                forms.forms[2]
+                    .residual
+                    .eval_real(initial.bindings())
+                    .unwrap(),
+                radius.clone() * Real::new(hyperreal::Rational::fraction(3, 2).unwrap())
+            );
+            assert_eq!(
+                forms.forms[3]
+                    .residual
+                    .eval_real(initial.bindings())
+                    .unwrap()
+                    .certified_sign_until(-128)
+                    .sign(),
+                Some(hyperreal::RealSign::Zero)
+            );
+            let mut changed = initial.clone();
+            let x = lowering
+                .problem
+                .variables
+                .iter()
+                .find(|v| v.name == "tip.x")
+                .unwrap()
+                .symbol;
+            changed.bind(x, sixth_turn_length.clone() * Real::from(other_units));
+            let replay = certify_candidate(&analysis, &changed);
+            assert_eq!(replay.certified_satisfied_rows, 4);
+            assert_eq!(replay.certified_violation_rows, 1);
+            let expected_sign = if other_units > units {
+                hyperreal::RealSign::Positive
+            } else {
+                hyperreal::RealSign::Negative
+            };
+            assert!(
+                matches!(replay.rows[3].status, CertifiedCandidateStatus::CertifiedViolation { sign, .. } if sign == expected_sign)
+            );
+            assert!(certify_candidate(&analysis, &initial).all_satisfied());
         }
     }
 }
