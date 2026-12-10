@@ -2151,6 +2151,8 @@ fn benchmark_nurbs_editing(runner: &Runner) {
     }
 }
 
+/// Run selected polygon implementations on binary64 samples of the same cell
+/// pairs as the native tier, applying the benchmark's optional cell cap.
 fn benchmark_pathological_cross_suite(runner: &Runner) {
     if env::var_os("HYPERCURVE_COMPARE_PATHOLOGICAL_TIERS").is_none() {
         println!(
@@ -2163,7 +2165,7 @@ fn benchmark_pathological_cross_suite(runner: &Runner) {
         "HYPERCURVE_COMPARE_PATHOLOGICAL_TIERS",
         &[MemoryTier::Mib100],
     ) {
-        let dataset = CrossSuiteDataset::build(tier);
+        let dataset = CrossSuiteDataset::build(tier, pathological_fixture::benchmark_cell_limit());
         println!(
             "pathological cross-suite fixture {}: cells={}, allocated neutral coordinates={:.1} MiB",
             tier.name(),

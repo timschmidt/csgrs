@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use std::env;
+use std::num::NonZeroUsize;
 
 use hypercurve::{
     BulgeVertex2, CircularArc2, Contour2, CubicBezier2, Curve2, CurveFamily2, CurvePath2,
@@ -15,26 +16,30 @@ use hypercurve::{
 };
 use num::bigint::{BigInt, BigUint};
 
+/// Bytes per mebibyte used in the workload estimates.
 const MIB: usize = 1024 * 1024;
-// A release-build calibration over 100 cells retains approximately 1.5 MiB per
-// cell after native Bezier promotion and exact-polyline projection of both the
-// source and transformed region.
-// Keep the tier mapping explicit and evidence `/proc` RSS alongside it so changes
-// in upstream carrier layouts are visible in benchmark output.
+/// Estimated retained bytes per native cell from a 100-cell release calibration.
+/// Both suites use this estimate to select the same operand count.
 const NATIVE_ESTIMATED_BYTES_PER_CELL: usize = 3 * MIB / 2;
+/// Equally spaced parameters per carrier, including both endpoints.
 const CURVE_SAMPLES: usize = 6;
 
 /// Named in-memory size class used by every pathological benchmark suite.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryTier {
+    /// Target 100 MiB of estimated native data.
     Mib100,
+    /// Target 500 MiB of estimated native data.
     Mib500,
+    /// Target one GiB of estimated native data.
     Gib1,
 }
 
 impl MemoryTier {
+    /// Tiers in increasing native workload order.
     pub const ALL: [Self; 3] = [Self::Mib100, Self::Mib500, Self::Gib1];
 
+    /// Short label used in environment settings and timing output.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Mib100 => "100mb",
@@ -43,6 +48,7 @@ impl MemoryTier {
         }
     }
 
+    /// Desired native size used to calculate a count of complete cells.
     pub const fn target_bytes(self) -> usize {
         match self {
             Self::Mib100 => 100 * MIB,
@@ -51,6 +57,15 @@ impl MemoryTier {
         }
     }
 
+    /// Round the target up to whole native cells and apply the caller's optional cap.
+    fn cell_count(self, limit: Option<NonZeroUsize>) -> usize {
+        let full = self
+            .target_bytes()
+            .div_ceil(NATIVE_ESTIMATED_BYTES_PER_CELL);
+        limit.map_or(full, |limit| limit.get().min(full))
+    }
+
+    /// Parse a single case-insensitive tier name, size abbreviation or size class.
     fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "100mb" | "100m" | "small" => Some(Self::Mib100),
@@ -61,6 +76,8 @@ impl MemoryTier {
     }
 }
 
+/// Read the ordered comma-separated tiers or the single value `all`. An absent
+/// or non-Unicode variable selects the defaults. An unknown entry panics.
 pub fn selected_tiers(variable: &str, default: &[MemoryTier]) -> Vec<MemoryTier> {
     let Ok(selection) = env::var(variable) else {
         return default.to_vec();
@@ -83,31 +100,30 @@ pub fn selected_tiers(variable: &str, default: &[MemoryTier]) -> Vec<MemoryTier>
     tiers
 }
 
-fn requested_cell_count(tier: MemoryTier, bytes_per_cell: usize) -> usize {
-    let tier_count = tier.target_bytes().div_ceil(bytes_per_cell);
+/// Read the optional positive cell cap for a benchmark run. An invalid integer
+/// or zero is a configuration error. Conformance fixtures choose their own count.
+pub fn benchmark_cell_limit() -> Option<NonZeroUsize> {
     env::var("HYPERCURVE_PATHOLOGICAL_CELL_LIMIT")
         .ok()
         .map(|value| {
-            let limit = value.parse::<usize>().unwrap_or_else(|error| {
+            value.parse().unwrap_or_else(|error| {
                 panic!("invalid HYPERCURVE_PATHOLOGICAL_CELL_LIMIT={value:?}: {error}")
-            });
-            assert!(
-                limit > 0,
-                "HYPERCURVE_PATHOLOGICAL_CELL_LIMIT must be nonzero"
-            );
-            limit
+            })
         })
-        .map_or(tier_count, |limit| tier_count.min(limit))
 }
 
+/// A named scalar expression retained by each native cell.
 #[derive(Clone, Debug)]
 pub struct RepresentationSample {
+    /// Stable workload label checked by the conformance fixture.
     pub name: &'static str,
+    /// Exact scalar retained for inspection and available for weight selection.
     pub value: Real,
 }
 
-/// Exercises rational storage, primitive dyadics, every recognized symbolic
-/// class, and the opaque computable fallback exposed by `Real`.
+/// Exact operands used by the scalar fixture. They include rational and
+/// binary floating-point inputs, symbolic constants, radicals, logarithms,
+/// trigonometric expressions and an opaque computable value.
 pub fn real_representation_samples() -> Vec<RepresentationSample> {
     let rational = |numerator: i64, denominator: u64| {
         Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
@@ -227,27 +243,40 @@ pub fn real_representation_samples() -> Vec<RepresentationSample> {
     ]
 }
 
+/// One pair of native curved regions and the two sampled polygonal models.
 #[derive(Debug)]
 pub struct NativeCell {
+    /// Closed authored path with eight curve families on each long side.
     pub source_path: CurvePath2,
+    /// Exact similarity image of the source path.
     pub rotated_path: CurvePath2,
+    /// Even-odd region bounded by the source path.
     pub source: CurveRegion2,
+    /// Even-odd region bounded by its transformed path.
     pub rotated: CurveRegion2,
+    /// Line region constructed from sampled binary64 coordinates of the source.
     pub source_projection: CurveRegion2,
+    /// Line region constructed from the independently sampled transformed path.
     pub rotated_projection: CurveRegion2,
+    /// Complete scalar catalog for the cell. Only the selected conic weight enters its path.
     pub representations: Vec<RepresentationSample>,
 }
 
+/// Native cell pairs held together for construction, transform and Boolean workloads.
 #[derive(Debug)]
 pub struct NativeDataset {
+    /// Requested native workload tier before applying a cell cap.
     pub tier: MemoryTier,
+    /// Independent operand pairs in grid index order.
     pub cells: Vec<NativeCell>,
+    /// Cell count times the calibration estimate, reported alongside measured RSS when available.
     pub estimated_resident_bytes: usize,
 }
 
 impl NativeDataset {
-    pub fn build(tier: MemoryTier) -> Self {
-        let cell_count = requested_cell_count(tier, NATIVE_ESTIMATED_BYTES_PER_CELL);
+    /// Construct each complete cell; an absent cap builds the whole tier.
+    pub fn build(tier: MemoryTier, limit: Option<NonZeroUsize>) -> Self {
+        let cell_count = tier.cell_count(limit);
         let cells = (0..cell_count).map(build_native_cell).collect();
         Self {
             tier,
@@ -257,26 +286,34 @@ impl NativeDataset {
     }
 }
 
+/// Sampled binary64 vertex lists supplied to the cross-suite polygon benchmarks.
 #[derive(Clone, Debug)]
 pub struct PolylinePair {
+    /// Source polygon in traversal order.
     pub source: Vec<[f64; 2]>,
+    /// Polygon sampled from the exact transformed path.
     pub rotated: Vec<[f64; 2]>,
 }
 
+/// Polygonal operand pairs matching the native tier and cell cap.
 #[derive(Debug)]
 pub struct CrossSuiteDataset {
+    /// Native reference tier used to select the operand count.
     pub tier: MemoryTier,
+    /// Sampled pairs retained after dropping the temporary native cells.
     pub cells: Vec<PolylinePair>,
+    /// Sum of capacities of both coordinate vectors per cell, in bytes.
     pub allocated_coordinate_bytes: usize,
 }
 
 impl CrossSuiteDataset {
-    pub fn build(tier: MemoryTier) -> Self {
+    /// Generate the same cells as the native workload and retain their sampled coordinates.
+    pub fn build(tier: MemoryTier, limit: Option<NonZeroUsize>) -> Self {
         // Preserve the same geometric cell count as the native memory tier.
         // Floating-point polygon carriers are intentionally much smaller than
         // exact retained curves, so calling their storage 100 MiB/500 MiB/1 GiB
         // would not describe an equivalent cross-suite workload.
-        let cell_count = requested_cell_count(tier, NATIVE_ESTIMATED_BYTES_PER_CELL);
+        let cell_count = tier.cell_count(limit);
         let cells = (0..cell_count)
             .map(|index| {
                 let cell = build_native_cell(index);
@@ -300,6 +337,7 @@ impl CrossSuiteDataset {
     }
 }
 
+/// Build the indexed 96-by-48 grid cell, its exact similarity image and two sampled line regions.
 pub fn build_native_cell(index: usize) -> NativeCell {
     let representations = real_representation_samples();
     let origin_x = i64::try_from(index % 1024).expect("cell column fits i64") * 96;
@@ -332,6 +370,7 @@ pub fn build_native_cell(index: usize) -> NativeCell {
     }
 }
 
+/// Transform the supplied path around the indexed cell center, then admit it with even-odd fill.
 pub fn rotated_region(path: &CurvePath2, index: usize) -> CurveRegion2 {
     let origin_x = i64::try_from(index % 1024).expect("cell column fits i64") * 96;
     let origin_y = i64::try_from(index / 1024).expect("cell row fits i64") * 48;
@@ -342,6 +381,7 @@ pub fn rotated_region(path: &CurvePath2, index: usize) -> CurveRegion2 {
         .expect("pathological rotated region is valid")
 }
 
+/// Trace eight carriers along each long side and close the contour with two vertical lines.
 fn all_family_path(
     origin_x: i64,
     origin_y: i64,
@@ -384,6 +424,7 @@ fn all_family_path(
     CurvePath2::try_new(curves).expect("all-family benchmark contour is connected")
 }
 
+/// Select one of the eight authored benchmark families by index in 0..8.
 fn family_for_index(index: usize) -> CurveFamily2 {
     [
         CurveFamily2::Line,
@@ -397,6 +438,8 @@ fn family_for_index(index: usize) -> CurveFamily2 {
     ][index]
 }
 
+/// Build the selected family between these endpoints. The rational quadratic uses the
+/// supplied middle weight. The rational cubic and NURBS use unit weights and collinear controls.
 fn family_curve(
     family: CurveFamily2,
     start: Point2,
@@ -460,10 +503,12 @@ fn family_curve(
     }
 }
 
+/// Choose a reproducible scalar-catalog shift from the grid coordinates modulo 23.
 fn index_mix(origin_x: i64, origin_y: i64) -> usize {
     usize::try_from((origin_x / 96 + origin_y / 48).rem_euclid(23)).unwrap()
 }
 
+/// Interpolate the segment at an exact ratio and add the vertical displacement.
 fn affine_control(
     start: &Point2,
     end: &Point2,
@@ -478,10 +523,12 @@ fn affine_control(
     )
 }
 
+/// Average two exact scalar coordinates.
 fn midpoint(left: &Real, right: &Real) -> Real {
     ((left + right) / Real::from(2)).expect("two is nonzero")
 }
 
+/// Four zeros and four ones give a single clamped cubic span on the unit interval.
 fn clamped_cubic_knots() -> Vec<Real> {
     vec![
         Real::zero(),
@@ -495,6 +542,7 @@ fn clamped_cubic_knots() -> Vec<Real> {
     ]
 }
 
+/// Rotate about the cell center with cosine 3/5 and sine 4/5, then translate by (1/3, 1/7).
 fn cell_rotation(origin_x: i64, origin_y: i64) -> Similarity2 {
     let a = fraction(3, 5);
     let b = -fraction(4, 5);
@@ -508,18 +556,23 @@ fn cell_rotation(origin_x: i64, origin_y: i64) -> Similarity2 {
         .expect("three-four-five rotation is an exact similarity")
 }
 
+/// Connect two distinct benchmark points with a directed segment.
 fn line(start: Point2, end: Point2) -> Curve2 {
     Curve2::from(LineSeg2::try_new(start, end).expect("benchmark line is nonzero"))
 }
 
+/// Create a grid point from exact integer coordinates.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Divide two integer scalars exactly, requiring a nonzero denominator.
 fn fraction(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).expect("nonzero denominator")
 }
 
+/// Evaluate six parameters per carrier and round the points to binary64. Omit duplicate
+/// shared endpoints and a repeated closing vertex. The result defines a separate polygon model.
 fn flatten_path(path: &CurvePath2) -> Vec<[f64; 2]> {
     let mut points = Vec::with_capacity(path.curves().len() * CURVE_SAMPLES);
     for (curve_index, curve) in path.curves().iter().enumerate() {
@@ -550,6 +603,7 @@ fn flatten_path(path: &CurvePath2) -> Vec<[f64; 2]> {
     points
 }
 
+/// Adopt the finite binary64 vertices as exact dyadic coordinates of a closed line contour.
 fn line_region(points: &[[f64; 2]]) -> CurveRegion2 {
     let vertices = points
         .iter()

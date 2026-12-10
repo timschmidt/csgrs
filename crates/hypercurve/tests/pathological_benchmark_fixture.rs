@@ -1,13 +1,20 @@
+//! Check the authored curve and scalar families in the mixed-geometry benchmark
+//! and exercise the native Boolean operations on its source and rotated cells.
+
+/// Use the same native cell generator and memory-tier workload as the benchmark.
 #[path = "../benches/common/pathological.rs"]
 mod pathological_fixture;
+/// Evaluate the fixture under an explicit strict policy.
 mod support;
 
 use std::collections::HashSet;
+use std::num::NonZeroUsize;
 
 use hypercurve::{BooleanOp, CurveFamily2, PredicatePolicy};
 use pathological_fixture::build_native_cell;
-use pathological_fixture::{MemoryTier, NativeDataset};
+use pathological_fixture::{CrossSuiteDataset, MemoryTier, NativeDataset};
 
+/// Check the eight source-path families, the named scalar samples and the rotated boundary.
 #[test]
 fn pathological_cell_covers_every_curve_and_real_representation_family() {
     let cell = build_native_cell(0);
@@ -39,6 +46,8 @@ fn pathological_cell_covers_every_curve_and_real_representation_family() {
     assert_eq!(representation_names.len(), cell.representations.len());
     for required in [
         "small_integer_rational",
+        "fraction_rational",
+        "multi_limb_integer_rational",
         "multi_limb_fraction_rational",
         "f32_dyadic_rational",
         "f64_dyadic_rational",
@@ -73,6 +82,7 @@ fn pathological_cell_covers_every_curve_and_real_representation_family() {
     assert_ne!(cell.source_path.start(), cell.rotated_path.start());
 }
 
+/// Cell zero admits all four native Boolean results and all four polygonal projection operations.
 #[test]
 fn pathological_cell_reaches_curved_intersections_and_decidable_polygon_booleans() {
     let cell = build_native_cell(0);
@@ -117,6 +127,7 @@ fn pathological_cell_reaches_curved_intersections_and_decidable_polygon_booleans
     }
 }
 
+/// Cell two keeps π as a conic weight through native intersection and four Boolean selections.
 #[test]
 fn pathological_pi_weight_conic_decides_native_booleans_without_projection() {
     // Cell two assigns the exact transcendental value pi to both authored
@@ -143,9 +154,24 @@ fn pathological_pi_weight_conic_decides_native_booleans_without_projection() {
     }
 }
 
+/// The two benchmark consumers can cap a large tier without changing the tier label.
+#[test]
+fn native_and_cross_suite_benchmarks_honor_the_explicit_cell_limit() {
+    let limit = Some(NonZeroUsize::MIN);
+    let tier = MemoryTier::Gib1;
+    let native = NativeDataset::build(tier, limit);
+    let sampled = CrossSuiteDataset::build(tier, limit);
+    assert_eq!(native.tier, tier);
+    assert_eq!(sampled.tier, tier);
+    assert_eq!(native.cells.len(), 1);
+    assert_eq!(sampled.cells.len(), 1);
+}
+
+/// The uncapped 100 MiB tier has 67 cells. Each must complete the native intersection query
+/// and expose all four Boolean results for the same operand pair.
 #[test]
 fn full_pathological_native_workload_decides_all_268_exact_booleans() {
-    let dataset = NativeDataset::build(MemoryTier::Mib100);
+    let dataset = NativeDataset::build(MemoryTier::Mib100, None);
     let policy = PredicatePolicy::STRICT;
     let operations = [
         BooleanOp::Union,

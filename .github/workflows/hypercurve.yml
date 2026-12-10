@@ -82,6 +82,9 @@ jobs:
         # structures. Explicitly ignored manual certification stress cases
         # remain available by name; keep the push suite optimized and bound
         # concurrent retained elimination fields to two worker threads.
+        env:
+          # The 268-Boolean regression must run all 67 cells even when benchmarks are capped.
+          HYPERCURVE_PATHOLOGICAL_CELL_LIMIT: "1"
         run: cargo test --release --locked --all-features --no-fail-fast -- --test-threads=2
 
       - name: Check zero-iteration straight-skeleton benchmark

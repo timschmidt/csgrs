@@ -5520,6 +5520,8 @@ proptest! {
         prop_assert_eq!(certification.rows[10].signed_residual.as_ref(), Some(&(-same_orientation)));
     }
 
+    /// The tangent domain consumes the two endpoints in source order and records
+    /// their exact squared separation, including zero for coincident points.
     #[test]
     fn sketch_entity_domain_generated_tangent_lengths_match_integer_points(
         ax in -16_i16..=16,
@@ -5550,6 +5552,9 @@ proptest! {
             })
             .expect("tangent domain row should be emitted");
         let expected_nonzero = ax != bx || ay != by;
+        let squared_length = (bx - ax).pow(2) + (by - ay).pow(2);
+        prop_assert_eq!(&row.related_entities[..], &[a, b]);
+        prop_assert_eq!(row.witness.as_ref(), Some(&Real::from(squared_length)));
 
         prop_assert_eq!(
             row.status == SketchEntityDomainStatus::CertifiedValid,
@@ -5561,6 +5566,8 @@ proptest! {
         );
     }
 
+    /// Either x = v or 2x = 2v suffices. Removing either row preserves rank one
+    /// in both the coefficient matrix and its augmented matrix.
     #[test]
     fn failed_constraint_diagnostics_generated_duplicate_affine_rows_are_redundant(
         value in -32_i16..=32,
@@ -5586,6 +5593,14 @@ proptest! {
         prop_assert_eq!(report.blocking_rows, 0);
         prop_assert_eq!(report.rank_redundant_rows, 2);
         prop_assert_eq!(report.rows.len(), 2);
+        for (index, name) in ["x row", "duplicate row"].into_iter().enumerate() {
+            let row = &report.rows[index];
+            prop_assert_eq!(row.constraint_index, index);
+            prop_assert_eq!(&row.name, name);
+            let rank = row.rank_without_row.as_ref().expect("a certified removal rank");
+            prop_assert_eq!(rank.coefficient_rank, Some(1));
+            prop_assert_eq!(rank.augmented_rank, Some(1));
+        }
         prop_assert!(report
             .rows
             .iter()

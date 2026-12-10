@@ -5527,6 +5527,8 @@ fn sketch_equal_point_line_distance_relations_report_bad_inputs() {
     }
 }
 
+/// Check each domain in parameter and declaration order, including an empty
+/// closed interval, a zero period and a value beyond its angular upper bound.
 #[test]
 fn sketch_parameter_domain_preflight_certifies_valid_invalid_and_empty_bounds() {
     let mut sketch = SketchSolveProblem::new();
@@ -5576,8 +5578,28 @@ fn sketch_parameter_domain_preflight_certifies_valid_invalid_and_empty_bounds() 
         report.checks[1].status,
         SketchParameterDomainStatus::CertifiedInvalid
     );
+    use SketchParameterDomainKind::{
+        AngularRange, Bounded, Nonnegative, Nonzero, Periodic, Positive,
+    };
+    let expected = [
+        (positive, 0, Positive, 3),
+        (positive, 1, Bounded, 3),
+        (negative, 0, Nonnegative, -1),
+        (zero, 0, Nonzero, 0),
+        (angle, 0, AngularRange, 5),
+        (periodic, 0, Periodic, 17),
+    ];
+    for (row, (parameter, ordinal, kind, value)) in report.checks.iter().zip(expected) {
+        assert_eq!(
+            (row.parameter, row.domain_index, row.kind),
+            (parameter, ordinal, kind)
+        );
+        assert_eq!(row.value, real(value));
+    }
 }
 
+/// Locking a known parameter fixes the lowered variable and retains its exact
+/// value in preflight. An unknown handle cannot acquire a lock.
 #[test]
 fn sketch_parameter_domain_lock_marks_lowered_variable_fixed() {
     let mut sketch = SketchSolveProblem::new();
@@ -5594,9 +5616,13 @@ fn sketch_parameter_domain_lock_marks_lowered_variable_fixed() {
         report.checks[0].status,
         SketchParameterDomainStatus::CertifiedValid
     );
+    assert_eq!(report.checks[0].parameter, parameter);
+    assert_eq!(report.checks[0].value, real(11));
     assert!(lowered.problem.variables[0].fixed);
 }
 
+/// Check the squared witnesses for coincident endpoints, zero radius, and
+/// normal length. Each workplane inherits its normal's squared length.
 #[test]
 fn sketch_degeneracy_preflight_explains_entity_level_degeneracies() {
     let mut sketch = SketchSolveProblem::new();
@@ -5619,6 +5645,24 @@ fn sketch_degeneracy_preflight_explains_entity_level_degeneracies() {
     assert_eq!(report.certified_degenerate_checks, 5);
     assert_eq!(report.invalid_reference_checks, 0);
     assert!(report.has_certified_degeneracy());
+    for (entity, witness, related) in [
+        (zero_line, 0, &[origin, same][..]),
+        (good_line, 1, &[origin, unit_x]),
+        (zero_circle, 0, &[origin, zero_distance]),
+        (full_arc, 0, &[origin, same, same, zero_distance]),
+        (unit_normal, 1, &[]),
+        (nonunit_normal, 4, &[]),
+        (singular_workplane, 4, &[origin, nonunit_normal]),
+        (good_workplane, 1, &[origin, unit_normal]),
+    ] {
+        let row = report
+            .checks
+            .iter()
+            .find(|row| row.entity == entity)
+            .unwrap();
+        assert_eq!(row.witness, Some(real(witness)));
+        assert_eq!(row.related_entities, related);
+    }
     assert!(report.checks.iter().any(|check| {
         check.entity == zero_line
             && check.kind == SketchDegeneracyKind::ZeroLengthLineSegment2

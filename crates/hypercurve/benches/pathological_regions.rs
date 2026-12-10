@@ -1,5 +1,10 @@
+//! Exercise construction, exact transforms and strict Boolean selection on
+//! complete mixed-family cells at the selected native memory tiers.
+
+/// Shared cell construction, scalar samples and workload sizing.
 #[path = "common/pathological.rs"]
 mod pathological_fixture;
+/// Run Boolean queries under the strict predicate policy.
 #[path = "../tests/support/mod.rs"]
 mod support;
 
@@ -11,15 +16,21 @@ use hypercurve::{BooleanOp, PredicatePolicy};
 
 use pathological_fixture::{MemoryTier, NativeDataset, rotated_region, selected_tiers};
 
+/// Stages selected by the benchmark configuration. Every mode constructs its operands.
 #[derive(Clone, Copy)]
 enum BenchmarkMode {
+    /// Prepare and retain the native cells.
     Build,
+    /// Also reconstruct a transformed region for each source path.
     Transform,
+    /// Also run native curved and sampled polygon Boolean workloads.
     Boolean,
+    /// Execute all three stages.
     All,
 }
 
 impl BenchmarkMode {
+    /// Select a workload from the mode variable, defaulting to all stages. Unknown names panic.
     fn from_environment() -> Self {
         match env::var("HYPERCURVE_PATHOLOGICAL_MODE")
             .unwrap_or_else(|_| "all".to_owned())
@@ -36,15 +47,18 @@ impl BenchmarkMode {
         }
     }
 
+    /// Whether to time construction of another transformed region for every source.
     const fn includes_transform(self) -> bool {
         matches!(self, Self::Transform | Self::All)
     }
 
+    /// Whether to run both native and polygonal Boolean queries.
     const fn includes_boolean(self) -> bool {
         matches!(self, Self::Boolean | Self::All)
     }
 }
 
+/// Select tiers and mode, enabling dispatch recording when requested and compiled in.
 fn main() {
     let mode = BenchmarkMode::from_environment();
     let tiers = selected_tiers("HYPERCURVE_PATHOLOGICAL_TIERS", &[MemoryTier::Mib100]);
@@ -54,7 +68,7 @@ fn main() {
         env::var("HYPERCURVE_PATHOLOGICAL_CELL_LIMIT").ok(),
     );
     println!(
-        "each cell contains every curve family, every Real representation sample, and an exact 3-4-5 rotated/translated mate"
+        "each cell retains eight authored curve families, the scalar sample catalog, and its exact 3-4-5 rotated/translated mate"
     );
 
     #[cfg(feature = "dispatch-trace")]
@@ -75,16 +89,18 @@ fn main() {
     run_tiers(&tiers, mode);
 }
 
+/// Execute the selected workload independently at each configured tier.
 fn run_tiers(tiers: &[MemoryTier], mode: BenchmarkMode) {
     for tier in tiers {
         run_tier(*tier, mode);
     }
 }
 
+/// Construct one dataset and report its estimated size, observed RSS change and selected stages.
 fn run_tier(tier: MemoryTier, mode: BenchmarkMode) {
     let resident_before = resident_bytes();
     let started = Instant::now();
-    let dataset = NativeDataset::build(tier);
+    let dataset = NativeDataset::build(tier, pathological_fixture::benchmark_cell_limit());
     let build_elapsed = started.elapsed();
     let resident_delta = resident_before
         .zip(resident_bytes())
@@ -140,6 +156,8 @@ fn run_tier(tier: MemoryTier, mode: BenchmarkMode) {
     }
 }
 
+/// Count completed native batches and blocked operations, then time the four
+/// Boolean queries separately on the sampled line regions.
 fn benchmark_booleans(dataset: &NativeDataset) {
     let policy = PredicatePolicy::STRICT;
     let started = Instant::now();
@@ -227,6 +245,7 @@ fn benchmark_booleans(dataset: &NativeDataset) {
     );
 }
 
+/// Read current resident memory from Linux procfs, returning no observation when unavailable.
 fn resident_bytes() -> Option<usize> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
@@ -234,6 +253,7 @@ fn resident_bytes() -> Option<usize> {
     kibibytes.checked_mul(1024)
 }
 
+/// Format a byte count in binary mebibytes to one decimal place.
 fn format_bytes(bytes: usize) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
