@@ -3124,14 +3124,15 @@ fn authored_parallel_support_contact_classifies_perpendicular_and_tangent_joins(
     }
 }
 
-fn chord_parallel_pair_evidence(
+/// Prepare independent finite chord and parallel operands with the same ordered
+/// ranges and traversal metadata that the region pair dispatcher consumes.
+fn chord_parallel_context(
+    operands: &[CurveRegion2; 2],
     chord: crate::BezierAlgebraicChord2,
     parallel: BezierParallel2,
     range: CurveParameterRange2,
     policy: CurveContext,
-) -> (RegionPairResult, CurveRegionIntersectionResult2) {
-    let empty_first = CurveRegion2::empty();
-    let empty_second = CurveRegion2::empty();
+) -> CurveRegionBooleanContext<'_> {
     // Region carriers store increasing bounds and a separate traversal
     // flag, while the public range passed to this fixture is oriented.
     let parallel_reversed = range
@@ -3183,10 +3184,10 @@ fn chord_parallel_pair_evidence(
             }
         }
     };
-    let context = CurveRegionBooleanContext {
+    CurveRegionBooleanContext {
         data: CurveRegionBooleanContextData {
-            first: &empty_first,
-            second: &empty_second,
+            first: &operands[0],
+            second: &operands[1],
             policy,
             carriers: vec![
                 RegionCarrier {
@@ -3225,7 +3226,18 @@ fn chord_parallel_pair_evidence(
             strict_line_image_only: OnceLock::new(),
             operand_bounds: std::array::from_fn(|_| OnceLock::new()),
         },
-    };
+    }
+}
+
+/// Run pair discovery, build intersection evidence and replay its two operand charts.
+fn chord_parallel_pair_evidence(
+    chord: crate::BezierAlgebraicChord2,
+    parallel: BezierParallel2,
+    range: CurveParameterRange2,
+    policy: CurveContext,
+) -> (RegionPairResult, CurveRegionIntersectionResult2) {
+    let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
+    let context = chord_parallel_context(&operands, chord, parallel, range, policy);
     let result = context
         .pair_result(&context.data.pairs[0])
         .expect("the chord/analytic-parallel pair must complete");
@@ -3236,6 +3248,81 @@ fn chord_parallel_pair_evidence(
     (result, evidence)
 }
 
+/// A horizontal chord cuts the arch at two irrational source parameters.
+/// Work refused inside signed incidence must reach the Boolean pair as a
+/// resource failure before the caller can try another geometric kernel.
+#[test]
+fn chord_parallel_support_refusal_is_terminal_for_pair_discovery() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(-3, 1).into(), pt!(3, 1).into(), &policy)
+                .unwrap(),
+        );
+        let parallel = BezierParallel2::from_source(
+            crate::BezierParallelSource2::Quadratic(QuadraticBezier2::new(
+                pt!(-2, 0),
+                pt!(0, 4),
+                pt!(2, 0),
+            )),
+            Real::zero(),
+        );
+        let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
+        let context = chord_parallel_context(
+            &operands,
+            chord.clone(),
+            parallel.clone(),
+            CurveParameterRange2::unit(),
+            policy,
+        );
+        let pair = &context.data.pairs[0];
+        let support =
+            || context.algebraic_chord_parallel_support_pair_result(pair, &chord, 0, &parallel, 1);
+        let receipt = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                support().unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert!(receipt.result.is_err());
+        let discovery = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                context.pair_result(pair).unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert!(discovery.result.is_err());
+        let evidence = with_budget(WorkBudget::UNLIMITED, || {
+            context.build_intersection_evidence()
+        })
+        .result
+        .unwrap()
+        .unwrap();
+        assert!(evidence.is_complete());
+        assert_eq!(evidence.contacts().len(), 2);
+        assert!(evidence.overlaps().is_empty());
+        // y = 8t(1−t) reaches 1 once on each side of the peak at t = 1/2.
+        let half = CurveParameter2::from(BezierParameter2::Exact(r!(1 / 2)));
+        let mut halves = evidence
+            .contacts()
+            .iter()
+            .map(|contact| {
+                decided(
+                    contact
+                        .second_parameter()
+                        .cmp_by_refinement(&half, &policy)
+                        .unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        halves.sort_unstable();
+        assert_eq!(halves, [Ordering::Less, Ordering::Greater]);
+        assert_chord_parallel_evidence_replays(&evidence, &policy);
+    }
+}
+
+/// Evaluate both carriers at the reported contact and overlap parameters and
+/// require certified point equality for the reported correspondence.
 fn assert_chord_parallel_evidence_replays(
     evidence: &CurveRegionIntersectionResult2,
     policy: &CurveContext,
@@ -3262,6 +3349,7 @@ fn assert_chord_parallel_evidence_replays(
     }
 }
 
+/// Evaluate the chosen operand in its retained chart and require a certified receipt.
 fn evidence_carrier_point(
     evidence: &CurveRegionIntersectionResult2,
     first: bool,

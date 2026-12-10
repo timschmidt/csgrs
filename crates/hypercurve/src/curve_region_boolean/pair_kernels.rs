@@ -76,6 +76,40 @@ fn native_pair_fallback_preserves_resource_and_validation_errors() {
     );
 }
 
+/// An optional bound can cheaply decide disjointness after an earlier refinement
+/// was refused. Preserve the original pair's work failure on both success and
+/// ordinary predicate decline, then accept the same bound in a fresh scope.
+#[cfg(test)]
+#[test]
+fn optional_pair_bounds_preserve_enclosing_denial() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let region = super::certified_successor_tests::square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&region, &region, &policy).unwrap();
+        let pair = context.data.pairs.first().unwrap();
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            for bounds in [
+                Classification::Decided(false),
+                Classification::Uncertain(UncertaintyReason::Ordering),
+            ] {
+                assert_eq!(
+                    context.optional_pair_decision(pair, bounds),
+                    Err(context.blocked_pair(pair, UncertaintyReason::BudgetExhausted))
+                );
+            }
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            with_budget(WorkBudget::ZERO, || context
+                .optional_pair_decision(pair, Classification::Decided(false)))
+            .result
+            .unwrap(),
+            Ok(Some(false))
+        );
+    }
+}
+
 impl<'a> CurveRegionBooleanContext<'a> {
     /// Recover the common loop endpoint’s scalar parallel parameter and signed crossing
     /// against the supporting line. At tangency a nonzero dot product establishes a usable
@@ -204,7 +238,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         pair: &RegionCarrierPair,
         decision: Classification<T>,
     ) -> ExactCurveResult<Option<T>> {
-        match decision {
+        match crate::policy::classification_after_work(decision) {
             Classification::Decided(value) => Ok(Some(value)),
             Classification::Uncertain(reason) if reason.is_resource_failure() => {
                 Err(self.blocked_pair(pair, reason))
@@ -2507,6 +2541,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         })
     }
 
+    /// Resolve a retained chord against the signed parallel's supporting-line
+    /// equation. After a sign decline, unsigned roots can only exclude contact
+    /// when their bounds miss the finite chord or their selected point lies
+    /// strictly to one side. Replay surviving candidates on the signed branch.
+    /// A refusal of work or storage ends this pair's optional proofs.
     pub(super) fn algebraic_chord_parallel_support_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -2515,31 +2554,43 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         parallel: &BezierParallel2,
         parallel_index: usize,
     ) -> ExactCurveResult<RegionPairResult> {
-        let blocker = |reason| RegionPairResult {
-            contacts: Vec::new(),
-            overlaps: Vec::new(),
-            blockers: vec![RegionPairBlocker::Uncertain(reason)],
+        // Geometric blockers allow the caller to try monotonicity or retained
+        // incidence. A resource refusal must leave that fallback chain.
+        let blocker = |reason: UncertaintyReason| {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
+            }
+            if reason.is_resource_failure() {
+                return Err(self.blocked_pair(pair, reason));
+            }
+            Ok(RegionPairResult {
+                contacts: Vec::new(),
+                overlaps: Vec::new(),
+                blockers: vec![RegionPairBlocker::Uncertain(reason)],
+            })
         };
         let parallel_carrier = &self.data.carriers[parallel_index];
         let regular_range = CurveParameterRange2::new_validated(
             parallel_carrier.start.clone(),
             parallel_carrier.end.clone(),
         );
-        let Some(support_line) = chord
+        let support_line = chord
             .exact_line()
-            .or_else(|| chord.strict_provenance_support_line(&self.data.policy))
-        else {
-            return Ok(blocker(UncertaintyReason::Unsupported));
+            .or_else(|| chord.strict_provenance_support_line(&self.data.policy));
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
+        }
+        let Some(support_line) = support_line else {
+            return blocker(UncertaintyReason::Unsupported);
         };
         let mut authored_direction = None;
         for contact in chord.parallel_tangent_contacts() {
-            let tangent = match contact
+            let tangent = contact
                 .parallel()
                 .source_tangent_at(contact.parameter(), &self.data.policy)
-                .map_err(|cause| self.invalid(chord_index, cause))?
-            {
-                Classification::Decided(tangent) => tangent,
-                Classification::Uncertain(_) => continue,
+                .map_err(|cause| self.invalid(chord_index, cause))?;
+            let Some(tangent) = self.optional_pair_decision(pair, tangent)? else {
+                continue;
             };
             authored_direction = Some(if contact.parallel_fragment_reversed() {
                 (-tangent.0, -tangent.1)
@@ -2604,14 +2655,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             certified_tangent_parameters.push(parameter.clone());
         }
         let relation_on_retained_range = |deep_branch_refinement| {
-            parallel.relation_to_supporting_line_on_regular_range_with_certified_contacts(
-                &directed_line,
-                &regular_range,
-                authored_crossing,
-                &certified_tangent_parameters,
-                deep_branch_refinement,
-                &self.data.policy,
-            )
+            parallel
+                .relation_to_supporting_line_on_regular_range_with_certified_contacts(
+                    &directed_line,
+                    &regular_range,
+                    authored_crossing,
+                    &certified_tangent_parameters,
+                    deep_branch_refinement,
+                    &self.data.policy,
+                )
+                .map(crate::policy::classification_after_work)
         };
         let relation = match relation_on_retained_range(false)
             .map_err(|cause| self.invalid(parallel_index, cause))?
@@ -2619,45 +2672,45 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             Classification::Decided(relation) => relation,
             Classification::Uncertain(reason) => {
                 if reason != UncertaintyReason::RealSign {
-                    return Ok(blocker(reason));
+                    return blocker(reason);
                 }
-                let unsigned = match parallel
+                let unsigned = parallel
                     .supporting_line_squared_incidence(
                         &directed_line,
                         &regular_range,
                         &self.data.policy,
                     )
-                    .map_err(|cause| self.invalid(parallel_index, cause))?
-                {
-                    Classification::Decided(crate::BezierParallelIncidence2::Parameters(
-                        parameters,
-                    )) => parameters,
-                    Classification::Decided(crate::BezierParallelIncidence2::EntireCurve)
-                    | Classification::Uncertain(_) => return Ok(blocker(reason)),
+                    .map_err(|cause| self.invalid(parallel_index, cause))?;
+                let Some(crate::BezierParallelIncidence2::Parameters(unsigned)) =
+                    self.optional_pair_decision(pair, unsigned)?
+                else {
+                    return blocker(reason);
                 };
                 let mut finite_candidate = false;
                 for parameter in unsigned {
                     let mut disjoint = false;
                     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256] {
-                        let (
-                            Classification::Decided(point_bounds),
-                            Classification::Decided(chord_bounds),
-                        ) = (
+                        let point_bounds = self.optional_pair_decision(
+                            pair,
                             parallel.point_bounds_at_parameter(
                                 &parameter,
                                 refinement_steps,
                                 &self.data.policy,
                             ),
+                        )?;
+                        let chord_bounds = self.optional_pair_decision(
+                            pair,
                             chord
                                 .conservative_bounds_refined(refinement_steps, &self.data.policy)
                                 .map_err(|cause| self.invalid(chord_index, cause))?,
-                        )
+                        )?;
+                        let (Some(point_bounds), Some(chord_bounds)) = (point_bounds, chord_bounds)
                         else {
                             continue;
                         };
-                        if point_bounds.overlaps_with_policy(&chord_bounds, &self.data.policy)
-                            == Classification::Decided(false)
-                        {
+                        let overlap =
+                            point_bounds.overlaps_with_policy(&chord_bounds, &self.data.policy);
+                        if self.optional_pair_decision(pair, overlap)? == Some(false) {
                             disjoint = true;
                             break;
                         }
@@ -2676,8 +2729,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             )
                             .map_err(|cause| self.invalid(chord_index, cause))?;
                         if matches!(
-                            selected_side,
-                            Classification::Decided(
+                            self.optional_pair_decision(pair, selected_side)?,
+                            Some(
                                 crate::classify::LineSide::Left | crate::classify::LineSide::Right
                             )
                         ) {
@@ -2707,7 +2760,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     .map_err(|cause| self.invalid(parallel_index, cause))?
                 {
                     Classification::Decided(relation) => relation,
-                    Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                    Classification::Uncertain(reason) => return blocker(reason),
                 }
             }
         };
@@ -2715,7 +2768,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             BezierLineContactRelation::ControlHullDisjoint { .. }
             | BezierLineContactRelation::NoContact => return Ok(RegionPairResult::empty()),
             BezierLineContactRelation::OnSupportingLine => {
-                return Ok(blocker(UncertaintyReason::Boundary));
+                return blocker(UncertaintyReason::Boundary);
             }
             BezierLineContactRelation::Contacts { contacts } => contacts,
         };
@@ -2749,7 +2802,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     .map_err(|cause| self.invalid(parallel_index, cause))?
                 {
                     Classification::Decided(point) => point,
-                    Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                    Classification::Uncertain(reason) => return blocker(reason),
                 };
                 let chord_parameter = match chord
                     .parameter_at_certified_point(point.clone(), &self.data.policy)
@@ -2758,7 +2811,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     Classification::Decided(Some(parameter)) => parameter,
                     Classification::Decided(None) => continue,
                     Classification::Uncertain(reason) => {
-                        return Ok(blocker(reason));
+                        return blocker(reason);
                     }
                 };
                 (point, chord_parameter)
@@ -2782,7 +2835,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 let (cross, dot) =
                     match tangent_relation.map_err(|cause| self.invalid(parallel_index, cause))? {
                         Classification::Decided(signs) => signs,
-                        Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                        Classification::Uncertain(reason) => return blocker(reason),
                     };
                 if cross != RealSign::Zero || dot == RealSign::Zero {
                     return Err(self.invalid(
@@ -2826,6 +2879,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 Some((dot, side)) => evidence.with_tangent_topology(dot, side),
                 None => evidence,
             });
+        }
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
         }
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(

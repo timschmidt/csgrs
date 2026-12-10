@@ -258,6 +258,36 @@ fn parallel_line_branch_respects_enclosing_refinement_denial() {
     }
 }
 
+/// The unsigned equation vanishes on the full horizontal source at zero offset.
+/// A denied parent cannot publish this candidate set, even before branch selection.
+#[test]
+fn squared_line_candidates_preserve_work_denial() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
+        .parallel_left(r(0))
+        .unwrap();
+    let line = crate::LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let candidates = || {
+            parallel
+                .supporting_line_squared_incidence(&line, &CurveParameterRange2::unit(), &policy)
+                .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                candidates(),
+                Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            with_budget(WorkBudget::ZERO, candidates).result.unwrap(),
+            Classification::Decided(BezierParallelIncidence2::EntireCurve)
+        );
+    }
+}
+
 /// At t=3/4 the unit parallel of (2t,0) meets the supporting line at
 /// (3/2,1), beyond the unit segment. Check the finite and extended cuts on
 /// retry, and require evaluation and both contact views to respect a denial.

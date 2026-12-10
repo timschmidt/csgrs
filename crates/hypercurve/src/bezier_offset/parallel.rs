@@ -4315,13 +4315,19 @@ impl BezierParallel2 {
     /// every point from either normal branch lies outside their retained
     /// segment before paying for the selected-branch sign at an algebraic
     /// root. Candidates that survive finite clipping must still pass the
-    /// ordinary selected-branch relation.
+    /// ordinary selected-branch relation. A refused work charge blocks even a
+    /// vanishing polynomial whose candidate set would be the entire range.
     pub(crate) fn supporting_line_squared_incidence(
         &self,
         line: &LineSeg2,
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParallelIncidence2>> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         let distance_sign = match real_sign(self.distance(), policy) {
             Some(sign) => sign,
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -4363,17 +4369,16 @@ impl BezierParallel2 {
                 &polynomial_multiply(&signed_normal_term, &signed_normal_term),
             )
         };
-        match polynomial_from_coefficients(coefficients, policy)? {
-            Classification::Decided(Some(polynomial)) => {
-                Ok(CurveParameterDomain2::new(range, None)
-                    .finite_roots(&polynomial, policy)?
-                    .map(BezierParallelIncidence2::Parameters))
+        let candidates = match polynomial_from_coefficients(coefficients, policy)? {
+            Classification::Decided(Some(polynomial)) => CurveParameterDomain2::new(range, None)
+                .finite_roots(&polynomial, policy)?
+                .map(BezierParallelIncidence2::Parameters),
+            Classification::Decided(None) => {
+                Classification::Decided(BezierParallelIncidence2::EntireCurve)
             }
-            Classification::Decided(None) => Ok(Classification::Decided(
-                BezierParallelIncidence2::EntireCurve,
-            )),
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
+            Classification::Uncertain(reason) => Classification::Uncertain(reason),
+        };
+        Ok(classification_after_work(candidates))
     }
 
     /// Recovers exact point and segment-parameter evidence for one certified

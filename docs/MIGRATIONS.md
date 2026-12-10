@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Boolean chord and parallel intersections under denied refinement (2026-12-10)
+
+When the supporting-line proof for a retained chord and parallel reaches a
+work limit, Boolean pair discovery returns a blocker naming both carrier
+families and the reason `BudgetExhausted`. Handle that error before reading
+contacts or deciding disjointness. The budget observation identifies the
+refused work. The same geometry can be retried under a fresh budget.
+
 ## Derivative output storage (2026-12-10)
 
 For rational Béziers, selected rational charts, represented chords and
