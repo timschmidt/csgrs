@@ -16,11 +16,26 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
         retained_parameter: BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> Self {
+        Self::from_retained_policy(
+            incidence,
+            retained_parameter,
+            policy.retained_object_policy(),
+        )
+    }
+
+    /// Start a fresh proof cache for an incidence equation with an already
+    /// determined construction policy. Exact chart transport keeps the
+    /// source policy across independent observations.
+    fn from_retained_policy(
+        incidence: BivariatePolynomial,
+        retained_parameter: BezierAlgebraicParameter2,
+        policy: CurveContext,
+    ) -> Self {
         Self {
             data: Arc::new(BezierAlgebraicSelectedFiberAuthorityData2 {
                 incidence,
                 retained_parameter,
-                policy: policy.retained_object_policy(),
+                policy,
                 retained_refinement_64: OnceLock::new(),
                 incidence_has_parameter_diagonal: OnceLock::new(),
                 root_refiner: Mutex::new(None),
@@ -365,6 +380,15 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// Check that the requested evaluation can consume the stored construction policy.
     pub(super) fn validate_policy(&self, policy: &CurveContext) -> CurveResult<()> {
         policy.validate_retained_policy(self.data.authority.data.policy)
+    }
+
+    /// Admit a result that depends on this selection. A reached work limit
+    /// takes precedence over cached evidence and the selection's certainty.
+    fn consume_selection(&self, policy: &CurveContext) -> Classification<()> {
+        decided!(crate::policy::classification_after_work(
+            Classification::Decided(())
+        ));
+        policy.consume_retained_policy(self.data.authority.data.policy)
     }
 
     /// Borrow the isolator and any exact point witness for this selected fiber root.
@@ -948,9 +972,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
 
     /// Transport the selection by the decreasing affine map `u ↦ 1 − u`, reversing its bounds.
     pub(crate) fn unit_complement(&self) -> Self {
-        let policy = self.data.authority.data.policy;
         let Classification::Decided(complement) = self
-            .affine_image_unbounded(&Real::from(-1_i8), &Real::one(), &policy)
+            .affine_chart(&Real::from(-1_i8), &Real::one())
             .expect("the represented unit-complement chart is nondegenerate")
         else {
             unreachable!("the represented unit-complement chart has a strict sign")
@@ -974,6 +997,15 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         self.validate_policy(policy)?;
+        decided!(self.consume_selection(policy), Ok);
+        self.affine_chart(scale, offset)
+            .map(crate::policy::classification_after_work)
+    }
+
+    /// Transport the defining relation, isolator and construction policy together.
+    /// Translation and unit complement have known nonzero scales and need no
+    /// new decision about the selected coordinate.
+    fn affine_chart(&self, scale: &Real, offset: &Real) -> CurveResult<Classification<Self>> {
         let scale_sign = match real_sign(scale, &CurveContext::STRICT) {
             Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
             Some(RealSign::Zero) => return Err(CurveError::InvalidBezierRange),
@@ -984,7 +1016,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         }
         let inverse_scale = (Real::one() / scale)?;
         let inverse_offset = ((-offset.clone()) / scale)?;
-        let authority = BezierAlgebraicSelectedFiberAuthority2::new(
+        let authority = BezierAlgebraicSelectedFiberAuthority2::from_retained_policy(
             self.data.authority.data.incidence.substitute_affine(
                 &Real::one(),
                 &Real::zero(),
@@ -992,7 +1024,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 &inverse_offset,
             ),
             self.data.authority.data.retained_parameter.clone(),
-            &self.data.authority.data.policy,
+            self.data.authority.data.policy,
         );
         let first = scale * &self.data.root.lower + offset;
         let second = scale * &self.data.root.upper + offset;
@@ -1040,7 +1072,8 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         self.validate_policy(policy)?;
-        policy.strict_predicate_pass(|| {
+        decided!(self.consume_selection(policy), Ok);
+        let result = policy.strict_predicate_pass(|| {
             let derivative = &numerator[1] * &denominator[0] - &numerator[0] * &denominator[1];
             let derivative_sign = match real_sign(&derivative, &CurveContext::STRICT) {
                 Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
@@ -1051,7 +1084,12 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             };
             let denominator_predicate =
                 bivariate_outer_product(&[Real::one()], denominator.as_slice());
-            match self.predicate_sign(&denominator_predicate, policy)? {
+            match crate::policy::classification_after_work(sign_at_admitted_fiber_root(
+                &self.data.authority,
+                &denominator_predicate,
+                self.root(),
+                policy,
+            )?) {
                 Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
                 Classification::Decided(RealSign::Zero) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
@@ -1063,7 +1101,15 @@ impl BezierAlgebraicSelectedFiberParameter2 {
 
             let mut refinement_steps = 0_usize;
             let (refined, first, second) = loop {
-                let refined = decided!(self.refined(refinement_steps, policy)?, Ok);
+                let refined = decided!(
+                    algebraic_selected_fiber_root_interval_refined(
+                        &self.data.authority,
+                        self.root(),
+                        refinement_steps,
+                        policy
+                    )?,
+                    Ok
+                );
                 let map = |source: &Real| -> CurveResult<Option<(RealSign, Real)>> {
                     let mapped_denominator = &denominator[0] + &denominator[1] * source;
                     let Some(sign @ (RealSign::Positive | RealSign::Negative)) =
@@ -1076,10 +1122,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                         ((&numerator[0] + &numerator[1] * source) / mapped_denominator)?,
                     )))
                 };
-                if let (Some((first_sign, first)), Some((second_sign, second))) = (
-                    map(&refined.data.root.lower)?,
-                    map(&refined.data.root.upper)?,
-                ) && first_sign == second_sign
+                if let (Some((first_sign, first)), Some((second_sign, second))) =
+                    (map(&refined.lower)?, map(&refined.upper)?)
+                    && first_sign == second_sign
                 {
                     break (refined, first, second);
                 }
@@ -1096,8 +1141,6 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 RealSign::Zero => unreachable!(),
             };
             let exact_root = refined
-                .data
-                .root
                 .exact_root
                 .as_ref()
                 .map(|source| {
@@ -1107,33 +1150,33 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 .transpose()?;
             let inverse_numerator = [numerator[0].clone(), -denominator[0].clone()];
             let inverse_denominator = [-numerator[1].clone(), denominator[1].clone()];
-            let authority = BezierAlgebraicSelectedFiberAuthority2::new(
+            let authority = BezierAlgebraicSelectedFiberAuthority2::from_retained_policy(
                 bivariate_projective_second_parameter(
                     &self.data.authority.data.incidence,
                     &inverse_numerator,
                     &inverse_denominator,
                 ),
                 self.data.authority.data.retained_parameter.clone(),
-                &self.data.authority.data.policy,
+                self.data.authority.data.policy,
             );
             Ok(Classification::Decided(authority.parameter(
                 IsolatedRootInterval {
                     lower,
                     upper,
                     exact_root,
-                    distinct_root_count: refined.data.root.distinct_root_count,
+                    distinct_root_count: refined.distinct_root_count,
                 },
             )))
-        })
+        })?;
+        Ok(crate::policy::classification_after_work(result))
     }
 
     /// Translates this exact local scalar without constructing its global
     /// resultant. If `u` is selected by `F(alpha, u) = 0`, the returned scalar
     /// `v = u + offset` is selected by `F(alpha, v - offset) = 0`.
     pub(super) fn translated(&self, offset: &Real) -> Self {
-        let policy = self.data.authority.data.policy;
         let Classification::Decided(translated) = self
-            .affine_image_unbounded(&Real::one(), offset, &policy)
+            .affine_chart(&Real::one(), offset)
             .expect("a represented translation is a nondegenerate affine chart")
         else {
             unreachable!("a represented translation has a strict positive scale")
@@ -1149,6 +1192,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         self.validate_policy(policy)?;
+        decided!(self.consume_selection(policy), Ok);
         Ok(algebraic_selected_fiber_root_interval_refined(
             &self.data.authority,
             &self.data.root,
@@ -1250,10 +1294,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
-        decided!(
-            policy.consume_retained_policy(self.data.authority.data.policy),
-            Ok
-        );
+        decided!(self.consume_selection(policy), Ok);
         let strict = CurveContext::STRICT;
         if compare_reals(&self.data.root.upper, value, &strict) == Some(std::cmp::Ordering::Less) {
             return Ok(Classification::Decided(std::cmp::Ordering::Less));
@@ -1264,7 +1305,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         if self.data.root.exact_root.as_ref() == Some(value) {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
-        if let Some(order) = self.order_positive_rational_tower_branch(value, policy)? {
+        if let Some(order) = decided!(
+            self.order_positive_rational_tower_branch(value, policy)?,
+            Ok
+        ) {
             return Ok(Classification::Decided(order));
         }
         let predicate = bivariate_outer_product(&[Real::one()], &[(-value.clone()), Real::one()]);
@@ -1277,33 +1321,34 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             }))
     }
 
-    /// `s + r√q` has rational coefficients in its annihilator. A zero there,
-    /// together with `u - s > 0`, selects the principal real branch.
-    pub(super) fn order_positive_rational_tower_branch(
+    /// Compare by a rational annihilator and the strict branch test u > shift.
+    /// An unrecognized tower or inconclusive geometric test permits the general
+    /// comparison to proceed. A work or storage refusal terminates the comparison.
+    fn order_positive_rational_tower_branch(
         &self,
         value: &Real,
         policy: &CurveContext,
-    ) -> CurveResult<Option<std::cmp::Ordering>> {
+    ) -> CurveResult<Classification<Option<std::cmp::Ordering>>> {
         let Some(shift) = value.quadratic_tower_positive_rational_branch() else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         let Some(polynomial) = value.quadratic_tower_annihilating_polynomial() else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         let coefficients = polynomial.into_iter().map(Real::from).collect::<Vec<_>>();
         let annihilator = bivariate_outer_product(&[Real::one()], &coefficients);
-        if !matches!(
-            self.predicate_sign(&annihilator, policy)?,
-            Classification::Decided(RealSign::Zero)
-        ) {
-            return Ok(None);
+        let root_sign =
+            crate::policy::optional_predicate(self.predicate_sign(&annihilator, policy)?);
+        if decided!(root_sign, Ok) != Some(RealSign::Zero) {
+            return Ok(Classification::Decided(None));
         }
         let above_center =
             bivariate_outer_product(&[Real::one()], &[Real::from(-shift), Real::one()]);
-        Ok(match self.predicate_sign(&above_center, policy)? {
-            Classification::Decided(RealSign::Positive) => Some(std::cmp::Ordering::Equal),
-            Classification::Decided(_) | Classification::Uncertain(_) => None,
-        })
+        Ok(
+            crate::policy::optional_predicate(self.predicate_sign(&above_center, policy)?).map(
+                |sign| (sign == Some(RealSign::Positive)).then_some(std::cmp::Ordering::Equal),
+            ),
+        )
     }
 
     /// Returns a finite-boundary isolating interval and representative.
@@ -1337,10 +1382,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
-        decided!(
-            policy.consume_retained_policy(self.data.authority.data.policy),
-            Ok
-        );
+        decided!(self.consume_selection(policy), Ok);
         decided!(
             policy.consume_retained_policy(other.data.authority.data.policy),
             Ok
@@ -1491,10 +1533,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
-        decided!(
-            policy.consume_retained_policy(self.data.authority.data.policy),
-            Ok
-        );
+        decided!(self.consume_selection(policy), Ok);
         if let Some(parameter) = self.data.representations.bezier.get() {
             return parameter.cmp_by_refinement_with_policy(other, policy);
         }

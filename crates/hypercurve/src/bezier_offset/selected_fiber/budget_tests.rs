@@ -380,3 +380,219 @@ fn shared_base_orders_distinct_roots_beyond_the_projection_schedule() {
     );
     assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
 }
+
+/// At the positive root u = α of (u − α)(u + 1)², both u and its
+/// reciprocal-speed and positive-speed multiples are positive. Each query
+/// depends on the selected root, even after the isolator has been refined.
+#[test]
+fn selected_fiber_queries_replay_construction_certainty() {
+    use crate::{CurveCertainty, policy::resolve_certified_value};
+    let policy = CurveContext::APPROXIMATE_512;
+    for qualified in [false, true] {
+        let selected = resolve_certified_value(&policy, |attempt| {
+            if qualified {
+                attempt.observe_approximate_512();
+            }
+            selected_parameter(attempt)
+        })
+        .value;
+        let u = BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]);
+        let zero = BivariatePolynomial::new(vec![vec![Real::zero()]]);
+        let four = BivariatePolynomial::new(vec![vec![Real::from(4)]]);
+        let single = BezierAlgebraicCuspTwoTermExpression2 {
+            rational: zero.clone(),
+            radical: u.clone(),
+        };
+        let double = BezierParallelTwoNormalExpression2 {
+            rational: zero.clone(),
+            center: zero.clone(),
+            candidate: zero.clone(),
+            product: u.clone(),
+        };
+        let expected = if qualified {
+            CurveCertainty::Approximate512Consumed
+        } else {
+            CurveCertainty::Certified
+        };
+        let parameter = CurveParameter2::from_selected_fiber(selected.clone());
+        let independent =
+            resolve_certified_value(&policy, |attempt| selected.predicate_sign(&zero, attempt));
+        assert_eq!(
+            independent.value.unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
+        assert_eq!(independent.certainty, CurveCertainty::Certified);
+        for query in 0..5 {
+            let sign = |attempt: &CurveContext| match query {
+                0 => parameter.polynomial_sign(&[Real::zero(), Real::one()], attempt),
+                1 => selected.radical_sum_sign(&single, &four, attempt),
+                2 => selected.square_root_sum_sign(&single, &four, attempt),
+                3 => selected.two_normal_sum_sign(&double, &four, &four, attempt),
+                _ => {
+                    algebraic_selected_fiber_pair_predicate_sign(&selected, &selected, &u, attempt)
+                }
+            };
+            let result = resolve_certified_value(&policy, sign);
+            assert_eq!(
+                result.value.unwrap(),
+                Classification::Decided(RealSign::Positive)
+            );
+            assert_eq!(result.certainty, expected, "query {query}");
+            if qualified {
+                assert!(matches!(
+                    policy.strict_predicate_pass(|| sign(&policy)).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::Unsupported)
+                ));
+                assert!(matches!(
+                    sign(&CurveContext::STRICT),
+                    Err(CurveError::IncompatiblePredicatePolicy)
+                ));
+            }
+        }
+        let refined = resolve_certified_value(&policy, |attempt| selected.refined(2, attempt));
+        let refined_root = crate::tests::decided(refined.value.unwrap());
+        assert!(Arc::ptr_eq(
+            &selected.data.authority.data,
+            &refined_root.data.authority.data
+        ));
+        assert_eq!(refined.certainty, expected);
+        let projected = resolve_certified_value(&policy, |attempt| {
+            refined_root.finite_projection_interval(0, attempt)
+        });
+        let (lower, midpoint, upper) = crate::tests::decided(projected.value.unwrap());
+        assert!(lower <= midpoint && midpoint <= upper);
+        assert_eq!(projected.certainty, expected);
+    }
+}
+
+/// The defining incidence evaluates to zero and a zero-step refinement can
+/// reuse its isolator. Neither shortcut can complete a previously refused query.
+#[test]
+fn selected_fiber_queries_keep_shared_refusal_before_shortcuts() {
+    use hypersolve::work_budget::{consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let selected = selected_parameter(&policy);
+        let incidence = selected.defining_fiber().0;
+        let attempt = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                selected.predicate_sign(incidence, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert!(matches!(
+                selected.refined(0, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            selected.predicate_sign(incidence, &policy).unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
+        assert_eq!(
+            crate::tests::decided(selected.refined(0, &policy).unwrap()).root(),
+            selected.root()
+        );
+    }
+}
+
+/// The maps v = 1 − u and w = v/(1 + v) preserve a qualified source.
+/// An independent observation after either map may not certify its input.
+#[test]
+fn selected_fiber_charts_preserve_qualified_source() {
+    use crate::{CurveCertainty, policy::resolve_certified_value};
+    let policy = CurveContext::APPROXIMATE_512;
+    let source = resolve_certified_value(&policy, |attempt| {
+        attempt.observe_approximate_512();
+        let base = selected_parameter(attempt);
+        BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
+            base.defining_fiber().1.clone(),
+            fraction(1, 4),
+            attempt,
+        )
+    })
+    .value;
+    let complement = resolve_certified_value(&policy, |_| source.unit_complement()).value;
+    assert_eq!(complement.represented_value(), Some(&fraction(3, 4)));
+    assert!(matches!(
+        complement.validate_policy(&CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    ));
+    let affine = resolve_certified_value(&policy, |attempt| {
+        source.affine_image_unbounded(&Real::from(-1), &Real::one(), attempt)
+    });
+    let reflected = crate::tests::decided(affine.value.unwrap());
+    assert_eq!(reflected.represented_value(), Some(&fraction(3, 4)));
+    assert_eq!(affine.certainty, CurveCertainty::Approximate512Consumed);
+    assert!(matches!(
+        policy
+            .strict_predicate_pass(|| source.affine_image_unbounded(
+                &Real::from(-1),
+                &Real::one(),
+                &policy
+            ))
+            .unwrap(),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    ));
+    let parameter = CurveParameter2::from_selected_fiber(source.clone());
+    let mapped = crate::evaluate_under(policy.predicate_policy(), || {
+        parameter.affine_image(&Real::from(-1), &Real::one())
+    });
+    assert_eq!(mapped.certainty(), CurveCertainty::Approximate512Consumed);
+    assert!(mapped.into_unverified().is_ok());
+    let project = resolve_certified_value(&policy, |attempt| {
+        complement.projective_image_unbounded(
+            &[Real::zero(), Real::one()],
+            &[Real::one(), Real::one()],
+            attempt,
+        )
+    });
+    let image = crate::tests::decided(project.value.unwrap());
+    assert_eq!(image.represented_value(), Some(&fraction(3, 7)));
+    assert_eq!(project.certainty, CurveCertainty::Approximate512Consumed);
+    assert!(matches!(
+        image.validate_policy(&CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    ));
+}
+
+/// Strictly separated bounds and shared authority normally decide these orders
+/// immediately. Both answers belong to the current work scope, including a
+/// refusal already reached by a sibling predicate.
+#[test]
+fn selected_fiber_order_shortcuts_preserve_shared_refusal() {
+    use hypersolve::work_budget::{consume, with_budget};
+    use std::cmp::Ordering;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let selected = selected_parameter(&policy);
+        let tower = fraction(1, 2).sqrt().unwrap().sqrt().unwrap();
+        assert!(tower.quadratic_tower_positive_rational_branch().is_some());
+        let orders = || -> CurveResult<_> {
+            Ok([
+                selected.order_to_real(&Real::from(2), &policy)?,
+                selected.cmp_by_refinement(&selected, &policy)?,
+            ])
+        };
+        let refused = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                orders().unwrap(),
+                [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 2]
+            );
+            assert_eq!(
+                selected
+                    .order_positive_rational_tower_branch(&tower, &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            orders().unwrap(),
+            [
+                Classification::Decided(Ordering::Less),
+                Classification::Decided(Ordering::Equal)
+            ]
+        );
+    }
+}

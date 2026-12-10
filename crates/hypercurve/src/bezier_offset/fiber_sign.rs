@@ -1766,6 +1766,10 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> CurveResult<Classification<IsolatedRootInterval>> {
+    decided!(
+        crate::policy::classification_after_work(Classification::Decided(())),
+        Ok
+    );
     if refinement_steps == 0 || root.exact_root.is_some() {
         return Ok(Classification::Decided(root.clone()));
     }
@@ -1883,9 +1887,24 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
     root: &IsolatedRootInterval,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
+    use crate::policy::classification_after_work;
+    decided!(classification_after_work(Classification::Decided(())), Ok);
     if matches!(bivariate_exact_nonzero_metadata(predicate), Some(None)) {
         return Ok(Classification::Decided(RealSign::Zero));
     }
+    decided!(policy.consume_retained_policy(authority.data.policy), Ok);
+    sign_at_admitted_fiber_root(authority, predicate, root, policy).map(classification_after_work)
+}
+
+/// Evaluate a polynomial after the caller has admitted the selected root's
+/// construction evidence. A projective chart can then require strict arithmetic
+/// for its denominator while retaining the qualification of the input selection.
+pub(super) fn sign_at_admitted_fiber_root(
+    authority: &BezierAlgebraicSelectedFiberAuthority2,
+    predicate: &BivariatePolynomial,
+    root: &IsolatedRootInterval,
+    policy: &CurveContext,
+) -> CurveResult<Classification<RealSign>> {
     let incidence = &authority.data.incidence;
     if predicate == incidence || divide_bivariate_polynomial_exact(predicate, incidence).is_some() {
         return Ok(Classification::Decided(RealSign::Zero));
@@ -1914,19 +1933,15 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
                 policy,
             )
         })()?;
-        match native {
-            Classification::Decided(sign) => return Ok(Classification::Decided(sign)),
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
-            }
-            // Native conversion is optional; an unresolved coefficient must
-            // not remove the original selected-field decision route.
-            Classification::Uncertain(_) => {}
+        if let Some(sign) = decided!(crate::policy::optional_predicate(native), Ok) {
+            return Ok(Classification::Decided(sign));
         }
     }
     let retained_parameter = authority.retained_parameter_refined(64);
+    decided!(
+        crate::policy::classification_after_work(Classification::Decided(())),
+        Ok
+    );
     if predicate.coefficients.iter().all(|row| row.len() <= 1) {
         return signed_coefficients_at_parameter(
             &predicate
@@ -1964,14 +1979,15 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
     if let BezierParameter2::Exact(retained_value) = &retained_parameter {
         return sign_at_exact_retained(retained_value, root);
     }
-    if let Some(exact_root) = &root.exact_root
-        && let Classification::Decided(sign) = signed_coefficients_at_parameter(
+    if let Some(exact_root) = &root.exact_root {
+        let sign = signed_coefficients_at_parameter(
             &bivariate_specialize_second(predicate, exact_root),
             &retained_parameter,
             &CurveContext::STRICT,
-        )?
-    {
-        return Ok(Classification::Decided(sign));
+        )?;
+        if let Some(sign) = decided!(crate::policy::optional_predicate(sign), Ok) {
+            return Ok(Classification::Decided(sign));
+        }
     }
 
     let BezierParameter2::Algebraic(refined_retained) = &retained_parameter else {
@@ -2193,6 +2209,10 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
 ) -> CurveResult<Classification<RealSign>> {
     first.validate_policy(policy)?;
     second.validate_policy(policy)?;
+    decided!(
+        crate::policy::classification_after_work(Classification::Decided(())),
+        Ok
+    );
     if policy.permits_approximate_512() {
         let strict = policy.strict_predicate_pass(|| {
             algebraic_selected_fiber_pair_predicate_sign(first, second, predicate, policy)
@@ -2203,6 +2223,12 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
     }
     if matches!(bivariate_exact_nonzero_metadata(predicate), Some(None)) {
         return Ok(Classification::Decided(RealSign::Zero));
+    }
+    for root in [first, second] {
+        decided!(
+            policy.consume_retained_policy(root.data.authority.data.policy),
+            Ok
+        );
     }
     if first == second {
         return first.predicate_sign(
