@@ -46552,11 +46552,98 @@ translation pairs. The standalone manifest passed strict Clippy and both
 documentation lints. All 14 private HTML entry pages were present and the
 workflow audit passed `zizmor --pedantic --strict-collection .`.
 
+## Editable curve paths, retained boundaries and display overlays (10 December 2026)
+
+Reviewed `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`,
+`crates/hypercurve/examples/hypercurve_ui/src/geometry/retained.rs` and
+`crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs`.
+The editor owns the conversion between finite authoring records and a
+retained path or region. P6, P14, P19 and P31 apply when a Boolean result,
+segment overlay, or sampled display becomes input to another operation.
+
+The starting revision `890088cf7` rejected an open two-vertex bulge path
+at the closed-contour entry point. It also converted an authored semicircle
+into straight chords at the native contour boundary and accepted a sampled
+quadratic there. Native converters now preserve lines and arcs and report
+when a higher-order support requires a general path. A segment whose
+endpoints differ by 2⁻⁶⁰ at one can be displayed and consumed with its
+original endpoints even though its plotted abscissae agree. Segment
+projection checks connectivity. Sampling preserves a matching display-only
+marker and reports failures while reconstructing an edited path.
+
+Reviewed the segmented Boolean result consumers in
+`crates/hypercurve/examples/hypercurve_ui/src/scenes.rs` and the result
+batch in `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs`.
+A batch publishes its exact region and both previews together. The original
+region and per-loop snapshots remain in memory. Serialization still writes
+only the finite authoring records. Dragging a shared endpoint previously
+moved a separate quadratic control 2⁻³⁰ away. Only matching authored
+coordinates move together now. The finite validator also checks an explicit
+circular arc's own bulge, including NaN and either infinity.
+
+The material-side fallback previously assigned a hole role to a clockwise
+loop filled on its right when rounding gave its displayed boundary zero area.
+The regression checks both material sides, with and without a reusable path,
+on a clockwise hole of exact area magnitude 2⁻⁶⁰. A refused refinement
+ordering a rational against the selected root of 2t² − 1 also showed that
+the editor lost the original blocked operation. A geometric decline still
+allows another view, while resource failures retain their original error.
+
+Offset and stroke displays now distinguish successful empty regions from an
+unresolved projection. A primitive raw offset could publish its first line
+when the following unit semicircle collapsed. The regression requires the
+unsupported result for the complete wire and recovers both native segments
+at zero distance, including the line's offset provenance. The contact overlay
+checks segment-pair indices and reasons for blocked classifications before
+publishing its points and overlaps. The slice overlay separately has a
+display fallback to whole source edges for an undecided split.
+
+A clockwise unit square translated by 2⁵⁵ has zero displayed area.
+The left-offset adapter now determines the sign from the exact source. At
+distance 1/4 the regression verifies all eight tangency points on the
+expanded boundary. At distance −1 it verifies successful empty display
+through the scene's offset entry point. Before the empty-region fix the
+kernel had no boundary loops, but the editor reported an unresolved
+projection. A nonempty outward boundary at that translation still lacks a
+resolved finite projection and point classification for the probe just
+outside the original square. Its tangencies remain available through the
+exact curve endpoints.
+
+In `crates/hypersolve/tests/residual_props.rs`, the one-row and two-row
+affine miss generators now check the named source indices deactivated by
+each clearing probe. In `crates/hypersolve/tests/smoke.rs`, reviewed the
+half-turn and cyclic unit-quaternion frame fixtures and invalid references.
+The cyclic frame checks origin, normal, squared norm and the input handles
+of both lift and projection alongside the coordinate expectations.
+
+Private HTML and private/hidden JSON built with Rustdoc warnings denied
+for the standalone native and browser demos. All 146 declarations in
+`geometry.rs` and all 23 in `geometry/retained.rs` carry documentation
+on both targets. Across the demo, 330 of 529 native declarations and 338
+of 550 browser declarations still lack attached prose. A separate native
+documentation build exposed the test modules and removed test registration
+attributes while preserving the bodies. It found prose on all 181, 23 and
+22 declarations in the geometry module, retained module and retained tests
+respectively, including the generated property cases. The corresponding
+Hypersolve test inventories found 40 gaps among 133 declarations in
+`residual_props.rs` and 113 among 217 in `smoke.rs`.
+
+All 57 native editor tests passed, including the 13 new deterministic
+regressions. Hypersolve passed all 131 generated tests and 218 smoke tests
+on the host, plus the two affected generated cases and four workplane-frame
+cases on WASI Preview 1. Clippy passed with warnings denied for all native
+editor targets and both Hypersolve harnesses with all features. Workspace
+and standalone demo formatting, both inventory-tool suites (18 tests)
+and the diff whitespace check passed. The owner's session waiver applies
+to the full workflow matrix. The scope inventory covers 4,651 tracked paths,
+including 3,057 Rust paths and 76 Cargo manifests. Repository-wide semantic
+and configuration coverage remains open.
+
 ## Next work
 
-Continue the demo source review in the scene controllers and geometry converters.
-Continue the generated residual harness at single-row removal of a violated affine constraint.
-Continue the smoke harness at exact quaternion workplane axes and lift/project and reconcile
+Continue the demo source review in the remaining scene controllers, plotting, and editor. Check finite-input handling in direct plotting and the role inference used when importing a list of editor polylines.
+Continue the generated residual harness at three-row and minimal-cardinality removal of violated affine constraints.
+Continue the smoke harness at sketch entity domains following the workplane fixtures and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
