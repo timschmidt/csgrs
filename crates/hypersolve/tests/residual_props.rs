@@ -4810,6 +4810,8 @@ proptest! {
         );
     }
 
+    /// XY projection removes the vertical displacement. The signed bound rows
+    /// are lower² − length² and length² − upper², including either tight bound.
     #[test]
     fn sketch_projected_line_length_range_identity_workplane_matches_horizontal_bounds(
         lx in -12_i16..=12,
@@ -4848,10 +4850,8 @@ proptest! {
         );
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.problem.constraints.len(), 3);
@@ -4867,6 +4867,12 @@ proptest! {
         );
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
         prop_assert_eq!(forms.forms.len(), 3);
+        for (index, bound) in [(1, lower), (2, upper)] {
+            let residual = length.pow(2) - bound.pow(2);
+            let normalized = if index == 1 { -residual } else { residual };
+            prop_assert_eq!(forms.forms[index].residual.eval_real(context.bindings()).unwrap(), Real::from(residual));
+            prop_assert_eq!(certification.rows[index].signed_residual.as_ref(), Some(&Real::from(normalized)));
+        }
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::BoundedSquaredProjectedLineLengthPolynomial

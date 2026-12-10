@@ -4780,6 +4780,8 @@ fn sketch_workplane_symmetry_keeps_nonunit_frame_as_proof_row() {
     ));
 }
 
+/// A 3–4–5 displacement in the closed window [4, 6] gives signed squared
+/// residuals 16 − 25 and 25 − 36 in the certification report.
 #[test]
 fn sketch_point_distance_ranges_lower_to_exact_squared_inequalities() {
     let mut sketch = SketchSolveProblem::new();
@@ -4823,6 +4825,8 @@ fn sketch_point_distance_ranges_lower_to_exact_squared_inequalities() {
     );
 
     assert!(certification.all_satisfied());
+    assert_eq!(certification.rows[0].signed_residual, Some(real(-9)));
+    assert_eq!(certification.rows[1].signed_residual, Some(real(-11)));
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
@@ -4833,6 +4837,8 @@ fn sketch_point_distance_ranges_lower_to_exact_squared_inequalities() {
     ));
 }
 
+/// Negative or inverted bounds, an unbounded measurement, and a stale point
+/// each produce their own diagnostic row with no executable constraint.
 #[test]
 fn sketch_point_distance_ranges_report_invalid_empty_and_stale_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4871,6 +4877,8 @@ fn sketch_point_distance_ranges_report_invalid_empty_and_stale_inputs() {
     );
 }
 
+/// Two translated 3–4–5 segments and equal radii certify equality. A segment
+/// of length two and a radius of seven violate their respective rows.
 #[test]
 fn sketch_equal_length_and_radius_relations_lower_to_exact_rows() {
     let mut sketch = SketchSolveProblem::new();
