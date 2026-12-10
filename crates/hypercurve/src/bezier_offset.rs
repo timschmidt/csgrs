@@ -5352,7 +5352,9 @@ struct BezierAlgebraicChordIndependentSupport2 {
 /// Prepared independent-field predicate data for one retained chord.
 #[derive(Debug)]
 pub(crate) struct BezierAlgebraicChordAlgebraicRay2 {
+    /// Selected image at the start of the supporting chord.
     start: RationalBezierAlgebraicPointImage2,
+    /// Selected image at the end, possibly over a different root.
     end: RationalBezierAlgebraicPointImage2,
 }
 
@@ -5383,21 +5385,31 @@ struct BezierParallelAlgebraicIncidenceSystem2 {
 /// (and an unsupported exact/exact normalization) for represented chords.
 #[derive(Debug)]
 enum BezierAlgebraicChordSupportPredicate2 {
+    /// Use the represented endpoints of the original supporting segment.
     Exact {
+        /// Finite chord whose orientation and inherited policy govern the query.
         chord: BezierAlgebraicChord2,
+        /// Represented line in the retained support direction.
         line: LineSeg2,
     },
+    /// Compare selected point images using the endpoint evaluators.
     Algebraic {
+        /// Finite chord whose orientation and inherited policy govern the query.
         chord: BezierAlgebraicChord2,
+        /// Original support endpoints in their selected algebraic fields.
         ray: BezierAlgebraicChordAlgebraicRay2,
     },
+    /// A construction-certified direction determines the supporting line.
     CertifiedTangent {
+        /// Finite chord whose orientation and inherited policy govern the query.
         chord: BezierAlgebraicChord2,
     },
     /// General exact fallback for endpoint carriers that deliberately do not
-    /// flatten into one algebraic field. Strict interval refinement decides
-    /// every nonzero side; equality remains structural or policy-terminal.
+    /// flatten into one algebraic field. Refinement can separate a nonzero
+    /// determinant within the active limit. Equality needs a separate proof or
+    /// a permitted policy terminal.
     RefinedEndpoint {
+        /// Finite chord whose orientation and inherited policy govern the query.
         chord: BezierAlgebraicChord2,
     },
 }
@@ -13118,6 +13130,8 @@ pub(crate) fn algebraic_chord_points_linear_order(
     }
 }
 
+/// Recover the image's selected algebraic parameter to embed constant coordinates.
+/// A represented scalar alone cannot supply this evaluator's parameter field.
 fn algebraic_chord_image_parameter(
     image: &RationalBezierAlgebraicPointImage2,
     policy: &CurveContext,
@@ -13141,36 +13155,20 @@ fn algebraic_chord_image_parameter(
     )
 }
 
+/// Prepare two algebraic endpoint images, embedding a represented endpoint
+/// over its partner's selected parameter if needed. Composite points and
+/// pairs of represented endpoints use other support evaluators.
 fn algebraic_chord_endpoint_images(
     start: &CurvePoint2,
     end: &CurvePoint2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<[RationalBezierAlgebraicPointImage2; 2]>> {
-    if matches!(
-        start,
-        CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-            | CurvePoint2(
-                CurvePointData2::Similarity(_)
-                    | CurvePointData2::Endpoint(_)
-                    | CurvePointData2::Polynomial(_)
-            )
-    ) || matches!(
-        end,
-        CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-            | CurvePoint2(
-                CurvePointData2::Similarity(_)
-                    | CurvePointData2::Endpoint(_)
-                    | CurvePointData2::Polynomial(_)
-            )
-    ) {
+    if ![start, end].iter().all(|point| {
+        matches!(
+            point.0,
+            CurvePointData2::Exact(_) | CurvePointData2::Algebraic(_)
+        )
+    }) {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     }
     let normalized = |point: &CurvePoint2| match point {
@@ -13220,6 +13218,7 @@ fn algebraic_chord_endpoint_images(
 }
 
 impl BezierAlgebraicChordAlgebraicRay2 {
+    /// Embed represented coordinates as constants over the selected start parameter.
     fn exact_point_image(
         &self,
         point: &Point2,
@@ -13231,6 +13230,7 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         )))
     }
 
+    /// Prepare endpoint predicates in traversal order, propagating the first unresolved evaluator.
     fn endpoint_predicates<'a>(
         &'a self,
         policy: &CurveContext,
@@ -13240,6 +13240,7 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         Ok(Classification::Decided([start, end]))
     }
 
+    /// Sign the projection of each endpoint minus the query onto the supplied side vector.
     pub(crate) fn endpoint_side_signs(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13259,6 +13260,7 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         Ok(Classification::Decided([start, end]))
     }
 
+    /// Check closed-segment membership after embedding the represented query.
     pub(crate) fn contains_exact_point(
         &self,
         point: &Point2,
@@ -13269,6 +13271,8 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         self.contains_point(&point, policy)
     }
 
+    /// Require zero oriented area and an inclusive coordinate between the endpoints.
+    /// Use the x coordinate when the endpoints differ in x, otherwise use y.
     pub(crate) fn contains_point(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13310,6 +13314,7 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         )))
     }
 
+    /// Embed the ray origin and count this segment’s oriented crossing.
     pub(crate) fn forward_ray_winding_delta_from_exact(
         &self,
         point: &Point2,
@@ -13322,6 +13327,9 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         self.forward_ray_winding_delta(&point, direction_x, direction_y, policy)
     }
 
+    /// Count a half-open crossing of the ray in the supplied nonzero direction.
+    /// Opposite sides and traversal determine the signed contribution. A query
+    /// on the segment reports boundary uncertainty.
     pub(crate) fn forward_ray_winding_delta(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13381,19 +13389,27 @@ impl BezierAlgebraicChordAlgebraicRay2 {
 }
 
 impl BezierAlgebraicChordSupportPredicate2 {
+    /// Select the support evaluator for this chord, retaining its traversal for
+    /// later queries. A reached work limit prevents publishing a prepared proof.
     fn try_new(
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         chord.validate_policy(policy)?;
+        decided!(
+            crate::policy::classification_after_work(Classification::Decided(())),
+            Ok
+        );
         let support = chord.retained_support();
         if let Some(line) = support.exact_line() {
-            return Ok(Classification::Decided(Self::Exact {
-                chord: chord.clone(),
-                line,
-            }));
+            return Ok(crate::policy::classification_after_work(
+                Classification::Decided(Self::Exact {
+                    chord: chord.clone(),
+                    line,
+                }),
+            ));
         }
-        match support.algebraic_ray_evaluator(policy)? {
+        match crate::policy::classification_after_work(support.algebraic_ray_evaluator(policy)?) {
             Classification::Decided(ray) => Ok(Classification::Decided(Self::Algebraic {
                 chord: chord.clone(),
                 ray,
@@ -13414,6 +13430,8 @@ impl BezierAlgebraicChordSupportPredicate2 {
         }
     }
 
+    /// Classify the query on the infinite supporting line in chord traversal
+    /// order. Consume inherited certainty even for a shared endpoint.
     fn oriented_side(
         &self,
         point: &CurvePoint2,
@@ -13425,6 +13443,26 @@ impl BezierAlgebraicChordSupportPredicate2 {
             | Self::CertifiedTangent { chord }
             | Self::RefinedEndpoint { chord } => chord,
         };
+        support_chord.validate_policy(policy)?;
+        decided!(
+            crate::policy::classification_after_work(
+                policy.consume_retained_policy(support_chord.data.policy)
+            ),
+            Ok
+        );
+        self.classify_on_support(support_chord, point, policy)
+            .map(crate::policy::classification_after_work)
+    }
+
+    /// Try retained incidence and determinant proofs before the evaluator's
+    /// point-specific fallback. An ordinary decline permits another proof.
+    fn classify_on_support(
+        &self,
+        support_chord: &BezierAlgebraicChord2,
+        point: &CurvePoint2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<crate::classify::LineSide>> {
+        use crate::policy::optional_predicate;
         if [support_chord.start(), support_chord.end()]
             .into_iter()
             .any(|endpoint| point.shares_storage(endpoint))
@@ -13434,21 +13472,18 @@ impl BezierAlgebraicChordSupportPredicate2 {
         // Selected point maps can share a joint field even when no individual
         // Cartesian coordinate has been materialized. Use the same determinant
         // authority for chord incidence and circular-arc winding.
-        match support_chord.joint_field_oriented_side(point, policy)? {
-            decided @ Classification::Decided(_) => return Ok(decided),
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
-            }
-            Classification::Uncertain(_) => {}
+        if let Some(side) = decided!(
+            optional_predicate(support_chord.joint_field_oriented_side(point, policy)?),
+            Ok
+        ) {
+            return Ok(Classification::Decided(side));
         }
         if let Some(side) = support_chord.retained_procedural_point_side(point, policy)? {
             return Ok(Classification::Decided(side));
         }
         if let Some(direction) = support_chord.certified_axis_direction()
-            && let Some(decided @ Classification::Decided(_)) =
-                support_chord.axis_oriented_side(point, direction, policy)
+            && let Some(side) = support_chord.axis_oriented_side(point, direction, policy)
+            && let Some(side) = decided!(optional_predicate(side), Ok)
         {
             // A retained cardinal support reduces oriented area to one exact
             // coordinate comparison. It is a stronger and smaller authority
@@ -13461,7 +13496,7 @@ impl BezierAlgebraicChordSupportPredicate2 {
                 "algebraic-chord-side-kernel",
                 "cardinal-coordinate-precedence",
             );
-            return Ok(decided);
+            return Ok(Classification::Decided(side));
         }
         let retained_side = match point {
             CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => {
@@ -13485,9 +13520,9 @@ impl BezierAlgebraicChordSupportPredicate2 {
             ) => None,
         };
         let retained_side_was_uncertain = if let Some(side) = retained_side {
-            match side? {
-                decided @ Classification::Decided(_) => return Ok(decided),
-                Classification::Uncertain(_) => true,
+            match decided!(optional_predicate(side?), Ok) {
+                Some(side) => return Ok(Classification::Decided(side)),
+                None => true,
             }
         } else {
             false
@@ -13499,8 +13534,8 @@ impl BezierAlgebraicChordSupportPredicate2 {
         // rediscover the support that authored them.
         if support_chord.certified_unit_tangent().is_some() {
             let certified_tangent_side = support_chord.certified_tangent_side(point, policy);
-            if let side @ Classification::Decided(_) = certified_tangent_side {
-                return Ok(side);
+            if let Some(side) = decided!(optional_predicate(certified_tangent_side), Ok) {
+                return Ok(Classification::Decided(side));
             }
         }
         if retained_side_was_uncertain {
@@ -13548,44 +13583,27 @@ impl BezierAlgebraicChordSupportPredicate2 {
                 }
             },
             Self::Algebraic { chord, ray } => {
-                if let CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) = point {
-                    return point.oriented_side_to_chord(chord, policy);
-                }
-                if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = point {
-                    return point.oriented_side_to_chord(chord, policy);
-                }
-                if let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) = point {
-                    return point.oriented_side_to_chord(chord, policy);
-                }
-                if matches!(
-                    point,
-                    CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-                        | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-                        | CurvePoint2(
-                            CurvePointData2::Similarity(_)
-                                | CurvePointData2::Endpoint(_)
-                                | CurvePointData2::Polynomial(_)
-                        )
-                ) {
-                    return chord.oriented_side_by_refinement(point, policy);
-                }
-                let point = match point {
-                    CurvePoint2(CurvePointData2::Exact(point)) => {
+                let point = match &point.0 {
+                    CurvePointData2::Exact(point) => {
                         decided!(ray.exact_point_image(point, policy)?, Ok)
                     }
-                    CurvePoint2(CurvePointData2::Algebraic(point)) => point.clone(),
-                    CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-                    | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-                    | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-                    | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-                    | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-                    | CurvePoint2(
-                        CurvePointData2::Similarity(_)
-                        | CurvePointData2::Endpoint(_)
-                        | CurvePointData2::Polynomial(_)
-                        | CurvePointData2::RationalImage(_),
-                    ) => {
-                        unreachable!("correlated chord points return before image normalization")
+                    CurvePointData2::Algebraic(point) => point.clone(),
+                    CurvePointData2::AlgebraicChordPair(point) => {
+                        return point.oriented_side_to_chord(chord, policy);
+                    }
+                    CurvePointData2::AlgebraicCuspChord(point) => {
+                        return point.oriented_side_to_chord(chord, policy);
+                    }
+                    CurvePointData2::AlgebraicCuspChordDerived(point) => {
+                        return point.oriented_side_to_chord(chord, policy);
+                    }
+                    CurvePointData2::AlgebraicChordParallel(_)
+                    | CurvePointData2::AnalyticParallel(_)
+                    | CurvePointData2::Similarity(_)
+                    | CurvePointData2::Endpoint(_)
+                    | CurvePointData2::Polynomial(_)
+                    | CurvePointData2::RationalImage(_) => {
+                        return chord.oriented_side_by_refinement(point, policy);
                     }
                 };
                 let point = decided!(point.predicate_evaluator(policy)?, Ok);

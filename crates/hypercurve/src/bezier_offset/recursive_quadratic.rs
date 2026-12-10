@@ -1404,6 +1404,9 @@ pub(super) fn represented_projective_evidence_points(
     Ok(Classification::Decided(Some(imported)))
 }
 
+/// Evaluate ascending power coefficients at n/d after multiplying through by dᵏ,
+/// where k is the last coefficient index. The empty polynomial and a failed
+/// field lift or arithmetic operation decline this representation.
 pub(super) fn recursive_projective_polynomial_value(
     coefficients: &[RecursiveQuadraticValue],
     scalar: &RecursiveQuadraticProjectiveScalar,
@@ -1451,14 +1454,14 @@ pub(super) fn recursive_projective_bivariate_first_parameter_polynomial(
         .collect()
 }
 
-/// Proves that a quadratic has two distinct real roots from exact interval-
-/// separated values in its unit domain. A strict sign change is sufficient
-/// for a positive discriminant by continuity; failure to find one is only a
-/// declined fast certificate and leaves the complete discriminant sign path
-/// authoritative.
+/// A unique simple unit-interval root of an incidence polynomial of degree
+/// at most two. Opposite endpoint signs force exactly one crossing, including
+/// when the nominal quadratic has degree one.
 #[derive(Clone, Debug)]
 pub(super) struct BezierRecursiveQuadraticUnitCrossing2 {
+    /// Strict sign of the incidence polynomial at zero.
     pub(super) start_sign: RealSign,
+    /// Strict sign at one, also the derivative sign at the crossing.
     pub(super) end_sign: RealSign,
     /// Present only when the quadratic orientation separated under a small
     /// bounded filter.  Opposite endpoint signs already prove one unique,
@@ -1466,10 +1469,15 @@ pub(super) struct BezierRecursiveQuadraticUnitCrossing2 {
     /// require expanding a deep retained field merely to orient its leading
     /// coefficient.
     pub(super) leading_sign: Option<RealSign>,
+    /// Lower bracket endpoint, equal to the upper endpoint for a proved exact root.
     pub(super) lower: Real,
+    /// Upper bracket endpoint after optional certified bisection.
     pub(super) upper: Real,
 }
 
+/// Try the endpoint sign witness for three ascending power coefficients.
+/// At most twelve midpoint signs tighten the bracket. An unavailable midpoint
+/// sign leaves the last certified bracket usable.
 pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
     field: &RecursiveQuadraticField,
     coefficients: &[RecursiveQuadraticValue],

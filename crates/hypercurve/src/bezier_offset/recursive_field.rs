@@ -2924,6 +2924,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
 }
 
 impl BezierRecursiveProjectiveChordRationalSystem2 {
+    /// Isolate incidence roots in the finite source range. Divide out certified
+    /// unit endpoints and a representable, distinct caller-owned contact before
+    /// isolation. Reinsert each certified endpoint once. Factoring invalidates
+    /// the original polynomial's crossing bracket.
     pub(super) fn parameters(
         &self,
         range: &CurveParameterRange2,
@@ -3051,26 +3055,31 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
     /// A common-sign rational subcurve is contained by its exact homogeneous
     /// Bernstein hull. Disjoint hull/endpoint intervals are authoritative;
     /// overlapping intervals deliberately decline to the complete recursive
-    /// projective predicate.
+    /// projective predicate. A storage refusal or exhausted work scope stops
+    /// clipping before an order or fallback can be published.
     pub(super) fn parameter_hull_axis_order(
         &self,
         source: &RationalBezier2,
         parameter: &CurveParameter2,
         endpoint: &BezierRecursiveQuadraticProjectivePoint2,
         axis: Axis2,
-    ) -> CurveResult<Option<std::cmp::Ordering>> {
-        let Some(parameter) = parameter.as_recursive_projective() else {
-            return Ok(None);
+    ) -> CurveResult<Classification<Option<std::cmp::Ordering>>> {
+        use crate::policy::{classification_after_work, optional_predicate};
+        let candidate =
+            classification_after_work(Classification::Decided(parameter.as_recursive_projective()));
+        let Some(parameter) = decided!(candidate, Ok) else {
+            return Ok(Classification::Decided(None));
         };
         let (lower, upper) = parameter.isolating_bounds();
         let strict = &CurveContext::STRICT;
-        let source = match source.subcurve_between_exact_with_policy(lower, upper, strict)? {
-            Classification::Decided(source) => source,
-            Classification::Uncertain(_) => return Ok(None),
+        let restricted = source.subcurve_between_exact_with_policy(lower, upper, strict)?;
+        let Some(source) = decided!(optional_predicate(restricted), Ok) else {
+            return Ok(Classification::Decided(None));
         };
-        let source_bounds = match source.certified_bounds_classified() {
-            Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(source_bounds) =
+            decided!(optional_predicate(source.certified_bounds_classified()), Ok)
+        else {
+            return Ok(Classification::Decided(None));
         };
         let source_interval = real_interval_from_axis(&source_bounds, axis);
         let endpoint_numerator = match axis {
@@ -3078,7 +3087,7 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             Axis2::Y => &endpoint.y,
         };
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128] {
-            let Some(endpoint_interval) =
+            let endpoint_interval =
                 endpoint_numerator
                     .interval(refinement_steps)
                     .and_then(|numerator| {
@@ -3086,8 +3095,11 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                             .denominator
                             .interval(refinement_steps)
                             .and_then(|denominator| numerator.divide(&denominator))
-                    })
-            else {
+                    });
+            let Some(endpoint_interval) = decided!(
+                classification_after_work(Classification::Decided(endpoint_interval)),
+                Ok
+            ) else {
                 continue;
             };
             if compare_reals(&source_interval.upper, &endpoint_interval.lower, strict)
@@ -3099,7 +3111,9 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                     "recursive-projective-axis-order",
                     "source-parameter-hull",
                 );
-                return Ok(Some(std::cmp::Ordering::Less));
+                return Ok(classification_after_work(Classification::Decided(Some(
+                    std::cmp::Ordering::Less,
+                ))));
             }
             if compare_reals(&endpoint_interval.upper, &source_interval.lower, strict)
                 == Some(std::cmp::Ordering::Less)
@@ -3110,10 +3124,12 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                     "recursive-projective-axis-order",
                     "source-parameter-hull",
                 );
-                return Ok(Some(std::cmp::Ordering::Greater));
+                return Ok(classification_after_work(Classification::Decided(Some(
+                    std::cmp::Ordering::Greater,
+                ))));
             }
         }
-        Ok(None)
+        Ok(classification_after_work(Classification::Decided(None)))
     }
 
     /// Compares a direct quadratic-incidence contact to an endpoint when the
@@ -3245,6 +3261,7 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
 }
 
 impl BezierRecursiveProjectiveParameter2 {
+    /// Borrow the retained affine point expression when it identifies this selected scalar.
     pub(crate) fn affine_form_source(&self) -> Option<&crate::CurvePointAffineForm2> {
         match self.data.identity.as_deref() {
             Some(BezierRecursiveProjectiveParameterIdentity2::AffineForm(form)) => Some(form),
@@ -3252,6 +3269,8 @@ impl BezierRecursiveProjectiveParameter2 {
         }
     }
 
+    /// Attach a canonical source expression while sharing the existing authority
+    /// and projection cache and retaining the current isolator, branch and policy.
     pub(super) fn with_affine_form_identity(self, form: crate::CurvePointAffineForm2) -> Self {
         let form = super::affine_form::canonical_affine_form_definition(form);
         Self {
@@ -3269,6 +3288,7 @@ impl BezierRecursiveProjectiveParameter2 {
             }),
         }
     }
+    /// Borrow a stored field numerator and denominator when the selected value uses that representation.
     pub(super) fn projective_scalar(&self) -> Option<&RecursiveQuadraticProjectiveScalar> {
         match &self.data.authority {
             BezierRecursiveProjectiveParameterAuthority2::Projective(scalar) => Some(scalar),
@@ -3277,6 +3297,7 @@ impl BezierRecursiveProjectiveParameter2 {
         }
     }
 
+    /// Borrow the monotone incidence bracket and its parameter map when available.
     pub(super) fn monotone_authority(&self) -> Option<&BezierRecursiveMonotoneParameter2> {
         match &self.data.authority {
             BezierRecursiveProjectiveParameterAuthority2::Projective(_)
@@ -3285,6 +3306,7 @@ impl BezierRecursiveProjectiveParameter2 {
         }
     }
 
+    /// Borrow the shared defining polynomial for a root selected by a local isolator.
     pub(super) fn polynomial_authority(
         &self,
     ) -> Option<&Arc<BezierRecursivePolynomialParameterAuthority2>> {
@@ -3297,6 +3319,9 @@ impl BezierRecursiveProjectiveParameter2 {
         }
     }
 
+    /// Read or prove the strict-policy sign of the defining polynomial at the
+    /// selected bracket endpoint (zero for lower, one for upper). The caller supplies
+    /// a polynomial authority. Only a decided sign is cached.
     pub(super) fn polynomial_endpoint_sign(
         &self,
         endpoint: usize,
@@ -3321,6 +3346,8 @@ impl BezierRecursiveProjectiveParameter2 {
         Ok(result)
     }
 
+    /// Certify identity from a shared defining authority and nested isolators.
+    /// Independent authorities or an unproved containment decline this shortcut.
     pub(super) fn shares_polynomial_root(&self, other: &Self) -> bool {
         let (Some(first), Some(second)) =
             (self.polynomial_authority(), other.polynomial_authority())
@@ -3342,6 +3369,9 @@ impl BezierRecursiveProjectiveParameter2 {
         contains(self, other) || contains(other, self)
     }
 
+    /// Retain a caller-certified monotone incidence interval with its original
+    /// chord, parallel and identity parameter map. Require strictly ordered bounds
+    /// and opposite nonzero endpoint signs before allocating the shared refinement state.
     pub(super) fn new_monotone(
         system: Arc<BezierRecursiveProjectiveChordParallelSystem2>,
         side_chord: BezierAlgebraicChord2,
@@ -3398,6 +3428,8 @@ impl BezierRecursiveProjectiveParameter2 {
         }))
     }
 
+    /// Enclose the mapped monotone root using its current source refinement.
+    /// An unresolved image bound returns sign uncertainty.
     pub(super) fn from_mapped_monotone(
         authority: BezierRecursiveMonotoneParameter2,
         policy: &CurveContext,

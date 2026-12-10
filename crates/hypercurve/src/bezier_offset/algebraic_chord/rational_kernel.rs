@@ -460,7 +460,7 @@ impl BezierAlgebraicChord2 {
                     "algebraic-chord-rational-blocker",
                     $stage,
                 );
-                return Ok(Classification::Uncertain($reason));
+                return Ok(crate::policy::classification_after_work(Classification::Uncertain($reason)));
             }};
         }
         let system = match self.recursive_projective_rational_system(source, policy)? {
@@ -509,42 +509,27 @@ impl BezierAlgebraicChord2 {
         {
             (strict_unit_crossing, false)
         } else {
+            use crate::policy::{classification_after_work, optional_predicate};
             let geometric_crossing = policy.bounded_exact_predicate_pass(|| -> CurveResult<
-                (Option<BezierRecursiveQuadraticUnitCrossing2>, bool),
+                Classification<(Option<BezierRecursiveQuadraticUnitCrossing2>, bool)>,
             > {
                 let (predicate_chord, predicate_reversed) = self.smallest_incidence_support();
-                let predicate = match BezierAlgebraicChordSupportPredicate2::try_new(
-                    predicate_chord,
-                    policy,
-                )? {
-                    Classification::Decided(predicate) => predicate,
-                    Classification::Uncertain(_reason) => {
-                        #[cfg(test)]
-                        if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
-                            eprintln!(
-                                "algebraic chord/rational geometric crossing stage=predicate reason={_reason:?}"
-                            );
-                        }
-                        return Ok((None, false));
-                    }
+                let no_proof = Classification::Decided((None, false));
+                let Some(predicate) = decided!(optional_predicate(
+                    BezierAlgebraicChordSupportPredicate2::try_new(predicate_chord, policy)?
+                ), Ok) else {
+                    return Ok(no_proof);
                 };
-                let point_side = |point: Point2| -> CurveResult<Option<RealSign>> {
-                    let point = CurvePoint2::from(point);
-                    Ok(match predicate.oriented_side(&point, policy)? {
-                        Classification::Decided(crate::classify::LineSide::Left) => {
-                            Some(RealSign::Positive)
-                        }
-                        Classification::Decided(crate::classify::LineSide::Right) => {
-                            Some(RealSign::Negative)
-                        }
-                        Classification::Decided(crate::classify::LineSide::On) => {
-                            Some(RealSign::Zero)
-                        }
-                        Classification::Uncertain(_) => None,
-                    })
+                let point_side = |point: Point2| -> CurveResult<Classification<Option<RealSign>>> {
+                    let side = predicate.oriented_side(&CurvePoint2::from(point), policy)?;
+                    Ok(optional_predicate(side.map(|side| match side {
+                        crate::classify::LineSide::Left => RealSign::Positive,
+                        crate::classify::LineSide::Right => RealSign::Negative,
+                        crate::classify::LineSide::On => RealSign::Zero,
+                    })))
                 };
-                let start_side = point_side(source.start().clone())?;
-                let end_side = point_side(source.end().clone())?;
+                let start_side = decided!(point_side(source.start().clone())?, Ok);
+                let end_side = decided!(point_side(source.end().clone())?, Ok);
                 // A finite endpoint on the supporting line is an incidence
                 // root regardless of the other endpoint's sign or the signs
                 // of the homogeneous controls. Mixed-weight major conics
@@ -557,7 +542,7 @@ impl BezierAlgebraicChord2 {
                     system.source_weight_sign,
                     system.tangent_from_incidence_derivative_sign,
                 ) else {
-                    return Ok((None, false));
+                    return Ok(no_proof);
                 };
                 let incidence_factor = product_sign(
                     product_sign(weight_sign, side_to_incidence_sign),
@@ -567,8 +552,8 @@ impl BezierAlgebraicChord2 {
                         RealSign::Positive
                     },
                 );
-                let point_sign = |point: Point2| -> CurveResult<Option<RealSign>> {
-                    Ok(point_side(point)?.map(|side| product_sign(incidence_factor, side)))
+                let point_sign = |point: Point2| -> CurveResult<Classification<Option<RealSign>>> {
+                    Ok(point_side(point)?.map(|side| side.map(|s| product_sign(incidence_factor, s))))
                 };
                 let start_sign = start_side.map(|side| product_sign(incidence_factor, side));
                 let end_sign = end_side.map(|side| product_sign(incidence_factor, side));
@@ -579,7 +564,7 @@ impl BezierAlgebraicChord2 {
                     );
                 }
                 let (Some(start_sign), Some(end_sign)) = (start_sign, end_sign) else {
-                    return Ok((None, false));
+                    return Ok(no_proof);
                 };
                 // Opposite endpoint signs prove one unit root only when the
                 // incidence has degree at most two. Higher-degree curves can
@@ -592,10 +577,10 @@ impl BezierAlgebraicChord2 {
                     let mut lower_sign = start_sign;
                     for _ in 0..12 {
                         let midpoint = ((&lower + &upper) / Real::from(2_i8))?;
-                        let Ok(point) = source.point_at_with_policy(&midpoint, policy) else {
+                        let Some(point) = decided!(optional_predicate(source.point_at_classified(&midpoint, policy)), Ok) else {
                             break;
                         };
-                        let Some(midpoint_sign) = point_sign(point)? else {
+                        let Some(midpoint_sign) = decided!(point_sign(point)?, Ok) else {
                             break;
                         };
                         match midpoint_sign {
@@ -617,7 +602,7 @@ impl BezierAlgebraicChord2 {
                         "algebraic-chord-rational-crossing",
                         "geometric-endpoint-sides",
                     );
-                    return Ok((
+                    return Ok(Classification::Decided((
                         Some(BezierRecursiveQuadraticUnitCrossing2 {
                             start_sign,
                             end_sign,
@@ -626,22 +611,28 @@ impl BezierAlgebraicChord2 {
                             upper,
                         }),
                         false,
-                    ));
+                    )));
                 }
                 let uniform_control_sign = match (start_sign, end_sign) {
                     (RealSign::Positive, RealSign::Positive) => RealSign::Positive,
                     (RealSign::Negative, RealSign::Negative) => RealSign::Negative,
-                    _ => return Ok((None, false)),
+                    _ => return Ok(no_proof),
                 };
+                // A pole-free denominator can still have Bernstein weights of
+                // opposite signs. A common strict sign certifies that the
+                // affine control hull encloses the rational image.
+                if decided!(optional_predicate(source.control_weight_sign()), Ok).is_none() {
+                    return Ok(no_proof);
+                }
                 let mut control_hull_is_disjoint = true;
-                let Some(controls) = source.affine_control_points() else { return Ok((None, false)); };
+                let Some(controls) = source.affine_control_points() else { return Ok(no_proof); };
                 let interior_control_count = controls.len().saturating_sub(2);
                 for (_index, control) in controls.iter()
                     .enumerate()
                     .skip(1)
                     .take(interior_control_count)
                 {
-                    let sign = point_sign(control.clone())?;
+                    let sign = decided!(point_sign(control.clone())?, Ok);
                     #[cfg(test)]
                     if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
                         eprintln!(
@@ -668,10 +659,11 @@ impl BezierAlgebraicChord2 {
                         "algebraic-chord-rational-crossing",
                         "geometric-control-hull-disjoint",
                     );
-                    return Ok((None, true));
+                    return Ok(Classification::Decided((None, true)));
                 }
-                Ok((None, false))
+                Ok(no_proof)
             })?;
+            let geometric_crossing = decided!(classification_after_work(geometric_crossing), Ok);
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
                 eprintln!(
@@ -712,16 +704,22 @@ impl BezierAlgebraicChord2 {
                 "algebraic chord/rational stage=collinearity-complete result={identically_zero:?}"
             );
         }
-        if matches!(identically_zero, Classification::Decided(true)) {
+        if decided!(crate::policy::optional_predicate(identically_zero), Ok) == Some(true) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
                 "algebraic-chord-rational-kernel",
                 "collinear-before-projection",
             );
-            return Ok(self
-                .collinear_rational_intersections(source, range, excluded_source_parameter, policy)?
-                .map(Some));
+            let intersections = self.collinear_rational_intersections(
+                source,
+                range,
+                excluded_source_parameter,
+                policy,
+            )?;
+            return Ok(crate::policy::classification_after_work(
+                intersections.map(Some),
+            ));
         }
         let (candidates, strict_unit_crossing) = match system.parameters(
             range,
@@ -759,28 +757,27 @@ impl BezierAlgebraicChord2 {
                 }
             }
             let parameter_order = |endpoint: &BezierRecursiveQuadraticProjectivePoint2| ->
-             CurveResult<Option<std::cmp::Ordering>> {
-                if let Some(crossing) = strict_unit_crossing.as_ref()
-                    && let Some(order) = system.affine_parameter_axis_order(
+             CurveResult<Classification<Option<std::cmp::Ordering>>> {
+                if let Some(crossing) = strict_unit_crossing.as_ref() {
+                    let affine = system.affine_parameter_axis_order(
                         endpoint,
                         self.data.parameter_axis.axis,
                         crossing,
-                    )
-                {
-                    return Ok(Some(order));
+                    );
+                    let affine = crate::policy::classification_after_work(Classification::Decided(affine));
+                    if !matches!(affine, Classification::Decided(None)) {
+                        return Ok(affine);
+                    }
                 }
-                if unit_domain && let Some(order) = system.parameter_hull_axis_order(
-                    source,
-                    &candidate,
-                    endpoint,
-                    self.data.parameter_axis.axis,
-                )? {
-                    return Ok(Some(order));
+                if unit_domain {
+                    return system.parameter_hull_axis_order(
+                        source, &candidate, endpoint, self.data.parameter_axis.axis,
+                    );
                 }
-                Ok(None)
+                Ok(Classification::Decided(None))
             };
             let start_parameter_order = match system.start.as_ref() {
-                Some(start) => parameter_order(start)?,
+                Some(start) => decided!(parameter_order(start)?, Ok),
                 None => None,
             };
             #[cfg(test)]
@@ -790,7 +787,7 @@ impl BezierAlgebraicChord2 {
                 );
             }
             let end_parameter_order = match system.end.as_ref() {
-                Some(end) => parameter_order(end)?,
+                Some(end) => decided!(parameter_order(end)?, Ok),
                 None => None,
             };
             #[cfg(test)]
@@ -991,9 +988,11 @@ impl BezierAlgebraicChord2 {
             "algebraic-chord-rational-kernel",
             "recursive-projective",
         );
-        Ok(Classification::Decided(Some(
-            BezierAlgebraicChordRationalIntersections2::Contacts(contacts),
-        )))
+        Ok(crate::policy::classification_after_work(
+            Classification::Decided(Some(BezierAlgebraicChordRationalIntersections2::Contacts(
+                contacts,
+            ))),
+        ))
     }
 
     /// Discharges a caller-owned endpoint contact on a pole-free conic span.

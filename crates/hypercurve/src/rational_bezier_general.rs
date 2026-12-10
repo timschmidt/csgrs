@@ -1569,6 +1569,7 @@ impl RationalBezier2 {
         self
     }
 
+    /// Lift affine controls into an existing source lineage without a construction-supplied line witness.
     fn try_new_with_lineage(
         control_points: Vec<Point2>,
         weights: Vec<Real>,
@@ -1577,6 +1578,9 @@ impl RationalBezier2 {
         Self::try_new_with_lineage_and_exact_line_image(control_points, weights, lineage, None)
     }
 
+    /// Require at least two controls, a matching weight per point, and no known zero
+    /// weight. Store the affine net beside its homogeneous image. Interior poles
+    /// depend on the denominator polynomial and are checked at use.
     fn try_new_with_lineage_and_exact_line_image(
         control_points: Vec<Point2>,
         weights: Vec<Real>,
@@ -1645,6 +1649,8 @@ impl RationalBezier2 {
         )
     }
 
+    /// Install the validated projective net, finite endpoints and source relation.
+    /// Clones share the same initially empty projection, derivative and elevation caches.
     fn from_validated_homogeneous(
         homogeneous_controls: Vec<HomogeneousControl2>,
         endpoints: [Point2; 2],
@@ -1679,6 +1685,9 @@ impl RationalBezier2 {
     ///
     /// This optional view is cached independently of the homogeneous geometry.
     /// Its absence does not constrain evaluation, splitting or representation.
+    /// A common strict sign for all weights certifies that the curve stays in
+    /// the convex hull on the unit interval. With mixed weights a pole-free
+    /// curve can leave this hull.
     pub fn affine_control_points(&self) -> Option<&[Point2]> {
         if let Some(points) = self.data.affine_control_points.get() {
             return Some(points);
@@ -1698,10 +1707,13 @@ impl RationalBezier2 {
         self.data.affine_control_points.get().map(Vec::as_slice)
     }
 
+    /// Borrow the line whose normalized affine parameterization was preserved by construction.
     pub(crate) fn retained_exact_line_image(&self) -> Option<&LineSeg2> {
         self.data.exact_line_image.as_ref()
     }
 
+    /// Reuse a retained line or recognize a unit-weight segment, including a quadratic
+    /// with the exact midpoint control. Collinearity alone does not establish this parameter map.
     pub(crate) fn exact_linear_parameterization_line(&self) -> Option<LineSeg2> {
         if let Some(line) = self.retained_exact_line_image() {
             return Some(line.clone());
@@ -1793,6 +1805,8 @@ impl RationalBezier2 {
         retained[elevation_count - 1].clone()
     }
 
+    /// Elevate the homogeneous net by one degree and carry its endpoints, parameter
+    /// lineage and any line witness into the successor owned by the elevation cache.
     fn elevate_once_uncached(&self) -> ExactCurveResult<Self> {
         let homogeneous =
             elevate_homogeneous_controls_once(self.homogeneous_controls()).map_err(|cause| {
@@ -1820,11 +1834,13 @@ impl RationalBezier2 {
         &self.data.endpoints[1]
     }
 
-    /// Evaluates this curve from its clone-shared homogeneous power basis.
+    /// Evaluate a finite point on the closed unit interval. The endpoints reuse
+    /// their stored coordinates. Interior queries use the shared power basis
+    /// where available. For high degrees, a first point query can evaluate
+    /// the Bernstein net directly to avoid expanding the powers.
     ///
-    /// The basis is constructed exactly once from the Bernstein controls. Horner
-    /// evaluation then avoids allocating and mutating a de Casteljau work vector
-    /// on every repeated point query.
+    /// An unresolved domain or projection returns the evaluation blocker,
+    /// including a zero homogeneous denominator at the requested parameter.
     pub fn point_at(&self, parameter: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_with_policy(parameter, &crate::policy::principal_context())
     }
@@ -1845,6 +1861,8 @@ impl RationalBezier2 {
         }
     }
 
+    /// Evaluate a finite point after certifying membership in the closed unit
+    /// interval. Preserve the projection classification for points inside it.
     pub(crate) fn point_at_classified(
         &self,
         parameter: &Real,
@@ -1899,6 +1917,9 @@ impl RationalBezier2 {
         )
     }
 
+    /// Accumulate homogeneous controls by the consecutive Bernstein basis ratio.
+    /// An unresolved division uses de Casteljau interpolation. Projection and its pole
+    /// check belong to the caller.
     fn homogeneous_bernstein_value(
         &self,
         parameter: &Real,
@@ -1942,6 +1963,8 @@ impl RationalBezier2 {
         Classification::Decided(value)
     }
 
+    /// Interpolate the projective net in a single work vector. The recurrence uses
+    /// quadratically many interpolations and performs no affine division.
     fn homogeneous_de_casteljau_value(
         &self,
         parameter: &Real,
@@ -1981,6 +2004,8 @@ impl RationalBezier2 {
         }
     }
 
+    /// Require a parameter in the closed unit interval before evaluating the affine
+    /// quotient derivative. An undecided domain comparison reports ordering uncertainty.
     pub(crate) fn derivative_at_classified(
         &self,
         parameter: &Real,
@@ -2063,6 +2088,8 @@ impl RationalBezier2 {
         }
     }
 
+    /// Return orders one through the requested maximum from the affine quotient jet.
+    /// An undecided domain or denominator propagates to the entire derivative request.
     pub(crate) fn derivatives_at_classified(
         &self,
         parameter: &Real,
@@ -2163,6 +2190,9 @@ impl RationalBezier2 {
         }
     }
 
+    /// Enclose the whole unit-domain image. Common-sign weights admit the affine
+    /// control hull directly. For a proved pole-free mixed-weight net, bisect in
+    /// homogeneous coordinates until each local net admits a hull and take their union.
     pub(crate) fn certified_bounds_classified(&self) -> Classification<Aabb2> {
         if matches!(self.control_weight_sign(), Classification::Decided(_))
             && let Some(points) = self.affine_control_points()
@@ -3977,6 +4007,8 @@ impl RationalBezier2 {
         })
     }
 
+    /// Certify that all Bernstein control weights are positive or all are negative.
+    /// A zero or mixed sign declines the hull certificate with `Boundary`.
     pub(crate) fn control_weight_sign(&self) -> Classification<RealSign> {
         match homogeneous_controls_common_weight_sign(self.homogeneous_controls()) {
             Classification::Decided(Some(sign)) => Classification::Decided(sign),

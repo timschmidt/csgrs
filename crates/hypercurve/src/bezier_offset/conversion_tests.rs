@@ -32545,6 +32545,303 @@ fn recursive_projective_chord_partitions_collinear_rational_images() {
     }
 }
 
+/// A mapped selected point supplies a chord endpoint or an independent side
+/// query. The roots satisfy 0 < β < α < 1, so (β,3) lies strictly left of
+/// the segment from (α,0) to (1,1).
+#[test]
+fn recursive_chord_side_accepts_rational_images_as_endpoints_and_queries() {
+    use crate::{RationalMap2, classify::LineSide, tests::decided};
+    use hypersolve::BivariatePolynomial;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let axis = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
+        ))
+        .unwrap();
+        let selected = |denominator: i8| {
+            let mut coefficients = vec![Real::zero(); 8];
+            coefficients[0] = -Real::one();
+            coefficients[7] = Real::from(denominator);
+            let BezierParameter2::Algebraic(t) = algebraic_parameter(coefficients) else {
+                panic!("the selected seventh root is irrational");
+            };
+            CurvePoint2::from(decided(
+                axis.point_at_algebraic_parameter(&t, &policy).unwrap(),
+            ))
+        };
+        let map = RationalMap2::new(
+            [
+                BivariatePolynomial::new(vec![vec![0.into()], vec![1.into()]]),
+                BivariatePolynomial::new(vec![vec![3.into(), 1.into()]]),
+            ],
+            BivariatePolynomial::new(vec![vec![1.into()]]),
+        );
+        let alpha = selected(2);
+        let mapped = selected(3)
+            .rational_image_with_policy(&map, &policy)
+            .unwrap();
+        let endpoint = pt!(1, 1).into();
+        let chord =
+            decided(BezierAlgebraicChord2::try_new(alpha.clone(), endpoint, &policy).unwrap());
+        let query = |chord: &BezierAlgebraicChord2, point: &CurvePoint2| {
+            decided(BezierAlgebraicChordSupportPredicate2::try_new(chord, &policy).unwrap())
+                .oriented_side(point, &policy)
+                .unwrap()
+        };
+        assert_eq!(
+            query(&chord, &mapped),
+            Classification::Decided(LineSide::Left)
+        );
+        let chord =
+            decided(BezierAlgebraicChord2::try_new(mapped.clone(), alpha, &policy).unwrap());
+        assert_eq!(
+            query(&chord, &mapped),
+            Classification::Decided(LineSide::On)
+        );
+        assert_eq!(
+            query(&chord.reversed(), &pt!(1, 1).into()),
+            Classification::Decided(LineSide::Right)
+        );
+    }
+}
+
+/// A prepared predicate reused in another operation must recheck the original
+/// chord's qualification even when endpoint storage proves zero incidence.
+#[test]
+fn recursive_chord_side_replays_qualified_support() {
+    use crate::{CurveCertainty, classify::LineSide, policy::resolve_certified_value};
+    let approximate = CurveContext::APPROXIMATE_512;
+    let chord = resolve_certified_value(&approximate, |policy| {
+        policy.observe_approximate_512();
+        BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            pt!(0, 0).into(),
+            pt!(2, 0).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveX,
+            policy,
+        )
+    })
+    .value;
+    let predicate = crate::tests::decided(
+        BezierAlgebraicChordSupportPredicate2::try_new(&chord, &approximate).unwrap(),
+    );
+    let side = |policy: &CurveContext| predicate.oriented_side(chord.start(), policy);
+    assert_eq!(
+        side(&CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    );
+    assert_eq!(
+        approximate
+            .strict_predicate_pass(|| side(&approximate))
+            .unwrap(),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    );
+    let outcome = resolve_certified_value(&approximate, side);
+    assert_eq!(
+        outcome.value.unwrap(),
+        Classification::Decided(LineSide::On)
+    );
+    assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
+}
+
+/// The root of 2t − 1 on a vertical line has x = 2 throughout its bracket.
+/// Both endpoint comparisons must stop in a refused scope and succeed on retry.
+#[test]
+fn recursive_chord_clipping_hull_preserves_work_refusal() {
+    use crate::tests::decided;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    use std::cmp::Ordering;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided(
+            BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(4, 0).into(), &policy).unwrap(),
+        );
+        let vertical =
+            RationalBezier2::try_new(vec![pt!(2, -1), pt!(2, 1)], vec![Real::one(); 2]).unwrap();
+        let system = decided(
+            chord
+                .recursive_projective_rational_system(&vertical, &policy)
+                .unwrap(),
+        )
+        .unwrap();
+        let root = CurveParameter2::from_recursive_projective(local_polynomial_root(
+            &system.field,
+            [-1_i8, 2]
+                .map(|c| system.field.constant(Real::from(c)).unwrap())
+                .to_vec(),
+            (r!(1 / 4), r!(3 / 4)),
+            [RealSign::Negative, RealSign::Positive],
+            &policy,
+        ));
+        for (endpoint, expected) in [
+            (system.start.as_ref().unwrap(), Ordering::Greater),
+            (system.end.as_ref().unwrap(), Ordering::Less),
+        ] {
+            let compare = || {
+                system
+                    .parameter_hull_axis_order(&vertical, &root, endpoint, Axis2::X)
+                    .unwrap()
+            };
+            let refused = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert_eq!(
+                    compare(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(compare(), Classification::Decided(Some(expected)));
+        }
+    }
+}
+
+/// A retained line and its endpoint tags answer incidence without refinement.
+/// After another query exhausts the shared budget, neither preparing its
+/// predicate nor publishing an inexpensive side decision can succeed.
+#[test]
+fn recursive_chord_side_predicate_respects_work_refusal_and_retries() {
+    use crate::classify::LineSide;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let Classification::Decided(line) =
+            BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(2, 2).into(), &policy).unwrap()
+        else {
+            panic!("distinct endpoints");
+        };
+        for chord in [line.clone(), line.reversed()] {
+            let prepare =
+                || BezierAlgebraicChordSupportPredicate2::try_new(&chord, &policy).unwrap();
+            let Classification::Decided(predicate) = prepare() else {
+                panic!("exact support");
+            };
+            let refused = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert_eq!(
+                    predicate.oriented_side(chord.start(), &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+                assert!(matches!(
+                    prepare(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let Classification::Decided(retried) = prepare() else {
+                panic!("fresh exact support");
+            };
+            for point in [chord.start(), chord.end()] {
+                assert_eq!(
+                    retried.oriented_side(point, &policy).unwrap(),
+                    Classification::Decided(LineSide::On)
+                );
+            }
+            let side = if chord.is_reversed() {
+                LineSide::Right
+            } else {
+                LineSide::Left
+            };
+            assert_eq!(
+                retried.oriented_side(&pt!(0, 1).into(), &policy).unwrap(),
+                Classification::Decided(side)
+            );
+        }
+    }
+}
+
+/// The affine controls all lie above y = 0. With weights (1, −1/2, 1),
+/// the denominator is 1 − 3t(1−t) ≥ 1/4, while the signed y numerator
+/// has two simple roots or one double root, depending on the middle height.
+#[test]
+fn recursive_chord_mixed_weights_keep_contacts_outside_the_affine_hull() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let Classification::Decided(support) =
+            BezierAlgebraicChord2::try_new(pt!(-3, 0).into(), pt!(3, 0).into(), &policy).unwrap()
+        else {
+            panic!("distinct endpoints");
+        };
+        let trimmed = support
+            .chord_between_certified_ordered_support_points(
+                pt!(-1, 0).into(),
+                pt!(2, 0).into(),
+                &policy,
+            )
+            .unwrap();
+        for scale in [Real::one(), -Real::one()] {
+            for (height, tangent) in [(r!(10 / 3), false), (r!(2), true)] {
+                let source = RationalBezier2::try_new(
+                    vec![pt!(-1, 1), Point2::new(Real::zero(), height), pt!(1, 1)],
+                    vec![scale.clone(), &scale * r!(-1 / 2), scale.clone()],
+                )
+                .unwrap();
+                for (chord, left_in_range) in [
+                    (support.clone(), true),
+                    (trimmed.clone(), false),
+                    (trimmed.reversed(), false),
+                ] {
+                    let expected = if tangent {
+                        vec![(r!(1 / 2), r!(0), RealSign::Zero)]
+                    } else {
+                        let mut roots = vec![(r!(3 / 4), r!(8 / 7), RealSign::Positive)];
+                        if left_in_range {
+                            roots.push((r!(1 / 4), r!(-8 / 7), RealSign::Negative));
+                        }
+                        roots
+                    };
+                    let result = chord
+                        .recursive_projective_rational_intersections(
+                            &source,
+                            &CurveParameterRange2::unit(),
+                            None,
+                            &policy,
+                        )
+                        .unwrap();
+                    let dispatched = chord
+                        .rational_intersections(
+                            &source,
+                            &CurveParameterRange2::unit(),
+                            None,
+                            &policy,
+                        )
+                        .unwrap()
+                        .map(Some);
+                    for result in [result, dispatched] {
+                        let Classification::Decided(Some(
+                            BezierAlgebraicChordRationalIntersections2::Contacts(contacts),
+                        )) = result
+                        else {
+                            panic!("expected isolated contacts, got {result:?}");
+                        };
+                        assert_eq!(contacts.len(), expected.len());
+                        for (t, x, sign) in &expected {
+                            let parameter = CurveParameter2::from(t.clone());
+                            let contact = contacts
+                                .iter()
+                                .find(|contact| {
+                                    contact
+                                        .other_parameter
+                                        .same_value(&parameter, &policy)
+                                        .unwrap()
+                                        == Classification::Decided(true)
+                                })
+                                .expect("the selected source parameter must occur");
+                            let point = CurvePoint2::from(Point2::new(x.clone(), Real::zero()));
+                            assert_eq!(
+                                contact.point.same_point(&point, &policy),
+                                Classification::Decided(true)
+                            );
+                            let oriented_sign = if chord.is_reversed() {
+                                product_sign(*sign, RealSign::Negative)
+                            } else {
+                                *sign
+                            };
+                            assert_eq!(contact.tangent_cross_sign, oriented_sign);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A chord between independently selected circle contacts clips a tangency,
+/// transverse crossing, endpoint hit and disjoint segment on its finite support.
 #[test]
 fn recursive_projective_chord_handles_finite_contact_multiplicities() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
