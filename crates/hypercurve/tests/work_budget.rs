@@ -328,3 +328,85 @@ fn cancellation_at_publication_cannot_escape_as_a_provisional_value() {
         assert!(!hypersolve::work_budget::is_active());
     }
 }
+
+/// Prove the denominator of 2(t−3/4)/(t−3/4) at the positive root of
+/// 2t¹⁷−1. The starting bracket straddles the pole. Each local bisection
+/// consumes one refinement, and retry on the same root gives the exact constant.
+#[test]
+fn coprime_projective_denominator_charges_local_bisections() {
+    let mut coefficients = vec![Real::zero(); 18];
+    coefficients[0] = -Real::one();
+    coefficients[17] = Real::from(2);
+    let root = BezierParameter2::Algebraic(
+        BezierAlgebraicParameter2::try_isolate(
+            BezierParameterPolynomial::try_new_power_basis(coefficients).unwrap(),
+            BezierParameterInterval::try_new(rational(1, 2), Real::one()).unwrap(),
+        )
+        .unwrap(),
+    );
+    let image = || {
+        root.projective_image(
+            &[rational(-3, 2), Real::from(2)],
+            &[rational(-3, 4), Real::one()],
+        )
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for limit in [0, 7] {
+            let denied = evaluate_with_budget(
+                policy,
+                WorkBudget {
+                    refinements: limit,
+                    promotions: 0,
+                },
+                || {
+                    assert!(matches!(image(), Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted));
+                },
+            );
+            let receipt = denied.result.unwrap_err();
+            assert_eq!(receipt.kind(), WorkKind::RootRefinement);
+            assert_eq!(
+                (receipt.limit(), receipt.used(), receipt.requested()),
+                (limit as u64, limit as u64, 1)
+            );
+            assert_eq!(denied.usage.refinements, limit);
+        }
+        let retry = evaluate_with_budget(
+            policy,
+            WorkBudget {
+                refinements: 8,
+                promotions: 0,
+            },
+            image,
+        );
+        assert_eq!(retry.usage.refinements, 8);
+        let result = retry.result.unwrap().certified().unwrap().unwrap();
+        assert_eq!(result.scalar(), Some(&Real::from(2)));
+        assert_eq!(
+            result
+                .cmp_by_refinement(&BezierParameter2::Exact(Real::from(2)))
+                .unwrap(),
+            Ordering::Equal
+        );
+    }
+}
+
+/// After a denied refinement, even a representable parameter with denominator one
+/// must report the shared refusal inside the callback. A fresh zero budget admits it.
+#[test]
+fn retained_projective_denominator_preserves_enclosing_denial() {
+    let root = BezierParameter2::Exact(rational(1, 2));
+    let identity =
+        || root.projective_image(&[Real::zero(), Real::one()], &[Real::one(), Real::zero()]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let denied = evaluate_with_budget(policy, WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(identity(), Err(ExactCurveError::Blocked(blocker))
+                if blocker.reason() == UncertaintyReason::BudgetExhausted));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let retry = evaluate_with_budget(policy, WorkBudget::ZERO, identity);
+        assert_eq!(retry.usage, WorkUsage::default());
+        assert_eq!(retry.result.unwrap().certified().unwrap().unwrap(), root);
+    }
+}

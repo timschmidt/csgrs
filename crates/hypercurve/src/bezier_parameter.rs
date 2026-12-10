@@ -43,6 +43,7 @@ use hypersolve::exact_factor::divide_by_linear_root;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 use hypersolve::exact_factor::quadratic_bernstein_to_power;
 use hypersolve::represented_root::scalar_in_open_interval;
+use hypersolve::work_budget::{self, WorkKind};
 
 mod represented_roots;
 use represented_roots::exact_low_degree_root_candidates;
@@ -196,8 +197,11 @@ pub enum BezierParameter2 {
 /// caller progressively asks for 2, 4, then 8 refinement steps. A smaller
 /// later request reuses the available bracket without doing more work.
 pub(crate) struct BezierParameterRefinement2<'a> {
+    /// Most recent certified representation of the original parameter.
     parameter: BezierParameter2,
+    /// Last requested target that yielded a scalar view or changed the bracket.
     completed_steps: usize,
+    /// Predicate context shared by all attempts on this bracket.
     policy: &'a CurveContext,
 }
 
@@ -2015,8 +2019,11 @@ impl BezierParameter2 {
     ///
     /// Coefficients are in ascending power order. The denominator must be
     /// certified nonzero at this parameter; a pole or unresolved proof returns
-    /// a typed error. A constant image may return an exact scalar. No cached
-    /// root-count or sign claim supplied by a caller is accepted.
+    /// a typed error. This check also applies to constant ratios. Each midpoint
+    /// used to separate a coprime denominator from the selected root consumes
+    /// a shared root refinement. A denied refinement blocks the image.
+    /// A constant image may return an exact scalar. No cached root-count or
+    /// sign claim supplied by a caller is accepted.
     pub fn projective_image(
         &self,
         numerator: &[Real; 2],
@@ -2839,6 +2846,7 @@ fn parameter_interval_order(
 }
 
 impl<'a> BezierParameterRefinement2<'a> {
+    /// Retain the initial bracket for the first request without performing refinement.
     pub(crate) fn new(parameter: &BezierParameter2, policy: &'a CurveContext) -> Self {
         Self {
             parameter: parameter.clone(),
@@ -2847,6 +2855,9 @@ impl<'a> BezierParameterRefinement2<'a> {
         }
     }
 
+    /// Request the additional subdivisions up to a cumulative target and return
+    /// the best retained parameter. Callers requiring completion must observe
+    /// the shared work receipt even when a usable bracket remains.
     pub(crate) fn refine_to(&mut self, target_steps: usize) -> &BezierParameter2 {
         let additional_steps = target_steps.saturating_sub(self.completed_steps);
         if additional_steps != 0 {
@@ -2876,12 +2887,18 @@ impl<'a> BezierParameterRefinement2<'a> {
 /// and selected-root replay. Difficult signs and equality retain their exact
 /// algebraic authority; progressive interval refinement is a fallback. All
 /// exact paths run before an `APPROXIMATE_512` terminal is permitted. An empty
-/// slice denotes the zero polynomial, without a separate optional carrier.
+/// slice denotes the zero polynomial. An enclosing work denial is terminal,
+/// including when the retained interval already establishes a sign.
 pub(crate) fn signed_coefficients_at_parameter(
     coefficients: &[Real],
     parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
+    if work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let strict_policy = policy.strict_counterpart();
     if let Some(sign) =
         strict_coefficients_sign_on_parameter_interval(coefficients, parameter, &strict_policy)?
@@ -2897,31 +2914,41 @@ pub(crate) fn signed_coefficients_at_parameter(
         );
         return Ok(Classification::Decided(sign));
     }
-    let direct = polynomial_sign_by_algebraic_replay(coefficients, parameter, &strict_policy)?;
-    if direct.is_decided() {
+    let direct = crate::policy::classification_after_work(polynomial_sign_by_algebraic_replay(
+        coefficients,
+        parameter,
+        &strict_policy,
+    )?);
+    if direct.is_decided() || direct.is_resource_failure() {
         if direct == Classification::Decided(RealSign::Zero) {
             retain_linear_zero_witness(coefficients, parameter, &strict_policy);
         }
         return Ok(direct);
     }
-    if let Some(sign) = strict_polynomial_sign_on_refined_parameter_interval(
-        coefficients,
-        parameter,
-        &strict_policy,
-    )? {
+    if let Some(sign) = decided!(
+        strict_polynomial_sign_on_refined_parameter_interval(
+            coefficients,
+            parameter,
+            &strict_policy
+        )?,
+        Ok
+    ) {
         if sign == RealSign::Zero {
             retain_linear_zero_witness(coefficients, parameter, &strict_policy);
         }
         return Ok(Classification::Decided(sign));
     }
     if policy.permits_approximate_512() {
-        let approximate = polynomial_sign_by_algebraic_replay(coefficients, parameter, policy)?;
-        if approximate.is_decided() {
+        let approximate = crate::policy::classification_after_work(
+            polynomial_sign_by_algebraic_replay(coefficients, parameter, policy)?,
+        );
+        if approximate.is_decided() || approximate.is_resource_failure() {
             return Ok(approximate);
         }
-        if let Some(sign) =
-            strict_polynomial_sign_on_refined_parameter_interval(coefficients, parameter, policy)?
-        {
+        if let Some(sign) = decided!(
+            strict_polynomial_sign_on_refined_parameter_interval(coefficients, parameter, policy)?,
+            Ok
+        ) {
             return Ok(Classification::Decided(sign));
         }
         return Ok(approximate);
@@ -2972,21 +2999,22 @@ const COPRIME_FILTER_REFINEMENT_STEPS: usize = 4096;
 /// copy of the root's isolator on the defining polynomial's sign change and
 /// enclosing the filter over each bracket. The retained parameter is not
 /// refined, so it builds no Sturm sequence of its own. `None` when the
-/// isolator lacks a strict sign change or the step budget is exhausted.
+/// isolator lacks a strict sign change or the local search reaches its cap.
+/// Each midpoint costs one shared refinement. Its refusal stops sign replay.
 fn coprime_filter_sign_by_bisection(
     coefficients: &[Real],
     defining: &[Real],
     interval: &BezierParameterInterval,
     policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
+) -> CurveResult<Classification<Option<RealSign>>> {
     let sign_at = |point: &Real| real_sign(&Real::eval_poly(defining, point), policy);
     let mut lower = interval.start().clone();
     let mut upper = interval.end().clone();
     let (Some(lower_sign), Some(upper_sign)) = (sign_at(&lower), sign_at(&upper)) else {
-        return Ok(None);
+        return Ok(Classification::Decided(None));
     };
     if lower_sign == RealSign::Zero || upper_sign == RealSign::Zero || lower_sign == upper_sign {
-        return Ok(None);
+        return Ok(Classification::Decided(None));
     }
     let enclosure_sign = |lower: &Real, upper: &Real| -> CurveResult<Option<RealSign>> {
         if let Some(sign) = rational_horner_interval_strict_sign(coefficients, lower, upper) {
@@ -2998,25 +3026,36 @@ fn coprime_filter_sign_by_bisection(
     let mut target = 8_usize;
     while target <= COPRIME_FILTER_REFINEMENT_STEPS {
         while completed < target {
+            if work_budget::consume(WorkKind::RootRefinement, 1).is_err() {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
             let midpoint = Real::average_pair(&lower, &upper);
             match sign_at(&midpoint) {
                 Some(RealSign::Zero) => {
-                    return Ok(real_sign(&Real::eval_poly(coefficients, &midpoint), policy));
+                    return Ok(Classification::Decided(real_sign(
+                        &Real::eval_poly(coefficients, &midpoint),
+                        policy,
+                    )));
                 }
                 Some(sign) if sign == lower_sign => lower = midpoint,
                 Some(_) => upper = midpoint,
-                None => return Ok(None),
+                None => return Ok(Classification::Decided(None)),
             }
             completed += 1;
         }
         if let Some(sign) = enclosure_sign(&lower, &upper)? {
-            return Ok(Some(sign));
+            return Ok(Classification::Decided(Some(sign)));
         }
         target *= 2;
     }
-    Ok(None)
+    Ok(Classification::Decided(None))
 }
 
+/// Sign the query in the retained root’s algebraic field. Rational coprimality can
+/// justify sign separation by bisection. A common root requires an exact zero
+/// proof. The isolating bracket identifies which root participates in either test.
 fn polynomial_sign_by_algebraic_replay(
     coefficients: &[Real],
     parameter: &BezierParameter2,
@@ -3088,12 +3127,15 @@ fn polynomial_sign_by_algebraic_replay(
         )
     });
     if modular == Some(hypersolve::modular_gcd::ModularCoprimality::Coprime)
-        && let Some(sign) = coprime_filter_sign_by_bisection(
-            coefficients,
-            algebraic.polynomial().coefficients(),
-            algebraic.interval(),
-            &policy.strict_counterpart(),
-        )?
+        && let Some(sign) = decided!(
+            coprime_filter_sign_by_bisection(
+                coefficients,
+                algebraic.polynomial().coefficients(),
+                algebraic.interval(),
+                &policy.strict_counterpart(),
+            )?,
+            Ok
+        )
     {
         return Ok(Classification::Decided(sign));
     }
@@ -3178,6 +3220,9 @@ fn polynomial_sign_by_algebraic_replay(
     }
 }
 
+/// Evaluate the query at the selected root of a rational quadratic with zero
+/// linear term. The retained interval selects the sign of the square root.
+/// Return no proof when the quadratic, branch or evaluation is unsuitable.
 fn rational_square_root_polynomial_sign(
     coefficients: &[Real],
     algebraic: &BezierAlgebraicParameter2,
@@ -3202,6 +3247,9 @@ fn rational_square_root_polynomial_sign(
     Real::sign_polynomial_at_rational_square_root(coefficients, &square, positive)
 }
 
+/// Select the nonnegative or negative radical from known endpoint signs.
+/// A zero singleton selects the nonnegative radical. A bracket crossing zero
+/// leaves the branch unresolved.
 fn rational_square_root_is_positive(interval: &BezierParameterInterval) -> Option<bool> {
     match (
         endpoint_real_sign(interval.start())?,
@@ -3214,6 +3262,7 @@ fn rational_square_root_is_positive(interval: &BezierParameterInterval) -> Optio
     }
 }
 
+/// Read the exact rational sign or an existing structural sign of an endpoint.
 fn endpoint_real_sign(value: &Real) -> Option<RealSign> {
     if let Some(rational) = value.exact_rational() {
         return Some(match rational.sign() {
@@ -3225,25 +3274,31 @@ fn endpoint_real_sign(value: &Real) -> Option<RealSign> {
     value.structural_facts().sign
 }
 
+/// Look for a separating enclosure on successively refined brackets. The local
+/// schedule may finish undecided. A denied shared refinement is terminal.
 fn strict_polynomial_sign_on_refined_parameter_interval(
     coefficients: &[Real],
     parameter: &BezierParameter2,
     policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
+) -> CurveResult<Classification<Option<RealSign>>> {
     // Refinement eventually gives a strict enclosure for every nonzero
     // continuous value. A true zero cannot be misclassified because every
     // Bernstein control would have to acquire the same strict sign.
     let mut refinement = BezierParameterRefinement2::new(parameter, policy);
     for target_steps in [0, 1, 2, 4, 8, 16, 32] {
-        if let Some(sign) = strict_coefficients_sign_on_parameter_interval(
-            coefficients,
-            refinement.refine_to(target_steps),
-            policy,
-        )? {
-            return Ok(Some(sign));
+        let parameter = refinement.refine_to(target_steps);
+        if work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        if let Some(sign) =
+            strict_coefficients_sign_on_parameter_interval(coefficients, parameter, policy)?
+        {
+            return Ok(Classification::Decided(Some(sign)));
         }
     }
-    Ok(None)
+    Ok(Classification::Decided(None))
 }
 
 /// Cold exact sign fallback for algebraic predicates whose Real coefficients
@@ -3417,13 +3472,19 @@ fn rational_interval_strict_bernstein_sign(
 /// scalings preserve every enclosure sign, so the integer forms decide as
 /// the rational ones do without normalizing a fraction at each operation.
 struct IntegerBracketPolynomial {
+    /// Ascending coefficients scaled by the positive common coefficient denominator.
     coefficients: Vec<num::BigInt>,
+    /// Numerator of the lower endpoint in units of 1/scale.
     start: num::BigInt,
+    /// Numerator of the upper endpoint in the same units.
     end: num::BigInt,
+    /// Positive common denominator of the two endpoints.
     scale: num::BigInt,
 }
 
 impl IntegerBracketPolynomial {
+    /// Clear coefficient and endpoint denominators independently. An empty slice
+    /// or an input without an exact rational view declines this integer filter.
     fn new(coefficients: &[Real], lower: &Real, upper: &Real) -> Option<Self> {
         use num::{BigInt, BigUint, Integer, One};
         let rationals = coefficients
