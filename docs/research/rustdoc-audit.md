@@ -87,8 +87,11 @@ specific item. Named re-exports use the name exposed by the binding and carry
 their own role. For bindings without attached docs, `target_path` names the
 source of the import and `target_has_docs` records the immediate target’s
 attached prose. A null value means the target is absent from this index.
-Glob and unnamed imports and implementations have separate totals. Resolving
-the names exposed by a glob requires reviewing the target module.
+Glob and underscore re-exports appear in the anonymous totals and individually
+in `unnamed_reexports`. Follow the target ID in the same artifact, or the
+compiler path and kind when only a dependency path is available. The source
+spelling is retained even for an unresolved target. Review the target module
+or enum and the importing scope to determine which names a glob exposes.
 Declared visibility alone cannot tell whether a public re-export reaches a
 private module's item.
 
@@ -45552,10 +45555,127 @@ all-feature and WASI private library docs passed with warnings denied. All
 Scoped Clippy and workspace formatting passed. These checks exercised the
 affected paths under the owner's waiver of the full workflow matrix.
 
+## Workspace library inventory and sketch fixture replay (10 December 2026)
+
+On `786eda557`, the free-3D coincidence fixture accepted a genuine certificate
+for two coordinates after the third coordinate was reactivated. Reproduced the
+false acceptance through the public replay report in
+`crates/hypersolve/tests/smoke.rs`. Reviewed all six constructors and both
+public entry points in `crates/hypersolve/src/sketch_fixtures.rs`. Acceptance
+now follows the lowering indices and requires a satisfied proof for each
+active source index, label and comparison kind in order. The regression
+also substitutes a duplicate proof, an unknown status under a stale success
+count and an absent lowering index. A genuinely inactive coordinate and the
+zero-row catalog still pass. Editing a residual or its bindings requires
+fresh replay. This check validates the correspondence of supplied reports.
+
+Reviewed `crates/hypersolve/tests/residual_props.rs` from the planar midpoint
+property through identity-frame lifting. Compared the symmetry equations,
+closed bounds, margins, tolerance metadata, point degeneracy and frame lift
+with their lowering and preflight implementations. The ordering and clearance
+properties now require a certified violation for reversed order and insufficient
+separation. In the smoke harness, reviewed tangent proof forms, invalid
+form queries, compatibility replay, editor metadata, and the range and
+soft-objective block through the unbounded parameter case. The same-direction
+tangent example now checks the exact dot product 50 as well as its sign.
+Both harnesses passed on the host and WASI Preview 1 with 131 properties
+and 218 smoke tests per target. Inspected the host test-harness expansions
+and built private all-feature Hypersolve HTML on both targets.
+
+The anonymous-use total in `scripts/check_rustdoc_items.py` previously gave
+no way to locate a wildcard's target. Reproduced this with compiler JSON
+for an enum glob, a trait imported as underscore and an external prelude
+glob. `scripts/test-rustdoc-fields.py` now covers the target path, kind,
+source selection and availability of the target in the index. The enum,
+trait and external module appeared separately in the real compiler fixture.
+A crate-visible underscore import in the fixture was omitted by this compiler.
+In `crates/hyperlimit/src/batch.rs`, followed the all-feature glob to all
+twelve indexed Rayon mappings and their named crate-root exports. Each wrapper
+returns the individual scalar receipt in input order. The three batch tests
+passed with all features.
+
+The first inventory exposed 19 undocumented payloads in
+`crates/hyperevolution/src/domain.rs`, `crates/hyperevolution/src/fitness.rs`,
+`crates/hyperevolution/src/gp.rs`, `crates/hyperevolution/src/identity.rs`
+and `crates/hyperevolution/src/oracle.rs`. Checked their consumers in fitness
+comparison, expression evaluation and validation, candidate matching and
+domain handoff. Corrected the guide in `crates/hyperevolution/README.md`
+and documented its harness in `crates/hyperevolution/tests/readme.rs`.
+The batch takes multiple expressions and one sparse input map. A missing
+slot in one expression leaves a later exact result available, as the new
+doctest demonstrates. The manifest takes one replay owner and its initial
+cache label uses only the target text. Safe evaluation reuse depends on the
+owner's candidate and dependency checks. All 33 all-feature tests passed,
+including the doctest.
+
+The same inventory exposed three undocumented payloads in
+`crates/hyperdynamics/src/field/taylor_flow/noise/evolution.rs`. Traced both
+error conversions through error chaining and the stopped status, including
+publication of a reusable prefix. All 15 all-feature flow-noise evolution
+tests passed, including fresh-process replay, cancellation and retry.
+Focused Clippy, workspace formatting, all seven item-inventory tests and
+all ten scope tests passed under the session waiver.
+
+### Emitted host library items
+
+Matched the library target of each of the 25 workspace packages in Cargo
+metadata to its format-61 private Rustdoc JSON. Built once with workspace
+defaults and once with all features. Both included hidden items. The current
+file inventory lists 4,651 tracked paths, including 3,057 Rust files.
+
+```sh
+export RUSTC_BOOTSTRAP=1
+export RUSTDOCFLAGS="-Dwarnings -Zunstable-options --document-hidden-items --output-format json"
+cargo doc --locked --workspace --lib --no-deps --document-private-items
+# Inventory the default artifacts before rebuilding the same directory with all features.
+cargo doc --locked --workspace --lib --all-features --no-deps --document-private-items
+```
+
+The first two numeric columns count declarations without attached docs,
+including fields, excluding named re-exports and trait implementation members.
+The last three columns give the all-feature counts for undocumented named
+bindings, implementation members without attached prose, and all inventoried
+named items and tuple fields. A binding or implementation member can inherit
+documentation. Anonymous records are tracked separately. Each row measures
+compiler output under that configuration. Semantic review, test-only and
+function-local items, excluded manifests and other feature sets remain
+separate obligations.
+
+| Package | Default declaration gaps | All-feature declaration gaps | Binding gaps | Trait member gaps | All-feature items |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| csgrs | 0 | 0 | 100 | 711 | 2,858 |
+| csgrs-ffi | 0 | 0 | 0 | 96 | 642 |
+| hyperbrep | 2,583 | 2,610 | 144 | 954 | 5,847 |
+| hyperbrep-io | 471 | 471 | 64 | 150 | 1,054 |
+| hypercircuit | 979 | 3,309 | 773 | 3,522 | 13,036 |
+| hypercurve | 4,554 | 4,555 | 295 | 1,771 | 14,806 |
+| hyperdrc | 1,890 | 1,890 | 96 | 790 | 4,919 |
+| hyperdynamics | 0 | 0 | 11 | 296 | 1,564 |
+| hyperevolution | 0 | 0 | 55 | 156 | 505 |
+| hypergraphics | 68 | 68 | 38 | 56 | 369 |
+| hyperinterval | 0 | 0 | 27 | 111 | 1,135 |
+| hyperlattice | 0 | 0 | 98 | 135 | 1,635 |
+| hyperlattice-interval | 0 | 0 | 16 | 44 | 441 |
+| hyperlimit | 0 | 0 | 388 | 349 | 2,170 |
+| hypermesh | 970 | 970 | 82 | 362 | 2,028 |
+| hyperpack | 211 | 211 | 201 | 472 | 1,767 |
+| hyperparts | 0 | 0 | 143 | 517 | 1,583 |
+| hyperpath | 806 | 806 | 558 | 1,138 | 4,996 |
+| hyperphysics | 61 | 61 | 112 | 349 | 1,296 |
+| hyperreal | 0 | 0 | 62 | 336 | 3,682 |
+| hypersdf | 0 | 0 | 95 | 264 | 1,413 |
+| hypersolve | 0 | 0 | 671 | 1,588 | 9,209 |
+| hyperspatial | 0 | 0 | 40 | 88 | 541 |
+| hypertri | 302 | 313 | 59 | 304 | 1,128 |
+| perf-atlas | 0 | 0 | 7 | 40 | 357 |
+| **Total** | 12,895 | 15,264 | 4,135 | 14,599 | 78,981 |
+
+The default build emitted 37 glob re-exports and the all-feature build emitted 38, including the parallel batch export. Neither build emitted a public underscore import. Source review still needs to cover imports absent from these inventories.
+
 ## Next work
 
-Continue the generated residual harness at the planar midpoint property.
-Continue the smoke harness at the planar tangent proof forms and reconcile
+Continue the generated residual harness at the identity-workplane projected distance property.
+Continue the smoke harness at the line orientation fixtures and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

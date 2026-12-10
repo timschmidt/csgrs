@@ -26,13 +26,25 @@ pub enum FitnessDirection {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FitnessValue {
     /// Single exact objective.
-    Scalar(Box<Real>),
+    Scalar(
+        /// Exact objective compared under the requested minimization or maximization direction.
+        Box<Real>,
+    ),
     /// Ordered exact objectives.
-    Lexicographic(Vec<Real>),
+    Lexicographic(
+        /// Priority-ordered objectives. Comparison of equal-length vectors stops at the first unequal or undecided pair.
+        Vec<Real>,
+    ),
     /// Pareto objective vector.
-    Pareto(Vec<Real>),
+    Pareto(
+        /// Objectives aligned by index across candidates. Dominance requires equal lengths and a decided comparison on each coordinate.
+        Vec<Real>,
+    ),
     /// Claimed bounds on one objective. Comparison checks their order before ranking.
-    Interval(Box<FitnessInterval>),
+    Interval(
+        /// Supplied enclosure, checked for endpoint order before testing equality or strict separation.
+        Box<FitnessInterval>,
+    ),
 }
 
 /// Exact scalar endpoints supplied as a fitness enclosure. Construction accepts either order.

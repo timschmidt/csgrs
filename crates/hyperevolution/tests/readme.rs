@@ -1,6 +1,11 @@
+//! Keep the published quick start and crate metadata aligned with the checked example.
+
+/// Markdown distributed with the package.
 const README: &str = include_str!("../README.md");
+/// Example source compared with the delimited Rust block in the README.
 const QUICKSTART: &str = include_str!("../examples/basic.rs");
 
+/// Require the README to reproduce the runnable example, including its replay assertion.
 #[test]
 fn readme_quickstart_matches_the_runnable_example() {
     let start = "<!-- quickstart:start -->\n```rust\n";
@@ -15,6 +20,7 @@ fn readme_quickstart_matches_the_runnable_example() {
     assert_eq!(block.trim(), QUICKSTART.trim());
 }
 
+/// Require the running crate's version string and the guide's navigation headings.
 #[test]
 fn readme_release_metadata_matches_the_manifest() {
     assert!(README.contains(env!("CARGO_PKG_VERSION")));

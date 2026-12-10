@@ -14,11 +14,17 @@ use crate::{Candidate, FitnessReport, ReplayStatus};
 
 /// Stable cache key returned by a black-box evaluator.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct EvaluationCacheKey(pub String);
+pub struct EvaluationCacheKey(
+    /// Opaque label compared by string value. The producer defines its scope and reuse conditions.
+    pub String,
+);
 
 /// Construction dependency recorded by an evaluator.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct ConstructionDependency(pub String);
+pub struct ConstructionDependency(
+    /// Producer-supplied name of a construction consumed by the evaluation. The replay owner checks freshness.
+    pub String,
+);
 
 /// Replay hook that a domain owner can use to recertify a candidate.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

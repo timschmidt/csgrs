@@ -19,7 +19,7 @@ This README describes crate version `0.3.0`.
 | `FitnessComparison`, `ParetoRelation` | Exact/partial ordering results |
 | `Archive` | Replay-gated accepted or non-dominated reports |
 | `SelectionReport`, `DiversityReport`, `HillClimbReport` | Deterministic search evidence |
-| `GpRealExpr`, `GpValidationReport` | Budgeted typed real expression tree |
+| `GpRealExpr`, `GpValidationReport` | Exact expression tree with input, size and depth diagnostics |
 | `FitnessOracle`, `SurrogateScreen` | Explicit black-box and screening interfaces |
 | `DomainReplayManifest`, `DomainReplayReport` | Owning-domain replay contract |
 
@@ -33,8 +33,8 @@ Add hyperevolution 0.3.0 to a project with `cargo add hyperevolution`; it requir
 cargo run -p hyperevolution --example basic
 ```
 
-There are no default features. `dispatch-trace` forwards Hyperreal’s exact
-dispatch instrumentation.
+There are no default features. `dispatch-trace` enables instrumentation in
+Hyperlimit and Hyperreal.
 
 ## Quick start
 
@@ -124,22 +124,28 @@ cannot silently enter the accepted archive.
 - `select_exact_best` selects from aligned candidate/report pairs.
 - `select_tournament_by_indices` replays a caller-supplied tournament schedule;
   it performs no hidden random draw.
-- `mutate_exact_delta` changes one exact gene under `MutationPolicy`.
-- `crossover_one_point` applies an explicit split and `CrossoverPolicy`.
-- `exact_structural_diversity` compares exact genomes and reports duplicate,
-  distinct, or unresolved relations.
+- `mutate_exact_delta` adds the supplied delta to one gene and preserves the
+  parent's proposal seed.
+- `crossover_one_point` exchanges the suffixes of two equal-length genomes at
+  the supplied split. Either endpoint is a valid split.
+- `exact_structural_diversity` counts structurally equal pairs, distinct
+  equal-length pairs and pairs with different lengths.
 - `HillClimbPolicy::{first_improvement, best_improvement}` and
   `hill_climb_exact` run a bounded exact hill climb with replay reports.
-- `classify_simulated_annealing_neighbor` classifies the acceptance decision
-  for a supplied policy and proposal draw. Multiplicative cooling ratios must
-  lie in `(0, 1]`.
+- `classify_simulated_annealing_neighbor` checks a positive temperature and a
+  cooling ratio in `(0, 1]`, then classifies the neighbor's replay and fitness.
+  A worse neighbor returns `RequiresProbabilisticProposal`. The caller owns
+  any subsequent draw.
 
 ### GP, oracles, and surrogate screening
 
-- `GpRealExpr::{validate, eval, depth, node_count}` validates arity, input
-  indices, and tree budgets before exact evaluation.
-- `eval_gp_batch` applies the same validated expression to multiple exact
-  inputs. Missing sparse inputs remain errors rather than zero.
+- `GpRealExpr::validate` traverses the entire tree, checks input indices and
+  constant denominators, and compares the observed size and depth to the
+  supplied limits. `eval` evaluates with the supplied input slice. Call
+  `validate` separately when admission depends on those limits.
+- `eval_gp_batch` evaluates a list of expressions against one sparse input
+  map. Each expression has its own result in input order, including an error
+  for a missing slot.
 - `FitnessOracle` and `evaluate_candidate_with_oracle` attach
   `BlackBoxEvaluationReport`, `EvaluationCost`, dependencies, cache key, and
   replay hook to an evaluation.
@@ -151,12 +157,12 @@ cannot silently enter the accepted archive.
 
 ### Domain replay
 
-- `domain_replay_manifest` creates a `DomainReplayManifest` over one or more
-  `DomainReplayTarget` values.
-- `DomainReplayReport::{is_accepted, needs_followup}` summarizes returned
-  domain evidence without discarding individual statuses.
-- `EvaluationCacheKey`, `ConstructionDependency`, and `ReplayHook` keep cached
-  evaluation tied to exact construction and replay context.
+- `domain_replay_manifest` pairs one candidate with one owner and one replay
+  target. Its initial cache label depends only on the target text.
+- `DomainReplayReport::is_accepted` recognizes an accepted owner report.
+  `needs_followup` recognizes an unknown replay status.
+- The replay owner checks the candidate, construction dependencies and replay
+  context before reusing an evaluation.
 
 Replay targets include solver, curve, mesh, path, packing, DRC, physics, and
 circuit owners. Hyperevolution does not reinterpret their reports.
@@ -180,7 +186,7 @@ current crate; callers may implement them over these report-bearing seams.
 
 | Feature | Default | Purpose |
 | --- | --- | --- |
-| `dispatch-trace` | no | Hyperreal exact-dispatch instrumentation |
+| `dispatch-trace` | no | Hyperlimit and Hyperreal dispatch instrumentation |
 
 ## Validation and performance
 

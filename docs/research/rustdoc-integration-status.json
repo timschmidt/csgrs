@@ -298,9 +298,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5c139553fad536b4e0daf5f65150b8c4713bf35f7100af6fb31e49c3d4020d45",
-      "review_base_revision": "0e18be24a",
-      "reviewed_sha256": "3b9a1289e09a3e609f0a2a35acd763fefa78781240cd0ebe596b503433f2ad6b",
-      "generated_scope": "Reviewed validation order, Picard proof reuse, prefix publication, serde compatibility and shared history limits. Native all-feature private/hidden library inventory 43/43. Follow-up corrected the replay inputs for nondefault coefficient methods and enclosure policies."
+      "review_base_revision": "786eda557",
+      "reviewed_sha256": "f1dc020fd7616a3bb8ad9a859e2efcfe78a9ec0ad8ce7633bc042727d84a2af3",
+      "generated_scope": "Reviewed validation order, Picard proof reuse, prefix publication, serde compatibility and shared history limits. Native all-feature private/hidden library inventory 43/43. Follow-up corrected the replay inputs for nondefault coefficient methods and enclosure policies. The field inventory also checks the two nested error payloads and the stopped-status payload. The flow-noise evolution suite exercises rejection, certified prefix reuse, cancellation and retry."
     },
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/orders.rs",

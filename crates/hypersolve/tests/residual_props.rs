@@ -3036,6 +3036,8 @@ proptest! {
         prop_assert_eq!(branch, Real::from(u_scale * v_scale * (ux * ux + uy * uy) * (vx * vx + vy * vy)));
     }
 
+    /// Certify both coordinates of `2m = a + b` for integer endpoints placed at opposite
+    /// displacements from the proposed midpoint. Zero displacement permits coincident endpoints.
     #[test]
     fn sketch_midpoint_rows_match_generated_integer_points(
         mx in -12_i16..=12,
@@ -3068,6 +3070,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Replay horizontal and vertical reflections together. Each axis fixes one coordinate
+    /// and bisects the other, including when a point lies on its mirror.
     #[test]
     fn sketch_axis_symmetry_rows_match_generated_integer_reflections(
         axis_x in -8_i16..=8,
@@ -3116,6 +3120,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Place the midpoint on a nondegenerate integer line and separate the pair along its
+    /// perpendicular. Require the incidence, perpendicularity and positive direction guard to pass.
     #[test]
     fn sketch_line_symmetry_rows_match_generated_integer_reflections(
         sx in -8_i16..=8,
@@ -3168,6 +3174,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Vary the heights of both points and the axis endpoints above a translated XY workplane.
+    /// Its projected reflection must retain three zero proof forms and the squared XY axis length.
     #[test]
     fn sketch_projected_line_symmetry_rows_match_generated_integer_reflections(
         ox in -4_i16..=4,
@@ -3256,6 +3264,8 @@ proptest! {
         }
     }
 
+    /// Reflect equal XY coordinates across a horizontal workplane. Replay the unit frame,
+    /// midpoint-plane relation and all three components of the normal-offset condition.
     #[test]
     fn sketch_workplane_symmetry_rows_match_generated_integer_reflections(
         x in -12_i16..=12,
@@ -3320,6 +3330,8 @@ proptest! {
         prop_assert!(all_normal_offset_forms);
     }
 
+    /// Certify the construction of a horizontal integer point pair with prescribed distance
+    /// |dx|, including coincident endpoints at zero distance.
     #[test]
     fn sketch_construction_certificate_generated_integer_segments_match_distance(
         ax in -12_i16..=12,
@@ -3345,6 +3357,8 @@ proptest! {
         prop_assert!(certificate.residual_replay.all_satisfied());
     }
 
+    /// Generate inclusive integer bounds around the candidate and require exact acceptance
+    /// of both rows, including equality at either endpoint.
     #[test]
     fn sketch_generated_parameter_ranges_match_integer_bounds(
         value in -32_i16..=32,
@@ -3379,6 +3393,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Compare the replayed order constraint with integer comparison, requiring a proof
+    /// of violation for a strictly reversed pair.
     #[test]
     fn sketch_generated_parameter_ordering_matches_integer_order(
         lower in -32_i16..=32,
@@ -3406,8 +3422,11 @@ proptest! {
             certification.all_satisfied(),
             upper >= lower
         );
+        prop_assert_eq!(certification.has_certified_violation(), upper < lower);
     }
 
+    /// Check a nonnegative minimum separation against the integer gap, including equality.
+    /// Insufficient clearance must yield a certified violation.
     #[test]
     fn sketch_generated_parameter_margins_match_integer_separation(
         lower in -32_i16..=32,
@@ -3439,8 +3458,11 @@ proptest! {
             Some(SketchResidualStrategy::ParameterMargin)
         );
         prop_assert_eq!(certification.all_satisfied(), i64::from(gap) >= margin);
+        prop_assert_eq!(certification.has_certified_violation(), i64::from(gap) < margin);
     }
 
+    /// Decide membership using both closed endpoints. A reversed interval and an exterior
+    /// candidate each require a certified invalid preflight result.
     #[test]
     fn sketch_parameter_domain_preflight_generated_closed_bounds_match_integer_order(
         value in -32_i16..=32,
@@ -3475,6 +3497,8 @@ proptest! {
         );
     }
 
+    /// Check the tolerance metadata status for signed integers with and without a unit.
+    /// Negative values fail validation even when the unit is absent.
     #[test]
     fn sketch_unit_tolerance_audit_generated_tolerances_follow_exact_sign(
         tolerance in -32_i16..=32,
@@ -3508,6 +3532,8 @@ proptest! {
         prop_assert_eq!(&row.status, &expected);
     }
 
+    /// An integer segment is degenerate exactly when both endpoint coordinates agree.
+    /// Require a definite preflight result associated with the segment handle.
     #[test]
     fn sketch_degeneracy_preflight_generated_line_lengths_match_integer_points(
         ax in -16_i16..=16,
@@ -3542,6 +3568,8 @@ proptest! {
         );
     }
 
+    /// Lift integer UV coordinates through an identity frame and compare all three
+    /// coordinates with the translated XY plane at the origin's height.
     #[test]
     fn sketch_workplane_lift_generated_identity_quaternion_matches_integer_uv(
         ox in -16_i16..=16,

@@ -12,7 +12,10 @@ pub type EvolutionResult<T> = Result<T, EvolutionError>;
 
 /// Stable candidate identifier.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct CandidateId(String);
+pub struct CandidateId(
+    /// Nonempty text retained verbatim for equality, ordering and report matching.
+    String,
+);
 
 impl CandidateId {
     /// Creates a non-empty candidate id.

@@ -43,9 +43,15 @@ impl Default for FlowNoiseEvolutionOptions {
 #[derive(Clone, Debug)]
 pub enum FlowNoiseEvolutionFailure {
     /// Original input validation, search, arithmetic or cancellation diagnostic.
-    Search(EvolutionFailure),
+    Search(
+        /// Underlying search or bookkeeping failure, also exposed through the error source.
+        EvolutionFailure,
+    ),
     /// Original trajectory or affine endpoint construction diagnostic.
-    Noise(FlowNoiseError),
+    Noise(
+        /// Original endpoint refinement error retained for diagnostics and error chaining.
+        FlowNoiseError,
+    ),
 }
 impl fmt::Display for FlowNoiseEvolutionFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -95,7 +101,10 @@ pub enum FlowNoiseEvolutionStatus {
     /// Validated canonical empty set at the requested time.
     Empty,
     /// No whole-horizon endpoint is published.
-    Stopped(FlowNoiseEvolutionFailure),
+    Stopped(
+        /// Cause of termination after the last accepted prefix, which may contain zero segments.
+        FlowNoiseEvolutionFailure,
+    ),
 }
 /// One native search and its optional complete or rejected noise refinement.
 #[derive(Clone, Debug)]

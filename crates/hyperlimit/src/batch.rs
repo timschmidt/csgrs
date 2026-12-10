@@ -549,4 +549,6 @@ mod parallel {
 }
 
 #[cfg(feature = "parallel")]
+/// Expose the indexed Rayon batch predicates to the crate root. Each output
+/// keeps the input position and the scalar predicate's own policy receipt.
 pub use parallel::*;

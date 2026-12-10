@@ -12,7 +12,8 @@ use crate::sketch::{
 };
 use crate::sketch_builders::{angle, distance, incidence, orientation, symmetry, tangency};
 
-/// Compatibility fixture family.
+/// Catalog discriminator retained in replay reports so consumers can identify
+/// which sketch construction produced the rows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchCompatibilityFixtureKind {
     /// Retains every currently modeled public entity carrier without requiring
@@ -30,53 +31,74 @@ pub enum SketchCompatibilityFixtureKind {
     OrientedAngle2D,
 }
 
-/// One license-clean sketch compatibility fixture.
+/// An authored sketch and the expected size of its lowering. The built-in
+/// catalog uses Hyper-authored data and records its origin in `source`.
 #[derive(Clone, Debug)]
 pub struct SketchCompatibilityFixture {
     /// Stable fixture name.
     pub name: &'static str,
-    /// Fixture family.
+    /// Construction exercised by this entry.
     pub kind: SketchCompatibilityFixtureKind,
     /// Human-readable source/reference label.
     pub source: &'static str,
     /// Sketch model built through public APIs.
     pub sketch: SketchSolveProblem,
-    /// Expected generated residual rows after lowering.
+    /// Expected number of generated rows, including inactive ones. One sketch
+    /// constraint can contribute several rows.
     pub expected_generated_rows: usize,
 }
 
-/// Exact replay report for a compatibility fixture.
+/// Lowering and candidate evidence for one fixture at its initial parameter values.
 #[derive(Clone, Debug)]
 pub struct SketchCompatibilityReplayReport {
-    /// Fixture name.
+    /// Stable label copied from the input fixture.
     pub name: &'static str,
-    /// Fixture family.
+    /// Catalog discriminator copied from the input fixture.
     pub kind: SketchCompatibilityFixtureKind,
-    /// Lowering report.
+    /// Generated solver problem and the source mapping or diagnostic for each attempted row.
     pub lowering: SketchLoweringReport,
-    /// Exact candidate certification report.
+    /// Per-active-row results, including violations, bounded unknowns and evaluation failures.
     pub certification: CandidateCertificationReport,
 }
 
 impl SketchCompatibilityReplayReport {
-    /// Returns true when lowering generated every expected row and exact replay
-    /// accepted all active residuals. The zero-row catalog entry requires an empty replay.
+    /// Check generated row indices against the lowered problem and match each active
+    /// constraint, in source order, to a satisfied replay row with its label and kind.
+    /// A nonempty fixture requires at least one active proof. The entity-only fixture
+    /// accepts an empty lowering and replay. This checks the supplied reports. After
+    /// changing expressions or candidate bindings, replay the fixture to obtain fresh proofs.
     pub fn is_certified_fixture(&self, expected_generated_rows: usize) -> bool {
-        self.lowering.rows.len() == expected_generated_rows
-            && self
-                .lowering
-                .rows
-                .iter()
-                .all(|row| row.status == SketchGeneratedRowStatus::Generated)
-            && if expected_generated_rows == 0 {
-                self.certification.rows.is_empty()
-            } else {
-                self.certification.all_satisfied()
+        let constraints = &self.lowering.problem.constraints;
+        if self.lowering.rows.len() != expected_generated_rows
+            || constraints.len() != expected_generated_rows
+            || (expected_generated_rows > 0 && !self.certification.all_satisfied())
+        {
+            return false;
+        }
+        let mut proofs = self.certification.rows.iter();
+        for (index, (row, constraint)) in self.lowering.rows.iter().zip(constraints).enumerate() {
+            if row.status != SketchGeneratedRowStatus::Generated
+                || row.residual_index != Some(index)
+                || row.name != constraint.name
+            {
+                return false;
             }
+            if constraint.active
+                && !proofs.next().is_some_and(|proof| {
+                    proof.constraint_index == index
+                        && proof.name == constraint.name
+                        && proof.kind == constraint.kind
+                        && proof.status.is_certified_satisfied()
+                })
+            {
+                return false;
+            }
+        }
+        proofs.next().is_none()
     }
 }
 
-/// Return the current built-in sketch compatibility fixture catalog.
+/// Construct fresh, independently editable copies of the six built-in sketches.
 pub fn sketch_compatibility_fixtures() -> Vec<SketchCompatibilityFixture> {
     vec![
         entity_coverage_fixture(),
@@ -88,7 +110,10 @@ pub fn sketch_compatibility_fixtures() -> Vec<SketchCompatibilityFixture> {
     ]
 }
 
-/// Lower and exactly replay one compatibility fixture.
+/// Lower the sketch and replay its initial bindings with [`certify_candidate`].
+/// The report retains failed and undecided rows. Use
+/// [`SketchCompatibilityReplayReport::is_certified_fixture`] with the expected count
+/// to check acceptance.
 pub fn replay_sketch_compatibility_fixture(
     fixture: &SketchCompatibilityFixture,
 ) -> SketchCompatibilityReplayReport {

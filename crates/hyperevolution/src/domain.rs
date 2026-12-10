@@ -33,7 +33,10 @@ pub enum DomainReplayTarget {
     /// `hypercircuit` circuit residual replay.
     Hypercircuit,
     /// Another named domain owner.
-    Other(String),
+    Other(
+        /// Copied verbatim into the replay hook’s domain field.
+        String,
+    ),
 }
 
 /// Replay manifest for one candidate/domain handoff.
@@ -74,7 +77,9 @@ impl DomainReplayReport {
     }
 }
 
-/// Builds a stable replay manifest for a Hyper domain owner.
+/// Build a handoff for one candidate, owner and replay target. The initial dependency
+/// list is empty. Its cache label contains only the target ID. Reusing an evaluation
+/// also requires the owner to establish candidate identity and dependency freshness.
 pub fn domain_replay_manifest(
     candidate: CandidateId,
     target: DomainReplayTarget,

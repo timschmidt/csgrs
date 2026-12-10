@@ -2615,6 +2615,8 @@ fn sketch_oriented_angle_constraints_retain_exact_branch_residual_forms() {
     assert_eq!(branch, real(576));
 }
 
+/// Directions (3, 4) and (6, 8) have zero cross product and dot product 50,
+/// the two proof forms for same-direction tangency of the supplied segments.
 #[test]
 fn sketch_tangent_constraints_retain_exact_predicate_residual_forms() {
     let mut sketch = SketchSolveProblem::new();
@@ -2663,17 +2665,19 @@ fn sketch_tangent_constraints_retain_exact_predicate_residual_forms() {
             .unwrap(),
         Real::zero()
     );
+    let dot = forms.forms[1]
+        .residual
+        .eval_real(context.bindings())
+        .unwrap();
     assert_eq!(
-        forms.forms[1]
-            .residual
-            .eval_real(context.bindings())
-            .unwrap()
-            .structural_facts()
-            .sign,
+        dot.structural_facts().sign,
         Some(hyperreal::RealSign::Positive)
     );
+    assert_eq!(dot, real(50));
 }
 
+/// Distinguish an unsupported form query, invalid entity types on supported constraints
+/// and an absent constraint handle. Invalid typed inputs must leave diagnostics and no proof forms.
 #[test]
 fn sketch_residual_form_reports_reject_unsupported_and_bad_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -2905,6 +2909,8 @@ fn compatibility_entity_catalog_arc_is_on_its_circle() {
     assert!(replay_sketch_compatibility_fixture(&fixture).is_certified_fixture(4));
 }
 
+/// Check all six catalog source labels and require each initial candidate to pass replay
+/// with the fixture's declared row count, name and family.
 #[test]
 fn sketch_compatibility_fixtures_are_license_clean_and_exactly_certified() {
     let fixtures = sketch_compatibility_fixtures();
@@ -2921,6 +2927,39 @@ fn sketch_compatibility_fixtures_are_license_clean_and_exactly_certified() {
         assert_eq!(replay.kind, fixture.kind);
         assert!(replay.is_certified_fixture(fixture.expected_generated_rows));
     }
+}
+
+/// A certificate for a subset qualifies only while that subset is the complete active problem.
+#[test]
+fn fixture_replay_requires_each_active_source_row() {
+    let fixture = sketch_compatibility_fixtures()
+        .into_iter()
+        .find(|fixture| {
+            fixture.kind == hypersolve::SketchCompatibilityFixtureKind::Free3DPointCoincidence
+        })
+        .unwrap();
+    let expected = fixture.expected_generated_rows;
+    let mut replay = replay_sketch_compatibility_fixture(&fixture);
+    let problem = &mut replay.lowering.problem;
+    problem.constraints[0].active = false;
+    replay.certification = certify_candidate(&problem.analyze(), &context_from_problem(problem));
+    assert!(replay.is_certified_fixture(expected));
+
+    replay.lowering.problem.constraints[0].active = true;
+    assert!(!replay.is_certified_fixture(expected));
+    let duplicate = replay.certification.rows[0].clone();
+    replay.certification.rows.insert(0, duplicate);
+    replay.certification.certified_satisfied_rows += 1;
+    assert!(!replay.is_certified_fixture(expected));
+
+    let mut complete = replay_sketch_compatibility_fixture(&fixture);
+    complete.certification.rows[0].status = hypersolve::CertifiedCandidateStatus::BoundedUnknown {
+        min_precision: -512,
+    };
+    assert!(!complete.is_certified_fixture(expected));
+    let mut misindexed = replay_sketch_compatibility_fixture(&fixture);
+    misindexed.lowering.rows[0].residual_index = None;
+    assert!(!misindexed.is_certified_fixture(expected));
 }
 
 /// Replace editor annotations and verify that a reference dimension stays out of candidate replay.
@@ -3000,6 +3039,8 @@ fn sketch_round_trip_metadata_preserves_editor_fields_without_forcing_proof_rows
     assert!(sketch.lower_to_problem().problem.constraints.is_empty());
 }
 
+/// Trace units and declared tolerances back to their parameter, entity or constraint.
+/// Check the separate diagnostics for a missing unit and a negative tolerance.
 #[test]
 fn sketch_unit_tolerance_audit_keeps_tolerances_explicit_and_report_bearing() {
     let mut sketch = SketchSolveProblem::new();
@@ -3070,6 +3111,8 @@ fn sketch_unit_tolerance_audit_keeps_tolerances_explicit_and_report_bearing() {
     );
 }
 
+/// Replay a bounded and ordered parameter at its stay-near target. Check both inequality
+/// directions, the source strategies and the retained weight of the soft row.
 #[test]
 fn sketch_range_and_soft_objective_builders_lower_to_exact_row_kinds() {
     let mut sketch = SketchSolveProblem::new();
@@ -3143,6 +3186,8 @@ fn sketch_range_and_soft_objective_builders_lower_to_exact_row_kinds() {
     assert!(certification.all_satisfied());
 }
 
+/// Replaying 5 ≤ 1 yields a certified violation. A stale upper handle produces a lowering
+/// diagnostic and contributes no residual to that replay.
 #[test]
 fn sketch_parameter_ordering_reports_violations_and_stale_parameters_explicitly() {
     let mut sketch = SketchSolveProblem::new();
@@ -3175,6 +3220,8 @@ fn sketch_parameter_ordering_reports_violations_and_stale_parameters_explicitly(
     ));
 }
 
+/// A gap of four satisfies a minimum of three and violates five. A negative minimum
+/// and a missing upper parameter each fail during lowering.
 #[test]
 fn sketch_parameter_margins_validate_exact_inputs_and_replay_candidates() {
     let mut sketch = SketchSolveProblem::new();
@@ -3230,6 +3277,8 @@ fn sketch_parameter_margins_validate_exact_inputs_and_replay_candidates() {
     ));
 }
 
+/// Omitting both bounds leaves a reference-only row. A supplied bound on a missing
+/// parameter records its stale handle. Neither case emits a solver constraint.
 #[test]
 fn sketch_parameter_ranges_report_empty_ranges_and_stale_parameters_explicitly() {
     let mut sketch = SketchSolveProblem::new();

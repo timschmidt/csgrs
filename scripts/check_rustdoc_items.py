@@ -5,7 +5,8 @@ Repeat --source for exact compiler span paths. --json groups counts by source,
 kind, declared visibility and role. It lists missing docs and identifies the
 crate and Rustdoc format. Exit 1 for missing docs or absent source selectors,
 2 for an invalid inventory. Named re-exports use the binding name from the use
-payload. Glob imports, unnamed imports and impls are counted separately. A
+payload. The JSON also traces each emitted glob or underscore re-export to
+its compiler target when available. Anonymous totals include these uses and impls. A
 trait member or re-export can inherit prose. This tool measures documentation
 attached to each emitted item.
 """
@@ -42,6 +43,7 @@ def item_coverage(report, sources, *, fields_only=False):
     totals = Counter()
     documented = Counter()
     anonymous = Counter()
+    unnamed_reexports = []
     missing = []
     for key, item in local.items():
         span = item.get("span")
@@ -66,6 +68,16 @@ def item_coverage(report, sources, *, fields_only=False):
             if not binding["is_glob"] and binding["name"] != "_":
                 name = binding["name"]
                 role = "named re-export"
+            else:
+                target_id = str(binding["id"])
+                path = report.get("paths", {}).get(target_id, {})
+                unnamed_reexports.append({
+                    "source": source_label, "line": span["begin"][0] if span else None,
+                    "visibility": visibility, "role": "glob" if binding["is_glob"] else "underscore",
+                    "target_path": binding["source"], "target_id": binding["id"],
+                    "target_kind": path.get("kind"), "resolved_path": path.get("path"),
+                    "target_in_index": target_id in index, "documented": bool((item["docs"] or "").strip()),
+                })
         if name is None and kind != "struct_field":
             anonymous[source_label, kind] += 1
             continue
@@ -96,6 +108,8 @@ def item_coverage(report, sources, *, fields_only=False):
                    for (source, kind, visibility, role), total in sorted(totals.items())],
         "anonymous": [{"source": source, "kind": kind, "total": total}
                       for (source, kind), total in sorted(anonymous.items())],
+        "unnamed_reexports": sorted(unnamed_reexports, key=lambda row: (
+            row["source"], row["line"] or 0, row["target_path"], row["role"])),
         "missing": sorted(missing, key=lambda row: (row["source"], row["line"] or 0,
                                                     row["kind"], row["name"] or "", row["role"])),
         "absent_sources": sorted(sources - seen),

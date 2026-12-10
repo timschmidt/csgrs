@@ -16,19 +16,48 @@ use hyperreal::{Real, RealSign};
 #[derive(Clone, Debug, PartialEq)]
 pub enum GpRealExpr {
     /// Exact constant.
-    Constant(Box<Real>),
+    Constant(
+        /// Exact scalar cloned when this leaf is evaluated.
+        Box<Real>,
+    ),
     /// Input slot by arity index.
-    Input(usize),
+    Input(
+        /// Zero-based slot resolved in the input slice or sparse batch bindings.
+        usize,
+    ),
     /// Addition.
-    Add(Box<GpRealExpr>, Box<GpRealExpr>),
+    Add(
+        /// First summand, evaluated before the second.
+        Box<GpRealExpr>,
+        /// Second summand, evaluated after the first succeeds.
+        Box<GpRealExpr>,
+    ),
     /// Subtraction.
-    Sub(Box<GpRealExpr>, Box<GpRealExpr>),
+    Sub(
+        /// Minuend, evaluated first.
+        Box<GpRealExpr>,
+        /// Subtrahend deducted from the first value.
+        Box<GpRealExpr>,
+    ),
     /// Multiplication.
-    Mul(Box<GpRealExpr>, Box<GpRealExpr>),
+    Mul(
+        /// First factor, evaluated before the second.
+        Box<GpRealExpr>,
+        /// Second factor, evaluated after the first succeeds.
+        Box<GpRealExpr>,
+    ),
     /// Checked division.
-    Div(Box<GpRealExpr>, Box<GpRealExpr>),
+    Div(
+        /// Numerator, evaluated first.
+        Box<GpRealExpr>,
+        /// Denominator passed to checked scalar division. Validation flags a constant subtree with structurally proved zero sign.
+        Box<GpRealExpr>,
+    ),
     /// Negation.
-    Neg(Box<GpRealExpr>),
+    Neg(
+        /// Subtree whose evaluated scalar has its sign reversed.
+        Box<GpRealExpr>,
+    ),
 }
 
 /// Validation limits for GP expression genomes.
@@ -231,7 +260,21 @@ impl GpRealExpr {
     }
 }
 
-/// Evaluates a batch of expressions, preserving per-expression errors.
+/// Evaluate each expression against the same sparse input map and retain its result
+/// in expression order. Missing slots and failed divisions affect only that result.
+/// Call [`GpRealExpr::validate`] separately to check tree limits and input arity.
+///
+/// ```
+/// use hyperevolution::{GpRealExpr, GpValidationIssue, Real, eval_gp_batch};
+/// use std::collections::HashMap;
+///
+/// let expressions = [GpRealExpr::Input(0), GpRealExpr::Input(7)];
+/// let bindings = HashMap::from([(7, Real::from(3))]);
+/// assert_eq!(eval_gp_batch(&expressions, &bindings), vec![
+///     Err(GpValidationIssue::MissingInput { input: 0 }),
+///     Ok(Real::from(3)),
+/// ]);
+/// ```
 pub fn eval_gp_batch(
     expressions: &[GpRealExpr],
     inputs: &HashMap<usize, Real>,

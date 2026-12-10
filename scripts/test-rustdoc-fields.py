@@ -146,6 +146,30 @@ class FieldCoverageTests(unittest.TestCase):
             self.assertEqual(invalid.returncode, 2)
             self.assertIn("--document-private-items", invalid.stderr)
 
+    def test_glob_and_underscore_targets_remain_traceable(self):
+        """Retain a glob's enum and an underscore trait's external path when only the path is indexed."""
+        index = self.report["index"]
+        self.report["paths"] = {"5": {"kind": "enum", "path": ["example", "model", "Side"], "crate_id": 0},
+                                "90": {"kind": "trait", "path": ["other", "Locate"], "crate_id": 1}}
+        index["5"] = dict(index["5"], name="Side", inner={"enum": {}})
+        for key, path, name, target, glob, docs in [
+            ("6", "model::Side", "Side", 5, True, "Expose the side cases."),
+            ("7", "other::Locate", "_", 90, False, None),
+            ("8", "unresolved::methods", "methods", None, True, None),
+        ]:
+            index[key] = dict(index["1"], name=None, visibility="public", docs=docs,
+                              inner={"use": {"source": path, "name": name, "id": target, "is_glob": glob}})
+        result = item_coverage(self.report, {"src/lib.rs"})
+        self.assertEqual(result["anonymous"], [{"source": "src/lib.rs", "kind": "use", "total": 3}])
+        self.assertEqual([(r["role"], r["target_path"], r["resolved_path"], r["target_kind"],
+                           r["visibility"], r["documented"], r["target_in_index"])
+                          for r in result["unnamed_reexports"]], [
+            ("glob", "model::Side", ["example", "model", "Side"], "enum", "public", True, True),
+            ("underscore", "other::Locate", ["other", "Locate"], "trait", "public", False, False),
+            ("glob", "unresolved::methods", None, None, "public", False, False),
+        ])
+        self.assertEqual(item_coverage(self.report, {"missing.rs"})["unnamed_reexports"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
