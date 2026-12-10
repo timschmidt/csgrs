@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Taylor node series and dense powers under an entry limit (2026-12-10)
+
+The Taylor model and ODE recurrence builders now check the number of
+coefficients stored for reachable nodes and the number of coordinates
+stored in a dense exponent table against the graph entry limit. A limit
+that admitted individual rows can now yield `ExpressionError::SizeExhausted`
+through `TaylorError::Expression`. Count each reachable node once, even
+when several outputs reference it. For a third ODE step with four reachable
+nodes, twelve slots suffice for the node series. The separate checks for
+binding, output and convolution tables still apply.
+
 ## Taylor recurrence convolution tables under an entry limit (2026-12-10)
 
 Taylor model construction and ODE coefficient evaluation now return

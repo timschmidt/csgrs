@@ -1,3 +1,6 @@
+//! Oriented supporting lines of exact contour restrictions under reversal.
+
+/// Runs each predicate in the selected policy and collects its certainty.
 mod support;
 
 use hypercurve::{
@@ -5,6 +8,9 @@ use hypercurve::{
     PredicatePolicy, Real, Segment2, SegmentSplitMarker,
 };
 
+/// Split one edge into thirds. A left normal gives a positive determinant at every
+/// nonzero scale, including after a shared translation. Reversing each restriction
+/// swaps the two open half-planes while preserving both endpoints on the line.
 #[test]
 fn reversed_line_fragments_follow_the_integer_orientation_oracle() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -75,7 +81,13 @@ fn reversed_line_fragments_follow_the_integer_orientation_oracle() {
                             LineSide::Right,
                         ),
                     ];
-                    for fragment in &split.value.fragments()[..3] {
+                    assert_eq!(split.value.fragments().len(), 6);
+                    for (i, fragment) in (0_i32..3).zip(&split.value.fragments()[..3]) {
+                        let third = |n| (Real::from(n) / Real::from(3)).unwrap();
+                        assert_eq!(fragment.source_range.start(), &third(i));
+                        assert_eq!(fragment.source_range.end(), &third(i + 1));
+                        assert_eq!(fragment.source_segment_start_point, corners[0]);
+                        assert_eq!(fragment.source_segment_end_point, corners[1]);
                         assert_eq!(fragment.source_segment_index, 0);
                         let Segment2::Line(line) = &fragment.segment else {
                             panic!("expected line fragment");

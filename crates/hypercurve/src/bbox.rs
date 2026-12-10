@@ -290,7 +290,10 @@ impl Aabb2 {
         )
     }
 
-    /// Expands this box so it contains `point`.
+    /// Expand the stored extrema to include `point` using strict coordinate
+    /// comparisons. Both axes are computed before either corner is replaced.
+    /// An undecided comparison returns `UncertaintyReason::Ordering` and
+    /// preserves the input box for a later query.
     pub fn include_point(&mut self, point: &Point2) -> Classification<()> {
         let mut min_x = self.min.x().clone();
         let mut min_y = self.min.y().clone();

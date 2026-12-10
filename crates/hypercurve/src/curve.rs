@@ -2480,7 +2480,9 @@ impl CurvePath2 {
     ///
     /// Complete carrier-pair replay must establish one unpinched closed chain
     /// of injective spans without overlaps or internal splits. The existing
-    /// arrangement winding predicates then determine its bounded interior.
+    /// arrangement winding predicates then determine its bounded interior. A loop
+    /// on a shared injective map can use the source loop’s orientation and the
+    /// certified sign of the map’s Jacobian on its source rectangle.
     /// An open path is invalid; an unavailable simplicity or winding proof is
     /// a typed blocker, never an orientation inferred from endpoint chords.
     /// In particular, a single periodic carrier may require subdivision before
@@ -2492,6 +2494,8 @@ impl CurvePath2 {
         .map(CurveOutcome::into_value)
     }
 
+    /// Store the ordered edges with the supplied endpoint proof contexts. Start fresh
+    /// caches for promoted spans, bounds and the derived boundary loop.
     fn from_connected_curves(
         curves: Vec<Curve2>,
         connectivity_policy: Option<CurveContext>,
@@ -2509,11 +2513,15 @@ impl CurvePath2 {
         }
     }
 
+    /// Reassemble a nonempty loop whose adjacent endpoints and closing seam the
+    /// caller has already certified under the supplied context.
     pub(crate) fn from_certified_closed_curves(curves: Vec<Curve2>, policy: CurveContext) -> Self {
         debug_assert!(!curves.is_empty());
         Self::from_connected_curves(curves, Some(policy), Some(policy))
     }
 
+    /// Reassemble a nonempty loop whose consecutive endpoint objects compare equal,
+    /// including the closing seam. Debug builds check this caller precondition.
     pub(crate) fn from_structurally_closed_curves(curves: Vec<Curve2>) -> Self {
         debug_assert!(!curves.is_empty());
         debug_assert!(

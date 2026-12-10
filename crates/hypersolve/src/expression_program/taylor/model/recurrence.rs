@@ -54,15 +54,19 @@ impl<V> Bounds<V> {
 struct Indices {
     /// Coordinate powers for each coefficient, ordered by total degree with the constant first.
     exponents: Vec<Vec<usize>>,
-    /// Resolve an exponent vector to its position in a dense series.
+    /// Resolve an exponent vector to its position in a dense series. The map
+    /// owns a second copy of each power vector and has the same coordinate count.
     lookup: BTreeMap<Vec<usize>, usize>,
     /// For each exponent vector α, store the positions of every pair β and α − β with β ≤ α.
     pairs: Vec<Vec<(usize, usize)>>,
 }
 impl Indices {
     /// Enumerate monomials through the requested degree and precompute their convolution pairs.
-    /// Each retained pair uses one table entry. Work charges accumulate across all indices.
+    /// Each dense coordinate power counts toward the exponent table limit.
+    /// Ordered pairs have a separate table limit. Both share the work budget.
     fn new(dimensions: usize, degree: usize, graph: &mut ExpressionBudget) -> Result<Self, Stop> {
+        graph.check_entries(&[dimensions])?;
+        let mut stored_powers = dimensions;
         let mut exponents = vec![vec![0; dimensions]];
         let mut frontier = vec![0];
         for _ in 0..degree {
@@ -73,8 +77,9 @@ impl Indices {
             for parent in frontier {
                 let lowest = exponents[parent].iter().rposition(|&e| e > 0).unwrap_or(0);
                 for slot in lowest..dimensions {
-                    graph.check_entries(&[exponents.len(), dimensions])?;
+                    graph.check_entries(&[stored_powers, dimensions])?;
                     graph.charge(dimensions.max(1))?;
+                    stored_powers += dimensions;
                     let mut child = exponents[parent].clone();
                     child[slot] += 1;
                     next.push(exponents.len());
@@ -543,6 +548,7 @@ impl<F: Field> Recurrence<'_, F> {
         self.field.integer(0.into())
     }
     /// Mark nodes reachable from outputs, then evaluate their series in dependency order.
+    /// Admit all coefficient slots of reachable nodes before allocating their series.
     /// Repeated outputs clone handles. Slot and dependency indices rely on source validation.
     fn run(
         &mut self,
@@ -559,14 +565,20 @@ impl<F: Field> Recurrence<'_, F> {
         for &root in &source.outputs {
             reached[root] = true;
         }
+        let mut reachable_nodes = 0usize;
         for index in (0..count).rev() {
             self.charge(1)?;
             if reached[index] {
+                reachable_nodes += 1;
                 for input in source.nodes[index].inputs().into_iter().flatten() {
                     reached[input] = true;
                 }
             }
         }
+        let coefficient_slots = reachable_nodes
+            .checked_mul(self.indices.len())
+            .ok_or(ExpressionError::SizeExhausted)?;
+        self.field.graph().check_entries(&[coefficient_slots])?;
         let mut series: Vec<Option<Arc<Vec<F::Value>>>> = vec![None; count];
         for index in 0..count {
             self.charge(1)?;
@@ -888,5 +900,40 @@ impl<F: Field> Recurrence<'_, F> {
             c.push(other);
         }
         Ok((s, c))
+    }
+}
+
+#[cfg(test)]
+/// Structural admission of the dense exponent table before coefficient evaluation.
+mod tests {
+    use super::*;
+
+    /// The constant and eight degree-one monomials store eight powers each.
+    /// Degree zero alone still needs one full exponent vector.
+    #[test]
+    fn dense_exponents_respect_the_entry_limit_before_evaluation() {
+        assert!(matches!(
+            Indices::new(8, 0, &mut ExpressionBudget::new(7, 0)),
+            Err(Stop::Error(TaylorError::Expression(
+                ExpressionError::SizeExhausted
+            )))
+        ));
+        for (degree, entries) in [(0, 8), (1, 72)] {
+            let build = |limit| Indices::new(8, degree, &mut ExpressionBudget::new(limit, 10_000));
+            assert!(matches!(
+                build(entries - 1),
+                Err(Stop::Error(TaylorError::Expression(
+                    ExpressionError::SizeExhausted
+                )))
+            ));
+            let indices = build(entries).unwrap_or_else(|_| panic!("the exact table size fits"));
+            assert_eq!(
+                indices.exponents.iter().map(Vec::len).sum::<usize>(),
+                entries
+            );
+            for (index, powers) in indices.exponents.iter().enumerate() {
+                assert_eq!(indices.lookup.get(powers), Some(&index));
+            }
+        }
     }
 }

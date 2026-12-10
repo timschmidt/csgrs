@@ -1,13 +1,18 @@
+//! Simple-loop orientation from exact path topology, winding, and retained Boolean cuts.
+
 use hypercurve::*;
 
+/// Lift integer vertex coordinates into the exact plane.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Construct the directed line edge between distinct fixture vertices.
 fn line(a: Point2, b: Point2) -> Curve2 {
     LineSeg2::try_new(a, b).unwrap().into()
 }
 
+/// Join the listed vertices in order, including the closing edge back to the first.
 fn polygon(points: &[(i32, i32)]) -> CurvePath2 {
     CurvePath2::try_new(
         (0..points.len())
@@ -21,6 +26,8 @@ fn polygon(points: &[(i32, i32)]) -> CurvePath2 {
     .unwrap()
 }
 
+/// A weighted quintic and its single-span NURBS form both bound material on the
+/// left in forward traversal. Check the winding proof under cold and reused policies.
 #[test]
 fn simple_loop_orientation_uses_winding_without_a_represented_integral() {
     for nurbs in [false, true] {
@@ -68,6 +75,8 @@ fn simple_loop_orientation_uses_winding_without_a_represented_integral() {
     }
 }
 
+/// Clip the parabola at y = 2. Its selected cut endpoints survive orientation
+/// queries in both directions without materializing their coordinates.
 #[test]
 fn orientation_keeps_selected_boolean_boundaries() {
     let path = CurvePath2::try_new(vec![
@@ -96,6 +105,8 @@ fn orientation_keeps_selected_boolean_boundaries() {
     assert!(path.start().coordinates().is_none());
 }
 
+/// Crossings, retraced edges, pinches and an open chain cannot receive a simple-loop
+/// orientation. A subsequent counterclockwise square still admits a winding proof.
 #[test]
 fn orientation_does_not_normalize_away_invalid_path_topology() {
     for points in [

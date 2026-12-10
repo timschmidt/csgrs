@@ -16655,13 +16655,15 @@ Each point records one warm call, after a discarded warm-up, on a fresh
 input:
 - **Heap** (memory atlas), from `perf_atlas::CountingAllocator`: allocations,
   reallocations, bytes requested, peak live bytes, bytes retained by the
-  result, and residue (live bytes left after the result is dropped, meaning
-  caches on the input, global caches or leaks).
+  result, and residue (the positive net change in live bytes after dropping
+  the result). Attributing residue to a specific cache requires a separate probe.
 - **Stack high-water mark** (depth atlas). The call runs on a private
   1 GiB-reserved stack, entered through `psm::on_stack`, with a guard page,
   reset with `MADV_DONTNEED` and read with `mincore`. Transparent huge pages
-  are disabled, and the reading is accurate to one page. Linux x86_64 and
-  aarch64 only.
+  are disabled. The original probe inspected the first nonzero word in the
+  lowest resident page. Since `45afed576`, the probe counts that entire page,
+  including zero-filled memory, and subtracts the empty-call calibration.
+  This estimates touched stack on Linux x86_64 and aarch64.
 - **Result shape** (depth atlas): nodes, depth and largest stored scalar in
   bits, from operations that return `Shaped::new(value, reader)`.
   - Hyperreal reports `Real::representation_size` for arithmetic.
@@ -16698,8 +16700,8 @@ A quick `--resources --counters` run of Hyperreal and Hyperlimit rendered 11
 measure pages. Examples:
 - stack 0.6–5.4 KiB per call;
 - 4–13 dispatch events per Hyperreal call;
-- a 656 KB residue on Hyperlimit's 512-point `insphere3` batch, showing
-  evidence cached on the input.
+- a 656 KB residue on Hyperlimit's 512-point `insphere3` batch after the
+  result was dropped. The measurement alone leaves its ownership unknown.
 
 A hypersolve program run shows the Taylor coefficient program for 1/(1−x)
 growing to 49,594 nodes, depth 165 and a 6.3 MB peak heap at order 16. That is
@@ -16888,8 +16890,10 @@ bound their remainder in mean-value form:
 f(x) - f(c) - J(c)(x - c) = (J(xi) - J(c))(x - c)
 ```
 
-Here J(xi) lies in the regularity proof's Jacobian enclosure, so no
-second-order coefficients are bounded over the noise columns. The option is
+For each scalar output, the mean-value theorem gives a point xi on the
+segment from c to x. Different outputs can use different points. Each
+Jacobian row lies in the regularity proof's enclosure, so this form needs
+only first derivatives over the noise columns. The option is
 `TaylorRemainder::MeanValue` through `taylor_model_with`, and
 `FlowNoiseEvolutionOptions::remainder` for affine-noise evolution. The default
 stays `Lagrange`.
@@ -16947,10 +16951,13 @@ decisions, and the hardware-in-the-loop and representative application runs.
 The owner chose automatic remainder selection. `TaylorRemainder::Adaptive`
 builds the mean-value remainder first. It keeps that remainder when, for every
 output, its width is at most 1/16 of the polynomial's own range. Otherwise it
-also bounds the omitted order-two terms and keeps the intersection. Both are
-valid enclosures of the same remainder over the whole domain, so the result is
-never wider than `Lagrange`. `TaylorRemainderTerm::kind` records each term's
-form.
+also bounds the omitted order-two terms and keeps the intersection. That
+intersection lies inside the `Lagrange` bound. On the mean-value-only path
+the remainder can be wider than `Lagrange`. For example, the order-one
+remainder of x² − y on a box centered at the expansion point with x
+half-width h is enclosed by
+[−2h², 2h²] in mean-value form and [0, h²] in Lagrange form.
+`TaylorRemainderTerm::kind` records each term's form.
 
 **Survey.** The same five fields to t = 2, release build:
 

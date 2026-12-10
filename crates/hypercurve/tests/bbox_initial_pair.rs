@@ -1,5 +1,7 @@
+//! Compare point-cloud extrema with an integer oracle under exact translation and scaling.
 use hypercurve::{Aabb2, Classification, Point2, PredicatePolicy, Real, evaluate_under};
 
+/// Require the symbolic difference to normalize to the exact rational zero.
 fn equal(actual: &Real, expected: &Real) {
     assert_eq!(
         (actual - expected).exact_rational_normal_form(),
@@ -7,6 +9,8 @@ fn equal(actual: &Real, expected: &Real) {
     );
 }
 
+/// Permute triples with ties and compare their certified extrema before and after
+/// warming the coordinate enclosures. Negative scale reverses the integer order.
 #[test]
 fn bbox_point_permutations_match_an_independent_integer_extrema_oracle() {
     let permutations = [
@@ -58,11 +62,13 @@ fn bbox_point_permutations_match_an_independent_integer_extrema_oracle() {
     }
 }
 
+/// Empty input has no finite tight box. Singletons, duplicates and pairs separated
+/// by 10⁻⁴⁰⁰ at a coordinate of 10⁴⁰⁰ retain their exact extrema.
 #[test]
 fn bbox_empty_singleton_duplicate_and_pair_inputs_preserve_exact_extrema() {
     assert!(matches!(
         Aabb2::from_points(std::iter::empty()),
-        Classification::Uncertain(_)
+        Classification::Uncertain(hypercurve::UncertaintyReason::Unsupported)
     ));
     let huge: Real = "1e400".parse().unwrap();
     let tiny: Real = "1e-400".parse().unwrap();

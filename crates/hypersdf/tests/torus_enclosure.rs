@@ -129,3 +129,44 @@ fn spindle_torus_sign_separation_preserves_attained_bounds() {
     assert_eq!(shifted_range.lower, Real::from(-129));
     assert_eq!(shifted_range.upper, Real::from(-64));
 }
+
+/// At fixed squared radial distance one the spindle field is (a − 9)² − 16,
+/// where a is the squared axial distance. Both ends of the segment are outside,
+/// but the minimum lies inside the segment at axial coordinate three.
+#[test]
+fn spindle_cell_with_positive_corners_contains_an_axial_minimum() {
+    for axis in [SdfCoordinate::X, SdfCoordinate::Y, SdfCoordinate::Z] {
+        let axial_point = |along| match axis {
+            SdfCoordinate::X => Point3::new(Real::from(along), Real::one(), Real::zero()),
+            SdfCoordinate::Y => Point3::new(Real::zero(), Real::from(along), Real::one()),
+            SdfCoordinate::Z => Point3::new(Real::one(), Real::zero(), Real::from(along)),
+        };
+        let sdf = Sdf::new(SdfExpr::torus(
+            axis,
+            Point3::new(Real::zero(), Real::zero(), Real::zero()),
+            Real::from(4),
+            Real::from(14),
+        ));
+        let first = axial_point(0);
+        let last = axial_point(5);
+        let report = sdf.interval_cell(&first, &last);
+        assert!(report.is_certified());
+        let range = report.interval.unwrap();
+        assert_eq!(range.lower, Real::from(-16));
+        assert_eq!(range.upper, Real::from(240));
+        assert_eq!(
+            range.metric_status,
+            hypersdf::SdfMetricStatus::SignEquivalent
+        );
+        assert_eq!(
+            sdf.classify_cell(&first, &last).location,
+            SdfCellLocation::Boundary
+        );
+        for (along, value) in [(0, 65), (3, -16), (5, 240)] {
+            let at = axial_point(along);
+            let point_range = sdf.interval_cell(&at, &at).interval.unwrap();
+            assert_eq!(point_range.lower, Real::from(value));
+            assert_eq!(point_range.upper, Real::from(value));
+        }
+    }
+}

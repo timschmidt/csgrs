@@ -44993,13 +44993,81 @@ native. All sixteen ODE and recurrence tests passed on WASI Preview 1.
 The nine downstream field Taylor tests and fifteen QR tests passed on
 native.
 
+## Taylor storage, exact cell bounds and the final integration record (10 December 2026)
+
+Completed the remaining sections of `INTERVAL_REFACTOR_PROGRESS.md`. All
+115 authored files in the main-integration register now have a current-file
+review and a checked digest. The repository-wide inventory and the open
+generated-item and configuration reviews have a broader scope.
+
+At `2a63b397d`, Hypersolve admitted twelve reachable Taylor coefficients
+under an eleven-entry limit. Four reachable nodes each require three
+coefficients in the last recurrence for the degree-three ODE fixture.
+With a repeated output and a dead constant, a twelve-entry retry returns
+both exact solution rows for x′ = 8t. The independent exponent-table
+fixture requires eight coordinates at degree zero and 72 at degree one
+in eight dimensions. The earlier builder admitted 72 under a limit of 71.
+Both stages now check the retained logical count before allocating the
+relevant table or next row. The lookup owns its own copy of each exponent.
+These per-table limits leave heap bytes and aggregate lifetime storage
+as separate resource questions.
+
+For the second output x² − y at half-width 2⁻¹², the adaptive mean-value
+remainder is [−2⁻²³, 2⁻²³] and the Lagrange remainder is [0, 2⁻²⁴].
+Only the branch that builds and intersects both forms guarantees inclusion
+in both bounds. The four native all-feature Taylor suites passed all 33
+tests. The ODE, recurrence, mean-value and private exponent-table witnesses
+passed on WASI Preview 1. Nine downstream field tests and thirteen noise
+evolution tests passed on native.
+
+Read `crates/hypercurve/tests/bbox_initial_pair.rs` and
+`crates/hypercurve/tests/hypercurve_bbox.rs` in full. Checked 864 extrema
+cases under translation, scaling, permutation and cache warming. A refusal
+on the second axis preserves both corners for retry. The broad-phase fixture
+certifies the crossing at (3, 0) with parameter ½ on each segment.
+Read `crates/hypercurve/tests/line_fragment_orientation.rs` and
+`crates/hypercurve/tests/path_orientation.rs` in full. Checked the three
+source parameter intervals and original endpoint provenance after splitting
+a line into thirds. Traced the arrangement winding proof, the shared
+injective-map case and the constructors that reuse connectivity evidence.
+All seventeen bounding-box and orientation tests passed on native and WASI.
+
+On the spindle torus with squared radii 4 and 14, the axial segment at
+squared radial distance one has endpoint values 65 and 240 and reaches −16
+in its interior. The exact range and its sign-equivalent metric status hold
+on all three axes. On the archived ring grid, integer extrema checked all
+4096 current cell classifications individually, yielding 3528 outside,
+96 inside and 472 boundary. The Hypersdf test build on WASI previously
+enabled Proptest process forking and Criterion's Rayon backend. The guest
+now runs in process with serial benchmark support. All 51 adversarial cases
+and five torus tests passed on native and WASI. The guest benchmarks compile.
+The workspace workflow now exercises both guest test targets.
+
+Verified all 27 archived hashes at csgrs-evidence `f706cf45b` and matched
+the 24 quick resource reports to the run log's 836 declared operations.
+The order-16 reciprocal coefficient program had 49,594 nodes, depth 165,
+a 46-bit largest scalar and a peak of 6,306,348 heap bytes. Order 20 hit
+the time ceiling. Inspected the native and WASI expansions of
+`crates/perf-atlas/tests/resources.rs`, including allocation shims, the
+thread-local initializer and destructor selection, and the three test
+registrations. All nine native atlas library, resource and residue tests
+passed. Rebuilt the CAPD and Hyperdynamics adapters and checked twenty
+cases each with the analytic oracle. The timing survey and hardware runs
+retain their historical qualification.
+
+The private host Rustdoc builds passed for the 24 primary workspace targets
+outside the root package, the root's docs.rs feature set, and all Hypervoxel
+features in its nested manifest. Cargo reported existing unused and redundant
+Voxelis workspace/package metadata. Rustdoc emitted no warnings in those
+builds. Rendered and checked 68 authored functions in the seven touched
+integration harnesses using scratch copies with the test markers removed.
+The normal Cargo test binaries exercised the original source.
+
 ## Next work
 
-One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-26: memory and depth atlases”.
-Trace scalar interruption through the generated-formula fallback. Check
-the storage for reachable node series and dense exponent vectors against
-their declared stage limits.
+Trace scalar interruption through the generated-formula fallback. Review
+the Bézier fit and offset harness's endpoint comparisons against its claimed
+fidelity, including the generated candidate fixture.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

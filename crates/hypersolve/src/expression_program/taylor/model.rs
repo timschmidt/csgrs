@@ -36,7 +36,8 @@ pub enum TaylorRemainder {
     /// At order one, keep the mean-value remainder when its width for each
     /// output is at most 1/16 of the corresponding polynomial enclosure width.
     /// Otherwise bound the omitted terms too and intersect both remainders per
-    /// output. This intersection lies inside the Lagrange bound. Other orders
+    /// output. This intersection lies inside the Lagrange bound. The
+    /// mean-value-only path can return a wider remainder. Other orders
     /// and variable-free models use the Lagrange form.
     Adaptive,
 }
@@ -295,8 +296,10 @@ impl ExpressionProgram {
     /// Original guards still participate in this dependency analysis and regularity
     /// proof. Orders zero through n form the polynomial; order n+1 bounds the
     /// integral remainder. A finite graph/native arithmetic limit may stop the build.
-    /// Each dense recurrence table must fit all its convolution pairs within
-    /// the graph entry limit, counting one pair per ordered monomial split.
+    /// The graph entry limit applies separately to all coordinate powers in a
+    /// dense exponent table, all ordered monomial splits in a convolution table,
+    /// and all coefficients retained for reachable source nodes. Repeated
+    /// outputs share their node's series.
     /// Scalar point arithmetic/refinement, scalar payloads and total heap bytes
     /// retain the existing accounting exclusions. There is no persistent failed cache.
     pub fn taylor_model(
@@ -683,7 +686,9 @@ impl ExpressionProgram {
     /// `Ok(None)`. A system with zero state lanes on a nonempty time interval
     /// yields zero rows at every order. Shape and resource failures are errors.
     /// The graph entry limit applies to the growing result and to the
-    /// per-step tables of binding coefficients and convolution pairs. Step
+    /// per-step tables of binding coefficients, reachable-node coefficients,
+    /// exponent coordinates and convolution pairs. Repeated outputs reference
+    /// the same node series, while each output lane has its own result row. Step
     /// `k` stores `k(k + 1)/2` pairs. Emitting a result entry consumes work.
     /// Scalar storage and total heap bytes have separate costs. A failed
     /// request publishes no partial table.

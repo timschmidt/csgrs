@@ -171,8 +171,13 @@ fn adaptive_keeps_the_mean_value_form_on_narrow_domains() {
             .iter()
             .all(|term| term.kind() == TaylorRemainder::MeanValue)
     );
-    let mean = model(narrow, TaylorRemainder::MeanValue);
+    let mean = model(narrow.clone(), TaylorRemainder::MeanValue);
     assert_eq!(adaptive.remainder(), mean.remainder());
+    // For x² − y the exact remainder is (x − c_x)². The mean-value
+    // calculation multiplies two intervals of half-width 2h and h.
+    let lagrange = model(narrow, TaylorRemainder::Lagrange);
+    assert_eq!(lagrange.remainder()[1], d(0, 1, -24));
+    assert_eq!(adaptive.remainder()[1], d(-1, 1, -23));
 }
 
 #[test]

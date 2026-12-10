@@ -314,6 +314,52 @@ fn ode_convolution_table_obeys_the_entry_limit_across_rows() {
     assert_eq!(call(15).unwrap(), Some(vec![vec![d(1, 1, 0); 6]]));
 }
 
+/// Four reachable nodes need twelve coefficients at the third step. The
+/// unused constant and repeated output allocate no additional coefficient
+/// rows. Both lanes integrate x′ = 8t from their respective initial values.
+#[test]
+fn reachable_ode_nodes_share_series_across_repeated_outputs() {
+    use hypersolve::expression_program::{BinaryOperation, ExpressionNode};
+    let mut definition = program(&[s(0)], &[0]).definition().clone();
+    for input in 0..3 {
+        definition.nodes.push(ExpressionNode::Binary {
+            operation: BinaryOperation::Add,
+            left: input,
+            right: input,
+        });
+    }
+    definition.nodes.push(ExpressionNode::Constant(0.into()));
+    definition.outputs = vec![3, 3];
+    let rhs = ExpressionProgram::from_definition(definition, &mut g()).unwrap();
+    let call = |limit| {
+        rhs.ode_taylor_coefficients(
+            &[OdeBinding::Time],
+            &d(0, 0, 0),
+            &[d(0, 0, 0), d(1, 1, 0)],
+            3,
+            -64,
+            &mut ExpressionBudget::new(limit, 100_000),
+            &mut a(),
+        )
+    };
+    let denied = call(11);
+    assert!(
+        matches!(
+            denied,
+            Err(TaylorError::Expression(ExpressionError::SizeExhausted))
+        ),
+        "{denied:?}"
+    );
+    let zero = d(0, 0, 0);
+    assert_eq!(
+        call(12).unwrap(),
+        Some(vec![
+            vec![zero.clone(), zero.clone(), d(4, 4, 0), zero.clone()],
+            vec![d(1, 1, 0), zero.clone(), d(4, 4, 0), zero],
+        ])
+    );
+}
+
 /// The zero-dimensional system has no coefficient entries at any order.
 #[test]
 fn empty_ode_system_needs_no_degree_table() {
