@@ -48,6 +48,32 @@ macro_rules! cases {
                 }
             }
 
+            /// On each side of every normal power of two, the exact mean of adjacent
+            /// values is a tie. The power of two has the even significand at both ties.
+            #[test]
+            fn midpoint_ties_at_every_normal_binade_boundary() {
+                let fraction_bits = <$float>::MANTISSA_DIGITS - 1;
+                let last_exponent = <$float>::MAX.to_bits() >> fraction_bits;
+                for exponent in 1..=last_exponent {
+                    let bits = exponent << fraction_bits;
+                    let power = <$float>::from_bits(bits);
+                    let below = <$float>::from_bits(bits - 1);
+                    let above = <$float>::from_bits(bits + 1);
+                    for (a, b, expected) in [
+                        (below, power, power),
+                        (power, above, power),
+                        (-power, -below, -power),
+                        (-above, -power, -power),
+                    ] {
+                        let pair = $interval::new(a, b).unwrap();
+                        assert_eq!(
+                            pair.midpoint_estimate().unwrap().to_bits(),
+                            expected.to_bits()
+                        );
+                    }
+                }
+            }
+
             /// Require ordered finite bounds, canonical input zeros, preserved subnormals and a distinct empty state.
             #[test]
             fn finite_order_and_special_values() {
