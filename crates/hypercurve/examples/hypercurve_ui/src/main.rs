@@ -1,15 +1,28 @@
+//! Native and browser entry points for the interactive planar curve examples.
+// Rustdoc derives auto-trait bounds through retained scene geometry and its selected fields.
+#![cfg_attr(doc, recursion_limit = "256")]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+/// Scene state and the eframe update callback.
 mod app;
+/// Interactive circular fillet and straight chamfer examples.
 mod corner_scenes;
+/// Editable polyline controls and JSON input.
 mod editor;
+/// Conversion between scene data, retained curves and display geometry.
 mod geometry;
+/// Draw scene geometry in plot coordinates.
 mod plotting;
+/// Scene selection, controls and persisted scene state.
 mod scenes;
+/// Encode and recover shareable scene state.
 mod share;
+/// Colors for operands, results and diagnostics.
 mod theme;
+/// Mixed-geometry workloads and their interactive results.
 mod torture_scene;
 
+/// Initialize logging and run the native event loop with a resizable multisampled viewport.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     env_logger::init();
@@ -29,6 +42,9 @@ fn main() -> eframe::Result {
     )
 }
 
+/// Schedule startup on the canvas supplied by the Trunk page. Missing browser
+/// objects or a missing or mistyped canvas panic. The page's loading message is
+/// removed on success and displays a failure notice before a startup panic.
 #[cfg(target_arch = "wasm32")]
 fn main() {
     use eframe::wasm_bindgen::JsCast as _;

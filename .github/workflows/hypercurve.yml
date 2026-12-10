@@ -104,6 +104,14 @@ jobs:
           path: ${{ runner.temp }}/hypercurve-capabilities/
           retention-days: 30
 
+      - name: Check native and browser demo private Rustdoc
+        working-directory: crates/hypercurve/examples/hypercurve_ui
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --locked --no-deps --document-private-items
+          cargo doc --locked --no-deps --document-private-items --target wasm32-unknown-unknown
+
       - name: Test WASM demo crate
         working-directory: crates/hypercurve/examples/hypercurve_ui
         run: cargo test --locked --no-fail-fast
