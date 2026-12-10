@@ -44345,13 +44345,77 @@ Only the executor version and checksum changed in each historical lock. All
 26 current OpenSCAD collector and protocol controls passed with GNU time in
 a temporary mount namespace. Historical time, size and memory results remain tied to the archived builds.
 
+## Implicit graph jets and derivative storage (10 December 2026)
+
+Reviewed the complete graph differential implementation in
+`crates/hypercurve/src/polynomial_curve_differential.rs` and its selected
+point, rational map and traversal consumers. The graph equation supplies the
+tangent operator δ = Fᵧ∂ₓ − Fₓ∂ᵧ. Dividing by Fᵧ differentiates in the
+original x chart. At positive order k the denominator of an image coordinate
+is W^(k+1) Fᵧ^(2k−1). A smooth vertical event can still supply an oriented
+tangent direction. The slab fixes its sign. A zero gradient or vanishing
+image differential needs additional branch-limit evidence. Documented all
+19 declarations identified in this file by both native all-feature and
+no-default-feature WASI private Rustdoc.
+
+Five focused public-API witnesses failed on `24593f66c`. A valid coordinate
+on an implicit parabola reported `BudgetExhausted` for `usize::MAX` orders
+without a configured work limit. Represented rational Béziers, selected
+rational coordinates, selected circles and represented retained chords
+reported `Unsupported` for the same unaddressable output. The checked
+dimensions and reservations now give `StorageUnavailable` (P5, P6).
+The regression in `crates/hypercurve/tests/polynomial_multiplicities.rs`
+requests the first derivative on the same branch after refusal and verifies
+(1,1) at x = 1/2 under each principal policy. Selected rational queries also
+exercise a count that fits in usize but cannot fit the vector allocation.
+The source-chart and pole checks retain their existing order.
+
+Reviewed the complete test target
+`crates/hypercurve/tests/hypercurve_derivative_completeness.rs` and documented
+its exact rational, dense-binomial and symbolic-weight expectations, including
+the function-local degree constant. Checked the relevant order-zero and
+positive-order paths in `crates/hypercurve/src/bezier_algebraic_image.rs`,
+`crates/hypercurve/src/rational_bezier_general.rs` and
+`crates/hypercurve/src/curve_evaluation.rs`. All 63 affected native unit
+tests and 83 integration tests passed, including native replay and subsequent
+operations. The three derivative and multiplicity targets passed all 25
+no-default-feature WASI cases, including the 32-bit dimension refusals.
+All-feature Hypercurve Clippy passed with warnings denied. Read the rendered
+private graph and curve docs, the test-configured
+JSON and expanded test declarations. The audit credits the named files and
+configurations only.
+
+## Primitive midpoint and trigonometric refinement evidence (10 December 2026)
+
+Reviewed the two corresponding entries in `INTERVAL_REFACTOR_PROGRESS.md`.
+Verified the compressed record digests and every member hash at `7b0c9ab79`
+(1,537 files) and `b7a96b142` (120 files). Ran the archived midpoint oracle
+against current public proposal constructors and estimates. It compared
+89,008 binary32 and 347,056 binary64 results in minimum-subnormal integer
+units and matched every output bit. The packed binary32 midpoint and radius
+client also matched all 89,008 expectations. The historical implementation
+differed in 4,830 binary32 and 4,882 binary64 cases.
+
+Extended `crates/hyperinterval/tests/proposal.rs` with positive and negative
+adjacent-endpoint ties on either side of every normal power of two. This
+includes the transition from subnormal to normal. Checked both generated
+functions in rustc expansion. All 16 proposal tests and 14 RK4 tests passed,
+including the retained stage and stationary initial-set checks. Reviewed the
+intervals bracketing the irrational quadrant and half-grid boundaries in
+`crates/hyperinterval/tests/trigonometry.rs` and
+`crates/hyperinterval/tests/tangent.rs`. All 16 current trigonometric and
+pole tests passed with the directed oracles. Historical coverage measurements
+and timing results remain attached to their original revisions.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 4 and 12 — subnormal midpoints in numerical proposals”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 univariate Krawczyk proof eligibility”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
-Continue the resource audit at mixed projection and orientation replay. Trace
+Continue the resource audit at mixed projection and orientation replay. Check
+the recursive-to-selected field fallback for chord-pair queries when a lower
+layer declines storage before coordinate materialization. Trace
 optional tangent-sign proofs, retained-range filters, and fallback after
 shared-component analysis in the rational and parallel-pair kernels.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
