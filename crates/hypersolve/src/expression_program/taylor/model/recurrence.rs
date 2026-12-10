@@ -15,9 +15,9 @@
 //! The recurrences only reuse lower degrees, so repeated symbolic
 //! differentiation and its expression swell do not occur. An operand outside
 //! a primitive's certified domain, a divisor or square-root enclosure meeting
-//! zero, or a refused exact scalar operation makes that recurrence
-//! unavailable instead of failing the model; the caller then uses the
-//! generated partial formulas. Resource limits are still reported.
+//! zero, or an unresolved scalar domain can make a recurrence unavailable.
+//! The caller can then use generated partial formulas. Scalar exhaustion and
+//! cancellation stop exact evaluation at the source node that observed them.
 use super::*;
 use crate::expression_program::dyadic::unary_image;
 use hyperinterval::IntervalError;
@@ -138,7 +138,7 @@ enum Stop {
     Unavailable,
     /// Propagate the original diagnostic to the public operation.
     Error(
-        /// Original graph or interval diagnostic returned to the caller.
+        /// Expression or interval diagnostic, including an attributed scalar interruption.
         TaylorError,
     ),
 }
@@ -160,12 +160,6 @@ impl From<ExpressionError> for Stop {
         Self::Error(error.into())
     }
 }
-impl From<Problem> for Stop {
-    /// Decline the exact recurrence so the model builder can try generated formulas.
-    fn from(_: Problem) -> Self {
-        Self::Unavailable
-    }
-}
 
 /// Dense coefficient vector in the chosen scalar arithmetic.
 type Series<F> = Vec<<F as Field>::Value>;
@@ -179,6 +173,9 @@ trait Field {
     type Value: Clone;
     /// Borrow the shared structural work and stage-size budget.
     fn graph(&mut self) -> &mut ExpressionBudget;
+    /// Identify the reachable source node before its coefficient operations.
+    /// The exact backend uses this index when a scalar operation stops.
+    fn enter_node(&mut self, _index: usize) {}
     /// Lift an arbitrary integer, including a generalized binomial coefficient.
     fn integer(&mut self, value: BigInt) -> Result<Self::Value, Stop>;
     /// Lift a source scalar into the arithmetic at the configured precision.
@@ -305,13 +302,35 @@ impl Field for Interval<'_> {
 struct Exact<'a> {
     /// Structural budget used for series operations. Exact scalar evaluation has its own costs.
     graph: &'a mut ExpressionBudget,
+    /// Source index set before evaluating any of a reachable node's coefficients.
+    node: usize,
 }
+
+impl Exact<'_> {
+    /// Keep resource failures attached to the original source node. An ordinary
+    /// scalar refusal leaves the generated partial formulas available.
+    fn scalar_failure(&self, source: Problem) -> Stop {
+        match source {
+            Problem::Cancelled | Problem::Exhausted => ExpressionError::Scalar {
+                node: self.node,
+                source,
+            }
+            .into(),
+            _ => Stop::Unavailable,
+        }
+    }
+}
+
 impl Field for Exact<'_> {
     /// Scalar representation for one coefficient in this backend.
     type Value = Real;
     /// Reuse the model builder’s structural budget.
     fn graph(&mut self) -> &mut ExpressionBudget {
         self.graph
+    }
+    /// Attribute every exact coefficient of this node to the original expression.
+    fn enter_node(&mut self, index: usize) {
+        self.node = index;
     }
     /// Construct an exact rational integer.
     fn integer(&mut self, value: BigInt) -> Result<Real, Stop> {
@@ -337,9 +356,9 @@ impl Field for Exact<'_> {
     fn mul(&mut self, left: &Real, right: &Real) -> Result<Real, Stop> {
         Ok(left.clone() * right.clone())
     }
-    /// Use checked real division and decline this recurrence on scalar failure.
+    /// Divide with the scalar kernel, retaining any interruption at this node.
     fn div(&mut self, left: &Real, right: &Real) -> Result<Real, Stop> {
-        Ok((left.clone() / right.clone())?)
+        (left.clone() / right.clone()).map_err(|error| self.scalar_failure(error))
     }
     /// Negate the exact coefficient.
     fn neg(&mut self, value: &Real) -> Result<Real, Stop> {
@@ -349,13 +368,17 @@ impl Field for Exact<'_> {
     fn tidy(&mut self, value: Real) -> Result<Real, Stop> {
         Ok(value)
     }
-    /// Apply the original scalar primitive and decline the recurrence on failure.
+    /// Evaluate the primitive with its original domain and scalar resource checks.
     fn image(&mut self, operation: UnaryOperation, value: &Real) -> Result<Real, Stop> {
-        Ok(operation.eval(value.clone())?)
+        operation
+            .eval(value.clone())
+            .map_err(|error| self.scalar_failure(error))
     }
     /// Evaluate the exact natural logarithm of ten.
     fn ln10(&mut self) -> Result<Real, Stop> {
-        Ok(Real::from(10).ln()?)
+        Real::from(10)
+            .ln()
+            .map_err(|error| self.scalar_failure(error))
     }
 }
 
@@ -378,7 +401,8 @@ pub(super) fn bounds(
 }
 
 /// Exact normalized partials of total degree at most `degree` at the center,
-/// or `None` when an exact scalar operation is refused.
+/// or `None` when another formula may establish a refused coefficient.
+/// Scalar exhaustion and cancellation return the original node and diagnostic.
 pub(super) fn exact(
     program: &ExpressionProgram,
     variables: &[SymbolId],
@@ -386,7 +410,7 @@ pub(super) fn exact(
     degree: usize,
     graph: &mut ExpressionBudget,
 ) -> Result<Option<Bounds<Real>>, TaylorError> {
-    solve(Exact { graph }, program, variables, center, degree)
+    solve(Exact { graph, node: 0 }, program, variables, center, degree)
 }
 
 /// Build the index table and evaluate all reachable outputs once for these centered inputs.
@@ -585,6 +609,7 @@ impl<F: Field> Recurrence<'_, F> {
             if !reached[index] {
                 continue;
             }
+            self.field.enter_node(index);
             let value = match &source.nodes[index] {
                 ExpressionNode::Constant(value) => {
                     let value = self.field.real(value)?;
@@ -904,9 +929,36 @@ impl<F: Field> Recurrence<'_, F> {
 }
 
 #[cfg(test)]
-/// Structural admission of the dense exponent table before coefficient evaluation.
+/// Check exponent table admission and the exact backend's scalar failure classification.
 mod tests {
     use super::*;
+
+    /// A scalar interruption keeps the active source index and its own cause.
+    /// A zero divisor or undecided denominator leaves the formula fallback available.
+    #[test]
+    fn exact_scalar_refusals_preserve_their_scope() {
+        let mut graph = ExpressionBudget::new(8, 8);
+        let mut field = Exact {
+            graph: &mut graph,
+            node: 0,
+        };
+        field.enter_node(7);
+        for cause in [Problem::Cancelled, Problem::Exhausted] {
+            assert!(matches!(
+                field.scalar_failure(cause),
+                Stop::Error(TaylorError::Expression(ExpressionError::Scalar { node: 7, source }))
+                    if source == cause
+            ));
+        }
+        assert!(matches!(
+            field.div(&Real::one(), &Real::zero()),
+            Err(Stop::Unavailable)
+        ));
+        assert!(matches!(
+            field.scalar_failure(Problem::UnknownZero),
+            Stop::Unavailable
+        ));
+    }
 
     /// The constant and eight degree-one monomials store eight powers each.
     /// Degree zero alone still needs one full exponent vector.

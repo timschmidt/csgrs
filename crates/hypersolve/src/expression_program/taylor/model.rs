@@ -299,7 +299,11 @@ impl ExpressionProgram {
     /// The graph entry limit applies separately to all coordinate powers in a
     /// dense exponent table, all ordered monomial splits in a convolution table,
     /// and all coefficients retained for reachable source nodes. Repeated
-    /// outputs share their node's series.
+    /// outputs share their node's series. If exact center arithmetic reports
+    /// scalar exhaustion or cancellation, construction returns
+    /// [`ExpressionError::Scalar`] inside [`TaylorError::Expression`], with
+    /// the original source node and scalar cause. Other recurrence refusals
+    /// can still use the generated coefficient formulas.
     /// Scalar point arithmetic/refinement, scalar payloads and total heap bytes
     /// retain the existing accounting exclusions. There is no persistent failed cache.
     pub fn taylor_model(
@@ -451,7 +455,8 @@ impl ExpressionProgram {
         }
         // Exact Taylor-mode recurrences at the center avoid evaluating the
         // swollen generated formulas; those formulas remain the authority
-        // whenever an exact scalar operation is refused.
+        // for ordinary recurrence refusals. Scalar resource failures retain
+        // their source node and terminate construction.
         let exact_degree = if variables.is_empty() {
             0
         } else {

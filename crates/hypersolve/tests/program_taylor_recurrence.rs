@@ -58,7 +58,7 @@ fn within(value: &DyadicInterval, exponent: i32) -> bool {
     value.subset_of(&d(-1, 1, exponent), &mut a()).unwrap()
 }
 /// Check sampled overlap with the natural source and partial-formula enclosures computed at grid −80.
-fn sound_at(model: &TaylorModel, points: &[Vec<DyadicInterval>]) {
+fn check_sampled_enclosures(model: &TaylorModel, points: &[Vec<DyadicInterval>]) {
     for point in points {
         let got = model.enclose_on(point, &mut g(), &mut a()).unwrap();
         let truth = model
@@ -95,8 +95,9 @@ fn formulas(model: &TaylorModel) -> CoefficientProgram {
     assert_eq!(program.requests(), model.coefficient_requests());
     program
 }
-/// Require identical rational coefficients where available. Otherwise bound their difference using grid −80.
-fn exact_at_center(model: &TaylorModel) {
+/// Compare rational coefficients exactly. For other values, reject any ordered
+/// difference certified at floor −128 and bound the residual on grid −80.
+fn compare_center_coefficients(model: &TaylorModel) {
     let program = formulas(model);
     let center: Vec<_> = model
         .request()
@@ -112,6 +113,9 @@ fn exact_at_center(model: &TaylorModel) {
         match (got.exact_rational(), formula.exact_rational()) {
             (Some(got), Some(formula)) => assert_eq!(got, formula),
             _ => {
+                if let Some(order) = got.certified_cmp_until(formula, -128).ordering() {
+                    assert_eq!(order, std::cmp::Ordering::Equal);
+                }
                 let enclose = |v: &Real| DyadicInterval::from_real(v, -80, &mut a()).unwrap();
                 let (got, formula) = (enclose(got), enclose(formula));
                 let difference = got.sub(&formula, &mut a()).unwrap();
@@ -162,7 +166,7 @@ fn bivariate_remainder_checks_the_whole_convolution_table() {
 
 #[test]
 /// Check the width thresholds, sampled consistency and center coefficients for fourteen sixth-order models.
-fn every_primitive_has_a_tight_and_sound_high_order_remainder() {
+fn sixth_order_remainders_meet_the_fixture_bounds() {
     let x = || s(7);
     let one = || Expr::int(1);
     let two = || Expr::int(2);
@@ -194,14 +198,14 @@ fn every_primitive_has_a_tight_and_sound_high_order_remainder() {
             "case {index}: {:?}",
             model.remainder()
         );
-        sound_at(&model, &samples());
-        exact_at_center(&model);
+        check_sampled_enclosures(&model, &samples());
+        compare_center_coefficients(&model);
     }
 }
 
 #[test]
 /// Compare off-origin recurrence and generated-formula coefficients for univariate and bivariate sources.
-fn exact_center_coefficients_match_generated_formulas_off_zero() {
+fn off_origin_coefficients_agree_with_generated_formula_bounds() {
     // At center 1/8 most coefficients are irrational (ln(17/8), sin(1/8),...).
     let x = || s(7);
     let one = || Expr::int(1);
@@ -230,11 +234,11 @@ fn exact_center_coefficients_match_generated_formulas_off_zero() {
             0,
             -64,
         );
-        exact_at_center(&constant);
+        compare_center_coefficients(&constant);
         assert_eq!(constant.terms().len(), 1);
         let model = build(expr, &[7], vec![d(1, 1, -3)], vec![d(0, 1, -2)], 5, -64);
-        exact_at_center(&model);
-        sound_at(
+        compare_center_coefficients(&model);
+        check_sampled_enclosures(
             &model,
             &[vec![d(0, 0, 0)], vec![d(1, 1, -3)], vec![d(1, 1, -2)]],
         );
@@ -248,7 +252,7 @@ fn exact_center_coefficients_match_generated_formulas_off_zero() {
         4,
         -64,
     );
-    exact_at_center(&model);
+    compare_center_coefficients(&model);
 }
 
 /// Form fifteen Cartesian samples on the bivariate quarter-radius square.
@@ -272,8 +276,8 @@ fn bivariate_partials_that_natural_evaluation_could_not_bound_are_enclosed() {
         if let Some(previous) = previous {
             assert!(remainder.subset_of(&previous, &mut a()).unwrap());
         }
-        sound_at(&model, &points());
-        exact_at_center(&model);
+        check_sampled_enclosures(&model, &points());
+        compare_center_coefficients(&model);
         previous = Some(remainder);
     }
     let model = build(expr(), &[7, 8], vec![d(0, 0, 0); 2], square(), 6, -64);
@@ -290,7 +294,7 @@ fn bivariate_partials_that_natural_evaluation_could_not_bound_are_enclosed() {
         "{:?}",
         model.remainder()
     );
-    sound_at(&model, &points());
+    check_sampled_enclosures(&model, &points());
 }
 
 #[test]
@@ -306,8 +310,8 @@ fn coarse_grids_fall_back_to_natural_partial_bounds() {
     assert!(!within(&coarse.remainder()[0], -1));
     assert!(within(&fine.remainder()[0], -5), "{:?}", fine.remainder());
     let points: Vec<_> = [6, 7, 8].iter().map(|&k| vec![d(k, k, -4)]).collect();
-    sound_at(&coarse, &points);
-    sound_at(&fine, &points);
+    check_sampled_enclosures(&coarse, &points);
+    check_sampled_enclosures(&fine, &points);
 }
 
 /// The second centered coefficient of x^p at one is p(p−1)/2 even when p−1 exceeds the signed exponent carrier.
@@ -325,4 +329,120 @@ fn minimum_power_retains_exact_center_coefficients() {
         [(SymbolId(7), 2)]
     );
     assert_eq!(second.coefficient().exact_rational_ref(), Some(&expected));
+}
+
+/// A squared positive difference encloses as nonnegative, but the scalar
+/// square-root guard cannot separate it from zero at its default floor.
+/// Rebuilding derivative formulas would spend the remaining graph budget.
+#[test]
+fn exact_center_exhaustion_preserves_the_scalar_cause_and_node() {
+    use hyperreal::{Problem, Rational};
+    use hypersolve::expression_program::{ExpressionDefinition, ExpressionNode, UnaryOperation};
+
+    let step = Real::new(
+        Rational::from_bigint_fraction(1.into(), num::BigUint::from(1_u8) << 5000).unwrap(),
+    );
+    let difference =
+        (Real::pi() + &step + &step).exp().unwrap() - (Real::pi() + &step).exp().unwrap();
+    let program = ExpressionProgram::from_definition(
+        ExpressionDefinition {
+            variables: vec![],
+            nodes: vec![
+                ExpressionNode::Constant(difference.clone()),
+                ExpressionNode::Unary {
+                    operation: UnaryOperation::PowI(2),
+                    input: 0,
+                },
+                ExpressionNode::Unary {
+                    operation: UnaryOperation::Sqrt,
+                    input: 1,
+                },
+            ],
+            outputs: vec![2],
+        },
+        &mut g(),
+    )
+    .unwrap();
+    let model = |graph: &mut ExpressionBudget| {
+        program.taylor_model(
+            TaylorRequest {
+                center: vec![],
+                domain: vec![],
+                order: 0,
+                precision: -32,
+            },
+            graph,
+            &mut a(),
+        )
+    };
+    for work in [95, 500] {
+        let mut graph = ExpressionBudget::new(100, work);
+        assert!(matches!(
+            model(&mut graph),
+            Err(TaylorError::Expression(ExpressionError::Scalar {
+                node: 2,
+                source: Problem::Exhausted
+            }))
+        ));
+        assert!(graph.remaining_work() > 0);
+    }
+    assert!(matches!(
+        model(&mut ExpressionBudget::new(100, 0)),
+        Err(TaylorError::Expression(ExpressionError::WorkExhausted))
+    ));
+
+    // Refining the shared difference separates the two exponentials. By the
+    // mean value theorem the positive result is step·exp(ξ), with ξ between
+    // π + step and π + 2·step, hence strictly between 16·step and 32·step.
+    assert_eq!(
+        difference.certified_sign_until(-6144).sign(),
+        Some(hyperreal::RealSign::Positive)
+    );
+    let retried = model(&mut ExpressionBudget::new(100, 95)).unwrap();
+    let [term] = retried.terms() else {
+        panic!("one constant coefficient")
+    };
+    for (factor, order) in [
+        (16, std::cmp::Ordering::Greater),
+        (32, std::cmp::Ordering::Less),
+    ] {
+        assert_eq!(
+            term.coefficient()
+                .certified_cmp_until(&(&step * Real::from(factor)), -6144)
+                .ordering(),
+            Some(order)
+        );
+    }
+}
+
+/// At center 1/8 the constant is 3√2/4 and each next coefficient follows
+/// from (1+x)f′ = f/2 for the positive square root. Check each exact value
+/// independently of the generated derivative program.
+#[test]
+fn off_origin_square_root_coefficients_follow_the_binomial_recurrence() {
+    let model = build(
+        (Expr::int(1) + s(7)).sqrt(),
+        &[7],
+        vec![d(1, 1, -3)],
+        vec![d(0, 1, -2)],
+        5,
+        -64,
+    );
+    let mut expected = (Real::from(3) * Real::from(2).sqrt().unwrap() / Real::from(4)).unwrap();
+    assert_eq!(model.terms().len(), 6);
+    for (degree, term) in model.terms().iter().enumerate() {
+        let request = &model.coefficient_requests()[term.request_index()];
+        assert_eq!(request.output, 0);
+        if degree == 0 {
+            assert!(request.powers.is_empty());
+        } else {
+            assert_eq!(request.powers, [(SymbolId(7), degree)]);
+        }
+        assert_eq!(
+            term.coefficient().partial_cmp(&expected),
+            Some(std::cmp::Ordering::Equal)
+        );
+        let k = degree as i32;
+        expected = (expected * Real::from(4 * (1 - 2 * k)) / Real::from(9 * (k + 1))).unwrap();
+    }
 }

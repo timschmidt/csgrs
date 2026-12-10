@@ -1,3 +1,4 @@
+//! Generated residual, certification, sketch and solver cases with bounded integer inputs.
 use hyperreal::{Real, RealSign};
 use hypersolve::{
     BatchCandidateStatus, CertifiedCandidateStatus, Constraint, ConvergenceReason, DomainCheckKind,
@@ -35,6 +36,7 @@ use hypersolve::{
 };
 use proptest::prelude::*;
 
+/// Exact three-way integer oracle for the sign of a generated residual.
 fn expected_sign(value: i64) -> RealSign {
     match value.cmp(&0) {
         std::cmp::Ordering::Less => RealSign::Negative,
@@ -46,6 +48,7 @@ fn expected_sign(value: i64) -> RealSign {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
+    /// Positive, negative and zero literal rows contribute their integer signs to the prepared counts.
     #[test]
     fn problem_analysis_constant_residual_sign_counts_are_exact(
         constants in prop::collection::vec(-32_i16..=32, 1..24),
@@ -83,6 +86,7 @@ proptest! {
         }
     }
 
+    /// An authored variable occurrence keeps an affine row outside the constant-row census, even at zero coefficient.
     #[test]
     fn problem_analysis_variable_rows_do_not_get_constant_residual_signs(
         coefficients in prop::collection::vec(-16_i16..=16, 1..24),
@@ -111,6 +115,7 @@ proptest! {
         }
     }
 
+    /// Compare both stored coefficients, the constant and the rebound affine value with integer arithmetic.
     #[test]
     fn affine_residual_forms_match_expression_evaluation(
         a in -16_i16..=16,
@@ -134,6 +139,9 @@ proptest! {
             .as_ref()
             .expect("generated affine row should prepare");
 
+        let expected = i64::from(a) * i64::from(x_value)
+            + i64::from(b) * i64::from(y_value) + i64::from(c);
+        prop_assert_eq!(affine.eval_real(&problem.variables, context.bindings()).unwrap(), Real::from(expected));
         prop_assert_eq!(affine.coefficients()[0].clone(), hyperreal::Real::from(i64::from(a)));
         prop_assert_eq!(affine.coefficients()[1].clone(), hyperreal::Real::from(i64::from(b)));
         prop_assert_eq!(affine.constant().clone(), hyperreal::Real::from(i64::from(c)));
@@ -147,6 +155,7 @@ proptest! {
         );
     }
 
+    /// Bind x to the same integer used in the constant term of a·x − a·x₀ and require a certified zero.
     #[test]
     fn candidate_certification_matches_generated_affine_zero_status(
         a in -16_i16..=16,
@@ -170,6 +179,7 @@ proptest! {
         prop_assert!(report.all_satisfied());
     }
 
+    /// Rebind one target equality to each integer candidate and check every report position and status count.
     #[test]
     fn candidate_batch_generated_affine_targets_preserve_input_order_and_status(
         target in -16_i16..=16,
@@ -197,6 +207,10 @@ proptest! {
             report.certified_candidates,
             values.iter().filter(|value| i64::from(**value) == target).count()
         );
+        prop_assert_eq!(report.candidates.len(), values.len());
+        prop_assert_eq!(report.rejected_candidates, values.len() - report.certified_candidates);
+        prop_assert_eq!(report.unknown_candidates, 0);
+        prop_assert_eq!(report.domain_failure_candidates, 0);
         for (index, replay) in report.candidates.iter().enumerate() {
             prop_assert_eq!(replay.candidate_index, index);
             let expected = if i64::from(values[index]) == target {
@@ -208,6 +222,7 @@ proptest! {
         }
     }
 
+    /// Check horizontal, vertical and oblique integer segments against their Euclidean lengths and an oversized distance.
     #[test]
     fn sketch_point_distance_rows_replay_generated_integer_triangles(
         ax in -16_i16..=16,
@@ -217,35 +232,42 @@ proptest! {
         let ax = i64::from(ax);
         let ay = i64::from(ay);
         let dx = i64::from(dx);
-        let mut sketch = SketchSolveProblem::new();
-        let a = sketch.add_point2d("a", hyperreal::Real::from(ax), hyperreal::Real::from(ay));
-        let b = sketch.add_point2d(
-            "b",
-            hyperreal::Real::from(ax + dx),
-            hyperreal::Real::from(ay),
-        );
-        let d = sketch.add_distance("d", hyperreal::Real::from(dx.abs()));
-        sketch.add_point_point_distance("distance", a, b, d);
+        for (x, y, length) in [
+            (dx, 0, dx.abs()), (0, dx, dx.abs()),
+            (3 * dx, 4 * dx, 5 * dx.abs()), (4 * dx, -3 * dx, 5 * dx.abs()),
+        ] {
+            for target in [length, length + 1] {
+                let mut sketch = SketchSolveProblem::new();
+                let a = sketch.add_point2d("a", Real::from(ax), Real::from(ay));
+                let b = sketch.add_point2d("b", Real::from(ax + x), Real::from(ay + y));
+                let d = sketch.add_distance("d", Real::from(target));
+                sketch.add_point_point_distance("distance", a, b, d);
 
-        let lowered = sketch.lower_to_problem();
+                let lowered = sketch.lower_to_problem();
+                prop_assert_eq!(lowered.rows.len(), 1);
+                let row = &lowered.rows[0];
+                prop_assert_eq!(&row.status, &SketchGeneratedRowStatus::Generated);
+                prop_assert_eq!(row.strategy, Some(SketchResidualStrategy::SquaredDistance));
 
-        prop_assert_eq!(lowered.rows.len(), 1);
-        prop_assert_eq!(
-            &lowered.rows[0].status,
-            &SketchGeneratedRowStatus::Generated
-        );
-        prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::SquaredDistance));
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
-        let certified_zero = matches!(
-            certification.rows[0].status,
-            CertifiedCandidateStatus::CertifiedZero { .. }
-        );
-        prop_assert!(certified_zero);
+                let context = context_from_problem(&lowered.problem);
+                let prepared = lowered.problem.analyze();
+                let report = certify_candidate(&prepared, &context);
+                prop_assert_eq!(report.rows.len(), 1);
+                let expected = x * x + y * y - target * target;
+                let status_matches = match expected {
+                    0 => matches!(report.rows[0].status, CertifiedCandidateStatus::CertifiedZero { .. }),
+                    _ => matches!(report.rows[0].status, CertifiedCandidateStatus::CertifiedViolation {
+                        sign: RealSign::Negative, ..
+                    }),
+                };
+                prop_assert!(status_matches);
+                let values = prepared.evaluate_residuals(&context).unwrap();
+                prop_assert_eq!(&values[0].value, &Real::from(expected));
+            }
+        }
     }
 
+    /// An inclusive clearance window around a horizontal segment produces two satisfied squared-distance rows.
     #[test]
     fn sketch_point_distance_range_rows_replay_generated_integer_segments(
         ax in -16_i16..=16,
@@ -286,6 +308,7 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// A translated quarter-turn of a nonzero integer segment has the same squared length.
     #[test]
     fn sketch_equal_length_rows_match_generated_integer_directions(
         ax in -8_i16..=8,
@@ -325,6 +348,7 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// An arc and a circle with equal authored radii satisfy the radius equality row, including at radius zero.
     #[test]
     fn sketch_equal_radius_rows_match_generated_integer_radii(
         radius in 0_i16..=16,

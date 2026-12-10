@@ -45172,9 +45172,69 @@ Every tracked path under `crates/hypersolve/tests/` now has an explicit
 ledger reference. Several references cover only particular cases or
 configurations.
 
+## Scalar interruption and exact Taylor coefficient witnesses (10 December 2026)
+
+Traced `crates/hypersolve/src/expression_program/taylor/model/recurrence.rs`
+from the reached source node through exact primitive evaluation, coefficient
+division and the logarithmic derivative. In
+`crates/hypersolve/src/expression_program/taylor/model.rs` an unavailable
+recurrence selects the generated polynomial program. At revision
+`9a7653890` this included scalar exhaustion and cancellation. With
+`t = 2⁻⁵⁰⁰⁰` and `h = exp(π + 2t) − exp(π + t)`, the dyadic enclosure
+of h² admits its nonnegative square root. The scalar guard at the center
+can still exhaust its sign search. Under 95 graph work units, the public
+builder returned graph exhaustion. Under 500 units it returned scalar
+exhaustion at node 2 after spending 98. The revised builder spends 52 units
+in this fixture and reports the original scalar error in either case.
+A separately denied graph charge remains a graph failure. The exact backend
+retains the active node index and propagates a scalar cancellation through
+the same typed failure. Ordinary domain refusals can still use the fallback.
+
+Reviewed `crates/hypersolve/tests/program_taylor_recurrence.rs` against the
+center evaluator, generated partials and dyadic remainder construction.
+After certifying h positive at floor −6144, the same source and 95-unit
+budget produce a positive constant coefficient strictly between 16t and 32t,
+as required by the mean value theorem. The cancellation mapping is tested
+directly. The public exhaustion and retry fixture uses an actual scalar
+operation. A separate test checks the six coefficients of √(1+x) at x=1/8,
+starting from 3√2/4 with multiplier 4(1−2k)/(9(k+1)). Each coefficient
+has a certified equality and an independently checked output and power key.
+
+The general formula comparisons previously accepted a perturbation of 2⁻¹⁰⁰
+in a nonrational coefficient. The same scratch mutation now fails on a
+certified strict ordering. Cases whose difference remains undecided at
+floor −128 retain their dyadic residual check at grid −80. Sampled
+intersections establish consistency at the sampled inputs. Checked the
+source-error conversion and retained model association in
+`crates/hyperdynamics/src/field/taylor.rs`.
+
+Reviewed the opening of `crates/hypersolve/tests/residual_props.rs` through
+the circle/arc radius comparison. The variable-row census counts authored
+symbol occurrences even with coefficient zero. The affine witness now has
+an independent integer value and the batch witness checks both the number
+of replayed candidates and each status total. The point-distance
+property previously exercised horizontal segments only. Its cases now
+include signed vertical and oblique 3–4–5 displacements, coincident points
+and an oversized target. The tests check row generation, exact signed
+residual and certification. The equal-radius case checks the constraint row
+independently of whether the authored arc satisfies its own entity domain.
+
+All eight Taylor recurrence tests passed on native and WASI, including
+the public retry, binomial coefficients and the existing coarse-grid
+fallback. The scalar-cause mapping passed on both targets. The native
+model, mean-value and ODE suites passed 26 cases, and five downstream
+field model and recurrence tests passed. All 131 generated residual tests
+passed natively and the nine reviewed cases passed on WASI. Inspected both
+compiler expansions for the nine property descriptions, 131 registrations
+and the eight Taylor cases. Rendered all 20 ordinary functions in the Taylor
+test harness in a scratch private-doc build. Private Rustdoc passed for
+Hypersolve with all features on the host and with `taylor-model` on WASI.
+Scoped Clippy, formatting and the two audit-tool test suites passed.
+
 ## Next work
 
-Trace scalar interruption through the generated-formula fallback.
+Continue the generated residual harness at the case after equal radius and
+reconcile the remaining smoke tests against their section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

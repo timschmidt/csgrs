@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Scalar interruptions during Taylor center evaluation (2026-12-10)
+
+If Hyperreal reports `Problem::Exhausted` or `Problem::Cancelled` while
+evaluating a Taylor coefficient at the center, the model returns
+`TaylorError::Expression(ExpressionError::Scalar { node, source })`.
+The index identifies the original expression node. Previously a second
+attempt with generated partial formulas could consume the remaining graph
+budget and report `ExpressionError::WorkExhausted`, obscuring the scalar
+cause. Increasing graph work alone can leave the scalar refusal in place.
+For a sign-limited scalar, a stronger certified sign on its retained operand
+can allow the same model and graph budget to succeed on retry.
+
 ## Comparing retained offset cusps with scalar parameters (2026-12-10)
 
 Callers that saw a classification blocker when comparing a selected Bézier

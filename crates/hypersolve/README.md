@@ -187,22 +187,18 @@ evidence through `enclose_regular`; no serialized proof flag is accepted.
 `taylor_model`. Supply an exact singleton dyadic center, a finite box, total
 polynomial degree and enclosure grid. The model retains exact `Real` coefficients,
 source regularity and every degree-(n+1) contribution to a certified remainder.
-Both come from Taylor-mode recurrences: every node becomes a truncated series
-whose coefficients come only from lower degrees, so repeated symbolic
-differentiation and its expression swell are avoided. Exact `Real` arithmetic at
-the center gives the coefficients; interval arithmetic over the box bounds each
-degree-(n+1) partial, with integer powers composing certified power images
-instead of dividing by a wide base. The generated partial formulas
-(`coefficient_program`) are built only on request or when a recurrence is
-unavailable: an interval recurrence meeting a domain boundary or a zero divisor,
-for example on a very coarse grid, falls back to natural evaluation of those
-formulas, and a refused exact scalar operation falls back to evaluating them at
-the center. For `1/(1+x)` on [-1/4, 1/4] at order 6 the
-remainder width falls from about 2e26 to 1.2e-3, and partials of `x/(2+y)` that
-natural evaluation could not bound at all are now enclosed.
-Its image includes that remainder and intersects an independent natural source
-enclosure. Subdomain reuse retains the original global remainder and grid;
-replay regenerates evidence from the source and request. This requires the
+The recurrence evaluates each reachable node as a truncated series. Exact
+`Real` arithmetic supplies the center coefficients, and dyadic interval
+arithmetic bounds the partials over the box. Integer powers compose
+certified power images. Generated partial formulas are available through
+`coefficient_program`. Model construction also uses them when a recurrence
+encounters a domain obstruction, such as a rounded divisor interval
+containing zero. If exact center arithmetic exhausts its
+scalar search or reports cancellation, construction returns the original
+source-node index and scalar cause. The model image includes the remainder
+and intersects an independent natural source enclosure. Subdomain reuse
+retains the original global remainder and grid. Replay regenerates evidence
+from the source and request. This requires the
 current primitive grammar's open analytic domains, which can be stricter than
 value evaluation. Empty products remain explicit. Structural/native arithmetic
 budgets retain the scalar-refinement and heap-byte exclusions above.
