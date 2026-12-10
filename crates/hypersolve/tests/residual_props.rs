@@ -2443,6 +2443,8 @@ proptest! {
         prop_assert_eq!(dot, Real::from(9 * tangent_scale * (dx * dx + dy * dy)));
     }
 
+    /// The first projected polynomial may be sampled outside its Bézier span. At the
+    /// second start, moving control two changes only acceleration, by six times its displacement.
     #[test]
     fn sketch_projected_cubic_curve_cubic_curve_c2_rows_match_projected_affine_cubics(
         ox in -4_i16..=4,
@@ -2544,7 +2546,8 @@ proptest! {
         let lowered = sketch.lower_to_problem();
         let forms = sketch.residual_forms_for_constraint(handle);
         let context = context_from_problem(&lowered.problem);
-        let certification = certify_candidate(&lowered.problem.analyze(), &context);
+        let analysis = lowered.problem.analyze();
+        let certification = certify_candidate(&analysis, &context);
 
         prop_assert!(lowered.all_generated());
         prop_assert_eq!(lowered.problem.constraints.len(), 7);
@@ -2570,8 +2573,27 @@ proptest! {
             forms.forms[5].kind,
             SketchResidualFormKind::ProjectedCubicCurveCubicCurveC2SecondDerivativePolynomial
         );
+
+        let mut bent = context.clone();
+        for (name, value) in [
+            ("q2.x", junction_x + 2 * dx - dy),
+            ("q2.y", junction_y + 2 * dy + dx),
+        ] {
+            let variable = lowered.problem.variables.iter().find(|v| v.name == name).unwrap();
+            bent.bind(variable.symbol, Real::from(value));
+        }
+        let replay = certify_candidate(&analysis, &bent);
+        let residuals = [0, 0, 0, 0, 0, 6 * dy, -6 * dx];
+        for ((form, row), expected) in forms.forms.iter().zip(&replay.rows).zip(residuals) {
+            prop_assert_eq!(form.residual.eval_real(bent.bindings()).unwrap(), Real::from(expected));
+            prop_assert_eq!(row.status.is_certified_violation(), expected != 0);
+        }
+        prop_assert_eq!(replay.certified_satisfied_rows + replay.certified_violation_rows, 7);
     }
 
+    /// Both endpoint velocities equal three times the nonzero planar control step.
+    /// Bend each curve independently along its planar normal and check the signed
+    /// curvature and magnitude rows against the resulting endpoint derivatives.
     #[test]
     fn sketch_projected_cubic_curve_cubic_curve_g2_rows_match_projected_affine_cubics(
         ox in -4_i16..=4,
@@ -2588,6 +2610,8 @@ proptest! {
         qz1 in -8_i16..=8,
         qz2 in -8_i16..=8,
         qz3 in -8_i16..=8,
+        first_bend in -3_i64..=3,
+        second_bend in -3_i64..=3,
     ) {
         prop_assume!(dx != 0 || dy != 0);
         let ox = i64::from(ox);
@@ -2631,7 +2655,8 @@ proptest! {
         let lowered = sketch.lower_to_problem();
         let forms = sketch.residual_forms_for_constraint(handle);
         let context = context_from_problem(&lowered.problem);
-        let certification = certify_candidate(&lowered.problem.analyze(), &context);
+        let analysis = lowered.problem.analyze();
+        let certification = certify_candidate(&analysis, &context);
 
         prop_assert!(lowered.all_generated());
         prop_assert_eq!(lowered.problem.constraints.len(), 7);
@@ -2649,12 +2674,42 @@ proptest! {
         }
         let dot = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
         prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(9 * (dx * dx + dy * dy)));
         prop_assert_eq!(
             forms.forms[5].kind,
             SketchResidualFormKind::ProjectedCubicCurveCubicCurveG2CurvatureMagnitudePolynomial
         );
+
+        let mut bent = context.clone();
+        for (name, value) in [
+            ("p1.x", ox + ax + dx - first_bend * dy),
+            ("p1.y", oy + ay + dy + first_bend * dx),
+            ("q2.x", ox + ax + 5 * dx - second_bend * dy),
+            ("q2.y", oy + ay + 5 * dy + second_bend * dx),
+        ] {
+            let variable = lowered.problem.variables.iter().find(|v| v.name == name).unwrap();
+            bent.bind(variable.symbol, Real::from(value));
+        }
+        // At the join each acceleration is 6 * bend * (-dy, dx).
+        let step_squared = dx * dx + dy * dy;
+        let speed_squared = 9 * step_squared;
+        let cross_per_bend = 18 * step_squared;
+        let magnitude = cross_per_bend.pow(2) * speed_squared.pow(3)
+            * (first_bend.pow(2) - second_bend.pow(2));
+        let sign = cross_per_bend.pow(2) * first_bend * second_bend;
+        let replay = certify_candidate(&analysis, &bent);
+        let residuals = [0, 0, 0, 0, speed_squared, magnitude, sign];
+        for (form, expected) in forms.forms.iter().zip(residuals) {
+            prop_assert_eq!(form.residual.eval_real(bent.bindings()).unwrap(), Real::from(expected));
+        }
+        prop_assert_eq!(replay.rows[5].status.is_certified_violation(), magnitude != 0);
+        prop_assert_eq!(replay.rows[6].status.is_certified_violation(), sign < 0);
+        prop_assert_eq!(replay.certified_satisfied_rows, 7 - usize::from(magnitude != 0) - usize::from(sign < 0));
+        prop_assert_eq!(replay.all_satisfied(), first_bend == second_bend);
     }
 
+    /// Two affine polynomial extensions meet at the selected parameters. Their velocities
+    /// have the same direction and a positive integer speed ratio.
     #[test]
     fn sketch_cubic_cubic_tangent_rows_match_generated_affine_cubics(
         ax in -8_i16..=8,
@@ -2726,8 +2781,11 @@ proptest! {
         );
         let dot = forms.forms[3].residual.eval_real(context.bindings()).unwrap();
         prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(9 * second_scale * (dx * dx + dy * dy)));
     }
 
+    /// Two collinear cubics share an endpoint and a nonzero velocity. Both curvature
+    /// numerators vanish, so equality of curvature also exercises the inclusive sign guard.
     #[test]
     fn sketch_cubic_cubic_g2_rows_match_generated_affine_cubics(
         ax in -8_i16..=8,
@@ -2776,6 +2834,7 @@ proptest! {
         }
         let dot = forms.forms[3].residual.eval_real(context.bindings()).unwrap();
         prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(9 * (dx * dx + dy * dy)));
         prop_assert_eq!(
             forms.forms[4].kind,
             SketchResidualFormKind::CubicCubicG2CurvatureMagnitudePolynomial
@@ -2786,6 +2845,8 @@ proptest! {
         );
     }
 
+    /// Equal planar control steps give coincident endpoint jets through second order,
+    /// including when both cubics are constant and both velocities vanish.
     #[test]
     fn sketch_cubic_cubic_c2_rows_match_generated_affine_cubics(
         ax in -8_i16..=8,
@@ -2837,6 +2898,8 @@ proptest! {
         );
     }
 
+    /// Translating and positively scaling each nonzero direction preserves its principal
+    /// angle. Check the sign product and all four squared-length guards separately.
     #[test]
     fn sketch_equal_angle_rows_match_generated_scaled_line_pairs(
         ux in -6_i16..=6,
@@ -2878,10 +2941,8 @@ proptest! {
         sketch.add_equal_angle_lines2("equal angle", a, b, c, d);
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
 
         prop_assert_eq!(lowered.rows.len(), 6);
         prop_assert_eq!(
@@ -2889,8 +2950,19 @@ proptest! {
             Some(SketchResidualStrategy::SquaredCosineAngleEquality)
         );
         prop_assert!(certification.all_satisfied());
+        let dot = ux * vx + uy * vy;
+        let u_squared = ux * ux + uy * uy;
+        let v_squared = vx * vx + vy * vy;
+        let expected = [0, u_scale * v_scale * dot * dot, u_squared, v_squared,
+                        u_scale * u_scale * u_squared, v_scale * v_scale * v_squared];
+        prop_assert_eq!(lowered.problem.constraints.len(), expected.len());
+        for (constraint, value) in lowered.problem.constraints.iter().zip(expected) {
+            prop_assert_eq!(constraint.residual.eval_real(context.bindings()).unwrap(), Real::from(value));
+        }
     }
 
+    /// Positive direction scales multiply the oriented angle vector (dot, cross)
+    /// by their product. Its dot with the original is that product times |u|²|v|².
     #[test]
     fn sketch_oriented_angle_rows_match_generated_positive_scaled_line_pairs(
         ux in -6_i16..=6,
@@ -2961,6 +3033,7 @@ proptest! {
         prop_assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
         let branch = forms.forms[1].residual.eval_real(context.bindings()).unwrap();
         prop_assert_eq!(branch.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(branch, Real::from(u_scale * v_scale * (ux * ux + uy * uy) * (vx * vx + vy * vy)));
     }
 
     #[test]

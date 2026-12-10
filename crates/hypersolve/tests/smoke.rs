@@ -1913,7 +1913,9 @@ fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_br
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
-/// Check regular projected tangent contact and the additional circle-acceleration equation.
+/// The projected cubic starts on the radius-five circle with velocity (0, 30).
+/// Moving its third projected control one unit radially changes the contact
+/// residual by 30. Supplying a planar cubic instead yields a kind diagnostic.
 #[test]
 fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circle_jet_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -2000,6 +2002,11 @@ fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circl
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
+    assert_eq!(certification.certified_violation_rows, 1);
+    assert_eq!(
+        certification.certified_satisfied_rows,
+        certification.rows.len() - 1
+    );
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert_eq!(forms.forms.len(), 8);
     assert_eq!(
@@ -2044,6 +2051,8 @@ fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circl
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Both straight endpoint jets have velocity (3, 0). Raising the second curve’s
+/// third control gives it nonzero curvature and violates the magnitude equation.
 #[test]
 fn sketch_cubic_cubic_g2_lowers_exact_curvature_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -2101,6 +2110,11 @@ fn sketch_cubic_cubic_g2_lowers_exact_curvature_branch_rows() {
         certification.rows[10].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
+    assert_eq!(certification.certified_violation_rows, 1);
+    assert_eq!(
+        certification.certified_satisfied_rows,
+        certification.rows.len() - 1
+    );
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
     assert_eq!(forms.forms.len(), 6);
@@ -2143,7 +2157,8 @@ fn sketch_cubic_cubic_g2_lowers_exact_curvature_branch_rows() {
     );
 }
 
-/// Check regular planar tangent contact and the additional circle-acceleration equation.
+/// At (5, 0), the cubic needs radial acceleration −180 to stay on the circle
+/// through second order. The straight comparison cubic has the same tangent.
 #[test]
 fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
     let mut sketch = SketchSolveProblem::new();
@@ -2216,6 +2231,11 @@ fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
         certification.rows[12].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
+    assert_eq!(certification.certified_violation_rows, 1);
+    assert_eq!(
+        certification.certified_satisfied_rows,
+        certification.rows.len() - 1
+    );
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
     assert_eq!(forms.forms.len(), 7);
@@ -2259,7 +2279,9 @@ fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
     );
 }
 
-/// Check selected endpoint incidence, radial collinearity and branch for two positive-radius arcs.
+/// The two radius-five circles touch at (5, 0) with opposite radii. Requesting
+/// the other branch fails its sign row. A perpendicular radius has nonzero cross
+/// product and zero dot product, violating both tangency guards.
 #[test]
 fn sketch_arc_arc_tangent_lowers_exact_radius_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -2343,6 +2365,12 @@ fn sketch_arc_arc_tangent_lowers_exact_radius_branch_rows() {
         certification.rows[20].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
+    assert!(certification.rows[21].status.is_certified_violation());
+    assert_eq!(certification.certified_violation_rows, 3);
+    assert_eq!(
+        certification.certified_satisfied_rows,
+        certification.rows.len() - 3
+    );
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
     assert_eq!(forms.forms.len(), 8);
@@ -2379,6 +2407,8 @@ fn sketch_arc_arc_tangent_lowers_exact_radius_branch_rows() {
     );
 }
 
+/// The cubics meet with equal velocities. Raising the second curve’s third
+/// control by one leaves position and velocity fixed and adds six to its y acceleration.
 #[test]
 fn sketch_cubic_cubic_c2_lowers_exact_second_derivative_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -2435,6 +2465,11 @@ fn sketch_cubic_cubic_c2_lowers_exact_second_derivative_rows() {
         certification.rows[11].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
+    assert_eq!(certification.certified_violation_rows, 1);
+    assert_eq!(
+        certification.certified_satisfied_rows,
+        certification.rows.len() - 1
+    );
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
     assert_eq!(forms.forms.len(), 6);
@@ -2458,6 +2493,8 @@ fn sketch_cubic_cubic_c2_lowers_exact_second_derivative_rows() {
     }
 }
 
+/// Translation preserves the angle with cosine 3/5. Its squared-cosine equation
+/// is a proof row, while its inverse-cosine difference is exposed as a proposal.
 #[test]
 fn sketch_equal_angle_constraints_retain_exact_and_proposal_residual_forms() {
     let mut sketch = SketchSolveProblem::new();
@@ -2512,6 +2549,8 @@ fn sketch_equal_angle_constraints_retain_exact_and_proposal_residual_forms() {
     );
 }
 
+/// The two left quarter turns have angle vectors (0, 16) and (0, 36).
+/// Their determinant vanishes and their dot product selects the same branch.
 #[test]
 fn sketch_oriented_angle_constraints_retain_exact_branch_residual_forms() {
     let mut sketch = SketchSolveProblem::new();
@@ -2565,15 +2604,15 @@ fn sketch_oriented_angle_constraints_retain_exact_branch_residual_forms() {
             .unwrap(),
         Real::zero()
     );
+    let branch = forms.forms[1]
+        .residual
+        .eval_real(context.bindings())
+        .unwrap();
     assert_eq!(
-        forms.forms[1]
-            .residual
-            .eval_real(context.bindings())
-            .unwrap()
-            .structural_facts()
-            .sign,
+        branch.structural_facts().sign,
         Some(hyperreal::RealSign::Positive)
     );
+    assert_eq!(branch, real(576));
 }
 
 #[test]
