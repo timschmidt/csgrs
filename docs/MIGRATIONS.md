@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Planar supporting-line distance comparison forms (2026-12-10)
+
+Driving `EqualLengthPointLineDistance2` and `EqualPointLineDistances2`
+constraints now return `Generated` from `residual_forms_for_constraint`
+for valid operands. Callers matching `SketchResidualFormKind` exhaustively
+must handle `SquaredLineLengthPointLineDistancePolynomial` and
+`SquaredEqualPointLineDistancesPolynomial`. Test the first form for zero
+and every following `PositiveDenominatorLengthSquared` form for strict
+positivity at the same candidate. Each guard belongs to one supporting
+line, in operand order. A measured segment may have length zero.
+Invalid operands yield `InvalidInputs` with the lowering diagnostics.
+
 ## Scalar interruptions during Taylor center evaluation (2026-12-10)
 
 If Hyperreal reports `Problem::Exhausted` or `Problem::Cancelled` while

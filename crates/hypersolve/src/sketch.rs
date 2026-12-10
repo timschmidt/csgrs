@@ -1011,9 +1011,8 @@ pub enum SketchConstraintKind {
     /// Equate a planar segment length with the unsigned distance to an infinite supporting line.
     /// Replay cross-multiplies their squared lengths and requires the squared direction of the
     /// supporting line to be positive. A zero compared length satisfies the metric precisely
-    /// when the query lies on that regular support. Inspect the executable rows through
-    /// [`SketchSolveProblem::lower_to_problem`]. The retained-form report currently returns
-    /// [`SketchResidualFormsStatus::UnsupportedConstraint`] for this driving constraint.
+    /// when the query lies on that regular support. The retained forms expose the equality
+    /// followed by the strict supporting-length guard.
     EqualLengthPointLineDistance2 {
         /// Line whose length is compared.
         length_line: SketchEntityHandle,
@@ -1024,9 +1023,8 @@ pub enum SketchConstraintKind {
     },
     /// Equate the unsigned distances of two planar queries to their respective infinite lines.
     /// Replay cross-multiplies the squared determinants and direction lengths and checks strict
-    /// positivity of each supporting direction's squared length at the candidate. Inspect
-    /// both guards through [`SketchSolveProblem::lower_to_problem`]. The retained-form report
-    /// currently returns [`SketchResidualFormsStatus::UnsupportedConstraint`] for this driving constraint.
+    /// positivity of each supporting direction's squared length at the candidate. The retained
+    /// forms expose the equality followed by the two strict guards in operand order.
     EqualPointLineDistances2 {
         /// First point entity.
         a_point: SketchEntityHandle,
@@ -2176,6 +2174,12 @@ pub enum SketchResidualFormKind {
     SquaredDistanceLowerBound,
     /// Squared planar or spatial separation minus the squared upper bound. Require a nonpositive value.
     SquaredDistanceUpperBound,
+    /// Squared segment length times squared support length minus the squared query determinant.
+    /// Equality compares the segment length with the unsigned distance to the regular planar support.
+    SquaredLineLengthPointLineDistancePolynomial,
+    /// First squared query determinant times the second squared support length minus the reverse
+    /// product. Equality compares unsigned distances when both planar supports have positive length.
+    SquaredEqualPointLineDistancesPolynomial,
 }
 
 /// Proof role for a retained residual form.
@@ -5459,6 +5463,76 @@ impl SketchSolveProblem {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
                     forms,
+                    diagnostics,
+                }
+            }
+            SketchConstraintKind::EqualLengthPointLineDistance2 {
+                length_line,
+                point,
+                distance_line,
+            } => {
+                let mut diagnostics = Vec::new();
+                let Some((equality, distance_denominator)) = self
+                    .line_length_point_line_comparison(
+                        length_line,
+                        point,
+                        distance_line,
+                        constraint,
+                        &mut diagnostics,
+                    )
+                else {
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
+                };
+                let strategy = SketchResidualStrategy::SquaredLineLengthPointLineDistance;
+                SketchResidualFormsReport {
+                    constraint: handle,
+                    status: SketchResidualFormsStatus::Generated,
+                    forms: vec![
+                        SketchResidualForm {
+                            kind:
+                                SketchResidualFormKind::SquaredLineLengthPointLineDistancePolynomial,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(strategy),
+                            residual: equality,
+                        },
+                        support_guard_form(distance_denominator, strategy),
+                    ],
+                    diagnostics,
+                }
+            }
+            SketchConstraintKind::EqualPointLineDistances2 {
+                a_point,
+                a_line,
+                b_point,
+                b_line,
+            } => {
+                let mut diagnostics = Vec::new();
+                let Some((equality, a_denominator, b_denominator)) = self
+                    .point_line_distance_comparison(
+                        a_point,
+                        a_line,
+                        b_point,
+                        b_line,
+                        constraint,
+                        &mut diagnostics,
+                    )
+                else {
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
+                };
+                let strategy = SketchResidualStrategy::SquaredEqualPointLineDistances;
+                SketchResidualFormsReport {
+                    constraint: handle,
+                    status: SketchResidualFormsStatus::Generated,
+                    forms: vec![
+                        SketchResidualForm {
+                            kind: SketchResidualFormKind::SquaredEqualPointLineDistancesPolynomial,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(strategy),
+                            residual: equality,
+                        },
+                        support_guard_form(a_denominator, strategy),
+                        support_guard_form(b_denominator, strategy),
+                    ],
                     diagnostics,
                 }
             }
@@ -8830,10 +8904,15 @@ impl SketchSolveProblem {
                 point,
                 distance_line,
             } => {
-                let (Some(length_direction), Some((distance_numerator, distance_denominator))) = (
-                    self.line2_direction(length_line, constraint, rows),
-                    self.point_line_distance_squared_parts(point, distance_line, constraint, rows),
-                ) else {
+                let Some((equality, distance_denominator)) = self
+                    .line_length_point_line_comparison(
+                        length_line,
+                        point,
+                        distance_line,
+                        constraint,
+                        rows,
+                    )
+                else {
                     return;
                 };
                 self.push_residual(
@@ -8841,8 +8920,7 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     constraint.name.clone(),
-                    squared_norm2(&length_direction) * distance_denominator.clone()
-                        - distance_numerator,
+                    equality,
                     SketchResidualStrategy::SquaredLineLengthPointLineDistance,
                 );
                 self.push_positive_guard(
@@ -8860,10 +8938,11 @@ impl SketchSolveProblem {
                 b_point,
                 b_line,
             } => {
-                let (Some((a_numerator, a_denominator)), Some((b_numerator, b_denominator))) = (
-                    self.point_line_distance_squared_parts(a_point, a_line, constraint, rows),
-                    self.point_line_distance_squared_parts(b_point, b_line, constraint, rows),
-                ) else {
+                let Some((equality, a_denominator, b_denominator)) = self
+                    .point_line_distance_comparison(
+                        a_point, a_line, b_point, b_line, constraint, rows,
+                    )
+                else {
                     return;
                 };
                 self.push_residual(
@@ -8871,7 +8950,7 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     constraint.name.clone(),
-                    a_numerator * b_denominator.clone() - b_numerator * a_denominator.clone(),
+                    equality,
                     SketchResidualStrategy::SquaredEqualPointLineDistances,
                 );
                 self.push_positive_guard(
@@ -13193,6 +13272,52 @@ impl SketchSolveProblem {
             ),
             quaternion,
         })
+    }
+
+    /// Resolve the measured segment and supporting line independently. Return their cleared
+    /// equality and the squared supporting length that must be strictly positive.
+    fn line_length_point_line_comparison(
+        &self,
+        length_line: SketchEntityHandle,
+        point: SketchEntityHandle,
+        distance_line: SketchEntityHandle,
+        constraint: &SketchConstraint,
+        rows: &mut Vec<SketchGeneratedRow>,
+    ) -> Option<(Expr, Expr)> {
+        let (Some(length_direction), Some((distance_numerator, distance_denominator))) = (
+            self.line2_direction(length_line, constraint, rows),
+            self.point_line_distance_squared_parts(point, distance_line, constraint, rows),
+        ) else {
+            return None;
+        };
+        Some((
+            squared_norm2(&length_direction) * distance_denominator.clone() - distance_numerator,
+            distance_denominator,
+        ))
+    }
+
+    /// Resolve both query/support pairs in operand order. Return the cross-multiplied
+    /// equality and the two squared lengths that guard the original denominators.
+    fn point_line_distance_comparison(
+        &self,
+        a_point: SketchEntityHandle,
+        a_line: SketchEntityHandle,
+        b_point: SketchEntityHandle,
+        b_line: SketchEntityHandle,
+        constraint: &SketchConstraint,
+        rows: &mut Vec<SketchGeneratedRow>,
+    ) -> Option<(Expr, Expr, Expr)> {
+        let (Some((a_numerator, a_denominator)), Some((b_numerator, b_denominator))) = (
+            self.point_line_distance_squared_parts(a_point, a_line, constraint, rows),
+            self.point_line_distance_squared_parts(b_point, b_line, constraint, rows),
+        ) else {
+            return None;
+        };
+        Some((
+            a_numerator * b_denominator.clone() - b_numerator * a_denominator.clone(),
+            a_denominator,
+            b_denominator,
+        ))
     }
 
     /// Return the squared determinant and squared line length for a planar supporting-line

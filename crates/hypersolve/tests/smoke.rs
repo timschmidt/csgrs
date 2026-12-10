@@ -1,3 +1,7 @@
+//! Integration witnesses for sketch lowering, candidate replay and solver diagnostics.
+//! Fixtures compare source-constraint handles, exact residuals and replay statuses through
+//! the public API. Numerical solver fixtures also inspect their reported proposal backend.
+
 use hyperreal::{Rational, Real, SymbolicDependencyMask};
 use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
 use hypersolve::{
@@ -49,14 +53,18 @@ use hypersolve::{
     tangent_parallel_equation, tangent_same_direction_constraint, validate_equality_substitutions,
 };
 
+/// Embed an integer fixture coordinate or coefficient as an exact rational scalar.
 fn real(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Import the exact binary value of a finite floating-point solver setting.
 fn edge_real(value: f64) -> Real {
     Real::try_from(value).unwrap()
 }
 
+/// A 3–4–5 triangle satisfies the distance, horizontal and circle rows. Its last two
+/// vertices share x but differ by −4 in the ordered y coincidence residual.
 #[test]
 fn sketch_problem_lowers_semantic_constraints_to_exact_replay_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -130,6 +138,8 @@ fn sketch_problem_lowers_semantic_constraints_to_exact_replay_rows() {
     ));
 }
 
+/// A reference dimension, a missing point and a distance used as a line each produce
+/// their own diagnostic and leave the executable problem empty.
 #[test]
 fn sketch_lowering_reports_bad_handles_and_reference_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -166,6 +176,8 @@ fn sketch_lowering_reports_bad_handles_and_reference_rows() {
     ));
 }
 
+/// A workplane, planar cubic, circular arc and normal retain their entity kinds and
+/// parameters before any driving constraint has requested a residual.
 #[test]
 fn sketch_retains_extended_solvespace_entity_carriers_without_forcing_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -205,6 +217,8 @@ fn sketch_retains_extended_solvespace_entity_carriers_without_forcing_rows() {
     assert!(lowered.rows.is_empty());
 }
 
+/// Follow each builder handle through lowering and exact replay on a radius-five
+/// horizontal segment with its far endpoint on the circle.
 #[test]
 fn sketch_family_builders_report_strategy_and_lower_to_matching_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -266,6 +280,8 @@ fn sketch_family_builders_report_strategy_and_lower_to_matching_rows() {
     assert!(certification.all_satisfied());
 }
 
+/// A 3–4–5 displacement satisfies both forms at +5. At −5 the squared proof still
+/// vanishes while the signed square-root proposal evaluates to ten.
 #[test]
 fn sketch_distance_constraints_retain_exact_and_proposal_residual_forms() {
     let mut sketch = SketchSolveProblem::new();
@@ -296,7 +312,8 @@ fn sketch_distance_constraints_retain_exact_and_proposal_residual_forms() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ProposalOnly);
     assert_eq!(forms.forms[1].strategy, None);
 
-    let context = context_from_problem(&sketch.lower_to_problem().problem);
+    let lowered = sketch.lower_to_problem();
+    let mut context = context_from_problem(&lowered.problem);
     assert_eq!(
         forms.forms[0]
             .residual
@@ -310,6 +327,28 @@ fn sketch_distance_constraints_retain_exact_and_proposal_residual_forms() {
             .eval_real(context.bindings())
             .unwrap(),
         Real::zero()
+    );
+    let target = lowered
+        .problem
+        .variables
+        .iter()
+        .find(|v| v.name == "five.value")
+        .unwrap();
+    context.bind(target.symbol, real(-5));
+    assert!(certify_candidate(&lowered.problem.analyze(), &context).all_satisfied());
+    assert_eq!(
+        forms.forms[0]
+            .residual
+            .eval_real(context.bindings())
+            .unwrap(),
+        real(0)
+    );
+    assert_eq!(
+        forms.forms[1]
+            .residual
+            .eval_real(context.bindings())
+            .unwrap(),
+        real(10)
     );
 }
 
@@ -379,6 +418,8 @@ fn sketch_point_line_distance_constraints_retain_signed_distance_forms() {
     );
 }
 
+/// At (3, 4) on a radius-five circle, both the squared equation and the radial proposal
+/// vanish. The third form carries the nonnegative-radius obligation.
 #[test]
 fn sketch_point_on_circle_constraints_retain_exact_and_radial_forms() {
     let mut sketch = SketchSolveProblem::new();
@@ -424,6 +465,13 @@ fn sketch_point_on_circle_constraints_retain_exact_and_radial_forms() {
             .eval_real(context.bindings())
             .unwrap(),
         Real::zero()
+    );
+    let guard = &forms.forms[2];
+    assert_eq!(guard.kind, SketchResidualFormKind::NonnegativeCircleRadius);
+    assert_eq!(guard.role, SketchResidualFormRole::ExactProof);
+    assert_eq!(
+        guard.residual.eval_real(context.bindings()).unwrap(),
+        real(5)
     );
 }
 
@@ -507,6 +555,8 @@ fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Equally spaced collinear controls put the planar cubic at (3, 0) at parameter ½.
+/// Each Bernstein coordinate contributes a separate exact incidence equation.
 #[test]
 fn sketch_point_on_cubic_constraints_retain_exact_bernstein_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -569,6 +619,8 @@ fn sketch_point_on_cubic_constraints_retain_exact_bernstein_rows() {
     }
 }
 
+/// In a translated XY frame, query height drops out of incidence with a planar cubic.
+/// A unit y displacement violates the second coordinate and a point cannot serve as a cubic.
 #[test]
 fn sketch_projected_point_on_cubic_replays_workplane_and_bernstein_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -672,6 +724,8 @@ fn sketch_projected_point_on_cubic_replays_workplane_and_bernstein_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Different control heights project to a straight cubic in the XY frame. Check both
+/// midpoint coordinates, the displaced query and the invalid spatial cubic handle.
 #[test]
 fn sketch_projected_point_on_cubic_curve3_replays_projected_control_net_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4712,6 +4766,8 @@ fn sketch_equal_length_and_radius_relations_lower_to_exact_rows() {
     ));
 }
 
+/// Shared centers satisfy both coordinate rows. Moving one center horizontally violates only
+/// the x row, and a distance entity cannot supply a center.
 #[test]
 fn sketch_concentric_relations_lower_to_exact_center_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4783,6 +4839,8 @@ fn sketch_concentric_relations_lower_to_exact_center_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Missing entities, wrong primitive kinds and a malformed radius carrier keep their operand
+/// diagnostics through lowering and produce no executable equality.
 #[test]
 fn sketch_equal_length_and_radius_relations_report_bad_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4924,6 +4982,8 @@ fn sketch_length_ratio_and_point_line_distance_lower_to_exact_rows() {
     ));
 }
 
+/// Reject a negative ratio numerator or zero scalar denominator before evaluating line lengths.
+/// Missing and wrongly typed metric operands retain their source handles.
 #[test]
 fn sketch_length_ratio_and_point_line_distance_report_bad_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -5056,6 +5116,8 @@ fn sketch_length_difference_relations_lower_to_exact_polynomial_and_branch_rows(
     ));
 }
 
+/// Report the missing longer line, wrongly typed shorter line and invalid distance carrier
+/// on their respective constraints before generating difference or branch rows.
 #[test]
 fn sketch_length_difference_relations_report_bad_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -5179,6 +5241,8 @@ fn sketch_equal_point_line_distance_relations_lower_to_exact_rows() {
     ));
 }
 
+/// Both executable lowering and form extraction must diagnose the same invalid point or line
+/// in either argument position without publishing partial comparison expressions.
 #[test]
 fn sketch_equal_point_line_distance_relations_report_bad_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -5251,6 +5315,15 @@ fn sketch_equal_point_line_distance_relations_report_bad_inputs() {
             expected: "2D line segment"
         }
     );
+    for diagnostic in &lowered.rows {
+        let forms = sketch.residual_forms_for_constraint(diagnostic.constraint);
+        assert_eq!(forms.status, SketchResidualFormsStatus::InvalidInputs);
+        assert!(forms.forms.is_empty());
+        assert_eq!(
+            forms.diagnostics.as_slice(),
+            std::slice::from_ref(diagnostic)
+        );
+    }
 }
 
 #[test]

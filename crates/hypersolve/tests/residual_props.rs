@@ -381,6 +381,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Distinct radii may share a center. Moving the second center subtracts its x and y
+    /// displacements independently in the executable rows and retained forms.
     #[test]
     fn sketch_concentric_rows_match_generated_circle_arc_centers(
         cx in -8_i16..=8,
@@ -399,50 +401,48 @@ proptest! {
         let start = sketch.add_point2d("start", Real::from(cx + radius), Real::from(cy));
         let end = sketch.add_point2d("end", Real::from(cx), Real::from(cy + radius));
         let radius_entity = sketch.add_distance("radius", Real::from(radius));
-        let circle = sketch.add_circle2("circle", center, radius_entity);
+        let circle_radius = sketch.add_distance("circle radius", Real::from(radius + 1));
+        let circle = sketch.add_circle2("circle", center, circle_radius);
         let arc = sketch.add_arc_of_circle2("arc", center, start, end, radius_entity);
-        let handle = sketch.add_concentric2("concentric", circle, arc);
-        if dx != 0 || dy != 0 {
-            let shifted_center =
-                sketch.add_point2d("shifted center", Real::from(cx + dx), Real::from(cy + dy));
-            let shifted = sketch.add_circle2("shifted", shifted_center, radius_entity);
-            sketch.add_concentric2("bad concentric", circle, shifted);
-        }
+        let shared = sketch.add_concentric2("concentric", circle, arc);
+        let shifted_center =
+            sketch.add_point2d("shifted center", Real::from(cx + dx), Real::from(cy + dy));
+        let shifted = sketch.add_circle2("shifted", shifted_center, circle_radius);
+        let displaced = sketch.add_concentric2("displaced", circle, shifted);
 
         let lowered = sketch.lower_to_problem();
         let context = context_from_problem(&lowered.problem);
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
-        let forms = sketch.residual_forms_for_constraint(handle);
-
-        prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::Concentricity));
-        prop_assert_eq!(lowered.rows[1].strategy, Some(SketchResidualStrategy::Concentricity));
-        let first_zero = matches!(
-            certification.rows[0].status,
-            CertifiedCandidateStatus::CertifiedZero { .. }
-        );
-        let second_zero = matches!(
-            certification.rows[1].status,
-            CertifiedCandidateStatus::CertifiedZero { .. }
-        );
-        prop_assert!(first_zero);
-        prop_assert!(second_zero);
-        if dx != 0 || dy != 0 {
-            prop_assert!(!certification.all_satisfied());
+        prop_assert_eq!(lowered.rows.len(), 4);
+        prop_assert_eq!(certification.rows.len(), 4);
+        let comparisons = [(shared, [0, 0]), (displaced, [-dx, -dy])];
+        for (index, (handle, expected)) in comparisons.into_iter().enumerate() {
+            let forms = sketch.residual_forms_for_constraint(handle);
+            prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
+            prop_assert_eq!(forms.forms.len(), 2);
+            for (axis, (form, value)) in forms.forms.iter().zip(expected).enumerate() {
+                let row = 2 * index + axis;
+                prop_assert_eq!(lowered.rows[row].constraint, handle);
+                prop_assert_eq!(lowered.rows[row].strategy, Some(SketchResidualStrategy::Concentricity));
+                prop_assert_eq!(form.kind, SketchResidualFormKind::ConcentricCenterCoordinatePolynomial);
+                prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
+                prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(value));
+                prop_assert_eq!(&certification.rows[row].signed_residual, &Some(Real::from(value)));
+                let status_matches = match certification.rows[row].status {
+                    CertifiedCandidateStatus::CertifiedZero { .. } => value == 0,
+                    CertifiedCandidateStatus::CertifiedViolation { sign, .. } => {
+                        value != 0 && sign == expected_sign(value)
+                    }
+                    _ => false,
+                };
+                prop_assert!(status_matches);
+            }
         }
-        prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
-        for form in &forms.forms {
-            prop_assert_eq!(
-                form.kind,
-                SketchResidualFormKind::ConcentricCenterCoordinatePolynomial
-            );
-            prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
-            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
-        }
+        prop_assert_eq!(certification.all_satisfied(), dx == 0 && dy == 0);
     }
 
-    /// Scale a nonzero integer direction and replay the squared ratio and strict denominator
-    /// guard.
+    /// Scale two copies of a nonzero direction independently. Their length ratio is the pair
+    /// of scale factors, including a zero numerator and unreduced fractions.
     #[test]
     fn sketch_length_ratio_rows_match_generated_integer_scaled_directions(
         ax in -8_i16..=8,
@@ -451,7 +451,8 @@ proptest! {
         by in -8_i16..=8,
         dx in -6_i16..=6,
         dy in -6_i16..=6,
-        scale in 1_i16..=4,
+        scale in 0_i16..=4,
+        divisor in 1_i16..=4,
     ) {
         prop_assume!(dx != 0 || dy != 0);
         let ax = i64::from(ax);
@@ -461,6 +462,7 @@ proptest! {
         let dx = i64::from(dx);
         let dy = i64::from(dy);
         let scale = i64::from(scale);
+        let divisor = i64::from(divisor);
         let mut sketch = SketchSolveProblem::new();
         let a0 = sketch.add_point2d("a0", Real::from(ax), Real::from(ay));
         let a1 = sketch.add_point2d(
@@ -469,7 +471,9 @@ proptest! {
             Real::from(ay + scale * dy),
         );
         let b0 = sketch.add_point2d("b0", Real::from(bx), Real::from(by));
-        let b1 = sketch.add_point2d("b1", Real::from(bx + dx), Real::from(by + dy));
+        let b1 = sketch.add_point2d(
+            "b1", Real::from(bx + divisor * dx), Real::from(by + divisor * dy),
+        );
         let line_a = sketch.add_line_segment2("a", a0, a1);
         let line_b = sketch.add_line_segment2("b", b0, b1);
         sketch.add_length_ratio_lines2(
@@ -477,7 +481,7 @@ proptest! {
             line_a,
             line_b,
             Real::from(scale),
-            Real::from(1),
+            Real::from(divisor),
         );
 
         let lowered = sketch.lower_to_problem();
@@ -615,7 +619,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
-    /// Compare unsigned offsets from two independently translated planar supports.
+    /// Compare points on opposite sides of two translated horizontal supports. Different
+    /// support lengths cancel in the distances. A unit change in one height survives.
     #[test]
     fn sketch_equal_point_line_distances_rows_match_horizontal_offsets(
         y0 in -8_i16..=8,
@@ -623,19 +628,23 @@ proptest! {
         x0 in -8_i16..=8,
         x1 in -8_i16..=8,
         offset in 0_i16..=12,
+        support in 1_i16..=9,
+        extra in 0_i16..=1,
     ) {
         let y0 = i64::from(y0);
         let y1 = i64::from(y1);
         let x0 = i64::from(x0);
         let x1 = i64::from(x1);
         let offset = i64::from(offset);
+        let support = i64::from(support);
+        let extra = i64::from(extra);
         let mut sketch = SketchSolveProblem::new();
         let a0 = sketch.add_point2d("a0", Real::from(0), Real::from(y0));
         let a1 = sketch.add_point2d("a1", Real::from(5), Real::from(y0));
         let b0 = sketch.add_point2d("b0", Real::from(3), Real::from(y1));
-        let b1 = sketch.add_point2d("b1", Real::from(8), Real::from(y1));
+        let b1 = sketch.add_point2d("b1", Real::from(3 + support), Real::from(y1));
         let point_a = sketch.add_point2d("point a", Real::from(x0), Real::from(y0 + offset));
-        let point_b = sketch.add_point2d("point b", Real::from(x1), Real::from(y1 + offset));
+        let point_b = sketch.add_point2d("point b", Real::from(x1), Real::from(y1 - offset - extra));
         let line_a = sketch.add_line_segment2("line a", a0, a1);
         let line_b = sketch.add_line_segment2("line b", b0, b1);
         sketch.add_equal_point_line_distances2(
@@ -657,7 +666,9 @@ proptest! {
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::SquaredEqualPointLineDistances)
         );
-        prop_assert!(certification.all_satisfied());
+        let difference = -25 * support * support * extra * (2 * offset + extra);
+        prop_assert_eq!(&certification.rows[0].signed_residual, &Some(Real::from(difference)));
+        prop_assert_eq!(certification.all_satisfied(), extra == 0);
     }
 
     /// Scaling preserves zero determinant at every scale. A zero scale removes the second direction.
@@ -748,14 +759,14 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
-    /// Positive integral multiples of a nonzero direction preserve its orientation under translation.
+    /// Translated multiples of a nonzero direction are collinear. Only positive multiples have the same orientation.
     #[test]
-    fn sketch_same_direction_rows_match_generated_positive_scaled_directions(
+    fn sketch_same_direction_rows_match_generated_scaled_directions(
         ax in -8_i16..=8,
         ay in -8_i16..=8,
         dx in -8_i16..=8,
         dy in -8_i16..=8,
-        scale in 1_i16..=5,
+        scale in -5_i16..=5,
     ) {
         prop_assume!(dx != 0 || dy != 0);
         let ax = i64::from(ax);
@@ -788,17 +799,19 @@ proptest! {
                 && row.status == SketchGeneratedRowStatus::Generated
         });
         prop_assert!(all_same_orientation_rows);
-        prop_assert!(certification.all_satisfied());
+        prop_assert!(certification.rows[0].status.is_certified_satisfied());
+        prop_assert_eq!(certification.rows[1].status.is_certified_violation(), scale <= 0);
+        prop_assert_eq!(certification.all_satisfied(), scale > 0);
     }
 
-    /// Translated and positively scaled tangent carriers satisfy both orientation predicates.
+    /// Tangent directions may start at different points. A positive scale selects the same orientation.
     #[test]
-    fn sketch_tangent_same_direction_rows_match_generated_positive_scaled_directions(
+    fn sketch_tangent_same_direction_rows_match_generated_scaled_directions(
         ax in -8_i16..=8,
         ay in -8_i16..=8,
         dx in -8_i16..=8,
         dy in -8_i16..=8,
-        scale in 1_i16..=5,
+        scale in -5_i16..=5,
     ) {
         prop_assume!(dx != 0 || dy != 0);
         let ax = i64::from(ax);
@@ -831,27 +844,34 @@ proptest! {
                 && row.status == SketchGeneratedRowStatus::Generated
         });
         prop_assert!(all_tangent_rows);
-        prop_assert!(certification.all_satisfied());
+        prop_assert!(certification.rows[0].status.is_certified_satisfied());
+        prop_assert_eq!(certification.rows[1].status.is_certified_violation(), scale <= 0);
+        prop_assert_eq!(certification.all_satisfied(), scale > 0);
     }
 
+    /// Decompose the second direction into a multiple of the first and a multiple of its
+    /// quarter turn. The determinant recovers the transverse coefficient times squared length
+    /// and the dot product recovers the longitudinal coefficient times squared length.
     #[test]
-    fn sketch_tangent_residual_forms_replay_generated_positive_scaled_directions(
+    fn sketch_tangent_residual_forms_replay_generated_scaled_directions(
         dx in -8_i16..=8,
         dy in -8_i16..=8,
-        scale in 1_i16..=5,
+        scale in -5_i16..=5,
+        transverse in -3_i16..=3,
     ) {
         prop_assume!(dx != 0 || dy != 0);
         let dx = i64::from(dx);
         let dy = i64::from(dy);
         let scale = i64::from(scale);
+        let transverse = i64::from(transverse);
         let mut sketch = SketchSolveProblem::new();
         let a0 = sketch.add_point2d("a0", Real::from(0), Real::from(0));
         let a1 = sketch.add_point2d("a1", Real::from(dx), Real::from(dy));
         let b0 = sketch.add_point2d("b0", Real::from(3), Real::from(-5));
         let b1 = sketch.add_point2d(
             "b1",
-            Real::from(3 + scale * dx),
-            Real::from(-5 + scale * dy),
+            Real::from(3 + scale * dx - transverse * dy),
+            Real::from(-5 + scale * dy + transverse * dx),
         );
         let candidate = sketch.add_line_segment2("candidate tangent", a0, a1);
         let target = sketch.add_line_segment2("target tangent", b0, b1);
@@ -868,10 +888,10 @@ proptest! {
         prop_assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
         prop_assert_eq!(
             forms.forms[0].residual.eval_real(context.bindings()).unwrap(),
-            Real::zero()
+            Real::from(transverse * (dx * dx + dy * dy))
         );
         let dot = forms.forms[1].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(scale * (dx * dx + dy * dy)));
     }
 
     /// Check translated semicircles against their independently constructed radius times π.

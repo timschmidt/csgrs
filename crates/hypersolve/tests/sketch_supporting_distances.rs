@@ -1,8 +1,9 @@
 //! Candidate-dependent domains for unsigned distances to infinite supporting lines.
 
 use hypersolve::{
-    CertifiedCandidateStatus, SketchConstraintHandle, SketchResidualFormRole,
-    SketchResidualFormsStatus, SketchSolveProblem, certify_candidate, context_from_problem,
+    CertifiedCandidateStatus, SketchConstraintHandle, SketchResidualFormKind,
+    SketchResidualFormRole, SketchResidualFormsStatus, SketchSolveProblem, certify_candidate,
+    context_from_problem,
 };
 
 /// Replay one edited coordinate against the original lowering. Report exactly the source
@@ -59,14 +60,6 @@ fn check_candidate(
         ) {
             assert_eq!(forms.status, SketchResidualFormsStatus::ReferenceOnly);
             assert!(forms.forms.is_empty());
-            continue;
-        }
-        if forms.status == SketchResidualFormsStatus::UnsupportedConstraint {
-            assert!(matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::EqualLengthPointLineDistance2 { .. }
-                    | hypersolve::SketchConstraintKind::EqualPointLineDistances2 { .. }
-            ));
             continue;
         }
         assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
@@ -130,6 +123,63 @@ fn planar_metrics_recheck_both_supports_and_the_unsigned_target() {
     check_candidate(&sketch, "second.x", 0, &[both]);
     check_candidate(&sketch, "target.value", -2, &[direct]);
     check_candidate(&sketch, "first.x", -1, &[]);
+}
+
+/// The normal displacement (−8, 6) has length ten and is perpendicular to (3, 4).
+/// Compare it with a segment of length nine and with distance six to a vertical line.
+/// Both cleared equalities are nonzero, so the sign and scale of each expression are observable.
+#[test]
+fn planar_comparison_forms_keep_each_denominator_and_operand_order() {
+    use SketchResidualFormKind::{
+        PositiveDenominatorLengthSquared, SquaredEqualPointLineDistancesPolynomial,
+        SquaredLineLengthPointLineDistancePolynomial,
+    };
+
+    let mut sketch = SketchSolveProblem::new();
+    let origin = sketch.add_point2d("origin", 0.into(), 0.into());
+    let a = sketch.add_point2d("oblique end", 3.into(), 4.into());
+    let b = sketch.add_point2d("vertical end", 0.into(), 2.into());
+    let c = sketch.add_point2d("measured end", 9.into(), 0.into());
+    let p = sketch.add_point2d("normal displacement", (-8).into(), 6.into());
+    let q = sketch.add_point2d("beyond vertical end", 6.into(), 21.into());
+    let first = sketch.add_line_segment2("oblique support", origin, a);
+    let second = sketch.add_line_segment2("vertical support", origin, b);
+    let length = sketch.add_line_segment2("length nine", origin, c);
+    let one = sketch.add_equal_length_point_line_distance2("segment to support", length, p, first);
+    let two = sketch.add_equal_point_line_distances2("compare supports", p, first, q, second);
+    let lowering = sketch.lower_to_problem();
+    let context = context_from_problem(&lowering.problem);
+    for (handle, expected) in [
+        (
+            one,
+            &[
+                (SquaredLineLengthPointLineDistancePolynomial, -475),
+                (PositiveDenominatorLengthSquared, 25),
+            ][..],
+        ),
+        (
+            two,
+            &[
+                (SquaredEqualPointLineDistancesPolynomial, 6400),
+                (PositiveDenominatorLengthSquared, 25),
+                (PositiveDenominatorLengthSquared, 4),
+            ][..],
+        ),
+    ] {
+        let report = sketch.residual_forms_for_constraint(handle);
+        assert_eq!(report.constraint, handle);
+        assert_eq!(report.status, SketchResidualFormsStatus::Generated);
+        assert!(report.diagnostics.is_empty());
+        assert_eq!(report.forms.len(), expected.len());
+        for (form, &(kind, value)) in report.forms.iter().zip(expected) {
+            assert_eq!(form.kind, kind);
+            assert_eq!(form.role, SketchResidualFormRole::ExactProof);
+            assert_eq!(
+                form.residual.eval_real(context.bindings()).unwrap(),
+                hyperreal::Real::from(value)
+            );
+        }
+    }
 }
 
 /// A spatial line remains regular when its XY projection collapses. Exercise each projected

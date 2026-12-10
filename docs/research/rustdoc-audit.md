@@ -45231,10 +45231,61 @@ test harness in a scratch private-doc build. Private Rustdoc passed for
 Hypersolve with all features on the host and with `taylor-model` on WASI.
 Scoped Clippy, formatting and the two audit-tool test suites passed.
 
+## Planar distance comparisons and generated sketch witnesses (10 December 2026)
+
+At `2fb864e0c`, two cases in `sketch_supporting_distances.rs` failed
+when they required the proof forms for both planar comparisons. Lowering
+had constructed the equations and strict guards. Form extraction returned
+`UnsupportedConstraint`. This concerns candidate replay and preservation
+of its evidence in Hypersolve (P9, P11, P19).
+
+The segment-length and two-support comparisons now share their expression
+builders between executable lowering and retained forms. Each strict
+guard uses the squared length of its own supporting direction. With
+support (3, 4), query (−8, 6) and compared segment length 9, the first
+polynomial evaluates to −475. Comparing the same query with distance 6
+to a vertical support of length 2 gives 6400. The respective squared
+support lengths are 25 and 4. The fixed witnesses check these values
+directly, exercise collapse and retry using the original lowering, and
+require extraction to agree with lowering on seven invalid-operand
+diagnostics. The public form kinds and their downstream match obligations
+are recorded in the migration guide.
+
+Reviewed the eleven generated tests in `crates/hypersolve/tests/residual_props.rs`
+from circle/arc concentricity through planar tangent forms. Checked the
+distance and direction builders against their lowering and form extraction
+arms. The witnesses now check common centers at different radii, the two
+signed center displacements, ratios with nonunit scalar denominators, equidistance
+across supports of unequal length, and opposite, collapsed and transverse
+directions. For transverse tangents the signed determinant and dot product
+are checked against independent integer multiples of the first squared
+length. Reviewed the supporting-distance fixture and the eight smoke tests
+from planar concentricity through the invalid point/line comparisons.
+
+Reviewed the start of `crates/hypersolve/tests/smoke.rs` through incidence
+with a projected spatial cubic. A rebound distance of −5 gives zero for the
+squared distance proof of a 3–4–5 triangle and ten for its proposal. The
+circle-incidence fixture now checks the kind, value and role of its retained
+radius guard. These assertions concern the forms and executable residuals
+at the supplied bindings.
+
+All four affected native suites passed, with 131 generated properties,
+217 smoke tests, five supporting-distance cases and five metric-domain
+cases. WASI passed the eleven reviewed properties, 25 distinct smoke
+tests, and both five-case suites. Host all-feature and WASI default-feature
+private Rustdoc built with warnings denied. Both rendered the two public form
+kinds and both private expression builders. Compiler expansion on each
+target retained the eleven property descriptions and registered all 131
+cases. With test markers removed in scratch copies, native private
+Rustdoc rendered the 21 reviewed smoke functions (including the two scalar
+helpers) and all six functions in the supporting-distance harness.
+Formatting, scoped all-feature Clippy and both audit-tool suites passed.
+
 ## Next work
 
-Continue the generated residual harness at the case after equal radius and
-reconcile the remaining smoke tests against their section reviews.
+Continue the generated residual harness at the semicircle length case. Continue
+the smoke harness at planar cubic/line tangency and reconcile its remaining
+cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
