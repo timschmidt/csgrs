@@ -11,7 +11,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from coverage_common import native_elliptic_coverage, check_native_elliptic_coverage, native_source_groups, check_native_function_coverage
+from coverage_common import (native_elliptic_coverage, check_native_elliptic_coverage, native_source_groups,
+                             check_source_hashes, check_native_function_coverage, check_replayed_production_coverage)
 
 root = Path(__file__).resolve().parents[3]
 sources = native_source_groups(root)
@@ -21,6 +22,14 @@ files = [{"filename": str(path),
          for paths in sources.values() for path in paths]
 export = {"data": [{"files": files}]}
 check_native_elliptic_coverage(native_elliptic_coverage(export, root))
+impossible = copy.deepcopy(export)
+impossible["data"][0]["files"][0]["summary"]["lines"] = {"count": 10, "covered": 11}
+try:
+    native_elliptic_coverage(impossible, root)
+except SystemExit as error:
+    assert "native_elliptic" in str(error)
+else:
+    raise AssertionError("covered lines exceeded the measured denominator")
 for label, paths in sources.items():
     masked = copy.deepcopy(export)
     for file in masked["data"][0]["files"]:
@@ -54,32 +63,20 @@ if bool(args.report) != bool(args.output):
     parser.error("replay requires both --report and --output")
 if args.report:
     report = json.loads(args.report.read_text())
-    for label, base in [(None, root / "crates/hyperspatial"),
-                        ("native_inverse", root), ("native_exponential", root)]:
-        group = report if label is None else report[label]
-        for path, digest in group["source_sha256"].items():
-            if hashlib.sha256((base / path).read_bytes()).hexdigest() != digest:
-                raise SystemExit(f"Measured production source changed: {path}")
+    check_replayed_production_coverage(report, root)
     measured = {}
-    for label in sources:
-        group = report.get(label, {})
-        if set(group.get("files", {})) != set(group.get("source_sha256", {})):
-            raise SystemExit(f"Incomplete source hashes for {label}")
-        for path, digest in group.get("source_sha256", {}).items():
-            if hashlib.sha256((root / path).read_bytes()).hexdigest() != digest:
-                raise SystemExit(f"Measured production source changed: {path}")
+    for label, paths in sources.items():
+        group = report[label]
+        expected = {str(p.relative_to(root)) for p in paths}
+        check_source_hashes(group, root, expected, label)
+        if group["files"].keys() != expected:
+            raise SystemExit(f"Incomplete measured files for {label}")
         measured.update(group.get("files", {}))
     export = {"data": [{"files": [{"filename": str(root / path), "summary": summary}
                                    for path, summary in measured.items()]}]}
     report.update(native_elliptic_coverage(export, root))
     check_native_elliptic_coverage(report)
     check_native_function_coverage(report)
-    for label in ("native_atan2", "native_atan_deferred", "native_parameter_ring"):
-        for path, digest in report[label]["source_sha256"].items():
-            if hashlib.sha256((root / path).read_bytes()).hexdigest() != digest:
-                raise SystemExit(f"Measured production source changed: {path}")
-    assert report["totals"]["lines"]["percent"] >= 95
-    assert report["native_inverse"]["physical_executable_lines"]["percent"] >= 95
     report["gate_replay"] = {"input": str(args.report),
                            "input_sha256": hashlib.sha256(args.report.read_bytes()).hexdigest(),
                            "tests_reexecuted": False,

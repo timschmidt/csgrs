@@ -14,7 +14,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from coverage_common import (native_elliptic_coverage, check_native_elliptic_coverage,
+from coverage_common import (inverse_line_ranges, exponential_line_ranges,
+                             native_elliptic_coverage, check_native_elliptic_coverage,
                              native_function_ranges, count_function_lines, check_native_function_coverage)
 
 crate = Path(__file__).resolve().parents[1]
@@ -92,15 +93,9 @@ report = {
 # As in Hyperreal's coverage script, exclude a trailing inline test module
 # from this physical executable-line denominator. Executions from unit tests
 # still cover production code. This is not whole-Hyperreal coverage.
-native_sources = [root / "crates/hyperreal/src/computable/approximation/inverse_isometric_latitude.rs",
-                  root / "crates/hyperreal/src/computable/approximation/certified_interval.rs",
-                  root / "crates/hyperreal/src/real/arithmetic/isometric_latitude.rs"]
-native_lines = {str(p): {"count": 0, "covered": 0,
-                        "test_boundary": next((i for i, line in enumerate(p.read_text().splitlines(), 1)
-                                               if line.strip() == "#[cfg(test)]"), None)}
-                for p in native_sources}
+native_lines = inverse_line_ranges(root)
 annotated = subprocess.check_output(
-    [str(llvm / "llvm-cov"), "show", *cov_args, *map(str, native_sources),
+    [str(llvm / "llvm-cov"), "show", *cov_args, *native_lines,
      "--show-instantiations=false", "--show-line-counts-or-regions"], text=True)
 active = None
 for line in annotated.splitlines():
@@ -122,27 +117,17 @@ if not native_total["count"] or any(not row["count"] for row in native_lines.val
     raise SystemExit("LLVM reported no native inverse executable lines")
 native_total["percent"] = 100 * native_total["covered"] / native_total["count"]
 report["native_inverse"] = {
-    "scope": "only the two new Hyperreal implementation files; physical executable lines, excluding trailing test modules",
+    "scope": "inverse isometric latitude, certified interval helpers and the Real interface; physical executable lines before trailing test modules",
     "regions_functions_branches": "not measured separately for this production-only subset",
     "files": {str(Path(p).relative_to(root)): row for p, row in native_lines.items()},
     "physical_executable_lines": native_total,
     "source_sha256": {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
-                      for p in native_sources},
+                      for p in map(Path, native_lines)},
 }
 # The repaired exponential paths predate this crate. Report their complete
 # function denominators separately, without rebranding this as whole-native
 # coverage or changing the existing Hyperspatial/inverse gates.
-exp_ranges = {}
-for path, start_marker, end_marker in [
-    (root / "crates/hyperreal/src/computable/approximation/exp_sqrt.rs",
-     "fn exp(", "fn expm1("),
-    (root / "crates/hyperreal/src/real/arithmetic/elementary_functions.rs",
-     "    pub fn exp(", "    /// Raise two to this Real exponent."),
-]:
-    lines = path.read_text().splitlines()
-    start = next(i for i, line in enumerate(lines, 1) if line.startswith(start_marker))
-    end = next(i for i, line in enumerate(lines, 1) if i > start and line.startswith(end_marker))
-    exp_ranges[str(path)] = {"start": start, "end_exclusive": end, "count": 0, "covered": 0}
+exp_ranges = exponential_line_ranges(root)
 exp_annotated = subprocess.check_output(
     [str(llvm / "llvm-cov"), "show", *cov_args, *exp_ranges,
      "--show-instantiations=false", "--show-line-counts-or-regions"], text=True)
