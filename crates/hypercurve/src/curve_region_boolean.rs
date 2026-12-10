@@ -8292,6 +8292,8 @@ fn event_vertex(
     Ok(None)
 }
 
+/// Apply the binary truth table on both sides of a fragment with a known material side.
+/// Keep the source operand in its original argument position for asymmetric operations.
 fn action_for_sides(
     operation: BooleanOp,
     operand: CurveRegionBooleanOperand2,
@@ -8311,6 +8313,8 @@ fn action_for_sides(
     action_from_result_sides(result_left, result_right)
 }
 
+/// Express a source-first tangent determinant in Boolean operand order. Swapping
+/// the tangents reverses every nonzero sign and preserves tangency.
 const fn orient_tangent_cross_sign(sign: RealSign, source_is_first: bool) -> RealSign {
     if source_is_first {
         sign
@@ -8323,6 +8327,8 @@ const fn orient_tangent_cross_sign(sign: RealSign, source_is_first: bool) -> Rea
     }
 }
 
+/// Transport semicircle contacts and overlaps from the selected solution fiber. Each
+/// contact keeps its correlated point and both parameters in arrangement operand order.
 fn selected_fiber_cusp_result(
     contacts: Vec<BezierAlgebraicCuspSemicircleSelectedFiberContact2>,
     overlaps: Vec<BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2>,
@@ -8362,6 +8368,8 @@ fn selected_fiber_cusp_result(
     }
 }
 
+/// Transport semicircle–parallel contacts to the arrangement. Orient cross signs and
+/// local tangent sides relative to the first operand while retaining the source point.
 fn retained_cusp_parallel_contacts_result(
     contacts: Vec<BezierAlgebraicCuspSemicircleRetainedParallelContact2>,
     cusp_is_first: bool,
@@ -8419,6 +8427,8 @@ fn retained_cusp_parallel_contacts_result(
     }
 }
 
+/// Wrap a closed circle overlap for two single-span carriers, retaining the map and
+/// its traversal relation. Swap operand ranges when the semicircle is second.
 fn circle_overlap_evidence(
     source: CurveCircleOverlap2,
     cusp_is_first: bool,
@@ -8443,6 +8453,8 @@ fn circle_overlap_evidence(
     }
 }
 
+/// Orient a boundary so that result material lies on its left. Equal membership on
+/// both sides discards a fragment internal or external to the regularized result.
 const fn action_from_result_sides(left: bool, right: bool) -> RegionFragmentAction {
     match (left, right) {
         (true, false) => RegionFragmentAction::Keep,
@@ -8451,6 +8463,8 @@ const fn action_from_result_sides(left: bool, right: bool) -> RegionFragmentActi
     }
 }
 
+/// Evaluate a scalar parameter for coordinate-based carrier shortcuts. A parameter
+/// without a scalar, an evaluation error or an undecided point yields no coordinates.
 fn exact_carrier_point(
     carrier: &RegionCarrier,
     parameter: &CurveParameter2,
@@ -8463,6 +8477,7 @@ fn exact_carrier_point(
     }
 }
 
+/// Borrow the coordinate used by an axis projection without changing the exact scalar.
 fn point_coordinate(point: &crate::Point2, axis: Axis2) -> &Real {
     match axis {
         Axis2::X => point.x(),
@@ -8470,6 +8485,8 @@ fn point_coordinate(point: &crate::Point2, axis: Axis2) -> &Real {
     }
 }
 
+/// Order the two original endpoints by one coordinate for an injective-axis proof.
+/// Equal or undecided coordinates leave the order unavailable.
 fn ordered_axis_endpoint_points<'a>(
     first: &'a crate::Point2,
     second: &'a crate::Point2,
@@ -8487,6 +8504,8 @@ fn ordered_axis_endpoint_points<'a>(
     }
 }
 
+/// Test whether either coordinate comparison establishes strict inequality under
+/// the supplied policy. A false result leaves equality unproved.
 fn points_are_decided_distinct(
     first: &crate::Point2,
     second: &crate::Point2,
@@ -8504,6 +8523,8 @@ fn points_are_decided_distinct(
     })
 }
 
+/// Test membership including both endpoints. Propagate a failed location test so the
+/// arrangement cannot treat an undecided cut as exterior.
 fn parameter_in_carrier(
     parameter: &CurveParameter2,
     carrier: &RegionCarrier,
@@ -8513,6 +8534,9 @@ fn parameter_in_carrier(
         != CarrierParameterLocation::Outside)
 }
 
+/// Classify a pair-kernel parameter against the retained carrier. Reuse certified chord
+/// interior or semicircle incidence evidence where available, then use parameter order.
+/// The returned endpoint identifies the carrier bound used for split ownership.
 fn parameter_location_in_carrier(
     parameter: &CurveParameter2,
     carrier: &RegionCarrier,
@@ -8626,6 +8650,8 @@ fn parameter_location_in_carrier(
     })
 }
 
+/// Test closed parameter ranges for intersection, including a single shared endpoint.
+/// Normalize the candidate traversal before comparing it to the carrier bounds.
 fn ranges_intersect(
     range: &CurveParameterRange2,
     carrier: &RegionCarrier,
@@ -8636,6 +8662,8 @@ fn ranges_intersect(
         && !decided_parameter_cmp(start, &carrier.end, policy)?.is_gt())
 }
 
+/// Test whether both extremes lie within the closed carrier bounds. Either candidate
+/// traversal is valid. An unresolved bound comparison propagates to the caller.
 fn range_inside_carrier(
     range: &CurveParameterRange2,
     carrier: &RegionCarrier,
@@ -8649,6 +8677,8 @@ fn range_inside_carrier(
 }
 
 #[cfg(test)]
+/// Exercise exact clipping of corresponding Bézier ranges to both finite carriers.
+/// Preserve an empty restriction and attribute failed or undecided clipping to the Boolean.
 fn clip_corresponding_parameter_overlap(
     first_range: &BezierParameterRange2,
     second_range: &BezierParameterRange2,
@@ -8684,6 +8714,7 @@ fn clip_corresponding_parameter_overlap(
     }
 }
 
+/// Test the ascending fragment bounds against the closed extremes of either range traversal.
 fn range_contains_fragment(
     range: &CurveParameterRange2,
     fragment_start: &CurveParameter2,

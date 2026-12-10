@@ -1387,6 +1387,64 @@ fn chord_pair_bounds_refine_native_fibers_before_global_projection() {
     }
 }
 
+/// A refused proof of endpoint ownership must survive the conic shortcut. With
+/// fresh work the chord at P(1/2) exhausts the intersections on [0, 1/2].
+#[test]
+fn conic_owned_endpoint_preserves_work_refusal_and_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let half = r!(1 / 2);
+    let owned = CurveParameter2::from(BezierParameter2::Exact(half.clone()));
+    let range = CurveParameterRange2::new_validated(
+        BezierParameter2::Exact(Real::zero()).into(),
+        owned.clone(),
+    );
+    let source = RationalBezier2::try_new(
+        vec![
+            pt!(0, 0),
+            Point2::new(Real::zero(), half.clone()),
+            pt!(2, 1),
+        ],
+        vec![Real::one(); 3],
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
+            Point2::new(half.clone(), half.clone()).into(),
+            Point2::new(r!(3 / 2), r!(5 / 2)).into(),
+            &policy,
+        )
+        .unwrap() else {
+            panic!("the exact chord must construct");
+        };
+        let complete =
+            || chord.rational_endpoint_contact_is_complete(&source, &range, &owned, &policy);
+        let intersections = || {
+            chord
+                .rational_intersections(&source, &range, Some(&owned), &policy)
+                .unwrap()
+        };
+        let refusal = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                complete(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert!(matches!(
+                intersections(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(refusal.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(complete(), Classification::Decided(true));
+        assert!(matches!(intersections(),
+            Classification::Decided(BezierAlgebraicChordRationalIntersections2::Contacts(contacts))
+                if contacts.is_empty()
+        ));
+    }
+}
+
+/// Under both policies reuse the owned contact of the rational parabola on either
+/// traversal, including a tangent endpoint and a degree-elevated representation.
 #[test]
 fn conic_owned_endpoint_reuses_local_evidence_on_finite_ranges() {
     let half = r!(1 / 2);
@@ -1440,8 +1498,9 @@ fn conic_owned_endpoint_reuses_local_evidence_on_finite_ranges() {
                             let complete = chord.rational_endpoint_contact_is_complete(
                                 &source, &range, &owned, &policy,
                             );
-                            assert!(
+                            assert_eq!(
                                 complete,
+                                Classification::Decided(true),
                                 "conic certificate declined: policy={policy:?}, degree={}, selected={}, direction=({dx},{dy}), owned_at_start={}",
                                 source.degree(),
                                 owned.as_selected_fiber().is_some(),
@@ -1466,6 +1525,8 @@ fn conic_owned_endpoint_reuses_local_evidence_on_finite_ranges() {
     }
 }
 
+/// The line through the owned parabola point at 3/8 also passes through the point
+/// at 1/8. Require the second parameter after reversing either the chord or the range.
 #[test]
 fn conic_owned_endpoint_preserves_a_second_interior_contact() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -1493,10 +1554,11 @@ fn conic_owned_endpoint_preserves_a_second_interior_contact() {
                     (owned.clone(), BezierParameter2::Exact(Real::zero()).into()),
                 ] {
                     let range = CurveParameterRange2::new_validated(start, end);
-                    assert!(
-                        !chord.rational_endpoint_contact_is_complete(
+                    assert_eq!(
+                        chord.rational_endpoint_contact_is_complete(
                             &source, &range, &owned, &policy,
-                        )
+                        ),
+                        Classification::Decided(false)
                     );
                     let Classification::Decided(
                         BezierAlgebraicChordRationalIntersections2::Contacts(contacts),
@@ -1522,6 +1584,8 @@ fn conic_owned_endpoint_preserves_a_second_interior_contact() {
     }
 }
 
+/// Two interior roots of a cubic incidence polynomial survive the owned endpoint
+/// exclusion even when the endpoint signs would discharge a quadratic incidence.
 #[test]
 fn conic_owned_endpoint_degree_guard_preserves_cubic_crossings() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -1599,8 +1663,9 @@ fn conic_owned_endpoint_degree_guard_preserves_cubic_crossings() {
                         .unwrap(),
                     Classification::Decided(side),
                 );
-                assert!(
-                    !chord.rational_endpoint_contact_is_complete(&source, &range, &owned, &policy,)
+                assert_eq!(
+                    chord.rational_endpoint_contact_is_complete(&source, &range, &owned, &policy),
+                    Classification::Decided(false)
                 );
                 let Classification::Decided(BezierAlgebraicChordRationalIntersections2::Contacts(
                     contacts,

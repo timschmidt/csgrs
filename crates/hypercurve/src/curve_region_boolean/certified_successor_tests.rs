@@ -3389,6 +3389,35 @@ fn chord_parallel_support_refusal_is_terminal_for_pair_discovery() {
             );
         });
         assert!(discovery.result.is_err());
+        let component = decided(
+            parallel
+                .exact_rational_parallel_component_on_regular_range(
+                    &CurveParameterRange2::unit(),
+                    &CurveContext::STRICT,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let rational = || {
+            context.algebraic_chord_rational_pair_result(
+                pair,
+                &chord,
+                0,
+                component.curve(),
+                Some(&component),
+                None,
+            )
+        };
+        let refused = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                rational().unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert!(refused.result.is_err());
+        let retry = rational().unwrap().unwrap();
+        assert!(retry.blockers.is_empty() && retry.overlaps.is_empty());
+        assert_eq!(retry.contacts.len(), 2);
         let evidence = with_budget(WorkBudget::UNLIMITED, || {
             context.build_intersection_evidence()
         })
@@ -3414,6 +3443,84 @@ fn chord_parallel_support_refusal_is_terminal_for_pair_discovery() {
             .collect::<Vec<_>>();
         halves.sort_unstable();
         assert_eq!(halves, [Ordering::Less, Ordering::Greater]);
+        assert_chord_parallel_evidence_replays(&evidence, &policy);
+    }
+}
+
+/// A rational image of a zero offset crosses the finite chord at (1, 0). Neither
+/// the rational kernel nor its Boolean consumer may publish that contact after
+/// the enclosing operation has been refused work. A fresh scope can replay it.
+#[test]
+fn chord_rational_component_preserves_work_refusal_before_fallback() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(1, -1).into(), pt!(1, 1).into(), &policy)
+                .unwrap(),
+        );
+        let parallel = BezierParallel2::from_source(
+            crate::BezierParallelSource2::Quadratic(QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(1, 0),
+                pt!(2, 0),
+            )),
+            Real::zero(),
+        );
+        let range = CurveParameterRange2::unit();
+        let component = decided(
+            parallel
+                .exact_rational_parallel_component_on_regular_range(&range, &CurveContext::STRICT)
+                .unwrap(),
+        )
+        .unwrap();
+        let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
+        let context =
+            chord_parallel_context(&operands, chord.clone(), parallel, range.clone(), policy);
+        let pair = &context.data.pairs[0];
+        let kernel = || {
+            chord
+                .rational_intersections(component.curve(), &range, None, &policy)
+                .unwrap()
+        };
+        let discover = || {
+            context.algebraic_chord_rational_pair_result(
+                pair,
+                &chord,
+                0,
+                component.curve(),
+                Some(&component),
+                None,
+            )
+        };
+        let refusal = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                chord
+                    .exact_linear_rational_intersections(component.curve(), &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                kernel(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert_eq!(
+                discover().unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(refusal.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let result = discover().unwrap().unwrap();
+        assert!(result.blockers.is_empty() && result.overlaps.is_empty());
+        assert_eq!(result.contacts.len(), 1);
+        let point = result.contacts[0].point.as_ref().unwrap();
+        assert_eq!(
+            point.same_point(&pt!(1, 0).into(), &policy),
+            Classification::Decided(true)
+        );
+        let evidence = context.build_intersection_evidence().unwrap();
+        assert!(evidence.is_complete());
+        assert_eq!(evidence.contacts().len(), 1);
         assert_chord_parallel_evidence_replays(&evidence, &policy);
     }
 }

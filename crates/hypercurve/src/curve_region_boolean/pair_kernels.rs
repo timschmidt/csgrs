@@ -231,6 +231,22 @@ impl<'a> CurveRegionBooleanContext<'a> {
         result
     }
 
+    /// Preserve geometric classifications for the caller's fallback rules. A refused
+    /// proof belongs to this operand pair and ends discovery, including when a nested
+    /// predicate returned a value after its surrounding work scope was exhausted.
+    fn pair_classification<T>(
+        &self,
+        pair: &RegionCarrierPair,
+        decision: Classification<T>,
+    ) -> ExactCurveResult<Classification<T>> {
+        match crate::policy::classification_after_work(decision) {
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                Err(self.blocked_pair(pair, reason))
+            }
+            decision => Ok(decision),
+        }
+    }
+
     /// A pair specialization may decline an undecided geometric fact. Attribute a denied
     /// resource to the original Boolean pair before the general kernel can run.
     fn optional_pair_decision<T>(
@@ -238,11 +254,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         pair: &RegionCarrierPair,
         decision: Classification<T>,
     ) -> ExactCurveResult<Option<T>> {
-        match crate::policy::classification_after_work(decision) {
+        match self.pair_classification(pair, decision)? {
             Classification::Decided(value) => Ok(Some(value)),
-            Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                Err(self.blocked_pair(pair, reason))
-            }
             Classification::Uncertain(_) => Ok(None),
         }
     }
@@ -698,6 +711,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(Classification::Decided(Some(result)))
     }
 
+    /// Intersect the retained parallel range with the supporting circle of a native arc.
+    /// Reuse certified tangent multiplicities, then restrict the candidates to the arc's
+    /// sweep or invert its rational conic chart. A missing chart or parameter can decline
+    /// this path. A decided empty contact list excludes every candidate on the arc.
     pub(super) fn parallel_arc_pair_result(
         &self,
         parallel: &BezierParallel2,
@@ -921,6 +938,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )
     }
 
+    /// Replay a finite list of parallel parameters against the rational span's unit chart.
+    /// Each parameter must yield a scalar point and finitely many scalar preimages.
+    /// A strict derivative cross sign certifies transverse orientation in operand order.
+    /// Zero or unresolved cross signs leave that hint absent.
     pub(super) fn parallel_exact_parameter_pair_result(
         &self,
         parallel: &BezierParallel2,
@@ -1216,6 +1237,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         certified
     }
 
+    /// Intersect represented line segments when the Bézier chart has an affine parameter.
+    /// An authored adjacent pair already owns its isolated endpoint contact. A shared
+    /// subsegment retains both parameter ranges, their relative traversal and the chord
+    /// correspondence needed to trim it. Missing line representations decline the shortcut.
     pub(super) fn algebraic_chord_linear_bezier_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -1583,6 +1608,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }))
     }
 
+    /// Intersect a finite chord with a rational support, retaining any previously
+    /// owned endpoint and its source parameter. A regular parallel component can
+    /// supply its own line certificate. Unit-chart candidates are clipped by the
+    /// caller on publication. A resource refusal stops discovery for this pair.
     pub(super) fn algebraic_chord_rational_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -1627,15 +1656,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let collinear_support = if let Some(line) =
             regular_component.and_then(BezierParallelRationalComponent2::support_line)
         {
-            matches!(
-                self.data
-                    .policy
-                    .strict_predicate_pass(|| {
-                        chord.has_non_collinear_support_with_exact_line(line, &self.data.policy)
-                    })
-                    .map_err(|cause| self.invalid(other_index, cause))?,
-                Classification::Decided(false),
-            )
+            let non_collinear = self
+                .data
+                .policy
+                .strict_predicate_pass(|| {
+                    chord.has_non_collinear_support_with_exact_line(line, &self.data.policy)
+                })
+                .map_err(|cause| self.invalid(other_index, cause))?;
+            self.optional_pair_decision(pair, non_collinear)? == Some(false)
         } else {
             false
         };
@@ -1649,17 +1677,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 component.regular_range().start(),
                 component.regular_range().end(),
             ] {
-                if domain
+                let contains = domain
                     .contains_finite_parameter(endpoint, &self.data.policy)
-                    .map_err(|cause| self.invalid(other_index, cause))?
-                    != Classification::Decided(true)
-                {
+                    .map_err(|cause| self.invalid(other_index, cause))?;
+                if self.optional_pair_decision(pair, contains)? != Some(true) {
                     return Ok(None);
                 }
             }
-            linear_intersections = chord
+            let linear = chord
                 .exact_linear_rational_intersections(rational, &self.data.policy)
                 .map_err(|cause| self.invalid(other_index, cause))?;
+            linear_intersections = self.optional_pair_decision(pair, linear)?.flatten();
         }
         let intersections = if collinear_support {
             #[cfg(feature = "dispatch-trace")]
@@ -1707,7 +1735,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 )
                 .map_err(|cause| self.invalid(other_index, cause))?
         };
-        let complete = match intersections {
+        let complete = match self.pair_classification(pair, intersections)? {
             Classification::Decided(BezierAlgebraicChordRationalIntersections2::Contacts(
                 contacts,
             )) => Some((contacts, Vec::new())),
@@ -1888,8 +1916,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// parallel. A strict tangent-cross sign proves an authored shared endpoint
     /// is the sole contact, already owned by the loop. Otherwise use the retained
     /// incidence or rational-component evidence and preserve finite trim parameters.
-    /// In the monotone shortcut, a work or storage refusal from the side, order
-    /// or incidence checks blocks the pair before a contact can be published.
+    /// A refused side, order, component, line or intersection proof blocks the pair
+    /// before a later specialization can publish a contact or overlap.
     pub(super) fn algebraic_chord_parallel_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -2242,13 +2270,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         // on each regular side; that branch component preserves the authored
         // analytic parameter and therefore enters the same rational overlap
         // authority as an ordinary PH carrier.
-        if let Classification::Decided(Some(rational)) = parallel
+        let rational = parallel
             .exact_rational_parallel_component_on_regular_range(
                 &retained_range,
                 &CurveContext::STRICT,
             )
-            .map_err(|cause| self.invalid(parallel_index, cause))?
-        {
+            .map_err(|cause| self.invalid(parallel_index, cause))?;
+        if let Some(rational) = self.optional_pair_decision(pair, rational)?.flatten() {
             let shared_source_parameter = self
                 .authored_carrier_shared_endpoints(
                     pair.first_carrier_index,
@@ -2321,7 +2349,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     &self.data.policy,
                 )
                 .map_err(|cause| self.invalid(parallel_index, cause))?;
-            let contacts = match retained {
+            let contacts = match self.pair_classification(pair, retained)? {
                 Classification::Decided(BezierAlgebraicChordParallelIntersections2::Contacts(
                     contacts,
                 )) => Some(contacts),
@@ -2366,10 +2394,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             overlaps: Vec::new(),
             blockers: vec![RegionPairBlocker::Uncertain(reason)],
         };
-        let chord_parameter = |point: CurvePoint2| match chord
-            .parameter_at_certified_point(point, &self.data.policy)
-            .map_err(|cause| self.invalid(chord_index, cause))?
-        {
+        let chord_parameter = |point: CurvePoint2| match self.pair_classification(
+            pair,
+            chord
+                .parameter_at_certified_point(point, &self.data.policy)
+                .map_err(|cause| self.invalid(chord_index, cause))?,
+        )? {
             Classification::Decided(Some(parameter)) => Ok(Classification::Decided(
                 CurveParameter2::from_algebraic_chord(parameter),
             )),
@@ -2394,52 +2424,49 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     parallel_carrier.end.clone(),
                 )
             });
-        match self.parallel_line_pair_result(
+        let line_result = self.parallel_line_pair_result(
             pair,
             parallel,
             parallel_index,
             &line_curve,
             parallel_is_first,
             regular_range.as_ref(),
-        )? {
-            Classification::Decided(Some(mut result)) => {
-                for contact in &mut result.contacts {
-                    let Some(point) = contact.point.clone() else {
-                        return Err(self.invalid(
-                            parallel_index,
-                            CurveError::Topology(
-                                "a direct parallel/line contact lost its exact point evidence"
-                                    .into(),
-                            ),
-                        ));
-                    };
-                    let parameter = match chord_parameter(point)? {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(reason) => return Ok(blocker(reason)),
-                    };
-                    if chord_is_first {
-                        contact.first_parameter = parameter;
-                    } else {
-                        contact.second_parameter = parameter;
-                    }
+        )?;
+        if let Some(mut result) = self.optional_pair_decision(pair, line_result)?.flatten() {
+            for contact in &mut result.contacts {
+                let Some(point) = contact.point.clone() else {
+                    return Err(self.invalid(
+                        parallel_index,
+                        CurveError::Topology(
+                            "a direct parallel/line contact lost its exact point evidence".into(),
+                        ),
+                    ));
+                };
+                let parameter = match chord_parameter(point)? {
+                    Classification::Decided(parameter) => parameter,
+                    Classification::Uncertain(reason) => return Ok(blocker(reason)),
+                };
+                if chord_is_first {
+                    contact.first_parameter = parameter;
+                } else {
+                    contact.second_parameter = parameter;
                 }
-                #[cfg(feature = "dispatch-trace")]
-                hyperreal::dispatch_trace::record(
-                    "hypercurve",
-                    "algebraic-chord-pair",
-                    "analytic-parallel-line",
-                );
-                return Ok(result);
             }
-            Classification::Decided(None) | Classification::Uncertain(_) => {}
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "algebraic-chord-pair",
+                "analytic-parallel-line",
+            );
+            return Ok(result);
         }
 
         let rational_line = RationalBezier2::try_from_subcurve(&line_curve)
             .map_err(|cause| self.invalid(chord_index, cause))?;
-        let intersections = match parallel
+        let intersections = parallel
             .intersections(&rational_line, &self.data.policy)
-            .map_err(|cause| self.invalid(parallel_index, cause))?
-        {
+            .map_err(|cause| self.invalid(parallel_index, cause))?;
+        let intersections = match self.pair_classification(pair, intersections)? {
             Classification::Decided(intersections) => intersections,
             Classification::Uncertain(reason) => return Ok(blocker(reason)),
         };
@@ -2476,11 +2503,15 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 );
                 chord_parameter(point)
             };
-            let chord_start = match chord_endpoint(overlap.second_range().start())? {
+            let chord_start = match self
+                .pair_classification(pair, chord_endpoint(overlap.second_range().start())?)?
+            {
                 Classification::Decided(parameter) => parameter,
                 Classification::Uncertain(reason) => return Ok(blocker(reason)),
             };
-            let chord_end = match chord_endpoint(overlap.second_range().end())? {
+            let chord_end = match self
+                .pair_classification(pair, chord_endpoint(overlap.second_range().end())?)?
+            {
                 Classification::Decided(parameter) => parameter,
                 Classification::Uncertain(reason) => return Ok(blocker(reason)),
             };
@@ -2894,6 +2925,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         })
     }
 
+    /// Intersect a cusp semicircle with the rational operand on its retained range.
+    /// Interior contacts use the conic parameter map or their selected solution fiber.
+    /// Report cross signs in operand order, retain overlap correspondences, and carry an
+    /// unsupported blocker when the projection degenerates.
     pub(super) fn algebraic_cusp_rational_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -2987,6 +3022,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }
     }
 
+    /// Place previously computed semicircle–chord contacts in operand order with their
+    /// original points and parameters. At tangency, attach the tangent dot sign and the
+    /// second curve's side of the first when the local proof resolves them. The contact
+    /// itself survives an unavailable topology hint.
     pub(super) fn retained_cusp_chord_pair_result(
         &self,
         cusp: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -3058,6 +3097,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         })
     }
 
+    /// Recover the exact rational chart used to transport a positive-length overlap.
+    /// A parallel must supply its chart on this carrier's retained regular range.
+    /// An undecided conversion blocks the carrier and a decided absence returns `None`.
     pub(super) fn overlap_rational_image(
         &self,
         index: usize,
@@ -3079,6 +3121,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }
     }
 
+    /// Attach each matching analytic parameter correspondence to the overlap in operand
+    /// order, preserving open endpoints and traversal. A raw overlap uses the rational
+    /// image charts, or the two original parallel source charts when the pair kernel
+    /// certified an unchanged source correspondence.
     pub(super) fn analytic_component_overlaps(
         &self,
         pair: &RegionCarrierPair,
@@ -3209,6 +3255,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         ))
     }
 
+    /// Dispatch a candidate carrier pair to its prepared intersection context. Return
+    /// parameterized contacts, overlap correspondences and outstanding blockers for the
+    /// arrangement to clip to its finite carriers. A pair can own an endpoint through
+    /// its authored loop, so an empty contact list can mean no additional cut is needed.
     pub(super) fn pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -4745,6 +4795,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }
     }
 
+    /// Try to separate two retained parallels along a common strictly monotone coordinate.
+    /// If their projected intervals touch, injectivity on that axis makes each extremum
+    /// unique, so distinct endpoint points still prove disjointness. A false result
+    /// leaves intersection discovery to the caller.
     pub(super) fn parallel_pair_is_coordinate_disjoint(&self, pair: &RegionCarrierPair) -> bool {
         let first = &self.data.carriers[pair.first_carrier_index];
         let second = &self.data.carriers[pair.second_carrier_index];
@@ -4825,6 +4879,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         false
     }
 
+    /// Certify that adjacent parallel fragments in one loop meet only at their shared
+    /// traversal endpoint. Their other endpoints must project to opposite sides on an axis
+    /// that is injective on both ranges. Missing endpoints or ordering evidence decline
+    /// this proof, including at the last-to-first seam.
     pub(super) fn adjacent_parallel_pair_is_endpoint_only(&self, pair: &RegionCarrierPair) -> bool {
         if pair.first_carrier_index == pair.second_carrier_index {
             return false;
@@ -4919,6 +4977,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
 
     /// Keeps overlap endpoint incidence independent of the pair kernel's range
     /// ordering. The orientation relates the two underlying source charts.
+    /// Orient the second clipped range so that corresponding endpoints follow the
+    /// overlap's certified traversal relation. A collapsed range cannot witness
+    /// a positive-length overlap.
     pub(super) fn paired_overlap_ranges(
         &self,
         pair: &RegionCarrierPair,
@@ -4941,6 +5002,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         Ok((first, second))
     }
 
+    /// Clip an overlap to both finite carriers using the retained correspondence.
+    /// Reuse contained ranges in their carrier charts. A disjoint range returns
+    /// `None`. An undecided restriction retains the operand pair in its blocker.
     pub(super) fn clipped_overlap_ranges(
         &self,
         pair: &RegionCarrierPair,

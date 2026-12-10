@@ -3,6 +3,11 @@
 use super::*;
 
 impl BezierAlgebraicChord2 {
+    /// Express the rational span's homogeneous coordinates, line incidence and
+    /// tangent cross product in a common recursive quadratic field. A trimmed
+    /// chord can reuse its source support and traversal while its own endpoints
+    /// remain authoritative for clipping. A missing endpoint frame can decline
+    /// the construction. The polynomials still require root selection and replay.
     pub(in crate::bezier_offset) fn recursive_projective_rational_system(
         &self,
         source: &RationalBezier2,
@@ -949,17 +954,19 @@ impl BezierAlgebraicChord2 {
     ///
     /// The caller must first certify that the whole finite range is pole-free.
     /// This sufficient proof uses local point bounds and the existing tangent
-    /// certificate; any failed optional construction leaves full isolation to
-    /// the caller.
+    /// certificate. A geometric decline leaves full isolation to the caller.
+    /// A work or storage refusal ends the attempt.
     pub(in crate::bezier_offset) fn rational_endpoint_contact_is_complete(
         &self,
         source: &RationalBezier2,
         range: &CurveParameterRange2,
         owned: &CurveParameter2,
         policy: &CurveContext,
-    ) -> bool {
-        policy
-            .bounded_exact_predicate_pass(|| -> CurveResult<bool> {
+    ) -> Classification<bool> {
+        use crate::policy::optional_predicate;
+
+        let attempt =
+            policy.bounded_exact_predicate_pass(|| -> CurveResult<Classification<bool>> {
                 let power = source.homogeneous_power_basis()?;
                 if [&power.x_numerator, &power.y_numerator, &power.weight]
                     .into_iter()
@@ -970,65 +977,79 @@ impl BezierAlgebraicChord2 {
                             .any(|coefficient| coefficient.zero_status() != ZeroKnowledge::Zero)
                     })
                 {
-                    return Ok(false);
+                    return Ok(Classification::Decided(false));
                 }
-                let other = if owned.cmp_by_refinement(range.start(), policy)?
-                    == Classification::Decided(std::cmp::Ordering::Equal)
+                let other = if decided!(
+                    optional_predicate(owned.cmp_by_refinement(range.start(), policy)?),
+                    Ok
+                ) == Some(std::cmp::Ordering::Equal)
                 {
                     range.end()
-                } else if owned.cmp_by_refinement(range.end(), policy)?
-                    == Classification::Decided(std::cmp::Ordering::Equal)
+                } else if decided!(
+                    optional_predicate(owned.cmp_by_refinement(range.end(), policy)?),
+                    Ok
+                ) == Some(std::cmp::Ordering::Equal)
                 {
                     range.start()
                 } else {
-                    return Ok(false);
+                    return Ok(Classification::Decided(false));
                 };
                 // Retain the refined authorities themselves: a bounded order
                 // query intentionally declines a stored isolator that still
                 // touches the other endpoint. Reusing the tighter envelopes
                 // also certifies the subsequent interior sample's order.
-                let (Classification::Decided(owned), Classification::Decided(other)) = (
-                    owned.refined_for_finite_envelope(4, policy)?,
-                    other.refined_for_finite_envelope(4, policy)?,
+                let (Some(owned), Some(other)) = (
+                    decided!(
+                        optional_predicate(owned.refined_for_finite_envelope(4, policy)?),
+                        Ok
+                    ),
+                    decided!(
+                        optional_predicate(other.refined_for_finite_envelope(4, policy)?),
+                        Ok
+                    ),
                 ) else {
-                    return Ok(false);
+                    return Ok(Classification::Decided(false));
                 };
-                let direction = match other.cmp_by_refinement(&owned, policy)? {
-                    Classification::Decided(std::cmp::Ordering::Less) => RealSign::Negative,
-                    Classification::Decided(std::cmp::Ordering::Greater) => RealSign::Positive,
-                    _ => return Ok(false),
+                let direction = match decided!(other.cmp_by_refinement(&owned, policy)?, Ok) {
+                    std::cmp::Ordering::Less => RealSign::Negative,
+                    std::cmp::Ordering::Greater => RealSign::Positive,
+                    _ => return Ok(Classification::Decided(false)),
                 };
-                let Classification::Decided(point) =
-                    rational_point_evidence_at_region_parameter(source, &other, policy)?
-                else {
-                    return Ok(false);
-                };
-                let side = match self
-                    .strict_oriented_side_by_local_interval_refinement(&point, policy)?
-                {
-                    Classification::Decided(crate::classify::LineSide::Left) => RealSign::Positive,
-                    Classification::Decided(crate::classify::LineSide::Right) => RealSign::Negative,
-                    _ => return Ok(false),
+                let point = decided!(
+                    rational_point_evidence_at_region_parameter(source, &other, policy)?,
+                    Ok
+                );
+                let side = match decided!(
+                    self.strict_oriented_side_by_local_interval_refinement(&point, policy)?,
+                    Ok
+                ) {
+                    crate::classify::LineSide::Left => RealSign::Positive,
+                    crate::classify::LineSide::Right => RealSign::Negative,
+                    _ => return Ok(Classification::Decided(false)),
                 };
                 let parallel = source.parallel_left(Real::zero())?;
                 let refined_range = CurveParameterRange2::new_validated(other, owned.clone());
-                let Classification::Decided(interior) =
-                    refined_range.strict_interior_scalar(policy)?
-                else {
-                    return Ok(false);
-                };
+                let interior = decided!(refined_range.strict_interior_scalar(policy)?, Ok);
                 let terminal = CurveParameterRange2::new_validated(
                     BezierParameter2::Exact(interior).into(),
                     owned,
                 );
-                let Classification::Decided(tangent) =
-                    self.parallel_tangent_cross_sign_on_region_range(&parallel, &terminal, policy)?
-                else {
-                    return Ok(false);
-                };
-                Ok(tangent != RealSign::Zero && side == product_sign(tangent, direction))
-            })
-            .unwrap_or(false)
+                let tangent = decided!(
+                    self.parallel_tangent_cross_sign_on_region_range(&parallel, &terminal, policy)?,
+                    Ok
+                );
+                Ok(Classification::Decided(
+                    tangent != RealSign::Zero && side == product_sign(tangent, direction),
+                ))
+            });
+        let proof = match attempt {
+            Ok(proof) => proof,
+            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                Classification::Uncertain(reason)
+            }
+            Err(_) => Classification::Decided(false),
+        };
+        optional_predicate(proof).map(|complete| complete.unwrap_or(false))
     }
 
     /// Discovers exact incidence evidence covering the finite source range.
@@ -1046,10 +1067,14 @@ impl BezierAlgebraicChord2 {
         let unit = CurveParameterRange2::unit();
         let unit_covers_range = CurveParameterDomain2::new(&unit, None)
             .contains_finite_range(range, &policy.strict_counterpart())?;
-        let finite_unit_source = unit_covers_range == Classification::Decided(true)
+        let finite_unit_source = decided!(crate::policy::optional_predicate(unit_covers_range), Ok)
+            == Some(true)
             && matches!(
-                source.denominator_sign(&crate::CurveParameterRange2::unit()),
-                Classification::Decided(RealSign::Positive | RealSign::Negative)
+                decided!(
+                    crate::policy::optional_predicate(source.denominator_sign(&unit)),
+                    Ok
+                ),
+                Some(RealSign::Positive | RealSign::Negative)
             );
         if !finite_unit_source {
             match polynomial_is_nonzero_on_parameter_range(
@@ -1065,7 +1090,10 @@ impl BezierAlgebraicChord2 {
             }
         }
         if let Some(owned) = excluded_source_parameter
-            && self.rational_endpoint_contact_is_complete(source, range, owned, policy)
+            && decided!(
+                self.rational_endpoint_contact_is_complete(source, range, owned, policy),
+                Ok
+            )
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -1096,7 +1124,10 @@ impl BezierAlgebraicChord2 {
             );
         }
         if excluded_source_parameter.is_none()
-            && let Some(intersections) = self.exact_linear_rational_intersections(source, policy)?
+            && let Some(intersections) = decided!(
+                self.exact_linear_rational_intersections(source, policy)?,
+                Ok
+            )
         {
             return Ok(Classification::Decided(intersections));
         }
@@ -1106,15 +1137,17 @@ impl BezierAlgebraicChord2 {
         if excluded_source_parameter
             .and_then(CurveParameter2::scalar)
             .is_some()
-            && let Classification::Decided(Some(intersections)) =
-                policy.strict_predicate_pass(|| {
+            && let Some(intersections) = decided!(
+                crate::policy::optional_specialization(policy.strict_predicate_pass(|| {
                     self.recursive_projective_rational_intersections(
                         source,
                         range,
                         excluded_source_parameter,
                         policy,
                     )
-                })?
+                })?),
+                Ok
+            )
         {
             return Ok(Classification::Decided(intersections));
         }
@@ -1124,10 +1157,12 @@ impl BezierAlgebraicChord2 {
             match excluded_source_parameter.and_then(CurveParameter2::as_bezier_parameter) {
                 Some(BezierParameter2::Algebraic(parameter)) => Some(parameter.clone()),
                 None if excluded_source_parameter.is_none() => {
-                    match self.algebraic_endpoint_parameter(policy)? {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(_) => None,
-                    }
+                    decided!(
+                        crate::policy::optional_specialization(
+                            self.algebraic_endpoint_parameter(policy)?
+                        ),
+                        Ok
+                    )
                 }
                 Some(BezierParameter2::Exact(_)) | None => None,
             };
@@ -1249,45 +1284,47 @@ impl BezierAlgebraicChord2 {
 
     /// Reuses finite chord replay when the rational source has the identical
     /// normalized affine parameter. All endpoint contacts remain present;
-    /// adjacency belongs to the region consumer.
+    /// adjacency belongs to the region consumer. A geometric decline permits general
+    /// incidence. A refusal of work or storage terminates the current attempt.
     pub(crate) fn exact_linear_rational_intersections(
         &self,
         source: &RationalBezier2,
         policy: &CurveContext,
-    ) -> CurveResult<Option<BezierAlgebraicChordRationalIntersections2>> {
-        let Some(line) = source.exact_linear_parameterization_line() else {
-            return Ok(None);
+    ) -> CurveResult<Classification<Option<BezierAlgebraicChordRationalIntersections2>>> {
+        use crate::policy::{optional_predicate, optional_specialization};
+
+        let line = Classification::Decided(source.exact_linear_parameterization_line());
+        let Some(line) = decided!(optional_specialization(line), Ok) else {
+            return Ok(Classification::Decided(None));
         };
-        let chord = match Self::try_new(
+        let chord = Self::try_new(
             line.start().clone().into(),
             line.end().clone().into(),
             policy,
-        )? {
-            Classification::Decided(chord) => chord,
-            Classification::Uncertain(_) => return Ok(None),
+        )?;
+        let Some(chord) = decided!(optional_predicate(chord), Ok) else {
+            return Ok(Classification::Decided(None));
         };
-        if policy
-            .strict_predicate_pass(|| self.is_strictly_one_sided_of_exact_line(&line, policy))?
-            == Classification::Decided(true)
-        {
-            return Ok(Some(BezierAlgebraicChordRationalIntersections2::Contacts(
-                Vec::new(),
+        let one_sided = policy
+            .strict_predicate_pass(|| self.is_strictly_one_sided_of_exact_line(&line, policy))?;
+        if decided!(optional_predicate(one_sided), Ok) == Some(true) {
+            return Ok(Classification::Decided(Some(
+                BezierAlgebraicChordRationalIntersections2::Contacts(Vec::new()),
             )));
         }
-        let intersections = match self.chord_intersections(&chord, policy)? {
-            Classification::Decided(intersections) => intersections,
-            Classification::Uncertain(_) => return Ok(None),
+        let intersections = self.chord_intersections(&chord, policy)?;
+        let Some(intersections) = decided!(optional_predicate(intersections), Ok) else {
+            return Ok(Classification::Decided(None));
         };
-        Ok(Some(match intersections {
+        let retained = match intersections {
             BezierAlgebraicChordPairIntersections2::Contacts(contacts) => {
                 let mut retained = Vec::with_capacity(contacts.len());
                 for contact in contacts {
-                    let parameter = match contact
+                    let parameter = contact
                         .second_parameter
-                        .exact_line_curve_parameter(policy)?
-                    {
-                        Classification::Decided(parameter) => parameter,
-                        Classification::Uncertain(_) => return Ok(None),
+                        .exact_line_curve_parameter(policy)?;
+                    let Some(parameter) = decided!(optional_predicate(parameter), Ok) else {
+                        return Ok(Classification::Decided(None));
                     };
                     let parameter = if let Some(parameter) = parameter.as_recursive_projective() {
                         // This contact owns the same tangent and finite-domain
@@ -1296,7 +1333,7 @@ impl BezierAlgebraicChord2 {
                         // the proof. A pre-existing specialized identity needs
                         // its complete kernel; never overwrite that evidence.
                         if parameter.data.identity.is_some() {
-                            return Ok(None);
+                            return Ok(Classification::Decided(None));
                         }
                         let location = if contact.first_parameter.is_endpoint_of(self, true) {
                             BezierRecursiveChordContactLocation2::Start
@@ -1330,12 +1367,11 @@ impl BezierAlgebraicChord2 {
                 for overlap in overlaps {
                     let mut parameters = [None, None];
                     for (index, parameter) in overlap.second_range.iter().enumerate() {
-                        match parameter.exact_line_curve_parameter(policy)? {
-                            Classification::Decided(parameter) => {
-                                parameters[index] = Some(parameter)
-                            }
-                            Classification::Uncertain(_) => return Ok(None),
-                        }
+                        let mapped = parameter.exact_line_curve_parameter(policy)?;
+                        let Some(mapped) = decided!(optional_predicate(mapped), Ok) else {
+                            return Ok(Classification::Decided(None));
+                        };
+                        parameters[index] = Some(mapped);
                     }
                     let [start, end] = parameters.map(|p| p.expect("two overlap boundaries"));
                     retained.push(BezierAlgebraicChordRationalOverlap2 {
@@ -1348,6 +1384,7 @@ impl BezierAlgebraicChord2 {
                 }
                 BezierAlgebraicChordRationalIntersections2::Overlaps(retained)
             }
-        }))
+        };
+        Ok(Classification::Decided(Some(retained)))
     }
 }
