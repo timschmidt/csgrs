@@ -230,9 +230,13 @@ impl Curve2 {
                 )?;
             }
             let mut derivatives = Vec::new();
-            derivatives
-                .try_reserve_exact(max_order)
-                .map_err(|_| unsupported())?;
+            derivatives.try_reserve_exact(max_order).map_err(|_| {
+                ExactCurveError::blocked(
+                    CurveOperation2::Evaluation,
+                    family,
+                    UncertaintyReason::StorageUnavailable,
+                )
+            })?;
             if max_order > 0 {
                 let (dx, dy) = line.delta();
                 derivatives.push(CurveVector2::represented(CurveDerivative2::new(dx, dy)));
@@ -975,7 +979,7 @@ mod tests {
             let error = curve.derivatives_at(&parameter, usize::MAX).unwrap_err();
             assert!(matches!(error, ExactCurveError::Blocked(blocker)
                 if blocker.family() == Some(CurveFamily2::Line)
-                    && blocker.reason() == UncertaintyReason::Unsupported));
+                    && blocker.reason() == UncertaintyReason::StorageUnavailable));
         }
         for outside in [-1, 2] {
             for order in [0, 1, 3] {

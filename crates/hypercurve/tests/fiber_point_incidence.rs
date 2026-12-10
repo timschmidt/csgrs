@@ -1177,7 +1177,7 @@ fn selected_circle_derivative_size_guard() {
     assert!(matches!(
         error,
         hypercurve::ExactCurveError::Blocked(blocker)
-            if blocker.reason() == hypercurve::UncertaintyReason::Unsupported
+            if blocker.reason() == hypercurve::UncertaintyReason::StorageUnavailable
     ));
 }
 

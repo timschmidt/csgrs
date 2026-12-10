@@ -59,6 +59,40 @@ fn has_source(curve: &Curve2, original: &BivariatePolynomial, exponent: usize) {
     assert_eq!(factors[0].exponent(), exponent);
 }
 
+/// An impossible jet length must preserve the distinction between storage and solver work.
+#[test]
+fn implicit_graph_jet_storage_refusal_allows_a_smaller_retry() {
+    let set = curves(&polynomial(&[&[0, 1], &[], &[-1]]));
+    let curve = &set.curves()[0];
+    let parameter = CurveParameter2::from(q(1, 2));
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let attempt =
+            hypercurve::evaluate_under(policy, || curve.derivatives_at(&parameter, usize::MAX));
+        let error = attempt.certified().unwrap().unwrap_err();
+        assert!(
+            matches!(error, hypercurve::ExactCurveError::Blocked(ref blocker)
+            if blocker.operation() == hypercurve::CurveOperation2::Evaluation
+                && blocker.family() == Some(curve.family())
+                && blocker.reason() == hypercurve::UncertaintyReason::StorageUnavailable),
+            "{error:?}"
+        );
+        let retry = hypercurve::evaluate_under(policy, || curve.derivative_at(&parameter))
+            .certified()
+            .unwrap()
+            .unwrap();
+        assert!(
+            retry
+                .coordinate_image()
+                .unwrap()
+                .coincides_with(&Point2::from_values(1, 1).into())
+                .unwrap()
+        );
+    }
+}
+
 /// Check two source-chart derivatives of y = x² and the two transverse cuts at y = 1/4 under either traversal.
 #[test]
 fn repeated_graph_keeps_geometric_jets_and_transverse_contacts() {

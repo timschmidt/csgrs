@@ -1993,6 +1993,8 @@ impl Curve2 {
     /// normalized affine parameter in `[0, 1]` or a point-ordered parameter on
     /// that finite chord. Its first derivative is the directed endpoint difference
     /// and higher derivatives are zero. It checks the parameter even at order zero.
+    /// Checked output or workspace reservations that cannot fit report
+    /// [`StorageUnavailable`](crate::UncertaintyReason::StorageUnavailable).
     pub fn derivatives_at(
         &self,
         parameter: &CurveParameter2,

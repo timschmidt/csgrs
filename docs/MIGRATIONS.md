@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Derivative output storage (2026-12-10)
+
+For rational Béziers, selected rational charts, represented chords and
+implicit polynomial branches, a checked jet dimension or reservation that
+cannot fit now gives an evaluation blocker with reason `StorageUnavailable`.
+Callers that previously matched `Unsupported` or `BudgetExhausted` for this
+case can request fewer derivatives on the same source. A genuine geometric
+restriction, such as differentiating in the x chart at a vertical tangent,
+still has its own diagnostic.
+
 ## Rational curve intersections under a denied work budget (2026-12-04)
 
 When shared elimination exhausts the active work budget,

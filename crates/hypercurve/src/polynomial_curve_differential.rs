@@ -8,16 +8,21 @@ use hypersolve::bivariate_arithmetic::{
     bivariate_subtract as subtract,
 };
 
+/// Constant denominator for evaluating a polynomial at the retained source point.
 fn one() -> Polynomial {
     Polynomial::new(vec![vec![Real::one()]])
 }
 
+/// Gradient of the topology's graph equation F(x,y) in its original chart.
 struct GraphDifferential {
+    /// Partial derivative with respect to the independent coordinate x.
     fx: Polynomial,
+    /// Partial derivative with respect to the selected fiber coordinate y.
     fy: Polynomial,
 }
 
 impl GraphDifferential {
+    /// Differentiate the graph support before any rational image is applied.
     fn new(equation: &Polynomial) -> Self {
         Self {
             fx: derivative(equation, CurveResultantParameter::First),
@@ -25,7 +30,7 @@ impl GraphDifferential {
         }
     }
 
-    // delta = Fy * partial_x - Fx * partial_y; d/dx = delta / Fy.
+    /// Differentiate along (Fy, −Fx). On a regular graph, dividing by Fy gives d/dx.
     fn delta(&self, p: &Polynomial) -> Polynomial {
         subtract(
             &multiply(&self.fy, &derivative(p, CurveResultantParameter::First)),
@@ -33,6 +38,8 @@ impl GraphDifferential {
         )
     }
 
+    /// Return the numerator and squared denominator of the directional derivative of n/w.
+    /// This form still applies to a smooth vertical tangent where Fy vanishes.
     fn direction(&self, n: &Polynomial, w: &Polynomial) -> (Polynomial, Polynomial) {
         (
             subtract(&multiply(&self.delta(n), w), &multiply(n, &self.delta(w))),
@@ -45,13 +52,18 @@ impl GraphDifferential {
 /// Keeping those exponents explicit avoids repeatedly squaring the whole
 /// previous denominator. No factor is cancelled from the source domain.
 struct CoordinateJet {
+    /// Numerator of the current derivative with respect to x.
     numerator: Polynomial,
+    /// Accumulated product of the original weight and Fy powers at this order.
     denominator: Polynomial,
+    /// Original rational image denominator W.
     weight: Polynomial,
+    /// Derivative of W along (Fy, −Fx), shared across orders.
     delta_weight: Polynomial,
 }
 
 impl CoordinateJet {
+    /// Form the first chart derivative of n/w by dividing its tangent derivative by Fy.
     fn first(n: Polynomial, w: Polynomial, d: &GraphDifferential) -> Self {
         let (numerator, denominator) = d.direction(&n, &w);
         Self {
@@ -62,20 +74,22 @@ impl CoordinateJet {
         }
     }
 
+    /// Advance from order k to k+1 with the quotient rule, reusing δW and δFy.
+    /// The two power counts must fit the integer coefficients used by this recurrence.
     fn advance(
         &mut self,
         order: usize,
         d: &GraphDifferential,
         delta_fy: &Polynomial,
     ) -> ExactCurveResult<()> {
-        let k = u64::try_from(order).map_err(|_| blocked(UncertaintyReason::BudgetExhausted))?;
+        let k = u64::try_from(order).map_err(|_| blocked(UncertaintyReason::StorageUnavailable))?;
         let weight_power = k
             .checked_add(1)
-            .ok_or_else(|| blocked(UncertaintyReason::BudgetExhausted))?;
+            .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
         let fy_power = k
             .checked_mul(2)
             .and_then(|n| n.checked_sub(1))
-            .ok_or_else(|| blocked(UncertaintyReason::BudgetExhausted))?;
+            .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
         let correction = add(
             &scale(
                 multiply(&self.delta_weight, &d.fy),
@@ -95,6 +109,8 @@ impl CoordinateJet {
     }
 }
 
+/// Put both rational components over a common denominator and evaluate them as one
+/// image of the selected point, preserving the relation between the components.
 fn vector(
     point: &CurvePoint2,
     first: (&Polynomial, &Polynomial),
@@ -114,6 +130,8 @@ fn vector(
 }
 
 impl PolynomialCurveBranch2 {
+    /// Select the point in the retained parameter range. At either slab boundary use
+    /// the incident event root recorded for this arc. Interior queries use the slab selector.
     fn differential_source_point(
         &self,
         value: &CurveParameter2,
@@ -145,6 +163,9 @@ impl PolynomialCurveBranch2 {
         self.interior_point(value, policy)
     }
 
+    /// Return chart derivatives in ascending order at one selected point. Order zero
+    /// validates the point. A positive order needs a regular x chart and coordinate
+    /// maps for both image components. An unrepresentable jet produces a storage blocker.
     pub(in crate::curve) fn derivatives_at(
         &self,
         value: &CurveParameter2,
@@ -154,7 +175,7 @@ impl PolynomialCurveBranch2 {
         let mut result = Vec::new();
         result
             .try_reserve_exact(max_order)
-            .map_err(|_| blocked(UncertaintyReason::BudgetExhausted))?;
+            .map_err(|_| blocked(UncertaintyReason::StorageUnavailable))?;
         let point = self.differential_source_point(value, policy)?;
         if max_order == 0 {
             return Ok(result);

@@ -464,9 +464,11 @@ fn selected_query_jets_validate_domains_and_retry_budgets() {
         assert_eq!(result.certainty(), CurveCertainty::Certified);
         assert_eq!(result.into_unverified().unwrap().len(), 3);
     }
-    assert!(
-        matches!(curve.derivatives_at(&parameter,usize::MAX),Err(ExactCurveError::Blocked(ref blocker)) if blocker.reason()==UncertaintyReason::Unsupported)
-    );
+    for order in [usize::MAX, usize::MAX - 1] {
+        let error = curve.derivatives_at(&parameter, order).unwrap_err();
+        assert!(matches!(error, ExactCurveError::Blocked(blocker)
+            if blocker.reason() == UncertaintyReason::StorageUnavailable));
+    }
 }
 /// Rebuilds the parameter from its source after a denied promotion and checks the resulting three derivatives.
 #[test]

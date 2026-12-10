@@ -3054,6 +3054,7 @@ impl RationalBezier2 {
         Ok(Classification::Decided(curve))
     }
 
+    /// Evaluate the affine position and derivatives at the indicated end of the unit chart.
     pub(crate) fn endpoint_derivatives(
         &self,
         at_end: bool,
@@ -3064,6 +3065,7 @@ impl RationalBezier2 {
         self.affine_derivative_values_at_with_endpoint(&parameter, max_order, Some(at_end), policy)
     }
 
+    /// Evaluate the affine position and derivatives through the requested order in the unit chart.
     fn affine_derivative_values_at(
         &self,
         parameter: &Real,
@@ -3073,6 +3075,8 @@ impl RationalBezier2 {
         self.affine_derivative_values_at_with_endpoint(parameter, max_order, None, policy)
     }
 
+    /// Evaluate the homogeneous jets, check their common denominator and apply the
+    /// quotient recurrence. Endpoint selection reuses the zero or one Horner specialization.
     fn affine_derivative_values_at_with_endpoint(
         &self,
         parameter: &Real,
@@ -3093,13 +3097,13 @@ impl RationalBezier2 {
             None => evaluate_power_polynomial_derivatives(coefficients, parameter, max_order),
         };
         let Some(numerator_x) = evaluate(&power_basis.x_numerator) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         let Some(numerator_y) = evaluate(&power_basis.y_numerator) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         let Some(denominator) = evaluate(&power_basis.weight) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         match is_zero(&denominator[0], policy) {
             Some(false) => {}
@@ -3108,11 +3112,11 @@ impl RationalBezier2 {
         }
 
         let Some(value_count) = max_order.checked_add(1) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         let mut derivatives: Vec<(Real, Real)> = Vec::new();
         if derivatives.try_reserve_exact(value_count).is_err() {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         }
         // Denominator derivatives above its degree are exactly
         // zero. Do not construct their binomial coefficients or products;
@@ -6105,6 +6109,8 @@ fn extend_resultant_parameter_projection(
 #[path = "derivative_demand_tests.rs"]
 mod derivative_demand_tests;
 
+/// Evaluate orders zero through the requested order together by differentiated Horner
+/// steps. Return None when the output dimensions or order factors cannot be represented.
 fn evaluate_power_polynomial_derivatives(
     coefficients: &[Real],
     parameter: &Real,
@@ -6125,6 +6131,8 @@ fn evaluate_power_polynomial_derivatives(
     Some(derivatives)
 }
 
+/// At zero, scale each power coefficient by its order factorial. At one, use the
+/// differentiated Horner recurrence. Include zero tails if the result vector fits.
 fn evaluate_power_polynomial_endpoint_derivatives(
     coefficients: &[Real],
     at_end: bool,

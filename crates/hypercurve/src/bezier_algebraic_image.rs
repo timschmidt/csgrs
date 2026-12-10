@@ -2485,17 +2485,18 @@ pub(crate) fn map_rational_derivatives_from_power_basis<T, E>(
         return Ok(Classification::Decided(Vec::new()));
     }
     let Some(value_count) = max_order.checked_add(1) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
     };
     let mut images = Vec::new();
     let mut numerators = Vec::new();
-    // Match the native rational evaluator's representable-size guard. A
-    // rejected output allocation is an implementation restriction, not proof
-    // that a configured geometric work budget was exhausted.
     if images.try_reserve_exact(max_order).is_err()
         || numerators.try_reserve_exact(value_count).is_err()
     {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
     }
     let denominator_degree = denominator
         .iter()

@@ -1,12 +1,15 @@
+//! Exact high-order rational Bézier jets and typed refusal at the output-size limit.
 mod support;
 use hypercurve::{
     Curve2, ExactCurveError, Point2, PredicatePolicy, RationalBezier2, Real, UncertaintyReason,
 };
 
+/// Build an exact fixture ratio from small integers with nonzero denominator.
 fn rational(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Check orders 1–128 of x = 3t/(2+t) and y = 2x on the native and unified carriers.
 #[test]
 fn rational_line_derivatives_exceed_machine_binomial_orders() {
     let curve = RationalBezier2::try_new(
@@ -48,8 +51,10 @@ fn rational_line_derivatives_exceed_machine_binomial_orders() {
     }
 }
 
+/// Check the derivatives of (1+t)⁻⁶⁸ at the endpoints and midpoint using a rising factorial.
 #[test]
 fn dense_denominator_derivatives_use_exact_large_binomials() {
+    /// Degree of the Bernstein denominator chosen to exceed fixed-width binomial arithmetic.
     const DEGREE: usize = 68;
     // Bernstein weights 2^i give W(t)=(1+t)^DEGREE; weighted x
     // controls are all 1, so x(t)=1/(1+t)^DEGREE. This exercises
@@ -83,6 +88,7 @@ fn dense_denominator_derivatives_use_exact_large_binomials() {
     }
 }
 
+/// Multiplying both homogeneous weights by π preserves each of the first 80 derivatives.
 #[test]
 fn common_transcendental_weight_scale_preserves_high_derivatives() {
     let curve = RationalBezier2::try_new(
@@ -108,6 +114,7 @@ fn common_transcendental_weight_scale_preserves_high_derivatives() {
     }
 }
 
+/// Check domain failure, unavailable output storage, order zero and the exact zero tail of a line.
 #[test]
 fn high_derivative_requests_preserve_domain_and_size_guards() {
     let curve = RationalBezier2::try_new(
@@ -124,11 +131,11 @@ fn high_derivative_requests_preserve_domain_and_size_guards() {
             Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::Ordering
         ));
     }
-    assert!(
+    assert!(matches!(
         crate::support::under_value(&PredicatePolicy::STRICT, || curve
-            .derivatives_at(&Real::zero(), usize::MAX))
-        .is_err()
-    );
+            .derivatives_at(&Real::zero(), usize::MAX)),
+        Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::StorageUnavailable
+    ));
     assert!(
         crate::support::under_value(&PredicatePolicy::STRICT, || curve
             .derivatives_at(&Real::zero(), 0))
