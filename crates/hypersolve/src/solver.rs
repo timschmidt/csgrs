@@ -95,6 +95,11 @@ pub struct SolverState {
 /// reason describes the proposal loop. Exact feasibility requires candidate replay.
 /// If an active weighted residual cannot be projected, the report retains the
 /// evaluated exact rows and stops before testing convergence or solving a step.
+/// Coordinate updates compare the trial value with the original inclusive bounds.
+/// A clipped coordinate retains the exact endpoint, which must have a finite
+/// binary64 estimate for further iteration. Unresolved bound comparisons stop
+/// the update with the last evaluated residuals. Bounds apply to updates, so
+/// an initial point that meets the numerical stopping test still needs validation.
 pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
     let backend = DenseLinearBackend;
     let mut last_residuals = Vec::new();
@@ -249,22 +254,17 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             };
         }
         for (i, (variable, delta)) in state.problem.variables.iter_mut().zip(step).enumerate() {
-            match apply_dense_displacement(variable, delta) {
-                Ok(displacement) => {
-                    if let Some(slot) = bfgs.displacement.get_mut(i) {
-                        *slot = displacement;
-                    }
-                }
-                Err(reason) => {
-                    return SolveReport {
-                        reason,
-                        iterations: iteration,
-                        proposal_engine,
-                        residuals: last_residuals,
-                        linear_reports,
-                        preprocessing,
-                    };
-                }
+            if let Err(reason) =
+                apply_dense_displacement(variable, delta, bfgs.displacement.get_mut(i))
+            {
+                return SolveReport {
+                    reason,
+                    iterations: iteration,
+                    proposal_engine,
+                    residuals: last_residuals,
+                    linear_reports,
+                    preprocessing,
+                };
             }
         }
     }
@@ -802,10 +802,17 @@ fn dragged_parameter_dense_rows(
     rows
 }
 
-/// Apply one projected update and return its displacement after rounding and clamping.
+/// Clip the rounded trial coordinate to the original inclusive bounds. Keep a
+/// selected endpoint exactly and project the realized displacement for the secant update.
+/// Inconsistent or undecided bounds fail before the new coordinate is stored.
 /// A zero step at a provably admissible coordinate preserves the exact value.
 /// Fixed variables contribute zero displacement to the next secant pair.
-fn apply_dense_displacement(variable: &mut Variable, delta: f64) -> Result<f64, ConvergenceReason> {
+fn apply_dense_displacement(
+    variable: &mut Variable,
+    delta: f64,
+    secant_displacement: Option<&mut f64>,
+) -> Result<(), ConvergenceReason> {
+    use ConvergenceReason::{EvaluationFailed, NonFiniteLinearArithmetic};
     if variable.fixed
         || (delta == 0.0
             && value_within_bounds(
@@ -814,37 +821,51 @@ fn apply_dense_displacement(variable: &mut Variable, delta: f64) -> Result<f64, 
                 variable.upper.as_ref(),
             ) == Some(true))
     {
-        return Ok(0.0);
-    }
-    let current = variable
-        .value
-        .to_f64_lossy()
-        .ok_or(ConvergenceReason::EvaluationFailed)?;
-    let mut next = current + delta;
-    for (bound, violating_order) in [
-        (variable.lower.as_ref(), Ordering::Less),
-        (variable.upper.as_ref(), Ordering::Greater),
-    ] {
-        let Some(bound) = bound else { continue };
-        if let Some(projected) = bound.to_f64_lossy() {
-            next = if violating_order == Ordering::Less {
-                next.max(projected)
-            } else {
-                next.min(projected)
-            };
-        } else {
-            // A bound outside binary64 range may still be provably nonbinding.
-            let trial =
-                Real::try_from(next).map_err(|_| ConvergenceReason::NonFiniteLinearArithmetic)?;
-            let order = strict_compare_reals(&trial, bound);
-            if order.is_none_or(|order| order == violating_order) {
-                return Err(ConvergenceReason::EvaluationFailed);
-            }
+        if let Some(slot) = secant_displacement {
+            *slot = 0.0;
         }
+        return Ok(());
     }
-    variable.value =
-        Real::try_from(next).map_err(|_| ConvergenceReason::NonFiniteLinearArithmetic)?;
-    Ok(next - current)
+    let current = variable.value.to_f64_lossy().ok_or(EvaluationFailed)?;
+    let rounded = current + delta;
+    let bounded = variable.lower.is_some() || variable.upper.is_some();
+    let mut next = match Real::try_from(rounded) {
+        Ok(value) => value,
+        Err(_) if bounded => {
+            // A finite sum outside binary64 can still clip to a representable bound.
+            let current = Real::try_from(current).map_err(|_| NonFiniteLinearArithmetic)?;
+            current + Real::try_from(delta).map_err(|_| NonFiniteLinearArithmetic)?
+        }
+        Err(_) => return Err(NonFiniteLinearArithmetic),
+    };
+    let lower = variable.lower.as_ref();
+    let upper = variable.upper.as_ref();
+    let above_lower = value_within_bounds(&next, lower, None);
+    let below_upper = value_within_bounds(&next, None, upper);
+    if (above_lower, below_upper) != (Some(true), Some(true)) {
+        let endpoint = match (above_lower, below_upper) {
+            (Some(false), _) => lower,
+            (_, Some(false)) => upper,
+            _ => None,
+        }
+        .ok_or(EvaluationFailed)?;
+        // The chosen endpoint must also satisfy the opposite bound.
+        if value_within_bounds(endpoint, lower, upper) != Some(true)
+            || endpoint.to_f64_lossy().is_none()
+        {
+            return Err(EvaluationFailed);
+        }
+        next = endpoint.clone();
+    } else if !rounded.is_finite() {
+        return Err(NonFiniteLinearArithmetic);
+    }
+    if let Some(slot) = secant_displacement {
+        *slot = (&next - &variable.value)
+            .to_f64_lossy()
+            .ok_or(NonFiniteLinearArithmetic)?;
+    }
+    variable.value = next;
+    Ok(())
 }
 
 /// Binary64 secant history for the BFGS engine. Other engines leave all buffers empty.
@@ -937,4 +958,18 @@ fn update_inverse_hessian_bfgs(
 /// Convert the finite binary64 literals used for default options to their exact dyadic values.
 fn real_from_dense_solver_f64(value: f64) -> Real {
     Real::try_from(value).expect("solver defaults are finite dyadic dense-solver values")
+}
+
+/// The clipped endpoint and the starting coordinate round to the same binary64.
+/// BFGS must receive their actual displacement when it forms the next secant pair.
+#[test]
+fn clipped_secant_uses_the_difference_of_exact_coordinates() {
+    let gap = Real::from(2).powi_i64(-60).unwrap();
+    let endpoint = Real::one() - &gap;
+    let mut variable = Variable::new(VariableId(0), "x", Real::one() + &gap)
+        .with_bounds(Some(endpoint.clone()), None);
+    let mut secant = 0.0;
+    apply_dense_displacement(&mut variable, -1.0, Some(&mut secant)).unwrap();
+    assert_eq!(variable.value, endpoint);
+    assert_eq!(secant, -2.0_f64.powi(-59));
 }

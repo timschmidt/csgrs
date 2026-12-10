@@ -285,3 +285,99 @@ fn overflowing_drag_row_stops_before_the_linear_step() {
     assert_eq!(report.residuals.len(), 1);
     assert!(report.linear_reports.is_empty());
 }
+
+/// An outward-rounded copy of a bound could admit x = 1 and erase the residual.
+/// A nonempty interval clips at its exact endpoint. Reversed bounds fail the update.
+#[test]
+fn dense_updates_respect_bounds_beyond_binary64_resolution() {
+    let gap = Real::from(2).powi_i64(-60).unwrap();
+    let above = Real::one() + &gap;
+    let below = Real::one() - &gap;
+    for (start, lower, upper, residual) in [
+        (2, Some(above.clone()), None, Some(gap.clone())),
+        (0, None, Some(below.clone()), Some(-&gap)),
+        (2, Some(above.clone()), Some(above.clone()), Some(gap)),
+        (2, Some(above), Some(below), None),
+    ] {
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::from(start));
+        problem.variables[0].lower = lower;
+        problem.variables[0].upper = upper;
+        problem.add_constraint(Constraint::equality(
+            "x minus one",
+            Expr::symbol(SymbolId(0), "x") - Expr::int(1),
+        ));
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                max_iterations: 2,
+                damping: Real::zero(),
+                residual_tolerance: Real::zero(),
+                step_tolerance: Real::zero(),
+                ..Default::default()
+            },
+        });
+        if let Some(expected) = residual {
+            assert_eq!(report.residuals[0].value, expected);
+        } else {
+            assert_eq!(report.reason, ConvergenceReason::EvaluationFailed);
+            assert_eq!(report.residuals[0].value, Real::from(start - 1));
+        }
+    }
+}
+
+/// A finite direction may overflow when added in binary64 and still have a
+/// representable clipped endpoint. Replay the remaining half-step on either side.
+#[test]
+fn overflowing_trial_can_reach_a_finite_exact_bound() {
+    let large = Real::from(2).powi_i64(1023).unwrap();
+    for start in [large.clone(), -large] {
+        let half = (&start / Real::from(2)).unwrap();
+        let bound = &start + &half;
+        let target = &start + &start;
+        let mut problem = Problem::default();
+        problem.add_variable("x", start.clone());
+        if start > Real::zero() {
+            problem.variables[0].upper = Some(bound);
+        } else {
+            problem.variables[0].lower = Some(bound);
+        }
+        problem.add_constraint(Constraint::equality(
+            "x minus target",
+            Expr::symbol(SymbolId(0), "x") - Expr::real(target),
+        ));
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                max_iterations: 2,
+                damping: Real::zero(),
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::MaxIterations);
+        assert_eq!(report.residuals[0].value, -half);
+    }
+}
+
+/// The terminal approximation of this trigonometric zero cannot establish
+/// which side of the lower bound owns the trial. Preserve the last evaluated row.
+#[test]
+fn undecided_dense_bound_stops_before_publishing_the_trial() {
+    let t = Real::e();
+    let lower = (Real::from(2) * &t).sin() - Real::from(2) * t.clone().sin() * t.cos();
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::one());
+    problem.variables[0].lower = Some(lower);
+    problem.add_constraint(Constraint::equality("x", Expr::symbol(SymbolId(0), "x")));
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            damping: Real::zero(),
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::EvaluationFailed);
+    assert_eq!(report.residuals[0].value, Real::one());
+    assert_eq!(report.iterations, 0);
+    assert_eq!(report.linear_reports.len(), 1);
+}
