@@ -126,7 +126,44 @@ fn projective_source_evidence_replays_without_refinement_history() {
         original.projective_image(&[Real::zero(), Real::one()], &[Real::zero(), Real::zero()])
     });
     assert_eq!(pole.certainty(), CurveCertainty::Certified);
-    assert!(pole.into_unverified().is_err());
+    assert!(matches!(
+        pole.into_unverified(),
+        Err(hypercurve::ExactCurveError::Blocked(blocker))
+            if blocker.reason() == hypercurve::UncertaintyReason::Boundary
+    ));
+}
+
+/// The constant quotient 2(t−1/2)/(t−1/2) has an excluded parameter at 1/2.
+/// Check the original denominator before accepting the constant image, even
+/// when a selected parameter already has a rational scalar witness.
+#[test]
+fn a_constant_projective_image_preserves_its_original_pole() {
+    let selected = BezierAlgebraicParameter2::try_isolate(
+        BezierParameterPolynomial::try_new_power_basis(vec![Real::from(-1), Real::from(2)])
+            .unwrap(),
+        BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(selected.represented_exact_point().unwrap(), Some(r!(1 / 2)));
+    let chart = |parameter: &BezierParameter2| {
+        parameter.projective_image(&[Real::from(-1), Real::from(2)], &[r!(-1 / 2), Real::one()])
+    };
+    for pole in [
+        BezierParameter2::Exact(r!(1 / 2)),
+        BezierParameter2::Algebraic(selected),
+    ] {
+        assert!(matches!(
+            chart(&pole),
+            Err(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == hypercurve::UncertaintyReason::Boundary
+        ));
+    }
+    for point in [r!(1 / 4), r!(3 / 4)] {
+        assert_eq!(
+            chart(&BezierParameter2::Exact(point)).unwrap().scalar(),
+            Some(&Real::from(2))
+        );
+    }
 }
 
 /// Recover the authored source and ascending interval from a reversed trimmed line.

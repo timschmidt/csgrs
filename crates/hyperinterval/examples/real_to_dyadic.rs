@@ -3,6 +3,8 @@
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use hyperreal::{Rational, Real};
 
+/// Exhaust a zero-work conversion, then enclose the root on two grids with a
+/// fresh shared budget. Only the finer lower endpoint exceeds 181/128.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = Real::from(2).sqrt()?;
     let threshold = Rational::fraction(181, 128)?;

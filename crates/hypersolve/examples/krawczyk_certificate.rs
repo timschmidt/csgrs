@@ -7,10 +7,14 @@ use hypersolve::{
     certify_multivariate_quadratic_krawczyk_box, context_from_problem,
 };
 
+/// Construct an exact coefficient or box radius from a literal fraction.
+/// A zero denominator would panic.
 fn ratio(n: i64, d: u64) -> Real {
     Real::from(Rational::fraction(n, d).unwrap())
 }
 
+/// Check both coordinates of a strict uniqueness certificate, then narrow the
+/// y radius until the computed image extends beyond that face of the box.
 fn main() {
     let mut problem = Problem::default();
     let x = problem.add_variable("x", ratio(3, 2)).into();

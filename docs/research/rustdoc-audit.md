@@ -44496,16 +44496,93 @@ Cargo 1.100's standalone `cargo rustdoc --test g1_solver_boundary` omitted
 the test's Hyperpath library import. The direct build used the dependency
 arguments of the successful test compilation.
 
+## Selected-root signs and authored span parameters (10 December 2026)
+
+Reviewed the whole integration targets
+`crates/hypercurve/tests/hypercurve_bezier_algebraic_parameter.rs` and
+`crates/hypercurve/tests/span_parameter_transport.rs`. The linear root-count
+property now derives the exact count from integer endpoint signs. It requires
+a typed invalid-isolator error at an endpoint root. The span tests map contact
+and overlap parameters back into the authored charts, including reversed
+traversal and nonunit NURBS knots. Built private HTML for these targets and
+`crates/hypercurve/tests/work_budget.rs` using their test compiler arguments.
+Checked the 28, three and nine descriptors in their native expansions.
+
+Traced the projective denominator through the retained sign and isolator paths
+in `crates/hypercurve/src/bezier_parameter.rs`. This is a partial source
+review. Under P5 and P6, every coprime-filter midpoint uses the enclosing
+Hypersolve refinement budget. At `8135eae10` a degree-17 isolator could
+separate its denominator with zero allocated refinements. An identity image
+could also succeed inside a callback after a recorded denial. Both public
+regressions failed on that revision. On the corrected path, limits of zero
+and seven report the first unpaid midpoint. Eight refinements certify the
+constant quotient two, which compares equal to an independently constructed
+scalar. The identity retries at zero cost. Both policies retain certification
+on retry. The local search cap still permits ordinary algebraic fallback.
+
+Rechecked `crates/hypercurve/tests/parameter_charts.rs` and its expanded
+test bodies. The projective chart now requires the specific boundary blocker
+at an identically zero denominator. A new case checks the removable pole of
+2(t−1/2)/(t−1/2) at both a direct scalar and a selected root with a learned
+scalar witness. Its two adjacent test points produce the exact constant.
+
+The 81 tests in the six affected native integration targets passed, including
+the degree-37 section and fresh-process selected-fiber replay. All 51 native
+parameter conversion unit tests passed. The two new budget cases, 28 parameter
+tests, three chart-transport tests and seven parameter-chart tests also passed
+on no-default-features WASI.
+The all-feature private library HTML includes the new midpoint, branch
+selection, bracket and work-denial documentation.
+Hypercurve Clippy completed on all features and targets with Rust warnings
+denied. Cargo separately warned about the optional `curvo` and `i_overlay`
+manifest dependencies, both imported by the comparative benchmark.
+
+## Quadratic, affine and interval release records (10 December 2026)
+
+Read six consecutive records in `INTERVAL_REFACTOR_PROGRESS.md`, from
+quadratic rectangle certificates through affine rank. Verified the archived
+index, manifests and every payload for the following evidence revisions.
+
+| Record | Evidence revision | Verified payloads | Current witness |
+| --- | --- | ---: | --- |
+| Quadratic extrema on rectangles | `d102673a3` | 750 | Exact corners, edge extrema and interior stationary points, including singular cases. |
+| Rational intervals to IEEE | `19c5d0a74` | 375 | Directed MPFR endpoints, empty inputs, work limits, retry and distant binades. |
+| Worked examples from release archives | `959696e81` | 84 | Seven example binaries built and ran from eight freshly packaged dependency crates with their documented features. |
+| Affine report prefixes | `15b78d386` | 1,774 | The two-variable determinant oracle checks each retained coordinate and the first failed face. The archived lost-prefix mutation passed the old oracle. |
+| Direct binary32/binary64 conversion | `663a79eda` | 73 | Exact widening, outward narrowing, subnormals, finite overflow and empty input. The archived downward-rounded upper endpoint failed both tests. |
+| Affine rank and uniqueness | `ba05f588d` | 2,670 | The integer oracle checks the first missing pivot for all 129 singular matrices. The dependent symbolic rows reject a uniqueness claim under both policies. |
+
+The current conic, mixed affine/quadratic, interval extrema, affine oracle,
+rank and residual targets passed on native and WASI. The six rational
+projection tests passed on both targets with directed MPFR expectations.
+For direct IEEE conversion the native rounding-mode test and both WASI backend
+configurations passed. The first WASI owner build found 64-bit limbs in a
+preexisting GMP cache. Cross-building GMP and MPFR against a WASI sysroot
+in a fresh temporary cache gave the owner the required 32-bit limbs.
+Checked the current affine entry point's certified-only
+policy against the historical branch decision. Timing, allocation and image
+size measurements in those records refer to the revisions measured.
+
+Reviewed and documented all authored items in
+`crates/hyperinterval/examples/fixed_bounds.rs`,
+`crates/hyperinterval/examples/real_to_dyadic.rs` and
+`crates/hypersolve/examples/krawczyk_certificate.rs`. Verified the example
+sources against their packaged bytes and built their private documentation
+from the extracted archives. The Q30 example checks the squared lower endpoint
+at one quarter. The dyadic example separates √2 from 181/128 on the finer grid.
+The Krawczyk example checks both coordinate reports and identifies the failed
+y face when its radius is reduced.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7, quadratic certificates over closed rectangles”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 4 and 14, cross-format IEEE qualification”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Check lower-level polynomial sign replay before refinement
-or promotion when a retained proof declines resources.
+parallel-pair kernels. Trace the cold Bernstein sign fallback in parallel-line branch selection, including
+its callers’ handling of denominator, product, individual factor and parity refusals.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

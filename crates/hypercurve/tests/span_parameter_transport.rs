@@ -1,3 +1,5 @@
+//! Transport local contact and overlap parameters back to their authored curve domains.
+
 #[macro_use]
 #[path = "../src/test_macros.rs"]
 mod test_macros;
@@ -5,6 +7,7 @@ mod test_macros;
 use hypercurve::{Curve2, CurveParameter2, Point2};
 use hyperreal::Real;
 
+/// Map each self-overlap endpoint into the original [2,5] knot chart in both traversals and reject an invalid span index.
 #[test]
 fn overlap_parameters_use_the_original_nonunit_nurbs_chart() {
     let curve = Curve2::try_nurbs(
@@ -40,6 +43,7 @@ fn overlap_parameters_use_the_original_nonunit_nurbs_chart() {
     }
 }
 
+/// Recover the cubic NURBS contact strictly between 17/4 and 22/5 on the authored knot interval and evaluate it again.
 #[test]
 fn selected_span_parameters_keep_root_evidence_in_a_nonunit_chart() {
     let curve = Curve2::try_nurbs(
@@ -90,6 +94,7 @@ fn selected_span_parameters_keep_root_evidence_in_a_nonunit_chart() {
     );
 }
 
+/// Trim a normal parallel defined on [−1,2]. Check point evaluation and traversal in both directions on the retained subrange.
 #[test]
 fn retained_restrictions_preserve_the_source_chart_and_traversal() {
     use hypercurve::{BezierParameterRange2, CurveParameterRange2, QuadraticBezier2};
