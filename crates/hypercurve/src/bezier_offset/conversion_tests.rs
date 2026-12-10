@@ -32181,6 +32181,7 @@ fn assert_recursive_selected_radial_diameter_chord_intersects_a_rational_quadrat
     );
 }
 
+/// Carry a recursive diameter contact through a Boolean and re-offset its retained boundary using strict predicates.
 #[test]
 fn recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic_strict() {
     assert_recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic(
@@ -32188,6 +32189,7 @@ fn recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic_stri
     );
 }
 
+/// Run the same diameter and re-offset chain with terminal permission and require the certified result.
 #[test]
 fn recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic_approximate() {
     assert_recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic(
@@ -32195,6 +32197,285 @@ fn recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic_appr
     );
 }
 
+/// A known endpoint order permits trimming after a fresh attempt. A prior work
+/// refusal in the active operation must still prevent publishing the subchord.
+#[test]
+fn trimmed_chord_order_preserves_refusal_and_retries() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let Classification::Decided(chord) =
+            BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(4, 0).into(), &policy).unwrap()
+        else {
+            panic!("the endpoints are distinct");
+        };
+        let start = chord.start_parameter();
+        let end = chord.parameter_at_certified_interior_point(pt!(2, 0).into());
+        let trim =
+            || BezierAlgebraicChord2::from_ordered_parameter_range(&chord, &start, &end, &policy);
+        let certified_trim = || {
+            BezierAlgebraicChord2::from_certified_ordered_parameter_range(
+                &chord, &start, &end, &policy,
+            )
+        };
+        let refused = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(certified_trim().unwrap_err(), trim().unwrap_err());
+            assert_eq!(
+                trim().unwrap_err(),
+                CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted,
+                }
+            );
+        });
+        assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let trimmed = trim().unwrap();
+        assert_eq!(trimmed.start(), chord.start());
+        assert_eq!(trimmed.end(), end.point());
+        assert!(trimmed.shares_retained_support(&chord));
+    }
+}
+
+/// Increasing endpoint tags on a reversed witness decrease on the original
+/// support. A restriction must keep its source traversal even when each cut
+/// came from a different replay or an extension of that supporting line.
+#[test]
+fn trimmed_chord_orders_cuts_in_the_requested_source_chart() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let Classification::Decided(line) =
+            BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(4, 0).into(), &policy).unwrap()
+        else {
+            panic!("the horizontal line has distinct endpoints");
+        };
+        for source in [line.clone(), line.reversed()] {
+            let opposite = source.reversed();
+            let restrict = |start: &BezierAlgebraicChordParameter2,
+                            end: &BezierAlgebraicChordParameter2| {
+                BezierAlgebraicChord2::from_ordered_parameter_range(&source, start, end, &policy)
+            };
+            assert!(matches!(
+                restrict(&opposite.start_parameter(), &opposite.end_parameter()),
+                Err(CurveError::Topology(_))
+            ));
+            for (start, end) in [
+                (opposite.end_parameter(), opposite.start_parameter()),
+                (source.start_parameter(), opposite.start_parameter()),
+                (opposite.end_parameter(), source.end_parameter()),
+            ] {
+                let result = restrict(&start, &end).unwrap();
+                assert_eq!(result.start(), source.start());
+                assert_eq!(result.end(), source.end());
+                assert_eq!(result.data.parameter_axis, source.data.parameter_axis);
+            }
+            assert_eq!(
+                restrict(&source.start_parameter(), &opposite.end_parameter()).unwrap_err(),
+                CurveError::ZeroLengthLine
+            );
+            let exterior = if source.is_reversed() {
+                pt!(-1, 0)
+            } else {
+                pt!(5, 0)
+            };
+            let cut = opposite
+                .parameter_at_certified_support_point(exterior.clone().into(), &policy)
+                .unwrap();
+            let extended = restrict(&source.start_parameter(), &cut).unwrap();
+            assert_eq!(extended.end(), &CurvePoint2::from(exterior));
+        }
+
+        // Both coordinates are injective on y = 4 - x. The replayed chord
+        // uses increasing y while the requested traversal uses increasing x.
+        let source = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
+            pt!(0, 4).into(),
+            pt!(4, 0).into(),
+            Axis2::X,
+            true,
+            &policy,
+        );
+        let replay = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
+            pt!(4, 0).into(),
+            pt!(0, 4).into(),
+            Axis2::Y,
+            true,
+            &policy,
+        );
+        let cut = replay
+            .parameter_at_certified_support_point(pt!(3, 1).into(), &policy)
+            .unwrap();
+        for start in [source.start_parameter(), replay.end_parameter()] {
+            let piece =
+                BezierAlgebraicChord2::from_ordered_parameter_range(&source, &start, &cut, &policy)
+                    .unwrap();
+            assert_eq!(piece.start(), source.start());
+            assert_eq!(piece.end(), &CurvePoint2::from(pt!(3, 1)));
+            assert_eq!(piece.data.parameter_axis, source.data.parameter_axis);
+        }
+    }
+}
+
+/// A trim uses the source traversal and both cuts' retained incidence. Replaying
+/// any one of those qualified proofs in a fresh operation must qualify the child.
+#[test]
+fn trimmed_chord_replays_source_and_cut_certainty() {
+    use crate::CurveCertainty;
+    use crate::policy::{resolve_certified_operation, resolve_certified_value};
+
+    let approximate = CurveContext::APPROXIMATE_512;
+    let make = |policy: &CurveContext| {
+        BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            pt!(0, 0).into(),
+            pt!(4, 0).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveX,
+            policy,
+        )
+    };
+    let exact = make(&CurveContext::STRICT);
+    let qualified = resolve_certified_value(&approximate, |policy| {
+        policy.observe_approximate_512();
+        make(policy)
+    });
+    assert_eq!(qualified.certainty, CurveCertainty::Approximate512Consumed);
+    for (source, start, end) in [
+        (&qualified.value, &exact, &exact),
+        (&exact, &qualified.value, &exact),
+        (&exact, &exact, &qualified.value),
+    ] {
+        for construct in [
+            BezierAlgebraicChord2::from_ordered_parameter_range,
+            BezierAlgebraicChord2::from_certified_ordered_parameter_range,
+        ] {
+            let trim = |policy: &CurveContext| {
+                construct(
+                    source,
+                    &start.start_parameter(),
+                    &end.end_parameter(),
+                    policy,
+                )
+            };
+            assert_eq!(
+                trim(&CurveContext::STRICT),
+                Err(CurveError::IncompatiblePredicatePolicy)
+            );
+            let result = resolve_certified_operation(&approximate, trim).unwrap();
+            assert_eq!(result.certainty, CurveCertainty::Approximate512Consumed);
+            assert_eq!(
+                result.value.validate_policy(&CurveContext::STRICT),
+                Err(CurveError::IncompatiblePredicatePolicy)
+            );
+            assert_eq!(
+                approximate.strict_predicate_pass(|| trim(&approximate)),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::Unsupported
+                })
+            );
+        }
+    }
+}
+
+/// A vertical rational segment crosses the open interior of a trimmed horizontal
+/// chord. Reversing the chord keeps the root and reverses its tangent cross sign.
+/// A denied frame import must block before any other endpoint chart is tried.
+#[test]
+fn trimmed_chord_rational_system_preserves_refusal_and_retries() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let Classification::Decided(support) =
+            BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(4, 0).into(), &policy).unwrap()
+        else {
+            panic!("the horizontal segment has distinct endpoints");
+        };
+        // The left unit parallel of this eastward line lies on y = 0.
+        // Its start and a point four units forward define the same support
+        // through a retained analytic tangent line instead of an endpoint frame.
+        let parallel = QuadraticBezier2::new(pt!(0, -1), pt!(2, -1), pt!(4, -1))
+            .parallel_left(Real::one())
+            .unwrap();
+        let tangent_point = |distance| {
+            CurvePoint2(CurvePointData2::AnalyticParallel(
+                BezierAnalyticParallelPoint2::new_with_tangent_distance(
+                    parallel.clone(),
+                    BezierParameter2::Exact(Real::zero()),
+                    Real::from(distance),
+                    &policy,
+                ),
+            ))
+        };
+        let Classification::Decided(tangent) =
+            BezierAlgebraicChord2::try_new(tangent_point(0_i8), tangent_point(4_i8), &policy)
+                .unwrap()
+        else {
+            panic!("the selected tangent displacements are distinct");
+        };
+        for support in [support, tangent] {
+            let trimmed = support
+                .chord_between_certified_ordered_support_points(
+                    pt!(1, 0).into(),
+                    pt!(3, 0).into(),
+                    &policy,
+                )
+                .unwrap();
+            let vertical =
+                RationalBezier2::try_new(vec![pt!(2, -1), pt!(2, 1)], vec![Real::one(); 2])
+                    .unwrap();
+            for (chord, expected_cross) in [
+                (trimmed.clone(), RealSign::Positive),
+                (trimmed.reversed(), RealSign::Negative),
+            ] {
+                let prepare = || {
+                    chord
+                        .recursive_projective_rational_system(&vertical, &policy)
+                        .unwrap()
+                };
+                let refused = with_budget(WorkBudget::ZERO, || {
+                    consume(WorkKind::RootRefinement, 1).unwrap_err();
+                    assert!(matches!(
+                        prepare(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ));
+                });
+                assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                let Classification::Decided(Some(system)) = prepare() else {
+                    panic!("the target and support admit a shared field");
+                };
+                let midpoint = CurveParameter2::from(r!(1 / 2));
+                assert_eq!(
+                    recursive_projective_polynomial_sign_at_parameter(
+                        &system.field,
+                        &system.incidence,
+                        &midpoint,
+                        &policy,
+                    )
+                    .unwrap(),
+                    Classification::Decided(RealSign::Zero)
+                );
+                let result = chord
+                    .rational_intersections(&vertical, &CurveParameterRange2::unit(), None, &policy)
+                    .unwrap();
+                let Classification::Decided(BezierAlgebraicChordRationalIntersections2::Contacts(
+                    contacts,
+                )) = result
+                else {
+                    panic!("a finite transverse crossing must yield isolated contact evidence");
+                };
+                assert_eq!(contacts.len(), 1);
+                let contact = &contacts[0];
+                assert_eq!(
+                    contact
+                        .other_parameter
+                        .cmp_by_refinement(&midpoint, &policy)
+                        .unwrap(),
+                    Classification::Decided(std::cmp::Ordering::Equal)
+                );
+                assert_eq!(contact.tangent_cross_sign, expected_cross);
+                assert_eq!(
+                    contact.point.same_point(&pt!(2, 0).into(), &policy),
+                    Classification::Decided(true)
+                );
+            }
+        }
+    }
+}
+
+/// Check that an injective line has a retained overlap and that a retracing quadratic preserves separate parameter branches.
 #[test]
 fn recursive_projective_chord_partitions_collinear_rational_images() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -32720,6 +33001,7 @@ fn recursively_pair_radial_rational_circle_component_maps_both_directions_exactl
     }
 }
 
+/// An exterior parameter has negative weight. Verify both projective coordinates of its offset and the sign of its tangent line.
 #[test]
 fn exterior_rational_analytic_points_use_the_selected_denominator_sign() {
     let half = r!(1 / 2);

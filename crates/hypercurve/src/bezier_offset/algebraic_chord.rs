@@ -1235,21 +1235,40 @@ impl BezierAlgebraicChord2 {
         ))
     }
 
+    /// Construct a chord between cuts on the same line, ordered in the traversal
+    /// of `source`. Corner extensions may supply cuts outside the finite source.
+    /// Equal or descending cuts are invalid. An unresolved order retains its reason.
     pub(crate) fn from_ordered_parameter_range(
         source: &Self,
         start: &BezierAlgebraicChordParameter2,
         end: &BezierAlgebraicChordParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        source.validate_policy(policy)?;
-        if !start.chord().shares_retained_support(source)
-            || !end.chord().shares_retained_support(source)
-        {
-            return Err(CurveError::Topology(
-                "algebraic chord split parameters do not share the retained support".into(),
-            ));
-        }
-        match start.cmp_by_refinement(end, policy)? {
+        source.validate_range_evidence(start, end, policy)?;
+        let axis = source.data.parameter_axis;
+        let start_axis = start.axis();
+        let order = if start_axis == end.axis() && start_axis.axis == axis.axis {
+            // The cuts share a chart. Reuse their order proof, including endpoint
+            // and strict-interior certificates, in the requested traversal.
+            let order = start.cmp_by_refinement(end, policy)?;
+            if start_axis == axis {
+                order
+            } else {
+                order.map(std::cmp::Ordering::reverse)
+            }
+        } else {
+            // Bind each foreign chart's point to the source's monotone coordinate.
+            // Its finite-span interior certificate belongs to the original chord.
+            let on_source = |cut: &BezierAlgebraicChordParameter2| {
+                if cut.axis() == axis {
+                    cut.clone()
+                } else {
+                    source.parameter_on_retained_support(cut.point().clone())
+                }
+            };
+            on_source(start).cmp_by_refinement(&on_source(end), policy)?
+        };
+        match crate::policy::classification_after_work(order) {
             Classification::Decided(std::cmp::Ordering::Less) => {}
             Classification::Decided(std::cmp::Ordering::Equal) => {
                 return Err(CurveError::ZeroLengthLine);
@@ -1260,12 +1279,10 @@ impl BezierAlgebraicChord2 {
                 ));
             }
             Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "algebraic chord split parameter order remained uncertain: {reason:?}"
-                )));
+                return Err(CurveError::UncertainFiniteCurveProjection { reason });
             }
         }
-        Self::from_certified_ordered_parameter_range(source, start, end, policy)
+        Ok(source.chord_with_ordered_cuts(start, end, policy))
     }
 
     /// Builds a subchord after the calling topology operation has already
@@ -1275,36 +1292,74 @@ impl BezierAlgebraicChord2 {
     /// on an exact parallel before transporting that cut back to the authored
     /// chord. Parallel translation preserves the monotone support order, so
     /// replaying a Cartesian multi-field comparison here is both redundant
-    /// and strictly harder than the construction-owned certificate.
+    /// and strictly harder than the construction-owned certificate. A refused
+    /// work scope still prevents publication of the new restriction.
     pub(crate) fn from_certified_ordered_parameter_range(
         source: &Self,
         start: &BezierAlgebraicChordParameter2,
         end: &BezierAlgebraicChordParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        source.validate_policy(policy)?;
-        if !start.chord().shares_retained_support(source)
-            || !end.chord().shares_retained_support(source)
+        source.validate_range_evidence(start, end, policy)?;
+        Ok(source.chord_with_ordered_cuts(start, end, policy))
+    }
+
+    /// Check support identity and replay the certainty of the source traversal
+    /// and both incidence proofs before using them to construct a range.
+    fn validate_range_evidence(
+        &self,
+        start: &BezierAlgebraicChordParameter2,
+        end: &BezierAlgebraicChordParameter2,
+        policy: &CurveContext,
+    ) -> CurveResult<()> {
+        let dependencies = [self, start.chord(), end.chord()];
+        for chord in dependencies {
+            chord.validate_policy(policy)?;
+        }
+        if !start.chord().shares_retained_support(self)
+            || !end.chord().shares_retained_support(self)
         {
             return Err(CurveError::Topology(
-                "certified algebraic chord split parameters do not share the retained support"
-                    .into(),
+                "algebraic chord split parameters do not share the retained support".into(),
             ));
         }
-        Ok(Self {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted,
+            });
+        }
+        for chord in dependencies {
+            if let Classification::Uncertain(reason) =
+                policy.consume_retained_policy(chord.data.policy)
+            {
+                return Err(CurveError::UncertainFiniteCurveProjection { reason });
+            }
+        }
+        Ok(())
+    }
+
+    /// Store the selected points and inherit the traversal and tangent of their
+    /// validated source. Endpoint-specific contact proofs require fresh incidence.
+    fn chord_with_ordered_cuts(
+        &self,
+        start: &BezierAlgebraicChordParameter2,
+        end: &BezierAlgebraicChordParameter2,
+        policy: &CurveContext,
+    ) -> Self {
+        Self {
             data: Arc::new(BezierAlgebraicChordData2 {
                 start: start.point().clone(),
                 end: end.point().clone(),
-                parameter_axis: source.data.parameter_axis,
-                certified_axis_aligned: source.data.certified_axis_aligned,
-                certified_unit_tangent: source.data.certified_unit_tangent.clone(),
+                parameter_axis: self.data.parameter_axis,
+                certified_axis_aligned: self.data.certified_axis_aligned,
+                certified_unit_tangent: self.data.certified_unit_tangent.clone(),
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
-                source: Some(source.retained_support().clone()),
+                source: Some(self.retained_support().clone()),
                 reversed: false,
                 policy: policy.retained_object_policy(),
             }),
-        })
+        }
     }
 
     /// Name the traversal start by retaining this chord and its start tag.

@@ -32,6 +32,8 @@ impl BezierRecursiveCircleFrame2 {
         })))
     }
 
+    /// Lift both projective points into the requested field while preserving the scalar used to
+    /// normalize their common radial. An incompatible field declines the lift.
     pub(super) fn lifted_to(&self, field: &RecursiveQuadraticField) -> Option<Self> {
         Some(Self {
             field: field.clone(),
@@ -43,6 +45,8 @@ impl BezierRecursiveCircleFrame2 {
 }
 
 impl BezierRecursiveCircleTargetSystem2 {
+    /// Return the sum of the two coefficient polynomials for unit speed, or their squared
+    /// magnitude difference for radical elimination. Roots of the latter require sheet replay.
     pub(super) fn expression_polynomial(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -54,6 +58,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         }
     }
 
+    /// Project the recursive coefficients to a dense polynomial and require its selected base
+    /// roots and both base radicands to agree with this system.
     pub(super) fn projected_polynomial(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -66,6 +72,8 @@ impl BezierRecursiveCircleTargetSystem2 {
             .then_some(projection)
     }
 
+    /// Form the speed-eliminated polynomial and project its coefficient tower. Either field
+    /// conversion can decline.
     pub(super) fn expression_projection(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -74,6 +82,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         self.projected_polynomial(&coefficients)
     }
 
+    /// Form denominator times the diameter expression minus radial coefficient times its
+    /// homogeneous scale, sharing the original speed radicand.
     pub(super) fn diameter_parameter_expression(
         &self,
         denominator: &Real,
@@ -97,6 +107,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         ))
     }
 
+    /// Project the cleared diameter-coordinate comparison for candidate enumeration.
     pub(super) fn diameter_parameter_projection(
         &self,
         denominator: &Real,
@@ -107,6 +118,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         )
     }
 
+    /// Test whether an isolated projection candidate satisfies the chosen speed sheet by
+    /// enclosing the original expression. Overlapping bounds may leave the test undecided.
     pub(super) fn expression_root_by_interval(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -119,6 +132,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         )
     }
 
+    /// Bound the unsquared expression on successively refined boxes around a native target
+    /// parameter. Return a sign only when the bounds certify it.
     pub(super) fn expression_interval_sign(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -138,6 +153,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         )
     }
 
+    /// Enclose a speed-independent polynomial on the selected target box and refine the
+    /// coefficient bounds with it.
     pub(super) fn polynomial_interval_sign(
         &self,
         polynomial: &[RecursiveQuadraticValue],
@@ -182,6 +199,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         }
     }
 
+    /// Embed this native candidate and prepare its guarded speed for repeated circle
+    /// predicates. A zero denominator or required speed rejects the parameter.
     pub(super) fn candidate_evaluation(
         &self,
         target_parameter: &BezierParameter2,
@@ -198,6 +217,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         )
     }
 
+    /// Use the already-selected target parameter and speed to sign the unsquared expression
+    /// under the supplied policy.
     pub(super) fn expression_sign_with_evaluation(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -212,6 +233,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         value.sign(policy)
     }
 
+    /// Build the target evaluation and sign the expression. An excluded parameter yields
+    /// boundary uncertainty.
     pub(super) fn expression_sign_at_parameter(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -230,6 +253,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         self.expression_sign_with_evaluation(expression, &evaluation, policy)
     }
 
+    /// Evaluate the coefficients in the target field and classify the resulting scalar. Field
+    /// arithmetic failure returns a topology error.
     pub(super) fn polynomial_sign_with_evaluation(
         &self,
         polynomial: &[RecursiveQuadraticValue],
@@ -244,6 +269,9 @@ impl BezierRecursiveCircleTargetSystem2 {
         value.sign(policy)
     }
 
+    /// Check the weight on a recursive parameter before signing the polynomial there. Native
+    /// Bézier parameters use the guarded target evaluation. Other representations are
+    /// unsupported.
     pub(super) fn polynomial_sign_at_region_parameter(
         &self,
         polynomial: &[RecursiveQuadraticValue],
@@ -289,6 +317,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         self.polynomial_sign_with_evaluation(polynomial, &evaluation, policy)
     }
 
+    /// Use a single polynomial for unit speed. For a normal parallel, evaluate at a native
+    /// parameter or determine the positive-root expression sign from component signs.
     pub(super) fn expression_sign_at_region_parameter(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -309,6 +339,9 @@ impl BezierRecursiveCircleTargetSystem2 {
         })
     }
 
+    /// Assuming circle incidence, classify a region parameter against the selected half-plane.
+    /// On the diameter a strict radial sign names the endpoint. Two zero signs are
+    /// inconsistent.
     pub(super) fn contact_location_at_region_parameter(
         &self,
         target_parameter: &CurveParameter2,
@@ -348,6 +381,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         })
     }
 
+    /// Isolate last-axis roots of the supplied projection on its selected base and requested
+    /// domain under strict predicates.
     pub(super) fn expression_parameters(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -359,6 +394,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         })
     }
 
+    /// Replay discrete projected candidates against the original expression under strict
+    /// predicates. Preserve non-discrete projection outcomes and typed uncertainty.
     pub(super) fn retained_expression_parameters(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -396,6 +433,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         ))
     }
 
+    /// Enumerate projected roots with the target span’s finite interval and declared incident
+    /// extension domain.
     pub(super) fn parameters_with_incident_domain(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -412,6 +451,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         })
     }
 
+    /// Prefer the retained pair specialization. Otherwise specialize the stored incidence
+    /// projection once at its base roots and query that univariate on the requested domain.
     pub(super) fn incidence_parameters_with_incident_domain(
         &self,
         domain: CurveParameterDomain2<'_>,
@@ -442,6 +483,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         })
     }
 
+    /// Use an already embedded circle contact to test half-plane membership and distinguish the
+    /// two diameter endpoints. An excluded half gives an empty location.
     pub(super) fn contact_location_with_evaluation(
         &self,
         evaluation: &BezierRecursiveQuadraticParallelEvaluation2,
@@ -475,6 +518,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         })
     }
 
+    /// Combine the scaled tangent cross and dot predicates after putting both over the same
+    /// positive target-speed factor.
     pub(super) fn tangent_cross_dot_source_expression(
         &self,
         cross_scale: &Real,
@@ -502,6 +547,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         ))
     }
 
+    /// Sign the scaled tangent relation using the direct pair when applicable, then interval
+    /// evidence and finally replay in the region parameter’s chart.
     pub(super) fn tangent_cross_dot_source_sign(
         &self,
         target_parameter: &CurveParameter2,
@@ -550,6 +597,8 @@ impl BezierRecursiveCircleTargetSystem2 {
         self.expression_sign_at_region_parameter(&expression, target_parameter, policy)
     }
 
+    /// Compare the target’s diameter coordinate with the supplied homogeneous radial value,
+    /// trying direct-pair and interval proofs before recursive sign evaluation.
     pub(super) fn diameter_parameter_sign(
         &self,
         target_parameter: &CurveParameter2,
@@ -600,6 +649,8 @@ impl BezierRecursiveCircleTargetSystem2 {
 }
 
 impl BezierRecursiveFixedDistanceSystem2 {
+    /// Project coefficients and accept the resulting polynomial only when its selected base
+    /// agrees with the center’s base.
     pub(super) fn projected_polynomial(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -608,6 +659,8 @@ impl BezierRecursiveFixedDistanceSystem2 {
         recursive_quadratic_bases_equivalent(&base, &self.base).then_some(projection)
     }
 
+    /// Isolate last-axis roots over the fixed center’s selected roots in the requested target
+    /// domain under strict predicates.
     pub(super) fn parameters(
         &self,
         projection: &DenseTensorPolynomial,
@@ -619,6 +672,8 @@ impl BezierRecursiveFixedDistanceSystem2 {
         })
     }
 
+    /// Prepare the isolated target parameter with its nonzero weight and the speed required by
+    /// the fixed-distance equation.
     pub(super) fn candidate_evaluation(
         &self,
         target_parameter: &BezierParameter2,
@@ -635,6 +690,8 @@ impl BezierRecursiveFixedDistanceSystem2 {
         )
     }
 
+    /// Sign the original distance residual in the candidate’s selected speed field. This
+    /// distinguishes conjugate roots of the projection.
     pub(super) fn expression_sign(
         &self,
         evaluation: &BezierRecursiveQuadraticParallelEvaluation2,
@@ -650,6 +707,8 @@ impl BezierRecursiveFixedDistanceSystem2 {
             .sign(policy)
     }
 
+    /// Replay the distance equation on an isolated candidate using certified intervals before
+    /// adjoining a speed root.
     pub(super) fn expression_root_by_interval(
         &self,
         target_parameter: &BezierParameter2,
@@ -2038,6 +2097,8 @@ impl BezierRecursiveProjectiveChordParallelIntervalSystem2 {
         })
     }
 
+    /// Evaluate ascending power coefficient intervals by reverse Horner evaluation. The empty
+    /// polynomial encloses exactly zero.
     pub(super) fn polynomial_interval(
         coefficients: &[RealInterval],
         parameter: &RealInterval,
@@ -2052,6 +2113,8 @@ impl BezierRecursiveProjectiveChordParallelIntervalSystem2 {
         Some(value)
     }
 
+    /// Bound the speed-independent part plus the radical part times nonnegative speed. A box
+    /// containing zero and nonzero values cannot decide the sign.
     pub(super) fn incidence_sign(&self, parameter: &RealInterval) -> Option<RealSign> {
         let rational = Self::polynomial_interval(&self.incidence_rational, parameter)?;
         let radical = Self::polynomial_interval(&self.incidence_radical, parameter)?;
@@ -5972,6 +6035,8 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
 }
 
 impl BezierRecursiveQuadraticTargetEmbedding2 {
+    /// Transport a coefficient through the stored base-axis map and the original tower’s
+    /// generator embeddings.
     pub(super) fn value(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
         recursive_rebase_value_preserving_base(
             value,
@@ -5982,6 +6047,8 @@ impl BezierRecursiveQuadraticTargetEmbedding2 {
         )
     }
 
+    /// Evaluate ascending powers at the embedded target using Horner arithmetic. Failure to
+    /// transport a coefficient or multiply in the joined field declines evaluation.
     pub(super) fn polynomial_value(
         &self,
         coefficients: &[RecursiveQuadraticValue],

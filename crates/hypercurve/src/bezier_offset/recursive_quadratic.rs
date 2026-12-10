@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// Build a dense base on the selected roots with the pair discriminant as its first radicand
+/// and one as its second.
 pub(super) fn recursive_quadratic_pair_base(
     sources: Vec<AlgebraicRootRepresentation>,
     discriminant: DenseTensorPolynomial,
@@ -10,6 +12,8 @@ pub(super) fn recursive_quadratic_pair_base(
     RecursiveQuadraticField::base(sources, discriminant, one)
 }
 
+/// Embed the rational term plus the branch multiplier times the first radical. The second
+/// radical and product terms vanish.
 pub(super) fn recursive_quadratic_pair_value(
     base: &Arc<RecursiveQuadraticBaseField>,
     rational: DenseTensorPolynomial,
@@ -28,6 +32,8 @@ pub(super) fn recursive_quadratic_pair_value(
     )
 }
 
+/// Transport both numerators and their common denominator through the same axis and extension
+/// maps. An unavailable component declines the whole point.
 pub(super) fn recursive_rebase_point_preserving_base(
     point: &BezierRecursiveQuadraticProjectivePoint2,
     source_base: &Arc<RecursiveQuadraticBaseField>,
@@ -60,6 +66,8 @@ pub(super) fn recursive_rebase_point_preserving_base(
     })
 }
 
+/// Join the incoming point’s selected field with the field of the existing points. Return all
+/// points lifted into the joined tower or propagate the unresolved embedding.
 pub(super) fn recursive_merge_projective_point_fields(
     field: &RecursiveQuadraticField,
     represented: &[BezierRecursiveQuadraticProjectivePoint2],
@@ -228,6 +236,8 @@ pub(super) fn recursive_quadratic_closed_unit_bernstein_sign(
     Some(sign)
 }
 
+/// Lift real power coefficients as field constants. An empty input denotes the singleton zero
+/// polynomial.
 pub(super) fn recursive_quadratic_real_polynomial(
     field: &RecursiveQuadraticField,
     coefficients: &[Real],
@@ -242,6 +252,8 @@ pub(super) fn recursive_quadratic_real_polynomial(
         .collect()
 }
 
+/// Scale each coefficient in its own field, retaining order. A failed product leaves the whole
+/// scale unavailable.
 pub(super) fn recursive_quadratic_polynomial_scale_real(
     polynomial: &[RecursiveQuadraticValue],
     scale: &Real,
@@ -252,6 +264,8 @@ pub(super) fn recursive_quadratic_polynomial_scale_real(
         .collect()
 }
 
+/// Join the selected target root with the existing base axes and rebase each positive
+/// generator. Keep the target value and the coefficient map for Horner replay.
 pub(super) fn recursive_quadratic_target_embedding(
     field: &RecursiveQuadraticField,
     base: &Arc<RecursiveQuadraticBaseField>,
@@ -316,6 +330,9 @@ pub(super) fn recursive_quadratic_polynomial_is_identically_zero(
     })
 }
 
+/// Embed the isolated parameter and strictly check its homogeneous weight. For a normal
+/// parallel require positive squared speed and reuse or adjoin its positive root. Zero weight
+/// or required speed rejects the candidate.
 pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     field: &RecursiveQuadraticField,
     base: &Arc<RecursiveQuadraticBaseField>,
@@ -410,6 +427,8 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     )))
 }
 
+/// Enclose a power polynomial by interval Horner evaluation over the target interval using the
+/// specified source refinement and coefficient precision.
 pub(super) fn recursive_quadratic_polynomial_interval(
     coefficients: &[RecursiveQuadraticValue],
     target: &RealInterval,
@@ -430,6 +449,8 @@ pub(super) fn recursive_quadratic_polynomial_interval(
     Some(value)
 }
 
+/// Try strict target refinements through 512 steps. At each level the callback receives 64
+/// additional source steps and a dyadic precision exponent. Return the first proved sign.
 pub(super) fn recursive_quadratic_parameter_interval_sign(
     target_parameter: &BezierParameter2,
     interval_value: impl Fn(&RealInterval, usize, i32) -> Option<RealInterval>,
@@ -455,6 +476,8 @@ pub(super) fn recursive_quadratic_parameter_interval_sign(
     None
 }
 
+/// Enclose the rational term plus the radical coefficient times positive speed. Unit-speed
+/// targets use one. Missing coefficient or square-root bounds decline the filter.
 pub(super) fn recursive_quadratic_parallel_expression_interval(
     expression: &BezierRecursiveQuadraticParallelExpression2,
     unit_target_speed: bool,

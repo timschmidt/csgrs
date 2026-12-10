@@ -2,12 +2,59 @@
 
 use super::*;
 
+/// Read an optional source frame or tangent-line proof. An unsupported view or
+/// undecided geometric predicate permits another chart. Preserve invalid inputs
+/// and resource refusals from either the projection or the predicate.
+fn optional_support_evidence<T>(
+    attempt: CurveResult<Classification<Option<T>>>,
+) -> CurveResult<Classification<Option<T>>> {
+    let proof = match attempt {
+        Ok(proof) => proof,
+        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Classification::Uncertain(reason)
+        }
+        Err(CurveError::UnsupportedFiniteCurveProjection { .. }) => Classification::Decided(None),
+        Err(error) => return Err(error),
+    };
+    Ok(crate::policy::optional_specialization(proof))
+}
+
+/// A retained frame can report a resource failure on either channel. A missing
+/// chart permits another proof, while a policy mismatch remains an error.
+#[cfg(test)]
+#[test]
+fn optional_chord_support_preserves_projection_outcomes() {
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        let expected = Ok(Classification::<Option<()>>::Uncertain(reason));
+        assert_eq!(
+            optional_support_evidence(Ok(Classification::Uncertain(reason))),
+            expected
+        );
+        assert_eq!(
+            optional_support_evidence(Err(CurveError::UncertainFiniteCurveProjection { reason })),
+            expected
+        );
+    }
+    assert_eq!(
+        optional_support_evidence::<()>(Ok(Classification::Uncertain(UncertaintyReason::RealSign))),
+        Ok(Classification::Decided(None))
+    );
+    assert_eq!(
+        optional_support_evidence::<()>(Err(CurveError::IncompatiblePredicatePolicy)),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    );
+}
+
 impl BezierAlgebraicChord2 {
     /// Express the rational span's homogeneous coordinates, line incidence and
     /// tangent cross product in a common recursive quadratic field. A trimmed
     /// chord can reuse its source support and traversal while its own endpoints
     /// remain authoritative for clipping. A missing endpoint frame can decline
-    /// the construction. The polynomials still require root selection and replay.
+    /// the construction. A work or storage refusal ends preparation. The
+    /// polynomials still require root selection and replay.
     pub(in crate::bezier_offset) fn recursive_projective_rational_system(
         &self,
         source: &RationalBezier2,
@@ -53,25 +100,24 @@ impl BezierAlgebraicChord2 {
                 (
                     CurvePoint2(CurvePointData2::AnalyticParallel(start)),
                     CurvePoint2(CurvePointData2::AnalyticParallel(end)),
-                ) => match start.recursive_tangent_line_to(end, policy) {
-                    Ok(Classification::Decided(Some(line))) => Some(line),
-                    Ok(Classification::Decided(None) | Classification::Uncertain(_)) | Err(_) => {
-                        None
-                    }
-                },
+                ) => decided!(
+                    optional_support_evidence(start.recursive_tangent_line_to(end, policy))?,
+                    Ok
+                ),
                 _ => None,
             }
         };
-        let retained_frame = if Arc::ptr_eq(&self.data, &support.data)
-            || retained_tangent_line.is_some()
-        {
-            None
-        } else {
-            match support.recursive_projective_endpoints_with_direction(policy) {
-                Ok(Classification::Decided(Some(frame))) => Some(frame),
-                Ok(Classification::Decided(None) | Classification::Uncertain(_)) | Err(_) => None,
-            }
-        };
+        let retained_frame =
+            if Arc::ptr_eq(&self.data, &support.data) || retained_tangent_line.is_some() {
+                None
+            } else {
+                decided!(
+                    optional_support_evidence(
+                        support.recursive_projective_endpoints_with_direction(policy)
+                    )?,
+                    Ok
+                )
+            };
         let (
             support_line,
             support_anchor,
@@ -122,7 +168,9 @@ impl BezierAlgebraicChord2 {
                 true,
             )
         } else {
-            let [start, end] = match self.recursive_projective_endpoints(policy)? {
+            let [start, end] = match crate::policy::classification_after_work(
+                self.recursive_projective_endpoints(policy)?,
+            ) {
                 Classification::Decided(Some(points)) => points,
                 Classification::Decided(None) => {
                     #[cfg(test)]
@@ -181,11 +229,12 @@ impl BezierAlgebraicChord2 {
             );
         }
         let source_power = source.homogeneous_power_basis()?;
-        let source_weight_sign = match source.denominator_sign(&crate::CurveParameterRange2::unit())
-        {
-            Classification::Decided(sign) => Some(sign),
-            Classification::Uncertain(_) => None,
-        };
+        let source_weight_sign = decided!(
+            crate::policy::optional_predicate(
+                source.denominator_sign(&crate::CurveParameterRange2::unit())
+            ),
+            Ok
+        );
         let [tangent_power_x, tangent_power_y] =
             rational_parametric_tangent_numerator(source_power);
         let constant_coordinate = self.constant_axis_coordinate(
@@ -359,10 +408,12 @@ impl BezierAlgebraicChord2 {
             if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
                 eprintln!("recursive chord/rational system stage=polynomial-assembly");
             }
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(crate::policy::classification_after_work(
+                Classification::Uncertain(UncertaintyReason::Unsupported),
+            ));
         };
-        Ok(Classification::Decided(Some(
-            BezierRecursiveProjectiveChordRationalSystem2 {
+        Ok(crate::policy::classification_after_work(
+            Classification::Decided(Some(BezierRecursiveProjectiveChordRationalSystem2 {
                 field,
                 start,
                 end,
@@ -374,8 +425,8 @@ impl BezierAlgebraicChord2 {
                 tangent_cross,
                 affine_preimage_incidence_factor_sign,
                 tangent_from_incidence_derivative_sign,
-            },
-        )))
+            })),
+        ))
     }
 
     /// Solve chord incidence over the source’s retained rational range, replay

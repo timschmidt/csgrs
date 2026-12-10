@@ -2750,7 +2750,9 @@ struct BezierRepresentedCenterParallelSystem2 {
 /// authored positive root, independently of that squared equation.
 #[derive(Clone, Debug)]
 struct BezierRecursiveQuadraticParallelExpression2 {
+    /// Power coefficients of the term independent of the positive speed root.
     rational: Vec<RecursiveQuadraticValue>,
+    /// Power coefficients multiplying the positive speed root.
     radical: Vec<RecursiveQuadraticValue>,
     /// The radicand belongs to the expression. Related predicates share it,
     /// so a caller cannot replay the expression with another speed sheet.
@@ -2768,22 +2770,35 @@ struct BezierRecursiveQuadraticParallelExpression2 {
 /// speed sheet without independently materializing Cartesian coordinates.
 #[derive(Debug)]
 struct BezierRecursiveCircleTargetSystem2 {
+    /// Coefficient field shared by the circle center and radial witness.
     field: RecursiveQuadraticField,
+    /// Dense base whose selected source axes interpret the last-axis projection.
     base: Arc<RecursiveQuadraticBaseField>,
+    /// Specialized projection and replay data when the radial comes from a supported pair.
     direct_pair_fast_path: Option<Arc<BezierDirectPairRadialParallelFastPath2>>,
     /// Rational-curve incidence is the zero-distance specialization with an
     /// exact unit procedural speed. It neither adjoins nor divides by the
     /// target derivative norm, preserving singular rational contacts.
     unit_target_speed: bool,
+    /// Dense incidence projection for candidate enumeration when constructed.
     projection: Option<DenseTensorPolynomial>,
+    /// Lazily specialized last-axis polynomial at the selected base roots.
     incidence_univariate: OnceLock<BezierSelectedDenseLastAxisUnivariate2>,
+    /// Cached candidate schedule for the represented-center specialization.
     represented_center_schedule: OnceLock<BezierRepresentedCenterParallelSchedule2>,
+    /// Unsquared circle equation evaluated on the selected positive-speed sheet.
     circle: BezierRecursiveQuadraticParallelExpression2,
+    /// Sign selecting the retained semicircle, with zero on its diameter.
     selected_half_plane: BezierRecursiveQuadraticParallelExpression2,
+    /// Signed radial projection distinguishing the start and end on the diameter.
     diameter: BezierRecursiveQuadraticParallelExpression2,
+    /// Homogeneous scale paired with the diameter projection in radial parameter comparisons.
     radius_squared_denominator: BezierRecursiveQuadraticParallelExpression2,
+    /// Polynomial for the oriented tangent cross relation before target-speed scaling.
     tangent_cross_source: Vec<RecursiveQuadraticValue>,
+    /// Tangent dot relation carrying a positive target-speed factor.
     tangent_dot_source: BezierRecursiveQuadraticParallelExpression2,
+    /// Homogeneous target denominator checked before evaluating a candidate.
     weight: Vec<RecursiveQuadraticValue>,
 }
 
@@ -2793,12 +2808,19 @@ struct BezierRecursiveCircleTargetSystem2 {
 /// order; the target parameter therefore stays independent until the exact
 /// authored-sheet incidence accepts it.
 struct BezierRecursiveQuadraticTargetEmbedding2 {
+    /// Rebased coefficient tower with the selected target axis available.
     field: RecursiveQuadraticField,
+    /// Target-axis indeterminate lifted into that tower at the selected root.
     parameter: RecursiveQuadraticValue,
+    /// Original base used to recognize coefficients during transport.
     source_base: Arc<RecursiveQuadraticBaseField>,
+    /// Base over the union of the original selected roots and the target root.
     target_base: Arc<RecursiveQuadraticBaseField>,
+    /// Position in the joined base for each original source axis.
     source_axes: Vec<usize>,
+    /// Axis of the target selection, which can coincide with an existing source axis.
     target_axis: usize,
+    /// Transport of each original quadratic generator into the rebased tower.
     extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
 }
 
@@ -2810,20 +2832,30 @@ struct BezierRecursiveQuadraticTargetEmbedding2 {
 /// topology evidence.
 #[derive(Debug)]
 struct BezierRecursiveProjectiveChordRationalSystem2 {
+    /// Shared field interpreting the homogeneous coefficients and line incidence.
     field: RecursiveQuadraticField,
     /// Finite endpoints are retained only when incidence already uses their
     /// field. A chord with an older authoritative support clips candidates
     /// through its point classifier instead of importing unrelated boundary
     /// fields eagerly.
     start: Option<BezierRecursiveQuadraticProjectivePoint2>,
+    /// Traversal end in the same field as start when finite endpoint coordinates were imported.
     end: Option<BezierRecursiveQuadraticProjectivePoint2>,
+    /// Power coefficients of the rational span’s homogeneous x numerator.
     source_x: Vec<RecursiveQuadraticValue>,
+    /// Power coefficients of the rational span’s homogeneous y numerator.
     source_y: Vec<RecursiveQuadraticValue>,
+    /// Shared denominator polynomial in the rational source parameter.
     source_weight: Vec<RecursiveQuadraticValue>,
+    /// Sign available from a denominator proof over the unit chart, used for oriented replay.
     source_weight_sign: Option<RealSign>,
+    /// Line equation pulled back along the rational span. Its roots still require finite-domain clipping.
     incidence: Vec<RecursiveQuadraticValue>,
+    /// Polynomial comparing the chord direction with the rational tangent numerator.
     tangent_cross: Vec<RecursiveQuadraticValue>,
+    /// Sign converting a perpendicular coordinate difference to line incidence at an axis preimage.
     affine_preimage_incidence_factor_sign: Option<RealSign>,
+    /// Orientation correction for converting an incidence derivative sign to a tangent cross sign.
     tangent_from_incidence_derivative_sign: Option<RealSign>,
 }
 
@@ -2834,14 +2866,20 @@ struct BezierRecursiveProjectiveChordRationalSystem2 {
 /// tangent orientation.
 #[derive(Debug)]
 struct BezierRecursiveProjectiveChordParallelSystem2 {
+    /// Shared endpoint field for the chord direction and target coefficients.
     field: RecursiveQuadraticField,
+    /// Selected base axes for projection and interval refinement.
     base: Arc<RecursiveQuadraticBaseField>,
     /// Global elimination is a demand-driven fallback. Local roots retain
     /// their selected coefficient field and leave this cache empty.
     projection: OnceLock<DenseTensorPolynomial>,
+    /// Unsquared support-line equation on the target’s authored normal sheet.
     incidence: BezierRecursiveQuadraticParallelExpression2,
+    /// Target source weight polynomial for excluding poles during replay.
     source_weight: Vec<RecursiveQuadraticValue>,
+    /// Oriented cross product numerator for the chord and source tangent.
     tangent_cross: Vec<RecursiveQuadraticValue>,
+    /// Dot product numerator for the chord and source tangent.
     tangent_dot: Vec<RecursiveQuadraticValue>,
     /// Selected-axis differences from the two finite chord endpoints.  The
     /// monotone root authority first clips through exact geometric envelopes
@@ -2850,21 +2888,32 @@ struct BezierRecursiveProjectiveChordParallelSystem2 {
     coordinate_differences: Option<[BezierRecursiveQuadraticParallelExpression2; 2]>,
 }
 
+/// Evidence available when deciding whether a candidate satisfies the authored parallel equation.
 #[derive(Clone, Copy)]
 enum BezierRecursiveParallelCandidateEvidence2<'a> {
     /// Local isolation, including certified deflation, proves the selected
     /// norm vanishes. The caller has certified positive speed on the domain;
     /// the unsquared component signs must still select the authored sheet.
     SelectedNorm,
-    Projected(&'a DenseTensorPolynomial),
+    /// The discrete global projection supplied this parameter for subsequent sheet replay.
+    Projected(
+        /// Original projection used to verify candidate relations on the selected base.
+        &'a DenseTensorPolynomial,
+    ),
+    /// Check the unsquared relation directly, including candidates from a residual projection.
     Replay,
 }
 
+/// Coefficient enclosures for repeated sign tests on one chord/parallel incidence.
 #[derive(Debug)]
 struct BezierRecursiveProjectiveChordParallelIntervalSystem2 {
+    /// Intervals for the speed-independent coefficients in ascending power order.
     incidence_rational: Vec<RealInterval>,
+    /// Intervals for the coefficients multiplying the positive speed.
     incidence_radical: Vec<RealInterval>,
+    /// Polynomial enclosures whose nonnegative square root bounds the speed.
     speed_squared: Vec<RealInterval>,
+    /// Dyadic precision exponent for coefficient bounds, parameter enclosures and square roots.
     precision: i32,
 }
 
@@ -2874,17 +2923,27 @@ struct BezierRecursiveProjectiveChordParallelIntervalSystem2 {
 /// replayed against the authored candidate-speed sheet.
 #[derive(Debug)]
 struct BezierRecursiveFixedDistanceSystem2 {
+    /// Coefficient tower retaining the selected center parameter and its dependencies.
     field: RecursiveQuadraticField,
+    /// Selected dense axes shared with the projected distance equation.
     base: Arc<RecursiveQuadraticBaseField>,
+    /// Eliminated distance relation used to enumerate candidate parameters.
     projection: DenseTensorPolynomial,
+    /// Original distance equation with its selected speed branch for rejecting conjugate roots.
     incidence: BezierRecursiveQuadraticParallelExpression2,
+    /// Homogeneous weight guarding evaluation at the candidate parameter.
     source_weight: Vec<RecursiveQuadraticValue>,
+    /// Use an exact factor of one for a rational target that needs no derivative normalization.
     unit_target_speed: bool,
 }
 
+/// Field and positive speed witness shared when replaying several predicates at one target root.
 struct BezierRecursiveQuadraticParallelEvaluation2 {
+    /// Embeds source coefficients and the isolated target parameter together.
     embedding: BezierRecursiveQuadraticTargetEmbedding2,
+    /// Target field, extended by a positive speed generator only when needed.
     speed_field: RecursiveQuadraticField,
+    /// Selected speed root, or one for unit-speed algebraic replay.
     speed: RecursiveQuadraticValue,
 }
 
@@ -5027,11 +5086,14 @@ enum BezierAlgebraicChordParameterStorage2 {
 
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordRationalContact2 {
+    /// Selected location in the finite chord traversal.
     chord_parameter: BezierAlgebraicChordParameter2,
     /// Exact source parameter, including local selected-fiber and recursive
     /// carriers that must not be materialized merely to publish the contact.
     other_parameter: CurveParameter2,
+    /// Shared point retained for topology and subsequent restriction.
     point: CurvePoint2,
+    /// Sign for chord tangent crossed with rational tangent, including zero at tangency.
     tangent_cross_sign: RealSign,
 }
 
@@ -8210,6 +8272,7 @@ impl BezierAlgebraicChordParameter2 {
         )
     }
 
+    /// Return the finite chord whose traversal or incidence this parameter records.
     pub(crate) fn chord(&self) -> &BezierAlgebraicChord2 {
         match &self.data {
             BezierAlgebraicChordParameterStorage2::Endpoint { chord, .. } => chord,
@@ -8239,6 +8302,7 @@ impl BezierAlgebraicChordParameter2 {
         )
     }
 
+    /// Recover the injective Cartesian component and its traversal direction.
     fn axis(&self) -> BezierAlgebraicChordParameterAxis2 {
         match &self.data {
             BezierAlgebraicChordParameterStorage2::Endpoint { chord, .. } => {
@@ -8248,6 +8312,7 @@ impl BezierAlgebraicChordParameter2 {
         }
     }
 
+    /// Borrow the exact endpoint or selected intersection point without projecting it.
     pub(crate) fn point(&self) -> &CurvePoint2 {
         match &self.data {
             BezierAlgebraicChordParameterStorage2::Endpoint { chord, at_end } => {
@@ -8303,6 +8368,9 @@ impl BezierAlgebraicChordParameter2 {
         affine_line_parameter_at_incident_point(&line, self.point(), policy)
     }
 
+    /// Order positions in their shared oriented chart. Endpoint and incidence
+    /// certificates can decide before comparing the selected coordinate. The
+    /// Cartesian fallback requires identical axes and traversal directions.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
