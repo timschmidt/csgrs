@@ -6,10 +6,14 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Enclose the ordered integer endpoints in units of two to `exponent`.
 fn d(a: i64, b: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), exponent).unwrap()
 }
 
+/// Evaluate the field and generated partials in time, position and velocity
+/// binding order. The exact integer endpoint checks exercise the output index
+/// of each partial. Graph and interval arithmetic have separate budgets.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [time, position, velocity] = [SymbolId(0), SymbolId(1), SymbolId(2)];
     let field = [

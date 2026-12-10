@@ -7,6 +7,9 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Rebuild the oscillator Jacobian from its owned source and variable order.
+/// Check the replayed definition, field at (2, 3), and all four partials
+/// while charging compilation, differentiation and evaluation to one budget.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let time = SymbolId(0);
     let position = SymbolId(1);

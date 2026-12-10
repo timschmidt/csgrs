@@ -1,19 +1,26 @@
 //! Stationary contacts retain the tangent of the side that survives a fillet.
 //! Circles and comparison regions below are independently constructed.
 
+/// Policy scopes and certified-result assertions shared with other integration tests.
 mod support;
+/// One-sided tangent and normal selection for regular, stationary and cusped Bézier charts.
 mod contacts {
     use hypercurve::{
         Classification, CubicBezier2, Curve2, CurveCertainty, CurveCornerMode2, CurveFillet2,
         CurveFilletContact2, CurvePath2, ExactCurveError, LineSeg2, Point2, PredicatePolicy,
         QuadraticBezier2, RationalBezier2, Real,
     };
+    /// Forms an exact rational fixture coordinate. Every denominator used here is nonzero.
     fn q(n: i64, d: i64) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
+    /// Pairs exact coordinates for the Bézier controls and independently specified circle
+    /// contacts.
     fn point(x: Real, y: Real) -> Point2 {
         Point2::new(x, y)
     }
+    /// Builds the regular parabola (t,t²), its stationary chart (t²,t⁴), or the cusp (t²,t³) on
+    /// `[0, 1]`.
     fn source(kind: u8) -> Curve2 {
         match kind {
             0 => QuadraticBezier2::new(
@@ -44,6 +51,8 @@ mod contacts {
             _ => unreachable!(),
         }
     }
+    /// Requires one certified tangent circle at the chosen center and checks both oriented
+    /// contacts against rational coordinates.
     fn check_mode(
         kind: u8,
         policy: PredicatePolicy,
@@ -125,50 +134,73 @@ mod contacts {
                 && second.value == Classification::Decided(true)
         );
     }
+    /// Runs the forward segment-to-curve fixture under both corner modes.
     fn check(kind: u8, policy: PredicatePolicy) {
         check_reversed(kind, policy, false)
     }
+    /// Checks the prescribed rational circle on the stationary chart (t²,t⁴) on the reversed
+    /// path under strict predicates.
     #[test]
     fn stationary_reparameterization_reversed_strict() {
         check_reversed(1, PredicatePolicy::STRICT, true)
     }
+    /// Checks the prescribed rational circle on the stationary chart (t²,t⁴) on the reversed
+    /// path under the 512-bit approximation policy.
     #[test]
     fn stationary_reparameterization_reversed_approximate() {
         check_reversed(1, PredicatePolicy::APPROXIMATE_512, true)
     }
+    /// Checks the prescribed rational circle adjoining the one-sided cusp (t²,t³) on the
+    /// reversed path under strict predicates.
     #[test]
     fn one_sided_cusp_reversed_strict() {
         check_reversed(2, PredicatePolicy::STRICT, true)
     }
+    /// Checks the prescribed rational circle adjoining the one-sided cusp (t²,t³) on the
+    /// reversed path under the 512-bit approximation policy.
     #[test]
     fn one_sided_cusp_reversed_approximate() {
         check_reversed(2, PredicatePolicy::APPROXIMATE_512, true)
     }
+    /// Checks the segment and regular parabola contacts of the prescribed rational circle under
+    /// strict predicates.
     #[test]
     fn regular_parabola_strict() {
         check(0, PredicatePolicy::STRICT)
     }
+    /// Checks the prescribed rational circle on the stationary chart (t²,t⁴) under strict
+    /// predicates.
     #[test]
     fn stationary_reparameterization_strict() {
         check(1, PredicatePolicy::STRICT)
     }
+    /// Checks the prescribed rational circle adjoining the one-sided cusp (t²,t³) under strict
+    /// predicates.
     #[test]
     fn one_sided_cusp_strict() {
         check(2, PredicatePolicy::STRICT)
     }
+    /// Checks the segment and regular parabola contacts of the prescribed rational circle under
+    /// the 512-bit approximation policy.
     #[test]
     fn regular_parabola_approximate() {
         check(0, PredicatePolicy::APPROXIMATE_512)
     }
+    /// Checks the prescribed rational circle on the stationary chart (t²,t⁴) under the 512-bit
+    /// approximation policy.
     #[test]
     fn stationary_reparameterization_approximate() {
         check(1, PredicatePolicy::APPROXIMATE_512)
     }
+    /// Checks the prescribed rational circle adjoining the one-sided cusp (t²,t³) under the
+    /// 512-bit approximation policy.
     #[test]
     fn one_sided_cusp_approximate() {
         check(2, PredicatePolicy::APPROXIMATE_512)
     }
 
+    /// Checks both rational circle contacts with a straight quadratic, for the stationary
+    /// parabola and the cusp in both traversals under strict predicates.
     #[test]
     fn quadratic_line_preserves_stationary_contacts_strict() {
         for kind in [1, 2] {
@@ -180,6 +212,8 @@ mod contacts {
         }
     }
 
+    /// Checks both rational circle contacts with a straight quadratic, for the stationary
+    /// parabola and the cusp in both traversals under the 512-bit approximation policy.
     #[test]
     fn quadratic_line_preserves_stationary_contacts_approximate() {
         for kind in [1, 2] {
@@ -191,6 +225,8 @@ mod contacts {
         }
     }
 
+    /// Selects the retained side of an interior cusp with a center, contact, or both. Checks
+    /// both ends of the unique unit fillet in path order.
     fn interior_stationary_contact_mode(
         policy: PredicatePolicy,
         reversed: bool,
@@ -274,26 +310,37 @@ mod contacts {
                 && second.value == Classification::Decided(true)
         );
     }
+    /// Exercises the forward unit-circle contact at the selected interior cusp parameter.
     fn interior_stationary_contact(policy: PredicatePolicy) {
         interior_stationary_contact_reversed(policy, false)
     }
+    /// Checks the two oriented arc endpoints for a cusp contact at the middle parameter on the
+    /// reversed path under strict predicates.
     #[test]
     fn interior_stationary_contact_reversed_strict() {
         interior_stationary_contact_reversed(PredicatePolicy::STRICT, true)
     }
+    /// Checks the two oriented arc endpoints for a cusp contact at the middle parameter on the
+    /// reversed path under the 512-bit approximation policy.
     #[test]
     fn interior_stationary_contact_reversed_approximate() {
         interior_stationary_contact_reversed(PredicatePolicy::APPROXIMATE_512, true)
     }
+    /// Checks the two oriented arc endpoints for a cusp contact at the middle parameter under
+    /// strict predicates.
     #[test]
     fn interior_stationary_contact_strict() {
         interior_stationary_contact(PredicatePolicy::STRICT)
     }
+    /// Checks the two oriented arc endpoints for a cusp contact at the middle parameter under
+    /// the 512-bit approximation policy.
     #[test]
     fn interior_stationary_contact_approximate() {
         interior_stationary_contact(PredicatePolicy::APPROXIMATE_512)
     }
 
+    /// Requires zero candidates for the center on the opposite normal at the cusp, with an
+    /// interior contact on the incident line.
     fn opposite_stationary_sheet_mode(
         policy: PredicatePolicy,
         reversed: bool,
@@ -341,28 +388,40 @@ mod contacts {
         assert!(outcome.certainty == CurveCertainty::Certified);
         assert_eq!(outcome.into_value().candidate_count(), 0);
     }
+    /// Checks certified rejection of the circle centered on the opposite cusp normal under
+    /// strict predicates.
     #[test]
     fn opposite_stationary_sheet_strict() {
         opposite_stationary_sheet(PredicatePolicy::STRICT, false)
     }
+    /// Checks certified rejection of the circle centered on the opposite cusp normal under the
+    /// 512-bit approximation policy.
     #[test]
     fn opposite_stationary_sheet_approximate() {
         opposite_stationary_sheet(PredicatePolicy::APPROXIMATE_512, false)
     }
+    /// Checks certified rejection of the circle centered on the opposite cusp normal on the
+    /// reversed path under strict predicates.
     #[test]
     fn opposite_stationary_sheet_reversed_strict() {
         opposite_stationary_sheet(PredicatePolicy::STRICT, true)
     }
+    /// Checks certified rejection of the circle centered on the opposite cusp normal on the
+    /// reversed path under the 512-bit approximation policy.
     #[test]
     fn opposite_stationary_sheet_reversed_approximate() {
         opposite_stationary_sheet(PredicatePolicy::APPROXIMATE_512, true)
     }
 
+    /// Exercises both corner modes with the selected traversal and a segment incident to the
+    /// Bézier source.
     fn check_reversed(kind: u8, policy: PredicatePolicy, reversed: bool) {
         for mode in [CurveCornerMode2::TrimOnly, CurveCornerMode2::TrimOrExtend] {
             check_mode(kind, policy, reversed, mode, false)
         }
     }
+    /// Checks all four center/contact constraints with a straight quadratic in both traversals
+    /// and corner modes.
     fn quadratic_line_interior_contacts(policy: PredicatePolicy) {
         for reversed in [false, true] {
             for mode in [CurveCornerMode2::TrimOnly, CurveCornerMode2::TrimOrExtend] {
@@ -372,6 +431,8 @@ mod contacts {
             }
         }
     }
+    /// Exercises rejection of the opposite normal with the incident line encoded as a quadratic
+    /// in both traversals and modes.
     fn quadratic_line_opposite_sheet(policy: PredicatePolicy) {
         for reversed in [false, true] {
             for mode in [CurveCornerMode2::TrimOnly, CurveCornerMode2::TrimOrExtend] {
@@ -379,49 +440,67 @@ mod contacts {
             }
         }
     }
+    /// Checks the unique cusp fillet with a straight quadratic for each center/contact
+    /// constraint under strict predicates.
     #[test]
     fn quadratic_line_interior_contacts_strict() {
         quadratic_line_interior_contacts(PredicatePolicy::STRICT);
     }
+    /// Checks the unique cusp fillet with a straight quadratic for each center/contact
+    /// constraint under the 512-bit approximation policy.
     #[test]
     fn quadratic_line_interior_contacts_approximate() {
         quadratic_line_interior_contacts(PredicatePolicy::APPROXIMATE_512);
     }
+    /// Checks rejection of the inadmissible cusp normal against a straight quadratic under
+    /// strict predicates.
     #[test]
     fn quadratic_line_opposite_sheet_strict() {
         quadratic_line_opposite_sheet(PredicatePolicy::STRICT);
     }
+    /// Checks rejection of the inadmissible cusp normal against a straight quadratic under the
+    /// 512-bit approximation policy.
     #[test]
     fn quadratic_line_opposite_sheet_approximate() {
         quadratic_line_opposite_sheet(PredicatePolicy::APPROXIMATE_512);
     }
 
+    /// Checks the cusp parameter with a primitive segment and fixed center under both corner
+    /// modes.
     fn interior_stationary_contact_reversed(policy: PredicatePolicy, reversed: bool) {
         for mode in [CurveCornerMode2::TrimOnly, CurveCornerMode2::TrimOrExtend] {
             interior_stationary_contact_mode(policy, reversed, mode, false, 0)
         }
     }
+    /// Checks the inadmissible normal for one traversal with a primitive line under both corner
+    /// modes.
     fn opposite_stationary_sheet(policy: PredicatePolicy, reversed: bool) {
         for mode in [CurveCornerMode2::TrimOnly, CurveCornerMode2::TrimOrExtend] {
             opposite_stationary_sheet_mode(policy, reversed, mode, false)
         }
     }
 }
+/// Filled-set witnesses for reconstructing and offsetting a path after a stationary fillet.
 mod composition {
     use hypercurve::{
         BooleanOp, CircularArc2, CubicBezier2, Curve2, CurveCertainty, CurveCornerMode2,
         CurveFillet2, CurveFilletContact2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule,
         LineSeg2, OffsetCornerStyle2, Point2, PredicatePolicy, Real,
     };
+    /// Forms an exact rational fixture coordinate. Every denominator used here is nonzero.
     fn q(n: i64, d: i64) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
+    /// Lifts integer boundary vertices into the exact plane.
     fn p(x: i64, y: i64) -> Point2 {
         Point2::from_values(x, y)
     }
+    /// Constructs an oriented edge between distinct fixture vertices.
     fn line(a: Point2, b: Point2) -> Curve2 {
         LineSeg2::try_new(a, b).unwrap().into()
     }
+    /// Admits a closed path as a nonzero-winding material loop and requires certified region
+    /// topology.
     fn region(path: CurvePath2, policy: &PredicatePolicy) -> CurveRegion2 {
         let result = crate::support::under(policy, || {
             CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -434,6 +513,8 @@ mod composition {
         assert!(result.certainty == CurveCertainty::Certified);
         result.into_value()
     }
+    /// Builds the filleted region and its independent boundary from a trimmed cubic, a known
+    /// circular arc and two segments.
     fn regions(policy: PredicatePolicy) -> (CurveRegion2, CurveRegion2) {
         let source = CubicBezier2::new(
             p(1, -1),
@@ -475,12 +556,16 @@ mod composition {
         );
         (actual, expected)
     }
+    /// Requires the regularized symmetric difference of the two exact regions to be certified
+    /// empty.
     fn compare(actual: &CurveRegion2, expected: &CurveRegion2, policy: &PredicatePolicy) {
         let xor = crate::support::under(policy, || actual.boolean_region(expected, BooleanOp::Xor))
             .unwrap_or_else(|_| panic!("independent exact regions must compare"));
         assert!(xor.certainty == CurveCertainty::Certified);
         assert!(xor.value.is_empty());
     }
+    /// Checks equality of the filled sets before and after extracting and readmitting the
+    /// single boundary path.
     fn topology(policy: PredicatePolicy) {
         let (actual, expected) = regions(policy);
         compare(&actual, &expected, &policy);
@@ -490,6 +575,8 @@ mod composition {
         assert_eq!(paths.len(), 1);
         compare(&region(paths[0].clone(), &policy), &expected, &policy);
     }
+    /// Applies a round offset of 1/20 to each independently authored region and compares the
+    /// resulting sets.
     fn offset(policy: PredicatePolicy) {
         let (actual, expected) = regions(policy);
         let offset = |region: &CurveRegion2| {
@@ -502,31 +589,43 @@ mod composition {
         };
         compare(&offset(&actual), &offset(&expected), &policy);
     }
+    /// Checks certified filled-set equality before and after reconstructing the stationary
+    /// fillet boundary under strict predicates.
     #[test]
     fn stationary_fillet_region_strict() {
         topology(PredicatePolicy::STRICT)
     }
+    /// Checks certified filled-set equality before and after reconstructing the stationary
+    /// fillet boundary under the 512-bit approximation policy.
     #[test]
     fn stationary_fillet_region_approximate() {
         topology(PredicatePolicy::APPROXIMATE_512)
     }
+    /// Checks certified equality of round offsets from the generated and independently authored
+    /// regions under strict predicates.
     #[test]
     fn stationary_fillet_offset_strict() {
         offset(PredicatePolicy::STRICT)
     }
+    /// Checks certified equality of round offsets from the generated and independently authored
+    /// regions under the 512-bit approximation policy.
     #[test]
     fn stationary_fillet_offset_approximate() {
         offset(PredicatePolicy::APPROXIMATE_512)
     }
 }
+/// Stationary contacts transported by an algebraic similarity with irrational coefficients.
 mod exact_scalars {
     use hypercurve::{
         Classification, CubicBezier2, CurveCertainty, CurveCornerMode2, CurveFillet2,
         CurveFilletContact2, CurvePath2, LineSeg2, Point2, PredicatePolicy, Real,
     };
+    /// Forms an exact rational fixture coordinate. Every denominator used here is nonzero.
     fn q(n: i64, d: i64) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
+    /// Transports both contacts by a rotated √2 similarity with translation (√3,√5) and checks
+    /// them in both traversals and corner modes.
     fn check(policy: PredicatePolicy) {
         let scale = Real::from(2).sqrt().unwrap();
         let tx = Real::from(3).sqrt().unwrap();
@@ -586,26 +685,34 @@ mod exact_scalars {
             }
         }
     }
+    /// Checks both fillet endpoints after an irrational similarity in both path directions
+    /// under strict predicates.
     #[test]
     fn stationary_contact_exact_scalars_strict() {
         check(PredicatePolicy::STRICT)
     }
+    /// Checks both fillet endpoints after an irrational similarity in both path directions
+    /// under the 512-bit approximation policy.
     #[test]
     fn stationary_contact_exact_scalars_approximate() {
         check(PredicatePolicy::APPROXIMATE_512)
     }
 }
 
+/// Fillets of a restricted analytic parallel whose source is stationary outside the retained interval.
 mod retained_domains {
     use hypercurve::{
         BezierParameter2, BezierParameterRange2, Classification, CubicBezier2, Curve2,
         CurveCertainty, CurveCornerMode2, CurveFillet2, CurvePath2, LineSeg2, Point2,
         PredicatePolicy, Real,
     };
+    /// Forms an exact rational fixture coordinate. Every denominator used here is nonzero.
     fn q(n: i64, d: i64) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
     use crate::support::decided;
+    /// Fits a circle at t=1/2 on the retained interval `[1/4, 1]` and checks its curved contact
+    /// against the signed source normal.
     fn check_case(policy: PredicatePolicy, nonzero: bool, reversed: bool, mode: CurveCornerMode2) {
         let source = CubicBezier2::new(
             Point2::from_values(0, 0),
@@ -676,23 +783,32 @@ mod retained_domains {
                 && result.value == Classification::Decided(true)
         );
     }
+    /// Checks the interior tangent circle on a restricted zero-distance source parallel under
+    /// strict predicates.
     #[test]
     fn retained_regular_source_range_strict() {
         check(PredicatePolicy::STRICT, false)
     }
+    /// Checks the interior tangent circle on a restricted zero-distance source parallel under
+    /// the 512-bit approximation policy.
     #[test]
     fn retained_regular_source_range_approximate() {
         check(PredicatePolicy::APPROXIMATE_512, false)
     }
+    /// Checks the interior tangent circle on a restricted source parallel at distance 1/8 under
+    /// strict predicates.
     #[test]
     fn retained_nonzero_parallel_range_strict() {
         check(PredicatePolicy::STRICT, true)
     }
+    /// Checks the interior tangent circle on a restricted source parallel at distance 1/8 under
+    /// the 512-bit approximation policy.
     #[test]
     fn retained_nonzero_parallel_range_approximate() {
         check(PredicatePolicy::APPROXIMATE_512, true)
     }
 
+    /// Checks the selected zero or 1/8 offset in both path directions with each corner mode.
     fn check(policy: PredicatePolicy, nonzero: bool) {
         for reversed in [false, true] {
             for mode in [CurveCornerMode2::TrimOnly, CurveCornerMode2::TrimOrExtend] {

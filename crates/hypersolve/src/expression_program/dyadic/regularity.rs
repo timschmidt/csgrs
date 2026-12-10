@@ -38,7 +38,8 @@ impl RegularJacobianEnclosure {
     pub fn precision(&self) -> i32 {
         self.precision
     }
-    /// Original outputs followed by column-major partials.
+    /// Original outputs followed by the partials for each selected variable.
+    /// Use [`JacobianProgram::partial_output`] to locate a row and column.
     pub fn values(&self) -> &[DyadicInterval] {
         &self.values
     }
@@ -60,6 +61,9 @@ impl JacobianProgram {
     /// Arguments and source association are retained immutably. Native interval
     /// copies and guard comparisons share the supplied budgets. Existing scalar
     /// refinement, payload/ingress and total-heap exclusions remain in force.
+    /// A failed argument copy identifies its binding slot. A failed regularity
+    /// check identifies the source node. An empty argument interval yields
+    /// empty outputs after the binding, copy and graph checks.
     pub fn enclose_regular(
         &self,
         values: &[DyadicInterval],

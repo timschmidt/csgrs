@@ -44573,16 +44573,110 @@ at one quarter. The dyadic example separates √2 from 181/128 on the finer grid
 The Krawczyk example checks both coordinate reports and identifies the failed
 y face when its radius is reduced.
 
+## Parallel-line branch selection and stationary contacts (10 December 2026)
+
+Traced signed parallel-line incidence from the squared candidate polynomial
+through conjugate rejection, the product sign, separated factors, optional
+parity and the cold Bernstein sign fallback. Three acceptance witnesses exposed
+publication after root refinement had been denied. The cold fallback reported a
+positive sign at the selected root of 2t² − 1. A collinear zero-offset support
+reported whole-curve incidence. Scalar evaluation and the clipped and affine
+line-contact paths returned a point after the enclosing scope had been denied.
+Each now has a regression covering the typed refusal and a fresh-budget retry
+under both predicate policies. The signed-line witness independently checks
+which of four candidates satisfies the original two offset choices, including
+the point coordinates and the unsquared support equation. These checks cover
+the selected functions in `bezier_offset/parallel.rs` and `bezier_parameter.rs`.
+
+Reviewed the complete
+`crates/hypercurve/tests/hypercurve_stationary_fillets.rs` integration target.
+Its 34 tests and 26 helpers distinguish a regular parabola, its stationary
+reparameterization and a one-sided cusp. The interior cusp fixtures exercise
+reversed contact order, the inadmissible normal and the selection constraints
+for an incident straight quadratic. Other fixtures check a restricted source
+with stationarity outside the retained interval, an irrational similarity,
+region reconstruction and filled-set equality after a round offset of 1/20.
+Built private helper documentation for all four fixture modules and checked
+the compiler-generated registration for each test. All 34 passed natively,
+including both offset policies. The Hypercurve private library docs, 59 parallel
+kernel tests, cold sign regression, 60 curve-intersection cases, 9 work-budget
+cases, 4 parabola offset identities and 10 parallel fidelity cases passed.
+The new refusal and signed-offset fixtures also passed on WASI Preview 1.
+All 13 SVG replay cases passed in release. The catalog runner completed the
+four-family replay in 110 seconds within its published 300-second limit.
+Twelve cases also passed in debug before the duplicate final case was stopped.
+All-feature, all-target Hypercurve Clippy passed with warnings denied. Cargo
+separately reported the two optional dependencies used by the comparative bench.
+
+## Cross-format IEEE and source-bound solver records (10 December 2026)
+
+Read the cross-format IEEE and certified rational point enclosure sections in
+`INTERVAL_REFACTOR_PROGRESS.md`. Verified the two archive manifests, index
+records and all 721 and 748 payloads respectively. Reviewed the complete
+`crates/hyperinterval/conformance/wasm-float/src/lib.rs` conformance ABI and
+its six expanded query, conversion and property exports on bare Wasm and WASI
+Preview 1. Documented result selectors, empty and clipped domains, property
+bits and endpoint traps. The regenerated rational oracle passed 61,575 cases
+and 13,866 properties per target under Node 22.14.0, including 38 endpoint
+traps and 5,587 width conversions. Reintroducing the two historical upper-bound
+errors in the verifier inputs failed at cases 610 and 15,923. Four native
+rational enclosure tests exercised abort/retry, square roots and scaled π.
+The closed-ball candidate's performance measurements remain historical.
+
+Reviewed every item in `crates/hypersolve/examples/owned_program.rs`,
+`crates/hypersolve/examples/enclosed_program.rs`,
+`crates/hypersolve/src/expression_program/dyadic/regularity.rs` and
+`crates/hypersolve/benches/support/parameter_lifts.rs`. The examples ran on native and WASI.
+Traced the regularity receipt from the source guards to its Taylor and field
+consumers. Checked the graph and Jacobian tests, the native/guest fresh-process
+record and the 13 expression-field tests on each target. The small-stack
+thread fixture ran on native. Verified the two parameter-lift systems and both
+elimination axes in the benchmark harness. The private example, library and
+benchmark documentation built with the owning features.
+
+## AArch64 strict IEEE qualification (10 December 2026)
+
+Read the AArch64 GNU/Linux qualification record and verified all 117 payloads
+at `5a482fc88`. Traced the little-endian LP64 feature gate, the two code
+generation guards and the CI target matrix. Reviewed and documented every
+authored item in `crates/hyperinterval/tests/support/fpcr.rs`, including the
+two thread registers restored on unwind, the width-specific checks and the
+read-back rule for optional controls.
+
+Cross-compiled the archived corpus consumer against the current Hyperinterval
+source with Rust 1.95.0. Checked both widths on empty and singleton inputs
+with and without AArch64 qualification. QEMU 10.0.13 replayed 75,441 rows
+per control mode in all 64 modes on `max` and all 16 on `cortex-a53`. The focused current
+FPCR fixture also passed on each CPU model with independently computed tight
+dyadic bounds for √2. Built the private fixture docs for the AArch64 target.
+The repository's instruction scanner found zero forbidden instructions in
+78 selected symbols of the freshly linked `float_cost` client and reproduced
+the 13 findings in the archived rejected build. These are emulator and
+cross-codegen results. Physical AArch64 execution and the historical timing,
+stack and binary-size measurements were outside this check.
+
+The following affine Krawczyk merge record retains the earlier decision to
+use certified policy stages for pivot selection, elimination and containment.
+Checked that the current entry applies the restriction before any row or
+radius decisions. Ran all five residual tests with dispatch tracing on native
+and WASI. The point-box witness distinguishes equality, exclusion and unresolved
+containment. The proportional-row witness retains the first missing pivot, and
+the swapped-row witness checks both a partial report and a root replayed into
+the original equations. The rational point-box trace still counts three exact
+comparisons. The recorded cost tradeoff and the separate borrowed-operand
+trial belong to their historical revisions.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 4 and 14, cross-format IEEE qualification”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Outstanding candidates resolved, 21 November 2026”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace the cold Bernstein sign fallback in parallel-line branch selection, including
-its callers’ handling of denominator, product, individual factor and parity refusals.
+parallel-pair kernels. Follow the signed-line relation into the chord consumer in
+`curve_region_boolean/pair_kernels.rs`, including squared-incidence, bounds,
+overlap and side queries after an ordinary sign decline.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

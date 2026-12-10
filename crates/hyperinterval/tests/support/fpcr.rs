@@ -3,6 +3,7 @@ use core::arch::asm;
 use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
 use std::hint::black_box;
 
+/// Read the calling thread's floating-point controls, including the bits the CPU implements.
 fn fpcr() -> u64 {
     let value;
     // SAFETY: user-mode read of the current thread's floating-point control.
@@ -10,12 +11,16 @@ fn fpcr() -> u64 {
     value
 }
 
+/// Restore the original thread environment when a mode sweep finishes or unwinds.
 struct Restore {
+    /// Full FPCR snapshot, including controls outside the test mask.
     control: u64,
+    /// FPSR snapshot taken before the sweep changes any controls.
     status: u64,
 }
 
 impl Drop for Restore {
+    /// Write back both saved registers and synchronize before the next instruction.
     fn drop(&mut self) {
         // SAFETY: restore exactly the register values saved on this thread.
         unsafe {
@@ -25,10 +30,14 @@ impl Drop for Restore {
     }
 }
 
+/// Check raw endpoint bits for both widths under the active mode. The square-root
+/// bounds come from an independent oracle evaluated before changing FPCR.
 #[inline(never)]
 fn check_images(root32: (u32, u32), root64: (u64, u64)) {
     // All inputs enter as bits so a native arithmetic operation on a subnormal
     // in the test setup cannot predetermine the outcome.
+    /// Exercise one IEEE width, including the smallest subnormal, a signalling NaN,
+    /// directed rounding at zero and one, and endpoint selection across signs.
     macro_rules! check {
         ($interval:ty, $float:ty, $one:expr, $root:expr) => {{
             let tiny = <$float>::from_bits(black_box(1));
@@ -76,6 +85,8 @@ fn check_images(root32: (u32, u32), root64: (u64, u64)) {
     assert_eq!(wide.to_f32_enclosure(), Ok(x));
 }
 
+/// Try all 64 combinations of rounding, flush and NaN controls. Exercise the
+/// endpoint ABI for each mode the processor reads back and verify it preserves FPCR.
 #[test]
 fn alternate_native_modes_preserve_ieee_endpoint_bits() {
     let root32 = crate::root_oracle::sqrt_f32(2.0).unwrap();
@@ -89,6 +100,7 @@ fn alternate_native_modes_preserve_ieee_endpoint_bits() {
     };
     // RMode [23:22], FZ [24], DN [25]. FEAT_AFP adds FIZ [0] and AH [1].
     // Unsupported optional bits read back as zero on earlier processors.
+    /// Control bits requested by the sweep. Preserve every bit outside this mask.
     const MODES: u64 = (15 << 22) | 3;
     for primary in 0..16 {
         for optional in 0..4 {

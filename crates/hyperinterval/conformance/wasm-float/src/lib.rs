@@ -34,7 +34,11 @@ pub extern "C" fn qualification() -> u32 {
 /// lower and upper bounds for arithmetic and conversion. Invalid selectors trap.
 macro_rules! query {
     ($function:ident, $properties:ident, $interval:ty, $float:ty, $bits:ty, $conversion:ident, $convert:ident) => {
-        /// Exact set facts and width ordering. Bit 63 marks a typed error code.
+        /// Pack emptiness, singleton, membership, subset, interior subset,
+        /// left-of, disjoint and overlap predicates into bits 0–7. Bits 8–10
+        /// compare the two widths (less, equal, greater) when both exist.
+        /// Bits 11–13 record negative, zero and positive members of the first
+        /// interval. On input error bit 63 is set alongside the status code.
         #[unsafe(no_mangle)]
         pub extern "C" fn $properties(
             flags: u32,
@@ -83,7 +87,10 @@ macro_rules! query {
             }
         }
 
-        /// Cross-format endpoints use the destination encoding.
+        /// Convert the whole closed interval to the other IEEE format. Selector
+        /// zero returns the status, including overflow when narrowing would
+        /// need an infinite bound. Selectors one and two require a nonempty
+        /// success and return outward endpoint bits in the destination width.
         #[unsafe(no_mangle)]
         pub extern "C" fn $conversion(selector: u32, empty: u32, a: $bits, b: $bits) -> u64 {
             assert!(selector <= 2 && empty <= 1);
@@ -104,8 +111,11 @@ macro_rules! query {
             u64::from(if selector == 1 { lo } else { hi }.to_bits())
         }
 
-        /// Selector 0 returns status; 1/2 return complete endpoint bits.
-        /// Endpoints of errors/empty results trap rather than fabricate a value.
+        /// Query one interval operation. For selector zero, bit zero denotes an
+        /// empty range and bit one a partial domain (square root). Errors have
+        /// codes starting at 16. Selectors one and two return the lower and
+        /// upper bits of any successful nonempty range, including a clipped
+        /// square-root image. Requesting an unavailable endpoint traps.
         #[unsafe(no_mangle)]
         pub extern "C" fn $function(
             operation: u32,
