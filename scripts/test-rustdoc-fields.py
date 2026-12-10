@@ -91,6 +91,34 @@ class FieldCoverageTests(unittest.TestCase):
         self.assertEqual(next(row for row in result["missing"] if row["name"] == "clone")["source"],
                          "<unknown>")
 
+    def test_renamed_reexport_docs_belong_to_the_binding(self):
+        """Rustdoc stores the exposed name in the use payload, including for a private source module."""
+        index = self.report["index"]
+        alias = {"source": "storage::Face", "name": "Boundary", "id": 5, "is_glob": False}
+        index["6"] = dict(index["5"], name=None, visibility="public", docs=None, inner={"use": alias})
+        index["7"] = dict(index["6"], docs="Name used by the solver.",
+                          inner={"use": dict(alias, name="SolverFace")})
+        index["8"] = dict(index["6"], inner={"use": dict(alias, source="storage", name="storage", is_glob=True)})
+        index["9"] = dict(index["6"], inner={"use": dict(alias, name="_")})
+        index["10"] = dict(index["6"], visibility={"restricted": {"path": "crate", "parent": 1}},
+                           inner={"use": dict(alias, name="InternalFace", source="other::Face", id=90)})
+        coverage = item_coverage(self.report, {"src/lib.rs"})
+        missing = [(row["name"], row["visibility"], row["role"]) for row in coverage["missing"]
+                   if row["kind"] == "use"]
+        self.assertEqual(missing, [("Boundary", "public", "named re-export"),
+                                   ("InternalFace", "restricted", "named re-export")])
+        targets = {row["name"]: (row["target_path"], row["target_has_docs"]) for row in coverage["missing"]
+                   if row["role"] == "named re-export"}
+        self.assertEqual(targets, {"Boundary": ("storage::Face", True), "InternalFace": ("other::Face", None)})
+        index["5"]["docs"] = " "
+        missing_target = item_coverage(self.report, set())["missing"]
+        self.assertIs(next(row for row in missing_target if row["name"] == "Boundary")["target_has_docs"], False)
+        groups = {row["visibility"]: (row["documented"], row["total"]) for row in coverage["groups"]
+                  if row["kind"] == "use"}
+        self.assertEqual(groups, {"public": (1, 2), "restricted": (0, 1)})
+        self.assertEqual(coverage["anonymous"], [{"source": "src/lib.rs", "kind": "use", "total": 2}])
+        self.assertEqual(field_coverage(self.report, set()), (2, ["src/lib.rs:4: undocumented field 0"]))
+
     def test_json_cli_distinguishes_missing_docs_sources_and_invalid_input(self):
         """One invocation audits exactly the selected local span paths from one build."""
         index = self.report["index"]

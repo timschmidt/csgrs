@@ -192,7 +192,13 @@ pub(crate) use bezier_topology::{
 };
 pub use boolean_op::BooleanOp;
 pub use bulge::BulgeVertex2;
-pub use classify::{Classification, LineSide, UncertaintyReason};
+/// Outcome of a geometric predicate. A decided answer is interpreted under the
+/// active curve policy and its operation-level certainty receipt.
+pub use classify::Classification;
+pub use classify::LineSide;
+/// Reason a predicate remained unresolved, including failures of ordering,
+/// support admission, work allowance or checked storage.
+pub use classify::UncertaintyReason;
 pub use contour::{Contour2, ContourPointLocation, FillRule};
 pub use curve::{
     Curve2, CurveCornerMode2, CurveCornerNoSolution2, CurveCornerSolutions2, CurveDerivative2,
@@ -252,10 +258,22 @@ pub use finite_projection::{
     try_finite_ring_signed_area,
 };
 pub use fragment::{ContourFragment, ContourFragmentSet};
+/// Cause reported by the bivariate topology solver, including invalid domains,
+/// whole vertical fibers, inadmissible coefficients and reached resource limits.
 pub use hypersolve::bivariate_topology::BivariateTopologyError;
-pub use hypersolve::work_budget::{
-    BudgetExceeded, BudgetOutcome, CancellationToken, WorkBudget, WorkKind, WorkUsage,
-};
+/// Receipt for a refused work request, identifying the kind and the applicable limit.
+pub use hypersolve::work_budget::BudgetExceeded;
+/// Carries admitted work counts alongside the operation result or its budget refusal.
+pub use hypersolve::work_budget::BudgetOutcome;
+/// Shared one-way cancellation signal observed at instrumented work checks.
+pub use hypersolve::work_budget::CancellationToken;
+/// Allowances for instrumented root refinements and algebraic promotions across
+/// a synchronous operation and nested calls. Other costs can grow independently.
+pub use hypersolve::work_budget::WorkBudget;
+/// Identifies a charged refinement or promotion, cancellation, or a coefficient-size stop.
+pub use hypersolve::work_budget::WorkKind;
+/// Counts refinement and promotion units admitted during this scope, including nested work.
+pub use hypersolve::work_budget::WorkUsage;
 pub use intersect::{
     ArcArcIntersection, ArcArcIntersectionPoint, CircleCircleRelation, IntersectionKind,
     LineArcIntersection, LineArcIntersectionPoint, LineArcOrder, LineCircleRelation,
@@ -308,9 +326,21 @@ pub use translation_obstacle::{
 #[cfg(feature = "triangulation")]
 pub use triangulation::{FiniteTriangle2, triangulate_finite_rings, triangulate_linear_contours};
 
+/// Exact rational scalar for coordinates, coefficients and parameter bounds.
 pub use hyperreal::Rational;
-pub use hyperreal::{Real, RealSign, SymbolicDependencyMask, ZeroKnowledge};
+/// Scalar carrier for rational and computable real geometry. Decisions about
+/// general represented values can require refinement or remain unresolved.
+pub use hyperreal::Real;
+/// Negative, zero or positive sign reported for a scalar. The surrounding
+/// predicate or operation supplies the qualification of that decision.
+pub use hyperreal::RealSign;
+/// Bitset of symbolic families retained by a scalar representation, used to schedule proofs.
+pub use hyperreal::SymbolicDependencyMask;
+/// Structural evidence that a scalar is zero, nonzero or still undetermined.
+pub use hyperreal::ZeroKnowledge;
 
+/// Selects certified-only decisions or permits the approximate −512 terminal.
+/// Use the operation receipt to determine which decisions consumed approximation.
 pub use hyperlimit::PredicatePolicy;
 
 #[cfg(test)]

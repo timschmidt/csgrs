@@ -276,10 +276,24 @@ pub use failed_constraints::{
     search_failed_constraint_set_removals_with_config, search_failed_constraint_single_removals,
     search_failed_constraint_single_removals_with_config,
 };
-pub use hyperlimit::{
-    Certainty as PredicateCertainty, PredicateOutcome, PredicatePolicy, Sign as PredicateSign,
-    classify_real_sign as classify_real_sign_predicate, compare_reals as compare_real_predicate,
-};
+/// Qualification of a single decision. Exact and filtered decisions both certify
+/// their value. An approximate decision records use of an authorized terminal.
+pub use hyperlimit::Certainty as PredicateCertainty;
+/// Carries a decided value with its certainty and escalation stage, or the
+/// refinement need and stage reached by an unresolved predicate.
+pub use hyperlimit::PredicateOutcome;
+/// Selects certified-only decisions or permits a terminal at precision −512.
+/// Cumulative refinement and promotion allowances belong to [`work_budget`].
+pub use hyperlimit::PredicatePolicy;
+/// Three-way sign returned with predicate certainty. A terminal zero can mean
+/// that the enclosure contains zero, so exact equality requires a certified decision.
+pub use hyperlimit::Sign as PredicateSign;
+/// Classify a scalar relative to zero under the supplied policy, retaining
+/// the certainty or refinement need in the returned [`PredicateOutcome`].
+pub use hyperlimit::classify_real_sign as classify_real_sign_predicate;
+/// Order two scalars under the supplied policy. Inspect the returned certainty
+/// when consuming equality, especially on the approximate terminal path.
+pub use hyperlimit::compare_reals as compare_real_predicate;
 pub use interval::{
     AffineIntervalError, AffineKrawczykReport, AffineKrawczykStatus, AffineKrawczykVariableStep,
     IntervalBoxCertificationPackage, IntervalBoxCertificationReport,

@@ -4,9 +4,10 @@
 Repeat --source for exact compiler span paths. --json groups counts by source,
 kind, declared visibility and role. It lists missing docs and identifies the
 crate and Rustdoc format. Exit 1 for missing docs or absent source selectors,
-2 for an invalid inventory. Anonymous records (principally impls and imports)
-are counted separately. Trait implementations can inherit documentation; this
-tool measures documentation attached to the emitted item itself.
+2 for an invalid inventory. Named re-exports use the binding name from the use
+payload. Glob imports, unnamed imports and impls are counted separately. A
+trait member or re-export can inherit prose. This tool measures documentation
+attached to each emitted item.
 """
 
 import argparse
@@ -57,11 +58,17 @@ def item_coverage(report, sources, *, fields_only=False):
         if fields_only and kind != "struct_field":
             continue
         source_label = source or "<unknown>"
-        if item["name"] is None and kind != "struct_field":
-            anonymous[source_label, kind] += 1
-            continue
         role = trait_members.get(key, "declaration")
         visibility = item.get("visibility", "unspecified") if fields_only else item["visibility"]
+        name = item["name"]
+        if kind == "use" and visibility != "default":
+            binding = inner["use"]
+            if not binding["is_glob"] and binding["name"] != "_":
+                name = binding["name"]
+                role = "named re-export"
+        if name is None and kind != "struct_field":
+            anonymous[source_label, kind] += 1
+            continue
         if isinstance(visibility, dict):
             visibility, = visibility
         group = (source_label, kind, visibility, role)
@@ -73,8 +80,13 @@ def item_coverage(report, sources, *, fields_only=False):
             documented[group] += 1
         else:
             line = span["begin"][0] if span else None
-            missing.append({"source": source_label, "line": line, "kind": kind,
-                            "visibility": visibility, "role": role, "name": item["name"]})
+            row = {"source": source_label, "line": line, "kind": kind,
+                   "visibility": visibility, "role": role, "name": name}
+            if role == "named re-export":
+                target = index.get(str(binding["id"]))
+                row["target_path"] = binding["source"]
+                row["target_has_docs"] = None if target is None else bool((target["docs"] or "").strip())
+            missing.append(row)
 
     return {
         "crate": root["name"],
@@ -93,6 +105,11 @@ def item_coverage(report, sources, *, fields_only=False):
 def diagnostics(coverage, *, fields_only=False):
     """Render selected documentation gaps with source locations and missing path selectors."""
     for row in coverage["missing"]:
+        if row["role"] == "named re-export":
+            target = {True: "has docs", False: "has no attached docs", None: "absent from index"}
+            yield (f"{row['source']}:{row['line'] or '?'}: no attached docs on re-export {row['name']}, "
+                   f"target {row['target_path']} {target[row['target_has_docs']]}")
+            continue
         kind = "field" if fields_only else row["kind"]
         role = "" if row["role"] == "declaration" else f" ({row['role']})"
         yield f"{row['source']}:{row['line'] or '?'}: undocumented {kind} {row['name']}{role}"

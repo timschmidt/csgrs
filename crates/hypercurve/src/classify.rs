@@ -11,7 +11,10 @@ use hyperreal::{Real, RealSign, ZeroKnowledge};
 
 use crate::{CurveContext, Point2};
 
-pub use hypersolve::classification::{Classification, UncertaintyReason};
+/// Either the predicate’s answer or the typed reason the kernel could not decide it.
+pub use hypersolve::classification::Classification;
+/// Classifies geometric uncertainty and identifies work or storage refusals that stop replay.
+pub use hypersolve::classification::UncertaintyReason;
 
 /// Side of an oriented line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
