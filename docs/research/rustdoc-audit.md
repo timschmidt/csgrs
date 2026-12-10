@@ -46299,10 +46299,143 @@ declaration gaps than the preceding inventory. The repository scope scan
 covers all 4,651 tracked paths, including 3,057 Rust files. Whole-file
 semantic review and the remaining configuration inventories are open.
 
+## Represented circle contacts, endpoint enclosures and benchmark corpus sizing (10 December 2026)
+
+Reviewed the Cartesian recovery of signed-radical contacts in
+`crates/hypercurve/src/bezier_offset/represented.rs` and both callers in
+`cusp_semicircle/chord_kernel.rs` and `cusp_semicircle/pair_kernel.rs`.
+Both coordinates depend on the same radical selection. The two callers now
+use the same recovery and preserve the resource refusal from either coordinate.
+The regression in `bezier_offset/conversion_tests.rs` selects each contact
+of radius-five circles centered at (0, 0) and (0, 6). A refused promotion
+previously became a geometric predicate decline. Fresh queries recover
+(4, 3) and (−4, 3), and an inconsistent radical remains unsupported.
+
+Reviewed represented root enclosure and radial half-plane tests, including
+the order consumer in `cusp_semicircle/parameters.rs`. Regressions reproduce
+two earlier successes after exhausted work. One requested a tighter box for
+(√(1/2), 3). The other classified a radial in the upper unit semicircle
+after the enclosing scope refused work. Fresh queries check both squared
+bounds on the selected root, the exact ordinate, and opposite radial sides.
+
+Reviewed the endpoint dispatcher, optional projective lift, local fallback
+and incremental analytic-parallel enclosure in
+`crates/hypercurve/src/bezier_offset.rs`. The regression in
+`bezier_offset/budget_tests.rs` records the previous singleton box (2, 3)
+returned on a storage refusal. An ordinary predicate decline still allows
+the exact singleton fallback. A second regression selects the positive
+root of 2t²−1 on a zero-offset unit line. Incremental subdivision previously
+reported the old box as a successful result after its requested work was
+refused. The same refiner now permits a fresh retry and yields a tighter box
+with exact ordinate zero. Reviewed contact parameter maps, selected and
+recursive frame fields, signed tangent witnesses, and traversal and branch
+selectors in the parent module. The source review here is partial.
+
+Reviewed all of `crates/hypercurve/tests/hypercurve_split.rs`,
+`crates/hypercurve/tests/pathological_benchmark_fixture.rs`,
+`crates/hypercurve/benches/common/pathological.rs` and
+`crates/hypercurve/benches/pathological_regions.rs`, plus the pathological
+cross-suite caller in `benches/comparative.rs`. The split fixture asserts all
+ten segment events in order. The mixed-family fixture checks all eight
+authored families and every named scalar sample, including the two
+multi-limb rational samples. Its six-point sampling and binary64 polygon data have a
+different source-fidelity contract from the native operands. The memory
+tiers use a native estimate of 1.5 MiB per cell. The cross-suite byte count
+measures retained vertex-vector capacity.
+
+The full regression originally honored the benchmark environment variable.
+Setting `HYPERCURVE_PATHOLOGICAL_CELL_LIMIT=1` reproduced its one-cell versus
+67-cell assertion failure. The benchmark entry points read the optional cap
+and pass it to their builders. The conformance fixture explicitly requests
+the full tier, and a separate one-cell test checks both capped builders.
+The Hypercurve workflow sets the benchmark cap to one during its existing
+release test command so this independence is exercised on each run.
+
+In `crates/hypersolve/tests/residual_props.rs` the generated tangent property
+checks the exact squared separation and source endpoint order. The duplicate
+affine-row property checks both removal ranks and row identities. In
+`crates/hypersolve/tests/smoke.rs` the parameter-domain properties check the
+retained parameter, domain index and value, including the lowered lock.
+The degeneracy fixture checks the exact squared witnesses and source handles
+for segments, circle, arc, normals and workplanes.
+
+All-feature host private Rustdoc emitted 14,817 named items and tuple fields
+for Hypercurve, including 12,631 declarations with 4,091 missing attached
+prose. No-default WASI Preview 1 emitted 14,083 items, including 12,005
+declarations with 4,089 gaps. Each configuration closed 108 declaration gaps.
+Inspected the private HTML for the contact recovery, projective lift and
+incremental endpoint dispatcher. The integration Rustdoc views included all
+15 declarations attributed to the split fixture, all six attributed to the
+mixed-family fixture and all 55 attributed to its shared generator. The
+standalone native benchmark view covered all 15 declarations in its entry
+file and all 55 in the generator. Those counts use private Rustdoc with the
+actual compiled dependencies and omit only test registration in the test
+source copies.
+
+The native endpoint and contact filter passed ten checks and the WASI
+Preview 1 filter passed seven. All 39 region Boolean and six contour split
+tests passed. With the benchmark cap set to one, the release fixture passed all five
+tests, completing 67 native cell pairs and 268 Boolean selections. The
+one-cell native and cross-suite benchmark entry points both ran, including
+all four Boolean operations. Native Hypersolve passed 131
+generated and 218 smoke tests. These runs establish correctness on the stated
+fixtures and make no comparative performance claim.
+
+## Hypercurve demo startup, palette and share transport (10 December 2026)
+
+Reviewed `crates/hypercurve/examples/hypercurve_ui/src/main.rs`,
+`crates/hypercurve/examples/hypercurve_ui/src/app.rs`,
+`crates/hypercurve/examples/hypercurve_ui/src/theme.rs` and
+`crates/hypercurve/examples/hypercurve_ui/src/share.rs` on their native,
+browser and test paths. Checked the canvas and loading element in
+`crates/hypercurve/examples/hypercurve_ui/index.html` against the browser
+entry point. Checked the standalone manifest, Trunk output naming and ignore
+rules. The scene controller decodes its embedded default on both targets.
+The browser can also import and copy a query string with finite editor
+records. Reopening a scene authors geometry from those records.
+
+The native private Rustdoc build reproduced an auto-trait recursion overflow
+through the retained scene and selected polynomial field. The demo now sets
+a documentation-only recursion depth of 256. The Hypercurve workflow builds
+both native and browser private Rustdoc with warnings denied. The decoder's
+documentation previously linked to an encoder compiled only on the browser
+and in tests.
+
+A JSON string whose serialized length exceeded 2 MiB by one byte previously
+produced a share link the decoder rejected. The encoder now checks the JSON
+length before compression and checks the unpadded base64url length before
+allocating the URL payload. Tests exercise a round trip at the inclusive
+JSON limit and rejection one byte beyond it. A second test exercises an
+exactly 1,048,576-character payload and the first compressed byte that makes
+the encoded output too large. These are format limits on JSON and URL bytes.
+The compressor and decoder also allocate their own stream state.
+
+Both demo HTML builds and both private JSON inventories passed with warnings
+denied. All attributed declarations in the four reviewed files carried
+prose. The native inventory counted 522 declarations across the demo, with
+486 missing attached prose. The browser counted 543, with 494 gaps. A
+test-configured view of the share module contained prose on all 26
+declarations, including the registration-stripped test bodies. Native demo
+Clippy passed with warnings denied. Five share tests, the embedded default
+scene, the shared Boolean scene and a full demo-state round trip passed.
+The workflow audit passed `zizmor --pedantic --strict-collection .`.
+
+The registration-stripped Hypersolve integration views include the two
+changed generated functions and three smoke functions with attached prose.
+The generated harness file has 43 remaining gaps among 133 declarations.
+The smoke file has 117 among 217. The two packages passed all-feature native
+library and test Clippy, and both changed benchmarks passed Clippy with
+warnings denied. WASI Preview 1 passed the focused tangent, parameter domain,
+removal rank and degeneracy checks. The inventory test suites passed all 18
+cases. The tracked scope includes 4,651 files, 3,057 of them Rust, and 76
+Cargo manifests. Semantic review and the remaining target inventories are
+open. The owner waived the full workflow matrix for this session.
+
 ## Next work
 
-Continue the generated residual harness at entity-domain tangent lengths.
-Continue the smoke harness at parameter-domain preflight and reconcile
+Continue the demo source review in the scene controllers and geometry converters.
+Continue the generated residual harness at the sketch distance failure diagnostic.
+Continue the smoke harness at stale and wrong references in degeneracy preflight and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
@@ -46319,7 +46452,7 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace the pairing of represented coordinate outcomes in circle/chord and circle/circle contact construction, and retry of the cached diagonal predicate when its coefficient sign is undecided. Follow other consumers
+observation and explicit replay of inherited qualification. Trace optional common-source center and authored tangent recovery in the semicircle pair kernel, and retry of the cached diagonal predicate when its coefficient sign is undecided. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
