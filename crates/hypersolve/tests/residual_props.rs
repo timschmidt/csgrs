@@ -5607,6 +5607,8 @@ proptest! {
             .all(|row| row.status == FailedConstraintStatus::RankRedundant));
     }
 
+    /// A wrong distance produces one blocking row. Trace its exact signed
+    /// squared-distance residual from the generated row back to the sketch handle.
     #[test]
     fn sketch_failed_constraint_report_generated_distance_misses_source_constraint(
         ax in -16_i16..=16,
@@ -5637,6 +5639,15 @@ proptest! {
         prop_assert_eq!(report.lowering_failure_rows, 0);
         prop_assert_eq!(report.rows.len(), 1);
         prop_assert_eq!(report.rows[0].constraint, handle);
+        let row = &report.rows[0];
+        prop_assert_eq!(&row.constraint_name, "generated sketch miss");
+        prop_assert_eq!(row.generated.constraint, handle);
+        prop_assert_eq!(row.generated.residual_index, Some(0));
+        let failed = row.failed.as_ref().expect("the lowered equation was certified");
+        let certified = failed.certification.as_ref().expect("a candidate violation retains its residual");
+        prop_assert_eq!(failed.constraint_index, 0);
+        prop_assert_eq!(certified.constraint_index, 0);
+        prop_assert_eq!(certified.signed_residual.as_ref(), Some(&Real::from(squared - wrong_distance * wrong_distance)));
         prop_assert!(matches!(
             report.rows[0].status,
             SketchFailedConstraintStatus::ExactFailure(

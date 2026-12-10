@@ -1,3 +1,6 @@
+//! Exercise authored and regularized rational boundaries as offset and Boolean inputs.
+
+/// Run each geometry query under its explicit predicate policy.
 mod support;
 use hypercurve::{
     BooleanOp, Curve2, CurveCertainty, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule,
@@ -5,14 +8,17 @@ use hypercurve::{
     RegionPointLocation,
 };
 
+/// Construct an exact planar grid point.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Form an exact scalar quotient for nonzero fixture denominators.
 fn ratio(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Close a degree-five positive-weight rational span with its baseline and mark the loop as material.
 fn rational_convex_cap() -> CurveRegion2 {
     // W(t) = 1 + 5t + t^5 is positive. The x-derivative numerator is
     // strictly positive and the curvature numerator is negative inside
@@ -44,12 +50,14 @@ fn rational_convex_cap() -> CurveRegion2 {
     .unwrap()
 }
 
+/// Run the round-offset checks after normalizing the cap.
 #[test]
 fn normalized_rational_cap_round_offset_retains_exact_unit_directions() {
     let cap = rational_convex_cap().regularized_region().unwrap();
     assert_cap_round_offset(&cap);
 }
 
+/// Offset the cap directly when its signed-area integral has no returned scalar.
 #[test]
 fn authored_rational_cap_offset_does_not_require_a_signed_area_representation() {
     let cap = rational_convex_cap();
@@ -62,6 +70,7 @@ fn authored_rational_cap_offset_does_not_require_a_signed_area_representation() 
     assert_cap_round_offset(&cap);
 }
 
+/// Check the one-tenth round offset at the parallel baseline and on both sides of it.
 fn assert_cap_round_offset(cap: &CurveRegion2) {
     let offset = crate::support::under(&PredicatePolicy::STRICT, || {
         cap.offset(ratio(1, 10), &OffsetCornerStyle2::Round)
@@ -73,6 +82,10 @@ fn assert_cap_round_offset(cap: &CurveRegion2) {
     for (sample, expected) in [
         (point(2, 1), RegionPointLocation::Inside),
         (point(0, 0), RegionPointLocation::Inside),
+        (
+            Point2::new(Real::from(2), ratio(-1, 10)),
+            RegionPointLocation::Boundary,
+        ),
         (
             Point2::new(Real::from(2), ratio(-1, 20)),
             RegionPointLocation::Inside,
@@ -92,6 +105,7 @@ fn assert_cap_round_offset(cap: &CurveRegion2) {
     }
 }
 
+/// Author two overlapping nonzero-winding rectangles whose regularized union is five units by two.
 fn overlapping_material_rectangles() -> CurveRegion2 {
     let rectangle = |left, right| {
         let points = [
@@ -119,6 +133,7 @@ fn overlapping_material_rectangles() -> CurveRegion2 {
     .unwrap()
 }
 
+/// Zero distance regularizes both authored rectangles to one loop of area ten.
 #[test]
 fn zero_offset_regularizes_overlapping_authored_material() {
     let region = overlapping_material_rectangles();
@@ -154,6 +169,7 @@ fn zero_offset_regularizes_overlapping_authored_material() {
     }
 }
 
+/// Check all four regularized Boolean operations in batch and individually with identical and empty operands.
 #[test]
 fn identical_and_empty_booleans_regularize_authored_winding() {
     let region = overlapping_material_rectangles();
@@ -201,6 +217,7 @@ fn identical_and_empty_booleans_regularize_authored_winding() {
     }
 }
 
+/// A quartic boundary folds under outward offset. An exact distance witness places the folded middle point inside the dilation.
 #[test]
 fn curved_offset_regularizes_interior_folds_despite_convex_endpoint_turns() {
     // The upper boundary is y = 1 - 8*x^2*(1-x)^2. Every corner
@@ -283,6 +300,7 @@ fn curved_offset_regularizes_interior_folds_despite_convex_endpoint_turns() {
     }
 }
 
+/// A vertical stripe cuts a rational cap. Check all four point-membership combinations under both policies.
 #[test]
 fn authored_rational_boolean_operands_do_not_require_signed_area() {
     let cap = rational_convex_cap();

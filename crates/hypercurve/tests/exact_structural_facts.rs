@@ -1,3 +1,6 @@
+//! Exact scalar, segment and region facts used by native planar queries.
+
+/// Exact literal macros and policy-scoped query helpers.
 #[macro_use]
 mod support;
 use hypercurve::{
@@ -6,22 +9,27 @@ use hypercurve::{
     SymbolicDependencyMask, ZeroKnowledge,
 };
 
+/// Lift an integer without rounding.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a point with exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Pair the integer vertex with its outgoing signed bulge.
 fn vertex(x: i32, y: i32, bulge: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), r(bulge))
 }
 
+/// Require certified predicate results for the region and intersection queries.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// A tangent is structurally nonzero if either coordinate is known nonzero, including π.
 #[test]
 fn endpoint_tangents_use_canonical_scalar_zero_knowledge() {
     for (dx, dy, expected) in [
@@ -34,6 +42,7 @@ fn endpoint_tangents_use_canonical_scalar_zero_knowledge() {
     }
 }
 
+/// Thirds share a rational denominator. A coordinate of π retains a symbolic dependency.
 #[test]
 fn point_facts_preserve_exact_scale_and_symbolic_dependencies() {
     let rational = Point2::new(r!(1 / 3), r!(2 / 3));
@@ -57,6 +66,7 @@ fn point_facts_preserve_exact_scale_and_symbolic_dependencies() {
     );
 }
 
+/// The horizontal segment has only its y difference known zero. The diagonal changes both coordinates.
 #[test]
 fn line_segment_facts_certify_axis_alignment_without_float_predicates() {
     let horizontal = LineSeg2::try_new(p(0, 3), p(8, 3)).unwrap();
@@ -70,6 +80,7 @@ fn line_segment_facts_certify_axis_alignment_without_float_predicates() {
     assert!(!diagonal.structural_facts().is_axis_aligned());
 }
 
+/// A line followed by a semicircle inherits π and has two certified segment boxes.
 #[test]
 fn curve_query_facts_summarize_segment_families_and_dependencies() {
     let line = Segment2::Line(
@@ -106,6 +117,7 @@ fn curve_query_facts_summarize_segment_families_and_dependencies() {
     );
 }
 
+/// Check one material rectangle, its four rational edges, a decided box and a strict interior point.
 #[test]
 fn region_facts_preserve_all_line_exact_grid_shape() {
     let contour = Contour2::from_bulge_vertices_with_fill_rule(
@@ -145,6 +157,7 @@ fn region_facts_preserve_all_line_exact_grid_shape() {
     );
 }
 
+/// Inspect a vertical line and a semicircle of unit radius through the segment interface.
 #[test]
 fn native_segment_facts_evidence_kind_specific_shape() {
     let line = Segment2::Line(LineSeg2::try_new(p(0, 0), p(0, 5)).unwrap());
@@ -158,6 +171,7 @@ fn native_segment_facts_evidence_kind_specific_shape() {
     assert!(arc_facts.exact_rational_arc_radius);
 }
 
+/// Opposite signed π bulges select opposite traversals while preserving symbolic data.
 #[test]
 fn symbolic_bulge_sign_selects_arc_orientation_exactly() {
     let positive = Segment2::from_bulge(p(-1, 0), p(1, 0), Real::pi()).unwrap();
@@ -179,6 +193,7 @@ fn symbolic_bulge_sign_selects_arc_orientation_exactly() {
     assert!(negative.is_clockwise());
 }
 
+/// Collinear closed segments separated by one trillionth remain disjoint.
 #[test]
 fn certified_line_parameters_keep_tiny_exact_endpoint_gap() {
     let tiny = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
@@ -200,6 +215,7 @@ fn certified_line_parameters_keep_tiny_exact_endpoint_gap() {
     );
 }
 
+/// The shared endpoint is at parameter one on the first segment and zero on the second.
 #[test]
 fn certified_line_parameters_retain_exact_endpoint_touch() {
     let left = LineSeg2::try_new(
@@ -215,8 +231,17 @@ fn certified_line_parameters_retain_exact_endpoint_touch() {
 
     let intersection =
         crate::support::under_value(&policy(), || left.intersect_line(&right)).unwrap();
-    let LineLineIntersection::Point { kind, .. } = intersection else {
+    let LineLineIntersection::Point {
+        point,
+        a_param,
+        b_param,
+        kind,
+    } = intersection
+    else {
         panic!("expected a certified endpoint touch");
     };
     assert_eq!(kind, hypercurve::IntersectionKind::Endpoint);
+    assert_eq!(point, p(1, 0));
+    assert_eq!(a_param, Real::one());
+    assert_eq!(b_param, Real::zero());
 }

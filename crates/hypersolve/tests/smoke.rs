@@ -5700,6 +5700,8 @@ fn sketch_degeneracy_preflight_explains_entity_level_degeneracies() {
     }));
 }
 
+/// Missing endpoints and ill-typed radius or normal handles keep their source
+/// references in the diagnostic. None of these rows can supply a scalar witness.
 #[test]
 fn sketch_degeneracy_preflight_reports_stale_and_wrong_references() {
     let mut sketch = SketchSolveProblem::new();
@@ -5712,6 +5714,19 @@ fn sketch_degeneracy_preflight_reports_stale_and_wrong_references() {
     let report = preflight_sketch_degeneracies(&sketch);
 
     assert_eq!(report.invalid_reference_checks, 3);
+    for (entity, related) in [
+        (stale_line, [point, SketchEntityHandle(999)]),
+        (wrong_circle, [point, point]),
+        (wrong_workplane, [point, distance]),
+    ] {
+        let row = report
+            .checks
+            .iter()
+            .find(|row| row.entity == entity)
+            .unwrap();
+        assert_eq!(row.related_entities, related);
+        assert_eq!(row.witness, None);
+    }
     assert!(report.checks.iter().any(|check| {
         check.entity == stale_line
             && matches!(
