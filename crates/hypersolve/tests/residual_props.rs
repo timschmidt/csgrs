@@ -5656,6 +5656,7 @@ proptest! {
         ));
     }
 
+    /// At a candidate x different from its target, the one probe must identify the violated affine row and clear the report by deactivating it.
     #[test]
     fn failed_constraint_single_removal_generated_single_miss_clears(
         value in -32_i16..=32,
@@ -5679,6 +5680,9 @@ proptest! {
 
         prop_assert_eq!(report.original.blocking_rows, 1);
         prop_assert_eq!(report.probes.len(), 1);
+        prop_assert_eq!(report.probes[0].constraint_index, 0);
+        prop_assert_eq!(&report.probes[0].name, "generated miss");
+        prop_assert_eq!(&report.probes[0].original_status, &FailedConstraintStatus::CertifiedCandidateViolation);
         prop_assert_eq!(report.clearing_single_removals, 1);
         prop_assert_eq!(
             &report.probes[0].removal_status,
@@ -5686,6 +5690,7 @@ proptest! {
         );
     }
 
+    /// Two active affine misses have one clearing pair. The probe retains both indices and names even when the two targets agree.
     #[test]
     fn failed_constraint_pair_removal_generated_two_misses_clear(
         value in -32_i16..=32,
@@ -5716,6 +5721,9 @@ proptest! {
 
         prop_assert_eq!(report.original.blocking_rows, 2);
         prop_assert_eq!(report.probes.len(), 1);
+        let probe = &report.probes[0];
+        prop_assert_eq!((probe.first_constraint_index, probe.second_constraint_index), (0, 1));
+        prop_assert_eq!((probe.first_name.as_str(), probe.second_name.as_str()), ("first generated miss", "second generated miss"));
         prop_assert_eq!(report.clearing_pair_removals, 1);
         prop_assert_eq!(
             &report.probes[0].removal_status,

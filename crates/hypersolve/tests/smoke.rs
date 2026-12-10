@@ -8839,6 +8839,7 @@ fn sketch_projected_point_on_arc_replays_radius_and_branch_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// A half-turn about X negates the V and normal axes. Lifting (2, 3) from the translated origin must give (2, −3, 5).
 #[test]
 fn sketch_workplane_frame_respects_rotated_unit_quaternion_basis() {
     let mut sketch = SketchSolveProblem::new();
@@ -8857,6 +8858,7 @@ fn sketch_workplane_frame_respects_rotated_unit_quaternion_basis() {
     assert_eq!(lift.lifted_coordinates, Some([real(2), real(-3), real(5)]));
 }
 
+/// The quaternion with all components 1/2 cycles X to Y to Z. Lift and projection retain their input handles and the translated basis.
 #[test]
 fn sketch_workplane_frame_preserves_mixed_quaternion_handedness() {
     let mut sketch = SketchSolveProblem::new();
@@ -8877,6 +8879,13 @@ fn sketch_workplane_frame_preserves_mixed_quaternion_handedness() {
     let lift = lift_sketch_point2_to_workplane3(&sketch, workplane, point2);
     let project = project_sketch_point3_to_workplane2(&sketch, workplane, point3);
 
+    assert_eq!(
+        (frame.workplane, frame.origin, frame.normal),
+        (workplane, Some(origin), Some(normal))
+    );
+    assert_eq!(frame.squared_norm, Some(real(1)));
+    assert_eq!((lift.workplane, lift.point), (workplane, point2));
+    assert_eq!((project.workplane, project.point), (workplane, point3));
     assert_eq!(frame.status, SketchWorkplaneFrameStatus::Certified);
     assert_eq!(frame.u_axis, Some([real(0), real(1), real(0)]));
     assert_eq!(frame.v_axis, Some([real(0), real(0), real(1)]));
@@ -8888,6 +8897,7 @@ fn sketch_workplane_frame_preserves_mixed_quaternion_handedness() {
     assert_eq!(project.projected_coordinates, Some([real(4), real(5)]));
 }
 
+/// Distinguish a squared norm of four, two wrong entity kinds and an absent workplane handle.
 #[test]
 fn sketch_workplane_frame_reports_nonunit_and_invalid_references() {
     let mut sketch = SketchSolveProblem::new();
