@@ -64,15 +64,22 @@ pub enum CurveRegionBooleanOperand2 {
 /// All references to a carrier within one report share this exact curve.
 #[derive(Clone, PartialEq)]
 pub struct CurveRegionCarrier2 {
+    /// Shared curve and provenance used by every result entry for this carrier.
     data: Arc<CurveRegionCarrierData2>,
 }
 
+/// Owns the prepared curve that interprets report parameters and its location in the prepared operand.
 #[derive(PartialEq)]
 struct CurveRegionCarrierData2 {
+    /// Exact evaluation chart retained when the pair evidence was published.
     curve: Curve2,
+    /// Index in the operation’s combined carrier table.
     carrier_index: usize,
+    /// Operand contributing the prepared boundary or query span.
     operand: CurveRegionBooleanOperand2,
+    /// Loop within that prepared operand, or zero for a standalone query curve.
     loop_index: usize,
+    /// Boundary fragment or source span within the prepared loop or query.
     fragment_index: usize,
 }
 
@@ -92,8 +99,11 @@ impl std::fmt::Debug for CurveRegionCarrier2 {
 /// One exact contact between retained carriers from two curved regions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionIntersectionContact2 {
+    /// Carrier interpreting the first parameter chart of this pair.
     first: CurveRegionCarrier2,
+    /// Carrier interpreting the second parameter chart of this pair.
     second: CurveRegionCarrier2,
+    /// Parameter pair, shared point when available and certified local tangent relations.
     evidence: RegionPairContactEvidence,
 }
 
@@ -103,69 +113,101 @@ pub struct CurveRegionIntersectionContact2 {
 /// point, as do both ends. Either range may descend in its source chart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionIntersectionOverlap2 {
+    /// Carrier interpreting the first parameter chart of this pair.
     first: CurveRegionCarrier2,
+    /// Carrier interpreting the second parameter chart of this pair.
     second: CurveRegionCarrier2,
+    /// Clipped chart ranges and the correspondence identifying their common image.
     overlap: CurveIntersectionOverlap2,
 }
 
 /// One incomplete retained carrier pair in a curved-region intersection result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionIntersectionBlocker2 {
+    /// Carrier interpreting the first parameter chart of this pair.
     first: CurveRegionCarrier2,
+    /// Carrier interpreting the second parameter chart of this pair.
     second: CurveRegionCarrier2,
+    /// Outstanding pair condition that prevents a complete intersection report.
     blocker: RegionPairBlocker,
 }
 
 /// Clone-shared exact contact, overlap, and blocker result for two curved regions.
 #[derive(Clone, Debug)]
 pub struct CurveRegionIntersectionResult2 {
+    /// Immutable counts and evidence shared by clones of the report.
     data: Arc<CurveRegionIntersectionResultData>,
 }
 
+/// Published evidence for one prepared region intersection. Any outstanding blocker makes the report incomplete.
 #[derive(Debug)]
 struct CurveRegionIntersectionResultData {
+    /// Number of pairs before candidate separation.
     authored_carrier_pair_count: usize,
+    /// Number of scheduled pairs after certified broad-phase pruning.
     candidate_carrier_pair_count: usize,
+    /// Isolated contacts retained in both finite carrier domains.
     contacts: Arc<[CurveRegionIntersectionContact2]>,
+    /// Positive-length shared spans with both carrier charts.
     overlaps: Arc<[CurveRegionIntersectionOverlap2]>,
+    /// Unresolved pair contributions retained alongside available evidence.
     blockers: Arc<[CurveRegionIntersectionBlocker2]>,
 }
 
 /// The four exact regularized Boolean results for one region pair.
 #[derive(Clone, Debug)]
 pub struct CurveRegionBooleanResults2 {
+    /// Union, intersection, first-minus-second difference and symmetric difference in accessor order.
     regions: Box<[CurveRegion2; 4]>,
+    /// Cross-operand carrier count product before filtering.
     authored_carrier_pair_count: usize,
+    /// General pairs scheduled after pruning, or zero when native topology sufficed.
     candidate_carrier_pair_count: usize,
+    /// Number of split fragments shared across the batch.
     topology_fragment_count: usize,
+    /// Number of representative-point classifications shared across the batch.
     topology_point_classification_count: usize,
 }
 
+/// Prepares exact carriers and candidate pairs for binary Booleans, unary regularization and boundary queries.
 #[derive(Debug)]
 pub(crate) struct CurveRegionBooleanContext<'a> {
+    /// Operand topology and policy-bound evidence used during discovery and reconstruction.
     data: CurveRegionBooleanContextData<'a>,
 }
 
+/// Borrows the source topology and owns the chart restrictions, pair dispatch and per-operation caches.
 #[derive(Debug)]
 struct CurveRegionBooleanContextData<'a> {
+    /// First operand topology. A standalone probe borrows its boundary region for topology metadata.
     first: &'a CurveRegion2,
+    /// Second operand topology, shared with the first slot in unary preparation.
     second: &'a CurveRegion2,
+    /// Predicate context used to prepare and replay this arrangement.
     policy: CurveContext,
+    /// Finite chart restrictions in operand order, including any prepared probe.
     carriers: Vec<RegionCarrier>,
+    /// Length of the leading first-operand slice in the carrier table.
     first_carrier_count: usize,
+    /// Candidate count before pruning, including diagonal self pairs for unary regularization.
     authored_carrier_pair_count: usize,
+    /// Scheduled carrier indices and their prepared intersection kernels.
     pairs: Vec<RegionCarrierPair>,
-    // Authored compound fills select from global signed winding. This rule
-    // belongs to unary construction and is absent from published regions.
+    /// Unary compound-fill rule selecting material from global signed winding.
     regularization_fill_rule: Option<FillRule>,
+    /// Cached strict line-image recognition used during straight-fragment reconstruction.
     strict_line_image_only: OnceLock<bool>,
+    /// Lazy envelope caches indexed by first or second operand.
     operand_bounds: [OnceLock<Box<RegionOperandBounds>>; 2],
 }
 
+/// Successive refinement step counts for strict carrier and operand boxes in the broad phase.
 const CARRIER_BOUND_REFINEMENTS: [usize; 10] = [0, 2, 4, 8, 16, 32, 64, 128, 256, 512];
 
+/// Union of an operand’s carrier envelopes, built on demand while classifying fragments.
 #[derive(Debug, Default)]
 struct RegionOperandBounds {
+    /// Each initialized cell holds the union at that level, or None for an empty operand. An undecided union leaves the cell unset.
     refinements: [OnceLock<Option<Aabb2>>; CARRIER_BOUND_REFINEMENTS.len()],
     /// Whether every carrier of this operand has an exact level-zero
     /// envelope that refinement cannot tighten.
@@ -364,35 +406,58 @@ impl RegionPairResult {
     }
 }
 
+/// One cut in a carrier chart before its boundary is split into fragments.
 #[derive(Clone, Debug)]
 struct CarrierEvent {
+    /// Exact chart parameter at the cut. Distinct parameters can map to the same point.
     parameter: CurveParameter2,
+    /// Arrangement vertex owning the cut when its incidence has been established.
     topology_vertex: Option<usize>,
 }
 
+/// Decided location of a contact parameter relative to the carrier’s finite domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CarrierParameterLocation {
+    /// The candidate lies outside the retained restriction.
     Outside,
-    Endpoint(BezierEndpoint),
+    /// The contact reuses a retained endpoint in source parameter order.
+    Endpoint(
+        /// Start or end of the carrier range, independent of boundary traversal.
+        BezierEndpoint,
+    ),
+    /// The contact lies strictly between the range endpoints.
     Interior,
 }
 
+/// Incidence linking two chart parameters to one arrangement vertex during event reconciliation.
 #[derive(Clone, Debug)]
 struct ContactVertex {
+    /// Representative point when retained. A match can reuse an existing point via its vertex.
     point: Option<CurvePoint2>,
+    /// Vertex assigned or merged during contact reconciliation.
     topology_vertex: usize,
+    /// Indices of the supports interpreting the two parameter slots.
     carrier_indices: [usize; 2],
+    /// Retained witnesses in corresponding carrier order, including both slots of a self-contact.
     parameters: [CurveParameter2; 2],
 }
 
+/// Two parameter ranges for a shared span and the vertices used to find its split fragments.
 #[derive(Clone, Debug)]
 struct CarrierOverlap {
+    /// Carrier supplying the first range.
     first_carrier_index: usize,
+    /// Carrier supplying the second range, possibly the same carrier for a self-overlap.
     second_carrier_index: usize,
+    /// Selected first-side parameter interval after clipping.
     first_range: CurveParameterRange2,
+    /// Corresponding second-side interval after clipping.
     second_range: CurveParameterRange2,
+    /// Topology vertices at the two ends of the first range.
     first_endpoint_vertices: [usize; 2],
+    /// Topology vertices at the corresponding ends of the second range.
     second_endpoint_vertices: [usize; 2],
+    /// Relative traversal of the two coincident spans.
     orientation: CurveOverlapOrientation2,
 }
 
@@ -407,6 +472,7 @@ impl CarrierOverlap {
         }
     }
 
+    /// Apply a vertex merge to both ends of both overlap ranges, including repeated occurrences.
     fn replace_topology_vertex(&mut self, from: usize, to: usize) {
         for vertex in self
             .first_endpoint_vertices
@@ -1547,7 +1613,11 @@ impl CurveRegionBooleanResults2 {
 }
 
 impl CurveRegion2 {
-    /// Computes one exact regularized Boolean immediately.
+    /// Combine the filled sets using the selected regularized Boolean. Difference
+    /// subtracts `other` from `self`. Empty geometry is a successful result.
+    /// The default policy is strict. Inside [`crate::provisional`], the enclosing
+    /// evaluation reports whether the computation consumed approximate evidence.
+    /// Unresolved topology or incompatible retained evidence can block completion.
     pub fn boolean_region(
         &self,
         other: &Self,
@@ -1569,6 +1639,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Apply the replay-validated empty or equal-operand identities when available.
+    /// Otherwise regularize both operands and select the result from their arrangement.
     pub(crate) fn boolean_region_raw(
         &self,
         other: &Self,
@@ -1589,8 +1661,10 @@ impl CurveRegion2 {
             .build_boolean_region(operation, None)
     }
 
-    /// Computes all four exact regularized Booleans immediately while sharing
-    /// intersection and split-topology work within this call.
+    /// Compute union, intersection, first-minus-second difference and symmetric
+    /// difference of the regularized operands. Nontrivial results share a single
+    /// arrangement. A preparation or topology error fails the batch.
+    /// The active evaluation scope determines certainty as for [`Self::boolean_region`].
     pub fn boolean_regions(
         &self,
         other: &Self,
@@ -1608,6 +1682,8 @@ impl CurveRegion2 {
         resolve_certified_operation(policy, |attempt| self.boolean_regions_raw(other, attempt))
     }
 
+    /// Regularize both operands before checking empty and structurally identical cases.
+    /// Those cases bypass splitting and record zero topology work.
     pub(crate) fn boolean_regions_raw(
         &self,
         other: &Self,
@@ -1954,6 +2030,8 @@ mod pair_kernels;
 mod regularization;
 
 impl<'a> CurveRegionBooleanContext<'a> {
+    /// Prepare one nonempty loop as the boundary for a parity probe. An absent
+    /// or empty loop is invalid. No cross-operand pairs are scheduled here.
     fn try_new_retained_loop(
         region: &'a CurveRegion2,
         loop_index: usize,
@@ -2001,6 +2079,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Build both filled-side carrier tables and schedule cross-operand pairs under
+    /// this policy. Propagate preparation failures before returning the context.
     fn try_new(
         first: &'a CurveRegion2,
         second: &'a CurveRegion2,
@@ -2044,6 +2124,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Pair the supplied open-curve spans with a region boundary, retaining their
+    /// source indices. This query needs carrier incidence without filled-side labels.
     pub(crate) fn try_new_curve_boundary(
         source_spans: &[(usize, &crate::curve::CurveSourceSpan2)],
         region: &'a CurveRegion2,
@@ -2096,6 +2178,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Prepare self and within-region pairs for regularization after removing
+    /// finite retracings proved to contribute zero signed winding.
     fn try_new_unary(region: &'a CurveRegion2, policy: &'a CurveContext) -> ExactCurveResult<Self> {
         let mut rational_quadratic_area_cache = RationalQuadraticAreaIntegralCache::default();
         let mut carriers = build_region_carriers(
@@ -2129,6 +2213,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Intersect the probe with this context’s boundary carriers. An optional
+    /// source parameter identifies the carrier used to construct the probe end.
     fn intersect_algebraic_probe_boundary(
         &self,
         probe: crate::BezierAlgebraicChord2,
@@ -2142,6 +2228,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )
     }
 
+    /// Make the probe the first carrier and retain each boundary chart as a second-operand
+    /// carrier. A strictly transverse Bézier endpoint can supply known incidence.
+    /// The report retains pair blockers and clips contacts to the finite charts.
     fn intersect_algebraic_probe_carriers(
         &self,
         probe: crate::BezierAlgebraicChord2,
@@ -2253,6 +2342,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         .build_intersection_evidence()
     }
 
+    /// Clip contacts and overlaps to both carrier domains and publish each reported
+    /// chart once. Pair-local blockers remain in the report. A failed pair query,
+    /// range decision or chart reconstruction returns its error before publication.
     pub(crate) fn build_intersection_evidence(
         &self,
     ) -> ExactCurveResult<CurveRegionIntersectionResult2> {
@@ -3868,6 +3960,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
     }
 
+    /// Cache whether every carrier is a represented chord or a Bézier span with a
+    /// strict line-image certificate. Other supports use general reconstruction.
     fn strict_line_image_only(&self) -> bool {
         *self.data.strict_line_image_only.get_or_init(|| {
             self.data
@@ -4177,11 +4271,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
             .map_err(|cause| self.invalid(0, cause))
     }
 
+    /// Attribute a kernel error to its Boolean carrier, retaining typed projection blockers.
     fn invalid(&self, carrier_index: usize, cause: CurveError) -> ExactCurveError {
         let carrier = &self.data.carriers[carrier_index];
         ExactCurveError::invalid(CurveOperation2::Boolean, carrier.family, cause)
     }
 
+    /// Report a single carrier whose unresolved predicate prevents Boolean reconstruction.
     fn blocked(&self, carrier_index: usize, reason: UncertaintyReason) -> ExactCurveError {
         let carrier = &self.data.carriers[carrier_index];
         ExactCurveError::blocked(CurveOperation2::Boolean, carrier.family, reason)

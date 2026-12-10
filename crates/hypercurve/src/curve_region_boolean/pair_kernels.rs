@@ -43,12 +43,31 @@ fn native_pair_fallback_preserves_resource_and_validation_errors() {
             context.optional_pair_decision::<bool>(pair, Classification::Uncertain(reason)),
             Err(context.blocked_pair(pair, reason))
         );
+        assert_eq!(
+            context.optional_carrier_predicate::<bool>(
+                pair,
+                pair.first_carrier_index,
+                Err(CurveError::UncertainFiniteCurveProjection { reason }),
+            ),
+            Err(context.blocked_pair(pair, reason))
+        );
         let refusal = error(reason);
         assert_eq!(
             optional_native_pair::<()>(Err(refusal.clone())),
             Err(refusal)
         );
     }
+    assert_eq!(
+        context.optional_carrier_predicate::<bool>(
+            pair,
+            pair.first_carrier_index,
+            Err(CurveError::IncompatiblePredicatePolicy),
+        ),
+        Err(context.invalid(
+            pair.first_carrier_index,
+            CurveError::IncompatiblePredicatePolicy
+        ))
+    );
     let invalid = ExactCurveError::invalid(
         CurveOperation2::Intersection,
         CurveFamily2::Line,
@@ -258,6 +277,27 @@ impl<'a> CurveRegionBooleanContext<'a> {
             Classification::Decided(value) => Ok(Some(value)),
             Classification::Uncertain(_) => Ok(None),
         }
+    }
+
+    /// Read an optional carrier predicate in its owning pair. Both the projection error
+    /// channel and the classification can carry a refusal. Other projection errors
+    /// identify the offending carrier and keep their original blocking or invalid status.
+    fn optional_carrier_predicate<T>(
+        &self,
+        pair: &RegionCarrierPair,
+        carrier_index: usize,
+        result: CurveResult<Classification<T>>,
+    ) -> ExactCurveResult<Option<T>> {
+        let decision = match result {
+            Ok(decision) => decision,
+            Err(cause) => match self.invalid(carrier_index, cause) {
+                ExactCurveError::Blocked(blocker) if blocker.reason().is_resource_failure() => {
+                    Classification::Uncertain(blocker.reason())
+                }
+                error => return Err(error),
+            },
+        };
+        self.optional_pair_decision(pair, decision)
     }
 
     /// Try the retained line image of a rational parallel over its exact finite trim.
@@ -1855,8 +1895,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Finds a chord endpoint that exactly equals an endpoint of a carrier from
     /// the other operand, returning that carrier parameter and the contact.
-    /// Equality is decided coordinate by coordinate under STRICT; the contact
+    /// Equality is decided coordinate by coordinate under the strict counterpart. The contact
     /// makes no transversality claim, leaving local topology to the arrangement.
+    /// A resource refusal during evaluation, comparison or inversion blocks the pair.
     pub(super) fn cross_operand_chord_endpoint_contact(
         &self,
         pair: &RegionCarrierPair,
@@ -1867,7 +1908,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let strict = self.data.policy.strict_counterpart();
         let other = &self.data.carriers[other_index];
         for parameter in [&other.start, &other.end] {
-            let Some(point) = exact_carrier_point(other, parameter, &self.data.policy) else {
+            let Some(scalar) = parameter.scalar() else {
+                continue;
+            };
+            let Some(Some(point)) = optional_native_pair(self.optional_carrier_predicate(
+                pair,
+                other_index,
+                other.geometry.point_at(scalar, &self.data.policy),
+            ))?
+            else {
                 continue;
             };
             for chord_end in [chord.start(), chord.end()] {
@@ -1875,18 +1924,25 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     continue;
                 };
                 let equal = |left: &Real, right: &Real| {
-                    strict.strict_predicate_pass(|| {
+                    let matches = strict.strict_predicate_pass(|| {
                         crate::classify::compare_reals(left, right, &strict)
                             == Some(std::cmp::Ordering::Equal)
-                    })
+                    });
+                    self.optional_pair_decision(pair, Classification::Decided(matches))
                 };
-                if !equal(point.x(), end.x()) || !equal(point.y(), end.y()) {
+                if equal(point.x(), end.x())? != Some(true)
+                    || equal(point.y(), end.y())? != Some(true)
+                {
                     continue;
                 }
                 let shared = CurvePoint2::from(end.clone());
-                let Classification::Decided(Some(chord_parameter)) = chord
-                    .parameter_at_certified_point(shared.clone(), &self.data.policy)
-                    .map_err(|cause| self.invalid(chord_index, cause))?
+                let Some(chord_parameter) = self
+                    .optional_carrier_predicate(
+                        pair,
+                        chord_index,
+                        chord.parameter_at_certified_point(shared.clone(), &self.data.policy),
+                    )?
+                    .flatten()
                 else {
                     continue;
                 };
@@ -1909,7 +1965,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 )));
             }
         }
-        Ok(None)
+        self.optional_pair_decision(pair, Classification::Decided(None))
+            .map(Option::flatten)
     }
 
     /// Intersect a finite retained chord with the selected range of an analytic

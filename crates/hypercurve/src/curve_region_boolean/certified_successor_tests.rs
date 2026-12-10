@@ -3447,6 +3447,59 @@ fn chord_parallel_support_refusal_is_terminal_for_pair_discovery() {
     }
 }
 
+/// An independently authored chord shares the far endpoint of the horizontal span.
+/// A refused comparison cannot establish ownership. A new attempt recovers both charts.
+#[test]
+fn cross_operand_chord_endpoint_preserves_refusal_and_retries() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(2, 1).into(), pt!(2, 0).into(), &policy)
+                .unwrap(),
+        );
+        let parallel = BezierParallel2::from_source(
+            crate::BezierParallelSource2::Quadratic(QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(1, 0),
+                pt!(2, 0),
+            )),
+            Real::zero(),
+        );
+        let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
+        let context = chord_parallel_context(
+            &operands,
+            chord.clone(),
+            parallel,
+            CurveParameterRange2::unit(),
+            policy,
+        );
+        let pair = &context.data.pairs[0];
+        let discover = || context.cross_operand_chord_endpoint_contact(pair, &chord, 0, 1);
+        let refused = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                discover().unwrap_err(),
+                context.blocked_pair(pair, UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let (parameter, contact) = discover().unwrap().unwrap();
+        assert_eq!(parameter, context.data.carriers[1].end);
+        assert_eq!(contact.second_parameter, parameter);
+        assert_eq!(
+            contact
+                .point
+                .unwrap()
+                .same_point(&pt!(2, 0).into(), &policy),
+            Classification::Decided(true)
+        );
+        let evidence = context.build_intersection_evidence().unwrap();
+        assert!(evidence.is_complete());
+        assert_eq!(evidence.contacts().len(), 1);
+        assert_chord_parallel_evidence_replays(&evidence, &policy);
+    }
+}
+
 /// A rational image of a zero offset crosses the finite chord at (1, 0). Neither
 /// the rational kernel nor its Boolean consumer may publish that contact after
 /// the enclosing operation has been refused work. A fresh scope can replay it.

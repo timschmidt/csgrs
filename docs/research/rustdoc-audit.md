@@ -45763,16 +45763,71 @@ properties. Both host Hypersolve harnesses passed, with 131 properties and
 and fuzz formatting, all 17 inventory tests and the 115 integration-file
 digests passed under the owner's full-check waiver.
 
+## Shared chord endpoints and Boolean report provenance (10 December 2026)
+
+On `3cd095a49`, a vertical finite chord ending at (2, 0) shared the far endpoint
+of an independently authored horizontal zero-offset quadratic. With a refused
+root refinement the Boolean endpoint recognizer returned `Ok(None)`. This
+allowed a different intersection proof to run after the work limit had been
+reached. The regression failed at that return on the original revision.
+
+Traced scalar endpoint evaluation, strict coordinate comparisons, finite chord
+parameter selection and transfer of the owned endpoint into the rational pair
+kernel in `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`.
+Under both policies the new test requires a typed Boolean blocker naming both
+carriers, then retries the same prepared context and evaluates the contact in
+both charts. The predicate boundary also has direct witnesses for work and
+storage refusals in the projection error channel and incompatible policy replay.
+This addresses the cross-operand endpoint path under P6, P14, P17 and P20.
+
+Reviewed the report carriers, contact, overlap and blocker storage, batch
+counts, prepared context, operand envelopes, event and shared-vertex records
+in `crates/hypercurve/src/curve_region_boolean.rs`. Traced them through loop,
+curve/boundary, unary and probe preparation, report publication and the
+operand-box union in `crates/hypercurve/src/curve_region_boolean/fragment_location.rs`.
+A report references the prepared chart. Within an arrangement, two parameters
+on the same carrier can identify one vertex, and a self-overlap retains two
+ranges. The operand cache distinguishes an empty operand from an undecided
+envelope calculation. Public Boolean docs now identify scope-dependent certainty,
+difference operand order, empty success and batch failure.
+
+Reviewed five properties in `crates/hypersolve/tests/residual_props.rs` from
+projected point-on-circle through internal and external circle tangency.
+A shifted concentric center has signed residuals equal to the negatives of
+its two in-plane displacements. A vertical perturbation of an external
+tangency adds the square of that displacement to the contact equation.
+Reviewed nine cases in `crates/hypersolve/tests/smoke.rs` from planar arc-line
+tangency through oriented-angle diagnostics. The radius mismatch retains
+the exact squared excess 11. Scaled 3–4–5 directions, reversed right angles
+and a 45-degree turn now check each cleared equality and normalized signed
+guard against independent integer values.
+
+The all-feature private Hypercurve inventory emitted 14,808 named items and
+tuple fields. Undocumented declarations fell from 4,527 to 4,449. The pair
+kernel module and all 31 emitted functions have attached prose. Separate
+undocumented rows comprise 70 authored trait implementation members, 295
+named re-exports and 1,701 derived trait members. The repository scope
+scan read all 4,651 tracked paths, including 3,057 Rust files. These counts
+measure emitted declarations and file availability only.
+
+All three focused Boolean tests passed with dispatch tracing, as did the
+60 curve-intersection tests and 39 region Boolean tests. Both Hypersolve
+harnesses passed all 131 properties and 218 smoke tests. Workspace formatting,
+the two-crate all-feature Clippy library and test checks, private HTML docs
+with warnings denied, and all 17 inventory tests passed. Inspected the rendered
+public Boolean contract, carrier provenance, endpoint location and private
+predicate boundary. The owner waived the full workflow matrix for this session.
+
 ## Next work
 
-Continue the generated residual harness at the identity-workplane projected point-on-circle property.
-Continue the smoke harness at the planar arc-line tangency fixtures and reconcile
+Continue the generated residual harness at the counterclockwise minor-arc incidence property.
+Continue the smoke harness at the planar midpoint fixtures and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace cross-operand chord endpoint recognition, retained tangent-line
+parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, retained tangent-line
 and frame import in the recursive rational system, the conic parameter inverse in the
 parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.

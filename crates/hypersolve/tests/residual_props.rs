@@ -3904,6 +3904,7 @@ proptest! {
         );
     }
 
+    /// Vary the plane translation and point height while retaining the same exact radial incidence.
     #[test]
     fn sketch_projected_point_on_circle_rows_replay_identity_workplane_points(
         ox in -4_i16..=4,
@@ -3962,6 +3963,7 @@ proptest! {
         prop_assert_eq!(forms.forms[2].residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
     }
 
+    /// Check both signed in-plane center differences independently of the spatial point height.
     #[test]
     fn sketch_projected_point_concentric_rows_match_identity_workplane_centers(
         ox in -4_i16..=4,
@@ -4044,6 +4046,11 @@ proptest! {
         prop_assert!(x_zero);
         prop_assert!(y_zero);
         if dx != 0 || dy != 0 {
+            for (row, delta) in certification.rows[4..6].iter().zip([dx, dy]) {
+                prop_assert_eq!(row.signed_residual.as_ref(), Some(&Real::from(-delta)));
+                prop_assert_eq!(row.status.is_certified_violation(), delta != 0);
+                prop_assert_eq!(row.status.is_certified_satisfied(), delta == 0);
+            }
             prop_assert!(!certification.all_satisfied());
         }
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
@@ -4291,6 +4298,7 @@ proptest! {
                 certification.rows[7].status,
                 CertifiedCandidateStatus::CertifiedViolation { .. }
             );
+            prop_assert_eq!(certification.rows[7].signed_residual.as_ref(), Some(&Real::from(vertical.pow(2))));
             prop_assert!(bad_violated);
         }
         for (forms, count) in [(external_forms, 3), (internal_forms, 4)] {

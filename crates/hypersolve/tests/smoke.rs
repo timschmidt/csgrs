@@ -3972,6 +3972,7 @@ fn sketch_arc_line_tangent_rejects_inconsistent_arc_radius() {
     );
 
     assert_eq!(lowered.rows.len(), 6);
+    assert_eq!(certification.rows[0].signed_residual, Some(real(11)));
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
@@ -3982,6 +3983,7 @@ fn sketch_arc_line_tangent_rejects_inconsistent_arc_radius() {
     ));
 }
 
+/// Scaled 3–4–5 directions preserve the acute angle. A right angle violates the cleared cosine equation.
 #[test]
 fn sketch_equal_angle_relations_lower_to_exact_squared_cosine_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4028,6 +4030,14 @@ fn sketch_equal_angle_relations_lower_to_exact_squared_cosine_rows() {
         row.strategy == Some(SketchResidualStrategy::SquaredCosineAngleEquality)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
+    // The first pair has dot product 15. Its scaled copy has dot product 60.
+    // Against perpendicular directions the surviving squared term is 15² × 25².
+    // Certification negates the nonnegative dot product and positive length guards.
+    let expected = [0, -900, -25, -25, -100, -100, 140625, 0, -25, -25, -25, -25];
+    assert_eq!(certification.rows.len(), expected.len());
+    for (row, value) in certification.rows.iter().zip(expected) {
+        assert_eq!(row.signed_residual, Some(real(value)));
+    }
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -4038,6 +4048,7 @@ fn sketch_equal_angle_relations_lower_to_exact_squared_cosine_rows() {
     ));
 }
 
+/// Replay the determinant and dot product for a quarter turn, its reversal and an unequal acute turn.
 #[test]
 fn sketch_oriented_angle_relations_lower_to_exact_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4096,6 +4107,14 @@ fn sketch_oriented_angle_relations_lower_to_exact_branch_rows() {
         row.strategy == Some(SketchResidualStrategy::OrientedAngleEquality)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
+    // The initial turn has angle vector (0, 16). The compared turns have
+    // vectors (0, 36), (0, -36) and (16, 16), respectively.
+    // The strictly positive branch guard has a negated signed residual.
+    let expected = [0, -576, 0, 576, -256, -256];
+    assert_eq!(certification.rows.len(), expected.len());
+    for (row, value) in certification.rows.iter().zip(expected) {
+        assert_eq!(row.signed_residual, Some(real(value)));
+    }
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -4126,6 +4145,7 @@ fn sketch_oriented_angle_relations_lower_to_exact_branch_rows() {
     }));
 }
 
+/// Unsigned angle lowering names the first missing or nonplanar line and emits no solver constraint.
 #[test]
 fn sketch_equal_angle_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4164,6 +4184,7 @@ fn sketch_equal_angle_relations_report_stale_wrong_and_non_2d_inputs() {
     );
 }
 
+/// A missing line, point handle or spatial endpoint prevents both oriented-angle proof rows.
 #[test]
 fn sketch_oriented_angle_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
