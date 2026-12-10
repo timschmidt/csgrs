@@ -45672,17 +45672,109 @@ separate obligations.
 
 The default build emitted 37 glob re-exports and the all-feature build emitted 38, including the parallel batch export. Neither build emitted a public underscore import. Source review still needs to cover imports absent from these inventories.
 
+## Resource refusals in chord incidence and Boolean discovery (10 December 2026)
+
+On `1aa8e9a3c`, a zero-distance quadratic parallel represented the segment
+from (0, 0) to (2, 0). The finite vertical chord through (1, 0) crossed it
+once. After a refused root refinement, the rational kernel reported
+`BudgetExhausted`. The Boolean adapter returned a successful pair record
+with that reason in its blocker list. Its parallel caller could discard the
+record and continue discovery. The new regression failed at the adapter
+boundary on the original revision.
+
+Reviewed the strict rational component, retained incidence, represented-line
+fallback and analytic intersection in `algebraic_chord_parallel_pair_result`.
+The rational and affine-line adapters now return a typed refusal before
+another specialization can run. The optional conic endpoint certificate
+also preserves a work or storage refusal. It still declines when the owned
+endpoint cannot account for all roots. The regressions cover the single
+crossing, a two-contact quadratic arch and an owned conic endpoint, including
+fresh attempts on the same inputs under both policies. The single-crossing
+fixture evaluates both sides of the returned Boolean contact. These are
+finite-range P6, P14, P17, P19 and P20 witnesses.
+
+Traced the assembly of point and overlap evidence into the Boolean carrier
+ranges, including operand order, closed endpoints, correspondence restriction
+and the material-side truth table. Documented native arc, affine chord,
+cusp-circle and adjacent parallel specializations in `pair_kernels.rs`.
+Source-level review of the full dispatch tree and nested resource paths
+remains open.
+
+Reviewed four identity-workplane properties in `crates/hypersolve/tests/residual_props.rs` from point
+distance through point-to-line radius equality. The two mismatched radii now
+require the actual certified violation and signed residual, including the
+squared projected line length in the point-to-line equation. In the smoke
+harness, reviewed the planar line-orientation, same-direction and tangent
+cases through stale handles, wrong families and nonplanar tangent inputs.
+
+Reviewed `crates/hypergraphics/src/backend.rs`, `crates/hypergraphics/src/error.rs`,
+`crates/hypergraphics/src/geometry.rs`, `crates/hypergraphics/src/render.rs` and
+`crates/hypergraphics/tests/dispatch_trace.rs`. Traced the upload layout and
+shader bindings through the Hypermesh UI caller. The CPU narrowing fixture
+covers both signs of underflow, finite binary32 limits, overflow and nonfinite
+input. A counterclockwise XY triangle has negative tetrahedron determinant
+for an eye above its plane. The near-coplanar trace fixture now checks the
+independently calculated determinant sign and certified receipt. Reviewed
+the direct-to-cached plane transition, index collisions, clone sharing,
+mutation invalidation and the distinction between a zero determinant and a
+unique supporting plane. The README previously described every returned triangle
+classification as certified or unknown. It now explains how to inspect the
+receipt on a terminal zero. The README harness and runnable square example
+in `crates/hypergraphics/tests/readme.rs` and `crates/hypergraphics/examples/readme_quickstart.rs`
+were checked against `crates/hypergraphics/README.md`. Reviewed the shared-cache
+and collision workloads in `crates/hypergraphics/benches/graphics.rs`. Reviewed
+`crates/hypergraphics/fuzz/fuzz_targets/scene_invariants.rs` with its separate
+manifest. The exact translated triangle has a negative orientation before a
+vertex is raised. Raising its first vertex places it exactly at the query.
+Raising either of the others preserves the negative sign.
+
+All-feature private Rustdoc JSON emitted 30 documented functions and the
+documented module in the Boolean pair kernel, and five documented functions
+and the documented module in the chord/rational kernel. Hypercurve emitted
+14,807 named items and tuple fields with 4,527 outstanding declaration gaps.
+
+In Hypergraphics, the all-feature host inventory has attached prose on all
+274 declarations and all ten authored trait implementation members. The
+renderer-only configuration has prose on all 123 declarations and both authored
+trait members. The remaining rows in these artifacts are 38 re-exports and
+47 derived members with all features, and nine re-exports and 25 derived
+members with default features disabled. The binding targets include types
+from Hyperlattice, Hyperlimit, Hyperreal and Hypertri. These are library
+inventories for the two specified configurations.
+
+Both graphics feature configurations passed their tests. With all features,
+the terminal-height fixture returned strict unknown, qualified coplanarity on
+a reused plane, then strict unknown again. The Criterion expansion supplied two undocumented functions. The bench now
+documents the group and entry point directly. Private JSON for the bench,
+generated with the dependencies from its Cargo rustc command, showed both
+gaps before and all six declarations documented afterward. The expanded
+call sequences and listed workloads matched, and all seven workloads
+completed in test mode.
+The separate fuzz executable passed 384 fixed inputs crossing all eight X
+translations, eight Y translations, two policies and three vertex edits.
+The graphics checks exercised CPU contracts without a live GL context.
+
+The host chord filter passed 146 tests with dispatch tracing. Its one ignored
+case is an opt-in release benchmark. All 112 downstream tests passed across
+the analytic parallel region, curve intersection and region Boolean suites. The seven focused conic and chord tests
+also passed on WASI Preview 1, as did twelve projected-point Hypersolve
+properties. Both host Hypersolve harnesses passed, with 131 properties and
+218 smoke tests. Private docs with warnings denied, scoped Clippy, workspace
+and fuzz formatting, all 17 inventory tests and the 115 integration-file
+digests passed under the owner's full-check waiver.
+
 ## Next work
 
-Continue the generated residual harness at the identity-workplane projected distance property.
-Continue the smoke harness at the line orientation fixtures and reconcile
+Continue the generated residual harness at the identity-workplane projected point-on-circle property.
+Continue the smoke harness at the planar arc-line tangency fixtures and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Continue `algebraic_chord_parallel_pair_result` at its strict rational-component
-probe, represented-line fallback and full analytic intersection. Trace the optional recursive support-line and tangent-cross helpers,
+parallel-pair kernels. Trace cross-operand chord endpoint recognition, retained tangent-line
+and frame import in the recursive rational system, the conic parameter inverse in the
+parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
@@ -45691,7 +45783,8 @@ circle-incidence multiplicity and tangent proofs. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Follow other consumers
-of PCB geometry as their owning modules are audited.
+of PCB geometry as their owning modules are audited. Review GPU resource release on
+partial initialization and application exit in the Hypermesh UI consumer.
 
 Reconcile the remaining Hypersolve source, fixture, build and support obligations with the current file inventory and earlier grouped reviews.
 Consult existing whole-file records before selecting the next batch, and maintain
