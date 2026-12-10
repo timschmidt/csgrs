@@ -3604,6 +3604,8 @@ proptest! {
         );
     }
 
+    /// Require the unit-frame and squared-distance rows to certify |u| for a horizontal
+    /// displacement u, independently of the two points’ separation in z.
     #[test]
     fn sketch_projected_distance_identity_workplane_ignores_normal_displacement(
         ax in -16_i16..=16,
@@ -3650,6 +3652,8 @@ proptest! {
         );
     }
 
+    /// Translate two copies of an XY displacement and give their four endpoints independent
+    /// heights. Both the lowered comparison and its named squared-distance proof must exist.
     #[test]
     fn sketch_projected_equal_point_point_distances3_identity_workplane_ignores_normal_offsets(
         ax in -12_i16..=12,
@@ -3712,6 +3716,8 @@ proptest! {
         );
     }
 
+    /// Project a point pair one radius apart in either x direction. Check the arc equality
+    /// and the signed residual obtained when the comparison circle has a larger radius.
     #[test]
     fn sketch_projected_point_radius_equality_identity_workplane_matches_arc_radius(
         sx in -12_i16..=12,
@@ -3782,6 +3788,10 @@ proptest! {
         );
         prop_assert!(unit_zero);
         prop_assert!(valid_zero);
+        let excess = (radius + bad_delta).pow(2) - radius.pow(2);
+        let bad_row = &certification.rows[3];
+        prop_assert_eq!(bad_row.signed_residual.as_ref(), Some(&Real::from(-excess)));
+        prop_assert!(bad_row.status.is_certified_violation());
         prop_assert!(!certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
         prop_assert_eq!(forms.forms.len(), 2);
@@ -3881,6 +3891,10 @@ proptest! {
         );
         prop_assert!(unit_zero);
         prop_assert!(valid_zero);
+        let excess = (radius + bad_delta).pow(2) - radius.pow(2);
+        let bad_row = &certification.rows[4];
+        prop_assert_eq!(bad_row.signed_residual.as_ref(), Some(&Real::from(-excess * line_dx.pow(2))));
+        prop_assert!(bad_row.status.is_certified_violation());
         prop_assert!(!certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
         prop_assert_eq!(forms.forms.len(), 3);

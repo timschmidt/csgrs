@@ -3376,6 +3376,8 @@ fn sketch_line_orientation_relations_lower_to_exact_dot_and_cross_rows() {
     ));
 }
 
+/// A missing line handle and a point used as a line each leave a distinct diagnostic
+/// and contribute no parallel or perpendicular residual.
 #[test]
 fn sketch_line_orientation_relations_report_stale_and_wrong_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -3461,6 +3463,8 @@ fn sketch_same_direction_relations_lower_to_parallel_and_orientation_rows() {
     ));
 }
 
+/// Reject a missing second line and a point in its place before emitting the cross
+/// product or orientation guard.
 #[test]
 fn sketch_same_direction_relations_report_stale_and_wrong_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -3544,6 +3548,8 @@ fn sketch_tangent_same_direction_relations_lower_to_g1_predicate_rows() {
     ));
 }
 
+/// Trace the missing line, wrong carrier and malformed planar segment to their handles.
+/// Only the valid self-tangent control generates its two rows.
 #[test]
 fn sketch_tangent_same_direction_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
