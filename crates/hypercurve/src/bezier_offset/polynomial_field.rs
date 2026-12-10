@@ -4,6 +4,8 @@ use super::*;
 use crate::selected_field::{self as field, Field, Value};
 use crate::selected_scalar::SelectedScalar2;
 
+/// Embed an exact value as a constant or import the axis of a certified native
+/// base root. The latter keeps the polynomial and its root selection together.
 pub(crate) fn selected_field_bezier(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -36,6 +38,9 @@ pub(crate) fn selected_field_bezier(
     }
 }
 
+/// Import both coordinates of a selected fiber into one field. Validate the
+/// source policy before reusing the shared pair. A failed cold import leaves
+/// the slot available for retry, and concurrent successful imports share its winner.
 pub(crate) fn selected_field_fiber(
     parameter: &BezierAlgebraicSelectedFiberParameter2,
     policy: &CurveContext,
@@ -67,6 +72,9 @@ pub(crate) fn selected_field_fiber(
         .clone())
 }
 
+/// Specialize the defining equation at the selected base root. A known fiber
+/// coordinate is constant over that base. Otherwise select the fiber generator
+/// in its open isolating interval and lift the base coordinate alongside it.
 fn import_selected_field_fiber(
     parameter: &BezierAlgebraicSelectedFiberParameter2,
     policy: &CurveContext,
@@ -105,6 +113,9 @@ fn import_selected_field_fiber(
     Ok([selected.lift(&x)?, selected.generator()?])
 }
 
+/// Import a scalar under the strict counterpart of the requested policy.
+/// Keep the selected fiber dependency or check the projective division in its
+/// field. A projective parameter without a quotient requires native promotion.
 pub(crate) fn selected_field_scalar(
     parameter: &SelectedScalar2,
     policy: &CurveContext,
@@ -134,6 +145,9 @@ pub(crate) fn selected_field_scalar(
     }
 }
 
+/// Pull the rational form back to its source point. Evaluate polynomial points
+/// in their field and selected chord displacements at their retained coordinates.
+/// Selected chord pairs first try the recursive quotient before importing coordinates.
 pub(crate) fn selected_field_query(
     query: &PointFormSource2,
     policy: &CurveContext,
@@ -150,11 +164,8 @@ pub(crate) fn selected_field_query(
     if let CurvePointData2::AlgebraicChordPair(point) = &pulled.source.0
         && point.uses_selected_field()
     {
-        match recursive_field_query(&pulled, policy) {
-            Ok(value) => return Ok(value),
-            Err(field::FieldError::Uncertain(reason))
-                if reason != UncertaintyReason::BudgetExhausted => {}
-            Err(error) => return Err(error),
+        if let Some(value) = optional_recursive_value(recursive_field_query(&pulled, policy))? {
+            return Ok(value);
         }
         return field::query(
             [&pulled.numerator, &pulled.denominator],
@@ -174,6 +185,20 @@ pub(crate) fn selected_field_query(
     recursive_field_query(&pulled, policy)
 }
 
+/// Retry with selected endpoint coordinates after an ordinary recursive decline.
+/// Preserve resource refusals and domain errors before attempting that construction.
+fn optional_recursive_value(result: field::Result<Value>) -> field::Result<Option<Value>> {
+    let outcome = match result {
+        Ok(value) => Classification::Decided(Some(value)),
+        Err(field::FieldError::Uncertain(reason)) => Classification::Uncertain(reason),
+        Err(error) => return Err(error),
+    };
+    field::decided(crate::policy::optional_specialization(outcome))
+}
+
+/// Import the numerator and denominator of a recursive projective form into
+/// the numerator’s field and require a decided quotient. Missing recursive
+/// evidence reports an unsupported representation.
 fn recursive_field_query(pulled: &PointFormSource2, policy: &CurveContext) -> field::Result<Value> {
     let value = field::available(field::curve(
         super::rational_form::recursive_rational_value(
@@ -189,4 +214,64 @@ fn recursive_field_query(pulled: &PointFormSource2, policy: &CurveContext) -> fi
             .import_recursive(&value.numerator)?
             .divide(&field.import_recursive(&value.denominator)?, policy)?,
     )
+}
+
+/// Exercise the boundary between recursive projective evaluation and selected coordinate construction.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    /// A storage refusal must leave the chord-pair query retryable. An ordinary decline
+    /// still permits coordinate construction and a zero denominator retains its domain error.
+    #[test]
+    fn recursive_query_storage_refusal_preserves_the_reason() {
+        for reason in [
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            let result = optional_recursive_value(Err(field::FieldError::Uncertain(reason)));
+            assert!(matches!(result, Err(field::FieldError::Uncertain(r)) if r == reason));
+        }
+        assert!(
+            optional_recursive_value(Err(field::FieldError::Uncertain(
+                UncertaintyReason::Unsupported
+            )))
+            .unwrap()
+            .is_none()
+        );
+        assert!(matches!(
+            optional_recursive_value(Err(field::FieldError::ZeroDenominator)),
+            Err(field::FieldError::ZeroDenominator)
+        ));
+    }
+
+    /// A reached work limit stops dispatch even when the recursive calculation can return
+    /// a retained exact value. The value remains available after the exhausted scope ends.
+    #[test]
+    fn recursive_query_cannot_publish_a_cached_value_after_exhaustion() {
+        let policy = CurveContext::STRICT;
+        let value = selected_field_bezier(&BezierParameter2::Exact(Real::one()), &policy).unwrap();
+        let stopped = with_budget(WorkBudget::ZERO, || {
+            let denial = consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(denial.limit(), 0);
+            for attempt in [
+                Ok(value.clone()),
+                Err(field::FieldError::Uncertain(UncertaintyReason::Unsupported)),
+            ] {
+                assert!(matches!(
+                    optional_recursive_value(attempt),
+                    Err(field::FieldError::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            }
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let retained = optional_recursive_value(Ok(value)).unwrap().unwrap();
+        assert_eq!(
+            field::decided(retained.sign(&policy).unwrap()).unwrap(),
+            RealSign::Positive
+        );
+    }
 }

@@ -3,31 +3,52 @@
 use super::*;
 use crate::curve::CurveSourceSpan2;
 
+/// One pole-free rational fragment whose substitution vanishes identically in the graph equation.
 pub(super) struct Span<'a> {
+    /// Original fragment and its chart back to the rational operand.
     pub(super) span: &'a CurveSourceSpan2,
+    /// Position of that fragment in the rational operand.
     pub(super) index: usize,
+    /// Same parameterization in the graph’s source coordinates, used for abscissa inversion.
     pub(super) rational: &'a RationalBezier2,
+    /// Admitted local parameters, which may have algebraic endpoints.
     pub(super) range: &'a CurveParameterRange2,
+    /// Represented scalar bounds containing the range for derivative-root discovery.
     pub(super) envelope: &'a CurveParameterRange2,
+    /// Substituted derivative evidence for isolated endpoint contacts.
     pub(super) section: &'a Section,
+    /// Affine form taking an original geometric point to the graph’s source abscissa.
     pub(super) source_x: &'a [Real; 3],
+    /// Whether the image similarity reverses the tangent cross sign.
     pub(super) reflected: bool,
 }
 
+/// Both directions of one monotone parameter correspondence on a selected graph branch.
 #[derive(Clone, Debug)]
 pub(crate) struct PolynomialRationalCorrespondence2 {
+    /// Selected graph, including its admitted source domain and traversal.
     branch: Curve2,
+    /// Original rational fragment used to evaluate geometric points.
     fragment: Curve2,
+    /// Rational fragment expressed in graph coordinates for the inverse-axis solve.
     rational: RationalBezier2,
+    /// Full monotone interval in the rational parameter before branch-domain clipping.
     local_range: CurveParameterRange2,
+    /// Graph abscissas at the two local endpoints, in local parameter order.
     abscissas: [CurveParameter2; 2],
+    /// Affine pullback from a point on the original fragment to its source abscissa.
     source_x: [Real; 3],
+    /// Whether the graph is the first intersection operand.
     branch_first: bool,
+    /// Oriented first-operand endpoints of the accepted overlap.
     first_range: CurveParameterRange2,
+    /// Corresponding second-operand endpoints in the same visit order.
     second_range: CurveParameterRange2,
 }
 
 impl PolynomialRationalCorrespondence2 {
+    /// Invert a graph abscissa on this monotone interval, reusing its selected endpoints.
+    /// An outside abscissa has no inverse. Multiple solutions violate the monotone chart.
     fn local_parameter(
         &self,
         x: &CurveParameter2,
@@ -73,6 +94,9 @@ impl PolynomialRationalCorrespondence2 {
         }
     }
 
+    /// Transport a finite local parameter between operands. The graph-to-fragment direction
+    /// inverts the rational abscissa. The other evaluates the original point and pulls back
+    /// its abscissa. Both directions check domains and preserve undecided comparisons.
     pub(crate) fn map_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -115,6 +139,8 @@ impl PolynomialRationalCorrespondence2 {
         }
     }
 
+    /// Intersect both retained ranges using this correspondence in both directions,
+    /// preserving the orientation and identity of surviving selected endpoints.
     pub(crate) fn clipped_ranges(
         &self,
         first: &CurveParameterRange2,
@@ -133,6 +159,7 @@ impl PolynomialRationalCorrespondence2 {
     }
 }
 
+/// Require an exact refinement comparison before ordering breaks or clipping a visit.
 fn order(
     a: &CurveParameter2,
     b: &CurveParameter2,
@@ -141,6 +168,7 @@ fn order(
     decided(a.cmp_by_refinement(b, policy))
 }
 
+/// Evaluate the source-chart affine form without requiring a scalar coordinate materialization.
 fn abscissa(
     point: &CurvePoint2,
     form: &[Real; 3],
@@ -151,11 +179,16 @@ fn abscissa(
     ))
 }
 
+/// Isolated endpoint contacts and closed common-component visits from one rational fragment.
 type Sections = (
     Vec<CurveIntersectionContact2>,
     Vec<CurveIntersectionOverlap2>,
 );
 
+/// Split a common rational support at stationary abscissas and clip each monotone visit
+/// to the selected graph. Inside a slab without branch events one interior fiber check
+/// identifies the branch. Other components may still contribute isolated endpoint hits.
+/// A constant abscissa declines this chart.
 pub(super) fn intersect(
     branch: &Curve2,
     input: Span<'_>,

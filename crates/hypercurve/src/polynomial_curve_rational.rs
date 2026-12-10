@@ -19,12 +19,18 @@ use crate::{BezierParameterPolynomial, BezierSplitFragment2, CurveFamily2, Simil
 mod overlap;
 pub(super) use overlap::PolynomialRationalCorrespondence2;
 
+/// Pullback from the geometric image to the coordinates of the defining graph.
 struct SourceChart {
+    /// Image-to-source similarity used to express rational spans in the graph coordinates.
     inverse: Option<Similarity2>,
+    /// First inverse coordinate as an affine form on points in the original image.
     x: [Real; 3],
+    /// Whether the similarity reverses orientation.
     reflected: bool,
 }
 
+/// Use the native graph or invert its rational-coefficient image similarity.
+/// A chain of rational maps or nonrational similarity coefficients declines this specialization.
 fn source_chart(branch: &crate::PolynomialCurveBranch2) -> ExactCurveResult<Option<SourceChart>> {
     if !branch.rational_maps().is_empty() {
         return Ok(None);
@@ -52,6 +58,7 @@ fn source_chart(branch: &crate::PolynomialCurveBranch2) -> ExactCurveResult<Opti
     }))
 }
 
+/// Attach the implicit-polynomial intersection context to an invalid construction.
 fn invalid(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Intersection,
@@ -60,6 +67,7 @@ fn invalid(cause: CurveError) -> ExactCurveError {
     )
 }
 
+/// Retain the reason an implicit-polynomial intersection could not be decided.
 fn blocked(reason: UncertaintyReason) -> ExactCurveError {
     ExactCurveError::blocked(
         CurveOperation2::Intersection,
@@ -68,6 +76,7 @@ fn blocked(reason: UncertaintyReason) -> ExactCurveError {
     )
 }
 
+/// Require a decided value before consuming a predicate or isolation result.
 fn decided<T>(result: CurveResult<Classification<T>>) -> ExactCurveResult<T> {
     match result.map_err(invalid)? {
         Classification::Decided(value) => Ok(value),
@@ -75,6 +84,8 @@ fn decided<T>(result: CurveResult<Classification<T>>) -> ExactCurveResult<T> {
     }
 }
 
+/// Substitute the homogeneous rational parameterization into a bivariate polynomial
+/// at the requested homogenizing degree and return its univariate power coefficients.
 fn compose(
     polynomial: &BivariatePolynomial,
     x: &[Real],
@@ -106,13 +117,19 @@ fn compose(
         .collect())
 }
 
+/// Pullback of a graph equation and its regular tangent tests to a rational parameter.
 struct Section {
+    /// Homogenized defining equation along the rational span. Its roots are candidates.
     equation: Vec<Real>,
+    /// Ordinate partial derivative along the span at the common gradient degree.
     fy: Vec<Real>,
+    /// Dot product of the substituted gradient and the rational derivative numerators.
     cross: Vec<Real>,
 }
 
 impl Section {
+    /// Substitute the curve into the equation and both partials. Use a common weight
+    /// power for the partials so the tangent sign is valid for either sign of the weight.
     fn new(equation: &BivariatePolynomial, curve: &RationalBezier2) -> ExactCurveResult<Self> {
         let basis = curve.homogeneous_power_basis().map_err(invalid)?;
         let (x, y, w) = (&basis.x_numerator, &basis.y_numerator, &basis.weight);
@@ -145,20 +162,18 @@ impl Section {
         })
     }
 
+    /// Recover the cross sign for increasing graph abscissa against increasing rational
+    /// parameter. A zero ordinate partial gives no regular graph tangent certificate.
     fn cross(
         &self,
         parameter: &CurveParameter2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Option<RealSign>> {
-        let sign = |coefficients: &[Real]| match parameter
-            .polynomial_sign(coefficients, policy)
-            .map_err(invalid)?
-        {
-            Classification::Decided(sign) => Ok(Some(sign)),
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                Err(blocked(UncertaintyReason::BudgetExhausted))
-            }
-            Classification::Uncertain(_) => Ok(None),
+        let sign = |coefficients: &[Real]| {
+            let proof = parameter
+                .polynomial_sign(coefficients, policy)
+                .map_err(invalid)?;
+            decided(Ok(crate::policy::optional_specialization(proof.map(Some))))
         };
         let Some(fy) = sign(&self.fy)? else {
             return Ok(None);
@@ -176,6 +191,7 @@ impl Section {
     }
 }
 
+/// Reverse the sign of a tangent cross product when traversal or chart orientation flips.
 fn negate(value: RealSign) -> RealSign {
     match value {
         RealSign::Positive => RealSign::Negative,
@@ -184,6 +200,8 @@ fn negate(value: RealSign) -> RealSign {
     }
 }
 
+/// Recover the graph abscissa from an original point, retaining the branch’s selected
+/// endpoint on equality and declining a point outside the branch domain.
 fn branch_parameter(
     curve: &Curve2,
     point: &CurvePoint2,
@@ -206,6 +224,8 @@ fn branch_parameter(
     Ok(Some(value))
 }
 
+/// Append a contact unless both source locations already occur as a pair.
+/// Distinct parameter visits to the same geometric point can therefore survive.
 fn append_contact(
     contacts: &mut Vec<CurveIntersectionContact2>,
     contact: CurveIntersectionContact2,
@@ -225,6 +245,10 @@ fn append_contact(
     Ok(())
 }
 
+/// Intersect a selected graph with the rational spans of the other operand under strict
+/// predicates. Check each isolated candidate against the selected graph point, and send
+/// identically vanishing substitutions to the monotone overlap solver. A missing rational
+/// span or source chart declines this specialization for the whole pair.
 pub(super) fn intersect(
     first: &Curve2,
     second: &Curve2,
@@ -387,4 +411,38 @@ pub(super) fn intersect(
             parameter_components: None,
         }),
     }))
+}
+
+/// Check tangent evidence at a regular point when the surrounding work scope stops.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    /// For F=y and C(t)=(t,t), the source tangent cross is positive.
+    /// Reusing that exact sign inside an exhausted scope must retain the refusal.
+    #[test]
+    fn tangent_sign_respects_exhaustion_and_retry() {
+        let section = Section {
+            equation: vec![Real::zero(), Real::one()],
+            fy: vec![Real::one()],
+            cross: vec![Real::one()],
+        };
+        let t = Real::zero().into();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let stopped = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert!(matches!(
+                    section.cross(&t, &policy),
+                    Err(ExactCurveError::Blocked(blocker))
+                        if blocker.reason() == UncertaintyReason::BudgetExhausted
+                ));
+            });
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(
+                section.cross(&t, &policy).unwrap(),
+                Some(RealSign::Positive)
+            );
+        }
+    }
 }
