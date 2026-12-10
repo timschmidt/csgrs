@@ -3423,10 +3423,21 @@ Run `cargo bench --bench dispatch_trace --features dispatch-trace` to regenerate
 `certification` benchmark with the shared `hyperreal` trace recorder. It covers
 sketch lowering and preflight, analyzed candidate/batch/active-set work,
 direct and fraction-free linear algebra, resultants and curve substitution,
-root isolation and interval proof, affine Krawczyk proof, domain proof, and the
-named lossy-proposal/exact-replay boundary. Every row contains a Hypersolve
-workload marker, and the run fails unless that row also records dependency
-dispatch or rational reducer work.
+root isolation, interval and affine Krawczyk certification, domain checks,
+and evaluation, comparison and rational images of represented roots.
+
+The historical `lossy_proposal_exact_replay_boundary` row starts with all
+four affine constraints satisfied and stops before a linear step. The
+`rounded_affine_proposal_exact_residual` row starts at zero and takes one
+undamped binary64 step towards 1/3. The solver meets its numerical stopping
+tolerance and its exact replay of 3x − 1 returns −2⁻⁵⁴.
+
+Each row must record dependency dispatch or rational work in addition to its
+workload marker. Category totals can overlap because they match path labels.
+Run the command from the crate directory to refresh the tracked report.
+Test, list, help and ordinary non-benchmark invocations print their summaries
+without publishing. Setting `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` also preserves
+the report. Publication stages the whole snapshot before replacing the file.
 
 Trace builds are diagnostic and must not be used for timing comparisons. The
 feature forwards trace instrumentation into `hyperreal`, `hyperlattice`, and

@@ -5,8 +5,11 @@ use std::{io, path::Path};
 
 /// Crate title for a newly created report.
 const CRATE_TITLE: &str = "Hypersolve";
-/// Presence of this environment variable disables automatic report updates.
-const SKIP_ENV: &str = "HYPERSOLVE_SKIP_BENCHMARK_REPORTS";
+/// Invocation controls used by both timing and diagnostic drivers.
+#[path = "report_mode.rs"]
+mod report_mode;
+/// Check whether the current invocation permits updating generated evidence.
+pub use report_mode::reports_disabled;
 /// Crate-specific benchmark commands reproduced in the catalog.
 const TIMING_COMMAND: &str =
     "cargo bench\ncargo bench --bench retained_fuzz --features interval-lattice";
@@ -28,16 +31,6 @@ pub fn finish_benchmark_report(_: &mut criterion::Criterion) {
         ),
         Err(error) => eprintln!("failed to update benchmarks.md: {error}"),
     }
-}
-
-/// Skip updates outside benchmark mode, in test/list/help modes, or when the skip variable is set.
-pub fn reports_disabled() -> bool {
-    let args: Vec<_> = std::env::args().collect();
-    std::env::var_os(SKIP_ENV).is_some()
-        || !args.iter().any(|arg| arg == "--bench")
-        || args
-            .iter()
-            .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
 }
 
 /// Regenerate the marked Markdown section from stored estimates without running timings.

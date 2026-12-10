@@ -197,3 +197,45 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
     }
     assert!(!certify_candidate(&qualified.analyze(), &context).all_satisfied());
 }
+
+/// At either rounded third, numerical convergence retains the nonzero dyadic
+/// residual of the published coordinate and the receipt for the lossy step.
+#[test]
+fn converged_binary64_thirds_replay_signed_exact_residuals() {
+    use crate::{
+        ConvergenceReason, ProposalEngineKind, ProposalEnginePrecision, SolverConfig, SolverState,
+        solve_damped_least_squares,
+    };
+    use hyperreal::Rational;
+
+    for rhs in [-1_i64, 1] {
+        let mut problem = Problem::default();
+        let variable = problem.add_variable("x", Real::zero());
+        let x = Expr::symbol(SymbolId(variable.0), "x");
+        problem.add_constraint(Constraint::equality(
+            "third",
+            Expr::int(3) * x - Expr::int(rhs),
+        ));
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                max_iterations: 2,
+                damping: Real::zero(),
+                proposal_engine: ProposalEngineKind::DampedLeastSquares,
+                ..SolverConfig::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::Converged);
+        assert_eq!(report.iterations, 1);
+        assert_eq!(
+            report.proposal_engine.precision,
+            ProposalEnginePrecision::LossyF64
+        );
+        assert_eq!(report.linear_reports.len(), 1);
+        assert!(report.linear_reports[0].is_lossy());
+        assert_eq!(report.residuals.len(), 1);
+        // Nearest binary64 to 1/3 is (2^54 − 1)/(3 * 2^54).
+        let expected = Real::new(Rational::fraction(-rhs, 1_u64 << 54).unwrap());
+        assert_eq!(report.residuals[0].value, expected);
+    }
+}

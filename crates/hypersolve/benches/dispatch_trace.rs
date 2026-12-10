@@ -1,7 +1,11 @@
+//! Single-run dispatch counts for fixed Hypersolve inputs. Each row records the
+//! dependency work on the calling thread, including fixture construction inside
+//! the recording closure. Use the certification benchmark for elapsed times.
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs;
 use std::hint::black_box;
+use std::path::Path;
 
 use hyperreal::{Rational, Real};
 use hypersolve::{
@@ -28,12 +32,20 @@ use hypersolve::{
     transform_algebraic_root_rational_image, transform_algebraic_root_rational_images,
 };
 
+/// The publication switch shared by Hypersolve's benchmark drivers.
+#[path = "support/report_mode.rs"]
+mod report_mode;
+
+/// Synthetic layer used to associate recorded paths with a workload.
 const MARKER_LAYER: &str = "hypersolve-benchmark";
 
+/// Lift a signed fixture integer to an exact rational scalar.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Create the initially satisfied rows k(x − 2) = 0, with k starting at one.
+/// The trace uses at most eight rows.
 fn affine_problem(row_count: usize) -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
@@ -48,6 +60,7 @@ fn affine_problem(row_count: usize) -> Problem {
     problem
 }
 
+/// Build x + y = 5 and x − y = 1 at their exact intersection (3, 2).
 fn affine_krawczyk_problem() -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
@@ -65,6 +78,7 @@ fn affine_krawczyk_problem() -> Problem {
     problem
 }
 
+/// Start x² − 2 = 0 at x = 2 for root isolation and box certification.
 fn quadratic_problem() -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
@@ -76,10 +90,12 @@ fn quadratic_problem() -> Problem {
     problem
 }
 
-fn trace_case<T>(
-    name: &'static str,
-    workload: impl FnOnce() -> T,
-) -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Stable workload name paired with its dispatch and rational counters.
+type TraceRow = (&'static str, hyperreal::dispatch_trace::TraceSnapshot);
+
+/// Clear prior counts, mark one invocation and drain its thread-local trace.
+/// Panic if neither a dependency dispatch nor a temporary rational was recorded.
+fn trace_case<T>(name: &'static str, workload: impl FnOnce() -> T) -> TraceRow {
     hyperreal::dispatch_trace::reset();
     let result = hyperreal::dispatch_trace::with_recording(|| {
         hyperreal::dispatch_trace::record(MARKER_LAYER, name, "recorded-workload");
@@ -98,10 +114,12 @@ fn trace_case<T>(
         dependency_dispatch > 0 || snapshot.rational.temporary_rationals > 0,
         "{name} recorded no dependency dispatch or rational work"
     );
-    snapshot
+    (name, snapshot)
 }
 
-fn trace_sketch_lowering() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Lower a 3–4–5 segment with its endpoint on a radius-five circle. Replay
+/// distance, incidence and the intentionally violated horizontal constraint.
+fn trace_sketch_lowering() -> TraceRow {
     trace_case("sketch_lowering_and_preflight", || {
         let mut sketch = hypersolve::SketchSolveProblem::new();
         let a = sketch.add_point2d("a", r(0), r(0));
@@ -132,7 +150,9 @@ fn trace_sketch_lowering() -> hyperreal::dispatch_trace::TraceSnapshot {
     })
 }
 
-fn trace_candidate_certification() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Replay eight satisfied proportional rows for one candidate and a batch of
+/// three, schedule two rows per work item, and diagnose redundancy.
+fn trace_candidate_certification() -> TraceRow {
     trace_case("candidate_batch_and_active_set", || {
         let problem = affine_problem(8);
         let analysis = problem.analyze();
@@ -161,7 +181,9 @@ fn trace_candidate_certification() -> hyperreal::dispatch_trace::TraceSnapshot {
     })
 }
 
-fn trace_direct_and_fraction_free_linear() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Trace the affine solve and rank. For the matrix `[[2, 1], [1, −1]]`, compute
+/// the determinant, solve one and two dense right-hand sides, and replay a sparse-input solve.
+fn trace_direct_and_fraction_free_linear() -> TraceRow {
     trace_case("direct_and_fraction_free_linear", || {
         let problem = affine_krawczyk_problem();
         let analysis = problem.analyze();
@@ -223,7 +245,9 @@ fn trace_direct_and_fraction_free_linear() -> hyperreal::dispatch_trace::TraceSn
     })
 }
 
-fn trace_resultants_and_curves() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Eliminate x between x² − 1 and x − 2, intersect the parametric parabola
+/// with y = 1, and expand a quadratic Bézier arch into the power basis.
+fn trace_resultants_and_curves() -> TraceRow {
     trace_case("resultants_and_curve_substitution", || {
         black_box(
             resultant_univariate_polynomials(&[r(-1), r(0), r(1)], &[r(-2), r(1)], -64)
@@ -250,7 +274,9 @@ fn trace_resultants_and_curves() -> hyperreal::dispatch_trace::TraceSnapshot {
     })
 }
 
-fn trace_roots_and_interval_certification() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Isolate and represent the roots of x² − 2, then replay the whole box `[1, 3]`.
+/// Count distinct open-interval roots for a monotone degree-16 input and a repeated root.
+fn trace_roots_and_interval_certification() -> TraceRow {
     trace_case("roots_and_interval_certification", || {
         let problem = quadratic_problem();
         let analysis = problem.analyze();
@@ -298,7 +324,9 @@ fn trace_roots_and_interval_certification() -> hyperreal::dispatch_trace::TraceS
     })
 }
 
-fn trace_algebraic_evaluation() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Evaluate a dense degree-16 sum and (1 + x)/(2 + x) at bracketed √2.
+/// Also evaluate 1 + x at a singleton exact witness under the strict policy.
+fn trace_algebraic_evaluation() -> TraceRow {
     trace_case("algebraic_evaluation", || {
         let root = AlgebraicRootRepresentation {
             constraint_index: 0,
@@ -354,7 +382,9 @@ fn trace_algebraic_evaluation() -> hyperreal::dispatch_trace::TraceSnapshot {
     })
 }
 
-fn trace_algebraic_rational_images() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Map bracketed √2 through ordinary, exactly reducible and shared-denominator
+/// rational images. Require a certified pole when the denominator is x² − 2.
+fn trace_algebraic_rational_images() -> TraceRow {
     trace_case("algebraic_rational_images", || {
         let root = AlgebraicRootRepresentation {
             constraint_index: 0,
@@ -435,7 +465,9 @@ fn trace_algebraic_rational_images() -> hyperreal::dispatch_trace::TraceSnapshot
     })
 }
 
-fn trace_algebraic_comparison() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Compare positive √2 and √3 from overlapping brackets, with and without
+/// refinement, then compare a singleton √2 with the bracketed roots and query signs.
+fn trace_algebraic_comparison() -> TraceRow {
     trace_case("algebraic_comparison", || {
         let sqrt_two = AlgebraicRootRepresentation {
             constraint_index: 0,
@@ -518,7 +550,8 @@ fn trace_algebraic_comparison() -> hyperreal::dispatch_trace::TraceSnapshot {
     })
 }
 
-fn trace_krawczyk_certification() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Apply the affine Krawczyk test on `[2, 4] × {2}` around the exact solution (3, 2).
+fn trace_krawczyk_certification() -> TraceRow {
     trace_case("affine_krawczyk_certification", || {
         let problem = affine_krawczyk_problem();
         let analysis = problem.analyze();
@@ -541,7 +574,8 @@ fn trace_krawczyk_certification() -> hyperreal::dispatch_trace::TraceSnapshot {
     })
 }
 
-fn trace_domain_certification() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Check the square-root and logarithm domains at x = 4 for the row √x + ln(x) = 0.
+fn trace_domain_certification() -> TraceRow {
     trace_case("domain_certification", || {
         let x = Expr::symbol(SymbolId(0), "x");
         let mut problem = Problem::default();
@@ -558,9 +592,11 @@ fn trace_domain_certification() -> hyperreal::dispatch_trace::TraceSnapshot {
     })
 }
 
-fn trace_lossy_proposal_boundary() -> hyperreal::dispatch_trace::TraceSnapshot {
+/// Keep the historical row for modified-Newton preprocessing of four satisfied
+/// affine constraints. Convergence at iteration zero issues no linear proposal.
+fn trace_lossy_proposal_boundary() -> TraceRow {
     trace_case("lossy_proposal_exact_replay_boundary", || {
-        black_box(solve_damped_least_squares(SolverState {
+        let report = black_box(solve_damped_least_squares(SolverState {
             problem: affine_problem(4),
             config: SolverConfig {
                 max_iterations: 2,
@@ -568,13 +604,59 @@ fn trace_lossy_proposal_boundary() -> hyperreal::dispatch_trace::TraceSnapshot {
                 ..SolverConfig::default()
             },
         }));
+        assert_eq!(report.reason, hypersolve::ConvergenceReason::Converged);
+        assert_eq!(report.iterations, 0);
+        assert!(report.linear_reports.is_empty());
+        assert_eq!(report.residuals.len(), 4);
+        assert!(
+            report
+                .residuals
+                .iter()
+                .all(|row| row.sign == Some(hyperreal::RealSign::Zero))
+        );
     })
 }
 
+/// Take one undamped binary64 step from zero towards 1/3. Replaying the
+/// resulting dyadic coordinate in 3x − 1 gives exactly −2⁻⁵⁴ at convergence.
+fn trace_rounded_affine_proposal() -> TraceRow {
+    let expected = Real::new(Rational::fraction(-1, 1_u64 << 54).unwrap());
+    trace_case("rounded_affine_proposal_exact_residual", || {
+        let mut problem = Problem::default();
+        let variable = problem.add_variable("x", Real::zero());
+        let x = Expr::symbol(SymbolId(variable.0), "x");
+        problem.add_constraint(Constraint::equality(
+            "3x = 1",
+            Expr::int(3) * x - Expr::int(1),
+        ));
+        let report = black_box(solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                max_iterations: 2,
+                damping: Real::zero(),
+                proposal_engine: ProposalEngineKind::DampedLeastSquares,
+                ..SolverConfig::default()
+            },
+        }));
+        assert_eq!(report.reason, hypersolve::ConvergenceReason::Converged);
+        assert_eq!(report.iterations, 1);
+        assert_eq!(
+            report.proposal_engine.precision,
+            hypersolve::ProposalEnginePrecision::LossyF64
+        );
+        assert_eq!(report.linear_reports.len(), 1);
+        assert!(report.linear_reports[0].is_lossy());
+        assert_eq!(report.residuals.len(), 1);
+        assert_eq!(report.residuals[0].value, expected);
+    })
+}
+
+/// Render the workload totals and individual dispatch paths in key order. Replace
+/// dispatch_trace.md in the working directory, panicking on a write failure.
 fn write_report(rows: &BTreeMap<&'static str, hyperreal::dispatch_trace::TraceSnapshot>) {
     let mut out = String::from(
         "# Hypersolve Dispatch Trace\n\n\
-Generated by `cargo bench --bench dispatch_trace --features dispatch-trace`. Each workload is run once outside Criterion: use `certification` for timings and this report to correlate those families with exact dependency paths. The harness rejects any row that records only its Hypersolve marker.\n\n\
+Generated by `cargo bench --bench dispatch_trace --features dispatch-trace`. Each workload runs once. Use `certification` for timings. The historical `lossy_proposal_exact_replay_boundary` row stops at its satisfied initial state. The `rounded_affine_proposal_exact_residual` row takes one lossy step and checks the exact residual −2⁻⁵⁴. Dependency Dispatch excludes the workload marker. Category counts use overlapping path-label rules. The harness rejects any row that records only its Hypersolve marker.\n\n\
 ## Correlation Summary\n\n\
 | Workload | Dependency Dispatch | Predicate | Linear Algebra | Exact Reducers | Approximation | Refinement | Cache | Fallback/Abort | Rational Temporaries | Rational Reductions | Rational GCDs |\n\
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
@@ -617,47 +699,30 @@ Generated by `cargo bench --bench dispatch_trace --features dispatch-trace`. Eac
         }
     }
 
-    if std::env::var_os("HYPERSOLVE_SKIP_BENCHMARK_REPORTS").is_none() {
-        fs::write("dispatch_trace.md", out).expect("dispatch trace report should be writable");
-    }
+    perf_atlas::benchmark_report::write_snapshot(Path::new("dispatch_trace.md"), &out)
+        .expect("dispatch trace report should be writable");
 }
 
+/// Run the fixtures once in declaration order, print their summaries in key order
+/// and publish the Markdown tables only in report-enabled benchmark mode.
 fn main() {
     let rows = BTreeMap::from([
-        ("sketch_lowering_and_preflight", trace_sketch_lowering()),
-        (
-            "candidate_batch_and_active_set",
-            trace_candidate_certification(),
-        ),
-        (
-            "direct_and_fraction_free_linear",
-            trace_direct_and_fraction_free_linear(),
-        ),
-        (
-            "resultants_and_curve_substitution",
-            trace_resultants_and_curves(),
-        ),
-        (
-            "roots_and_interval_certification",
-            trace_roots_and_interval_certification(),
-        ),
-        ("algebraic_evaluation", trace_algebraic_evaluation()),
-        (
-            "algebraic_rational_images",
-            trace_algebraic_rational_images(),
-        ),
-        ("algebraic_comparison", trace_algebraic_comparison()),
-        (
-            "affine_krawczyk_certification",
-            trace_krawczyk_certification(),
-        ),
-        ("domain_certification", trace_domain_certification()),
-        (
-            "lossy_proposal_exact_replay_boundary",
-            trace_lossy_proposal_boundary(),
-        ),
+        trace_sketch_lowering(),
+        trace_candidate_certification(),
+        trace_direct_and_fraction_free_linear(),
+        trace_resultants_and_curves(),
+        trace_roots_and_interval_certification(),
+        trace_algebraic_evaluation(),
+        trace_algebraic_rational_images(),
+        trace_algebraic_comparison(),
+        trace_krawczyk_certification(),
+        trace_domain_certification(),
+        trace_lossy_proposal_boundary(),
+        trace_rounded_affine_proposal(),
     ]);
-    write_report(&rows);
+    if !report_mode::reports_disabled() {
+        write_report(&rows);
+    }
 
     for (name, snapshot) in rows {
         println!("{name}: {:?}", snapshot.correlation_summary());

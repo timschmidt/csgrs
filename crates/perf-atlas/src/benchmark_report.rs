@@ -1,12 +1,12 @@
-//! Publication of the generated Criterion section in a crate's hand-edited Markdown report.
+//! Publish generated benchmark snapshots and update sections of hand-edited reports.
 
 mod criterion;
 pub use criterion::{BenchSuite, ReportSummary, read_bench_suites, write_report};
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Standalone line opening the generated report.
 pub const BEGIN: &str = "<!-- BEGIN COMPLETE BENCHMARK REPORT -->";
@@ -78,29 +78,65 @@ pub fn replace_section(current: &str, section: &str) -> io::Result<String> {
 /// readable until replacement. Concurrent regenerations of an existing report
 /// publish whole snapshots. Editing other sections concurrently requires coordination.
 pub fn write_section(path: &Path, crate_title: &str, section: &str) -> io::Result<()> {
-    let (destination, current, permissions) = match path.canonicalize() {
-        Ok(destination) => {
-            let mut file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&destination)?;
-            let mut current = String::new();
-            file.read_to_string(&mut current)?;
-            (destination, current, Some(file.metadata()?.permissions()))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => (
-            path.to_owned(),
+    let (destination, file) = open_destination(path, true)?;
+    let (current, permissions) = if let Some(mut file) = file {
+        let mut current = String::new();
+        file.read_to_string(&mut current)?;
+        (current, Some(file.metadata()?.permissions()))
+    } else {
+        (
             format!(
                 "# {crate_title} Benchmarks\n\nThis file is updated automatically by the benchmark binaries.\n"
             ),
             None,
-        ),
-        Err(error) => return Err(error),
+        )
     };
     let updated = replace_section(&current, section)?;
     if updated == current {
         return Ok(());
     }
+    publish(&destination, permissions, &updated)
+}
+
+/// Replace a wholly generated report, or create it if absent. Follow existing
+/// symlinks and preserve target permissions. I/O errors leave the previous
+/// contents in place. Concurrent writers to an existing file publish whole
+/// snapshots, while competing creators can receive an already-exists error.
+pub fn write_snapshot(path: &Path, contents: &str) -> io::Result<()> {
+    let (destination, file) = open_destination(path, false)?;
+    let permissions = file
+        .map(|file| file.metadata().map(|m| m.permissions()))
+        .transpose()?;
+    publish(&destination, permissions, contents)
+}
+
+/// Resolve an existing regular file and verify write access without truncation.
+/// Only section updates also need read access. A dangling symlink is an error.
+fn open_destination(path: &Path, read: bool) -> io::Result<(PathBuf, Option<File>)> {
+    match path.canonicalize() {
+        Ok(destination) => {
+            if !destination.metadata()?.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "expected a regular report file",
+                ));
+            }
+            let file = OpenOptions::new()
+                .read(read)
+                .write(true)
+                .open(&destination)?;
+            Ok((destination, Some(file)))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
+            Ok((path.to_owned(), None))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Stage complete contents beside the destination. Preserve mode on replacement
+/// and use no-clobber publication when the caller observed an absent destination.
+fn publish(destination: &Path, permissions: Option<Permissions>, contents: &str) -> io::Result<()> {
     let directory = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -113,7 +149,7 @@ pub fn write_section(path: &Path, crate_title: &str, section: &str) -> io::Resul
         builder.permissions(std::fs::Permissions::from_mode(0o666));
     }
     let mut temporary = builder.tempfile_in(directory)?;
-    temporary.write_all(updated.as_bytes())?;
+    temporary.write_all(contents.as_bytes())?;
     if let Some(permissions) = permissions {
         temporary.as_file().set_permissions(permissions)?;
         temporary.persist(destination)?;

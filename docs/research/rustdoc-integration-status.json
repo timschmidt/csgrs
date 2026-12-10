@@ -695,9 +695,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "6a3034427e07a2124a67ff8227403c82271ed700fcf3889f3b2a1fc6b47e473d",
-      "review_base_revision": "47206476c",
-      "reviewed_sha256": "84beab21c55af9064e18e0e6c0f5d6b5f5a6acd13f50ef1795f870a0926e2986",
-      "generated_scope": "Reviewed all publication, collection, formatting, target registration and command-guard paths before and after extraction. Verified the adapter through both tests, private Rustdoc, the expanded test harness and isolated report regeneration."
+      "review_base_revision": "dc379f138",
+      "reviewed_sha256": "3d972af8892aa65eca408ab64f6294ec8a5b8e0670f656d35949875971796e37",
+      "generated_scope": "Reviewed all publication, collection, formatting, target registration and command-guard paths before and after extraction. Verified the adapter through both tests, private Rustdoc, the expanded test harness and isolated report regeneration. Rechecked the callback, explicit writer, catalog tests and shared report-mode binding after the dispatch driver adopted the same publication gate."
     },
     {
       "path": "crates/hypersolve/benches/taylor_composition.rs",

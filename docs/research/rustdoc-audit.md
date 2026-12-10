@@ -47009,12 +47009,60 @@ checks establish declaration coverage and the tested workload outcomes. The
 remaining timing bodies in the certification callback still require individual
 review before granting whole-file review credit. No timing comparison was run.
 
+### Hypersolve dispatch-trace driver and report publication
+
+Reviewed the full `crates/hypersolve/benches/dispatch_trace.rs` driver from
+`dc379f138` through its recorder, correlation summary and publication path
+(P6, P27, P37). The native private Rustdoc JSON inventory went from 0/20
+documented declarations to 25/25 across the updated driver and shared
+`crates/hypersolve/benches/support/report_mode.rs` module. Private HTML and
+hidden-item JSON both built with warnings denied.
+
+The sketch fixture has three satisfied rows and one violated orientation.
+The batch has three certified candidates and twelve predicate work items.
+The direct system returns (3, 2) and the separate sparse and dense systems
+return (2, 1). Isolation finds two roots and representation returns both. The whole
+box [1, 3] remains undecided for x² − 2 = 0. The affine Krawczyk box certifies
+a unique root. The trace also includes a certified denominator pole,
+overlapping algebraic-root brackets and a zero-refinement difference attempt
+that remains undecided. Correlation categories overlap. The published
+dispatch counts measure the work of those outcomes.
+
+The historical modified-Newton fixture already satisfied its equations and
+never issued a linear step. An added workload starts at zero and checks the
+rounding of 1/3 by requiring one binary64 step and an exact replay
+of 3x − 1 equal to −2⁻⁵⁴. The ordinary solver test covers both signs of the
+right-hand side. Against the pre-edit release-profile executable, all eleven
+original console summaries and all 295 original Markdown data rows matched.
+The historical checked-in report already differed on the sketch, algebraic
+comparison and rational-image rows. The refreshed report uses the measured
+release-profile counts and adds the twelfth workload. No timings were taken.
+
+The previous executable overwrote a sentinel report in test mode. A 1 KiB
+output-file limit left only the first 1 KiB of a replacement. The new
+`crates/hypersolve/scripts/test-dispatch-trace-bench.py` exercises the built
+driver in a temporary directory. It checks the invocation and environment
+gates, previous bytes and cleanup after a short write, retry, deterministic
+publication, workload markers, and agreement between the two count tables.
+The standalone trace and Criterion callback share the same mode predicate.
+A FIFO fixture also caught replacement of a special file during development.
+The publisher rejects that target before opening it, preserving the pipe and
+its symlink. The complete report and the Criterion section use a shared
+same-directory temporary-file publisher in `crates/perf-atlas/src/benchmark_report.rs`.
+
+Focused native checks passed for all 698 Hypersolve library tests with
+dispatch tracing, the two benchmark-catalog example tests, the 14 Perf Atlas
+library tests with benchmark reporting, and the executable regression.
+Clippy and private library Rustdoc ran with warnings denied for the affected
+targets. Workspace formatting, diff whitespace and all 18 inventory-tool
+tests passed. This review covers the native diagnostic driver. Other benchmark
+bodies and target configurations remain open below.
+
 ## Next work
 
 Continue the certification callback at the remaining linear, fiber, resultant
 and root timing bodies. Reconcile their expected success or refusal with the
-actual reports before admitting measurements. Review the Hypersolve dispatch
-trace driver’s counters, outcomes and report publication.
+actual reports before admitting measurements.
 Check nested material islands on initial import into the compound Geo preview,
 and cancellation in the sampled traversal-area sum at large translations.
 The generated residual and smoke harness source reviews are recorded above.
