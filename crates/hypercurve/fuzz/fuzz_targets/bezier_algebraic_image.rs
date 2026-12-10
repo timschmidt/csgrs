@@ -1,26 +1,35 @@
+//! Evaluates quadratic Bézier images and derivatives at selected parameters.
+//! Cases compare the half-parameter with direct evaluation, bound a nonmonotone
+//! coordinate at the positive root of `2t² − 1`, and require rejection at the
+//! original denominator zero of a rational quadratic with weights `(1, −1, 1)`.
+
 #![no_main]
 
 mod support;
 
 use hypercurve::{
     Axis2, BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
-    BezierParameterPolynomial, Classification, Curve2, PredicatePolicy, CurveParameter2, CurvePoint2,
-    Point2, QuadraticBezier2, RationalQuadraticBezier2, Real,
+    BezierParameterPolynomial, Classification, Curve2, CurveParameter2, CurvePoint2, Point2,
+    PredicatePolicy, QuadraticBezier2, RationalQuadraticBezier2, Real,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embeds an integer fixture coordinate or coefficient exactly into `Real`.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Constructs an exact rational bound from an integer pair with nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Maps a byte to a quadratic control coordinate between −8 and 8 inclusive.
 fn control(byte: u8) -> i32 {
     i32::from(byte % 17) - 8
 }
 
+/// Extracts an established value. An undecided fixture prerequisite skips this case.
 fn decided<T>(classification: Classification<T>) -> Option<T> {
     match classification {
         Classification::Decided(value) => Some(value),
@@ -135,7 +144,8 @@ fuzz_target!(|data: &[u8]| {
         let general = Curve2::from(conic.clone());
         let rational_point = support::under(&policy, || general.point_at(&selected));
         if mode == 2 {
-            // Weights (1, -1, 1) put a projective pole at t = 1/2.
+            // Weights (1, -1, 1) exclude t = 1/2 from the authored domain,
+            // including when the numerator also vanishes there.
             assert!(rational_point.is_err());
         } else if mode == 0 {
             let rational_point = rational_point.expect("a finite rational point must complete");

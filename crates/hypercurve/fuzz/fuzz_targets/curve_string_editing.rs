@@ -1,3 +1,7 @@
+//! Exercises trimming, extension, linking and simplification on open integer
+//! polylines. Valid paths also exercise rectangle clipping, chord-setback chamfer
+//! and circular fillet at the first interior vertex with trimming only.
+
 #![no_main]
 
 mod support;
@@ -8,18 +12,22 @@ use hypercurve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embeds an integer fixture coordinate or coefficient exactly into `Real`.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Chooses an interior parameter or positive corner dimension in sixteenths from 1/16 through 15/16.
 fn q(numerator: u8) -> Real {
     (Real::from((numerator % 15) as i32 + 1) / Real::from(16_i32)).unwrap()
 }
 
+/// Builds a planar control or vertex from two byte coordinates centered at 128.
 fn point(x: u8, y: u8) -> Point2 {
     Point2::new(r(x as i32 - 128), r(y as i32 - 128))
 }
 
+/// Builds an open string with zero outgoing bulges, skipping rejected vertex sequences.
 fn curve_from_points(points: &[Point2]) -> Option<CurveString2> {
     let vertices = points
         .iter()
@@ -29,6 +37,7 @@ fn curve_from_points(points: &[Point2]) -> Option<CurveString2> {
     CurveString2::from_bulge_vertices(&vertices).ok()
 }
 
+/// Builds a nonzero-fill clipping rectangle extending one to sixteen units along each positive axis.
 fn rectangle_region(origin: Point2, width: u8, height: u8) -> Option<CurveRegion2> {
     let width = r((width % 16) as i32 + 1);
     let height = r((height % 16) as i32 + 1);
@@ -55,6 +64,8 @@ fn rectangle_region(origin: Point2, width: u8, height: u8) -> Option<CurveRegion
     .and_then(|contour| CurveRegion2::try_from_native_material_contours(vec![contour]).ok())
 }
 
+/// Exercises line cleanup and, on a nonempty string, trimming and endpoint extension
+/// using the first six input bytes. The caller supplies at least six bytes.
 fn touch_curve(curve: &CurveString2, policy: &PredicatePolicy, data: &[u8]) {
     let _ = support::under_classified_result(policy, || curve.merge_adjacent_collinear_lines());
     let _ = curve.remove_adjacent_reversed_duplicates();

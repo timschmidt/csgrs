@@ -1,13 +1,18 @@
+//! Checks isolated strict self-contacts of integer-control cubics. For completed
+//! queries, knot insertion preserves the contact count and evaluation identifies
+//! the reported point. Splitting accounts separately for the shared joint.
+
 #![no_main]
 
 mod support;
 
 use hypercurve::{
-    Classification, CubicBezier2, Curve2, PredicatePolicy, CurveIntersectionResult2, CurveLocation2,
-    NurbsCurve2, Point2, Real,
+    Classification, CubicBezier2, Curve2, CurveIntersectionResult2, CurveLocation2, NurbsCurve2,
+    Point2, PredicatePolicy, Real,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Maps one control coordinate into the exact integer range from −8 through 7.
 fn coordinate(byte: u8) -> Real {
     Real::from(i32::from(byte % 16) - 8)
 }
@@ -21,6 +26,7 @@ fn complete(result: CurveIntersectionResult2) -> Option<CurveIntersectionResult2
     .then_some(result)
 }
 
+/// Requires a decided parameter for a contact published by a completed query.
 fn parameter(location: &CurveLocation2, policy: &PredicatePolicy) -> hypercurve::CurveParameter2 {
     match support::under_classified_result(policy, || location.parameter())
         .expect("contact parameters are exact")
@@ -64,7 +70,10 @@ fuzz_target!(|data: &[u8]| {
     }
     let policy = PredicatePolicy::STRICT;
     let controls: Vec<Point2> = data[..8]
-        .as_chunks::<2>().0.iter().map(|pair| pair.as_slice())
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| pair.as_slice())
         .map(|pair| Point2::new(coordinate(pair[0]), coordinate(pair[1])))
         .collect();
     let split = (Real::from(i32::from(data[8] % 15) + 1) / Real::from(16)).unwrap();

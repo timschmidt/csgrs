@@ -1,15 +1,21 @@
+//! Exercises all four regularized Booleans on pairs of axis-aligned rectangles.
+//! At an integer query off both boundaries, result membership must satisfy the
+//! operation's truth table. Each operation must complete even for a boundary query.
+
 #![no_main]
 
 use hypercurve::{
-    BooleanOp, BulgeVertex2, Contour2, PredicatePolicy, CurveRegion2, Point2, Real,
+    BooleanOp, BulgeVertex2, Contour2, CurveRegion2, Point2, PredicatePolicy, Real,
     RegionPointLocation,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embeds an integer fixture coordinate or coefficient exactly into `Real`.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Constructs a counterclockwise material rectangle with integer side lengths from 1 through 32.
 fn rectangle(x: u8, y: u8, width: u8, height: u8) -> CurveRegion2 {
     let min_x = r(x as i32 - 128);
     let min_y = r(y as i32 - 128);
@@ -26,6 +32,8 @@ fn rectangle(x: u8, y: u8, width: u8, height: u8) -> CurveRegion2 {
         .expect("positive rectangle must promote exactly")
 }
 
+/// Applies the Boolean truth table to interior and exterior locations. A boundary
+/// location on either operand leaves this membership oracle inapplicable.
 fn boolean_membership(
     op: BooleanOp,
     first: RegionPointLocation,

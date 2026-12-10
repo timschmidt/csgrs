@@ -1,3 +1,7 @@
+//! Exercises root counts and isolation for integer polynomials of degree at most two.
+//! The candidate interval uses unit sixteenths in either order. Invalid intervals,
+//! failed isolation and undecided predicates are accepted by this harness.
+
 #![no_main]
 
 mod support;
@@ -8,10 +12,12 @@ use hypercurve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Maps a byte to an exact signed coordinate or coefficient between −128 and 127.
 fn real_from_byte(byte: u8) -> Real {
     Real::from(byte as i32 - 128)
 }
 
+/// Chooses one of the seventeen exact sixteenths in the closed unit interval.
 fn unit_from_byte(byte: u8) -> Real {
     (Real::from((byte % 17) as i32) / Real::from(16_i32)).unwrap()
 }

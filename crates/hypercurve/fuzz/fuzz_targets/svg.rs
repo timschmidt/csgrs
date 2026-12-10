@@ -1,4 +1,9 @@
-//! Fuzz strict SVG document and path-data boundaries.
+//! Exercises SVG path-data and document parsing on inputs up to 16 KiB.
+//! Invalid UTF-8 is replaced for the text parsers. A successful document
+//! import also exercises export with bounded segment and extension sizes.
+//! A separate pair of documents places the original bytes, hex-encoded,
+//! in version 3 and 4 native path attributes on the same straight stroke.
+//! Parser and exporter errors are accepted by the harness.
 
 #![no_main]
 

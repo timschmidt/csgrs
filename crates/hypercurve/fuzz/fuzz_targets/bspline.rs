@@ -1,17 +1,24 @@
+//! Exercises Bézier decomposition of clamped quadratic and cubic splines.
+//! Rational inputs use positive Euclidean weights or homogeneous controls with
+//! signed interior weights. Accepted NURBS also exercise insertion and attempted
+//! removal of the interior knot at one.
+
 #![no_main]
 
 mod support;
 
 use hypercurve::{
-    Curve2, PredicatePolicy, HomogeneousControl2, NurbsCurve2, Point2, PolynomialSplineCurve2, Real,
-    SplinePeriodicity2,
+    Curve2, HomogeneousControl2, NurbsCurve2, Point2, PolynomialSplineCurve2, PredicatePolicy,
+    Real, SplinePeriodicity2,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embeds an integer fixture coordinate or coefficient exactly into `Real`.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Builds a planar control or vertex from two byte coordinates centered at 128.
 fn point(x: u8, y: u8) -> Point2 {
     Point2::new(r(x as i32 - 128), r(y as i32 - 128))
 }

@@ -1,4 +1,6 @@
-//! Native curve transforms over every pair of Hyperreal representations.
+//! Checks endpoints, squared length and midpoint abscissa after translating a
+//! quarter-turned unit segment by each pair of eight Hyperreal structural
+//! kinds. The fixed cases run independently of the input bytes.
 
 #![no_main]
 
@@ -7,6 +9,14 @@ use hyperreal::{CertifiedRealEquality, Rational, Real, StructuralKind};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|_data: &[u8]| {
+    // A rational enclosure endpoint and √2 are provably distinct even though
+    // the endpoint belongs to both closed enclosures at this precision.
+    let root = Real::from(2).sqrt().expect("positive radicand");
+    let [lower, _] = root
+        .certified_rational_interval(PredicatePolicy::MAX_REFINEMENT_PRECISION)
+        .expect("finite root");
+    assert!(!compatible_scalars(&root, &Real::new(lower)));
+
     let values = representative_values();
     for tx in &values {
         for ty in &values {
@@ -27,32 +37,37 @@ fuzz_target!(|_data: &[u8]| {
             let transformed = source
                 .transform_similarity(&transform)
                 .expect("similarity preserves lines");
-            assert_point_bounded_equal(transformed.start(), &Point2::new(tx.clone(), ty.clone()));
-            assert_point_bounded_equal(
+            assert_compatible_points(transformed.start(), &Point2::new(tx.clone(), ty.clone()));
+            assert_compatible_points(
                 transformed.end(),
                 &Point2::new(tx.clone(), ty + Real::one()),
             );
-            assert_bounded_equal(&transformed.length_squared(), &Real::one());
+            assert!(compatible_scalars(
+                &transformed.length_squared(),
+                &Real::one()
+            ));
 
             let midpoint =
                 transformed.point_at(Real::new(Rational::fraction(1, 2).expect("valid rational")));
-            assert_bounded_equal(midpoint.x(), tx);
+            assert!(compatible_scalars(midpoint.x(), tx));
         }
     }
 });
 
-fn assert_point_bounded_equal(left: &Point2, right: &Point2) {
-    assert_bounded_equal(left.x(), right.x());
-    assert_bounded_equal(left.y(), right.y());
+/// Checks each coordinate against its expected scalar at the maximum predicate refinement precision.
+fn assert_compatible_points(left: &Point2, right: &Point2) {
+    assert!(compatible_scalars(left.x(), right.x()));
+    assert!(compatible_scalars(left.y(), right.y()));
 }
 
-fn assert_bounded_equal(left: &Real, right: &Real) {
+/// Rejects certified inequality. When equality remains undecided, checks that
+/// the two rational enclosures overlap at the predicate's precision limit.
+fn compatible_scalars(left: &Real, right: &Real) -> bool {
     let precision = PredicatePolicy::MAX_REFINEMENT_PRECISION;
-    if matches!(
-        left.certified_eq_until(right, precision),
-        CertifiedRealEquality::Equal { .. }
-    ) {
-        return;
+    match left.certified_eq_until(right, precision) {
+        CertifiedRealEquality::Equal { .. } => return true,
+        CertifiedRealEquality::NotEqual { .. } => return false,
+        CertifiedRealEquality::Unknown { .. } => {}
     }
     let [left_lower, left_upper] = left
         .certified_rational_interval(precision)
@@ -60,9 +75,10 @@ fn assert_bounded_equal(left: &Real, right: &Real) {
     let [right_lower, right_upper] = right
         .certified_rational_interval(precision)
         .expect("bounded right value");
-    assert!(left_lower <= right_upper && right_lower <= left_upper);
+    left_lower <= right_upper && right_lower <= left_upper
 }
 
+/// Builds a fixed witness for each of eight structural kinds and checks that each retains its expected classification.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![

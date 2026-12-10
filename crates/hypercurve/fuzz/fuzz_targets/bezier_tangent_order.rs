@@ -1,13 +1,18 @@
+//! Checks even–odd fill between two parabolas sharing a horizontal tangent at
+//! the origin. The point halfway between the branches at `x = 1/2` must be
+//! inside, including after reflection below the axis.
+
 #![no_main]
 
 mod support;
 
 use hypercurve::{
-    Curve2, PredicatePolicy, CurvePath2, CurveRegion2, FillRule, LineSeg2, Point2, QuadraticBezier2,
-    Real, RegionPointLocation,
+    Curve2, CurvePath2, CurveRegion2, FillRule, LineSeg2, Point2, PredicatePolicy,
+    QuadraticBezier2, Real, RegionPointLocation,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Provides the exact abscissa used for the middle control and the membership probes.
 fn half() -> Real {
     (Real::from(1) / Real::from(2)).unwrap()
 }

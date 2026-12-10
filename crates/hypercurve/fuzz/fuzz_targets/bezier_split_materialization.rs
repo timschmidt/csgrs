@@ -1,22 +1,29 @@
+//! Checks the endpoints of both pieces of a quadratic after an exact interior cut.
+//! Cuts include rational sixteenths and the isolated roots `1/2` and `√(1/2)`
+//! when their certificates can be constructed.
+
 #![no_main]
 
 mod support;
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
-    BezierParameterPolynomial, Classification, Curve2, PredicatePolicy, CurvePoint2, Point2,
+    BezierParameterPolynomial, Classification, Curve2, CurvePoint2, Point2, PredicatePolicy,
     QuadraticBezier2, Real,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Maps a byte to an exact signed coordinate or coefficient between −128 and 127.
 fn real_from_byte(byte: u8) -> Real {
     Real::from(byte as i32 - 128)
 }
 
+/// Chooses one of the seventeen exact sixteenths in the closed unit interval.
 fn unit_from_byte(byte: u8) -> Real {
     (Real::from((byte % 17) as i32) / Real::from(16_i32)).unwrap()
 }
 
+/// Builds a planar control or vertex from two byte coordinates centered at 128.
 fn point(x: u8, y: u8) -> Point2 {
     Point2::new(real_from_byte(x), real_from_byte(y))
 }

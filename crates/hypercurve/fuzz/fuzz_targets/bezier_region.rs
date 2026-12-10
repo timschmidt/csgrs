@@ -1,3 +1,7 @@
+//! Closes split quadratics with straight chords and queries admitted even–odd
+//! regions. Other cases query the loop roles of two nested squares and exercise
+//! signed area contributions of rational quadratics with positive middle weight.
+
 #![no_main]
 
 mod support;
@@ -9,22 +13,27 @@ use hypercurve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Maps a byte to an exact signed coordinate or coefficient between −128 and 127.
 fn real_from_byte(byte: u8) -> Real {
     Real::from(byte as i32 - 128)
 }
 
+/// Chooses one of the seventeen exact sixteenths in the closed unit interval.
 fn unit_from_byte(byte: u8) -> Real {
     (Real::from((byte % 17) as i32) / Real::from(16_i32)).unwrap()
 }
 
+/// Builds an exact ratio with a nonzero integer denominator for bounds and vertices.
 fn rational(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Builds a planar control or vertex from two byte coordinates centered at 128.
 fn point(x: u8, y: u8) -> Point2 {
     Point2::new(real_from_byte(x), real_from_byte(y))
 }
 
+/// Selects the positive root of `2t² − 1` in `[2/3, 3/4]` when isolation succeeds.
 fn algebraic_sqrt_half(policy: &PredicatePolicy) -> Option<BezierParameter2> {
     let polynomial = match support::under_classified_result(policy, || {
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -57,6 +66,7 @@ fn algebraic_sqrt_half(policy: &PredicatePolicy) -> Option<BezierParameter2> {
     Some(BezierParameter2::Algebraic(parameter))
 }
 
+/// Selects the positive root of `8t² − 1` in `[1/3, 2/5]` when isolation succeeds.
 fn algebraic_sqrt_eighth(policy: &PredicatePolicy) -> Option<BezierParameter2> {
     let polynomial = match support::under_classified_result(policy, || {
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -89,6 +99,7 @@ fn algebraic_sqrt_eighth(policy: &PredicatePolicy) -> Option<BezierParameter2> {
     Some(BezierParameter2::Algebraic(parameter))
 }
 
+/// Attempts to join two represented square vertices through the exact point-to-point line constructor.
 fn algebraic_chord(start: Point2, end: Point2, policy: &PredicatePolicy) -> Option<Curve2> {
     support::under(policy, || {
         Curve2::try_line(CurvePoint2::from(start), CurvePoint2::from(end))

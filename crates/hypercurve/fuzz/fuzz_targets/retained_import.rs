@@ -1,8 +1,16 @@
+//! Exercises finite-coordinate import with up to eight integer points.
+//! Each input of at least six bytes supplies an open line string and a ring
+//! closed by repeating its first point. The ring goes through both the default
+//! and explicit nonzero-fill constructors. The harness accepts validation
+//! errors and does not assert geometric equivalence of the results.
+
 #![no_main]
 
 use hypercurve::{Contour2, CurveString2, FillRule};
 use libfuzzer_sys::fuzz_target;
 
+/// Interprets up to eight complete byte pairs as exact integer coordinates
+/// in `[-128, 127]`, ignoring an unpaired trailing byte.
 fn finite_points(data: &[u8]) -> Vec<[f64; 2]> {
     data.chunks(2)
         .take(8)

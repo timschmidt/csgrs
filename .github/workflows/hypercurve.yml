@@ -77,6 +77,18 @@ jobs:
           cargo doc --locked --no-deps --no-default-features --document-private-items
           cargo doc --locked --no-deps --all-features --document-private-items
 
+      - name: Check private documentation for all fuzz targets
+        working-directory: crates/hypercurve/fuzz
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy --locked --bins -- -D warnings -D missing_docs -D clippy::missing_docs_in_private_items
+          cargo doc --locked --bins --no-deps --document-private-items
+
+      - name: Check fixed scalar representation cases
+        working-directory: crates/hypercurve/fuzz
+        run: cargo run --locked --bin hyperreal_representations -- -runs=1 -artifact_prefix="$RUNNER_TEMP/"
+
       - name: Run bounded test suite
         # Exact algebraic tests can each retain large certified elimination
         # structures. Explicitly ignored manual certification stress cases
