@@ -45818,23 +45818,198 @@ with warnings denied, and all 17 inventory tests passed. Inspected the rendered
 public Boolean contract, carrier provenance, endpoint location and private
 predicate boundary. The owner waived the full workflow matrix for this session.
 
+## Trimmed chord order, recursive support frames and projected sketch residuals (10 December 2026)
+
+On `05bbe563d` a refused shared refinement still allowed an ordered restriction
+from (0, 0) to (2, 0) to publish a subchord. A second test exposed a missing
+resource blocker while preparing rational incidence on an inherited horizontal
+support. Both regression assertions failed before the implementation changes.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`, checked the
+source and policy guards for both chord restriction constructors. The checked
+constructor now preserves the reason for undecided order. The pre-certified
+path checks the enclosing work outcome before publishing. Traced the two paths
+through the retained corner edit in `crates/hypercurve/src/bezier_region/corner_edit.rs`,
+where the caller can reuse a previously certified parameter. The retry witness
+requires the original start, selected new endpoint and shared supporting line.
+
+A separate traversal regression supplied the reversed chord's start and end
+to the forward chord. The original comparison accepted the range from 4 to 0
+and stored an increasing x traversal. The constructor now transports order
+from a shared coordinate chart or rebinds the cut points to the source chart
+when the charts differ. The fixtures exercise two traversal directions, mixed
+endpoint tags, identical cuts, exterior extension and an oblique line replayed
+on the other Cartesian axis. Each uses both policies.
+
+A fresh operation also reported certified output while using a qualified
+source traversal. A separate regression checks the source, start cut and
+end cut independently for both constructors. Each dependency must be
+replayable under the requested policy. Its use contributes to the operation
+receipt and to the retained policy on the new chord. STRICT rejects qualified
+evidence and a nested strict pass under APPROXIMATE_512 declines it. These
+checks cover P8/P9 for this construction. The corner edit's error adapter
+preserves an undecided order or a resource refusal as an exact-curve blocker.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs`,
+reviewed recursive system assembly from the smallest incidence support through
+the homogeneous coefficients, power-basis line equation and tangent relation.
+A retained tangent-line or endpoint-frame attempt can report an explicit
+resource failure through its error or classification. Both stop discovery.
+An unavailable projection or an ordinary undecided predicate can decline.
+The work scope is also checked on finite endpoint import, denominator-sign
+selection and polynomial assembly. In the geometric fixture an eastward chord
+and a tangent constructed from a unit normal parallel both span the horizontal
+line. Trim each to [1, 3] and intersect it with the segment from (2, −1)
+to (2, 1). On retry the incidence polynomial vanishes at 1/2, the contact
+replays at (2, 0), and reversing the chord reverses the tangent cross sign.
+These are finite-range P6, P14, P17 and P20 witnesses under both policies.
+
+Reviewed the coefficient and embedding records in `crates/hypercurve/src/bezier_offset.rs`
+against their builders and consumers. In `crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`
+the sequential review covers the base and branch constructors through the
+candidate-box root test. Checked common-field transport, open and closed
+Bernstein sign conditions, the weight and speed guards, Horner bounds and
+selected-axis transport. Reviewed the circle frame, circle-target and
+fixed-distance methods at the start of `crates/hypercurve/src/bezier_offset/recursive_field.rs`,
+plus the interval-system and target-embedding evaluations. An isolated norm
+root requires replay on the authored sheet. A selected half with zero
+half-plane sign needs its diameter sign to distinguish the two endpoints.
+The rest of both source files remains open.
+
+In `crates/hypersolve/tests/residual_props.rs`, reviewed the planar and
+projected minor-arc fixtures through projected point-to-line distance ranges.
+The arc start has a zero start-to-query determinant and the other two sector
+margins equal the squared radius. The projected distance witnesses now check
+both signed bounds, including the squared projected direction factor for a
+line. In `crates/hypersolve/tests/smoke.rs`, reviewed midpoint and axis
+reflections through spatial point reflection in a projected line. Checked
+the doubled midpoint residual, the perpendicular dot product and the nonzero
+axis guard against integer values, including signs after inequality normalization.
+
+Also reviewed projected equal-length and line/radius property fixtures. XY
+projection removes the four endpoints' independent heights. The larger radius
+produces the signed residual r² − (r + Δ)². Checked the three spatial
+workplane reflection smoke fixtures against the defining midpoint-plane dot
+product, displacement cross product and unit-quaternion guard. An erroneous
+height and an erroneous lateral coordinate produce distinct residual rows,
+each +1 in the fixture. The quaternion (2, 0, 0, 0) gives guard +3.
+
+Reviewed the complete joint-form integration target and its support file,
+`crates/hypercurve/tests/joint_form_arithmetic.rs` and
+`crates/hypercurve/tests/support/joint_form_arithmetic.rs`. Documented the
+positive base root u² = 1/8, dependent selection 16v³ = u, guarded rational
+maps, independent square-root selectors and common-parameter cubic fixtures.
+Checked denominator validation and operand retention against the arithmetic
+implementation. The repeated-addition bounds concern the stored degrees. The
+formatting bound compares diagnostic string lengths after twenty doublings.
+
+Reviewed `crates/hypercurve/tests/tangent_relations.rs`, covering the two
+path directions and three policy invocations on round strokes at half-width
+1/10. The join must remain inside after rebuilding the region under nonzero
+fill. Rechecked `crates/hypercurve/tests/interval_ranges_example.rs` and the
+coordinate and derivative extrema of (2t, t²) in its four quarter cells.
+
+Reviewed `crates/hypercurve/tests/curve_carrier_traits.rs` in full. Its old
+unwind assertion accepted an internal bounds assertion failure as the intended
+consumer unwind. Replacing only the inner equality with inequality still
+produced a passing test. The fixture now distinguishes its intentional unwind
+by payload type and resumes unexpected panics. The same scratch mutation
+fails while the original geometry and provenance checks remain active.
+
+### Cargo entry points and private-doc inventories
+
+Reconciled all 76 tracked package manifests and their entry points using
+`cargo metadata --frozen --no-deps --format-version=1 --manifest-path PATH`.
+For each manifest, selected the package whose manifest path matches, then
+counted each Cargo target once. The 44 workspaces report 1,425 distinct target
+source paths. They include 824 integration-test targets, 231 binaries, 173
+examples, 152 benchmarks, 44 library targets and one build script. The main
+workspace accounts for 25 packages and 1,134 targets. The complete Git scope
+contains 4,651 files and 3,057 Rust sources.
+
+Seventy-one manifests resolved in the current directory layout. For the four
+Alumina clients, supplied local Interface `ef50611` and Firmware `9c874b2` as
+sibling checkouts in scratch storage. For the OpenSCAD worker used openscad-rs
+`7a4c0759` and SynapsCAD `a63c4c95` in the same layout. This enumerates the
+targets with Cargo's dependency traversal disabled. Historical worker builds,
+resolved dependency compatibility, individual feature configurations and semantic
+source review have separate evidence requirements.
+
+Reviewed all of `.cargo/config.toml`. Its Windows GNU linker arguments and
+development profile are independent of the command alias. Cargo still
+advertised `xtask`, and invoking it failed on an absent manifest. Commit
+`d03b4c2af` had deliberately removed that tool. Removed the dangling alias
+in `72ebbb3c5`. The new repository manifest test in
+`scripts/test-rustdoc-scope.py` failed on the original configuration. Both
+inventory suites now pass all 18 tests, and the command listing no longer
+advertises the deleted package.
+
+The all-feature host Hypercurve library emitted 14,811 named items and tuple
+fields in the private Rustdoc inventory. Of 12,625 declarations, 4,340 still
+lack attached documentation. The WASI Preview 1 no-default library emitted
+14,077 named items and tuple fields, with 4,338 gaps among 11,999 declarations.
+The host also has 295 named re-exports, 70 explicit trait members and 1,701
+derived members without their own prose. The corresponding WASI counts are
+246, 70 and 1,659. These are per-configuration inventories. The two builds can
+emit the same item.
+
+Reconciled the expanded all-feature host Hypersolve test registrations with
+scratch private Rustdoc JSON. Cargo's direct test-target Rustdoc invocation
+omitted the Hypersolve library import. For the documentation view, reused the
+actual compiler invocation's feature and dependency arguments and removed only
+the `#[test]` attributes from scratch copies, including the smoke support
+module. All 131 property names and 218 smoke test names matched the unmodified
+compiler-generated registrations. Respectively 84 and 95 registered functions
+carry attached descriptions. The two complete harnesses passed on Linux and
+WASI Preview 1. The source and the ordinary test harness remain authoritative.
+
+The all-feature private documentation views of the four additional Hypercurve
+integration targets had attached descriptions on all emitted named items.
+The counts were four for the carrier trait target, five for the interval
+consumer, 25 for joint-form arithmetic and six for the stroke/rebuild target.
+Read the function-local unwind marker in the source. All eleven tests in
+those four native targets passed.
+
+The published `polynomial_chamfer_repeat` row passed with stable source and
+binary inputs. The all-feature release witness took 116.7 seconds under its
+180-second process timeout. This covers a second exact setback on the first
+chamfer's generated line. Its checks include collinearity, bounded forward
+progress, both squared distances, connectivity and the original selected
+curve equation. It supplies one completed workload observation.
+
+All four trim regressions and the optional support-evidence test passed on Linux
+and WASI Preview 1. Native checks also passed for collinear rational pieces,
+finite contact multiplicities, exterior analytic denominators, four generated
+chord intersection cases and all 39 region Boolean tests. All eight polynomial
+chamfer cases and ten native SVG chord replay cases passed in the all-feature
+release profile, including the independently timed capability row. Two duplicate
+unoptimized executions of the second-chamfer case were stopped after release
+verification. Their completion times remain unmeasured.
+
+Workspace formatting, all-feature library and test Clippy for Hypercurve and
+Hypersolve, and warning-denied private library docs passed. Inspected the
+rendered trim traversal, evidence validation, parameter comparison, target
+embedding and optional-support contracts. The owner waived the full workflow
+matrix for this session. The semantic audit remains open.
+
 ## Next work
 
-Continue the generated residual harness at the counterclockwise minor-arc incidence property.
-Continue the smoke harness at the planar midpoint fixtures and reconcile
+Continue the generated residual harness at projected line-length ranges.
+Continue the smoke harness at squared point-distance ranges and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, retained tangent-line
-and frame import in the recursive rational system, the conic parameter inverse in the
+parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, endpoint-side signs after recursive
+rational-system preparation, the conic parameter inverse in the
 parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic
-circle-incidence multiplicity and tangent proofs. Check resource
+circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and diameter signs and represented-center candidate scheduling in
+the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Follow other consumers

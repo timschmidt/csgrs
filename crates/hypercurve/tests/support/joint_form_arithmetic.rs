@@ -1,10 +1,14 @@
+//! Algebraic fixtures for combining rational forms on jointly selected coordinates.
+
 use hypercurve::*;
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Construct an exact rational literal with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Interpret row i, column j as the coefficient of xⁱyʲ. Empty rows contribute zero.
 fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -12,15 +16,19 @@ fn p(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// The constant one, used as an everywhere nonzero denominator.
 fn one() -> BivariatePolynomial {
     p(&[&[1]])
 }
+/// The first coordinate of the selected point.
 fn x() -> BivariatePolynomial {
     p(&[&[], &[1]])
 }
+/// The second coordinate of the selected point.
 fn y() -> BivariatePolynomial {
     p(&[&[0, 1]])
 }
+/// Isolate the positive root of u² = 1/8 between 1/3 and 1/2.
 fn base() -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -31,6 +39,7 @@ fn base() -> BezierParameter2 {
         .unwrap(),
     )
 }
+/// Select v between 1/4 and 3/8 with 16v³ = u on the positive base root.
 fn joint() -> CurvePoint2 {
     // u²=1/8 and 16v³=u, with both positive roots selected together.
     CurvePointDefinition2::PolynomialFiber {
@@ -46,13 +55,16 @@ fn joint() -> CurvePoint2 {
     .into_point()
     .unwrap()
 }
+/// Evaluate a polynomial as a rational form with unit denominator on the selected source.
 fn form(point: &CurvePoint2, n: BivariatePolynomial) -> CurvePointRationalForm2 {
     point.rational_form(n, one()).unwrap()
 }
+/// Require the exact comparison against the fixture scalar to decide equality.
 fn equal(form: &CurvePointRationalForm2, rhs: Real) {
     assert_eq!(form.compare_to_real(&rhs).unwrap(), Ordering::Equal);
 }
 
+/// Recover u from its projective image and v from a similarity. Check their defining identities, original operands and rebuilt image.
 pub fn polynomial_images_and_original_source_arithmetic() {
     let source = joint();
     assert!(source.coordinates().is_none());
@@ -96,6 +108,7 @@ pub fn polynomial_images_and_original_source_arithmetic() {
     assert_eq!(residual.compare_to_real(&-gap).unwrap(), Ordering::Greater);
 }
 
+/// At the same t³ = 1/5, combine coordinates of (t,t²) and (t²,t³), their first derivatives and a rebuilt point.
 pub fn native_parameter_fields_share_rational_queries() {
     let t: CurveParameter2 = BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -159,6 +172,7 @@ pub fn native_parameter_fields_share_rational_queries() {
     equal(&ta.multiply(&form(&cold, x())).unwrap(), q(1, 5));
 }
 
+/// Combine the joint field with the authored constant five. Reject zero divisors and the original pole 8u² − 1 before cancellation.
 pub fn constants_divisors_and_authority_guards() {
     let source = joint();
     let u = form(&source, x());
@@ -189,6 +203,7 @@ pub fn constants_divisors_and_authority_guards() {
     assert!(multiplied.operands().is_some());
 }
 
+/// Select both roots of v² = u. Their sum is zero and product is −u, including after reconstructing the product source.
 pub fn different_fiber_selectors_do_not_merge() {
     let point = |lower, upper| {
         CurvePointDefinition2::PolynomialFiber {
@@ -250,6 +265,7 @@ pub fn different_fiber_selectors_do_not_merge() {
     }
 }
 
+/// Check v⁶ = 1/2048 under both policies and reuse a rational query after its work budget was exhausted.
 pub fn policy_budget_and_finite_composition_recover() {
     let source = joint();
     let v = form(&source, y());
@@ -294,6 +310,7 @@ pub fn policy_budget_and_finite_composition_recover() {
     equal(&query.divide(&query).unwrap(), 1.into());
 }
 
+/// Add u/(1+u) thirteen times. Require its scaled value, linear numerator and denominator in u, and retained operand history.
 pub fn common_denominator_composition_retains_bounded_degree() {
     let source = joint();
     let denominator = p(&[&[1], &[1]]);
@@ -318,6 +335,7 @@ pub fn common_denominator_composition_retains_bounded_degree() {
     );
 }
 
+/// Double one rational form twenty times. Check its exact value and a bounded increase in diagnostic text length.
 pub fn shared_operand_debug_does_not_expand_the_dag() {
     let source = joint();
     let term = source.rational_form(x(), p(&[&[1], &[1]])).unwrap();

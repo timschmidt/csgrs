@@ -1,3 +1,5 @@
+//! Reconstruct round strokes whose adjacent pieces share an endpoint tangent.
+/// Provides exact rational literals for half-width and parallel distance.
 #[macro_use]
 #[path = "../src/test_macros.rs"]
 mod test_macros;
@@ -8,10 +10,13 @@ use hypercurve::{
     evaluate_under,
 };
 
+/// Construct an XY fixture point with exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Stroke line, quadratic and analytic-parallel joins in both traversals at
+/// half-width 1/10. The join must stay inside after rebuilding under nonzero fill.
 #[test]
 fn retained_parallel_line_strokes_preserve_certified_rebuilds() {
     for source_kind in [0, 1, 2, 3] {

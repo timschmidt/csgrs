@@ -4353,6 +4353,12 @@ proptest! {
             .iter()
             .all(|row| row.strategy == Some(SketchResidualStrategy::PointArcIncidence));
         prop_assert!(arc_rows);
+        let squared = radius.pow(2);
+        let expected = [0, 0, 0, -squared, 0, -squared, -squared, -radius];
+        prop_assert_eq!(certification.rows.len(), expected.len());
+        for (row, value) in certification.rows.iter().zip(expected) {
+            prop_assert_eq!(row.signed_residual.as_ref(), Some(&Real::from(value)));
+        }
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
         prop_assert_eq!(forms.forms.len(), 8);
@@ -4426,6 +4432,12 @@ proptest! {
             .iter()
             .all(|row| row.strategy == Some(SketchResidualStrategy::ProjectedPointArcIncidence));
         prop_assert!(arc_rows);
+        let squared = radius.pow(2);
+        let expected = [0, 0, 0, 0, -squared, 0, -squared, -squared, -radius];
+        prop_assert_eq!(certification.rows.len(), expected.len());
+        for (row, value) in certification.rows.iter().zip(expected) {
+            prop_assert_eq!(row.signed_residual.as_ref(), Some(&Real::from(value)));
+        }
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
         prop_assert_eq!(forms.forms.len(), 9);
@@ -4439,6 +4451,7 @@ proptest! {
         );
     }
 
+    /// The signed squared-distance margins depend only on horizontal displacement, including at either closed bound.
     #[test]
     fn sketch_projected_distance_range_identity_workplane_matches_horizontal_bounds(
         ax in -16_i16..=16,
@@ -4486,6 +4499,8 @@ proptest! {
 
         prop_assert_eq!(lowered.problem.constraints.len(), 3);
         prop_assert!(lowered.all_generated());
+        prop_assert_eq!(certification.rows[1].signed_residual.as_ref(), Some(&Real::from(lower.pow(2) - u.pow(2))));
+        prop_assert_eq!(certification.rows[2].signed_residual.as_ref(), Some(&Real::from(u.pow(2) - upper.pow(2))));
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
             lowered.rows[0].strategy,
@@ -4557,6 +4572,8 @@ proptest! {
 
         prop_assert_eq!(lowered.problem.constraints.len(), 4);
         prop_assert!(lowered.all_generated());
+        prop_assert_eq!(certification.rows[2].signed_residual.as_ref(), Some(&Real::from(-length.pow(2))));
+        prop_assert_eq!(certification.rows[3].signed_residual.as_ref(), Some(&Real::from(-distance)));
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
             lowered.rows[0].strategy,
@@ -4632,6 +4649,10 @@ proptest! {
 
         prop_assert_eq!(lowered.problem.constraints.len(), 4);
         prop_assert!(lowered.all_generated());
+        let length_squared = length.pow(2);
+        prop_assert_eq!(certification.rows[1].signed_residual.as_ref(), Some(&Real::from((lower.pow(2) - distance.pow(2)) * length_squared)));
+        prop_assert_eq!(certification.rows[2].signed_residual.as_ref(), Some(&Real::from((distance.pow(2) - upper.pow(2)) * length_squared)));
+        prop_assert_eq!(certification.rows[3].signed_residual.as_ref(), Some(&Real::from(-length_squared)));
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
             lowered.rows[0].strategy,
@@ -4649,6 +4670,7 @@ proptest! {
         );
     }
 
+    /// Equal XY displacements yield equal squared projected lengths at independent heights, including a zero projected displacement.
     #[test]
     fn sketch_projected_equal_length_lines3_identity_workplane_ignores_normal_offsets(
         ax in -12_i16..=12,
@@ -4706,6 +4728,7 @@ proptest! {
         );
     }
 
+    /// Either horizontal direction gives squared segment length r² after XY projection. Increasing the comparison radius makes the signed residual negative.
     #[test]
     fn sketch_projected_line_radius_equality_identity_workplane_matches_arc_radius(
         sx in -12_i16..=12,
@@ -4776,6 +4799,8 @@ proptest! {
         );
         prop_assert!(unit_zero);
         prop_assert!(valid_zero);
+        let wrong_radius_residual = radius.pow(2) - (radius + bad_delta).pow(2);
+        prop_assert_eq!(certification.rows[3].signed_residual.as_ref(), Some(&Real::from(wrong_radius_residual)));
         prop_assert!(!certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
         prop_assert_eq!(forms.forms.len(), 2);

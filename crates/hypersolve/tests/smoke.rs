@@ -4223,6 +4223,7 @@ fn sketch_oriented_angle_relations_report_stale_wrong_and_non_2d_inputs() {
     );
 }
 
+/// The y-coordinate of the displaced midpoint misses by one, giving a doubled residual of two.
 #[test]
 fn sketch_midpoint_relations_lower_to_exact_linear_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4255,6 +4256,11 @@ fn sketch_midpoint_relations_lower_to_exact_linear_rows() {
         row.strategy == Some(SketchResidualStrategy::MidpointCoordinateEquality)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
+    let expected = [0, 0, 0, 2];
+    assert_eq!(certification.rows.len(), expected.len());
+    for (row, value) in certification.rows.iter().zip(expected) {
+        assert_eq!(row.signed_residual, Some(real(value)));
+    }
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -4273,6 +4279,7 @@ fn sketch_midpoint_relations_lower_to_exact_linear_rows() {
     ));
 }
 
+/// An absent endpoint, a distance and a spatial point each prevent generation of both midpoint equations.
 #[test]
 fn sketch_midpoint_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4308,6 +4315,7 @@ fn sketch_midpoint_relations_report_stale_wrong_and_non_2d_inputs() {
     );
 }
 
+/// Reflect about translated horizontal and vertical axes and isolate an x mismatch with the correct y sum.
 #[test]
 fn sketch_axis_symmetry_relations_lower_to_exact_linear_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4357,6 +4365,11 @@ fn sketch_axis_symmetry_relations_lower_to_exact_linear_rows() {
         row.strategy == Some(SketchResidualStrategy::AxisSymmetryCoordinateEquality)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
+    let expected = [0, 0, 0, 0, -1, 0];
+    assert_eq!(certification.rows.len(), expected.len());
+    for (row, value) in certification.rows.iter().zip(expected) {
+        assert_eq!(row.signed_residual, Some(real(value)));
+    }
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -4379,6 +4392,7 @@ fn sketch_axis_symmetry_relations_lower_to_exact_linear_rows() {
     ));
 }
 
+/// Three invalid source references retain diagnostics while a valid vertical reflection still emits both rows.
 #[test]
 fn sketch_axis_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4417,6 +4431,7 @@ fn sketch_axis_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     assert_eq!(lowered.rows[4].status, SketchGeneratedRowStatus::Generated);
 }
 
+/// Moving the reflected point along the mirror keeps the midpoint on the axis but violates perpendicularity.
 #[test]
 fn sketch_line_symmetry_relations_lower_to_exact_polynomial_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4448,6 +4463,8 @@ fn sketch_line_symmetry_relations_lower_to_exact_polynomial_rows() {
         row.strategy == Some(SketchResidualStrategy::LineSymmetryPolynomial)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
+    assert_eq!(certification.rows[4].signed_residual, Some(real(-5)));
+    assert_eq!(certification.rows[5].signed_residual, Some(real(-25)));
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -4462,6 +4479,7 @@ fn sketch_line_symmetry_relations_lower_to_exact_polynomial_rows() {
     ));
 }
 
+/// Lower the valid mirror while retaining the three distinct invalid-axis diagnostics.
 #[test]
 fn sketch_line_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4501,8 +4519,10 @@ fn sketch_line_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     );
     assert_eq!(lowered.rows[3].status, SketchGeneratedRowStatus::Generated);
     assert_eq!(lowered.rows[4].status, SketchGeneratedRowStatus::Generated);
+    assert_eq!(lowered.rows[5].status, SketchGeneratedRowStatus::Generated);
 }
 
+/// Project a spatial axis and reflected points to the translated plane, then test both mirror equations and the projected axis length.
 #[test]
 fn sketch_projected_line_symmetry_replays_workplane_midpoint_and_perpendicular_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4574,6 +4594,8 @@ fn sketch_projected_line_symmetry_replays_workplane_midpoint_and_perpendicular_r
             .iter()
             .all(|row| { matches!(row.status, CertifiedCandidateStatus::CertifiedZero { .. }) })
     );
+    assert_eq!(certification.rows[6].signed_residual, Some(real(-5)));
+    assert_eq!(certification.rows[7].signed_residual, Some(real(-25)));
     assert!(matches!(
         certification.rows[6].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
@@ -4597,6 +4619,7 @@ fn sketch_projected_line_symmetry_replays_workplane_midpoint_and_perpendicular_r
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Reflecting across z = 0 preserves x and y and negates z. Perturb the midpoint height and the displacement direction separately.
 #[test]
 fn sketch_workplane_symmetry_relations_lower_to_exact_polynomial_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -4651,6 +4674,8 @@ fn sketch_workplane_symmetry_relations_lower_to_exact_polynomial_rows() {
         certification.rows[2].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
+    assert_eq!(certification.rows[6].signed_residual, Some(real(1)));
+    assert_eq!(certification.rows[13].signed_residual, Some(real(1)));
     assert!(matches!(
         certification.rows[6].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
@@ -4678,6 +4703,7 @@ fn sketch_workplane_symmetry_relations_lower_to_exact_polynomial_rows() {
     }));
 }
 
+/// Invalid handles retain their own diagnostics while the valid reflection still emits its quaternion guard and four incidence equations.
 #[test]
 fn sketch_workplane_symmetry_relations_report_stale_wrong_and_non_3d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4726,6 +4752,7 @@ fn sketch_workplane_symmetry_relations_report_stale_wrong_and_non_3d_inputs() {
     }));
 }
 
+/// The quaternion (2, 0, 0, 0) has squared norm four. Its failed unit guard invalidates a pair with otherwise symmetric heights.
 #[test]
 fn sketch_workplane_symmetry_keeps_nonunit_frame_as_proof_row() {
     let mut sketch = SketchSolveProblem::new();
@@ -4746,6 +4773,7 @@ fn sketch_workplane_symmetry_keeps_nonunit_frame_as_proof_row() {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
+    assert_eq!(certification.rows[0].signed_residual, Some(real(3)));
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }

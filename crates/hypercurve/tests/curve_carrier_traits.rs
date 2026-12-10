@@ -6,8 +6,10 @@ use hypercurve::{
     CurveRegion2, LineSeg2, Point2, Real,
 };
 
+/// Compile only when the carrier satisfies thread transfer, shared access and unwind bounds.
 fn standard_traits<T: Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
 
+/// Check the bounds on each native carrier and a mutex-protected collection of regions.
 #[test]
 fn native_curve_carriers_keep_standard_consumer_traits() {
     standard_traits::<Curve2>();
@@ -16,6 +18,8 @@ fn native_curve_carriers_keep_standard_consumer_traits() {
     standard_traits::<std::sync::Arc<std::sync::Mutex<Vec<CurveRegion2>>>>();
 }
 
+/// Reverse a unit parallel on another thread. Reuse its bounds and exact-image receipt
+/// after abandoning a consumer operation partway through.
 #[test]
 fn generated_curve_keeps_source_after_thread_transfer_and_unwind() {
     let source = CurvePath2::try_new(vec![
@@ -40,13 +44,16 @@ fn generated_curve_keeps_source_after_thread_transfer_and_unwind() {
     );
     assert_eq!(curve.end().coordinates(), Some(&Point2::from_values(0, 1)));
     let original_bounds = curve.bounds().unwrap();
-    assert!(
-        std::panic::catch_unwind(|| {
-            assert_eq!(curve.bounds().unwrap(), original_bounds);
-            panic!("discard this consumer operation");
-        })
-        .is_err()
-    );
+    /// Identifies the intentional unwind after the consumer has checked the bounds.
+    struct DiscardOperation;
+    let panic = std::panic::catch_unwind(|| {
+        assert_eq!(curve.bounds().unwrap(), original_bounds);
+        std::panic::panic_any(DiscardOperation);
+    })
+    .expect_err("the consumer should discard its operation");
+    if !panic.is::<DiscardOperation>() {
+        std::panic::resume_unwind(panic);
+    }
     assert_eq!(curve.bounds().unwrap(), original_bounds);
     let receipt = curve.parallel_fidelity().unwrap();
     assert_eq!(receipt.source_path(), &source);
