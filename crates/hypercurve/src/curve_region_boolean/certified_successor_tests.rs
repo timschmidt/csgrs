@@ -3248,6 +3248,103 @@ fn chord_parallel_pair_evidence(
     (result, evidence)
 }
 
+/// The arch has x(t) = 2t, so its only contact with the following vertical
+/// chord is their authored vertex. An inherited work refusal must still
+/// reach the caller before that monotonicity proof can publish an empty pair.
+#[test]
+fn adjacent_chord_parallel_preserves_refusal_and_retries_the_authored_vertex() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arch = BezierParallel2::from_source(
+            crate::BezierParallelSource2::Quadratic(QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(1, -1),
+                pt!(2, 0),
+            )),
+            Real::zero(),
+        );
+        let chord = |start: crate::Point2, end: crate::Point2| {
+            BezierSplitFragment2::AlgebraicChord(decided(
+                crate::BezierAlgebraicChord2::try_new(start.into(), end.into(), &policy).unwrap(),
+            ))
+        };
+        let boundary = CurveRegionBoundaryLoop2::new(
+            vec![
+                BezierSplitFragment2::AnalyticParallel(
+                    BezierParallelFragment2::from_certified_range(
+                        arch,
+                        BezierParameterRange2::from_exact(Real::zero(), Real::one()),
+                        false,
+                    ),
+                ),
+                chord(pt!(2, 0), pt!(2, 1)),
+                chord(pt!(2, 1), pt!(0, 0)),
+            ],
+            &policy,
+        )
+        .unwrap();
+        let region = CurveRegion2::try_new_with_loop_topology(
+            vec![boundary],
+            vec![CurveRegionLoopRole::Material],
+            vec![FillRule::NonZero],
+            vec![crate::bezier_region::CurveBoundaryInteriorSide2::Left],
+        )
+        .unwrap();
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let pair = context
+            .data
+            .pairs
+            .iter()
+            .find(|pair| pair.first_carrier_index == 0 && pair.second_carrier_index == 1)
+            .expect("the arch and its vertical chord enter unary pair discovery");
+        assert_eq!(
+            context.authored_carrier_shared_endpoints(0, 1),
+            Some((false, true))
+        );
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            let blocked = context.blocked_pair(pair, UncertaintyReason::BudgetExhausted);
+            assert_eq!(context.pair_result(pair).unwrap_err(), blocked);
+            assert_eq!(context.build_intersection_evidence().unwrap_err(), blocked);
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let work = || context.pair_result(pair).unwrap();
+        #[cfg(feature = "dispatch-trace")]
+        let retry = {
+            hyperreal::dispatch_trace::reset();
+            let result = hyperreal::dispatch_trace::with_recording(work);
+            assert_eq!(
+                hyperreal::dispatch_trace::take_trace().path_count(
+                    "hypercurve",
+                    "algebraic-chord-pair",
+                    "adjacent-parallel-monotone-complete",
+                ),
+                1
+            );
+            result
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let retry = work();
+        assert!(
+            retry.contacts.is_empty() && retry.overlaps.is_empty() && retry.blockers.is_empty()
+        );
+        assert!(context.build_intersection_evidence().unwrap().is_complete());
+        let rebuilt = region.regularized_region_with_policy(&policy).unwrap();
+        assert_eq!(rebuilt.certainty, crate::CurveCertainty::Certified);
+        assert_eq!(rebuilt.value.boundary_loops().len(), 1);
+        for (point, expected) in [
+            (pt!(2, 0), RegionPointLocation::Boundary),
+            (pt!(1, 0), RegionPointLocation::Inside),
+            (pt!(1, 2), RegionPointLocation::Outside),
+        ] {
+            assert_eq!(
+                rebuilt.value.classify_point(&point.into()).unwrap(),
+                expected
+            );
+        }
+    }
+}
+
 /// A horizontal chord cuts the arch at two irrational source parameters.
 /// Work refused inside signed incidence must reach the Boolean pair as a
 /// resource failure before the caller can try another geometric kernel.

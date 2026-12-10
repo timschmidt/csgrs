@@ -20,6 +20,8 @@ work limit, Boolean pair discovery returns a blocker naming both carrier
 families and the reason `BudgetExhausted`. Handle that error before reading
 contacts or deciding disjointness. The budget observation identifies the
 refused work. The same geometry can be retried under a fresh budget.
+For adjacent fragments, the monotonicity check also propagates an inherited
+refusal before reporting that the shared vertex accounts for all contacts.
 
 ## Derivative output storage (2026-12-10)
 

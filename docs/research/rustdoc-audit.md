@@ -44854,17 +44854,75 @@ Fourteen all-feature tests ran directly in WASI and both remaining native
 parents verified fresh guest replay with a recorded child receipt. The
 historical mutation, size and timing campaigns were not rerun.
 
+## Adjacent chord and parallel monotonicity (10 December 2026)
+
+Reproduced a P6 failure in
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`. A quadratic
+arch with x(t) = 2t ends on a vertical chord at x = 2. Unary Boolean
+preparation retains both carriers and their authored vertex. After a prior
+refused refinement the monotonicity shortcut returned an empty pair with no
+blockers. It now checks the decision through the pair's existing work
+observer before using the derivative sign or falling back.
+
+The closed-loop regression in
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+checks the pair and the intersection-evidence builder, the originating work
+kind and a fresh retry under both policies. Retry takes the monotone shortcut
+exactly once on that pair. The region regularizes with certified certainty
+and one boundary loop. The shared vertex is on that boundary, (1, 0) is
+inside and (1, 2) is outside. Also checked the sibling-circle ownership
+documentation against both callers. The cross-operand tangent shortcut uses
+an adjacent chord on a shared support. Sibling chart selection belongs to
+the separate supporting-circle endpoint lookup. Reviewed the private
+`RegionPairContactEvidence`, `RegionPairBlocker` and `RegionPairResult`
+declarations and their constructors and accessors in
+`crates/hypercurve/src/curve_region_boolean.rs`. Documented how parameters,
+optional tangent witnesses and incomplete pair output reach callers. Checked
+their rendered private Rustdoc. The closed-loop regression passed on native
+with and without dispatch tracing and on WASI Preview 1 with tracing. The
+eleven chord/parallel tests and the sibling-circle, authored-support and
+retained analytic parallel fixtures also passed on native.
+
+## Solver representation benchmark and two integration records (10 December 2026)
+
+Read all of `crates/hypersolve/benches/representations.rs`. Traced the three
+residual rows through analysis and candidate certification, the dense
+diagonal solve through policy-qualified replay and the independent sparse
+replay at (2, 3). Documented the fixture constants, prepared inputs, timed
+operations and catalog callback. Compared the two documented Criterion entry
+points with the original macro expansions and rendered ten private target
+pages. All 22 benchmark registrations and the five representation tests
+passed. The timing harness consumes the solver reports. The integration
+suite separately checks the representations and their proof outcomes.
+
+Read the QR backoff and independent Taylor join sections of
+`INTERVAL_REFACTOR_PROGRESS.md`. Verified all seven QR archive members and
+all five Taylor archive members. For the twelve paired QR measurements,
+both schedules completed eight cases. Four reached the same stopped prefix.
+Eleven pairs agreed to the displayed precision of the base-ten logarithm of
+the largest width. The historical default, the current default and replay
+of older options are recorded separately. All fifteen QR evolution tests
+passed with serialization and sensitivity enabled.
+
+Checked the two archived Taylor join widths as exact rationals. The join
+matches symbols and tests domain inclusion before constructing the expansion.
+A two-unit graph allowance covers the parameter lookup in the regression
+but leaves no work for expansion. The narrow operand gives an outside-domain
+error and a covering operand reaches the work limit. In an isolated checkout,
+removing the containment check failed this regression. The nine join tests
+passed on the current implementation. The binding-only regression also passed
+on WASI Preview 1. Timing and size figures remain archived measurements.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Backoff schedule for QR frame proposals accepted as opt-in, 25 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-25: division and transcendental maps over certified ranges”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace the adjacent-carrier and retained-intersection fallbacks in
-`algebraic_chord_parallel_pair_result`, including monotonicity, endpoint identity
-and tangent-side proofs.
+parallel-pair kernels. Trace the endpoint-side, restricted-order and retained-intersection fallbacks
+in `algebraic_chord_parallel_pair_result` after the monotonicity gate.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

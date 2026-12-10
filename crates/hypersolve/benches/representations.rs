@@ -1,6 +1,11 @@
-//! End-to-end solver benchmarks for every optimized finite `Real` class.
+//! Exercise the same solver boundary with 22 finite `Real` construction recipes.
+//!
+//! Each timed iteration analyzes and replays three scalar constraints, solves
+//! a two-row diagonal system, and replays a known candidate through its sparse
+//! rows. The labels identify inputs. The timed code consumes the reports
+//! without checking their certainty or asserting an internal representation.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperlimit::PredicatePolicy;
 use hyperreal::{Rational, Real};
 use hypersolve::{
@@ -10,16 +15,22 @@ use hypersolve::{
 use std::hint::black_box;
 use std::time::Duration;
 
+/// Refresh the shared Hypersolve benchmark catalog when running in benchmark mode.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Permit terminal approximation in dense pivot decisions and their residual replay.
 const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+/// Binary refinement floor passed to the dense solve and separate sparse replay.
 const MIN_PRECISION: i32 = -256;
 
+/// Build an exact rational input. The fixed benchmark denominators are nonzero.
 fn fraction(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Build the nonzero coefficients once, including rational, algebraic,
+/// named-constant and transcendental expressions. Clones retain shared scalar state.
 fn representation_values() -> Vec<(&'static str, Real)> {
     let pi = Real::pi();
     let e = Real::e();
@@ -72,6 +83,8 @@ fn representation_values() -> Vec<(&'static str, Real)> {
     ]
 }
 
+/// Bind x to the coefficient and constrain x − value, its square and its sine
+/// to zero. Each timed analysis uses this same problem and initial assignment.
 fn representation_problem(value: &Real) -> Problem {
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", value.clone());
@@ -83,6 +96,10 @@ fn representation_problem(value: &Real) -> Problem {
     problem
 }
 
+/// Register one combined workload per coefficient. The known linear solution
+/// is (2, 3) for diag(value, 1). Inputs are prepared before iteration, while
+/// problem analysis, residual evaluation, certification and both linear paths
+/// are timed together. Construction or evaluation errors fail the benchmark.
 fn bench_real_representations(c: &mut Criterion) {
     let values = representation_values();
     assert_eq!(values.len(), 22, "update the Real representation benchmark");
@@ -150,9 +167,15 @@ fn bench_real_representations(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_real_representations,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Apply Criterion’s command-line selection and invoke the catalog callback after the group.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_real_representations(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the selected representation workloads and emit Criterion’s final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

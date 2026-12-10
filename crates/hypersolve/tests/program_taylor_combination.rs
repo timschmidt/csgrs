@@ -202,7 +202,8 @@ fn transcendental_models_from_different_sources_multiply_consistently() {
 }
 
 #[test]
-/// Verify parameter matching, domain inclusion, retained generated operands and a subsequent row permutation.
+/// Verify parameter matching, domain rejection before expansion, retained
+/// generated operands and a subsequent row permutation.
 fn operands_bind_by_symbol_and_must_cover_the_receiving_domain() {
     let base = model(
         &[s(7) * s(8)],
@@ -219,7 +220,10 @@ fn operands_bind_by_symbol_and_must_cover_the_receiving_domain() {
         vec![d(-1, 1, 0)],
         1,
     );
-    let joined = base.clone().join(shifted, &mut g(), &mut a()).unwrap();
+    let joined = base
+        .clone()
+        .join(shifted.clone(), &mut g(), &mut a())
+        .unwrap();
     let terms = joined.terms(1).unwrap();
     assert_eq!(terms.get(&vec![]), Some(&1.into()));
     assert_eq!(terms.get(&vec![(SymbolId(8), 1)]), Some(&1.into()));
@@ -239,8 +243,21 @@ fn operands_bind_by_symbol_and_must_cover_the_receiving_domain() {
     ));
     let narrow = model(&[s(8)], &[8], vec![d(0, 0, 0)], vec![d(-1, 1, -2)], 1);
     assert!(matches!(
-        base.clone().join(narrow, &mut g(), &mut a()),
+        base.clone().join(narrow.clone(), &mut g(), &mut a()),
         Err(E::Taylor(TaylorError::OutsideDomain { slot: 0 }))
+    ));
+    // Two units bind the operand's single symbol against the two receiver slots.
+    // Expansion requires more work, so only the wider operand reaches that limit.
+    let binding_only = || ExpressionBudget::new(100_000, 2);
+    assert!(matches!(
+        base.clone().join(narrow, &mut binding_only(), &mut a()),
+        Err(E::Taylor(TaylorError::OutsideDomain { slot: 0 }))
+    ));
+    assert!(matches!(
+        base.clone().join(shifted, &mut binding_only(), &mut a()),
+        Err(E::Taylor(TaylorError::Expression(
+            ExpressionError::WorkExhausted
+        )))
     ));
     // Generated models are operands too, with their whole history.
     let squared = TaylorPolynomialModel::new(

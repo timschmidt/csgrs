@@ -16062,16 +16062,16 @@ commit 8cf0a5192).
 
 Phase 13, higher-utility automatic frame strategies.
 
-**Finding.** `integrate_qr` evolves the incoming and the proposed chart to
-completion in every window and keeps the smaller source diameter, so each
-window costs two branches plus a QR certification. A focused probe recorded
-every window's choice. The winner comes in long runs. With the default order-3
+**Finding.** `integrate_qr` originally attempted both the incoming and proposed
+chart in every window. A completed comparison kept the smaller source
+diameter. Either branch or frame construction could stop the run. A focused
+probe recorded each completed window's choice. The winner comes in long runs. With the default order-3
 Taylor windows, the incoming identity chart won all 16–32 windows on rotation,
 saddle and pendulum. With Picard windows, the proposal won only the first one
 or two. In these runs, most of the second-branch cost changed nothing.
 
 **Change.** `QrEvolutionOptions::proposals` takes a `QrProposalPolicy`:
-- `EveryWindow`, the default, keeps the previous behavior.
+- `EveryWindow`, the default at this revision, keeps the previous behavior.
 - `Backoff { maximum_interval }` runs only the incoming chart for the next 1,
   2, 4, … windows after each retained win, at most `maximum_interval`. A
   proposed win restores comparison in every window, and zero behaves as
@@ -16079,25 +16079,28 @@ or two. In these runs, most of the second-branch cost changed nothing.
 
 A deferred window still records its selection inputs. It has no frame,
 transition, transport, proposed branch or comparison, and reports `deferred()`
-and `Retained` from the new `choice()`. `chosen()`, `evolution()`, source
-projections and sensitivity use `choice()`. Both branches are certified, so a
-schedule changes cost and widths, never soundness. Options serialized without
+and, once the window completes, `Retained` from `choice()`. The chosen
+evolution, source projections and sensitivity all follow that choice. Every
+published branch requires certification. A schedule can change the widths,
+cost and which stages reach a resource or domain failure. Options serialized without
 the field deserialize as `EveryWindow`.
 
 **Probe** (window `2^-3`, step cap `2^-4`, `2^-6` or `2^-10` boxes, fastest of
 three runs, release, one host):
 
-| Case | Picard: every / backoff | Order 3: every / backoff | Endpoint diameter |
+| Case | Picard: every / backoff | Order 3: every / backoff | Reported log₁₀ diameter at the reached time |
 | --- | --- | --- | --- |
-| Rotation, identity chart | 0.210 / 0.102 s | 0.136 / 0.058 s | identical |
-| Saddle, identity chart | 0.288 / 0.056 s | 0.064 / 0.032 s | identical |
-| Pendulum, identity chart | 0.464 / 0.175 s | 1.174 / 0.600 s | identical |
-| Pendulum, sheared chart | 0.299 / 0.139 s | 1.033 / 0.549 s | identical; order 3: 4% wider |
-| Ellipse, lower chart | 0.146 / 0.145 s | 0.627 / 0.188 s | identical |
-| Shear, sheared chart | 0.005 / 0.005 s | 0.031 / 0.031 s | identical (all proposed) |
+| Rotation, identity chart | 0.210 / 0.102 s | 0.136 / 0.058 s | same digits |
+| Saddle, identity chart | 0.288 / 0.056 s | 0.064 / 0.032 s | same digits |
+| Pendulum, identity chart | 0.464 / 0.175 s | 1.174 / 0.600 s | same digits |
+| Pendulum, sheared chart | 0.299 / 0.139 s | 1.033 / 0.549 s | same digits for Picard, order 3 about 4% wider |
+| Ellipse, lower chart | 0.146 / 0.145 s | 0.627 / 0.188 s | same digits |
+| Shear, sheared chart | 0.005 / 0.005 s | 0.031 / 0.031 s | same digits (all proposed) |
 
-That is 1.0–5.1× faster, with identical diameters in 11 of 12 runs, and every
-run reaches the same time. In the sheared order-3 pendulum, the winning proposal
+The time ratios span 1.0–5.1. Both schedules completed eight cases and
+stopped at the same prefix in the other four. The probe printed the log₁₀
+of the largest endpoint width to three decimal places. Eleven pairs agreed
+at that precision. In the sheared order-3 pendulum, the winning proposal
 came one window later (choices `RP…` against `R.P…`), and the endpoint is 4%
 wider. Identity-chart Van der Pol, Lotka-Volterra and Lorenz from `2^-6` boxes
 exhaust scalar size within two windows under both schedules. That is the known
@@ -16105,8 +16108,7 @@ QR limitation on exact nonlinear charts, not a schedule effect.
 
 **Atlas.** The QR integrate sweep gains a `backoff 16` series per system. It
 uses order 4 from the identity chart and one window per four step caps, in
-quick mode. Up to four caps there is a single window and both schedules take
-the same time. From eight caps:
+quick mode. Up to four caps there is a single window and both schedules compare frames. From eight caps:
 
 | System | Every window / backoff (ms) |
 | --- | --- |
@@ -16114,8 +16116,9 @@ the same time. From eight caps:
 | Lotka-Volterra, 8 caps | 381.9 (ceiling) / 160.9 |
 | Lorenz, 8 caps | 378.4 (ceiling) / 194.9 |
 
-Every series reaches one more horizon before the quick-mode ceiling. Van der
-Pol is identical, because it reaches the ceiling within one window.
+Rotation, Lotka-Volterra and Lorenz each recorded one additional horizon
+below the quick-mode ceiling with backoff. Both Van der Pol series met the
+ceiling at four step caps, within the first window.
 
 **Tests.** `backoff_defers_proposals_after_retained_wins_and_resets_after_proposed_wins`
 checks:
@@ -16131,10 +16134,12 @@ checks:
 serialized options. Four mutations were each killed: no reset after a proposed
 win, no cap, no countdown, and deferred windows reporting `Proposed`.
 
-**Default.** `EveryWindow` stays the default. The accepted 14 November QR
-qualification and several tests pin every-window choices, and backoff can change a choice, as the sheared pendulum shows.
-Switching the default is recorded as a tracked performance candidate for owner
-review.
+**Default at admission.** The initial implementation kept `EveryWindow`.
+The 14 November qualification pinned the choices made by that schedule.
+The sheared pendulum shows that backoff can select a different frame.
+The later default is `Backoff { maximum_interval: 16 }` for new options.
+Deserializing options written before the field existed still selects
+`EveryWindow`, as recorded in [the migration guide](docs/MIGRATIONS.md).
 
 **Size.** No shipped artifact depends on Hyperdynamics. The all-feature
 release perf atlas has 6,043,720 bytes of text, against 6,032,264 after the
@@ -16204,9 +16209,9 @@ The existing benches against `main`, same target directory, branch run second:
 | composition reuse: nested reciprocal / sqrt | −2.41% / +0.71% |
 | fresh differentiation, six rows | −0.23% … +1.68% |
 
-Fresh differentiation does not run the changed code, so drift up to 1.7% on
-that untouched path bounds layout and ordering noise in this run. No adverse
-change exceeds it.
+The six fresh-differentiation controls did not invoke the changed join code.
+Their measured differences reached +1.68%. The fixed run order leaves the
+individual contributions of layout, order and implementation unresolved.
 
 **Tests.** Six new tests in `program_taylor_combination`:
 - exact cancellation of `x^2` about 1 re-expanded about 0, with truncation
@@ -16223,7 +16228,8 @@ publishing the natural enclosure alone and ignoring the receiving center were
 each killed. Removing the explicit containment check survives, because the
 operand's own enclosure rejects the same query later with the same
 `OutsideDomain`. The check is kept so the error comes before any expansion
-work. The new suite runs in the WASI solver inventory with the other
+work. The current regression gives the join just enough work to match the
+parameter. Removing the containment check now fails that fixture. The new suite runs in the WASI solver inventory with the other
 all-feature test binaries. No fresh-process replay child was added, unlike
 composition.
 

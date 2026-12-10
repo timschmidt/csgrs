@@ -1017,13 +1017,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })))
     }
 
+    /// Whether the two fragments meet in traversal order in the same authored loop,
+    /// including the last fragment followed by the first.
     pub(super) fn authored_carriers_are_adjacent(&self, pair: &RegionCarrierPair) -> bool {
         self.authored_carrier_shared_endpoints(pair.first_carrier_index, pair.second_carrier_index)
             .is_some()
     }
 
     /// Returns the authored endpoint shared by each carrier. `true` names its
-    /// traversal start and `false` its traversal end.
+    /// traversal start and `false` its traversal end. When a two-fragment loop
+    /// meets in both directions, return the first fragment's traversal end.
     pub(super) fn authored_carrier_shared_endpoints(
         &self,
         first: usize,
@@ -1059,12 +1062,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
     }
 
-    /// Recovers a full-circle endpoint contact from an adjacent sibling
-    /// chart. Long selected arcs are stored as consecutive half-circle
-    /// fragments; a curve adjacent to one half meets the same complete circle
-    /// represented by the other half. Retain the sibling chart and both
-    /// endpoint identities, with any additional contact proof: the authored
-    /// angular parameter decides half-chart ownership without a new solve.
     /// Certifies a circle/chord pair across operands from a shared support.
     ///
     /// A fillet or round join meets its authored chord neighbor's whole
@@ -1170,6 +1167,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(None)
     }
 
+    /// Find a chart of the same supporting circle adjacent to the other fragment
+    /// in its authored loop. Return the chart index and both traversal endpoint
+    /// flags if qualifying charts agree on the other fragment's endpoint.
+    /// Callers check which part of the circle belongs to the requested chart.
     pub(super) fn authored_supporting_circle_endpoint(
         &self,
         cusp_index: usize,
@@ -1879,6 +1880,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(None)
     }
 
+    /// Intersect a finite retained chord with the selected range of an analytic
+    /// parallel. A strict tangent-cross sign proves an authored shared endpoint
+    /// is the sole contact, already owned by the loop. Otherwise use the retained
+    /// incidence or rational-component evidence and preserve finite trim parameters.
     pub(super) fn algebraic_chord_parallel_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -1981,9 +1986,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     &self.data.policy,
                 )
                 .map_err(|cause| self.invalid(parallel_index, cause))?;
-            if let Classification::Decided(
-                monotonic_sign @ (RealSign::Positive | RealSign::Negative),
-            ) = monotonic
+            if let Some(monotonic_sign @ (RealSign::Positive | RealSign::Negative)) =
+                self.optional_pair_decision(pair, monotonic)?
             {
                 if self.authored_carriers_are_adjacent(pair) {
                     // The authored chain already owns one common endpoint. A

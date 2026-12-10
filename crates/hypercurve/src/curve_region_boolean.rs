@@ -301,33 +301,60 @@ enum RegionCarrierPairContext {
     CuspPair,
 }
 
+/// One contact in carrier-pair order. Keep the two parameter witnesses even
+/// when the pair kernel supplies no separate point witness. Local tangent and
+/// side evidence can order incident boundary fragments at the shared vertex.
+/// The enclosing Boolean operation carries the policy certainty.
 #[derive(Clone, Debug, PartialEq)]
 struct RegionPairContactEvidence {
+    /// Selected parameter on the first carrier.
     first_parameter: CurveParameter2,
+    /// Corresponding parameter on the second carrier.
     second_parameter: CurveParameter2,
+    /// Shared point witness when the kernel supplies one.
     point: Option<CurvePoint2>,
+    /// Whether the kernel proved a transverse intersection. A false flag also covers unknown tangency.
     certified_transverse: bool,
+    /// Recorded sign of the first tangent crossed with the second, when known.
     tangent_cross_sign: Option<RealSign>,
+    /// Optional sign of the tangent dot product for ordering tangent contacts.
     tangent_dot_sign: Option<RealSign>,
+    /// Local side of the oriented first branch occupied by the second near the tangent contact.
     second_side_of_first: Option<LineSide>,
 }
 
+/// An unresolved pair contribution reported alongside any known contacts or overlaps.
 #[derive(Clone, Debug, PartialEq)]
 enum RegionPairBlocker {
-    Common(CurveIntersectionPairBlocker2),
-    Uncertain(UncertaintyReason),
+    /// Diagnostic retained from the common curve-intersection kernel.
+    Common(
+        /// Original blocker with the common kernel’s typed details.
+        CurveIntersectionPairBlocker2,
+    ),
+    /// A pair predicate could not discharge an incidence or topology decision.
+    Uncertain(
+        /// Reason supplied by the deciding predicate.
+        UncertaintyReason,
+    ),
+    /// Intersection replay left some of the candidate set unresolved.
     IncompleteReplay,
+    /// A positive-dimensional set of parameter pairs maps to a point.
     PointImageParameterComponent,
 }
 
+/// Pair-local intersection evidence before clipping and publication on region carriers.
 #[derive(Clone, Debug)]
 struct RegionPairResult {
+    /// Isolated parameter correspondences reported by the pair kernel.
     contacts: Vec<RegionPairContactEvidence>,
+    /// Positive-length correspondences with both parameter ranges and relative orientation.
     overlaps: Vec<CurveIntersectionOverlap2>,
+    /// Outstanding reasons this pair cannot furnish complete intersection evidence.
     blockers: Vec<RegionPairBlocker>,
 }
 
 impl RegionPairResult {
+    /// A complete pair result with no additional events, including a vertex already owned by adjacency.
     fn empty() -> Self {
         Self {
             contacts: Vec::new(),
@@ -1343,6 +1370,7 @@ impl CurveRegionIntersectionBlocker2 {
 }
 
 impl RegionPairContactEvidence {
+    /// Copy local parameter and point evidence from the common intersection result.
     fn from_intersection(contact: &CurveIntersectionContact2) -> Self {
         Self {
             first_parameter: contact.first().local_parameter().clone(),
@@ -1355,6 +1383,7 @@ impl RegionPairContactEvidence {
         }
     }
 
+    /// Lift both Bézier parameters into the shared carrier parameter representation.
     fn direct_bezier(
         first_parameter: BezierParameter2,
         second_parameter: BezierParameter2,
@@ -1371,6 +1400,7 @@ impl RegionPairContactEvidence {
         )
     }
 
+    /// Keep the supplied pair witnesses and crossing evidence. Tangent-side data can be added later.
     fn direct(
         first_parameter: CurveParameter2,
         second_parameter: CurveParameter2,
@@ -1389,6 +1419,7 @@ impl RegionPairContactEvidence {
         }
     }
 
+    /// Attach the tangent alignment and side proof in the same operand order as the parameters.
     fn with_tangent_topology(
         mut self,
         tangent_dot_sign: RealSign,
@@ -1399,22 +1430,27 @@ impl RegionPairContactEvidence {
         self
     }
 
+    /// Borrow the parameter identifying this contact on the first carrier.
     const fn first_parameter(&self) -> &CurveParameter2 {
         &self.first_parameter
     }
 
+    /// Borrow the corresponding parameter on the second carrier.
     const fn second_parameter(&self) -> &CurveParameter2 {
         &self.second_parameter
     }
 
+    /// Borrow the retained shared point if present.
     const fn point(&self) -> Option<&CurvePoint2> {
         self.point.as_ref()
     }
 
+    /// Whether independent tangent directions were certified at this contact.
     const fn is_certified_transverse(&self) -> bool {
         self.certified_transverse
     }
 
+    /// Return the orientation of a recorded nonzero cross product. Zero and unknown have no orientation.
     const fn tangent_cross_is_positive(&self) -> Option<bool> {
         match self.tangent_cross_sign {
             Some(RealSign::Positive) => Some(true),
