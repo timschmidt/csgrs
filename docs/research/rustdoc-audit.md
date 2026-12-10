@@ -46707,10 +46707,60 @@ both targets with warnings denied. Workspace formatting, diff whitespace
 and all 18 inventory-tool tests passed. The full workflow matrix was waived
 for this session. The repository-wide file and configuration audit remains open.
 
+## Dense proposal bounds and completion of the Hypersolve smoke harness (10 December 2026)
+
+Reviewed the final 94 fixtures in `crates/hypersolve/tests/smoke.rs`,
+from expression evaluation through inverse-function operand boundaries.
+This completes the sequential smoke-source review. The fixture descriptions
+cover proposal engine and precision receipts, exact seeds and rejected
+branches, source-row diagnostics, sparse candidate replay, prepared residuals
+and Jacobians, root isolation, interval and Krawczyk certificates, rank,
+affine substitution and retained operand domains. The drag fixtures check
+that a soft row leaves no hard residual and that a free variable independently
+rejects zero and negative weights. The previous zero-weight request also
+targeted a fixed variable, which skipped the weight check.
+
+At revision `bcde4b9e3`, a dense step toward one could pass an inclusive
+bound by 2⁻⁶⁰. The public solver regression first failed with zero residual
+where the original lower bound required a positive residual. The numerical
+update in `crates/hypersolve/src/solver.rs` compared binary64 projections
+of both bounds. The corrected update compares the proposed coordinate
+with the retained bounds and keeps the selected endpoint exactly. A trial
+proved outside one bound may clip there if that endpoint also satisfies
+the opposite bound. A reversed interval or an unresolved clipping decision
+stops the update with the last evaluated residuals (P6, P8 and P30).
+
+The regressions in `crates/hypersolve/tests/dense_proposal_steps.rs` cover
+both outward rounding directions, a singleton and a reversed sub-ulp
+interval, an unresolved trigonometric lower bound, and clipping a trial
+that overflows binary64 addition toward either sign. The new solver-local
+fixture checks the BFGS displacement between 1 + 2⁻⁶⁰ and 1 − 2⁻⁶⁰.
+Subtracting the projected endpoints would give zero. Subtracting the exact
+coordinates gives −2⁻⁵⁹, which is representable. The numerical stopping
+reason still describes proposal iteration and the update bounds do not
+validate a starting point accepted before any step.
+
+Private HTML and private/hidden JSON built with Rustdoc warnings denied on
+the all-feature native and default-feature WASI Preview 1 configurations.
+Both fixture inventories found attached prose on all 217 declarations in
+the smoke source, five in its linear-adapter support module and 13 in the
+dense-step harness. The fixture builds expose the test bodies by omitting
+registration attributes. The ordinary library inventories found prose on
+all 44 emitted declarations in the solver module. Its test-only secant
+fixture was reviewed in source and exercised on both targets.
+
+The native run passed all 702 library tests and 366 tests across the smoke,
+generated residual, dense-step, finite-difference and symbolic inequality
+Jacobian harnesses. WASI passed the same 366 integration tests and the
+focused secant unit test. Native all-feature library and test Clippy,
+workspace formatting, diff whitespace and all 18 audit-tool tests passed.
+The full workflow matrix was waived for this session. Repository-wide
+semantic review and configuration coverage remain open.
+
 ## Next work
 
 Continue the demo source review in the remaining scene controllers, plotting, and editor. Check finite-input handling in direct plotting and the role inference used when importing a list of editor polylines.
-Continue the smoke harness at expression evaluation, symbolic differentiation and the named proposal routes. Reconcile the remaining cases with the earlier section reviews.
+The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

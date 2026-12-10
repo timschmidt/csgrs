@@ -9260,6 +9260,8 @@ fn sketch_construction_certificate_reports_preflight_lowering_and_replay_failure
     );
 }
 
+/// Bind x to three through the problem context and evaluate the single residual x² − 9
+/// exactly.
 #[test]
 fn expression_evaluates_with_symbol_binding() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9275,6 +9277,8 @@ fn expression_evaluates_with_symbol_binding() {
     assert_eq!(residuals[0].value, Real::zero());
 }
 
+/// Start the damped solver at zero for x − 2. Accept either numerical stopping condition and
+/// require the diagnostics to identify the dense binary64 steps.
 #[test]
 fn symbolic_derivative_solves_one_variable_linear_equation() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9323,6 +9327,8 @@ fn symbolic_derivative_solves_one_variable_linear_equation() {
     );
 }
 
+/// Request a dogleg step for x − 2 and check that the report identifies the dogleg route,
+/// binary64 precision and a completed linear solve.
 #[test]
 fn dogleg_proposal_route_reports_named_lossy_adapter() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9351,6 +9357,8 @@ fn dogleg_proposal_route_reports_named_lossy_adapter() {
     assert!(!report.linear_reports.is_empty());
 }
 
+/// Request Powell hybrid for x − 2 and check that the engine receipt retains that choice
+/// when producing a dense step.
 #[test]
 fn powell_hybrid_proposal_route_reports_named_lossy_adapter() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9382,6 +9390,7 @@ fn powell_hybrid_proposal_route_reports_named_lossy_adapter() {
     assert!(!report.linear_reports.is_empty());
 }
 
+/// Use BFGS on x − 2 and require a nonempty history of linear reports, each marked as lossy.
 #[test]
 fn bfgs_proposal_route_reports_named_lossy_adapter() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9408,6 +9417,8 @@ fn bfgs_proposal_route_reports_named_lossy_adapter() {
     assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
 }
 
+/// Exercise the SQP proposal for a single affine equality and check the selected engine and
+/// precision alongside its linear report.
 #[test]
 fn sqp_proposal_route_reports_named_lossy_adapter() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9433,6 +9444,8 @@ fn sqp_proposal_route_reports_named_lossy_adapter() {
     assert!(!report.linear_reports.is_empty());
 }
 
+/// Run Levenberg–Marquardt with positive damping and explicit stopping tolerances. Check its
+/// numerical stop and lossy dense-step receipts.
 #[test]
 fn levenberg_marquardt_proposal_route_reports_named_lossy_adapter() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9473,6 +9486,8 @@ fn levenberg_marquardt_proposal_route_reports_named_lossy_adapter() {
     assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
 }
 
+/// Give modified Newton a directly solvable affine row. The engine reports binary64 proposal
+/// precision while its exact preprocessing seed avoids a linear step.
 #[test]
 fn modified_newton_least_squares_route_reports_named_lossy_adapter() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9506,6 +9521,8 @@ fn modified_newton_least_squares_route_reports_named_lossy_adapter() {
     assert!(report.linear_reports.is_empty());
 }
 
+/// Disable iteration and inspect preprocessing for x − y = 3, y = 2 and z² = 9. The last
+/// equation has two admissible roots.
 #[test]
 fn modified_newton_preprocessing_reports_substitution_and_soluble_alone_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9549,6 +9566,8 @@ fn modified_newton_preprocessing_reports_substitution_and_soluble_alone_rows() {
     assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 0);
 }
 
+/// Anchor y at two. Propagate the offset of three to x and require convergence at the seeded
+/// candidate before iteration.
 #[test]
 fn modified_newton_substitution_classes_seed_from_affine_anchor() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9579,6 +9598,8 @@ fn modified_newton_substitution_classes_seed_from_affine_anchor() {
     assert!(report.linear_reports.is_empty());
 }
 
+/// Give x an upper bound of four when the y anchor would place x at five. The substitution
+/// class must report a rejected seed.
 #[test]
 fn modified_newton_substitution_seed_rejects_out_of_bounds_class() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9608,6 +9629,8 @@ fn modified_newton_substitution_seed_rejects_out_of_bounds_class() {
     assert_eq!(report.preprocessing.substitution_seed_assignments, 0);
 }
 
+/// Intersect x ≤ 4 and y ≥ 0 under x − y = 3. Verify that an unanchored class can seed both
+/// coordinates despite initial values outside the feasible range.
 #[test]
 fn modified_newton_unanchored_substitution_seed_uses_exact_bound_intersection() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9639,6 +9662,8 @@ fn modified_newton_unanchored_substitution_seed_uses_exact_bound_intersection() 
     assert!(report.linear_reports.is_empty());
 }
 
+/// Tighten the upper bound to x ≤ 2 with y ≥ 0 and x − y = 3. Check rejection of the empty
+/// class interval.
 #[test]
 fn modified_newton_unanchored_substitution_seed_rejects_empty_bound_intersection() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9667,6 +9692,7 @@ fn modified_newton_unanchored_substitution_seed_rejects_empty_bound_intersection
     assert_eq!(report.preprocessing.substitution_seed_assignments, 0);
 }
 
+/// Seed x = 7 from its affine equality and check zero proposal iterations.
 #[test]
 fn modified_newton_affine_soluble_alone_rows_seed_initial_candidate() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9689,6 +9715,7 @@ fn modified_newton_affine_soluble_alone_rows_seed_initial_candidate() {
     assert!(report.linear_reports.is_empty());
 }
 
+/// Set x ≤ 3 before preprocessing the equality x = 7. Count the rejected affine assignment.
 #[test]
 fn modified_newton_affine_seed_rejects_out_of_bounds_assignments() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9710,6 +9737,7 @@ fn modified_newton_affine_seed_rejects_out_of_bounds_assignments() {
     assert_eq!(report.preprocessing.rejected_affine_seed_assignments, 1);
 }
 
+/// For (x − 3)² = 0, accept the repeated root as a single preprocessing assignment.
 #[test]
 fn modified_newton_unique_quadratic_root_seeds_initial_candidate() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9734,6 +9762,8 @@ fn modified_newton_unique_quadratic_root_seeds_initial_candidate() {
     assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
 }
 
+/// Leave the two roots of x² − 5x + 6 admissible. Check that preprocessing declines to
+/// choose either.
 #[test]
 fn modified_newton_quadratic_seed_rejects_ambiguous_roots() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9757,6 +9787,8 @@ fn modified_newton_quadratic_seed_rejects_ambiguous_roots() {
     assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 1);
 }
 
+/// Use x ≥ 3 to select the larger root of x² − 5x + 6 and check that preprocessing reaches
+/// convergence.
 #[test]
 fn modified_newton_quadratic_seed_uses_bounds_to_choose_branch() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9782,6 +9814,8 @@ fn modified_newton_quadratic_seed_uses_bounds_to_choose_branch() {
     assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
 }
 
+/// Exercise bounds admitting both roots and bounds admitting neither. Each case must report
+/// one rejected quadratic assignment.
 #[test]
 fn modified_newton_quadratic_seed_rejects_bounds_that_do_not_choose_one_branch() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9836,6 +9870,8 @@ fn modified_newton_quadratic_seed_rejects_bounds_that_do_not_choose_one_branch()
     );
 }
 
+/// Drag a free coordinate toward ten with unit weight and zero damping. A successful
+/// numerical step leaves the hard-constraint residual list empty.
 #[test]
 fn modified_newton_dragged_parameter_weights_bias_proposal_only() {
     let mut problem = Problem::default();
@@ -9859,13 +9895,17 @@ fn modified_newton_dragged_parameter_weights_bias_proposal_only() {
     assert_eq!(report.preprocessing.dragged_parameter_weights, 1);
     assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 0);
     assert!(!report.linear_reports.is_empty());
+    assert!(report.residuals.is_empty());
 }
 
+/// Count invalid requests for a fixed coordinate, an absent variable and nonpositive
+/// weights. Exercise the weight check separately on a free coordinate.
 #[test]
 fn modified_newton_dragged_parameter_weights_report_invalid_inputs() {
     let mut problem = Problem::default();
     let fixed = problem.add_variable("fixed", real(0));
     problem.variables[fixed.0 as usize].fixed = true;
+    let free = problem.add_variable("free", real(0));
     let config = SolverConfig {
         proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
         max_iterations: 0,
@@ -9885,6 +9925,16 @@ fn modified_newton_dragged_parameter_weights_report_invalid_inputs() {
                 target: real(1),
                 weight: real(0),
             },
+            DraggedParameterWeight {
+                variable: free,
+                target: real(1),
+                weight: real(0),
+            },
+            DraggedParameterWeight {
+                variable: free,
+                target: real(1),
+                weight: real(-1),
+            },
         ],
         ..SolverConfig::default()
     };
@@ -9894,9 +9944,11 @@ fn modified_newton_dragged_parameter_weights_report_invalid_inputs() {
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert!(report.preprocessing.requested);
     assert_eq!(report.preprocessing.dragged_parameter_weights, 0);
-    assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 3);
+    assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 5);
 }
 
+/// Build a proposal-only replay report with one active and one inactive equality. Only the
+/// active row contributes an unknown, lossy receipt.
 #[test]
 fn lossy_adapter_only_report_preserves_proposal_boundary_without_exact_replay() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9936,6 +9988,8 @@ fn lossy_adapter_only_report_preserves_proposal_boundary_without_exact_replay() 
     ));
 }
 
+/// Separate an impossible constant equality from a candidate-specific miss, then identify
+/// both redundant rows of a consistent dependent affine system.
 #[test]
 fn failed_constraint_diagnostics_classify_contradictions_violations_and_redundancy() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -9986,6 +10040,8 @@ fn failed_constraint_diagnostics_classify_contradictions_violations_and_redundan
     }));
 }
 
+/// Feed a proposal-only certificate to failed-constraint diagnostics and preserve its lack
+/// of an exact candidate decision.
 #[test]
 fn failed_constraint_diagnostics_preserve_lossy_proposal_only_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10013,6 +10069,8 @@ fn failed_constraint_diagnostics_preserve_lossy_proposal_only_rows() {
     );
 }
 
+/// At a fixed candidate, one violated equality clears after removal. With two violated
+/// equalities each single removal leaves one blocker.
 #[test]
 fn failed_constraint_single_removal_search_reports_clearing_and_still_blocking_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10060,6 +10118,8 @@ fn failed_constraint_single_removal_search_reports_clearing_and_still_blocking_r
     }));
 }
 
+/// Removing both violated rows clears a two-row problem. All three pair probes of a
+/// three-row problem still leave a blocker.
 #[test]
 fn failed_constraint_pair_removal_search_reports_bounded_two_row_resolutions() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10110,6 +10170,8 @@ fn failed_constraint_pair_removal_search_reports_bounded_two_row_resolutions() {
     }));
 }
 
+/// Enumerate the singletons and pairs of three misses before admitting a triple removal.
+/// Check the source indices on the clearing probe.
 #[test]
 fn failed_constraint_set_removal_search_reports_bounded_cardinality_resolutions() {
     let y = Expr::symbol(SymbolId(0), "y");
@@ -10155,6 +10217,8 @@ fn failed_constraint_set_removal_search_reports_bounded_cardinality_resolutions(
     );
 }
 
+/// Stop at the first clearing cardinality. A bound of two returns all six unsuccessful
+/// probes and a bound of three retains the clearing triple.
 #[test]
 fn failed_constraint_minimal_removal_search_reports_first_clearing_cardinality() {
     let y = Expr::symbol(SymbolId(0), "y");
@@ -10199,6 +10263,8 @@ fn failed_constraint_minimal_removal_search_reports_first_clearing_cardinality()
     );
 }
 
+/// Map a failed 3–4–5 distance and a stale point reference back to their retained sketch
+/// constraints and distinguish replay from lowering diagnostics.
 #[test]
 fn sketch_failed_constraint_report_maps_exact_rows_to_retained_constraints() {
     let mut sketch = SketchSolveProblem::new();
@@ -10249,6 +10315,8 @@ fn sketch_failed_constraint_report_maps_exact_rows_to_retained_constraints() {
     assert!(!report.rows.iter().any(|row| row.constraint == valid));
 }
 
+/// Duplicate a point coincidence and recover two rank-redundant coordinate equations for
+/// each source constraint.
 #[test]
 fn sketch_failed_constraint_report_maps_affine_rank_redundancy_to_sources() {
     let mut sketch = SketchSolveProblem::new();
@@ -10291,6 +10359,8 @@ fn sketch_failed_constraint_report_maps_affine_rank_redundancy_to_sources() {
     );
 }
 
+/// Replay three bindings against an equality and an inequality. Check the original candidate
+/// order and row indices for violation and missing bindings.
 #[test]
 fn candidate_batch_certification_reports_deterministic_failed_row_probes() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10336,6 +10406,8 @@ fn candidate_batch_certification_reports_deterministic_failed_row_probes() {
     assert_eq!(report.candidates[2].domain_failure_constraints, vec![0, 1]);
 }
 
+/// Split three active rows around an inactive source row into batches of two. Check the
+/// source indices, candidate ordering and invalid chunk-size diagnostic.
 #[test]
 fn candidate_batch_predicate_schedule_chunks_active_rows_deterministically() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10378,6 +10450,8 @@ fn candidate_batch_predicate_schedule_chunks_active_rows_deterministically() {
     );
 }
 
+/// Merge duplicate coefficients and replay two vectors against the sparse system. Check the
+/// first nonzero row and agreement with the public wrapper.
 #[test]
 fn sparse_linear_batch_replay_is_public_and_deterministic() {
     let terms = vec![
@@ -10429,6 +10503,8 @@ fn sparse_linear_batch_replay_is_public_and_deterministic() {
     assert_eq!(report.candidates[1].nonzero_rows, vec![0]);
 }
 
+/// Compare degree and symbol dependencies for an affine expression, a quadratic product and
+/// a sine of a quotient.
 #[test]
 fn expression_facts_classify_affine_polynomial_and_transcendental_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10453,6 +10529,8 @@ fn expression_facts_classify_affine_polynomial_and_transcendental_rows() {
     );
 }
 
+/// Classify π + x as degree one in x while retaining the symbolic constant’s dependency
+/// family.
 #[test]
 fn expression_facts_preserve_real_symbolic_dependency_families() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10468,6 +10546,8 @@ fn expression_facts_preserve_real_symbolic_dependency_families() {
     );
 }
 
+/// Fold unary operations at exact special values and retain out-of-domain expressions for
+/// subsequent diagnosis.
 #[test]
 fn simplify_folds_exact_unary_endpoints_without_hiding_invalid_domains() {
     assert_eq!(Expr::zero().sin().simplify(), Expr::zero());
@@ -10490,6 +10570,8 @@ fn simplify_folds_exact_unary_endpoints_without_hiding_invalid_domains() {
     assert!(matches!(Expr::int(1).atanh().simplify(), Expr::Atanh(_)));
 }
 
+/// Simplify expressions involving a zero numerator or exponent while preserving undefined
+/// operations at zero.
 #[test]
 fn simplify_preserves_zero_division_and_zero_power_domains() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10509,6 +10591,8 @@ fn simplify_preserves_zero_division_and_zero_power_domains() {
     ));
 }
 
+/// Inspect affine, coupled and constant rows in one prepared problem. Check their dependency
+/// columns, Jacobian sparsity and extracted residual forms.
 #[test]
 fn problem_analysis_caches_residual_dependency_and_sparsity_facts() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10568,6 +10652,8 @@ fn problem_analysis_caches_residual_dependency_and_sparsity_facts() {
     ));
 }
 
+/// Extract the linear, mixed and squared terms of 5xy + 2x² − 7y + 11 and evaluate the
+/// prepared quadratic at the supplied point.
 #[test]
 fn problem_analysis_extracts_multivariate_quadratic_residuals() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10606,6 +10692,8 @@ fn problem_analysis_extracts_multivariate_quadratic_residuals() {
     );
 }
 
+/// Evaluate (x + y)² − 49 at (3, 4) through the prepared quadratic and verify its candidate
+/// certificate.
 #[test]
 fn candidate_replay_uses_quadratic_residual_forms() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10634,6 +10722,8 @@ fn candidate_replay_uses_quadratic_residual_forms() {
     );
 }
 
+/// Build squared-distance and tangent equations from planar coordinates. Exercise the
+/// direction inequality with a reversed tangent.
 #[test]
 fn geometry_domain_builds_exact_distance_and_tangent_residuals() {
     let mut problem = Problem::default();
@@ -10673,6 +10763,8 @@ fn geometry_domain_builds_exact_distance_and_tangent_residuals() {
     );
 }
 
+/// Represent coincidence at (7, −2) by two independently replayable affine coordinate
+/// equalities.
 #[test]
 fn geometry_domain_keeps_point_coincidence_affine_rows_split() {
     let mut problem = Problem::default();
@@ -10696,6 +10788,8 @@ fn geometry_domain_keeps_point_coincidence_affine_rows_split() {
     assert!(certify_candidate(&prepared, &context_from_problem(&problem)).all_satisfied());
 }
 
+/// Compare evaluation of 2x − 3y + 11 by its expression tree and prepared affine
+/// coefficients, including their exact rational metadata.
 #[test]
 fn affine_residual_preserves_coefficients_and_exact_product_sum_eval() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10735,6 +10829,8 @@ fn affine_residual_preserves_coefficients_and_exact_product_sum_eval() {
     );
 }
 
+/// Evaluate a one-column affine form against an empty variable list. Check both dimensions
+/// in the typed shape error.
 #[test]
 fn affine_residual_rejects_stale_model_shape() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10762,6 +10858,8 @@ fn affine_residual_rejects_stale_model_shape() {
     }
 }
 
+/// Classify literal zero and negative constant rows, an unevaluated constant expression and
+/// a variable row. Check the sign evidence available during analysis.
 #[test]
 fn problem_analysis_classifies_constant_residual_signs_without_evaluation() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10796,6 +10894,8 @@ fn problem_analysis_classifies_constant_residual_signs_without_evaluation() {
     assert_eq!(prepared.constraints()[3].residual_constant_sign, None);
 }
 
+/// Partition five active rows into constant zero, contradiction, affine, polynomial and
+/// nonpolynomial cases and verify the block counts.
 #[test]
 fn solver_block_analysis_partitions_direct_affine_and_nonlinear_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10844,6 +10944,8 @@ fn solver_block_analysis_partitions_direct_affine_and_nonlinear_rows() {
     assert_eq!(block.rows()[4].kind, SolverBlockRowKind::NonPolynomial);
 }
 
+/// Extract univariate quadratic coefficients from products and powers while keeping a
+/// two-variable cross term outside that specialization.
 #[test]
 fn problem_analysis_extracts_univariate_quadratic_residuals() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10898,6 +11000,7 @@ fn problem_analysis_extracts_univariate_quadratic_residuals() {
     );
 }
 
+/// Check a simple root at x = 2 and an alpha certificate of 1/100 for x² − 24 at x = 5.
 #[test]
 fn univariate_quadratic_alpha_certifies_exact_simple_root_and_nearby_basin() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10941,6 +11044,8 @@ fn univariate_quadratic_alpha_certifies_exact_simple_root_and_nearby_basin() {
     assert!(near_report.all_examined_rows_certified());
 }
 
+/// Exercise a multiple root and a candidate outside the alpha bound. Neither supplies the
+/// simple-root certificate.
 #[test]
 fn univariate_quadratic_alpha_reports_multiple_root_and_failed_bound() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -10975,6 +11080,8 @@ fn univariate_quadratic_alpha_reports_multiple_root_and_failed_bound() {
     );
 }
 
+/// Check a certified one-variable Krawczyk image and zero step at the root, a singular
+/// derivative and an image outside its box.
 #[test]
 fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11049,6 +11156,8 @@ fn univariate_quadratic_krawczyk_certifies_unique_root_and_reports_failures() {
     );
 }
 
+/// Certify a coupled quadratic system around (1, 2) with radius one tenth and again with
+/// zero radii. Check the singular-pivot diagnostic on a separate system.
 #[test]
 fn multivariate_quadratic_krawczyk_certifies_coupled_square_system() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11142,6 +11251,8 @@ fn multivariate_quadratic_krawczyk_certifies_coupled_square_system() {
     );
 }
 
+/// Recover roots three and two, one double root and a row with no real roots from three
+/// quadratic equalities.
 #[test]
 fn direct_quadratic_solver_returns_exact_root_candidates() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11170,6 +11281,8 @@ fn direct_quadratic_solver_returns_exact_root_candidates() {
     assert!(solutions[2].roots.is_empty());
 }
 
+/// Replay both candidates of a quadratic against an additional equality. Only the root at
+/// two satisfies the complete problem.
 #[test]
 fn direct_quadratic_root_candidates_replay_full_problem_exactly() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11206,6 +11319,8 @@ fn direct_quadratic_root_candidates_replay_full_problem_exactly() {
     assert!(reports[1].certification.as_ref().unwrap().all_satisfied());
 }
 
+/// Enumerate branches across supported, unsupported and rootless rows. Keep replay rejection
+/// separate from absence of a real root.
 #[test]
 fn exact_quadratic_branch_enumeration_reports_rejected_empty_and_unsupported_branches() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11254,6 +11369,7 @@ fn exact_quadratic_branch_enumeration_reports_rejected_empty_and_unsupported_bra
     assert_eq!(report.branches[4].status, ExactBranchStatus::UnsupportedRow);
 }
 
+/// Require one certified branch with root index zero for the repeated root at two.
 #[test]
 fn exact_quadratic_branch_enumeration_keeps_double_roots_as_one_branch() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11278,6 +11394,8 @@ fn exact_quadratic_branch_enumeration_keeps_double_roots_as_one_branch() {
     );
 }
 
+/// Check Sturm isolation and multiplicity for square-free and repeated roots, a polynomial
+/// with no real roots and an unsupported input.
 #[test]
 fn root_isolation_sturm_reports_distinct_repeated_and_unsupported_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11338,6 +11456,8 @@ fn root_isolation_sturm_reports_distinct_repeated_and_unsupported_rows() {
     assert!(reports[3].message.is_some());
 }
 
+/// Isolate the sparse quartic and its unit translation. Each must have degree four,
+/// square-free multiplicity and two single-root intervals.
 #[test]
 fn sparse_quartic_and_its_translation_isolate_two_distinct_real_roots() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11381,6 +11501,7 @@ fn sparse_quartic_and_its_translation_isolate_two_distinct_real_roots() {
     }
 }
 
+/// At x = 2, certify x − 2 = 0 and diagnose the violation of x − 3 = 0.
 #[test]
 fn candidate_certification_replays_affine_rows_exactly() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11410,6 +11531,8 @@ fn candidate_certification_replays_affine_rows_exactly() {
     ));
 }
 
+/// At x = 2, distinguish satisfaction of x ≤ 3 from violation of x ≥ 5 after inequality
+/// normalization.
 #[test]
 fn candidate_certification_handles_inequality_active_sets_exactly() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11451,6 +11574,7 @@ fn candidate_certification_handles_inequality_active_sets_exactly() {
     ));
 }
 
+/// Certify √2 ≤ 2 when the signed residual has no immediate structural sign.
 #[test]
 fn candidate_certification_refines_nonstructural_satisfied_inequality_signs() {
     let unresolved_negative = Real::new(Rational::fraction(103_993, 33_102).unwrap()) - Real::pi();
@@ -11487,6 +11611,8 @@ fn candidate_certification_refines_nonstructural_satisfied_inequality_signs() {
     ));
 }
 
+/// Give x − 7 at x = 10 a residual radius of one. The ball stays positive and proves the
+/// equality violated.
 #[test]
 fn residual_ball_certification_uses_hyperlimit_filter_boundary() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11517,6 +11643,8 @@ fn residual_ball_certification_uses_hyperlimit_filter_boundary() {
     ));
 }
 
+/// For x ≤ 0 at x = −10, require a negative residual ball of radius one to certify the
+/// inequality.
 #[test]
 fn negative_residual_ball_certifies_inequality_satisfaction() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11553,6 +11681,8 @@ fn negative_residual_ball_certifies_inequality_satisfaction() {
     ));
 }
 
+/// Exercise a trigonometric zero with a singleton residual ball. Its terminal result retains
+/// approximate certainty.
 #[test]
 fn residual_ball_certification_preserves_approximate_policy_certainty() {
     let angle = Real::one();
@@ -11587,6 +11717,7 @@ fn residual_ball_certification_preserves_approximate_policy_certainty() {
     ));
 }
 
+/// Supply a negative residual radius and require the typed input error.
 #[test]
 fn residual_ball_certification_rejects_negative_radius() {
     let mut problem = Problem::default();
@@ -11613,6 +11744,8 @@ fn residual_ball_certification_rejects_negative_radius() {
     assert_eq!(report.domain_failure_rows, 1);
 }
 
+/// Propagate a variable radius through x − 7 at x = 10. Check that the resulting ball proves
+/// a violation.
 #[test]
 fn affine_interval_candidate_certifies_box_away_from_zero() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11643,6 +11776,7 @@ fn affine_interval_candidate_certifies_box_away_from_zero() {
     ));
 }
 
+/// Reject a negative radius attached to the bound affine variable and identify its symbol.
 #[test]
 fn affine_interval_candidate_rejects_negative_variable_radius() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11671,6 +11805,7 @@ fn affine_interval_candidate_rejects_negative_variable_radius() {
     );
 }
 
+/// Reject a provably negative affine radius whose sign requires refinement.
 #[test]
 fn affine_interval_candidate_refines_nonstructural_radius_sign() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11699,6 +11834,8 @@ fn affine_interval_candidate_refines_nonstructural_radius_sign() {
     );
 }
 
+/// Verify the affine Krawczyk corrections from (2, 2) to (3, 2) for the sum and difference
+/// equations.
 #[test]
 fn affine_krawczyk_box_certifies_unique_root_inside_exact_box() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11745,6 +11882,8 @@ fn affine_krawczyk_box_certifies_unique_root_inside_exact_box() {
     assert_eq!(report.steps[1].certified_root, real(2));
 }
 
+/// Separate an excluded root of a nonsingular system from the singular pivot of a system
+/// with duplicate rows.
 #[test]
 fn affine_krawczyk_box_reports_outside_and_singular_cases() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11808,6 +11947,8 @@ fn affine_krawczyk_box_reports_outside_and_singular_cases() {
     );
 }
 
+/// Bound x² − 100 on a unit-radius interval around zero and certify its strictly negative
+/// residual.
 #[test]
 fn quadratic_interval_candidate_certifies_taylor_ball_away_from_zero() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11841,6 +11982,8 @@ fn quadratic_interval_candidate_certifies_taylor_ball_away_from_zero() {
     ));
 }
 
+/// Evaluate a quadratic at its exact root with zero variable radius and certify equality on
+/// that singleton.
 #[test]
 fn quadratic_interval_candidate_certifies_zero_radius_root() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11874,6 +12017,8 @@ fn quadratic_interval_candidate_certifies_zero_radius_root() {
     ));
 }
 
+/// Enclose xy with both coordinates centered at ten and radii one. A strictly positive range
+/// proves violation.
 #[test]
 fn multivariate_quadratic_interval_candidate_certifies_cross_term_ball() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11915,6 +12060,8 @@ fn multivariate_quadratic_interval_candidate_certifies_cross_term_ball() {
     ));
 }
 
+/// Attempt a cross-term enclosure without both coordinate bindings. Check the reported
+/// missing symbol.
 #[test]
 fn multivariate_quadratic_interval_candidate_rejects_missing_binding() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11946,6 +12093,8 @@ fn multivariate_quadratic_interval_candidate_rejects_missing_binding() {
     );
 }
 
+/// Distinguish a negative variable radius from an unbound candidate when enclosing a
+/// univariate quadratic.
 #[test]
 fn quadratic_interval_candidate_rejects_invalid_inputs() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -11993,6 +12142,8 @@ fn quadratic_interval_candidate_rejects_invalid_inputs() {
     );
 }
 
+/// Solve 2x − 10 directly beside a coupled x + y row. The assignment retains its source row
+/// and symbol.
 #[test]
 fn direct_affine_solver_isolates_one_variable_exactly() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12015,6 +12166,8 @@ fn direct_affine_solver_isolates_one_variable_exactly() {
     assert_eq!(solutions[0].value, real(5));
 }
 
+/// Inspect the retained affine box, certification payload and violation status, then
+/// exercise the invalid-radius report.
 #[test]
 fn interval_box_report_retains_payload_and_status() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12054,6 +12207,8 @@ fn interval_box_report_retains_payload_and_status() {
     assert!(invalid.message.is_some());
 }
 
+/// Solve a two-row integer system for (2, 1) and replay the assignments. Check shape
+/// mismatch and singular pivot on separate systems.
 #[test]
 fn direct_affine_system_solves_square_rows_and_replays_exactly() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12120,6 +12275,8 @@ fn direct_affine_system_solves_square_rows_and_replays_exactly() {
     );
 }
 
+/// Regenerate the candidate from two selected equalities, then audit it against the source
+/// problem including an inactive upper bound.
 #[test]
 fn affine_active_set_regeneration_solves_masked_rows_and_audits_source_problem() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12153,6 +12310,8 @@ fn affine_active_set_regeneration_solves_masked_rows_and_audits_source_problem()
     assert!(report.audit.as_ref().unwrap().all_consistent());
 }
 
+/// Check coefficient and augmented rank on underconstrained, inconsistent and full-rank
+/// affine equalities.
 #[test]
 fn exact_affine_rank_reports_dof_and_inconsistency_without_lossy_rank_hints() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12190,6 +12349,8 @@ fn exact_affine_rank_reports_dof_and_inconsistency_without_lossy_rank_hints() {
     assert_eq!(rank.degrees_of_freedom, Some(0));
 }
 
+/// Analyze a nonlinear equality alongside an inequality. Report the unsupported nonlinear
+/// row and skip the inequality for affine rank.
 #[test]
 fn exact_affine_rank_reports_unsupported_nonlinear_rows_and_skips_inequalities() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12208,6 +12369,8 @@ fn exact_affine_rank_reports_unsupported_nonlinear_rows_and_skips_inequalities()
     assert_eq!(rank.coefficient_rank, None);
 }
 
+/// Extract x = y − 3 from a unit-difference equality and check both symbol identities and
+/// the signed offset.
 #[test]
 fn equality_substitution_finds_unit_difference_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12226,6 +12389,7 @@ fn equality_substitution_finds_unit_difference_rows() {
     assert_eq!(substitutions[0].offset, real(-3));
 }
 
+/// Apply an offset substitution to a candidate context and check the reconstructed binding.
 #[test]
 fn equality_substitution_updates_candidate_context_exactly() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12244,6 +12408,8 @@ fn equality_substitution_updates_candidate_context_exactly() {
     assert_eq!(context.bindings().get(&SymbolId(0)), Some(&real(7)));
 }
 
+/// Inspect diagnostics for a zero-sum directed cycle, a nonzero self-offset and repeated
+/// left-hand symbols.
 #[test]
 fn equality_substitution_validation_reports_cycles_and_conflicts_exactly() {
     let substitutions = vec![
@@ -12304,6 +12470,7 @@ fn equality_substitution_validation_reports_cycles_and_conflicts_exactly() {
     )));
 }
 
+/// Group three symbols under representative zero and check signed offsets 0, −3 and 2.
 #[test]
 fn equality_substitution_classes_preserve_offsets_to_representative() {
     let substitutions = vec![
@@ -12334,6 +12501,8 @@ fn equality_substitution_classes_preserve_offsets_to_representative() {
     assert_eq!(classes[0].members[2].offset_from_representative, real(2));
 }
 
+/// Propagate a supplied binding across its offset class and check the conflict report when
+/// supplied bindings disagree.
 #[test]
 fn equality_substitution_class_application_populates_candidate_or_reports_conflict() {
     let substitutions = vec![
@@ -12395,6 +12564,8 @@ fn equality_substitution_class_application_populates_candidate_or_reports_confli
     ));
 }
 
+/// Eliminate offset-linked symbols from an affine equation and check the reduced coefficient
+/// and constant against their translated values.
 #[test]
 fn equality_substitution_elimination_carries_exact_offsets_into_affine_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12436,6 +12607,8 @@ fn equality_substitution_elimination_carries_exact_offsets_into_affine_rows() {
     assert_eq!(reduced.coefficients, vec![(SymbolId(0), real(3))]);
 }
 
+/// Reduce three affine rows under y = x + 3. Two become zero and the remaining contradiction
+/// has constant −1.
 #[test]
 fn equality_substitution_elimination_classifies_reduced_constant_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12475,6 +12648,7 @@ fn equality_substitution_elimination_classifies_reduced_constant_rows() {
     assert!(report.rows[2].coefficients.is_empty());
 }
 
+/// Evaluate a prepared x − 3 row at x = 3 and check its retained exact zero value and sign.
 #[test]
 fn problem_analysis_evaluates_through_source_problem_without_float_topology() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12491,6 +12665,8 @@ fn problem_analysis_evaluates_through_source_problem_without_float_topology() {
     assert_eq!(residuals[0].sign, Some(hyperreal::RealSign::Zero));
 }
 
+/// Compare prepared and ordinary symbolic Jacobians and check the structural zero column and
+/// affine coefficient.
 #[test]
 fn prepared_symbolic_jacobian_consumes_structural_sparsity() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12515,6 +12691,8 @@ fn prepared_symbolic_jacobian_consumes_structural_sparsity() {
     assert_eq!(sparse[0][0], 3.0);
 }
 
+/// Inspect the dense normal-equation adapter’s precision, pivot count, row swaps and
+/// numerical rank hint.
 #[test]
 fn dense_linear_adapter_reports_lossy_pivot_diagnostics() {
     let backend = DenseLinearBackend;
@@ -12538,6 +12716,8 @@ fn dense_linear_adapter_reports_lossy_pivot_diagnostics() {
     assert!((step[1] - 2.0).abs() < 1.0e-9);
 }
 
+/// Walk nested square-root, division and logarithm operands and attribute invalid domains to
+/// their source constraints.
 #[test]
 fn candidate_domain_certification_reports_valid_invalid_and_nested_domains() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12579,6 +12759,8 @@ fn candidate_domain_certification_reports_valid_invalid_and_nested_domains() {
     }));
 }
 
+/// Distinguish a negative power of zero from a square root whose symbol is absent from the
+/// context.
 #[test]
 fn candidate_domain_certification_reports_negative_power_and_unbound_symbols() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12609,6 +12791,8 @@ fn candidate_domain_certification_reports_negative_power_and_unbound_symbols() {
     ));
 }
 
+/// Replay domains after simplification for zero powers, zero numerators and zero products
+/// containing a division.
 #[test]
 fn candidate_domain_certification_reports_zero_power_and_simplified_zero_division() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12654,6 +12838,8 @@ fn candidate_domain_certification_reports_zero_power_and_simplified_zero_divisio
     }));
 }
 
+/// Check real operand boundaries for ln, asin, acos, acosh and atanh, including closed
+/// endpoints and the excluded atanh endpoint.
 #[test]
 fn candidate_domain_certification_reports_inverse_function_boundaries() {
     let ln_value = Expr::symbol(SymbolId(0), "ln_value");
