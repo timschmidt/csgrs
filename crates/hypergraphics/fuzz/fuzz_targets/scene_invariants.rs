@@ -4,26 +4,39 @@
 
 use arbitrary::Arbitrary;
 use hypergraphics::{
-    Color3, ExactCamera, ExactMesh, ExactVertex, Point2, Point3, PredicatePolicy, Primitive,
-    ScreenPoint, TriangleOrientation, TriangulationContext, Viewport, axes_mesh, grid_mesh,
-    polygon_surface_mesh,
+    Certainty, Color3, ExactCamera, ExactMesh, ExactVertex, Point2, Point3, PredicatePolicy,
+    Primitive, ScreenPoint, TriangleOrientation, TriangulationContext, Viewport, axes_mesh,
+    grid_mesh, polygon_surface_mesh,
 };
 use hyperreal::{Rational, Real, StructuralKind};
 use libfuzzer_sys::fuzz_target;
 
+/// Select exact translations, render attributes and camera inputs for one replay.
 #[derive(Arbitrary, Debug)]
 struct SceneInput {
+    /// Select the X translation modulo the eight structural representatives.
     representation_x: u8,
+    /// Select the Y translation independently of X.
     representation_y: u8,
+    /// Raw binary32 bit patterns for testing rejection of nonfinite channels.
     raw_color: [u32; 3],
+    /// RGB bytes scaled to the unit interval for valid scene construction.
     display_color: [u8; 3],
+    /// Allow the 512-bit terminal on the initial query and camera and polygon operations.
     approximate_policy: bool,
+    /// Nonzero values probe missing triangle rows in the single-triangle mesh.
     triangle_index: u8,
+    /// Select which of the three triangle vertices to raise to unit height.
     mutated_vertex: u8,
+    /// Bound the generated grid to at most seven steps on each side.
     grid_half_steps: u8,
+    /// Pixel width minus one, admitting only positive widths.
     viewport_width: u16,
+    /// Pixel height minus one, admitting only positive heights.
     viewport_height: u16,
+    /// Horizontal coordinate of the screen-space ground pick.
     screen_x: i16,
+    /// Vertical coordinate of the screen-space ground pick.
     screen_y: i16,
 }
 
@@ -65,7 +78,11 @@ fuzz_target!(|input: SceneInput| {
     let first = mesh
         .triangle_orientation_against(0, &query, policy)
         .expect("triangle index");
-    assert_ne!(first, TriangleOrientation::Unknown);
+    // Translation cancels. In the triangle's local frame the query is (0, 0, 1).
+    assert!(matches!(
+        first,
+        TriangleOrientation::Negative(Certainty::Exact | Certainty::Filtered)
+    ));
     assert_eq!(
         mesh.triangle_orientation_against(0, &query, policy)
             .expect("cached triangle"),
@@ -82,11 +99,20 @@ fuzz_target!(|input: SceneInput| {
 
     let mutated_vertex = usize::from(input.mutated_vertex) % 3;
     mesh.vertices_mut()[mutated_vertex].position.z = Real::one();
-    assert_ne!(
-        mesh.triangle_orientation_against(0, &query, PredicatePolicy::STRICT)
-            .expect("cache invalidated"),
-        TriangleOrientation::Unknown
-    );
+    let after = mesh
+        .triangle_orientation_against(0, &query, PredicatePolicy::STRICT)
+        .expect("cache invalidated");
+    // Raising A puts it exactly at the query. Raising B or C keeps the query above A.
+    match mutated_vertex {
+        0 => assert!(matches!(
+            after,
+            TriangleOrientation::Coplanar(Certainty::Exact | Certainty::Filtered)
+        )),
+        _ => assert!(matches!(
+            after,
+            TriangleOrientation::Negative(Certainty::Exact | Certainty::Filtered)
+        )),
+    }
 
     assert_eq!(
         axes_mesh(tx.clone(), ty.clone())
@@ -131,6 +157,8 @@ fuzz_target!(|input: SceneInput| {
     assert_eq!(triangulated.triangle_count(), 2);
 });
 
+/// Build finite translations and verify that the scalar layer still assigns each
+/// representative to the structural family the generator intends to exercise.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![

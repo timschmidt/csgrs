@@ -1,7 +1,10 @@
+//! Triangulate a square with exact inputs and export its vertices for display.
+
 use hypergraphics::{
     Color3, Point2, PredicatePolicy, Real, TriangulationContext, polygon_surface_mesh,
 };
 
+/// Print the triangle and exported vertex counts for the strict triangulation.
 fn main() -> hypergraphics::Result<()> {
     let square = [
         Point2::new(Real::from(0), Real::from(0)),

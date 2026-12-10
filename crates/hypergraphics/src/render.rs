@@ -11,11 +11,14 @@ pub enum Primitive {
     Triangles,
 }
 
-/// Linear RGB color. Color is a render attribute, not geometric data.
+/// Finite linear RGB render attributes. Channels retain values outside the unit interval.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color3 {
+    /// Red intensity stored in the first color slot.
     r: f32,
+    /// Green intensity stored in the second color slot.
     g: f32,
+    /// Blue intensity stored in the third color slot.
     b: f32,
 }
 
@@ -79,7 +82,9 @@ impl Color3 {
 /// One lossy render vertex after explicit projection/export to f64.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderVertex64 {
+    /// Finite XYZ coordinates at the binary64 display boundary.
     position: [f64; 3],
+    /// Linear RGB copied into the interleaved render record.
     color: Color3,
 }
 
@@ -118,10 +123,12 @@ impl RenderVertex64 {
 }
 
 #[cfg(test)]
+/// Exercise validation and the public XYZ/RGB export order.
 mod tests {
     use super::*;
 
     #[test]
+    /// Check that invalid color and position inputs identify the rejected attribute.
     fn checked_render_values_reject_non_finite_components() {
         assert!(matches!(
             Color3::new(f32::NAN, 0.0, 0.0),
@@ -136,6 +143,7 @@ mod tests {
     }
 
     #[test]
+    /// Preserve finite coordinates and color order through construction and binary64 export.
     fn checked_render_values_round_trip() {
         let color = Color3::new(0.25, 0.5, 0.75).unwrap();
         let vertex = RenderVertex64::new([1.0, 2.0, 3.0], color).unwrap();

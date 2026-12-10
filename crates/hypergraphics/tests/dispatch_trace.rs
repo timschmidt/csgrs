@@ -1,17 +1,23 @@
+//! Check the strict orientation path at a known positive displacement above a triangle.
+
 #![cfg(feature = "dispatch-trace")]
 
 use hypergraphics::{
     Color3, ExactMesh, ExactVertex, Point3, Primitive, Rational, Real, TriangleOrientation,
 };
 
+/// Construct the exact ratio used to place the query just above the triangle.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Preserve all three rational coordinates as exact scene inputs.
 fn point(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// The triangle has upward normal (-n, -n, n²). At the query, its dot product
+/// with the displacement is one, so the ordered tetrahedron determinant is -1.
 #[test]
 fn near_coplanar_exact_orientation_does_not_request_approximation() {
     let n = 1_000_000_i64;
@@ -36,7 +42,9 @@ fn near_coplanar_exact_orientation_does_not_request_approximation() {
     assert!(matches!(
         mesh.triangle_orientation_against(0, &query, hyperlimit::PredicatePolicy::STRICT)
             .expect("triangle query"),
-        TriangleOrientation::Positive(_) | TriangleOrientation::Negative(_)
+        TriangleOrientation::Negative(
+            hyperlimit::Certainty::Exact | hyperlimit::Certainty::Filtered
+        )
     ));
 
     let correlation = hyperreal::dispatch_trace::snapshot_trace().correlation_summary();

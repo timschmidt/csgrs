@@ -31,20 +31,33 @@ impl ExactVertex {
     }
 }
 
-/// Orientation of one triangle against a query point.
+/// Sign of Hyperlimit's oriented tetrahedron determinant for the ordered triangle
+/// and query point. For counterclockwise XY vertices, a point above the plane
+/// has negative sign. A zero determinant can also arise from a degenerate triangle.
+/// Each decided sign carries the certainty allowed by the query policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TriangleOrientation {
     /// The query point is on the negative side of the oriented triangle plane.
-    Negative(Certainty),
-    /// The query point is exactly coplanar with the oriented triangle plane.
-    Coplanar(Certainty),
+    Negative(
+        /// Receipt for the predicate decision, including any approximate terminal.
+        Certainty,
+    ),
+    /// The policy classified the determinant as zero.
+    Coplanar(
+        /// Receipt for the predicate decision, including any approximate terminal.
+        Certainty,
+    ),
     /// The query point is on the positive side of the oriented triangle plane.
-    Positive(Certainty),
+    Positive(
+        /// Receipt for the predicate decision, including any approximate terminal.
+        Certainty,
+    ),
     /// The exact predicate could not decide under the selected policy.
     Unknown,
 }
 
 impl TriangleOrientation {
+    /// Keep the direct determinant sign and certainty. An undecided outcome maps to the public unknown case.
     fn from_outcome(outcome: PredicateOutcome<Sign>) -> Self {
         match outcome {
             PredicateOutcome::Decided {
@@ -66,6 +79,7 @@ impl TriangleOrientation {
         }
     }
 
+    /// Translate the equivalent plane-side outcome into the same sign convention as direct orientation.
     fn from_plane_outcome(outcome: PredicateOutcome<PlaneSide>) -> Self {
         match outcome {
             PredicateOutcome::Decided {
@@ -88,10 +102,13 @@ impl TriangleOrientation {
     }
 }
 
+/// Number of directly indexed slots shared across unchanged mesh clones.
 const TRIANGLE_ORIENTATION_CACHE_SLOTS: usize = 4;
+/// Initial query marker outside the indices of complete triangles in a vertex vector.
 const NO_TRIANGLE_INDEX: usize = usize::MAX;
 
 impl TriangleOrientationCache {
+    /// Evaluate the ordered tetrahedron directly on a cold triangle query.
     fn orient(
         policy: PredicatePolicy,
         triangle: [&Point3; 3],
@@ -100,6 +117,7 @@ impl TriangleOrientationCache {
         orient3(triangle[0], triangle[1], triangle[2], point, policy)
     }
 
+    /// Classify the current point against retained triangle evidence under the current policy.
     fn classify_plane(
         policy: PredicatePolicy,
         point: &Point3,
@@ -110,12 +128,16 @@ impl TriangleOrientationCache {
 }
 
 #[derive(Debug)]
+/// Reusable oriented-plane evidence bound to a specific triangle in this mesh.
 struct CachedTriangleOrientation {
+    /// Triangle row whose ordered vertices produced the plane evidence.
     triangle_index: usize,
+    /// Plane and filter evidence independent of the query point.
     evidence: OrientedPlane3Evidence,
 }
 
 impl CachedTriangleOrientation {
+    /// Derive the retained plane from the same ordered vertices used by direct orientation.
     fn new(triangle_index: usize, a: &Point3, b: &Point3, c: &Point3) -> Self {
         Self {
             triangle_index,
@@ -125,12 +147,16 @@ impl CachedTriangleOrientation {
 }
 
 #[derive(Debug)]
+/// Track reuse within one bucket and protect the triangle-to-plane association during replacement.
 struct TriangleOrientationCacheSlot {
+    /// Most recent miss index in this slot. A repeat can justify deriving reusable evidence.
     last_query: AtomicUsize,
+    /// Currently retained triangle and evidence, read together to check the index.
     orientation: RwLock<Option<CachedTriangleOrientation>>,
 }
 
 impl TriangleOrientationCacheSlot {
+    /// Start with no previous query and no derived plane.
     fn new() -> Self {
         Self {
             last_query: AtomicUsize::new(NO_TRIANGLE_INDEX),
@@ -140,17 +166,22 @@ impl TriangleOrientationCacheSlot {
 }
 
 #[derive(Debug)]
+/// Bounded storage for plane evidence derived from this mesh’s unchanged triangle vertices.
 struct TriangleOrientationCache {
+    /// Indexed by triangle number modulo the slot count. Collisions can replace an older plane.
     slots: [TriangleOrientationCacheSlot; TRIANGLE_ORIENTATION_CACHE_SLOTS],
 }
 
 impl TriangleOrientationCache {
+    /// Initialize each slot with an independent empty record.
     fn new() -> Self {
         Self {
             slots: std::array::from_fn(|_| TriangleOrientationCacheSlot::new()),
         }
     }
 
+    /// Use matching evidence when present. After a miss, orient directly on first use
+    /// and build a reusable plane when the same slot sees the index again.
     fn classify(
         &self,
         triangle_index: usize,
@@ -189,6 +220,8 @@ impl TriangleOrientationCache {
         ))
     }
 
+    /// Return a policy-specific decision only for a matching cached triangle. A cached
+    /// plane is evaluated anew for the supplied query point.
     fn classify_cached(
         &self,
         triangle_index: usize,
@@ -212,12 +245,16 @@ impl TriangleOrientationCache {
 
 /// Hyperreal-owned colored mesh.
 pub struct ExactMesh {
+    /// Grouping that determines whether triples can be queried as triangles.
     primitive: Primitive,
+    /// Ordered source positions and render colors, including any incomplete trailing primitive.
     vertices: Vec<ExactVertex>,
+    /// Derived plane evidence shared by clones until their vertex lists diverge.
     triangle_orientation_cache: Arc<TriangleOrientationCache>,
 }
 
 impl Clone for ExactMesh {
+    /// Clone the vertex list and share its derived planes until the copies diverge.
     fn clone(&self) -> Self {
         Self {
             primitive: self.primitive,
@@ -228,6 +265,7 @@ impl Clone for ExactMesh {
 }
 
 impl fmt::Debug for ExactMesh {
+    /// Show the draw primitive and source vertices. Derived cache state is omitted.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExactMesh")
@@ -238,12 +276,14 @@ impl fmt::Debug for ExactMesh {
 }
 
 impl PartialEq for ExactMesh {
+    /// Compare the draw primitive and ordered colored vertices independently of query history.
     fn eq(&self, other: &Self) -> bool {
         self.primitive == other.primitive && self.vertices == other.vertices
     }
 }
 
 impl ExactMesh {
+    /// Clear derived planes before mutable vertex access and preserve the cache of unchanged clones.
     fn invalidate_triangle_orientation_cache(&mut self) {
         if let Some(cache) = Arc::get_mut(&mut self.triangle_orientation_cache) {
             *cache = TriangleOrientationCache::new();
@@ -338,7 +378,9 @@ impl ExactMesh {
         Ok(out)
     }
 
-    /// Run an exact orientation predicate under the selected policy.
+    /// Classify the point against a complete triangle under the supplied policy.
+    /// Returns a mesh error for line primitives or an out-of-range triangle index.
+    /// The returned sign retains the certainty of the underlying predicate.
     pub fn triangle_orientation_against(
         &self,
         triangle_index: usize,
@@ -348,6 +390,8 @@ impl ExactMesh {
         self.triangle_orientation_against_impl(triangle_index, point, policy)
     }
 
+    /// Check for reusable plane evidence, then validate the primitive and triangle index
+    /// before reading its three source vertices on a miss.
     fn triangle_orientation_against_impl(
         &self,
         triangle_index: usize,
@@ -382,17 +426,20 @@ impl ExactMesh {
 }
 
 #[cfg(test)]
+/// Check exact orientation, render export and reuse of planes across queries and edits.
 mod tests {
     use hyperlattice::Point3;
     use hyperreal::Real;
 
     use super::*;
 
+    /// Lift integer coordinates exactly for the mesh fixtures.
     fn p(x: i32, y: i32, z: i32) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
     #[test]
+    /// Verify XYZ and color channel order in the flat binary64 export.
     fn exports_vertices_to_f64_at_boundary() {
         let red = Color3::new(1.0, 0.0, 0.0).unwrap();
         let mesh = ExactMesh::new(Primitive::Lines, vec![ExactVertex::new(p(1, 2, 3), red)]);
@@ -404,6 +451,7 @@ mod tests {
     }
 
     #[test]
+    /// Check the determinant sign above a counterclockwise triangle and replay queries on both sides.
     fn triangle_orientation_uses_hyperlimit() {
         let color = Color3::new(0.0, 1.0, 0.0).unwrap();
         let mesh = ExactMesh::new(
@@ -418,7 +466,7 @@ mod tests {
         assert!(matches!(
             mesh.triangle_orientation_against(0, &p(0, 0, 1), PredicatePolicy::STRICT)
                 .unwrap(),
-            TriangleOrientation::Positive(_) | TriangleOrientation::Negative(_)
+            TriangleOrientation::Negative(Certainty::Exact | Certainty::Filtered)
         ));
 
         for query in [p(0, 0, 1), p(0, 0, -1), p(0, 0, 0)] {
@@ -441,7 +489,40 @@ mod tests {
         }
     }
 
+    /// A symbolic zero height on the XY plane requires the authorized terminal.
+    /// A cached plane must reevaluate certainty when the policy changes.
     #[test]
+    fn triangle_orientation_preserves_terminal_certainty_on_plane_reuse() {
+        let zero = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin();
+        let mesh = ExactMesh::new(
+            Primitive::Triangles,
+            [p(0, 0, 0), p(1, 0, 0), p(0, 1, 0)]
+                .map(|p| ExactVertex::new(p, Color3::GREEN))
+                .into(),
+        );
+        let query = Point3::new(Real::one(), Real::one(), zero);
+        let classify = |policy| {
+            mesh.triangle_orientation_against(0, &query, policy)
+                .unwrap()
+        };
+        assert_eq!(
+            classify(PredicatePolicy::STRICT),
+            TriangleOrientation::Unknown
+        );
+        assert_eq!(
+            classify(PredicatePolicy::APPROXIMATE_512),
+            TriangleOrientation::Coplanar(Certainty::Approximate)
+        );
+        assert_eq!(
+            classify(PredicatePolicy::STRICT),
+            TriangleOrientation::Unknown
+        );
+    }
+
+    #[test]
+    /// Reverse one triangle after warming its plane and retain the original orientation in a clone.
     fn mutable_vertex_access_invalidates_orientation_reuse() {
         let color = Color3::new(0.0, 1.0, 0.0).unwrap();
         let mut mesh = ExactMesh::new(
@@ -478,6 +559,7 @@ mod tests {
     }
 
     #[test]
+    /// Alternate triangle indices zero and four and require the shared slot to return to zero.
     fn colliding_orientation_cache_entries_are_replaceable() {
         let color = Color3::GREEN;
         let mut vertices = Vec::new();

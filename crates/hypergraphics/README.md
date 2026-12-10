@@ -44,7 +44,7 @@ finite interleaved vertex data and projection matrices.
 | `CertifiedCurveLineMesh` | Hypercurve curve/path chord mesh with retained exact source-error evidence. |
 | `CertifiedCurveRegionLineMesh` | Role-colored region boundaries with per-loop topology and chord evidence. |
 | `ExactVertex` | One `Point3` position and one finite linear-RGB `Color3`. |
-| `TriangleOrientation` | Exact/certified classification of a point against an oriented triangle. |
+| `TriangleOrientation` | Policy-qualified determinant sign for an ordered triangle and query point. |
 | `ExactCamera` | Orbit-camera state stored as exact values until projection. |
 | `Viewport`, `ScreenPoint` | Checked screen-space dimensions and coordinates. |
 | `ApproxPoint3` | Finite approximate world point produced by `f64` camera math. |
@@ -71,10 +71,13 @@ The checked-in example is:
 
 <!-- quickstart:start -->
 ```rust
+//! Triangulate a square with exact inputs and export its vertices for display.
+
 use hypergraphics::{
     Color3, Point2, PredicatePolicy, Real, TriangulationContext, polygon_surface_mesh,
 };
 
+/// Print the triangle and exported vertex counts for the strict triangulation.
 fn main() -> hypergraphics::Result<()> {
     let square = [
         Point2::new(Real::from(0), Real::from(0)),
@@ -155,8 +158,11 @@ inferred from winding or the emitted line mesh.
 | Read the result | `TriangleOrientation::{Negative, Coplanar, Positive, Unknown}` |
 
 Triangle queries require `Primitive::Triangles` and a valid triangle index.
-Repeated queries may reuse retained oriented-plane evidence, but the returned
-classification remains exact, certified, or explicitly unknown.
+A point above a counterclockwise XY triangle has negative determinant. A zero
+determinant is also possible for a degenerate triangle. Read the certainty on
+every decided sign. `STRICT` can return `Unknown`, and `APPROXIMATE_512` can
+return `Coplanar(Certainty::Approximate)` for a terminal zero. Repeated queries
+reuse plane evidence and classify each point under the supplied policy.
 
 ### Cross the rendering boundary
 
@@ -168,7 +174,8 @@ classification remains exact, certified, or explicitly unknown.
 | Import an external projection | `Projection64::try_from_column_major_f32` |
 | Export an OpenGL uniform matrix | `Projection64::to_f32_array` |
 
-Exports fail rather than emitting `NaN`, infinity, or an overflowing `f32`.
+GPU narrowing rejects nonfinite input and binary32 overflow. Finite coordinates
+can round, including underflow to signed zero.
 The resulting values are presentation data and must not be fed back into
 topology decisions.
 

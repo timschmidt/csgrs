@@ -11,12 +11,18 @@ use crate::error::{Error, Result};
 use crate::geometry::ExactMesh;
 use crate::render::{Primitive, RenderVertex64};
 
+/// Shader input bound to the first three floats of each vertex.
 const POSITION_ATTRIBUTE: u32 = 0;
+/// Shader input bound to the linear RGB triplet after the position.
 const COLOR_ATTRIBUTE: u32 = 1;
+/// WebGL spelling accepted for ES 1.00 vertex array support.
 const OES_VERTEX_ARRAY_OBJECT: &str = "OES_vertex_array_object";
+/// GL-prefixed OES extension name accepted for the same vertex array path.
 const GL_OES_VERTEX_ARRAY_OBJECT: &str = "GL_OES_vertex_array_object";
+/// Apple extension name accepted when checking vertex array support.
 const GL_APPLE_VERTEX_ARRAY_OBJECT: &str = "GL_APPLE_vertex_array_object";
 
+/// Desktop vertex stage that transforms XYZ and passes linear RGB to the fragment stage.
 const VS_UNLIT: &str = r#"#version 330
 uniform mat4 u_mvp;
 layout(location=0) in vec3 a_pos;
@@ -25,6 +31,7 @@ out vec3 v_col;
 void main() { v_col = a_col; gl_Position = u_mvp * vec4(a_pos, 1.0); }
 "#;
 
+/// Desktop fragment stage that combines interpolated color with the current alpha.
 const FS_UNLIT: &str = r#"#version 330
 uniform float u_alpha;
 in vec3 v_col;
@@ -32,6 +39,7 @@ out vec4 o_col;
 void main() { o_col = vec4(v_col, u_alpha); }
 "#;
 
+/// ES 3.00 vertex stage with explicit position and color locations.
 const VS_UNLIT_ES300: &str = r#"#version 300 es
 precision highp float;
 uniform mat4 u_mvp;
@@ -41,6 +49,7 @@ out vec3 v_col;
 void main() { v_col = a_col; gl_Position = u_mvp * vec4(a_pos, 1.0); }
 "#;
 
+/// ES 3.00 fragment stage with an explicit RGBA output.
 const FS_UNLIT_ES300: &str = r#"#version 300 es
 precision highp float;
 uniform float u_alpha;
@@ -49,6 +58,7 @@ out vec4 o_col;
 void main() { o_col = vec4(v_col, u_alpha); }
 "#;
 
+/// ES 1.00 vertex stage using attributes whose locations are bound before linking.
 const VS_UNLIT_ES100: &str = r#"#version 100
 precision highp float;
 uniform mat4 u_mvp;
@@ -58,6 +68,7 @@ varying vec3 v_col;
 void main() { v_col = a_col; gl_Position = u_mvp * vec4(a_pos, 1.0); }
 "#;
 
+/// ES 1.00 fragment stage writing interpolated RGB and uniform alpha to the built-in output.
 const FS_UNLIT_ES100: &str = r#"#version 100
 precision mediump float;
 uniform float u_alpha;
@@ -68,9 +79,13 @@ void main() { gl_FragColor = vec4(v_col, u_alpha); }
 /// GPU-side colored mesh with an interleaved `xyz rgb` stride.
 #[must_use = "GPU objects must be released with GpuColoredMesh::destroy"]
 pub struct GpuColoredMesh {
+    /// Vertex array holding the XYZ and RGB attribute bindings for this mesh.
     vao: glow::VertexArray,
+    /// Buffer holding the interleaved binary32 attributes in the owning GL context.
     vbo: glow::Buffer,
+    /// Number of uploaded vertices to draw, validated against the signed GL count limit.
     vertex_count: i32,
+    /// Grouping used by the draw call. An exact mesh upload sets it from the source mesh.
     primitive: Primitive,
 }
 
@@ -253,8 +268,11 @@ unsafe impl Sync for GpuColoredMesh {}
 /// Unlit shader program compatible with [`GpuColoredMesh`].
 #[must_use = "GPU objects must be released with UnlitProgram::destroy"]
 pub struct UnlitProgram {
+    /// Linked program owned until explicit destruction through the current context.
     prog: glow::Program,
+    /// Transform uniform populated from the narrowed projection at each bind.
     u_mvp: glow::UniformLocation,
+    /// Fragment opacity uniform reset to one on each bind.
     u_alpha: glow::UniformLocation,
 }
 
@@ -335,6 +353,7 @@ impl UnlitProgram {
 unsafe impl Send for UnlitProgram {}
 unsafe impl Sync for UnlitProgram {}
 
+/// Select compatible vertex and fragment stages as a pair for the current context.
 fn unlit_shader_sources(gl: &Context) -> (&'static str, &'static str) {
     match context_shader_dialect(gl) {
         ShaderDialect::Desktop330 => (VS_UNLIT, FS_UNLIT),
@@ -343,18 +362,25 @@ fn unlit_shader_sources(gl: &Context) -> (&'static str, &'static str) {
     }
 }
 
+/// Read the shading-language version from the caller’s current GL context.
 fn context_shader_dialect(gl: &Context) -> ShaderDialect {
     let shading_language = unsafe { gl.get_parameter_string(glow::SHADING_LANGUAGE_VERSION) };
     shader_dialect(&shading_language)
 }
 
+/// Select the shader pair and, for ES 1.00, the vertex-array capability check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ShaderDialect {
+    /// Desktop GLSL with explicit vertex attribute locations.
     Desktop330,
+    /// Embedded GLSL with explicit inputs and fragment output.
     Es300,
+    /// Legacy embedded GLSL with attribute bindings supplied by the linker.
     Es100,
 }
 
+/// Recognize embedded version strings by their WebGL or GLSL ES markers. An unreadable
+/// embedded major version uses the ES 1.00 shaders. Other strings select desktop GLSL.
 fn shader_dialect(shading_language: &str) -> ShaderDialect {
     let is_embedded = shading_language.starts_with("WebGL")
         || shading_language.contains("OpenGL ES")
@@ -375,6 +401,7 @@ fn shader_dialect(shading_language: &str) -> ShaderDialect {
     }
 }
 
+/// Require one recognized vertex-array extension for ES 1.00 before creating GPU objects.
 fn validate_vertex_array_support<'a>(
     dialect: ShaderDialect,
     extensions: impl IntoIterator<Item = &'a str>,
@@ -398,6 +425,7 @@ fn validate_vertex_array_support<'a>(
 }
 
 impl Primitive {
+    /// Select the GL draw mode for independent line pairs or triangle triples.
     fn to_glow(self) -> u32 {
         match self {
             Self::Lines => glow::LINES,
@@ -406,6 +434,9 @@ impl Primitive {
     }
 }
 
+/// Compile both stages, bind the two mesh attributes and link the program. Failures release
+/// objects already allocated here and return the driver diagnostic. The caller supplies
+/// a current context and owns the linked program on success.
 unsafe fn compile(gl: &Context, vs_src: &str, fs_src: &str) -> Result<glow::Program> {
     unsafe {
         let make = |kind: u32, src: &str| -> Result<glow::Shader> {
@@ -451,6 +482,8 @@ unsafe fn compile(gl: &Context, vs_src: &str, fs_src: &str) -> Result<glow::Prog
     }
 }
 
+/// Narrow a display coordinate to binary32, distinguishing nonfinite input from
+/// overflow during narrowing. Rounding and underflow to signed zero are permitted.
 fn f64_to_f32(value: f64, name: &'static str) -> Result<f32> {
     if !value.is_finite() {
         return Err(Error::NonFiniteProjection { value: name });
@@ -462,11 +495,15 @@ fn f64_to_f32(value: f64, name: &'static str) -> Result<f32> {
     Ok(narrowed)
 }
 
+/// Validate a vertex count before passing it to the signed GL draw interface.
 fn vertex_count_i32(count: usize) -> Result<i32> {
     i32::try_from(count).map_err(|_| Error::VertexCountOverflow { count })
 }
 
+/// Check the six-float layout and require finite components before any buffer upload.
+/// Return the number of complete vertices as a GL draw count.
 fn validate_xyz_rgb_f32(values: &[f32]) -> Result<i32> {
+    /// Three position components followed by three linear color components.
     const STRIDE: usize = 6;
     if !values.len().is_multiple_of(STRIDE) {
         return Err(Error::InvalidVertexDataLength {
@@ -483,10 +520,12 @@ fn validate_xyz_rgb_f32(values: &[f32]) -> Result<i32> {
 }
 
 #[cfg(test)]
+/// Exercise the shader and upload contracts without creating a window or GL context.
 mod tests {
     use super::*;
 
     #[test]
+    /// Select the expected source pair for desktop, WebGL and native embedded version strings.
     fn shader_dialect_distinguishes_webgl_versions() {
         assert_eq!(shader_dialect("WebGL GLSL ES 1.0"), ShaderDialect::Es100);
         assert_eq!(
@@ -501,6 +540,7 @@ mod tests {
     }
 
     #[test]
+    /// Accept all supported extension spellings and diagnose their absence on ES 1.00.
     fn es100_requires_a_vertex_array_extension_without_panicking() {
         assert!(matches!(
             validate_vertex_array_support(ShaderDialect::Es100, std::iter::empty()),
@@ -520,6 +560,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep the legacy shader attribute names aligned with the bound vertex slots.
     fn shader_attribute_contract_matches_mesh_layout() {
         assert_eq!(POSITION_ATTRIBUTE, 0);
         assert_eq!(COLOR_ATTRIBUTE, 1);
@@ -528,6 +569,7 @@ mod tests {
     }
 
     #[test]
+    /// Require the first bytes of each shader to identify its GLSL version.
     fn shader_version_directives_are_first() {
         for source in [
             VS_UNLIT,
@@ -541,7 +583,29 @@ mod tests {
         }
     }
 
+    /// Record the two failure classes and permitted rounding at the display boundary.
     #[test]
+    fn render_narrowing_distinguishes_overflow_from_nonfinite_input() {
+        for value in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+            assert!(matches!(
+                f64_to_f32(value, "x"),
+                Err(Error::NonFiniteProjection { value: "x" })
+            ));
+        }
+        for sign in [-1.0, 1.0] {
+            assert!(matches!(
+                f64_to_f32(sign * f64::MAX, "x"),
+                Err(Error::F32Overflow { value: "x" })
+            ));
+            let boundary = sign as f32 * f32::MAX;
+            assert_eq!(f64_to_f32(f64::from(boundary), "x").unwrap(), boundary);
+            let underflow = f64_to_f32(sign * f64::MIN_POSITIVE, "x").unwrap();
+            assert_eq!(underflow.to_bits(), (sign as f32 * 0.0).to_bits());
+        }
+    }
+
+    #[test]
+    /// Exercise the largest GL draw count and its first unrepresentable successor.
     fn vertex_count_rejects_values_outside_glsizei() {
         assert_eq!(vertex_count_i32(i32::MAX as usize).unwrap(), i32::MAX);
         if usize::BITS > 32 {
@@ -553,6 +617,7 @@ mod tests {
     }
 
     #[test]
+    /// Reject a partial row and a nonfinite coordinate before accepting two complete vertices.
     fn flat_vertex_data_requires_complete_xyz_rgb_vertices() {
         assert!(matches!(
             validate_xyz_rgb_f32(&[0.0; 7]),

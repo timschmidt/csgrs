@@ -1,13 +1,18 @@
-use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
+//! Criterion workloads for scene export, triangle queries and approximate camera picking.
+
+use criterion::{BatchSize, Criterion, black_box};
 use hypergraphics::{
     Color3, ExactCamera, ExactMesh, ExactVertex, Point3, PredicatePolicy, Primitive, Real,
     ScreenPoint, Viewport, grid_mesh,
 };
 
+/// Lift a bounded integer fixture into the exact scene coordinate type.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Exercise both CPU export layouts, grid construction, repeated orientation of one
+/// triangle, the shared cache of a clone, and collisions between triangle rows 0 and 4.
 fn bench_geometry(c: &mut Criterion) {
     let color = Color3::new(0.2, 0.4, 0.8).expect("finite color");
     let vertices = (0..600)
@@ -73,6 +78,7 @@ fn bench_geometry(c: &mut Criterion) {
     });
 }
 
+/// Reuse a projection and viewport to time ground-plane picking at the screen center.
 fn bench_camera(c: &mut Criterion) {
     let camera = ExactCamera::default();
     let viewport = Viewport::new(0.0, 0.0, 1920.0, 1080.0).expect("finite viewport");
@@ -92,5 +98,15 @@ fn bench_camera(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_geometry, bench_camera);
-criterion_main!(benches);
+/// Run the geometry and camera workloads with the requested Criterion filters.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_geometry(&mut criterion);
+    bench_camera(&mut criterion);
+}
+
+/// Run the registered group and emit Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

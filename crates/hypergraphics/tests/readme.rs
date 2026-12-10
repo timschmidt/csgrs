@@ -1,9 +1,16 @@
+//! Check the published guide against the crate’s example, package metadata and licenses.
+
+/// Packaged guide containing the marked example and the release metadata.
 const README: &str = include_str!("../README.md");
+/// Runnable source whose text must match the example in the guide.
 const QUICKSTART: &str = include_str!("../examples/readme_quickstart.rs");
+/// MIT license text shipped with the crate.
 const LICENSE_MIT: &str = include_str!("../LICENSE-MIT");
+/// Apache license text shipped with the crate.
 const LICENSE_APACHE: &str = include_str!("../LICENSE-APACHE");
 
 #[test]
+/// Keep the fenced source between the quick-start markers identical to the runnable example.
 fn readme_quickstart_matches_the_runnable_example() {
     let marker = "<!-- quickstart:start -->\n```rust\n";
     let start = README
@@ -20,6 +27,7 @@ fn readme_quickstart_matches_the_runnable_example() {
 }
 
 #[test]
+/// Check the package version, minimum compiler, license headers and guide sections.
 fn readme_release_metadata_matches_the_manifest() {
     assert!(
         README.contains(&format!("hypergraphics {}", env!("CARGO_PKG_VERSION"))),

@@ -85,10 +85,16 @@ pub enum Error {
     },
     /// Hypercurve rejected exact source-curve segmentation.
     #[cfg(feature = "exact")]
-    CurveSegmentation(hypercurve::ExactCurveError),
+    CurveSegmentation(
+        /// Exact operation and geometry failure retained as the error source.
+        hypercurve::ExactCurveError,
+    ),
     /// Hypercurve rejected exact region role or topology materialization.
     #[cfg(feature = "exact")]
-    CurveTopology(hypercurve::CurveError),
+    CurveTopology(
+        /// Region role or boundary materialization error retained for inspection.
+        hypercurve::CurveError,
+    ),
     /// Hypercurve could not certify source-curve segmentation under the selected policy.
     #[cfg(feature = "exact")]
     CurveSegmentationUncertain {
@@ -107,12 +113,21 @@ pub enum Error {
     RequiresTriangles,
     /// Hyperreal or hyperlattice arithmetic rejected an operation.
     #[cfg(feature = "exact")]
-    Arithmetic(hyperlattice::Problem),
+    Arithmetic(
+        /// Underlying exact arithmetic problem exposed by the error chain.
+        hyperlattice::Problem,
+    ),
     /// Hypertri rejected or could not triangulate the polygon.
     #[cfg(feature = "exact")]
-    Triangulation(hypertri::Error),
+    Triangulation(
+        /// Polygon triangulation failure from Hypertri.
+        hypertri::Error,
+    ),
     /// OpenGL shader/program/buffer setup failed.
-    Backend(String),
+    Backend(
+        /// Driver or shader-setup diagnostic available for display.
+        String,
+    ),
     /// The active graphics context lacks a capability required by the backend.
     UnsupportedBackend {
         /// Required graphics capability.
@@ -121,6 +136,7 @@ pub enum Error {
 }
 
 impl fmt::Display for Error {
+    /// Format the rejected value, mesh index, capability or underlying operation for display.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NonFinitePrimitive { value } => {
@@ -217,6 +233,7 @@ impl fmt::Display for Error {
 }
 
 impl StdError for Error {
+    /// Expose the original arithmetic, triangulation or curve error for typed inspection.
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
             #[cfg(feature = "exact")]
@@ -234,6 +251,7 @@ impl StdError for Error {
 
 #[cfg(feature = "exact")]
 impl From<hyperlattice::Problem> for Error {
+    /// Keep the exact arithmetic failure as the source of the graphics error.
     fn from(value: hyperlattice::Problem) -> Self {
         Self::Arithmetic(value)
     }
@@ -241,6 +259,7 @@ impl From<hyperlattice::Problem> for Error {
 
 #[cfg(feature = "exact")]
 impl From<hypertri::Error> for Error {
+    /// Keep the triangulator’s failure when lifting a polygon into the scene.
     fn from(value: hypertri::Error) -> Self {
         Self::Triangulation(value)
     }
@@ -248,6 +267,7 @@ impl From<hypertri::Error> for Error {
 
 #[cfg(feature = "exact")]
 impl From<hypercurve::ExactCurveError> for Error {
+    /// Retain the segmentation operation, including its typed blocker when subdivision stops.
     fn from(value: hypercurve::ExactCurveError) -> Self {
         Self::CurveSegmentation(value)
     }
@@ -255,6 +275,7 @@ impl From<hypercurve::ExactCurveError> for Error {
 
 #[cfg(feature = "exact")]
 impl From<hypercurve::CurveError> for Error {
+    /// Preserve the underlying region error during boundary or role materialization.
     fn from(value: hypercurve::CurveError) -> Self {
         Self::CurveTopology(value)
     }
