@@ -44765,10 +44765,35 @@ It retained 1,875/1,902 Hyperspatial lines, 136/140 inverse lines and 42/43
 atan2 lines. Eight corrupted copies failed without publishing a replay.
 These figures describe the archived LLVM measurements.
 
+For the current source, ran six instrumented Hyperreal integration binaries
+and 93 ring library tests. The measured function ranges covered 114/116
+parameter-ring lines, 43/44 atan2 lines and 13/13 deferred-atan lines.
+All three independent 95% floors passed. The first run with only the six
+integration binaries correctly refused 102/116 for the ring group. Each
+executable in the final measurement had its own profile and LLVM listing.
+The broader instrumented CI run was stopped during the downstream
+complex Jacobi representation corpus under the full-check waiver. A fresh
+whole-crate line percentage was not established.
+
+## Correlated rounding and long-horizon comparison (10 December 2026)
+
+Read the next two interval integration records. Traced coefficient rounding
+through the signed parameter domain into the residual, and the relative
+column cutoff through the existing omission proof. The current shear,
+long Riccati, rotating box, maximum-cutoff and legacy-option witnesses ran
+in the noise-evolution suite above. Verified all 12 rounding archive members.
+
+Verified all 26 members of the original long-horizon comparison archive.
+The current rational oracle accepted all 20 cases in each of four recorded
+blocks. The timing checker accepted all 800 case/mode/sample records.
+The interrupted campaign had no published aggregate. All 19 corruptions
+of a recorded Hyperdynamics block were rejected and the 12 oracle tests
+passed. The timings belong to the archived binaries.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Correlated flow rounding and column cutoff accepted, 23 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Exact positive integer powers and the size-policy revision, 24 November 2026”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
