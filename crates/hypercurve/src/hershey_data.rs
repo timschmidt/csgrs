@@ -6,6 +6,7 @@
 
 use crate::hershey::Font;
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static ASTROLOGY_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -16,6 +17,7 @@ static ASTROLOGY_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `astrology`, in historical file order.
 static ASTROLOGY_GLYPHS: [&str; 96] = [
     "JZ",
     "F^JHNJPLQOQRPUNWJY RJHMIOJQLRO RRRQUOWMXJY RZHWIUJSLRO RRRSUUWWXZY RZHVJTLSOSRTUVWZY RIP[P RIQ[Q",
@@ -114,6 +116,8 @@ static ASTROLOGY_GLYPHS: [&str; 96] = [
     "F^IOLLPN RKMOORLUN RQMTOWLYN RVMXO[L RIULRPT RKSOURRUT RQSTUWRYT RVSXU[R",
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
 ];
+/// The `astrology` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const ASTROLOGY: Font<'static> = Font::named(
     "astrology",
     &ASTROLOGY_GLYPHS,
@@ -121,6 +125,7 @@ pub const ASTROLOGY: Font<'static> = Font::named(
     ' ',
 );
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static CURSIVE_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -131,6 +136,7 @@ static CURSIVE_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `cursive`, in historical file order.
 static CURSIVE_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFRT RRYQZR[SZRY",
@@ -229,9 +235,11 @@ static CURSIVE_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `cursive` repertoire has 96 records, indexed from the space slot.
 pub const CURSIVE: Font<'static> =
     Font::named("cursive", &CURSIVE_GLYPHS, &CURSIVE_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `cyrilc_1` records, indexed in the same order as the stroke data.
 static CYRILC_1_HISTORICAL_IDS: [u32; 96] = [
     2199, 2214, 2213, 2275, 2274, 2271, 2272, 2251, 2221, 2222, 2219, 2232, 2211, 2231, 2210, 2220,
     2200, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2209, 2212, 2213, 2241, 2238, 2242, 2215,
@@ -240,6 +248,7 @@ static CYRILC_1_HISTORICAL_IDS: [u32; 96] = [
     2252, 2901, 2902, 2903, 2904, 2905, 2906, 2907, 2908, 2909, 2910, 2911, 2912, 2913, 2914, 2915,
     2916, 2917, 2918, 2919, 2920, 2921, 2922, 2923, 2924, 2925, 2926, 2225, 2229, 2226, 2246, 2218,
 ];
+/// Side bearings and encoded pen coordinates for `cyrilc_1`, in historical file order.
 static CYRILC_1_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFQHRTSHRF RRHRN RRYQZR[SZRY",
@@ -338,9 +347,12 @@ static CYRILC_1_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF",
 ];
+/// The `cyrilc_1` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const CYRILC_1: Font<'static> =
     Font::named("cyrilc_1", &CYRILC_1_GLYPHS, &CYRILC_1_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static CYRILLIC_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -351,6 +363,7 @@ static CYRILLIC_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `cyrillic`, in historical file order.
 static CYRILLIC_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFQHRTSHRF RRHRN RRYQZR[SZRY",
@@ -449,9 +462,12 @@ static CYRILLIC_GLYPHS: [&str; 96] = [
     "J[OMO[ RPMP[ RLMSM RPTTTWUXWXXWZT[L[ RTTVUWWWXVZT[",
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
 ];
+/// The `cyrillic` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const CYRILLIC: Font<'static> =
     Font::named("cyrillic", &CYRILLIC_GLYPHS, &CYRILLIC_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static FUTURAL_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -462,6 +478,7 @@ static FUTURAL_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `futural`, in historical file order.
 static FUTURAL_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFRT RRYQZR[SZRY",
@@ -560,9 +577,11 @@ static FUTURAL_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `futural` repertoire has 96 records, indexed from the space slot.
 pub const FUTURAL: Font<'static> =
     Font::named("futural", &FUTURAL_GLYPHS, &FUTURAL_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static FUTURAM_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -573,6 +592,7 @@ static FUTURAM_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `futuram`, in historical file order.
 static FUTURAM_GLYPHS: [&str; 96] = [
     "JZ",
     "MXRFRTST RRFSFST RRXQYQZR[S[TZTYSXRX RRYRZSZSYRY",
@@ -671,9 +691,11 @@ static FUTURAM_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `futuram` repertoire has 96 records, indexed from the space slot.
 pub const FUTURAM: Font<'static> =
     Font::named("futuram", &FUTURAM_GLYPHS, &FUTURAM_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `gothgbt` records, indexed in the same order as the stroke data.
 static GOTHGBT_HISTORICAL_IDS: [u32; 96] = [
     3699, 3714, 3728, 2275, 3719, 2271, 3718, 3717, 3721, 3722, 3723, 3725, 3711, 3724, 3710, 3720,
     3700, 3701, 3702, 3703, 3704, 3705, 3706, 3707, 3708, 3709, 3712, 3713, 2241, 3726, 2242, 3715,
@@ -682,6 +704,7 @@ static GOTHGBT_HISTORICAL_IDS: [u32; 96] = [
     3716, 3601, 3602, 3603, 3604, 3605, 3606, 3607, 3608, 3609, 3610, 3611, 3612, 3613, 3614, 3615,
     3616, 3617, 3618, 3619, 3620, 3621, 3622, 3623, 3624, 3625, 3626, 2225, 2229, 2226, 2246, 3729,
 ];
+/// Side bearings and encoded pen coordinates for `gothgbt`, in historical file order.
 static GOTHGBT_GLYPHS: [&str; 96] = [
     "JZ",
     "LXRFQGOHQIRT RRISHRGQHRIRT RRFSGUHSIRT RRXPZR[TZRX RRYQZSZRY",
@@ -780,9 +803,11 @@ static GOTHGBT_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF RQFNIOMSNVKUGQF RSFOGNKQNUMVISF",
 ];
+/// The `gothgbt` repertoire has 96 records, indexed from the space slot.
 pub const GOTHGBT: Font<'static> =
     Font::named("gothgbt", &GOTHGBT_GLYPHS, &GOTHGBT_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `gothgrt` records, indexed in the same order as the stroke data.
 static GOTHGRT_HISTORICAL_IDS: [u32; 96] = [
     3699, 3714, 3728, 2275, 3719, 2271, 3718, 3717, 3721, 3722, 3723, 3725, 3711, 3724, 3710, 3720,
     3700, 3701, 3702, 3703, 3704, 3705, 3706, 3707, 3708, 3709, 3712, 3713, 2241, 3726, 2242, 3715,
@@ -791,6 +816,7 @@ static GOTHGRT_HISTORICAL_IDS: [u32; 96] = [
     3716, 3401, 3402, 3403, 3404, 3405, 3406, 3407, 3408, 3409, 3410, 3411, 3412, 3413, 3414, 3415,
     3416, 3417, 3418, 3419, 3420, 3421, 3422, 3423, 3424, 3425, 3426, 2225, 2229, 2226, 2246, 3729,
 ];
+/// Side bearings and encoded pen coordinates for `gothgrt`, in historical file order.
 static GOTHGRT_GLYPHS: [&str; 96] = [
     "JZ",
     "LXRFQGOHQIRT RRISHRGQHRIRT RRFSGUHSIRT RRXPZR[TZRX RRYQZSZRY",
@@ -889,9 +915,11 @@ static GOTHGRT_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF RQFNIOMSNVKUGQF RSFOGNKQNUMVISF",
 ];
+/// The `gothgrt` repertoire has 96 records, indexed from the space slot.
 pub const GOTHGRT: Font<'static> =
     Font::named("gothgrt", &GOTHGRT_GLYPHS, &GOTHGRT_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static GOTHICENG_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -902,6 +930,7 @@ static GOTHICENG_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `gothiceng`, in historical file order.
 static GOTHICENG_GLYPHS: [&str; 96] = [
     "JZ",
     "LXRFQGOHQIRT RRISHRGQHRIRT RRFSGUHSIRT RRXPZR[TZRX RRYQZSZRY",
@@ -1000,6 +1029,7 @@ static GOTHICENG_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `gothiceng` repertoire has 96 records, indexed from the space slot.
 pub const GOTHICENG: Font<'static> = Font::named(
     "gothiceng",
     &GOTHICENG_GLYPHS,
@@ -1007,6 +1037,7 @@ pub const GOTHICENG: Font<'static> = Font::named(
     ' ',
 );
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static GOTHICGER_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -1017,6 +1048,7 @@ static GOTHICGER_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `gothicger`, in historical file order.
 static GOTHICGER_GLYPHS: [&str; 96] = [
     "JZ",
     "LXRFQGOHQIRT RRISHRGQHRIRT RRFSGUHSIRT RRXPZR[TZRX RRYQZSZRY",
@@ -1115,6 +1147,7 @@ static GOTHICGER_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `gothicger` repertoire has 96 records, indexed from the space slot.
 pub const GOTHICGER: Font<'static> = Font::named(
     "gothicger",
     &GOTHICGER_GLYPHS,
@@ -1122,6 +1155,7 @@ pub const GOTHICGER: Font<'static> = Font::named(
     ' ',
 );
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static GOTHICITA_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -1132,6 +1166,7 @@ static GOTHICITA_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `gothicita`, in historical file order.
 static GOTHICITA_GLYPHS: [&str; 96] = [
     "JZ",
     "LXRFQGOHQIRT RRISHRGQHRIRT RRFSGUHSIRT RRXPZR[TZRX RRYQZSZRY",
@@ -1230,6 +1265,7 @@ static GOTHICITA_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `gothicita` repertoire has 96 records, indexed from the space slot.
 pub const GOTHICITA: Font<'static> = Font::named(
     "gothicita",
     &GOTHICITA_GLYPHS,
@@ -1237,6 +1273,7 @@ pub const GOTHICITA: Font<'static> = Font::named(
     ' ',
 );
 
+/// Original IDs for the 96 `gothitt` records, indexed in the same order as the stroke data.
 static GOTHITT_HISTORICAL_IDS: [u32; 96] = [
     3699, 3714, 3728, 2275, 3719, 2271, 3718, 3717, 3721, 3722, 3723, 3725, 3711, 3724, 3710, 3720,
     3700, 3701, 3702, 3703, 3704, 3705, 3706, 3707, 3708, 3709, 3712, 3713, 2241, 3726, 2242, 3715,
@@ -1245,6 +1282,7 @@ static GOTHITT_HISTORICAL_IDS: [u32; 96] = [
     3716, 3901, 3902, 3903, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3914, 3915,
     3916, 3917, 3918, 3919, 3920, 3921, 3922, 3923, 3924, 3925, 3926, 2225, 2229, 2226, 2246, 3729,
 ];
+/// Side bearings and encoded pen coordinates for `gothitt`, in historical file order.
 static GOTHITT_GLYPHS: [&str; 96] = [
     "JZ",
     "LXRFQGOHQIRT RRISHRGQHRIRT RRFSGUHSIRT RRXPZR[TZRX RRYQZSZRY",
@@ -1343,9 +1381,11 @@ static GOTHITT_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF RQFNIOMSNVKUGQF RSFOGNKQNUMVISF",
 ];
+/// The `gothitt` repertoire has 96 records, indexed from the space slot.
 pub const GOTHITT: Font<'static> =
     Font::named("gothitt", &GOTHITT_GLYPHS, &GOTHITT_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static GREEK_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -1356,6 +1396,7 @@ static GREEK_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `greek`, in historical file order.
 static GREEK_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFRT RRYQZR[SZRY",
@@ -1454,8 +1495,11 @@ static GREEK_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `greek` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const GREEK: Font<'static> = Font::named("greek", &GREEK_GLYPHS, &GREEK_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `greekc` records, indexed in the same order as the stroke data.
 static GREEKC_HISTORICAL_IDS: [u32; 96] = [
     2199, 2214, 2213, 2275, 2274, 2271, 2272, 2251, 2221, 2222, 2219, 2232, 2211, 2231, 2210, 2220,
     2200, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2209, 2212, 2213, 2241, 2238, 2242, 2215,
@@ -1464,6 +1508,7 @@ static GREEKC_HISTORICAL_IDS: [u32; 96] = [
     2252, 2127, 2128, 2129, 2130, 2131, 2132, 2133, 2134, 2135, 2136, 2137, 2138, 2139, 2140, 2141,
     2142, 2143, 2144, 2145, 2146, 2147, 2148, 2149, 2150, 2199, 2199, 2225, 2229, 2226, 2246, 2218,
 ];
+/// Side bearings and encoded pen coordinates for `greekc`, in historical file order.
 static GREEKC_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFQHRTSHRF RRHRN RRYQZR[SZRY",
@@ -1562,9 +1607,12 @@ static GREEKC_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF",
 ];
+/// The `greekc` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const GREEKC: Font<'static> =
     Font::named("greekc", &GREEKC_GLYPHS, &GREEKC_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `greeks` records, indexed in the same order as the stroke data.
 static GREEKS_HISTORICAL_IDS: [u32; 96] = [
     699, 714, 717, 733, 719, 2271, 734, 731, 721, 722, 2219, 725, 711, 724, 710, 720, 700, 701,
     702, 703, 704, 705, 706, 707, 708, 709, 712, 713, 2241, 726, 2242, 715, 2273, 527, 528, 529,
@@ -1573,6 +1621,7 @@ static GREEKS_HISTORICAL_IDS: [u32; 96] = [
     635, 636, 637, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649, 650, 699, 699, 2225,
     723, 2226, 2246, 718,
 ];
+/// Side bearings and encoded pen coordinates for `greeks`, in historical file order.
 static GREEKS_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFRT RRYQZR[SZRY",
@@ -1671,9 +1720,12 @@ static GREEKS_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF",
 ];
+/// The `greeks` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const GREEKS: Font<'static> =
     Font::named("greeks", &GREEKS_GLYPHS, &GREEKS_HISTORICAL_IDS, ' ');
 
+/// All 193 source records carry ID 12345. File order distinguishes the glyphs.
 static JAPANESE_HISTORICAL_IDS: [u32; 193] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -1691,6 +1743,7 @@ static JAPANESE_HISTORICAL_IDS: [u32; 193] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `japanese`, in historical file order.
 static JAPANESE_GLYPHS: [&str; 193] = [
     "D_HYGZH[IZHY",
     "D_H[GZHYIZI\\H^G_",
@@ -1886,9 +1939,12 @@ static JAPANESE_GLYPHS: [&str; 193] = [
     "D_GQISPLQL[V RHRJQNN RUPZT\\U[V RWHVIVKWLYLZKZIYHWH",
     "D_PFSGSYR[QYOX RRGRXQY RHLJNOMULZK\\L RIMOM RUL\\L RLSJVIWHWHVJULS RXS[U\\V\\W[WZUXS R[EZFZH[I]I^H^F]E[E",
 ];
+/// The `japanese` repertoire has 193 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const JAPANESE: Font<'static> =
     Font::named("japanese", &JAPANESE_GLYPHS, &JAPANESE_HISTORICAL_IDS, ' ');
 
+/// All 97 source records carry ID 12345. File order distinguishes the glyphs.
 static MARKERS_HISTORICAL_IDS: [u32; 97] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -1899,6 +1955,7 @@ static MARKERS_HISTORICAL_IDS: [u32; 97] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `markers`, in historical file order.
 static MARKERS_GLYPHS: [&str; 97] = [
     "JZ",
     "JZ",
@@ -1998,9 +2055,12 @@ static MARKERS_GLYPHS: [&str; 97] = [
     "JZ",
     "JZ",
 ];
+/// The `markers` repertoire has 97 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const MARKERS: Font<'static> =
     Font::named("markers", &MARKERS_GLYPHS, &MARKERS_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static MATHLOW_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -2011,6 +2071,7 @@ static MATHLOW_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `mathlow`, in historical file order.
 static MATHLOW_GLYPHS: [&str; 96] = [
     "JZ",
     "F^RJR[ RJRZR RJ[Z[",
@@ -2109,9 +2170,12 @@ static MATHLOW_GLYPHS: [&str; 96] = [
     "E_RIQJRKSJRI RIYHZI[JZIY R[YZZ[[\\Z[Y",
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
 ];
+/// The `mathlow` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const MATHLOW: Font<'static> =
     Font::named("mathlow", &MATHLOW_GLYPHS, &MATHLOW_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static MATHUPP_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -2122,6 +2186,7 @@ static MATHUPP_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `mathupp`, in historical file order.
 static MATHUPP_GLYPHS: [&str; 96] = [
     "JZ",
     "F^RJR[ RJRZR RJ[Z[",
@@ -2220,9 +2285,12 @@ static MATHUPP_GLYPHS: [&str; 96] = [
     "E_RIQJRKSJRI RIYHZI[JZIY R[YZZ[[\\Z[Y",
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
 ];
+/// The `mathupp` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const MATHUPP: Font<'static> =
     Font::named("mathupp", &MATHUPP_GLYPHS, &MATHUPP_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static METEOROLOGY_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -2233,6 +2301,7 @@ static METEOROLOGY_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `meteorology`, in historical file order.
 static METEOROLOGY_GLYPHS: [&str; 96] = [
     "JZ",
     "PSSRRSQSPRPQQPRPSQSSRUQV RQQQRRRRQQQ",
@@ -2331,6 +2400,8 @@ static METEOROLOGY_GLYPHS: [&str; 96] = [
     "KYUARBPCNELHKLKRLUNWQXSXVWXUYR RKPLMNKQJSJVKXMYPYVXZV]T_R`Oa",
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
 ];
+/// The `meteorology` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const METEOROLOGY: Font<'static> = Font::named(
     "meteorology",
     &METEOROLOGY_GLYPHS,
@@ -2338,6 +2409,7 @@ pub const METEOROLOGY: Font<'static> = Font::named(
     ' ',
 );
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static MUSIC_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -2348,6 +2420,7 @@ static MUSIC_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `music`, in historical file order.
 static MUSIC_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFQHRTSHRF RRHRN RRYQZR[SZRY",
@@ -2446,8 +2519,11 @@ static MUSIC_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `music` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const MUSIC: Font<'static> = Font::named("music", &MUSIC_GLYPHS, &MUSIC_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `rowmand` records, indexed in the same order as the stroke data.
 static ROWMAND_HISTORICAL_IDS: [u32; 96] = [
     2699, 2714, 2728, 2275, 2719, 2271, 2718, 2717, 2721, 2722, 2723, 2725, 2711, 2724, 2710, 2720,
     2700, 2701, 2702, 2703, 2704, 2705, 2706, 2707, 2708, 2709, 2712, 2713, 2241, 2726, 2242, 2715,
@@ -2456,6 +2532,7 @@ static ROWMAND_HISTORICAL_IDS: [u32; 96] = [
     2716, 2601, 2602, 2603, 2604, 2605, 2606, 2607, 2608, 2609, 2610, 2611, 2612, 2613, 2614, 2615,
     2616, 2617, 2618, 2619, 2620, 2621, 2622, 2623, 2624, 2625, 2626, 2225, 2229, 2226, 2246, 2729,
 ];
+/// Side bearings and encoded pen coordinates for `rowmand`, in historical file order.
 static ROWMAND_GLYPHS: [&str; 96] = [
     "JZ",
     "MXRFRTST RRFSFST RRXQYQZR[S[TZTYSXRX RRYRZSZSYRY",
@@ -2554,9 +2631,11 @@ static ROWMAND_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF RQFNIOMSNVKUGQF RSFOGNKQNUMVISF",
 ];
+/// The `rowmand` repertoire has 96 records, indexed from the space slot.
 pub const ROWMAND: Font<'static> =
     Font::named("rowmand", &ROWMAND_GLYPHS, &ROWMAND_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `rowmans` records, indexed in the same order as the stroke data.
 static ROWMANS_HISTORICAL_IDS: [u32; 96] = [
     699, 714, 717, 733, 719, 2271, 734, 731, 721, 722, 2219, 725, 711, 724, 710, 720, 700, 701,
     702, 703, 704, 705, 706, 707, 708, 709, 712, 713, 2241, 726, 2242, 715, 2273, 501, 502, 503,
@@ -2565,6 +2644,7 @@ static ROWMANS_HISTORICAL_IDS: [u32; 96] = [
     609, 610, 611, 612, 613, 614, 615, 616, 617, 618, 619, 620, 621, 622, 623, 624, 625, 626, 2225,
     723, 2226, 2246, 718,
 ];
+/// Side bearings and encoded pen coordinates for `rowmans`, in historical file order.
 static ROWMANS_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFRT RRYQZR[SZRY",
@@ -2663,9 +2743,11 @@ static ROWMANS_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF",
 ];
+/// The `rowmans` repertoire has 96 records, indexed from the space slot.
 pub const ROWMANS: Font<'static> =
     Font::named("rowmans", &ROWMANS_GLYPHS, &ROWMANS_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `rowmant` records, indexed in the same order as the stroke data.
 static ROWMANT_HISTORICAL_IDS: [u32; 96] = [
     3199, 3214, 3228, 2275, 3219, 2271, 3218, 3217, 3221, 3222, 3223, 3225, 3211, 3224, 3210, 3220,
     3200, 3201, 3202, 3203, 3204, 3205, 3206, 3207, 3208, 3209, 3212, 3213, 2241, 3226, 2242, 3215,
@@ -2674,6 +2756,7 @@ static ROWMANT_HISTORICAL_IDS: [u32; 96] = [
     3216, 3101, 3102, 3103, 3104, 3105, 3106, 3107, 3108, 3109, 3110, 3111, 3112, 3113, 3114, 3115,
     3116, 3117, 3118, 3119, 3120, 3121, 3122, 3123, 3124, 3125, 3126, 2225, 2229, 2226, 2246, 3229,
 ];
+/// Side bearings and encoded pen coordinates for `rowmant`, in historical file order.
 static ROWMANT_GLYPHS: [&str; 96] = [
     "JZ",
     "MXRFQGQIRQ RRFRTST RRFSFST RSFTGTISQ RRXQYQZR[S[TZTYSXRX RRYRZSZSYRY",
@@ -2772,9 +2855,11 @@ static ROWMANT_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF RQFNIOMSNVKUGQF RSFOGNKQNUMVISF",
 ];
+/// The `rowmant` repertoire has 96 records, indexed from the space slot.
 pub const ROWMANT: Font<'static> =
     Font::named("rowmant", &ROWMANT_GLYPHS, &ROWMANT_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `scriptc` records, indexed in the same order as the stroke data.
 static SCRIPTC_HISTORICAL_IDS: [u32; 96] = [
     2749, 2764, 2778, 2275, 2769, 2271, 2768, 2767, 2771, 2772, 2773, 2775, 2761, 2774, 2760, 2770,
     2750, 2751, 2752, 2753, 2754, 2755, 2756, 2757, 2758, 2759, 2762, 2763, 2241, 2776, 2242, 2765,
@@ -2783,6 +2868,7 @@ static SCRIPTC_HISTORICAL_IDS: [u32; 96] = [
     2766, 2651, 2652, 2653, 2654, 2655, 2656, 2657, 2658, 2659, 2660, 2661, 2662, 2663, 2664, 2665,
     2666, 2667, 2668, 2669, 2670, 2671, 2672, 2673, 2674, 2675, 2676, 2225, 2229, 2226, 2246, 2779,
 ];
+/// Side bearings and encoded pen coordinates for `scriptc`, in historical file order.
 static SCRIPTC_GLYPHS: [&str; 96] = [
     "JZ",
     "MXUFTGRS RUGRS RUFVGRS RPYOZP[QZPY",
@@ -2881,9 +2967,11 @@ static SCRIPTC_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KZSFQGPIPKQMSNUNWMXKXIWGUFSF",
 ];
+/// The `scriptc` repertoire has 96 records, indexed from the space slot.
 pub const SCRIPTC: Font<'static> =
     Font::named("scriptc", &SCRIPTC_GLYPHS, &SCRIPTC_HISTORICAL_IDS, ' ');
 
+/// Original IDs for the 96 `scripts` records, indexed in the same order as the stroke data.
 static SCRIPTS_HISTORICAL_IDS: [u32; 96] = [
     699, 2764, 2778, 733, 2769, 2271, 2768, 2767, 2771, 2772, 2773, 725, 2761, 724, 710, 2770,
     2750, 2751, 2752, 2753, 2754, 2755, 2756, 2757, 2758, 2759, 2762, 2763, 2241, 726, 2242, 2765,
@@ -2892,6 +2980,7 @@ static SCRIPTS_HISTORICAL_IDS: [u32; 96] = [
     655, 656, 657, 658, 659, 660, 661, 662, 663, 664, 665, 666, 667, 668, 669, 670, 671, 672, 673,
     674, 675, 676, 2225, 723, 2226, 2246, 718,
 ];
+/// Side bearings and encoded pen coordinates for `scripts`, in historical file order.
 static SCRIPTS_GLYPHS: [&str; 96] = [
     "JZ",
     "MXUFTGRS RUGRS RUFVGRS RPYOZP[QZPY",
@@ -2990,9 +3079,11 @@ static SCRIPTS_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "KYQFOGNINKOMQNSNUMVKVIUGSFQF",
 ];
+/// The `scripts` repertoire has 96 records, indexed from the space slot.
 pub const SCRIPTS: Font<'static> =
     Font::named("scripts", &SCRIPTS_GLYPHS, &SCRIPTS_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static SYMBOLIC_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -3003,6 +3094,7 @@ static SYMBOLIC_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `symbolic`, in historical file order.
 static SYMBOLIC_GLYPHS: [&str; 96] = [
     "JZ",
     "D`DR`R",
@@ -3101,9 +3193,12 @@ static SYMBOLIC_GLYPHS: [&str; 96] = [
     "LXRLNWXPLPVWRL RRRRL RRRLP RRRNW RRRVW RRRXP",
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
 ];
+/// The `symbolic` repertoire has 96 records, indexed from the space slot.
+/// Use [`Font::glyph_by_index`] for the original glyph order independently of Unicode.
 pub const SYMBOLIC: Font<'static> =
     Font::named("symbolic", &SYMBOLIC_GLYPHS, &SYMBOLIC_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static TIMESG_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -3114,6 +3209,7 @@ static TIMESG_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `timesg`, in historical file order.
 static TIMESG_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFQHRTSHRF RRHRN RRYQZR[SZRY",
@@ -3212,9 +3308,11 @@ static TIMESG_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `timesg` repertoire has 96 records, indexed from the space slot.
 pub const TIMESG: Font<'static> =
     Font::named("timesg", &TIMESG_GLYPHS, &TIMESG_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static TIMESI_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -3225,6 +3323,7 @@ static TIMESI_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `timesi`, in historical file order.
 static TIMESI_GLYPHS: [&str; 96] = [
     "JZ",
     "MXUFTGRS RUGRS RUFVGRS RPYOZP[QZPY",
@@ -3323,9 +3422,11 @@ static TIMESI_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `timesi` repertoire has 96 records, indexed from the space slot.
 pub const TIMESI: Font<'static> =
     Font::named("timesi", &TIMESI_GLYPHS, &TIMESI_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static TIMESIB_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -3336,6 +3437,7 @@ static TIMESIB_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `timesib`, in historical file order.
 static TIMESIB_GLYPHS: [&str; 96] = [
     "JZ",
     "MXVFUFTGRT RVGUGRT RVGVHRT RVFWGWHRT RPXOYOZP[Q[RZRYQXPX RPYPZQZQYPY",
@@ -3434,9 +3536,11 @@ static TIMESIB_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `timesib` repertoire has 96 records, indexed from the space slot.
 pub const TIMESIB: Font<'static> =
     Font::named("timesib", &TIMESIB_GLYPHS, &TIMESIB_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static TIMESR_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -3447,6 +3551,7 @@ static TIMESR_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `timesr`, in historical file order.
 static TIMESR_GLYPHS: [&str; 96] = [
     "JZ",
     "MWRFQHRTSHRF RRHRN RRYQZR[SZRY",
@@ -3545,9 +3650,11 @@ static TIMESR_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `timesr` repertoire has 96 records, indexed from the space slot.
 pub const TIMESR: Font<'static> =
     Font::named("timesr", &TIMESR_GLYPHS, &TIMESR_HISTORICAL_IDS, ' ');
 
+/// All 96 source records carry ID 12345. File order distinguishes the glyphs.
 static TIMESRB_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
@@ -3558,6 +3665,7 @@ static TIMESRB_HISTORICAL_IDS: [u32; 96] = [
     12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345, 12345,
     12345, 12345, 12345, 12345, 12345,
 ];
+/// Side bearings and encoded pen coordinates for `timesrb`, in historical file order.
 static TIMESRB_GLYPHS: [&str; 96] = [
     "JZ",
     "MXRFQGQIRQ RRFRTST RRFSFST RSFTGTISQ RRXQYQZR[S[TZTYSXRX RRYRZSZSYRY",
@@ -3656,6 +3764,7 @@ static TIMESRB_GLYPHS: [&str; 96] = [
     "F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
     "JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 ];
+/// The `timesrb` repertoire has 96 records, indexed from the space slot.
 pub const TIMESRB: Font<'static> =
     Font::named("timesrb", &TIMESRB_GLYPHS, &TIMESRB_HISTORICAL_IDS, ' ');
 

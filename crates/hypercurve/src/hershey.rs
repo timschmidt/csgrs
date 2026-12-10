@@ -23,9 +23,19 @@ representation is not the U.S. NTIS distribution format.";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Vector {
     /// Lift the pen and begin a new stroke at the coordinate.
-    MoveTo { x: i32, y: i32 },
+    MoveTo {
+        /// Horizontal position in the original integer glyph grid.
+        x: i32,
+        /// Vertical position in the original integer glyph grid.
+        y: i32,
+    },
     /// Draw a line from the current coordinate to this coordinate.
-    LineTo { x: i32, y: i32 },
+    LineTo {
+        /// Horizontal position in the original integer glyph grid.
+        x: i32,
+        /// Vertical position in the original integer glyph grid.
+        y: i32,
+    },
 }
 
 /// A decoded Hershey glyph.
@@ -39,13 +49,13 @@ pub struct Glyph {
     pub left_bearing: i32,
     /// Right side bearing from the source glyph.
     pub right_bearing: i32,
-    /// Minimum decoded X coordinate, including the side bearings.
+    /// Lower X bound of the origin, both side bearings and every pen position.
     pub min_x: i32,
-    /// Minimum decoded Y coordinate.
+    /// Lower Y bound of the origin and every pen position.
     pub min_y: i32,
-    /// Maximum decoded X coordinate, including the side bearings.
+    /// Upper X bound of the origin, both side bearings and every pen position.
     pub max_x: i32,
-    /// Maximum decoded Y coordinate.
+    /// Upper Y bound of the origin and every pen position.
     pub max_y: i32,
 }
 
@@ -63,9 +73,13 @@ impl Glyph {
 /// callers can access those deterministically with [`Font::glyph_by_index`].
 #[derive(Clone, Copy, Debug)]
 pub struct Font<'a> {
+    /// Catalog name returned by the font, or `custom` for a caller-defined table.
     name: &'a str,
+    /// Encoded records in contiguous character-slot order, with two bearing bytes first.
     data: &'a [&'a str],
+    /// Source record identifiers by slot when the font comes from the compiled catalog.
     historical_ids: Option<&'a [u32]>,
+    /// Unicode scalar value whose numeric offset selects record zero.
     first_character: char,
 }
 
@@ -80,6 +94,7 @@ impl<'a> Font<'a> {
         }
     }
 
+    /// Attach a catalog name and a parallel source-ID table to the encoded glyph slots.
     pub(crate) const fn named(
         name: &'a str,
         data: &'a [&'a str],
@@ -147,18 +162,31 @@ impl<'a> Font<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HersheyError {
     /// The font's contiguous character mapping does not contain the character.
-    NoSuchGlyph(char),
+    NoSuchGlyph(
+        /// Requested character outside the contiguous slot range.
+        char,
+    ),
     /// The font does not contain the historical record index.
-    NoSuchGlyphIndex(usize),
+    NoSuchGlyphIndex(
+        /// Requested zero-based record index.
+        usize,
+    ),
     /// The compiled record has an invalid coordinate-pair structure.
-    InvalidGlyph(usize),
+    InvalidGlyph(
+        /// Slot containing an invalid encoded record.
+        usize,
+    ),
     /// A decoded glyph buffer exceeds platform capacity.
     CapacityOverflow,
     /// Reserving a decoded glyph buffer failed.
-    AllocationFailed { elements: usize },
+    AllocationFailed {
+        /// Intended total number of elements in the buffer.
+        elements: usize,
+    },
 }
 
 impl fmt::Display for HersheyError {
+    /// Include the offending character, slot or requested capacity when available.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoSuchGlyph(character) => {
@@ -187,16 +215,26 @@ impl Error for HersheyError {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TextError {
     /// Font selection, record validation or buffer reservation failed.
-    Font(HersheyError),
-    /// A zero scale cannot produce valid line strokes, even for empty text.
+    Font(
+        /// Underlying catalog or decoding error.
+        HersheyError,
+    ),
+    /// The active sign predicate classified the scale as zero, even for empty text.
     ZeroSize,
-    /// Nonzero scale could not be certified under the selected policy.
-    UndecidedSize { policy: hyperlimit::PredicatePolicy },
+    /// The selected predicate policy could not determine the scale sign.
+    UndecidedSize {
+        /// Active policy when the scale sign could not be determined.
+        policy: hyperlimit::PredicatePolicy,
+    },
     /// A selected stroke failed native curve validation.
-    Curve(CurveError),
+    Curve(
+        /// Cause reported while constructing a native stroke.
+        CurveError,
+    ),
 }
 
 impl fmt::Display for TextError {
+    /// Format the scale decision or delegate to the underlying glyph or curve error.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Font(source) => source.fmt(formatter),
@@ -210,6 +248,7 @@ impl fmt::Display for TextError {
 }
 
 impl Error for TextError {
+    /// Expose the original glyph or curve error for callers walking the error chain.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Font(source) => Some(source),
@@ -220,17 +259,20 @@ impl Error for TextError {
 }
 
 impl From<HersheyError> for TextError {
+    /// Retain the precise font failure during layout.
     fn from(source: HersheyError) -> Self {
         Self::Font(source)
     }
 }
 
 impl From<CurveError> for TextError {
+    /// Retain the native validation failure for a pen-down stroke.
     fn from(source: CurveError) -> Self {
         Self::Curve(source)
     }
 }
 
+/// Require a bearing pair and a whole number of printable ASCII coordinate pairs.
 fn validate_record(index: usize, encoded: &str) -> Result<(), HersheyError> {
     if encoded.len() < 2
         || !encoded.len().is_multiple_of(2)
@@ -241,6 +283,7 @@ fn validate_record(index: usize, encoded: &str) -> Result<(), HersheyError> {
     Ok(())
 }
 
+/// Check element and byte counts before requesting additional capacity for decoded output.
 fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), HersheyError> {
     let elements = values
         .len()
@@ -257,6 +300,7 @@ fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), HersheyError
         .map_err(|_| HersheyError::AllocationFailed { elements })
 }
 
+/// Decode bearings and integer pen positions, splitting strokes at each space–R pair.
 fn decode_glyph(
     index: usize,
     historical_id: Option<u32>,
@@ -305,6 +349,7 @@ fn decode_glyph(
     Ok(glyph)
 }
 
+/// Decode one grid coordinate relative to the source alphabet’s origin byte R.
 const fn coordinate(encoded: u8) -> i32 {
     encoded as i32 - b'R' as i32
 }
@@ -321,14 +366,18 @@ pub mod fonts {
 
 /// Creates native open curve strings for single-stroke text.
 ///
-/// Every nonempty pen-down run becomes one [`CurveString2`]. Whitespace advances
-/// by six times `size`; this is a horizontal layout, including line breaks.
+/// Each run of two or more positions must form a valid [`CurveString2`]. A lone
+/// move draws no edge. Whitespace, including line breaks, advances horizontally
+/// by six times `size`. Other characters advance by four fifths of their scaled
+/// bearing difference.
 /// Missing/malformed glyphs and failed strokes return typed errors before any
 /// partial text is published. Empty text and blank glyphs remain successful.
 ///
-/// Size must be provably nonzero; negative sizes are supported. The default
-/// policy is strict; [`crate::evaluate_under`] carries explicit policy and
-/// consumed certainty. Checked buffers are not a total-work or heap-byte bound.
+/// The function validates every encoded record before checking the scale or
+/// reading the text. Either sign of nonzero scale is supported. A zero sign
+/// yields [`TextError::ZeroSize`] and an unresolved sign yields [`TextError::UndecidedSize`].
+/// The default policy is strict. [`crate::evaluate_under`] carries the active policy
+/// and its certainty receipt. Buffer checks cover representable capacity and reservation.
 pub fn strings(text: &str, font: &Font<'_>, size: Real) -> Result<Vec<CurveString2>, TextError> {
     for (index, encoded) in font.data.iter().enumerate() {
         validate_record(index, encoded)?;
@@ -365,6 +414,7 @@ pub fn strings(text: &str, font: &Font<'_>, size: Real) -> Result<Vec<CurveStrin
     Ok(strings)
 }
 
+/// Apply signed scale and horizontal offset to each pen position and collect its strokes.
 fn glyph_strings(
     glyph: &Glyph,
     scale: &Real,
@@ -391,6 +441,7 @@ fn glyph_strings(
     Ok(strings)
 }
 
+/// Submit a run of at least two points to native line validation and propagate any failure.
 fn retain_stroke(strings: &mut Vec<CurveString2>, points: Vec<[Real; 2]>) -> Result<(), TextError> {
     // A lone MoveTo draws no edge. A failed pen-down stroke must propagate.
     if points.len() >= 2 {
@@ -401,11 +452,13 @@ fn retain_stroke(strings: &mut Vec<CurveString2>, points: Vec<[Real; 2]>) -> Res
     Ok(())
 }
 
+/// Witnesses for integer decoding, catalog provenance, native layout and typed failures.
 #[cfg(test)]
 mod tests {
     use super::{Font, HersheyError, TextError, Vector, fonts, strings};
     use hyperreal::Real;
 
+    /// Decode two independent strokes and their advance from one caller-defined record.
     #[test]
     fn custom_font_decodes_bearings_and_pen_lifts() {
         let font = Font::new(&["MWRMNV RRMVV"], 'A');
@@ -425,6 +478,22 @@ mod tests {
         assert_eq!(font.glyph('@'), Err(HersheyError::NoSuchGlyph('@')));
     }
 
+    /// A glyph entirely to one side of the origin retains the origin in its bounds.
+    /// Bearings can be reversed and still determine the signed horizontal advance.
+    #[test]
+    fn bounds_include_origin_and_bearings_outside_the_pen_positions() {
+        let font = Font::new(&["UTVWWX", "NMOOPP"], 'A');
+        for (slot, expected) in [(0, (0, 0, 5, 6)), (1, (-5, -3, 0, 0))] {
+            let glyph = font.glyph_by_index(slot).unwrap();
+            assert_eq!(
+                (glyph.min_x, glyph.min_y, glyph.max_x, glyph.max_y),
+                expected
+            );
+            assert_eq!(glyph.advance(), -1);
+        }
+    }
+
+    /// Check catalog size, exceptional slot counts, the stable name and a historical record ID.
     #[test]
     fn built_in_catalog_is_compiled_and_named() {
         assert_eq!(fonts::ALL.len(), 32);
@@ -436,6 +505,7 @@ mod tests {
         assert!(fonts::ALL.iter().all(|font| !font.is_empty()));
     }
 
+    /// Decode two copies of a built-in letter separated by whitespace and require rational coordinates.
     #[test]
     fn built_in_ascii_text_produces_exact_native_strokes() {
         let strokes = strings("A A", &fonts::FUTURAL, Real::one()).unwrap();
@@ -450,6 +520,7 @@ mod tests {
         );
     }
 
+    /// Check whole-table validation, an absent glyph, a degenerate stroke, and signed or zero scale.
     #[test]
     fn failures_never_publish_empty_or_partial_strokes() {
         let valid = Font::new(&["MWRMNV RRMVV"], 'A');
@@ -483,12 +554,19 @@ mod tests {
         assert_eq!(strings("A", &valid, -Real::one()).unwrap().len(), 2);
     }
 
+    /// Decode every catalog slot and check that a capacity overflow preserves the existing buffer.
     #[test]
     fn catalog_records_and_buffer_capacity_are_checked() {
         for font in fonts::ALL {
             assert!(strings("", &font, Real::one()).unwrap().is_empty());
             for index in 0..font.len() {
-                font.glyph_by_index(index).unwrap();
+                let glyph = font.glyph_by_index(index).unwrap();
+                let id = font
+                    .historical_id(index)
+                    .expect("each catalog slot has a source ID");
+                assert_eq!(glyph.historical_id, Some(id));
+                let mapped = char::from_u32(font.first_character() as u32 + index as u32).unwrap();
+                assert_eq!(font.glyph(mapped).unwrap(), glyph);
             }
         }
         let mut values = vec![0_u8];
@@ -499,6 +577,7 @@ mod tests {
         assert_eq!(values, [0]);
     }
 
+    /// Retry the same trigonometric zero under strict policy after an approximate size decision.
     #[test]
     fn policy_scope_does_not_turn_an_unproved_scale_into_a_strict_fact() {
         let sine = Real::e().sin();
