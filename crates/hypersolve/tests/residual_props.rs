@@ -5339,6 +5339,8 @@ proptest! {
         }
     }
 
+    /// Both projected angles are positive quarter-turns. The same-branch dot
+    /// product is the product of the two positive, oriented parallelogram areas.
     #[test]
     fn sketch_projected_oriented_angle_identity_workplane_matches_scaled_directions(
         ox in -8_i16..=8,
@@ -5383,10 +5385,8 @@ proptest! {
         );
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.problem.constraints.len(), 3);
@@ -5410,6 +5410,10 @@ proptest! {
             forms.forms[2].kind,
             SketchResidualFormKind::ProjectedOrientedAngleSameBranchPredicate
         );
+        let branch = ax * by * (scale_a * ax) * (scale_b * by);
+        prop_assert_eq!(forms.forms[1].residual.eval_real(context.bindings()).unwrap(), Real::zero());
+        prop_assert_eq!(forms.forms[2].residual.eval_real(context.bindings()).unwrap(), Real::from(branch));
+        prop_assert_eq!(certification.rows[2].signed_residual.as_ref(), Some(&Real::from(-branch)));
     }
 
     /// Vary spatial heights independently while preserving exact planar direction relations.
@@ -5465,10 +5469,8 @@ proptest! {
             sketch.add_projected_same_direction_lines3("projected same direction", workplane, a, b);
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let parallel_forms = sketch.residual_forms_for_constraint(parallel);
         let perpendicular_forms = sketch.residual_forms_for_constraint(perpendicular);
         let same_direction_forms = sketch.residual_forms_for_constraint(same_direction);
@@ -5508,6 +5510,14 @@ proptest! {
             same_direction_forms.forms[2].kind,
             SketchResidualFormKind::ProjectedDirectionSameOrientationPredicate
         );
+        // The workplane drops all three heights. A positive multiple of (dx, dy)
+        // has dot product scale * |d|² with d; the quarter-turned vector has zero dot.
+        let same_orientation = Real::from(parallel_scale * (dx * dx + dy * dy));
+        for form in [&parallel_forms.forms[1], &perpendicular_forms.forms[1], &same_direction_forms.forms[1]] {
+            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
+        }
+        prop_assert_eq!(same_direction_forms.forms[2].residual.eval_real(context.bindings()).unwrap(), same_orientation.clone());
+        prop_assert_eq!(certification.rows[10].signed_residual.as_ref(), Some(&(-same_orientation)));
     }
 
     #[test]

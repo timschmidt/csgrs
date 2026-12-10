@@ -1,5 +1,9 @@
+//! Hidden SVG paths retain their authored or native input validation while
+//! contributing no painted geometry.
+
 #![cfg(feature = "svg")]
 
+/// Run the import under the caller's predicate policy and retain its certainty.
 mod support;
 
 use hypercurve::{
@@ -7,6 +11,8 @@ use hypercurve::{
     import_svg_document, import_svg_document_with_options,
 };
 
+/// Malformed path commands are invalid under inherited display, visibility
+/// and opacity settings, even when those settings suppress painting.
 #[test]
 fn hidden_path_checks_authored_grammar_before_returning_empty() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -34,6 +40,8 @@ fn hidden_path_checks_authored_grammar_before_returning_empty() {
     }
 }
 
+/// A syntactically valid hidden elliptical arc is empty. Selecting that arc
+/// for painting exercises the importer's unsupported visible geometry.
 #[test]
 fn hidden_path_keeps_valid_unselected_commands_empty() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -53,6 +61,8 @@ fn hidden_path_keeps_valid_unselected_commands_empty() {
     }
 }
 
+/// A native extension supplies the path definition and takes precedence over
+/// display commands. Hidden paths still honor size, encoding and version checks.
 #[test]
 fn hidden_path_validates_native_metadata_and_uses_its_authority() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

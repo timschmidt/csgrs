@@ -5303,6 +5303,12 @@ fn sketch_length_difference_relations_lower_to_exact_polynomial_and_branch_rows(
         certification.rows[9].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
+    // The squared row factors as ((L − S)² − d²)((L + S)² − d²).
+    // The two normalized guards are S² + d² − L² and −d.
+    let expected = [0, -24, -3, 0, 42, -3, -1280, -4, -3, -495, -9, -2];
+    for (row, value) in certification.rows.iter().zip(expected) {
+        assert_eq!(row.signed_residual, Some(real(value)));
+    }
 }
 
 /// Report the missing longer line, wrongly typed shorter line and invalid distance carrier
@@ -5428,6 +5434,12 @@ fn sketch_equal_point_line_distance_relations_lower_to_exact_rows() {
         certification.rows[7].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
+    // Both supports have squared length 25. The violated distances are 7
+    // versus a length of 5, and 3 versus 4 on their respective supports.
+    let expected = [0, -25, 0, -25, -25, -600, -25, -4375, -25, -25];
+    for (row, value) in certification.rows.iter().zip(expected) {
+        assert_eq!(row.signed_residual, Some(real(value)));
+    }
 }
 
 /// Both executable lowering and form extraction must diagnose the same invalid point or line

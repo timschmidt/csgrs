@@ -46192,16 +46192,123 @@ denied. Workspace formatting, private Hypercurve Rustdoc with warnings
 denied and the 18 inventory tests passed. The owner waived the full
 workflow matrix for this session. Repository-wide semantic review is open.
 
+## Selected-fiber certainty and work limits (10 December 2026)
+
+The Hypercurve predicate and parameter-chart owners implement P6, P8 and P9
+for an isolated fiber coordinate over a selected algebraic base. On the
+parent revision, a fresh sign observation certified a qualified selection,
+unit complement replaced that qualification, and the defining equation
+returned zero after the shared work scope had refused refinement. During
+the fix, the checked affine map also returned a certified receipt for a
+qualified input. Ordering a selected root against a separated scalar or
+against itself returned less or equal in an already exhausted scope.
+
+Four permanent tests in
+`crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs`
+exercise these cases. At the positive root u = α, with 2α² = 1 and
+F(α,u) = (u − α)(u + 1)², polynomial, radical and paired-root signs
+are positive. They exercise inherited qualification, strict subpasses,
+shared-authority refinement and finite projection. An identically zero
+polynomial has a root-independent proof. A second fixture transports
+1/4 to 3/4 and then 3/7, checking the selected coordinate and its policy
+across separate observations. Refusal tests exercise identity, previously
+known incidence, disjoint bounds and zero-step refinement under both
+policies, followed by an independent retry.
+
+Reviewed the changed sign, refinement, order and chart paths in
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs` and
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`.
+The sign of a projective denominator is computed strictly after admitting
+the input selection in the enclosing observation. Structural affine
+transport preserves the input authority's policy on the new incidence.
+The scalar order shortcut for positive rational towers propagates a
+resource refusal from either of its two sign tests.
+
+Reviewed the axis-line contact equations and frame normalization in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+against the map declarations in `crates/hypercurve/src/bezier_offset.rs`.
+Documented the positive homogeneous weights, support and cusp selectors,
+discriminant sheets, half-plane and diameter expressions, finite-segment
+clipping, both parameter charts and oriented tangent products. The dense
+represented solve has typed declines even when the analytic contact exists.
+
+Reviewed four complete integration targets and their fixture expectations.
+
+- `crates/hypercurve/tests/curve_injectivity.rs` covers adjacent positive-weight
+  NURBS spans, reversal and restriction, backtracking, disconnected spans
+  and nearly coincident endpoints.
+- `crates/hypercurve/tests/svg_hidden_path_admission.rs` checks hidden authored
+  and native geometry, including malformed path grammar and invalid native
+  encodings, version and size.
+- `crates/hypercurve/tests/readme.rs` compares the published example,
+  package metadata, workspace commands and feature table with their sources.
+- `crates/hypercurve/tests/native_linear_stroke_contracts.rs` checks rectangle
+  and capsule area, endpoint membership, round-cap bounds, reconstruction
+  and a zero-work envelope for the horizontal cases.
+
+Reviewed both complete benchmark entry points.
+`crates/hypercurve/benches/bezier_rational_overlap.rs` constructs the
+restricted tail outside the timer and checks the number of overlaps on each
+iteration. `crates/hypercurve/benches/bezier_tangent_order.rs` admits the
+parabolic lens and classifies its midpoint inside the timed loop. The two
+curvature coefficients differ by one in both fixtures. Their relative
+separation differs. Neither checksum independently establishes topology.
+
+In `crates/hypersolve/tests/residual_props.rs` the projected oriented-angle
+property now checks the two directed quarter-turns' collinearity and the
+positive product of their signed parallelogram areas. In
+`crates/hypersolve/tests/smoke.rs` the four planar length-difference cases
+check all twelve signed residuals, including the branch guards for swapped
+lengths and incorrect target differences. The projected line-orientation
+property checks zero cross or dot products and the positive orientation
+value s(dx² + dy²). The planar point-to-line distance fixtures check all ten
+signed residuals. The two violated comparisons evaluate to −600 and −4375
+with supporting-line squared lengths of 25. Reviewed their missing-entity
+and wrong-kind diagnostics in the companion fixture.
+
+The four reviewed integration targets passed all twelve tests. Private
+Rustdoc views compiled with the harness dependencies contained attached
+prose on all fourteen of their functions. For the views, scratch sources
+omitted only test registration attributes. Ordinary execution used the
+unchanged registrations. All 39 region Boolean tests passed. WASI Preview 1
+passed the four new selected-fiber regressions. Native Hypersolve passed
+131 generated properties and 218 smoke tests. The two changed projected
+properties and four planar distance tests also passed on WASI Preview 1.
+Private HTML generation passed with warnings denied. Inspected the rendered
+normalized circle frame, contact records, shared map variants and angular
+parameters. The full workflow matrix remains waived for this session.
+
+The native selected-fiber filter passed 56 tests. Its one pre-existing
+ignored case is the long analytic-contact region benchmark. A separate
+33-test run covered the fiber sign and selection modules and the chord
+import regression. Both affected crates passed all-feature library and test
+Clippy with warnings denied. The two reviewed benchmarks passed Clippy and
+executed their original workloads in the test profile. These runs establish
+completion on these fixtures, with no comparative performance claim.
+Bare Cargo benchmark Rustdoc could not resolve the same-package Hypercurve
+library. Direct private Rustdoc using the compiled benchmark dependencies
+succeeded on the original sources with warnings denied, including all ten
+benchmark functions. Workspace formatting and all 18 inventory tests passed.
+
+The all-feature host Hypercurve library emitted 14,816 named items and tuple
+fields, including 12,630 declarations. Attached prose was missing on 4,199
+declarations. The WASI Preview 1 no-default library emitted 14,082 named
+items and tuple fields, including 12,004 declarations with 4,197 gaps.
+Both inventories include private and hidden items. Each has 65 fewer
+declaration gaps than the preceding inventory. The repository scope scan
+covers all 4,651 tracked paths, including 3,057 Rust files. Whole-file
+semantic review and the remaining configuration inventories are open.
+
 ## Next work
 
-Continue the generated residual harness at projected oriented angles.
-Continue the smoke harness at planar length differences and reconcile
+Continue the generated residual harness at entity-domain tangent lengths.
+Continue the smoke harness at parameter-domain preflight and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, qualified evidence in selected-fiber sign and refinement consumers,
+parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, qualified evidence in recursive-field chart transport and selected-fiber image promotion,
 the joint-field determinant fallback, the conic parameter inverse in the
 parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.
@@ -46212,7 +46319,7 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Follow other consumers
+observation and explicit replay of inherited qualification. Trace the pairing of represented coordinate outcomes in circle/chord and circle/circle contact construction, and retry of the cached diagonal predicate when its coefficient sign is undecided. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 

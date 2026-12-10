@@ -1,10 +1,15 @@
+//! Whole-curve injectivity certificates across restricted and reversed NURBS spans.
+
 use hypercurve::{Curve2, CurveCertainty, CurveParameterRange2, Point2};
 use hyperreal::Real;
 
+/// Build a control point with exact integer coordinates.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// The two positive-weight spans share their knot endpoint and increase in x
+/// throughout. Restriction and reversal preserve injectivity.
 #[test]
 fn connected_weighted_nurbs_spans_share_a_strict_monotone_coordinate() {
     let curve = Curve2::try_nurbs(
@@ -41,6 +46,8 @@ fn connected_weighted_nurbs_spans_share_a_strict_monotone_coordinate() {
     }
 }
 
+/// Each straight span has its own increasing or decreasing axis. Backtracking,
+/// a broken join, and a right-angle turn each prevent a common strict axis proof.
 #[test]
 fn individually_injective_spans_do_not_certify_backtracking_or_disconnected_images() {
     for (points, knots) in [
@@ -78,6 +85,8 @@ fn individually_injective_spans_do_not_certify_backtracking_or_disconnected_imag
     }
 }
 
+/// The exponential is strictly increasing, so the tiny positive gap between
+/// these spans keeps both policies from certifying the join.
 #[test]
 fn provisional_near_joins_do_not_author_an_injectivity_certificate() {
     let tiny: Real = "1e-2000".parse().unwrap();

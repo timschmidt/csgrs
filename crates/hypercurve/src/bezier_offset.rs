@@ -1859,104 +1859,180 @@ pub(crate) struct BezierAlgebraicCuspSemicirclePairContact2 {
 /// second is one selected point on the chord's stable supporting line.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleChordSystem2 {
+    /// Annihilating polynomial on the support axis for an algebraic selector, or the constant
+    /// one for an exact support parameter.
     incidence: BivariatePolynomial,
+    /// Squared radius minus squared normal separation, scaled by the square of the common
+    /// denominator. Its sign counts line contacts before clipping.
     discriminant: BivariatePolynomial,
+    /// Oriented cross expression that selects the occupied half of the circle for each
+    /// radical branch.
     selected_half_plane: BezierAlgebraicCuspTwoTermExpression2,
+    /// Dot expression with the starting radial, distinguishing the two diameter endpoints at
+    /// zero oriented cross.
     diameter_side: BezierAlgebraicCuspTwoTermExpression2,
+    /// Squared radius multiplied by the common and center denominators for comparison with
+    /// the radial dot product.
     radius_squared_denominator: BivariatePolynomial,
+    /// Product of the positive center and support denominators at their selectors.
     common_denominator: BivariatePolynomial,
+    /// Center x numerator with the common denominator.
     center_x: BivariatePolynomial,
+    /// Center y numerator with the common denominator.
     center_y: BivariatePolynomial,
+    /// Contact x numerator including the selected signed radical along the chord direction.
     point_x: BezierAlgebraicCuspTwoTermExpression2,
+    /// Contact y numerator in the same branch and denominator as x.
     point_y: BezierAlgebraicCuspTwoTermExpression2,
+    /// Signed displacement from the support point along the directed axis, scaled by the
+    /// common denominator.
     point_minus_support_axis: BezierAlgebraicCuspTwoTermExpression2,
+    /// First polynomial variable selecting the circle frame.
     cusp_parameter: BezierParameter2,
+    /// Second variable selecting the point on the supporting line.
     support_parameter: BezierParameter2,
+    /// Directed coordinate axis defining the tangent and left normal of the line.
     direction: BezierAlgebraicChordAxisDirection2,
 }
 
+/// Rational circle frame with a denominator positive at the selected cusp.
 struct BezierAlgebraicCuspNormalizedCircleFrame2 {
+    /// Polynomial numerator of the center x coordinate.
     center_x: Vec<Real>,
+    /// Polynomial numerator of the center y coordinate.
     center_y: Vec<Real>,
+    /// Source normal x numerator with the same sign normalization as the center.
     normal_x: Vec<Real>,
+    /// Source normal y numerator with the same sign normalization as the center.
     normal_y: Vec<Real>,
+    /// Common homogeneous weight evaluated at the cusp selector.
     denominator: Vec<Real>,
+    /// Source root at which the center and normal are evaluated.
     cusp_parameter: BezierParameter2,
 }
 
+/// Homogeneous coordinates of a rational Bézier point image with positive weight at its selector.
 struct BezierAlgebraicCuspPositivePointField2 {
+    /// Polynomial numerator for the selected x coordinate.
     x: Vec<Real>,
+    /// Polynomial numerator for the selected y coordinate.
     y: Vec<Real>,
+    /// Sign-normalized weight shared by both coordinates.
     denominator: Vec<Real>,
+    /// Retained root used to evaluate all three polynomials.
     parameter: BezierParameter2,
 }
 
-/// Pair-shared exact map from a selected circle/axis-chord contact to the
-/// semicircle parameter and correlated affine point.
+/// Replays a selected semicircle/chord contact in both operand charts.
+/// Contacts on the same pair share the frame and the selected coefficient fields.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleChordParameterMap2 {
+    /// Operands, domain convention and algebraic system used to recover the contact.
     data: Arc<BezierAlgebraicCuspSemicircleChordParameterMapData2>,
 }
 
+/// Inputs and evidence needed to recover a contact by its discriminant branch.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleChordParameterMapData2 {
+    /// Supplies the center, start radial and orientation of the selected half-circle.
     semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Supplies the affine parameter origin and directed line vector.
     chord: BezierAlgebraicChord2,
+    /// Coefficient and radical representation retained by the intersection solver.
     system: BezierAlgebraicCuspSemicircleChordParameterMapSystem2,
+    /// True when contacts were clipped to the closed segment; false for its supporting line.
     finite_chord_domain: bool,
+    /// Construction policy and inherited qualification checked when consuming the map.
     policy: CurveContext,
-    /// Shared coefficient authority for historical compact maps imported
-    /// into the recursive quadratic tower. Retaining the field—not merely
-    /// reconstructed coordinates—preserves each positive radical's identity
-    /// when several topology paths consume the same contact.
+    /// Shared coefficient authority for compact maps imported into the recursive
+    /// quadratic tower. Reusing it preserves the identity of each positive radical.
     recursive_import_field: OnceLock<RecursiveQuadraticField>,
 }
 
+/// Exact representations used to replay the point, parameters and tangent predicates.
 #[derive(Debug)]
 enum BezierAlgebraicCuspSemicircleChordParameterMapSystem2 {
-    Axis(BezierAlgebraicCuspSemicircleAxisChordParameterMapSystem2),
-    Oblique(BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2),
-    RepresentedOblique(BezierRepresentedCircleChordParameterMapSystem2),
-    RetainedOffset(BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2),
-    RecursiveQuadraticLine(BezierRecursiveQuadraticLineParameterMapSystem2),
-    SelectedRadial(BezierSelectedRadialCircleChordParameterMapSystem2),
-    ChordNormalProjective(BezierChordNormalDenseChordParameterMapSystem2),
+    /// Axis-aligned chord with a selected support coordinate and circle parameter.
+    Axis(
+        /// Bivariate incidence and coordinate expressions in the cusp and support parameters.
+        BezierAlgebraicCuspSemicircleAxisChordParameterMapSystem2,
+    ),
+    /// Two chord endpoint fields and a circle field with a selected contact radical.
+    Oblique(
+        /// Trivariate coordinate expressions evaluated over the center and both endpoints.
+        BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2,
+    ),
+    /// Strictly selected line/circle roots with materialized Cartesian coordinates.
+    RepresentedOblique(
+        /// World-space center and accepted contact records indexed by branch.
+        BezierRepresentedCircleChordParameterMapSystem2,
+    ),
+    /// A procedural parallel chord whose positive speed radical enters the contact equation.
+    RetainedOffset(
+        /// Nested radical expressions over the two source endpoints and the circle parameter.
+        BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2,
+    ),
+    /// Projective contacts in a shared recursive quadratic field.
+    RecursiveQuadraticLine(
+        /// Normalized projective center and contacts in their selected quadratic tower.
+        BezierRecursiveQuadraticLineParameterMapSystem2,
+    ),
+    /// Circle frame inherited from a selected circle-pair contact, including its radical sheet.
+    SelectedRadial(
+        /// Source pair map, selected branch and chord-contact expressions.
+        BezierSelectedRadialCircleChordParameterMapSystem2,
+    ),
+    /// Chord-normal circle frame and target geometry with shared projective normalization.
+    ChordNormalProjective(
+        /// Shared frame, target geometry and tangent comparisons in the dense field.
+        BezierChordNormalDenseChordParameterMapSystem2,
+    ),
 }
 
-/// Rank-independent exact authority for a selected circle against an affine
-/// chord whose endpoints are themselves retained algebraic constructions.
-///
-/// The ordinary axis, two-field oblique, and procedural-offset systems remain
-/// the hot representations.  This cold complete path materializes each
-/// already-selected endpoint coordinate under STRICT, performs the analytic
-/// line/circle solve in their common dense tensor, and retains only the two
-/// final contact coordinates and scalar predicates.  APPROXIMATE_512 may
-/// terminate a later comparison, but never chooses a square-root sheet here.
+/// Retains the contacts obtained by solving the line/circle quadratic over the
+/// selected center and endpoint coordinates. Construction can decline when the
+/// tensor arithmetic, selected roots or parameter comparisons cannot be represented
+/// or decided. Each published branch has passed the oriented semicircle test.
 #[derive(Debug)]
 struct BezierRepresentedCircleChordParameterMapSystem2 {
+    /// Cartesian center in the same world frame as the contact points.
     center: [AlgebraicRootRepresentation; 2],
+    /// Accepted discriminant branches, clipped to the segment when requested.
     contacts: Vec<BezierRepresentedCircleChordContactData2>,
 }
 
+/// Coordinates, parameters and oriented tangent relations for one accepted root.
 #[derive(Debug)]
 struct BezierRepresentedCircleChordContactData2 {
+    /// Sign of the discriminant radical in the chord parameter; zero denotes tangency.
     branch: i8,
+    /// Selected Cartesian coordinates in x, y order.
     point: [AlgebraicRootRepresentation; 2],
+    /// Parameter from zero at the start radial to one at the antipodal end.
     cusp_parameter: BezierRepresentedCircleChordAngularParameter2,
+    /// Affine coordinate from chord start toward chord end, potentially outside the segment
+    /// on a support query.
     chord_parameter: AlgebraicRootRepresentation,
+    /// Determinant of the oriented circle tangent with the directed chord vector.
     tangent_cross: AlgebraicRootRepresentation,
+    /// Dot product of the same unnormalized vectors, used with the determinant for tangent
+    /// ordering.
     tangent_dot: AlgebraicRootRepresentation,
 }
 
-/// Exact angular parameter retained by the rank-independent represented
-/// circle/chord map.  The ordinary cold path still publishes a selected
-/// algebraic scalar.  A chord-normal frame instead keeps the two correlated
-/// normalization/contact radicals in the shared recursive field and exposes
-/// only projective comparisons, avoiding a degree-multiplied global norm.
+/// Two exact representations of the same oriented semicircle chart.
 #[derive(Debug)]
 enum BezierRepresentedCircleChordAngularParameter2 {
-    Materialized(BezierParameter2),
-    Recursive(RecursiveQuadraticProjectiveScalar),
+    /// Selected Bézier parameter recovered from the start and contact radials.
+    Materialized(
+        /// A scalar in the closed unit interval of the selected half-circle.
+        BezierParameter2,
+    ),
+    /// Projective scalar sharing the chord-normal frame's normalization and contact radicals.
+    Recursive(
+        /// Numerator and denominator in the shared recursive quadratic field.
+        RecursiveQuadraticProjectiveScalar,
+    ),
 }
 
 /// Shared exact authority for scalar roots retained directly in one selected
@@ -6319,6 +6395,8 @@ fn complement_cusp_parameter_bracket(
     }
 }
 
+/// Normalize both coordinate numerators and the weight by the same sign at the selected point.
+/// Propagates evaluator uncertainty and rejects a zero weight as invalid topology.
 fn positive_algebraic_point_field(
     point: &RationalBezierAlgebraicPointImage2,
     policy: &CurveContext,
@@ -6344,6 +6422,7 @@ fn positive_algebraic_point_field(
     ))
 }
 
+/// Form the numerator of a linear functional on the point without dividing by its weight.
 fn algebraic_point_linear_numerator(
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
     x_factor: &Real,

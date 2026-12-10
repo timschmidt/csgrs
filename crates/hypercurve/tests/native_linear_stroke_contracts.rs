@@ -1,3 +1,7 @@
+//! Exact area, membership and bounds of straight strokes with butt or round caps,
+//! including reconstruction, traversal reversal and extreme coordinate scales.
+
+/// Shared exact ratio literals for rational stroke radii.
 #[macro_use]
 #[path = "../src/test_macros.rs"]
 mod test_macros;
@@ -8,6 +12,7 @@ use hypercurve::{
     evaluate_with_budget,
 };
 
+/// Require strict equality of the computed scalar and its analytic value.
 fn same(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(actual, expected, PredicatePolicy::STRICT).value(),
@@ -15,6 +20,8 @@ fn same(actual: &Real, expected: &Real) {
     );
 }
 
+/// Translation and reversal preserve the rectangle or capsule. Rebuilding its
+/// oriented boundary must preserve area, cap membership and round-cap bounds.
 #[test]
 fn translated_reversed_strokes_keep_analytic_measurements_and_membership() {
     // Independent Euclidean lengths for these integer directions. The source
@@ -103,6 +110,8 @@ fn translated_reversed_strokes_keep_analytic_measurements_and_membership() {
     }
 }
 
+/// Horizontal strokes at decimal scales beyond binary64 complete area and
+/// midpoint classification without any charged refinement or promotion.
 #[test]
 fn exact_extreme_axis_strokes_complete_without_refinement_budget() {
     for (center, length, radius) in [

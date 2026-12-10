@@ -1,3 +1,7 @@
+//! Times region admission and exact point classification for two parabolic
+//! branches with a common tangent and different second derivatives at the origin.
+
+/// Applies the strict predicate policy to reversal, region admission and membership.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -8,6 +12,7 @@ use hypercurve::{
     QuadraticBezier2, Real, RegionPointLocation,
 };
 
+/// Construct an exact rational control or probe coordinate from a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
@@ -36,6 +41,8 @@ fn tangent_lens(a: i32, b: i32, policy: &PredicatePolicy) -> CurvePath2 {
         .expect("the lens boundary is connected")
 }
 
+/// Rebuild the even-odd region and classify the point halfway between the two
+/// graph heights at x = 1/2 on every iteration. Path construction precedes timing.
 fn bench_lens(name: &str, a: i32, b: i32, iterations: u32) {
     let policy = PredicatePolicy::STRICT;
     let path = tangent_lens(a, b, &policy);
@@ -64,6 +71,7 @@ fn bench_lens(name: &str, a: i32, b: i32, iterations: u32) {
     );
 }
 
+/// Run the (1, 2) and (15, 16) curvature-coefficient pairs for 200 iterations each.
 fn main() {
     bench_lens("bezier_tangent_order_second_order_lens", 1, 2, 200);
     bench_lens(

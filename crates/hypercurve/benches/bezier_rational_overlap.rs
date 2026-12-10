@@ -1,3 +1,7 @@
+//! Measures strict intersection topology of a quadratic rational Bézier and
+//! its exact second half. Construction of both operands precedes timing.
+
+/// Runs the principal operations under the benchmark's chosen predicate policy.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -5,18 +9,22 @@ use std::time::Instant;
 
 use hypercurve::{Classification, Curve2, Point2, PredicatePolicy, RationalBezier2, Real};
 
+/// Convert an integer control coordinate or weight exactly.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Divide two integers exactly, requiring a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Construct a planar control point from exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Require the restricted tail to be available before starting the timer.
 fn decided<T>(classification: Classification<T>) -> T {
     match classification {
         Classification::Decided(value) => value,

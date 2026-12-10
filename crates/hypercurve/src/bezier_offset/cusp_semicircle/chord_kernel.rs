@@ -3,6 +3,8 @@
 use super::*;
 
 impl BezierAlgebraicCuspSemicircle2 {
+    /// Express the rational cusp frame over a common denominator positive at the selected root.
+    /// Propagates an undecided denominator sign and rejects a zero denominator.
     pub(in crate::bezier_offset) fn normalized_circle_frame(
         &self,
         policy: &CurveContext,
@@ -48,6 +50,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Form the two-variable contact expressions from the circle frame, directed axis
+    /// and a point on the supporting line. Segment and semicircle clipping consume the
+    /// resulting expressions after the discriminant and branch are known.
     pub(in crate::bezier_offset) fn axis_chord_system_for_support_point(
         &self,
         support_point: &CurvePoint2,
