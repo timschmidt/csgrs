@@ -49,8 +49,19 @@ geometry from the stored coordinates.
 The display offset samples each complete wire before buffering it. A rational
 quadratic needs a finite chart across the full parameter interval. Invalid
 weights, unresolved chart bounds and nonfinite samples produce diagnostics.
-Sampled buffer boundaries can feed another display buffer. Their straight
-chords and intersection markers describe the preview.
+For a single closed wire, positive distance is to the left of its original
+sampled traversal. For a compound shape, positive distance erodes material.
+Each repeated step buffers the entire preceding polygon set, including holes
+and disconnected components. The plot draws the loops of each generation
+together and stops at the first empty result. Its straight chords and
+intersection markers describe the sampled preview. An unrepresentable overlay
+span or grid scale produces a diagnostic.
+
+When a closed wire has too few distinct samples to form a ring, the single-wire
+scene attempts the native offset on its retained or authored source. Native
+offsets and outlines keep their exact regions for subsequent operations.
+The editor can display a retained curve as a line or circular arc when the
+kernel proves that it covers the complete oriented segment.
 
 ## Validation
 

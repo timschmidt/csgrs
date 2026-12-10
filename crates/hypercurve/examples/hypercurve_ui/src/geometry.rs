@@ -8,7 +8,7 @@ use std::sync::Arc;
 mod retained;
 use retained::{RetainedPath, RetainedRegion, native_path_segments, path_from_segments};
 
-use geo::{BooleanOps, Buffer, Coord, LineString, MultiPolygon, Polygon};
+use geo::{BooleanOps, BoundingRect, Buffer, Coord, LineString, MultiPolygon, Polygon};
 use hypercurve::{
     BooleanOp as HBooleanOp, BulgeVertex2, CircularArc2, Classification, Contour2,
     ContourFragmentSet, ContourIntersection, ContourIntersectionSet, ContourOperand,
@@ -17,6 +17,7 @@ use hypercurve::{
     LineSeg2, OffsetCap, OffsetCornerStyle2, Point2, QuadraticBezier2, RationalQuadraticBezier2,
     Real, Segment2,
 };
+use i_float::{adapter::FloatPointAdapter, float::rect::FloatRect};
 use serde::{Deserialize, Serialize};
 
 /// Exact kernel point used at the UI projection boundary.
@@ -425,18 +426,22 @@ impl CurvePrimitive {
         }
     }
 
-    /// Project supported native control records to binary64 for editing. Retained and unsupported families require another display projection.
-    fn from_curve(curve: &Curve2) -> Result<Self, String> {
+    /// Project authored controls or a proved native segment image for editing.
+    /// The containing wire retains the source chart. A failed native-image proof
+    /// keeps its typed diagnostic so the caller can distinguish resource refusal.
+    fn from_curve(curve: &Curve2) -> hypercurve::ExactCurveResult<Self> {
+        let line_controls = |line: &LineSeg2| Self::Line {
+            start: vertex_from_point(line.start().clone()),
+            end: vertex_from_point(line.end().clone()),
+        };
+        let arc_controls = |arc: &CircularArc2| Self::CircularArc {
+            start: vertex_from_point(arc.start().clone()),
+            end: vertex_from_point(arc.end().clone()),
+            bulge: bulge_for_arc(arc),
+        };
         match curve.geometry() {
-            Some(CurveGeometry2::Line(line)) => Ok(Self::Line {
-                start: vertex_from_point(line.start().clone()),
-                end: vertex_from_point(line.end().clone()),
-            }),
-            Some(CurveGeometry2::CircularArc(arc)) => Ok(Self::CircularArc {
-                start: vertex_from_point(arc.start().clone()),
-                end: vertex_from_point(arc.end().clone()),
-                bulge: bulge_for_arc(arc),
-            }),
+            Some(CurveGeometry2::Line(line)) => Ok(line_controls(line)),
+            Some(CurveGeometry2::CircularArc(arc)) => Ok(arc_controls(arc)),
             Some(CurveGeometry2::QuadraticBezier(curve)) => {
                 let [start, control, end] = curve.control_points();
                 Ok(Self::QuadraticBezier {
@@ -465,10 +470,10 @@ impl CurvePrimitive {
                     end_weight: real_to_f64(curve.end_weight()),
                 })
             }
-            _ => Err(format!(
-                "the demo cannot yet edit a {:?} boolean fragment",
-                curve.family()
-            )),
+            _ => Ok(match curve.native_segment()?.segment() {
+                Segment2::Line(line) => line_controls(line),
+                Segment2::Arc(arc) => arc_controls(arc),
+            }),
         }
     }
 }
@@ -801,36 +806,67 @@ impl Polyline {
         Ok(self.offsets_for_display(distance)?.into_iter().next())
     }
 
-    /// Buffer a closed sampled wire using even-odd fill and its displayed traversal.
-    /// Geo output retains its display-only provenance. An absent polygon projection
-    /// falls back to the kernel offset. A sampling or validation error propagates.
-    pub fn offsets_for_display(&self, distance: f64) -> Result<Vec<Self>, String> {
+    /// Flatten one display generation for the individual-loop geometry fixtures.
+    #[cfg(test)]
+    fn offsets_for_display(&self, distance: f64) -> Result<Vec<Self>, String> {
+        Ok(self
+            .display_offsets(distance, 1)?
+            .into_iter()
+            .flat_map(Shape::into_polylines)
+            .collect())
+    }
+
+    /// Apply a traversal-left offset repeatedly to the whole preceding region. Choose
+    /// the filled distance once from the original loop. Keep Geo polygon ownership
+    /// through splits, merges and holes. Chord cleanup affects only the plotted shapes.
+    /// A closed source with no drawable polygon uses the exact region path.
+    pub fn display_offsets(&self, distance: f64, count: usize) -> Result<Vec<Shape>, String> {
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         self.validate_finite()?;
         validate_finite(distance, "offset distance")?;
         if self.is_closed
             && let Some(polygon) = polyline_to_geo_polygon(self)?
         {
-            // A sampled wire may cross itself. Geo's buffer accepts polygonal regions.
-            let region = polygon.union(&MultiPolygon(Vec::new()));
             let ccw = signed_area_of_coords(&polygon.exterior().0) >= 0.0;
-            let buffered = region.buffer(if ccw { -distance } else { distance });
-            return Ok(shape_from_geo(&buffered)?.into_polylines());
+            validate_overlay_bounds(std::iter::once(&polygon), 0.0)?;
+            let region = polygon.union(&MultiPolygon(Vec::new()));
+            return buffered_displays(region, if ccw { -distance } else { distance }, count);
         }
 
-        self.hypercurve_offset(distance)
+        let (mut region, distance) = self.left_offset_operand(distance)?;
+        let mut displays = Vec::new();
+        for _ in 0..count {
+            region = region
+                .offset(distance.clone(), &OffsetCornerStyle2::Round)
+                .map_err(|error| error.to_string())?;
+            displays.push(required_region_display(Shape::from_curve_region(&region)?)?);
+            if region.is_empty() {
+                break;
+            }
+        }
+        Ok(displays)
     }
 
-    /// Project the exact round offset of a closed loop for display.
-    pub fn hypercurve_offset(&self, distance: f64) -> Result<Vec<Self>, String> {
-        required_display_loops(Shape::from_curve_region(
+    /// Project the whole exact round offset of a closed loop, keeping all hole assignments.
+    pub fn hypercurve_offset(&self, distance: f64) -> Result<Shape, String> {
+        required_region_display(Shape::from_curve_region(
             &self.left_offset_region(distance)?,
         )?)
     }
 
-    /// Interpret the distance to the left of the exact source traversal. A
-    /// positive region offset grows material, so counterclockwise traversal
-    /// reverses the sign. A zero offset needs no orientation decision.
+    /// Offset the admitted filled set by the signed distance determined by its source wire.
     fn left_offset_region(&self, distance: f64) -> Result<CurveRegion2, String> {
+        let (source, distance) = self.left_offset_operand(distance)?;
+        source
+            .offset(distance, &OffsetCornerStyle2::Round)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Admit the original exact loop and convert traversal-left distance to outward
+    /// distance. A zero offset needs no orientation decision.
+    fn left_offset_operand(&self, distance: f64) -> Result<(CurveRegion2, Real), String> {
         if !self.is_closed {
             return Err(
                 "filled-region offset requires a closed shape; use Outline for an open path".into(),
@@ -846,25 +882,19 @@ impl Polyline {
         {
             filled_distance = -filled_distance;
         }
-        preview(|| {
-            let source = CurveRegion2::try_from_boundary_paths(
-                std::slice::from_ref(&path),
-                FillRule::NonZero,
-            )?;
-            source.offset(filled_distance.clone(), &OffsetCornerStyle2::Round)
-        })
-        .map_err(|error| error.to_string())
+        let source =
+            CurveRegion2::try_from_boundary_paths(std::slice::from_ref(&path), FillRule::NonZero)
+                .map_err(|error| error.to_string())?;
+        Ok((source, filled_distance))
     }
 
-    /// Stroke an open or closed exact path with a round join and the requested cap, then project its boundary.
-    pub fn outline(&self, distance: f64, cap: OffsetCap) -> Result<Vec<Self>, String> {
+    /// Stroke an open or closed exact path and project the compound boundary with its holes.
+    pub fn outline(&self, distance: f64, cap: OffsetCap) -> Result<Shape, String> {
         let path = self.to_curve_path()?;
         let distance = real_checked(distance, "outline distance")?;
-        let outline = preview(|| {
-            CurveRegion2::stroke_path(&path, distance.clone(), &OffsetCornerStyle2::Round, cap)
-        })
-        .map_err(|error| error.to_string())?;
-        required_display_loops(Shape::from_curve_region(&outline)?)
+        let outline = CurveRegion2::stroke_path(&path, distance, &OffsetCornerStyle2::Round, cap)
+            .map_err(|error| error.to_string())?;
+        required_region_display(Shape::from_curve_region(&outline)?)
     }
 
     /// Offset each native segment to its traversal left. Propagate a failed edge before publishing the raw preview.
@@ -877,7 +907,8 @@ impl Polyline {
         };
         let mut out = Vec::new();
         for segment in segments {
-            let offset = preview(|| segment.offset_left(distance.clone()))
+            let offset = segment
+                .offset_left(distance.clone())
                 .map_err(|error| error.to_string())?;
             out.push(Self::from_segments(&[offset], false)?);
         }
@@ -909,7 +940,7 @@ impl Polyline {
 
     /// Project supported native controls and retain the original path for later operations.
     /// The caller supplies the display closure flag.
-    pub fn from_curve_path(path: &CurvePath2, closed: bool) -> Result<Self, String> {
+    pub fn from_curve_path(path: &CurvePath2, closed: bool) -> hypercurve::ExactCurveResult<Self> {
         let curve_data = path
             .curves()
             .iter()
@@ -1259,16 +1290,28 @@ impl Shape {
         Self::from_curve_region(&result)
     }
 
-    /// Buffer sampled materials minus holes by the negated UI distance. Invalid
-    /// distances, input rings and nonfinite projections propagate an error. A
-    /// successful preview can feed further display buffers, including when empty.
-    pub fn offset_once(&self, distance: f64) -> Result<Self, String> {
+    /// Buffer the sampled compound region by the negated UI distance at each step.
+    /// Each generation retains the complete Geo result for the next operation.
+    pub fn display_offsets(&self, distance: f64, count: usize) -> Result<Vec<Self>, String> {
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         validate_finite(distance, "offset distance")?;
-        shape_from_geo(&shape_to_geo(self)?.buffer(-distance))
+        buffered_displays(shape_to_geo(self)?, -distance, count)
+    }
+
+    /// Return one sampled generation, including its empty display marker, for geometry fixtures.
+    #[cfg(test)]
+    fn offset_once(&self, distance: f64) -> Result<Self, String> {
+        Ok(self
+            .display_offsets(distance, 1)?
+            .pop()
+            .expect("one requested generation"))
     }
 
     /// Export materials followed by holes, preserving their current assignments
     /// in the editor markers. Each loop keeps its individual path snapshot.
+    #[cfg(test)]
     pub fn into_polylines(mut self) -> Vec<Polyline> {
         for material in &mut self.materials {
             material.is_hole = false;
@@ -1331,11 +1374,9 @@ fn preview<T>(evaluate: impl FnOnce() -> T) -> T {
         .evaluate(evaluate)
 }
 
-/// Extract the loops of a region requested for display by an offset or stroke.
-fn required_display_loops(shape: Option<Shape>) -> Result<Vec<Polyline>, String> {
-    shape
-        .map(Shape::into_polylines)
-        .ok_or_else(|| "the exact region has no resolved boundary display".to_owned())
+/// Require the offset or stroke projection to resolve, accepting an explicitly empty shape.
+fn required_region_display(display: Option<Shape>) -> Result<Shape, String> {
+    display.ok_or_else(|| "the exact region has no resolved boundary display".to_owned())
 }
 
 /// Treat the two loops as individual material regions and project the selected Boolean result.
@@ -1516,6 +1557,52 @@ fn signed_area_of_coords(coords: &[Coord<f64>]) -> f64 {
     0.5 * twice_area
 }
 
+/// Check the common coordinate frame before Geo converts the operands to its integer grid.
+/// Geo's round buffer pads its bounds by 110% of each inner and outer radius.
+/// Unpadded bounds apply to ordinary overlays. Empty input needs no coordinate frame.
+fn validate_overlay_bounds<'a>(
+    polygons: impl Iterator<Item = &'a Polygon<f64>>,
+    distance: f64,
+) -> Result<(), String> {
+    let mut bounds = polygons.filter_map(BoundingRect::bounding_rect);
+    let Some(first) = bounds.next() else {
+        return Ok(());
+    };
+    let mut rect = FloatRect::new(first.min().x, first.max().x, first.min().y, first.max().y);
+    for bounds in bounds {
+        rect.add_point(&[bounds.min().x, bounds.min().y]);
+        rect.add_point(&[bounds.max().x, bounds.max().y]);
+    }
+    let padding = 1.1 * distance.abs();
+    rect.add_offset(padding + padding);
+    validate_finite(rect.width(), "overlay horizontal span")?;
+    validate_finite(rect.height(), "overlay vertical span")?;
+    let adapter = FloatPointAdapter::<[f64; 2], f64>::new(rect);
+    validate_finite(adapter.dir_scale, "overlay grid scale")?;
+    validate_finite(adapter.inv_scale, "inverse overlay grid scale")
+}
+
+/// Keep complete binary64 polygons as the buffer operands, projecting a separate
+/// shape per step. Stop after the first empty region or propagate a failed display.
+fn buffered_displays(
+    mut region: MultiPolygon<f64>,
+    distance: f64,
+    count: usize,
+) -> Result<Vec<Shape>, String> {
+    let mut displays = Vec::new();
+    for _ in 0..count {
+        if !region.0.is_empty() {
+            validate_overlay_bounds(region.0.iter(), distance)?;
+            region = region.buffer(distance);
+        }
+        displays.push(shape_from_geo(&region)?);
+        if region.0.is_empty() {
+            break;
+        }
+    }
+    Ok(displays)
+}
+
 /// Union sampled material polygons and subtract sampled hole polygons. Loops without a drawable ring are skipped.
 fn shape_to_geo(shape: &Shape) -> Result<MultiPolygon<f64>, String> {
     let mut region = MultiPolygon(Vec::new());
@@ -1524,6 +1611,7 @@ fn shape_to_geo(shape: &Shape) -> Result<MultiPolygon<f64>, String> {
         let Some(polygon) = polyline_to_geo_polygon(material)? else {
             continue;
         };
+        validate_overlay_bounds(region.0.iter().chain([&polygon]), 0.0)?;
         region = region.union(&polygon);
     }
 
@@ -1531,6 +1619,7 @@ fn shape_to_geo(shape: &Shape) -> Result<MultiPolygon<f64>, String> {
         let Some(polygon) = polyline_to_geo_polygon(hole)? else {
             continue;
         };
+        validate_overlay_bounds(region.0.iter().chain([&polygon]), 0.0)?;
         region = region.difference(&polygon);
     }
 
@@ -2499,6 +2588,33 @@ mod tests {
                 .contains("offset distance")
         );
         assert!(empty.offset_once(1.0).unwrap().into_polylines().is_empty());
+    }
+
+    /// Finite inputs can overflow the overlay's coordinate span or its buffered bounds.
+    /// A tiny ring can also require a nonfinite binary64-to-grid scale.
+    #[test]
+    fn overlay_rejects_unrepresentable_grid_bounds() {
+        let square = Polyline::closed(&[(0., 0., 0.), (1., 0., 0.), (1., 1., 0.), (0., 1., 0.)]);
+        assert!(
+            square
+                .display_offsets(-f64::MAX, 1)
+                .unwrap_err()
+                .contains("overlay")
+        );
+        let thin = Polyline::closed(&[
+            (-1e308, 0., 0.),
+            (1e308, 0., 0.),
+            (1e308, 1e-308, 0.),
+            (-1e308, 1e-308, 0.),
+        ]);
+        assert!(thin.display_offsets(0., 1).unwrap_err().contains("overlay"));
+        let tiny = Polyline::closed(&[
+            (0., 0., 0.),
+            (1e-310, 0., 0.),
+            (1e-310, 1e-310, 0.),
+            (0., 1e-310, 0.),
+        ]);
+        assert!(tiny.display_offsets(0., 1).unwrap_err().contains("overlay"));
     }
 
     /// A sampled buffer around a square has rounded corners. Its displayed straight

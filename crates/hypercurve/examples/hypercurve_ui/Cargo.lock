@@ -1582,6 +1582,7 @@ dependencies = [
  "geo",
  "getrandom 0.2.17",
  "hypercurve",
+ "i_float",
  "log",
  "lyon",
  "lzma-rust2",

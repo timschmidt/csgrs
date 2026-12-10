@@ -546,6 +546,20 @@ struct PlineOffsetSceneState {
     max_offset_count: usize,
 }
 
+/// Plot filled offset generations as compound paths and independent raw edges as wires.
+enum OffsetPreview {
+    /// Complete material and hole loops for each displayed generation, in operation order.
+    Regions(
+        /// The region drawn at each step, including a final empty result if reached.
+        Vec<Shape>,
+    ),
+    /// Unjoined native offset edges with no interior fill.
+    Edges(
+        /// Display wires in source edge order.
+        Vec<Polyline>,
+    ),
+}
+
 /// Single-wire editor with sampled offsets and native offset, raw edge and outline modes.
 pub struct PlineOffsetScene {
     /// Editor wires in source order. The offset and outline views use the first.
@@ -667,16 +681,27 @@ impl PlineOffsetScene {
                     );
                     self.last_error = None;
                     match self.build_offset_state() {
-                        Ok(polylines) => {
-                            for (index, polyline) in polylines.iter().enumerate() {
+                        Ok(OffsetPreview::Regions(shapes)) => {
+                            for (index, shape) in shapes.iter().enumerate() {
+                                let color = multi_color(index);
+                                draw_shape(
+                                    plot_ui,
+                                    &format!("offset {index}"),
+                                    shape,
+                                    color,
+                                    Some(color.gamma_multiply(0.16)),
+                                    None,
+                                );
+                            }
+                        }
+                        Ok(OffsetPreview::Edges(wires)) => {
+                            for (index, wire) in wires.iter().enumerate() {
                                 draw_polyline(
                                     plot_ui,
                                     format!("offset {index}"),
-                                    polyline,
+                                    wire,
                                     multi_color(index),
-                                    polyline
-                                        .is_closed()
-                                        .then_some(multi_color(index).gamma_multiply(0.16)),
+                                    None,
                                     None,
                                 );
                             }
@@ -689,31 +714,21 @@ impl PlineOffsetScene {
 
     /// Build output for the first wire under the selected mode. Repeated display offsets stop on
     /// an empty generation and propagate a failed step.
-    fn build_offset_state(&self) -> Result<Vec<Polyline>, String> {
+    fn build_offset_state(&self) -> Result<OffsetPreview, String> {
         let source = &self.polylines[0];
-        match self.mode {
-            OffsetMode::HypercurveOffset => source.hypercurve_offset(self.offset),
-            OffsetMode::RawOffsetSegments => source.raw_offset_segments(self.offset),
-            OffsetMode::Outline => source.outline(self.offset.abs().max(0.001), OffsetCap::Round),
-            OffsetMode::Offset => {
-                let mut result = Vec::new();
-                let mut current = vec![source.clone()];
-                for _ in 0..self.max_offset_count {
-                    let mut next = Vec::new();
-                    for polyline in current {
-                        for offset in polyline.offsets_for_display(self.offset)? {
-                            next.push(offset.clone());
-                            result.push(offset);
-                        }
-                    }
-                    if next.is_empty() {
-                        break;
-                    }
-                    current = next;
-                }
-                Ok(result)
+        let regions = match self.mode {
+            OffsetMode::HypercurveOffset => vec![source.hypercurve_offset(self.offset)?],
+            OffsetMode::RawOffsetSegments => {
+                return source
+                    .raw_offset_segments(self.offset)
+                    .map(OffsetPreview::Edges);
             }
-        }
+            OffsetMode::Outline => {
+                vec![source.outline(self.offset.abs().max(0.001), OffsetCap::Round)?]
+            }
+            OffsetMode::Offset => source.display_offsets(self.offset, self.max_offset_count)?,
+        };
+        Ok(OffsetPreview::Regions(regions))
     }
 }
 
@@ -1025,50 +1040,31 @@ impl MultiPlineOffsetScene {
                         Some(theme.vertex),
                     );
 
-                    if self.mode == MultiOffsetMode::Offset && self.max_offset_count == 0 {
-                        return Ok(());
-                    }
-                    let offset_once = source.offset_once(self.offset)?;
-                    match self.mode {
-                        MultiOffsetMode::Offset => {
-                            let mut current = offset_once;
-                            for index in 0..self.max_offset_count {
-                                if current.materials.is_empty() && current.holes.is_empty() {
-                                    break;
-                                }
-                                draw_shape(
-                                    plot_ui,
-                                    &format!("shape offset {index}"),
-                                    &current,
-                                    multi_color(index),
-                                    None,
-                                    None,
-                                );
-                                if index + 1 < self.max_offset_count {
-                                    current = current.offset_once(self.offset)?;
-                                }
-                            }
-                        }
-                        MultiOffsetMode::OffsetLoops => {
-                            draw_shape(
-                                plot_ui,
-                                "offset loops",
-                                &offset_once,
-                                theme.primary,
-                                None,
-                                None,
-                            );
-                        }
-                        MultiOffsetMode::OffsetIntersects => {
-                            draw_shape(
-                                plot_ui,
-                                "offset loops",
-                                &offset_once,
-                                theme.primary,
-                                None,
-                                None,
-                            );
-                            let points = offset_once.display_material_intersections()?;
+                    let count = if self.mode == MultiOffsetMode::Offset {
+                        self.max_offset_count
+                    } else {
+                        1
+                    };
+                    for (index, shape) in source
+                        .display_offsets(self.offset, count)?
+                        .iter()
+                        .enumerate()
+                    {
+                        let color = if self.mode == MultiOffsetMode::Offset {
+                            multi_color(index)
+                        } else {
+                            theme.primary
+                        };
+                        draw_shape(
+                            plot_ui,
+                            &format!("offset loops {index}"),
+                            shape,
+                            color,
+                            None,
+                            None,
+                        );
+                        if self.mode == MultiOffsetMode::OffsetIntersects {
+                            let points = shape.display_material_intersections()?;
                             draw_points(
                                 plot_ui,
                                 "sampled offset intersections",
@@ -1540,16 +1536,150 @@ mod tests {
         let scene = PlineOffsetScene::default();
 
         assert!(
-            !scene.build_offset_state().unwrap().is_empty(),
+            matches!(scene.build_offset_state().unwrap(), OffsetPreview::Regions(shapes) if shapes.iter().any(|shape| !shape.materials.is_empty())),
             "default polyline offset scene should produce at least one visible offset"
         );
+    }
+
+    /// Check two dilation and erosion steps for both traversals of the same square.
+    /// Each x extent follows the sign of the original traversal on both steps.
+    #[test]
+    fn repeated_offsets_keep_the_source_traversal_sign() {
+        let mut corners = [(0., 0., 0.), (12., 0., 0.), (12., 12., 0.), (0., 12., 0.)];
+        for ccw in [true, false] {
+            if !ccw {
+                corners.reverse();
+            }
+            for distance in [1., -1.] {
+                let scene = PlineOffsetScene {
+                    polylines: vec![Polyline::closed(&corners)],
+                    max_offset_count: 2,
+                    offset: distance,
+                    ..Default::default()
+                };
+                let OffsetPreview::Regions(shapes) = scene.build_offset_state().unwrap() else {
+                    panic!("expected regions");
+                };
+                assert_eq!(shapes.len(), 2);
+                for (index, shape) in shapes.iter().enumerate() {
+                    assert_eq!((shape.materials.len(), shape.holes.len()), (1, 0));
+                    let wire = &shape.materials[0];
+                    let xmin = wire
+                        .vertex_data
+                        .iter()
+                        .map(|v| v.x)
+                        .fold(f64::INFINITY, f64::min);
+                    let expected = (index + 1) as f64 * if ccw { distance } else { -distance };
+                    assert!(
+                        (xmin - expected).abs() < 1e-5,
+                        "ccw={ccw} distance={distance} step={index} xmin={xmin}, expected {expected}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A retraced bridge encodes an even-odd hole. Erosion shrinks the outer square
+    /// and expands its hole, which must remain in the hole bin at every step.
+    #[test]
+    fn repeated_offsets_keep_a_hole_in_its_material_component() {
+        let source = Polyline::closed(&[
+            (0., 0., 0.),
+            (12., 0., 0.),
+            (12., 12., 0.),
+            (0., 12., 0.),
+            (0., 0., 0.),
+            (3., 3., 0.),
+            (3., 9., 0.),
+            (9., 9., 0.),
+            (9., 3., 0.),
+            (3., 3., 0.),
+        ]);
+        let scene = PlineOffsetScene {
+            polylines: vec![source],
+            max_offset_count: 2,
+            offset: 0.5,
+            ..Default::default()
+        };
+        let OffsetPreview::Regions(shapes) = scene.build_offset_state().unwrap() else {
+            panic!("expected regions");
+        };
+        assert_eq!(shapes.len(), 2);
+        for (index, shape) in shapes.iter().enumerate() {
+            assert_eq!((shape.materials.len(), shape.holes.len()), (1, 1));
+            let xmin = shape.holes[0]
+                .vertex_data
+                .iter()
+                .map(|v| v.x)
+                .fold(f64::INFINITY, f64::min);
+            assert!((xmin - (3.0 - 0.5 * (index + 1) as f64)).abs() < 1e-5);
+        }
+    }
+
+    /// Removing a unit from a narrow bridge disconnects the two square lobes.
+    /// Both survive a second step with independently predictable outer boundaries.
+    #[test]
+    fn repeated_offsets_keep_both_components_after_a_split() {
+        let wire = Polyline::closed(&[
+            (0., 0., 0.),
+            (6., 0., 0.),
+            (6., 2.5, 0.),
+            (10., 2.5, 0.),
+            (10., 0., 0.),
+            (16., 0., 0.),
+            (16., 6., 0.),
+            (10., 6., 0.),
+            (10., 3.5, 0.),
+            (6., 3.5, 0.),
+            (6., 6., 0.),
+            (0., 6., 0.),
+        ]);
+        let shapes = wire.display_offsets(1., 2).unwrap();
+        assert_eq!(shapes.len(), 2);
+        for (step, shape) in shapes.iter().enumerate() {
+            assert_eq!((shape.materials.len(), shape.holes.len()), (2, 0));
+            let mut lobes = shape
+                .materials
+                .iter()
+                .map(|part| {
+                    part.vertex_data
+                        .iter()
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                            (lo.min(v.x), hi.max(v.x))
+                        })
+                })
+                .collect::<Vec<_>>();
+            lobes.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let inset = (step + 1) as f64;
+            assert!((lobes[0].0 - inset).abs() < 1e-5);
+            assert!((lobes[1].1 - (16. - inset)).abs() < 1e-5);
+            assert!(lobes[0].1 < 8. && lobes[1].0 > 8.);
+        }
+    }
+
+    /// A compound buffer merges squares once their expanding boundaries meet.
+    /// Eroding past their inradii yields one terminal empty generation.
+    #[test]
+    fn compound_offset_merges_and_stops_at_empty() {
+        let square =
+            |x| Polyline::closed(&[(x, 0., 0.), (x + 4., 0., 0.), (x + 4., 4., 0.), (x, 4., 0.)]);
+        let source = Shape::from_marked_loops(vec![square(0.), square(7.)]);
+        assert!(source.display_offsets(-1., 0).unwrap().is_empty());
+        let expanded = source.display_offsets(-1., 2).unwrap();
+        assert_eq!(expanded.len(), 2);
+        assert_eq!(expanded[0].materials.len(), 2);
+        assert_eq!(expanded[1].materials.len(), 1);
+        assert!(expanded.iter().all(|shape| shape.holes.is_empty()));
+        let eroded = source.display_offsets(3., 3).unwrap();
+        assert_eq!(eroded.len(), 1);
+        assert!(eroded[0].materials.is_empty() && eroded[0].holes.is_empty());
     }
 
     /// The default sampled offset preview retains at least one visible loop at distance two.
     #[test]
     fn multi_offset_default_scene_produces_first_visible_offset() {
         let source = Shape::from_display_winding(default_multi_offset_plines()).unwrap();
-        let offset = source.offset_once(2.0).unwrap();
+        let offset = source.display_offsets(2.0, 1).unwrap().pop().unwrap();
 
         assert!(
             !offset.materials.is_empty() || !offset.holes.is_empty(),

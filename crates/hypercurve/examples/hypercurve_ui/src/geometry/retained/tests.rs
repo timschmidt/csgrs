@@ -379,10 +379,11 @@ fn view_fallback_preserves_root_refinement_refusal() {
 /// operation result must reach the offset or stroke consumer as an error.
 #[test]
 fn missing_display_shape_cannot_be_published_as_empty_boundary() {
-    assert!(required_display_loops(None).is_err());
+    assert!(required_region_display(None).is_err());
     assert!(
-        required_display_loops(Some(Shape::default()))
+        required_region_display(Some(Shape::default()))
             .unwrap()
+            .into_polylines()
             .is_empty()
     );
 }
@@ -520,7 +521,9 @@ fn intersection_overlay_reports_an_unresolved_segment_pair() {
 
 /// A clockwise unit square translated beyond binary64 unit spacing still has
 /// its exterior on the left. The round expansion reaches each quarter-unit
-/// tangency and contraction by a unit removes the entire square.
+/// tangency. Two zero-distance steps preserve the exact unit area. A unit
+/// contraction stops repetition at a reusable empty region. Two eighth-unit
+/// contractions leave squares with side lengths three quarters and one half.
 #[test]
 fn exact_offset_uses_source_orientation_when_preview_collapses() {
     let base = Real::from(1_i64 << 55);
@@ -551,7 +554,51 @@ fn exact_offset_uses_source_orientation_when_preview_collapses() {
                 .any(|curve| curve.start().coincides_with(&point) == Ok(true))
         );
     }
-    assert!(wire.hypercurve_offset(-1.0).unwrap().is_empty());
+    let identity_steps = wire.display_offsets(0.0, 2).unwrap();
+    assert_eq!(identity_steps.len(), 2);
+    for step in identity_steps {
+        let region = step.to_curve_region().unwrap();
+        assert_eq!(region.boundary_loops().len(), 1);
+        assert_eq!(region.filled_area().unwrap(), Some(Real::one()));
+    }
+    let steps = wire.display_offsets(-0.125, 2).unwrap();
+    assert_eq!(steps.len(), 2);
+    for (step, expected) in steps.iter().zip([fraction(9, 16), fraction(1, 4)]) {
+        let region = step.to_curve_region().unwrap();
+        assert_eq!(region.boundary_loops().len(), 1);
+        assert_eq!(region.filled_area().unwrap(), Some(expected));
+    }
+    let collapsed = wire.display_offsets(-1.0, 3).unwrap();
+    assert_eq!(collapsed.len(), 1);
+    assert!(collapsed[0].to_curve_region().unwrap().is_empty());
+    assert!(
+        wire.hypercurve_offset(-1.0)
+            .unwrap()
+            .to_curve_region()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// A closed square stroke encloses a hole. Reusing the compound outline under
+/// the strict policy places one probe in the stroke and another in its hole.
+#[test]
+fn closed_outline_preserves_its_hole_for_exact_queries() {
+    let square = Polyline::closed(&[(0., 0., 0.), (8., 0., 0.), (8., 8., 0.), (0., 8., 0.)]);
+    let shape = square.outline(1.0, OffsetCap::Round).unwrap();
+    assert_eq!((shape.materials.len(), shape.holes.len()), (1, 1));
+    let region = shape.to_curve_region().unwrap();
+    for (x, location) in [
+        (0, RegionPointLocation::Inside),
+        (4, RegionPointLocation::Outside),
+    ] {
+        assert_eq!(
+            region
+                .classify_point(&Point2::from_values(x, 4).into())
+                .unwrap(),
+            location
+        );
+    }
 }
 
 /// Import a clockwise material and a counterclockwise marked hole using the

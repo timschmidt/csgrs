@@ -46880,12 +46880,54 @@ Workspace and demo formatting, diff whitespace and all 18 inventory-tool
 tests passed. Browser runtime interaction and Trunk packaging were outside
 this run. The owner waived the full workflow matrix for the session.
 
+## Hypercurve demo repeated offsets and native outline reuse (10 December 2026)
+
+Reviewed the offset controls and rendering in `scenes.rs`, the sampled and
+native operands in `geometry.rs`, region projection in `geometry/retained.rs`,
+and the corresponding scene and retained-geometry fixtures. These changes
+exercise P6 and P19 at the standalone demo boundary.
+
+On `557a0ddf5`, the second positive offset of a clockwise square reversed its
+growth. A path with a retraced bridge kept its hole through the first erosion
+and lost the hole marker in the second. The scene recomputed traversal from
+each emitted loop and buffered that loop on its own. It now chooses the sign
+once from the source and buffers each complete intermediate Geo polygon set.
+Drawing uses compound paths for regions and separate wires for raw edges.
+Fixtures check both signs and traversals, hole motion, both lobes after a
+bridge disappears, a later merger, zero requested generations and termination
+after erosion reaches the empty set.
+
+The native offset constructed under the edge-preview policy could have one
+boundary while its later strict role and path queries declined. Native offsets,
+outlines and raw edge construction now use the ordinary kernel entry points.
+For a unit square translated by 2⁵⁵, two eighth-unit erosions retain exact
+areas 9/16 and 1/4 despite the collapsed horizontal display coordinates.
+A closed square stroke also exposed a missing projection of retained line and
+arc fragments. The editor now uses the kernel's complete native-image proof
+where it lacks editable controls, keeps the original path, and propagates
+resource failures. The stroke fixture reuses the region under strict point
+classification and distinguishes its band from its hole.
+
+Geo 0.32 and its locked overlay backend returned an empty display for an
+expanding unit square at the largest finite distance. The preflight checks
+combined overlay spans and the backend's grid scales, including the padding
+used by its round joins. Fixtures include opposing finite coordinates whose
+span overflows and a tiny ring whose grid scale overflows. The scratch
+geometry is binary64 and its effective grid resolution varies with the full
+operand extent. These checks do not certify topology or fidelity on that grid.
+
+All 77 standalone demo tests passed. Native and browser Clippy, private HTML
+and private/hidden JSON passed with warnings denied. The JSON included attached
+prose on 541 native, 562 browser and 679 fixture declarations, plus all 37
+explicit trait implementation members in each build. There were 97, 97 and
+102 compiler-derived members respectively. The release WebAssembly build,
+workspace and standalone formatting, and 18 inventory-tool tests passed.
+Browser interaction and Trunk packaging were outside the focused run.
+
 ## Next work
 
-Trace repeated single-wire Geo offsets once an intermediate step yields
-several components or holes. Check how a sequence preserves traversal-left
-distance and intermediate region regularization across all output loops.
-Audit the Geo overlay’s finite coordinate envelope for extreme magnitudes.
+Check nested material islands on initial import into the compound Geo preview,
+and cancellation in the sampled traversal-area sum at large translations.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

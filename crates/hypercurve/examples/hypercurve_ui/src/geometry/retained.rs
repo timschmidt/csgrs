@@ -142,13 +142,20 @@ impl Shape {
             Classification::Decided(paths) => Some(paths),
             Classification::Uncertain(_) => None,
         };
-        let editable = exact_paths.as_ref().and_then(|paths| {
-            paths
-                .iter()
-                .map(|path| Polyline::from_curve_path(path, true))
-                .collect::<Result<Vec<_>, _>>()
-                .ok()
-        });
+        let editable = match &exact_paths {
+            Some(paths) => match crate::geometry::classified(
+                paths
+                    .iter()
+                    .map(|path| Polyline::from_curve_path(path, true))
+                    .collect(),
+            )
+            .map_err(|error| error.to_string())?
+            {
+                Classification::Decided(polylines) => Some(polylines),
+                Classification::Uncertain(_) => None,
+            },
+            None => None,
+        };
         let polylines = match editable {
             Some(polylines) => polylines,
             None => {
@@ -158,7 +165,8 @@ impl Shape {
                     Classification::Decided(paths) => paths
                         .iter()
                         .map(|path| Polyline::from_curve_path(path, true))
-                        .collect::<Result<Vec<_>, _>>()?,
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|error| error.to_string())?,
                     Classification::Uncertain(_) => return Ok(None),
                 }
             }
