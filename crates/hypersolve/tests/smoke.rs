@@ -5758,6 +5758,8 @@ fn sketch_degeneracy_preflight_reports_stale_and_wrong_references() {
     }));
 }
 
+/// Lift (3, 4) to (13, 24, 30) through a translated identity frame and project it back,
+/// checking all three basis axes.
 #[test]
 fn sketch_workplane_frame_reports_exact_quaternion_axes_and_lift_project() {
     let mut sketch = SketchSolveProblem::new();
@@ -5790,6 +5792,8 @@ fn sketch_workplane_frame_reports_exact_quaternion_axes_and_lift_project() {
     assert_eq!(project.projected_coordinates, Some([real(3), real(4)]));
 }
 
+/// Replay the unit-quaternion and squared-distance equations for a projected distance of five.
+/// The true-distance expression carries a proposal-only role.
 #[test]
 fn sketch_projected_distance_lowers_unit_guard_and_exact_projection_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -5857,6 +5861,8 @@ fn sketch_projected_distance_lowers_unit_guard_and_exact_projection_rows() {
     assert_eq!(forms.forms[2].role, SketchResidualFormRole::ProposalOnly);
 }
 
+/// Compare two pairs of spatial points in workplane coordinates. Check satisfied and violated
+/// squared equalities and the diagnostic for a planar point operand.
 #[test]
 fn sketch_projected_equal_point_point_distances3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -5939,6 +5945,8 @@ fn sketch_projected_equal_point_point_distances3_lowers_exact_workplane_rows() {
     assert!(!wrong_forms.diagnostics.is_empty());
 }
 
+/// Compare projected point separation with a retained arc radius. Check the frame guard, the
+/// violated candidate and the wrong-family radius reference.
 #[test]
 fn sketch_projected_point_radius_equality_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6047,6 +6055,8 @@ fn sketch_projected_point_radius_equality_lowers_exact_workplane_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Replay lower and upper bounds on squared projected point separation, checking the sign of
+/// each inequality for an accepted and a violating candidate.
 #[test]
 fn sketch_projected_distance_ranges_lower_to_exact_squared_inequalities() {
     let mut sketch = SketchSolveProblem::new();
@@ -6130,6 +6140,8 @@ fn sketch_projected_distance_ranges_lower_to_exact_squared_inequalities() {
     );
 }
 
+/// Check source diagnostics for negative and inverted projected-distance bounds, a range with
+/// neither bound and a stale point handle.
 #[test]
 fn sketch_projected_distance_ranges_report_invalid_empty_and_stale_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -6190,6 +6202,8 @@ fn sketch_projected_distance_ranges_report_invalid_empty_and_stale_inputs() {
     );
 }
 
+/// A nonunit quaternion violates the projected-distance frame guard. A point supplied as the
+/// workplane yields a typed reference diagnostic.
 #[test]
 fn sketch_projected_distance_reports_bad_workplanes_and_nonunit_frames() {
     let mut sketch = SketchSolveProblem::new();
@@ -6535,6 +6549,8 @@ fn sketch_projected_point_line_distance_ranges_lower_to_exact_inequalities() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
 }
 
+/// For projected point-to-line distance, check negative and inverted bounds, a reference-only
+/// unbounded declaration and a missing operand.
 #[test]
 fn sketch_projected_point_line_distance_ranges_report_invalid_empty_and_stale_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -6597,6 +6613,8 @@ fn sketch_projected_point_line_distance_ranges_report_invalid_empty_and_stale_in
     );
 }
 
+/// Compare squared lengths of projected spatial lines. Replay equal and unequal examples and
+/// reject a planar line used as a spatial operand.
 #[test]
 fn sketch_projected_equal_length_lines3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6681,6 +6699,8 @@ fn sketch_projected_equal_length_lines3_lowers_exact_workplane_rows() {
     assert!(!wrong_forms.diagnostics.is_empty());
 }
 
+/// Compare the squared length of a projected spatial line with a circular arc’s squared radius.
+/// Check the violated equation and wrong-family diagnostic.
 #[test]
 fn sketch_projected_line_radius_equality_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -6791,6 +6811,8 @@ fn sketch_projected_line_radius_equality_lowers_exact_workplane_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Lower the two ends of a projected line-length window to signed inequalities and replay an
+/// in-range line and a line outside the window.
 #[test]
 fn sketch_projected_line_length_ranges_lower_to_exact_inequalities() {
     let mut sketch = SketchSolveProblem::new();
@@ -6871,6 +6893,8 @@ fn sketch_projected_line_length_ranges_lower_to_exact_inequalities() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
 }
 
+/// Check projected line-length windows with a negative or inverted bound, neither bound, or a
+/// stale line handle. None contributes an equation.
 #[test]
 fn sketch_projected_line_length_ranges_report_invalid_empty_and_stale_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -7574,6 +7598,8 @@ fn sketch_projected_equal_point_line_distances3_lowers_exact_workplane_rows() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
 }
 
+/// Compare projected oriented angles using collinearity and same-branch conditions. The branch
+/// inequality distinguishes the opposite orientation.
 #[test]
 fn sketch_projected_oriented_angle_lowers_exact_workplane_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8152,6 +8178,8 @@ fn sketch_projected_line_arc_sweep_length_replays_workplane_and_branch_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Replay projected point incidence against a circle on an identity workplane. Check an
+/// off-circle point and the diagnostic for a wrong circle operand.
 #[test]
 fn sketch_projected_point_on_circle_replays_workplane_and_incidence_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8242,6 +8270,8 @@ fn sketch_projected_point_on_circle_replays_workplane_and_incidence_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Compare a projected spatial point with a retained arc or circle center by coordinate. A
+/// shifted center violates one equation and preserves the other.
 #[test]
 fn sketch_projected_point_concentric_replays_workplane_and_center_rows() {
     let mut sketch = SketchSolveProblem::new();
