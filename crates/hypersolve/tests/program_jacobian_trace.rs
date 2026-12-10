@@ -5,6 +5,7 @@
     feature = "serde",
     feature = "dispatch-trace"
 ))]
+/// Compile the derivative workload and collect its exact output and dispatch records.
 #[path = "support/jacobian_trace.rs"]
 mod trace;
 /// Require the complete two-policy summary, including graph work, output fingerprints and dispatch counts.

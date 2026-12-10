@@ -282,7 +282,15 @@ impl QuadraticBezier2 {
         self.parallel_left(-distance)
     }
 
-    /// Builds the deterministic Blend2D quadratic left-parallel candidate.
+    /// Displace each endpoint by the signed distance along its left unit normal.
+    /// The middle control moves along the sum of those normals. At zero distance
+    /// the candidate is the original quadratic, including at stationary endpoints.
+    ///
+    /// A nonzero displacement requires nonvanishing endpoint tangents whose
+    /// normals are not opposed. A vanishing length or normal sum blocks the
+    /// construction at the boundary. Unresolved sign checks can also block it.
+    /// The candidate carries a radial-excursion bound. To bound the error at
+    /// matching parameters, use [`BezierParallel2::verify_polynomial_candidate`].
     pub fn blend2d_offset_left_candidate(
         &self,
         distance: Real,

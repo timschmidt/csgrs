@@ -101,6 +101,26 @@ impl AlgebraicSeparation {
         })
     }
 
+    /// Split a positive rational perfect power from a product under a real root.
+    /// If the factor is (a/b)^n, a/b is already sufficient outside the root.
+    /// Inspect only small fraction leaves. Integer scales need no denominator reduction.
+    fn fractional_root_scale(child: &Computable, degree: u32) -> Option<(Rational, &Computable)> {
+        let Approximation::Multiply(left, right) = &child.internal.approximation else {
+            return None;
+        };
+        for (factor, rest) in [(left, right), (right, left)] {
+            if let Approximation::Ratio(scale) = &factor.internal.approximation
+                && scale.sign() == Sign::Plus
+                && !scale.denominator().is_one()
+                && scale.is_small_for_square_extraction()
+                && let Some(root) = scale.perfect_nth_root(degree)
+            {
+                return Some((root, rest));
+            }
+        }
+        None
+    }
+
     /// Recognize a retained square/nth root with an exactly recognized rational radicand.
     /// Also recognize the shared sqrt(2) and sqrt(3) recipes. This does not validate a
     /// root domain or decide arbitrary algebraic membership.
@@ -507,9 +527,9 @@ impl Computable {
                     parse(child, remaining, memo)?.inverse()
                 }
                 Approximation::Square(child) => parse(child, remaining, memo)?.square(),
-                Approximation::Sqrt(child) => parse(child, remaining, memo)?.root(node.clone(), 2),
+                Approximation::Sqrt(child) => parse_root(node, child, 2, remaining, memo),
                 Approximation::NthRoot(child, degree) => {
-                    parse(child, remaining, memo)?.root(node.clone(), *degree)
+                    parse_root(node, child, *degree, remaining, memo)
                 }
                 Approximation::LinearCombination3(combination) => {
                     let mut sum = AlgebraicSeparation::rational(&Rational::zero())?;
@@ -529,6 +549,29 @@ impl Computable {
             }?;
             memo.push((key, result.clone()));
             Some(result)
+        }
+
+        /// Parse the entire radicand under the shared node budget. For a
+        /// rational scale s > 0 and radicand s^n·u, the selected root is
+        /// s·root_n(u). Both roots generate the same extension. Keep the
+        /// original generator identity and reuse the memoized metadata for u.
+        fn parse_root(
+            node: &Computable,
+            child: &Computable,
+            degree: u32,
+            remaining: &mut usize,
+            memo: &mut Vec<(usize, AlgebraicSeparation)>,
+        ) -> Option<AlgebraicSeparation> {
+            let radicand = parse(child, remaining, memo)?;
+            if let Some((scale, rest)) = AlgebraicSeparation::fractional_root_scale(child, degree)
+                && let Some(rest) = parse(rest, remaining, memo)
+                && let Some(unscaled) = rest.root(node.clone(), degree)
+                && let Some(scale) = AlgebraicSeparation::rational(&scale)
+                && let Some(scaled) = unscaled.multiply(scale)
+            {
+                return Some(scaled);
+            }
+            radicand.root(node.clone(), degree)
         }
 
         let mut remaining = NODE_BUDGET;

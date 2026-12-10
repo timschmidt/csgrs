@@ -1,4 +1,9 @@
+//! Exact normal parallels, Pythagorean-hodograph materialization, verified polynomial
+//! approximations and their use as path and regularized-region boundaries.
+
+/// Execute principal geometry operations with an explicit predicate policy and observe certainty.
 mod support;
+use crate::support::IntoCertified;
 use hypercurve::{
     BezierAreaMomentPrefixSums2, BezierAreaPrefixSums2, BezierLineImageFitRelation,
     BezierParallelApproximationCurve2, BezierParallelVerificationOptions, BezierParameter2,
@@ -8,23 +13,30 @@ use hypercurve::{
 };
 use num::bigint::{BigInt, BigUint};
 use proptest::prelude::*;
+use std::cmp::Ordering;
 
+/// Lift a signed integer into the exact scalar field.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct an integer control point for an authored planar span.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Require exact predicate decisions for the single-policy fixtures.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Construct an exact rational fixture value from a numerator and nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).unwrap()
 }
 
+/// Translations spanning integer, fractional, binary-float, radical, logarithmic and symbolic
+/// inputs.
 fn real_representation_samples() -> Vec<Real> {
     let rational = |numerator: i64, denominator: u64| {
         Real::new(Rational::fraction(numerator, denominator).unwrap())
@@ -69,6 +81,7 @@ fn real_representation_samples() -> Vec<Real> {
     ]
 }
 
+/// Borrow the materialized scalar when the fixture requires a represented root.
 fn exact_parameter(parameter: &BezierParameter2) -> &Real {
     match parameter {
         BezierParameter2::Exact(parameter) => parameter,
@@ -76,10 +89,13 @@ fn exact_parameter(parameter: &BezierParameter2) -> &Real {
     }
 }
 
+/// Require the scalar ordering predicate to prove equality.
 fn assert_real_eq(left: &Real, right: &Real) {
-    assert_eq!(left.partial_cmp(right), Some(std::cmp::Ordering::Equal));
+    assert_eq!(left.partial_cmp(right), Some(Ordering::Equal));
 }
 
+/// Collinear increasing controls trace the entire directed segment. Its unit left parallel
+/// has y = 1.
 #[test]
 fn quadratic_line_image_fit_offsets_as_exact_line() {
     let bezier = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0));
@@ -97,6 +113,7 @@ fn quadratic_line_image_fit_offsets_as_exact_line() {
     assert_eq!(offset.line().end(), &p(2, 1));
 }
 
+/// Positive unequal weights preserve the directed line image and its translated endpoints.
 #[test]
 fn rational_quadratic_conic_line_image_fit_offsets_as_exact_line() {
     let conic =
@@ -116,6 +133,8 @@ fn rational_quadratic_conic_line_image_fit_offsets_as_exact_line() {
     assert_eq!(offset.line().end(), &p(2, 1));
 }
 
+/// Compare prefix differences with signed segment contributions and reject a backwards index
+/// range.
 #[test]
 fn bezier_area_prefix_sums_answer_exact_ranges() {
     let first = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
@@ -155,6 +174,7 @@ fn bezier_area_prefix_sums_answer_exact_ranges() {
     );
 }
 
+/// The distance-two parallel has midpoint (1, 5/2) and velocity (6, 0) there.
 #[test]
 fn retained_quadratic_parallel_evaluates_exact_point_and_derivative() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
@@ -183,6 +203,7 @@ fn retained_quadratic_parallel_evaluates_exact_point_and_derivative() {
     assert_eq!(derivative.dy(), &r(0));
 }
 
+/// The stationary parameter ½ remains a source event in the identity offset.
 #[test]
 fn zero_distance_parallel_is_exact_source_even_at_source_cusp() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(0, 0));
@@ -214,6 +235,8 @@ fn zero_distance_parallel_is_exact_source_even_at_source_cusp() {
     assert!(analysis.parallel_cusps().is_empty());
 }
 
+/// Track a parabolic offset cusp through rescaling, elevation and closed ranges in either
+/// traversal.
 #[test]
 fn finite_parallel_singularity_ranges_preserve_charts_and_normal_sheets() {
     // P(t)=(t,(t-2)^2) has speed squared 1+4(t-2)^2. Its left
@@ -285,7 +308,7 @@ fn finite_parallel_singularity_ranges_preserve_charts_and_normal_sheets() {
                                     crate::support::under_classified_result(&policy, || actual
                                         .cmp_by_refinement(&BezierParameter2::Exact(cusp.clone())))
                                     .unwrap(),
-                                    Classification::Decided(std::cmp::Ordering::Equal),
+                                    Classification::Decided(Ordering::Equal),
                                 );
                             } else {
                                 assert!(analysis.parallel_is_cusp_free(), "{analysis:?}");
@@ -298,6 +321,7 @@ fn finite_parallel_singularity_ranges_preserve_charts_and_normal_sheets() {
     }
 }
 
+/// At parameter two the polynomial has a stationary point and the rational span has a pole.
 #[test]
 fn finite_parallel_singularity_ranges_separate_source_roots_and_poles() {
     // The stationary source P(t)=((t-2)^2,0) has one undefined normal,
@@ -347,7 +371,7 @@ fn finite_parallel_singularity_ranges_separate_source_roots_and_poles() {
                         crate::support::under_classified_result(&policy, || root
                             .cmp_by_refinement(&BezierParameter2::Exact(r(2))))
                         .unwrap(),
-                        Classification::Decided(std::cmp::Ordering::Equal)
+                        Classification::Decided(Ordering::Equal)
                     );
                     assert!(matches!(
                         crate::support::under_classified_result(&policy, || rational
@@ -371,6 +395,8 @@ fn finite_parallel_singularity_ranges_separate_source_roots_and_poles() {
     }
 }
 
+/// Keep the selected stationary root separate from the two regular offset cusps on the
+/// admitted sheet.
 #[test]
 fn parallel_cusp_sign_excludes_shared_algebraic_source_singularities() {
     // P'(t)=(2t^2-1)(1-t^2,2t). The source singularity at sqrt(1/2)
@@ -415,10 +441,7 @@ fn parallel_cusp_sign_excludes_shared_algebraic_source_singularities() {
                     } else {
                         (q(7, 10), q(3, 4))
                     };
-                    for (bound, order) in [
-                        (lower, std::cmp::Ordering::Greater),
-                        (upper, std::cmp::Ordering::Less),
-                    ] {
+                    for (bound, order) in [(lower, Ordering::Greater), (upper, Ordering::Less)] {
                         assert_eq!(
                             crate::support::under_classified_result(&policy, || singularity
                                 .cmp_by_refinement(&BezierParameter2::Exact(bound)))
@@ -436,13 +459,13 @@ fn parallel_cusp_sign_excludes_shared_algebraic_source_singularities() {
                             crate::support::under_classified_result(&policy, || left
                                 .cmp_by_refinement(singularity))
                             .unwrap(),
-                            Classification::Decided(std::cmp::Ordering::Less)
+                            Classification::Decided(Ordering::Less)
                         );
                         assert_eq!(
                             crate::support::under_classified_result(&policy, || right
                                 .cmp_by_refinement(singularity))
                             .unwrap(),
-                            Classification::Decided(std::cmp::Ordering::Greater)
+                            Classification::Decided(Ordering::Greater)
                         );
                     } else {
                         assert!(analysis.parallel_cusps().is_empty());
@@ -453,6 +476,7 @@ fn parallel_cusp_sign_excludes_shared_algebraic_source_singularities() {
     }
 }
 
+/// At distance √2 the offset of (t, t²) has one cusp at ½, with exactly zero velocity.
 #[test]
 fn quadratic_parallel_isolates_distance_dependent_interior_cusp() {
     // P(t) = (t, t^2). At t=1/2, |P'|^3 = 2*sqrt(2) and
@@ -482,6 +506,8 @@ fn quadratic_parallel_isolates_distance_dependent_interior_cusp() {
     assert_eq!(derivative.zero_status(), hyperreal::ZeroKnowledge::Zero);
 }
 
+/// Compare the unit-offset cusp to its radical solution and compare the actual selected roots
+/// across policies.
 #[test]
 fn quadratic_parallel_cusp_matches_its_radical_parameter() {
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1));
@@ -511,63 +537,99 @@ fn quadratic_parallel_cusp_matches_its_radical_parameter() {
         let [cusp] = analysis.parallel_cusps() else {
             panic!("the polynomial-quadratic parallel has one cusp");
         };
-        // The isolated cusp stays a selected root of the cusp polynomial and
-        // equals the independently derived radical exactly.
+        let cusp = CurveParameter2::from(cusp.clone());
         assert_eq!(
-            crate::support::under_outcome_classified(&policy, || CurveParameter2::from(
-                cusp.clone()
-            )
-            .compare(&expected.clone().into()))
-            .unwrap()
-            .value,
-            Classification::Decided(std::cmp::Ordering::Equal)
-        );
-        let cusp = &expected;
-        let derivative =
-            match crate::support::under_classified_result(&policy, || parallel.derivative_at(cusp))
+            support::under(&policy, || cusp.compare(&expected.clone().into()))
                 .unwrap()
-            {
-                Classification::Decided(derivative) => derivative,
-                Classification::Uncertain(reason) => {
-                    panic!("the represented cusp derivative was uncertain: {reason:?}")
-                }
-            };
+                .into_certified(),
+            Ordering::Equal
+        );
+        let derivative = support::under(&policy, || parallel.derivative_at(&expected))
+            .unwrap()
+            .into_certified();
         assert_eq!(derivative.zero_status(), hyperreal::ZeroKnowledge::Zero);
         if let Some(strict_cusp) = &strict_cusp {
-            assert_eq!(cusp, strict_cusp);
+            assert_eq!(
+                support::under(&policy, || cusp.compare(strict_cusp))
+                    .unwrap()
+                    .into_certified(),
+                Ordering::Equal
+            );
         } else {
-            strict_cusp = Some(cusp.clone());
+            strict_cusp = Some(cusp);
         }
     }
 }
 
+/// For the symmetric control net the half-unit parallel has one cusp on each side of the
+/// midpoint.
 #[test]
 fn cubic_parallel_isolates_a_symmetric_pair_of_offset_cusps() {
-    let source = CubicBezier2::new(p(0, 0), p(1, -4), p(2, -4), p(3, 0));
-    let analysis = match crate::support::under_classified_result(&policy(), || {
-        source
-            .parallel_left(q(1, 2))
-            .unwrap()
-            .singularity_analysis(&CurveParameterRange2::unit())
-    })
-    .unwrap()
-    {
-        Classification::Decided(analysis) => analysis,
-        Classification::Uncertain(reason) => panic!("cusp-pair isolation failed: {reason:?}"),
-    };
-    assert!(analysis.source_is_regular());
-    assert_eq!(analysis.parallel_cusps().len(), 2);
-    assert!(
-        crate::support::under_classified_result(&policy(), || analysis.parallel_cusps()[0]
-            .cmp_by_interval(&analysis.parallel_cusps()[1]))
+    // P′ = (3, 24t − 12) and P′ × P″ = 72. The left distance ½
+    // gives |P′|³ = 36 at a cusp, with the positive normal side fixed.
+    let speed_squared = r(1296).root_n(3).unwrap();
+    let delta = ((speed_squared - r(9)) / r(576)).unwrap().sqrt().unwrap();
+    let gap: Real = "1e-30".parse().unwrap();
+    let half = BezierParameter2::Exact(q(1, 2));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let source = CubicBezier2::new(p(0, 0), p(1, -4), p(2, -4), p(3, 0));
+        let parallel = source.parallel_left(q(1, 2)).unwrap();
+        let analysis = support::under(&policy, || {
+            parallel.singularity_analysis(&CurveParameterRange2::unit())
+        })
         .unwrap()
-        .is_decided()
-    );
+        .into_certified();
+        assert!(analysis.source_is_regular());
+        let [left, right] = analysis.parallel_cusps() else {
+            panic!("expected two regular offset cusps")
+        };
+        for (root, expected) in [(left, q(1, 2) - &delta), (right, q(1, 2) + &delta)] {
+            let selected = CurveParameter2::from(root.clone());
+            for (target, order) in [
+                (&expected - &gap, Ordering::Greater),
+                (&expected + &gap, Ordering::Less),
+                (expected, Ordering::Equal),
+            ] {
+                let target = CurveParameter2::from(target);
+                assert_eq!(
+                    support::under(&policy, || selected.compare(&target))
+                        .unwrap()
+                        .into_certified(),
+                    order
+                );
+                assert_eq!(
+                    support::under(&policy, || target.compare(&selected))
+                        .unwrap()
+                        .into_certified(),
+                    order.reverse()
+                );
+            }
+        }
+        for (lower, upper) in [(left, &half), (&half, right)] {
+            assert_eq!(
+                support::under(&policy, || lower.cmp_by_refinement(upper))
+                    .unwrap()
+                    .into_certified(),
+                Ordering::Less
+            );
+        }
+        assert_eq!(
+            support::under(&policy, || left.cmp_by_interval(right))
+                .unwrap()
+                .into_certified(),
+            Ordering::Less
+        );
+    }
 }
 
+/// Adding a common horizontal translation transports both offset coordinates at parameter ⅓.
 #[test]
-fn retained_parallel_accepts_every_hyperreal_representation_as_exact_translation() {
+fn retained_parallel_preserves_exact_translations_across_scalar_representations() {
     let parameter = q(1, 3);
+    // At t = 1/3 the untranslated point is (2/3, 4/9) and its left unit normal is (-1, 3)/√10.
+    let normal_unit = (Real::one() / r(10).sqrt().unwrap()).unwrap();
+    let dx = q(2, 3) - q(1, 10) * &normal_unit;
+    let y = q(4, 9) + q(3, 10) * &normal_unit;
     for translation in real_representation_samples() {
         let source = QuadraticBezier2::new(
             Point2::new(translation.clone(), r(0)),
@@ -585,11 +647,16 @@ fn retained_parallel_accepts_every_hyperreal_representation_as_exact_translation
                 panic!("representation-specific parallel evaluation failed: {reason:?}")
             }
         };
+        assert_real_eq(point.x(), &(&translation + &dx));
+        assert_real_eq(point.y(), &y);
+        // These finite fixtures also support explicit display conversion.
         assert!(point.x().to_f64_lossy().is_some());
         assert!(point.y().to_f64_lossy().is_some());
     }
 }
 
+/// A quarter turn followed by translation transports the left parallel at all four tested
+/// parameters.
 #[test]
 fn exact_parallel_commutes_with_orientation_preserving_rigid_transform() {
     let source = QuadraticBezier2::new(p(0, 0), p(2, 3), p(5, 1));
@@ -620,14 +687,13 @@ fn exact_parallel_commutes_with_orientation_preserving_rigid_transform() {
                 panic!("transformed parallel failed: {reason:?}")
             }
         };
-        let error = actual.distance_squared(&expected).to_f64_lossy().unwrap();
-        assert!(
-            error.abs() <= 1.0e-20,
-            "rigid-transform replay error was {error}"
-        );
+        assert_real_eq(actual.x(), expected.x());
+        assert_real_eq(actual.y(), expected.y());
     }
 }
 
+/// The small offset of this inflectional cubic stays regular through the change in signed
+/// curvature.
 #[test]
 fn cubic_parallel_analysis_keeps_regular_inflection_cusp_free() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(2, -2), p(3, 0));
@@ -647,6 +713,7 @@ fn cubic_parallel_analysis_keeps_regular_inflection_cusp_free() {
     assert!(analysis.parallel_cusp_polynomial_degree().unwrap() <= 12);
 }
 
+/// Speed 1 + t² gives a degree-five rational offset with positive Bernstein weights.
 #[test]
 fn cubic_pythagorean_hodograph_parallel_materializes_exact_rational_bezier() {
     // P(t) = (t - t^3/3, t^2), with
@@ -695,6 +762,8 @@ fn cubic_pythagorean_hodograph_parallel_materializes_exact_rational_bezier() {
     }
 }
 
+/// An unresolved control ordinate blocks exact materialization before and after an
+/// approximate-policy attempt.
 #[test]
 fn approximate_ph_materialization_never_selects_a_structural_component() {
     let undecidable_zero = support::terminally_unresolved_zero();
@@ -719,6 +788,8 @@ fn approximate_ph_materialization_never_selects_a_structural_component() {
     ));
 }
 
+/// The rational offset preserves the source parameterization, including the midpoint at x =
+/// 5/4.
 #[test]
 fn nonuniform_rational_line_parallel_materializes_exactly() {
     let source =
@@ -758,6 +829,7 @@ fn nonuniform_rational_line_parallel_materializes_exactly() {
     );
 }
 
+/// The rational unit quarter-circle offsets to radius ½ at the same parameter.
 #[test]
 fn rational_quarter_circle_parallel_materializes_concentric_exact_curve() {
     // Homogeneous power form `(1-t^2, 2t, 1+t^2)` traces the unit-circle
@@ -800,6 +872,7 @@ fn rational_quarter_circle_parallel_materializes_concentric_exact_curve() {
     }
 }
 
+/// A nonconstant homogeneous factor preserves the offset midpoint and its rational velocity.
 #[test]
 fn noncircular_rational_ph_parallel_preserves_parameter_and_derivative_exactly() {
     // This is the noncircular polynomial PH curve
@@ -876,6 +949,8 @@ fn noncircular_rational_ph_parallel_preserves_parameter_and_derivative_exactly()
     );
 }
 
+/// The positive speed polynomial has mixed Bernstein coefficients. Its offset still fits
+/// degree five.
 #[test]
 fn exact_ph_materialization_retains_natural_degree_with_mixed_weights() {
     // Let `a=t-1/2` and `b=1/16`. The cubic below has hodograph
@@ -922,6 +997,7 @@ fn exact_ph_materialization_retains_natural_degree_with_mixed_weights() {
     }
 }
 
+/// The radius halves while the exact middle weight √2/2 and both unit end weights survive.
 #[test]
 fn symmetric_algebraic_quarter_circle_parallel_is_exact_under_both_policies() {
     let half_sqrt_two = (r(2).sqrt().unwrap() / r(2)).unwrap();
@@ -966,6 +1042,7 @@ fn symmetric_algebraic_quarter_circle_parallel_is_exact_under_both_policies() {
     }
 }
 
+/// Distances one and two reach the center and the antipodal control net, respectively.
 #[test]
 fn circular_parallel_materializes_radius_collapse_and_reversal_exactly() {
     let source =
@@ -992,6 +1069,8 @@ fn circular_parallel_materializes_radius_collapse_and_reversal_exactly() {
     }
 }
 
+/// The rational weights yield a zero denominator at ½, blocking regularity on the unit
+/// interval.
 #[test]
 fn rational_parallel_rejects_projective_denominator_boundary() {
     let source =
@@ -1009,6 +1088,8 @@ fn rational_parallel_rejects_projective_denominator_boundary() {
     );
 }
 
+/// Reversal negates signed left distance and velocity and maps each parameter to its
+/// complement.
 #[test]
 fn exact_parallel_reversal_preserves_image_and_reverses_parameter_derivative() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0));
@@ -1051,6 +1132,7 @@ fn exact_parallel_reversal_preserves_image_and_reverses_parameter_derivative() {
     }
 }
 
+/// The pieces split at ⅓ have derivative multipliers ⅓ and ⅔ on their local unit charts.
 #[test]
 fn exact_parallel_split_preserves_parameter_map_and_chain_derivative() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0));
@@ -1129,6 +1211,7 @@ fn exact_parallel_split_preserves_parameter_map_and_chain_derivative() {
     }
 }
 
+/// Restricting to the middle half preserves points and halves the local parameter derivative.
 #[test]
 fn rational_parallel_subcurve_preserves_parameter_map_and_chain_derivative() {
     let source =
@@ -1193,6 +1276,15 @@ fn parallel_subdivision_reports_proved_invalid_parameters() {
         .parallel_left(r(1))
         .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for endpoint in [r(0), r(1)] {
+            let split =
+                support::under_classified_result(&policy, || curve.split_at_exact(&endpoint))
+                    .unwrap();
+            assert_eq!(
+                split,
+                Classification::Uncertain(hypercurve::UncertaintyReason::Boundary)
+            );
+        }
         for outside in [q(-1, 4), q(5, 4)] {
             assert_eq!(
                 crate::support::under_value(&policy, || curve.split_at_exact(&outside))
@@ -1218,6 +1310,7 @@ fn parallel_subdivision_reports_proved_invalid_parameters() {
     }
 }
 
+/// Check the expanded source box and containment for both signs of a distance-two offset.
 #[test]
 fn exact_parallel_conservative_bounds_cover_both_offset_sides() {
     let source =
@@ -1248,6 +1341,8 @@ fn exact_parallel_conservative_bounds_cover_both_offset_sides() {
     }
 }
 
+/// An inflectional cubic with nonsquare speed squared declines Pythagorean-hodograph
+/// materialization.
 #[test]
 fn generic_cubic_does_not_claim_exact_ph_parallel() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(2, -2), p(3, 0));
@@ -1260,6 +1355,8 @@ fn generic_cubic_does_not_claim_exact_ph_parallel() {
     ));
 }
 
+/// A recognized polynomial hodograph retains the signed distance in its exact offset
+/// representation.
 #[test]
 fn exact_parallel_promotes_ph_cubic_without_fitting() {
     let source = CubicBezier2::new(
@@ -1281,6 +1378,8 @@ fn exact_parallel_promotes_ph_cubic_without_fitting() {
     assert_eq!(offset.distance(), &q(1, 5));
 }
 
+/// The curved candidate interpolates both analytic endpoints with a nonzero radial-excursion
+/// bound.
 #[test]
 fn blend2d_quadratic_candidate_matches_exact_parallel_endpoints() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 2), p(3, 1));
@@ -1312,6 +1411,7 @@ fn blend2d_quadratic_candidate_matches_exact_parallel_endpoints() {
     assert_ne!(candidate.radial_error_bound(), &r(0));
 }
 
+/// All three collinear controls translate by (0, 3), giving zero excess radial displacement.
 #[test]
 fn blend2d_straight_quadratic_candidate_has_zero_radial_error() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0));
@@ -1329,6 +1429,7 @@ fn blend2d_straight_quadratic_candidate_has_zero_radial_error() {
     assert_eq!(candidate.curve().end(), &p(2, 3));
 }
 
+/// Opposed endpoint normals make the middle-control direction undefined at nonzero distance.
 #[test]
 fn blend2d_candidate_rejects_opposed_endpoint_tangents() {
     let source = QuadraticBezier2::new(p(-1, 0), p(0, 0), p(-1, 0));
@@ -1340,6 +1441,8 @@ fn blend2d_candidate_rejects_opposed_endpoint_tangents() {
     ));
 }
 
+/// The two quadratic pieces meet with equal tangent at the cubic midpoint and have error
+/// bound 1/54.
 #[test]
 fn blend2d_cubic_reduction_has_exact_join_and_bound() {
     let source = CubicBezier2::new(
@@ -1362,6 +1465,7 @@ fn blend2d_cubic_reduction_has_exact_join_and_bound() {
     );
 }
 
+/// A straight displaced segment meets the requested tolerance in one verification leaf.
 #[test]
 fn verifier_certifies_exact_straight_parallel_without_subdivision() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0));
@@ -1391,6 +1495,7 @@ fn verifier_certifies_exact_straight_parallel_without_subdivision() {
     assert_eq!(certified.error_bound(), options.max_error());
 }
 
+/// The noncollinear quadratic needs multiple certified subintervals for the requested error.
 #[test]
 fn verifier_certifies_curved_blend2d_candidate_by_exact_subdivision() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
@@ -1423,6 +1528,7 @@ fn verifier_certifies_curved_blend2d_candidate_by_exact_subdivision() {
     ));
 }
 
+/// The untranslated source misses the distance-one parallel by more than the permitted tenth.
 #[test]
 fn verifier_rejects_candidate_outside_requested_parallel_tube() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
@@ -1531,6 +1637,8 @@ fn zero_offset_verifies_stationary_polynomials_without_a_normal() {
     }
 }
 
+/// A nonzero offset of a reversing segment cannot certify a polynomial across its stationary
+/// parameter.
 #[test]
 fn verifier_refuses_source_with_undefined_normal() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(0, 0));
@@ -1592,6 +1700,8 @@ fn adaptive_polynomial_offsets_propagate_shared_work_exhaustion() {
     }
 }
 
+/// Adaptive construction covers the unit chart with joined quadratic pieces and matching
+/// source ranges.
 #[test]
 fn adaptive_quadratic_construction_subdivides_until_certified() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
@@ -1626,6 +1736,8 @@ fn adaptive_quadratic_construction_subdivides_until_certified() {
     }
 }
 
+/// Check fit subdivision, verification leaves, parameter seams and exact joins across
+/// candidate degrees.
 #[test]
 fn adaptive_cubic_construction_emits_connected_certified_curves() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(2, -1), p(4, 0));
@@ -1660,6 +1772,8 @@ fn adaptive_cubic_construction_emits_connected_certified_curves() {
     }
 }
 
+/// The positive-arm cubic interpolates both endpoints and the midpoint with positively
+/// aligned tangents.
 #[test]
 fn levien_candidate_matches_parallel_endpoints_tangents_and_midpoint() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0));
@@ -1683,11 +1797,8 @@ fn levien_candidate_matches_parallel_endpoints_tangents_and_midpoint() {
             Classification::Uncertain(reason) => panic!("parallel evaluation failed: {reason:?}"),
         };
         let fitted = candidate.curve().point_at(parameter);
-        let error = fitted
-            .distance_squared(&exact)
-            .to_f64_lossy()
-            .expect("Levien replay distance is approximable");
-        assert!(error.abs() <= 1.0e-20, "midpoint replay error was {error}");
+        assert_real_eq(fitted.x(), exact.x());
+        assert_real_eq(fitted.y(), exact.y());
     }
     for (parameter, endpoint) in [
         (r(0), hypercurve::BezierEndpoint::Start),
@@ -1702,10 +1813,10 @@ fn levien_candidate_matches_parallel_endpoints_tangents_and_midpoint() {
             Classification::Uncertain(reason) => panic!("parallel derivative failed: {reason:?}"),
         };
         let fitted = candidate.curve().endpoint_tangent(endpoint);
-        let cross = (exact.dx() * fitted.dy() - exact.dy() * fitted.dx())
-            .to_f64_lossy()
-            .expect("endpoint tangent cross product is approximable");
-        assert!(cross.abs() <= 1.0e-20, "endpoint tangent cross was {cross}");
+        let cross = exact.dx() * fitted.dy() - exact.dy() * fitted.dx();
+        let dot = exact.dx() * fitted.dx() + exact.dy() * fitted.dy();
+        assert_real_eq(&cross, &Real::zero());
+        assert_eq!(dot.partial_cmp(&Real::zero()), Some(Ordering::Greater));
     }
     let options = crate::support::under_value(&policy(), || {
         BezierParallelVerificationOptions::try_new(q(1, 20), 14)
@@ -1736,6 +1847,29 @@ fn levien_candidate_matches_parallel_endpoints_tangents_and_midpoint() {
     assert_eq!(reduction.first().end(), reduction.second().start());
 }
 
+/// Horizontal endpoint derivatives are parallel, so the midpoint arm solve has
+/// zero determinant. The Hermite cubic inherits the exact offset velocities
+/// (5/2, 0) and (7/2, 0) and makes no midpoint interpolation claim.
+#[test]
+fn levien_parallel_tangents_retain_exact_hermite_controls() {
+    let source = CubicBezier2::new(p(0, 0), p(1, 0), p(2, 1), p(3, 1));
+    let parallel = source.parallel_left(q(1, 4)).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let fit = support::under(&policy, || parallel.levien_cubic_candidate())
+            .unwrap()
+            .into_certified();
+        assert!(!fit.matched_midpoint());
+        let expected = CubicBezier2::new(
+            Point2::new(r(0), q(1, 4)),
+            Point2::new(q(5, 6), q(1, 4)),
+            Point2::new(q(11, 6), q(5, 4)),
+            Point2::new(r(3), q(5, 4)),
+        );
+        assert_eq!(fit.curve(), &expected);
+    }
+}
+
+/// Smooth adjoining quadratics yield a connected path of verified parallel pieces.
 #[test]
 fn certified_curve_path_parallel_preserves_smooth_exact_connections() {
     let path = CurvePath2::try_new(vec![
@@ -1763,6 +1897,7 @@ fn certified_curve_path_parallel_preserves_smooth_exact_connections() {
     }
 }
 
+/// The path retains one exact rational output for a single Pythagorean-hodograph span.
 #[test]
 fn certified_curve_path_promotes_rational_ph_span_without_chords() {
     let source =
@@ -1790,6 +1925,7 @@ fn certified_curve_path_promotes_rational_ph_span_without_chords() {
     ));
 }
 
+/// Displaced paths with a right-angle corner require an explicit join construction.
 #[test]
 fn certified_curve_path_parallel_leaves_corner_join_to_higher_layer() {
     let path = CurvePath2::try_new(vec![
@@ -1809,6 +1945,7 @@ fn certified_curve_path_parallel_leaves_corner_join_to_higher_layer() {
     ));
 }
 
+/// Close a quintic with stationary initial tangent using three straight edges.
 fn stationary_ph_boundary_path() -> CurvePath2 {
     // P'(t)=t^2(1-t^2,2t). The exact normal has a finite one-sided
     // endpoint, and repeated offsets must retain that branch and its source.
@@ -1833,6 +1970,8 @@ fn stationary_ph_boundary_path() -> CurvePath2 {
     .unwrap()
 }
 
+/// Compare successive round dilations with the direct distance and reconstruct the boundary
+/// before erosion.
 #[test]
 fn stationary_ph_region_reoffsets_through_paths_booleans_and_cancellation() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1931,6 +2070,8 @@ fn stationary_ph_region_reoffsets_through_paths_booleans_and_cancellation() {
     }
 }
 
+/// Bounding rectangles give independent membership and boundary probes after two erosions and
+/// reconstruction.
 #[test]
 fn stationary_ph_inward_offsets_preserve_sets_through_boundary_paths() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -2019,6 +2160,8 @@ fn stationary_ph_inward_offsets_preserve_sets_through_boundary_paths() {
     }
 }
 
+/// A rounded loop of four quadratics produces a nonempty region with selected offset
+/// fragments.
 #[test]
 fn curve_region_exact_offset_retains_analytic_parallel_arrangement() {
     let path = CurvePath2::try_new(vec![
@@ -2045,6 +2188,8 @@ fn curve_region_exact_offset_retains_analytic_parallel_arrangement() {
     assert!(result.value.has_algebraic_fragments());
 }
 
+/// Round-offset a closed path with an authored corner and check that selected fragments
+/// survive.
 #[test]
 fn curve_region_authored_corner_stays_on_exact_offset_path() {
     let path = CurvePath2::try_new(vec![
@@ -2071,6 +2216,8 @@ fn curve_region_authored_corner_stays_on_exact_offset_path() {
 }
 
 proptest! {
+    /// Generated integer tangents determine each endpoint by perpendicularity, length and signed
+    /// side.
     #[test]
     fn generated_blend2d_candidates_replay_exact_parallel_endpoints(
         translation_x in -100_i16..100,
@@ -2086,33 +2233,33 @@ proptest! {
         let distance = Real::from(distance);
         let source = QuadraticBezier2::new(
             Point2::new(tx.clone(), ty.clone()),
-            Point2::new(&tx + &run, &ty + rise),
+            Point2::new(&tx + &run, &ty + &rise),
             Point2::new(&tx + &run * r(2), ty),
         );
-        let candidate = match crate::support::under_classified_result(&policy(), || source
-            .blend2d_offset_left_candidate(distance.clone()))
-            .unwrap()
-        {
-            Classification::Decided(candidate) => candidate,
-            Classification::Uncertain(reason) => {
-                prop_assert!(false, "generated regular candidate was uncertain: {reason:?}");
-                unreachable!()
+        let parallel = source.parallel_left(distance.clone()).unwrap();
+        let length_squared = &distance * &distance;
+        let side = distance.partial_cmp(&Real::zero()).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let candidate = support::under(&policy, || {
+                source.blend2d_offset_left_candidate(distance.clone())
+            }).unwrap().into_certified();
+            for (parameter, base, endpoint, tangent_y) in [
+                (r(0), source.start(), candidate.curve().start(), rise.clone()),
+                (r(1), source.end(), candidate.curve().end(), -rise.clone()),
+            ] {
+                let exact = support::under(&policy, || parallel.point_at(&parameter))
+                    .unwrap().into_certified();
+                prop_assert_eq!(endpoint.x().partial_cmp(exact.x()), Some(Ordering::Equal));
+                prop_assert_eq!(endpoint.y().partial_cmp(exact.y()), Some(Ordering::Equal));
+                let x = endpoint.x() - base.x();
+                let y = endpoint.y() - base.y();
+                let dot = &run * &x + &tangent_y * &y;
+                let cross = &run * &y - &tangent_y * &x;
+                prop_assert_eq!(dot.partial_cmp(&Real::zero()), Some(Ordering::Equal));
+                prop_assert_eq!(cross.partial_cmp(&Real::zero()), Some(side));
+                let squared = &x * &x + &y * &y;
+                prop_assert_eq!(squared.partial_cmp(&length_squared), Some(Ordering::Equal));
             }
-        };
-        let parallel = source.parallel_left(distance).unwrap();
-        for (parameter, endpoint) in [
-            (r(0), candidate.curve().start()),
-            (r(1), candidate.curve().end()),
-        ] {
-            let exact = match crate::support::under_classified_result(&policy(), || parallel.point_at(&parameter)).unwrap() {
-                Classification::Decided(point) => point,
-                Classification::Uncertain(reason) => {
-                    prop_assert!(false, "generated endpoint evaluation was uncertain: {reason:?}");
-                    unreachable!()
-                }
-            };
-            let replay_error = endpoint.distance_squared(&exact).to_f64_lossy().unwrap();
-            prop_assert!(replay_error.abs() <= 1.0e-20);
         }
     }
 }

@@ -45063,11 +45063,118 @@ builds. Rendered and checked 68 authored functions in the seven touched
 integration harnesses using scratch copies with the test markers removed.
 The normal Cargo test binaries exercised the original source.
 
+## Exact endpoint and cusp witnesses for Bézier offset candidates (10 December 2026)
+
+Reviewed all of `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`
+against the offset constructors, verifier, singularity analysis and boundary
+consumers. The harness covers fitting, analytic parallels, normal sheets,
+stationary source parameters, poles, materialization, restricted charts,
+path reconstruction, Boolean composition and subdivision.
+In `crates/hypercurve/src/bezier_offset/approximation.rs`,
+`crates/hypercurve/src/bezier_offset/parallel_construction.rs` and
+`crates/hypercurve/src/bezier_offset/parallel.rs`, distinguished the
+candidate's endpoint displacement and radial-excursion bound from the
+verifier's bound at matching parameters. Documented the Hermite fallback
+and tested its four exact rational controls on parallel endpoint tangents.
+
+Three squared-error comparisons allowed nonzero discrepancies in exact
+identities. The rotation and translation, fitted endpoints and midpoint,
+oriented tangents, and generated displacements now have exact witnesses.
+The generated test checks perpendicularity, length and signed side under
+both policies. Moving one endpoint by 10⁻¹² in a scratch mutation passed
+the old generated test and failed the new test at zero translation and
+zero offset. The quadratic cusp fixture now compares its selected root
+with the independently derived radical.
+
+The cubic controls give a derivative of (3, 24t − 12). For left distance
+one half, the cusp condition is speed cubed equal to 36. Its two parameters
+are ½ ± √((∛1296 − 9)/576). On the review base, the strict comparison
+declined the radical at the normal precision floor. In
+`crates/hyperreal/src/computable/node/structural_analysis.rs`, extracting
+the positive rational square scale 1/24 tightens the integral denominator
+in the separation proof. The original root still identifies the field
+generator. `crates/hyperreal/src/computable/node/fractional_separation_tests.rs`
+checks a scaled radical in both factor orders at six degrees and checks
+the bound when the same root is reused.
+
+Equality alone left a separate ordering blocker for a perturbation of
+10⁻³⁰. In `crates/hypercurve/src/bezier_parameter.rs` the comparator can
+use the Sturm variations retained by bisection when a scalar is certified
+inside a single-root interval. A drop of one places the root below the
+query. A drop of zero places it above. The cubic fixture exercises both
+cusps, both directions of perturbation and both operand orders. This review
+covers the named proof paths in their owners.
+
+The offset harness passed all 53 tests on the native host and WASI. The
+two-sided cusp comparison also passed with freshly constructed owners for
+each policy, checking both inequalities before recording scalar equality.
+Inspected the native and WASI compiler expansions for their 53 registrations,
+including the generated normal checks. Rendered 60 ordinary functions in a
+scratch copy of the test harness with its libtest markers removed. Private
+all-feature Rustdoc for Hypercurve and Hyperreal passed with warnings denied.
+Checked the rendered candidate, comparator and separation documentation.
+The 54 Bézier parameter conversion tests, five scalar separation tests,
+30 represented-root sign tests and focused Clippy checks passed. The
+parameter controls include a repeated root with equal polynomial signs on
+both sides, a refused first refinement and a fresh-budget retry.
+
+## Archived conic and Krawczyk inputs (10 December 2026)
+
+Read all bytes of the thirteen packets below and traced their decoding in
+`crates/hypersolve/tests/support/conic_box.rs` and
+`crates/hypersolve/tests/support/krawczyk_oracle.rs`. For each conic,
+independently evaluated its quadratic at rectangle corners, edge extrema and
+any isolated interior stationary point using rational arithmetic. A stationary
+line meets the boundary at the same value. The table gives the minimum and
+maximum of the original residual before the constraint kind selects its sign.
+
+| Reviewed file | Minimum | Maximum |
+| --- | ---: | ---: |
+| `crates/hypersolve/tests/fixtures/conic/constant-control.bin` | 0 | 0 |
+| `crates/hypersolve/tests/fixtures/conic/cross-term.bin` | −6 | 1 |
+| `crates/hypersolve/tests/fixtures/conic/edge.bin` | 0 | 604 |
+| `crates/hypersolve/tests/fixtures/conic/interior.bin` | 0 | 10 |
+| `crates/hypersolve/tests/fixtures/conic/point-control.bin` | −2 | −2 |
+| `crates/hypersolve/tests/fixtures/conic/stationary-line.bin` | 0 | 16 |
+
+For the coupled systems, decoded both factors in the sheared coordinate,
+inverted the linear change of variables and tested each world-coordinate
+root against both closed quarter-unit bounds. The resulting membership
+gives an independent check on any isolation claim in the replay.
+
+| Reviewed file | Roots inside | Roots outside |
+| --- | --- | --- |
+| `crates/hypersolve/tests/fixtures/krawczyk/certified-coupled.bin` | (3, −5) | (3, 11) |
+| `crates/hypersolve/tests/fixtures/krawczyk/one-root.bin` | (3, −5) | (11, −5) |
+| `crates/hypersolve/tests/fixtures/krawczyk/replay-cost-1.bin` | (−2, −42) | (−47, −24) |
+| `crates/hypersolve/tests/fixtures/krawczyk/replay-cost-2.bin` | none | (4, −115), (−6, −135) |
+| `crates/hypersolve/tests/fixtures/krawczyk/second-pivot.bin` | none | (−2, 0), (−14, −8) |
+| `crates/hypersolve/tests/fixtures/krawczyk/singular.bin` | (3, −5), repeated | none |
+| `crates/hypersolve/tests/fixtures/krawczyk/two-roots.bin` | (3, −5), (4, −5) | none |
+
+The retained solver fixtures also carry inputs that are too large to
+characterize by their file names. Checked the following against their readers.
+
+| Reviewed file | Evidence |
+| --- | --- |
+| `crates/hypersolve/tests/data/nonph_fillet_circle_contact.json` | Parsed the 42 rational base coefficients and both rectangular coefficient tables (11 × 9 and 7 × 7). Exact interval Horner evaluation gives positive base derivative throughout its bracket and opposite endpoint signs. The fiber is restricted to [0, 1] and the common-root interval is [7/256, 1/32]. |
+| `crates/hypersolve/tests/data/nonph_fillet_endpoint_sign.json` | Parsed all 41 predicate coefficients. The degree-41 base is strictly increasing on this fixture's bracket too. After 95 exact sign bisections, rational interval Horner evaluation put the entire predicate range below zero. |
+| `crates/hypersolve/tests/fixtures/selected_chamfer_enclosure.json` | Checked all 405 node definitions, the 1,334 rational scalar payloads, tensor dimensions and backward references used by the test decoder. Node 404 is the only requested result. The fresh-process sign and enclosure witness is recorded in the selected-fiber projection review. |
+| `crates/hypersolve/tests/support/jacobian_trace.txt` | Read both policy records and traced the 23-output derivative program at (0, 2). Both records use 2,691 work units and fingerprint the same 21,307 bytes. They contain 50 and 49 counted dispatch paths respectively. |
+| `crates/hypersolve/tests/residual_props.proptest-regressions` | The persisted ChaCha seed was added in `925cb79e9`. Its zero offset, target and root exercise a single quadratic seed assignment for the repeated root of z², along with the affine and substitution-class assignments. |
+
+The two native packet replay tests passed under both policies. Both
+degree-41 regressions passed, including the transposed incidence query.
+The fresh-process chamfer replay passed its enclosure, sign, budget refusal
+and retry assertions. The Jacobian replay reproduced its complete two-policy records and the
+preprocessing property passed with the persisted seed file opened and read.
+Every tracked path under `crates/hypersolve/tests/` now has an explicit
+ledger reference. Several references cover only particular cases or
+configurations.
+
 ## Next work
 
-Trace scalar interruption through the generated-formula fallback. Review
-the Bézier fit and offset harness's endpoint comparisons against its claimed
-fidelity, including the generated candidate fixture.
+Trace scalar interruption through the generated-formula fallback.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

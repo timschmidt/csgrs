@@ -34,6 +34,45 @@ mod fractional_separation_tests {
         ((Real::one() / x).unwrap() - (conjugate / norm).unwrap()).fold()
     }
 
+    /// For x = (3/5)·root_n(2), the integral denominator is five and the
+    /// conjugates of its integral numerator have magnitude at most six.
+    /// Check both multiplication orders and keep one generator for repeated use.
+    /// Raise the claimed lower bound to the nth power to check it with integers.
+    #[test]
+    fn fractional_root_scale_preserves_the_small_denominator() {
+        for degree in [2_u32, 3, 4, 5, 7, 9] {
+            let scale = Rational::fraction(3_i64.pow(degree), 5_u64.pow(degree)).unwrap();
+            for swapped in [false, true] {
+                let factor = raw(Approximation::Ratio(scale.clone()));
+                let two = Computable::integer(BigInt::from(2));
+                let radicand = if swapped {
+                    raw(Approximation::Multiply(two, factor))
+                } else {
+                    raw(Approximation::Multiply(factor, two))
+                };
+                let root = if degree == 2 {
+                    raw(Approximation::Sqrt(radicand))
+                } else {
+                    raw(Approximation::NthRoot(radicand, degree))
+                };
+                let bound = u64::from(degree) * 3;
+                let root_bits = root.algebraic_separation_bound_bits().unwrap();
+                assert!(root_bits <= bound);
+                // x^n = 2·3^n / 5^n, so 2^(-nB) ≤ x^n iff
+                // 5^n ≤ (2·3^n)·2^(nB).
+                let numerator = BigUint::from(2_u64 * 3_u64.pow(degree));
+                let denominator = BigUint::from(5_u64.pow(degree));
+                assert!(denominator <= &numerator << (u64::from(degree) * root_bits));
+                let square = raw(Approximation::Multiply(root.clone(), root));
+                let square_bits = square.algebraic_separation_bound_bits().unwrap();
+                assert!(square_bits <= 2 * bound);
+                assert!(
+                    denominator.pow(2) <= numerator.pow(2) << (u64::from(degree) * square_bits)
+                );
+            }
+        }
+    }
+
     #[test]
     /// Certify 84 nested inverse identities as zero and bound their separation metadata by 1022 bits.
     /// Rebuild each identity for both signs of 2^-128 and 2^-512: 336 perturbations

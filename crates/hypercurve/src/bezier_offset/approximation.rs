@@ -8,10 +8,11 @@ use super::*;
 
 /// Blend2D quadratic parallel candidate with an exact radial-excursion bound.
 ///
-/// `radial_error_bound` bounds the excess of `|candidate(t)-source(t)|` over
-/// the requested distance. It is deliberately not advertised as a Hausdorff
-/// bound to the exact analytic parallel; callers must use a parallel verifier
-/// before promoting this candidate to a certified approximation.
+/// At each endpoint a nonzero signed distance selects the left or right normal
+/// and its absolute value gives the displacement length. Over the unit interval,
+/// `radial_error_bound` bounds the excess of `|candidate(t) - source(t)|` over
+/// that absolute distance. Certification of the approximation to the analytic
+/// parallel uses [`BezierParallel2::verify_polynomial_candidate`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blend2dQuadraticOffsetCandidate2 {
     /// Polynomial with displaced endpoints and a middle control on the sum of the two endpoint

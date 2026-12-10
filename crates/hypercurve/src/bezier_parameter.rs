@@ -2615,7 +2615,10 @@ impl BezierParameter2 {
     ///
     /// This first uses the retained intervals and exact equality evidence. When
     /// distinct parameters still have overlapping bounds, it bisects their
-    /// singleton isolators until their order is certified.
+    /// singleton isolators. Strict comparison can also certify their difference
+    /// or locate a represented scalar inside a refined isolator by Sturm count.
+    /// A remaining strict ambiguity returns an ordering blocker. The approximate
+    /// policy may consume its 512-step equality terminal.
     pub fn cmp_by_refinement(&self, other: &Self) -> crate::ExactCurveResult<Ordering> {
         self.cmp_by_refinement_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -2646,6 +2649,8 @@ impl BezierParameter2 {
         self.cmp_by_refinement_once(other, policy)
     }
 
+    /// Attempt one policy pass, preferring scalar and disjoint-interval proofs
+    /// before common-root tests and the more expensive distinct-root ordering.
     fn cmp_by_refinement_once(
         &self,
         other: &Self,
@@ -2712,6 +2717,9 @@ impl BezierParameter2 {
         }
     }
 
+    /// Decide parameter equality from shared ownership, scalar comparisons,
+    /// polynomial incidence or a common root in the overlapping brackets.
+    /// A certified scalar witness is retained on its algebraic owner.
     pub(crate) fn same_value(
         &self,
         other: &Self,
@@ -3722,17 +3730,30 @@ fn refine_algebraic_sign_change(
     ))
 }
 
+/// Local state for ordering distinct selected parameters. Bisection narrows
+/// the working interval while the original parameter retains its defining data.
 enum RefinedParameter<'a> {
-    Exact(Real),
+    /// A scalar supplied by the caller or proved at a subdivision point.
+    Exact(
+        /// Exact position in the parameter chart.
+        Real,
+    ),
+    /// A certified single-root bracket with reusable point-count evidence.
     Algebraic {
+        /// Owner of the defining polynomial and the original isolating interval.
         parameter: &'a BezierAlgebraicParameter2,
+        /// Current enclosure whose endpoints are distinct from the selected root.
         interval: BezierParameterInterval,
+        /// Retained chain for the owner's polynomial, obtained on demand.
         sturm_sequence: Option<Arc<UnivariateSturmSequence>>,
+        /// Sign variations at the current left endpoint, when already evaluated.
         start_variations: Option<usize>,
     },
 }
 
 impl<'a> RefinedParameter<'a> {
+    /// Reuse a proved scalar if available, otherwise borrow the selected root
+    /// and start from its retained bracket and any already built Sturm chain.
     fn from_parameter(parameter: &'a BezierParameter2) -> Self {
         if let Some(value) = parameter.scalar() {
             return Self::Exact(value.clone());
@@ -3748,10 +3769,47 @@ impl<'a> RefinedParameter<'a> {
         }
     }
 
+    /// Borrow the current bracket endpoints. An exact scalar occupies both ends.
     fn bounds(&self) -> (&Real, &Real) {
         match self {
             Self::Exact(value) => (value, value),
             Self::Algebraic { interval, .. } => (interval.start(), interval.end()),
+        }
+    }
+
+    /// Orders a selected root against a scalar inside its current isolator.
+    /// A Sturm variation drop of one places the unique root before the point,
+    /// including for even multiplicity. Both endpoint containment and the
+    /// point evidence must be certified. Missing evidence leaves the order open.
+    fn order_at_interior_point(
+        &self,
+        point: &Real,
+        policy: &CurveContext,
+    ) -> CurveResult<Option<Ordering>> {
+        let Self::Algebraic {
+            interval,
+            sturm_sequence: Some(sequence),
+            start_variations: Some(start),
+            ..
+        } = self
+        else {
+            return Ok(None);
+        };
+        if compare_reals(interval.start(), point, policy) != Some(Ordering::Less)
+            || compare_reals(point, interval.end(), policy) != Some(Ordering::Less)
+        {
+            return Ok(None);
+        }
+        match sturm_point_evidence(sequence, point, policy)? {
+            Classification::Decided(SturmPointEvidence::Root) => Ok(Some(Ordering::Equal)),
+            Classification::Decided(SturmPointEvidence::NonRoot(count)) => {
+                match start.checked_sub(count) {
+                    Some(0) => Ok(Some(Ordering::Greater)),
+                    Some(1) => Ok(Some(Ordering::Less)),
+                    _ => Err(CurveError::InvalidBezierAlgebraicParameter),
+                }
+            }
+            Classification::Uncertain(_) => Ok(None),
         }
     }
 
@@ -3854,17 +3912,21 @@ impl<'a> RefinedParameter<'a> {
     }
 }
 
+/// Order parameters already known to be distinct by refining their isolators.
+/// A strict fallback can use their defining relations when intervals overlap.
 fn compare_distinct_parameters(
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Ordering>> {
+    /// Number of bisection rounds before the retained exact proofs are tried.
     const EXACT_DIFFERENCE_REFINEMENTS: usize = 64;
+    /// Maximum rounds before the approximate policy may record its equality terminal.
     const APPROXIMATE_MAX_ORDERING_REFINEMENTS: usize =
         (-hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION) as usize;
     // STRICT has no finite precision terminal: after the historical 64 exact
-    // bisections, transfer the remaining proof obligation to exact algebraic
-    // difference construction and otherwise report uncertainty. Approximate
+    // bisections, try exact algebraic difference construction, then test an
+    // interior scalar against the retained Sturm certificate. Approximate
     // policy alone continues to its specified 512-bit equality terminal.
     let max_ordering_refinements = if policy.permits_approximate_512() {
         APPROXIMATE_MAX_ORDERING_REFINEMENTS
@@ -3906,19 +3968,41 @@ fn compare_distinct_parameters(
             return Ok(Classification::Decided(Ordering::Greater));
         }
 
-        match (&first, &second) {
-            _ if refinement_count == EXACT_DIFFERENCE_REFINEMENTS => {
-                if let Some(ordering) = compare_parameters_by_exact_difference(
-                    first_parameter,
-                    second_parameter,
-                    Some(&first),
-                    Some(&second),
-                    policy,
-                ) {
-                    return Ok(Classification::Decided(ordering));
+        if refinement_count == EXACT_DIFFERENCE_REFINEMENTS {
+            let difference = compare_parameters_by_exact_difference(
+                first_parameter,
+                second_parameter,
+                Some(&first),
+                Some(&second),
+                policy,
+            );
+            if work_budget::exhaustion().is_some() {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted,
+                ));
+            }
+            if let Some(ordering) = difference {
+                return Ok(Classification::Decided(ordering));
+            }
+            if !policy.permits_approximate_512() {
+                let order = match (&first, &second) {
+                    (root, RefinedParameter::Exact(point)) => {
+                        root.order_at_interior_point(point, policy)?
+                    }
+                    (RefinedParameter::Exact(point), root) => root
+                        .order_at_interior_point(point, policy)?
+                        .map(Ordering::reverse),
+                    _ => None,
+                };
+                if work_budget::exhaustion().is_some() {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
+                }
+                if let Some(order) = order {
+                    return Ok(Classification::Decided(order));
                 }
             }
-            _ => {}
         }
         if refinement_count == max_ordering_refinements {
             break;
@@ -3952,6 +4036,8 @@ fn compare_distinct_parameters(
     Ok(Classification::Uncertain(UncertaintyReason::Ordering))
 }
 
+/// Try the strict algebraic-difference certificate after a refinement refusal.
+/// When the operands cannot supply it, propagate the original uncertainty.
 #[cold]
 #[inline(never)]
 fn exact_difference_or_uncertain(
@@ -3973,6 +4059,8 @@ fn exact_difference_or_uncertain(
     .unwrap_or(Classification::Uncertain(reason))
 }
 
+/// Replay the selected parameters as algebraic roots and compare their
+/// difference under strict policy, without further bisection rounds.
 #[cold]
 #[inline(never)]
 fn compare_parameters_by_exact_difference(
@@ -6981,6 +7069,50 @@ mod conversion_tests {
                 retried.result.unwrap(),
                 Classification::Decided(Some(RealSign::Positive))
             );
+        }
+    }
+
+    /// Within a singleton bracket for (2t² − 1)², signs of the defining
+    /// polynomial agree on both sides. The retained variations order the root
+    /// against interior scalars, and decline a point outside the bracket.
+    #[test]
+    fn retained_sturm_order_handles_even_multiplicity() {
+        let policy = CurveContext::STRICT;
+        let owner = algebraic_parameter(&polynomial(&[1, 0, -4, 0, 4]));
+        let mut refined = RefinedParameter::from_parameter(&owner);
+        assert_eq!(
+            refined.refine_once(&policy).unwrap(),
+            Classification::Decided(true)
+        );
+        for (point, expected) in [
+            (rational(2, 3), Some(Ordering::Greater)),
+            (rational(5, 7), Some(Ordering::Less)),
+            (Real::one(), None),
+        ] {
+            assert_eq!(
+                refined.order_at_interior_point(&point, &policy).unwrap(),
+                expected
+            );
+        }
+    }
+
+    /// Refusing the first Sturm bisection must remain observable even when
+    /// the exact-difference fallback could order the original operands.
+    #[test]
+    fn distinct_parameter_order_preserves_denied_refinement() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+        let root = algebraic_parameter(&polynomial(&[-1, 0, 2]));
+        let point = BezierParameter2::Exact(rational(4, 5));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let order = || compare_distinct_parameters(&root, &point, &policy).unwrap();
+            let denied = with_budget(WorkBudget::ZERO, || {
+                assert_eq!(
+                    order(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(order(), Classification::Decided(Ordering::Less));
         }
     }
 

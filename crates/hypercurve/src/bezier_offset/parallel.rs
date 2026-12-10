@@ -7099,11 +7099,13 @@ impl BezierParallel2 {
 
     /// Builds a Levien-style endpoint-tangent cubic for later verification.
     ///
-    /// Independent endpoint tangents provide two scalar arm lengths, solved so
-    /// the cubic also passes through the exact analytic parallel at `t=1/2`.
-    /// Parallel, negative-arm, or undecidable cases use exact Hermite endpoint
-    /// derivatives instead. Neither lane is accepted without
-    /// [`Self::verify_polynomial_candidate`].
+    /// Requires evaluable parallel points at both endpoints and the midpoint,
+    /// and known nonzero derivatives at both endpoints. With independent
+    /// endpoint tangents, two positive arm multipliers place the cubic midpoint
+    /// on the exact parallel at `t = 1/2`. If the solve cannot establish both
+    /// positive multipliers, the Hermite construction uses one third of each
+    /// endpoint derivative as the corresponding control displacement.
+    /// [`Self::verify_polynomial_candidate`] checks the full parameter interval.
     pub fn levien_cubic_candidate(&self) -> crate::ExactCurveResult<LevienCubicOffsetCandidate2> {
         self.levien_cubic_candidate_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {

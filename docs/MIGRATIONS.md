@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Comparing retained offset cusps with scalar parameters (2026-12-10)
+
+Callers that saw a classification blocker when comparing a selected Bézier
+cusp with an independently constructed radical can retry at the same
+precision. The scalar separation proof can extract a positive rational
+perfect power from a radicand. When a nearby scalar lies inside the remaining
+single-root interval after 64 bisections, strict comparison can use the
+retained Sturm chain to determine its side. Both policies certify the two
+cusps of the half-unit left offset of the cubic with controls (0, 0),
+(1, −4), (2, −4), (3, 0), and distinguish perturbations of 10⁻³⁰ in either
+direction. Other comparisons can still return a typed blocker.
+
 ## Taylor node series and dense powers under an entry limit (2026-12-10)
 
 The Taylor model and ODE recurrence builders now check the number of
