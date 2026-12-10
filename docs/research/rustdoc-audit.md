@@ -83,7 +83,12 @@ report groups local named declarations and tuple fields by compiler source,
 item kind, declared visibility and role. Trait implementation members and
 members of automatically derived implementations have their own counts. An
 item may inherit prose from a trait. The count measures docs attached to that
-specific item. Anonymous imports and implementations have separate totals.
+specific item. Named re-exports use the name exposed by the binding and carry
+their own role. For bindings without attached docs, `target_path` names the
+source of the import and `target_has_docs` records the immediate target’s
+attached prose. A null value means the target is absent from this index.
+Glob and unnamed imports and implementations have separate totals. Resolving
+the names exposed by a glob requires reviewing the target module.
 Declared visibility alone cannot tell whether a public re-export reaches a
 private module's item.
 
@@ -45430,10 +45435,127 @@ tests passed. The scope inventory covered all 4,651 indexed paths. All 115
 main-integration digests matched the current files. These inventories leave
 the broader semantic and configuration audit open.
 
+## Finite chord clipping, cubic continuity and named re-exports (10 December 2026)
+
+At `447c4d117`, finite clipping of the support point (−1, 0) to the chord
+from (0, 0) to (2, 0) returned a geometric classification inside an already
+refused work scope. The work receipt itself correctly reported refusal.
+Hypercurve owns clipping and Hypersolve owns shared work accounting under
+P11, P14 and P19. The regression checks both rays, the two tagged endpoints
+and a strict interior point with both clipping methods under both policies.
+
+Reviewed the endpoint parameters, support-only and strict-interior constructors,
+finite clipping, and the local box search in
+`crates/hypercurve/src/bezier_offset/algebraic_chord.rs`. The complete search
+orders the start before the end and can replay endpoint equality in both
+directions under strict predicates. The local search reuses shared endpoints
+or strictly separated boxes along the injective axis. A resource refusal
+stops each search before it can publish or retry a geometric decision.
+
+Traced the immediate finite clipping consumers in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`,
+`crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs`
+and the cross-operand tangent support contact in
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`.
+The Boolean helper keeps both operand families on a resource blocker.
+The chord tests in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+also exercise refusal during cold refinement. Translating the degree-195
+selected endpoint by (1/64, 1/64) gives a point strictly inside its diagonal
+chord. A fresh allowance certifies containment on the original chord and
+retains the selected point. The closed quartic secant fixture checks refusal
+before emitting a completed endpoint contact and retries the original range.
+
+Reviewed seven generated predicates in `crates/hypersolve/tests/residual_props.rs`
+from projected cubic C2 through planar oriented angle equality, and seven
+fixtures in `crates/hypersolve/tests/smoke.rs` from projected arc/cubic
+second-order contact through oriented-angle forms. Projected candidate edits
+preserve the original cubic junction and velocities. Displacing the third
+control by a planar vector changes initial acceleration by six times that
+vector. On the two G2 endpoint jets the independent bends test signed
+curvature and magnitude separately, including straight and opposite-curvature
+cases. The planar fixtures check tangent products and all four ordinary-angle
+length guards against the generated integers. Two perpendicular radii in
+the arc/arc smoke fixture violate both collinearity and the strict sign guard.
+
+`scripts/check_rustdoc_items.py` previously counted named public re-exports
+with anonymous imports. Verified the failure with a format-61 private
+Rustdoc build of a renamed public binding in a private module. Its outer
+item name is null and the public name appears inside the use payload. The
+checker now uses that name and reports whether the immediate target carries
+documentation in the same index. The regression in
+`scripts/test-rustdoc-fields.py` covers renamed and restricted bindings,
+glob and underscore imports, and targets with attached, missing or
+unavailable prose. The field-only inventory continues to count fields.
+
+The first all-feature host JSON runs exposed 677 named Hypersolve bindings
+and 312 Hypercurve bindings. All 677 Hypersolve bindings lacked their own
+attached comment. Of those, 671 led immediately to documented items and six
+Hyperlimit targets were absent from the index. Traced the six predicate
+exports in `crates/hypersolve/src/lib.rs` to their defining types and scalar
+resolvers. Their binding docs now describe sign, ordering, terminal permission,
+unresolved refinement and the certainty of the decision. The consumer witness
+in `crates/hypersolve/tests/real_representations.rs` calls the public sign
+and comparison aliases on each scalar representation.
+
+Of the 312 Hypercurve bindings, 263 initially led to documented items,
+17 targets were absent, and 32 definitions had no docs. The latter were the
+compiled font constants in `crates/hypercurve/src/hershey_data.rs`.
+Checked every table's declared length, initializer, printable coordinate pairs,
+source identifier count, first character and catalog position. All 3,170 glyph
+records retained their bytes. The 32 public repertoires and 64 private tables
+now describe the slot mapping, bearing and pen data, or original identifier
+semantics. Several repertoires use the same historical ID for every glyph.
+
+Reviewed the full decoder and layout consumer in
+`crates/hypercurve/src/hershey.rs`, including private fields and variants,
+fixed-grid coordinates, record validation, checked reservation, horizontal
+whitespace, pen lifts, signed scale and error sources. Bounds include the
+origin, both horizontal bearings and all pen positions. Positive-only and
+negative-only fixtures exercise origin inclusion and reversed bearings. The
+catalog regression compares indexed and mapped decoding and requires a
+historical ID at every slot. The table checks establish correspondence to
+the checked-in data. Historical comparison against external font archives
+is outside that evidence.
+
+Traced the other 17 Hypercurve re-exports through their defining scalar,
+policy, classification, work-budget and bivariate-topology types. The bindings
+in `crates/hypercurve/src/lib.rs` and `crates/hypercurve/src/classify.rs`
+now document the decisions and limitations visible to curve callers. On the
+rechecked all-feature host inventories, 17 of 312 Hypercurve bindings and
+six of 677 Hypersolve bindings carry their own docs. All other named bindings
+in those two inventories have an indexed immediate target with attached docs.
+The font data file has docs on all 98 emitted local items, and the font
+decoder file has docs on all 23 emitted fields. These counts describe
+attached documentation in the two compiler artifacts.
+
+Native and WASI each passed the filtered Hypersolve runs covering 21 generated
+properties, 24 smoke cases and 16 cubic-contact and angle-domain cases.
+Compiler expansion on both targets registered 131 properties, including the
+seven reviewed descriptions. Private Rustdoc on scratch copies retaining the
+smoke bodies rendered all seven reviewed smoke functions on both targets.
+The real-representation consumer passed on the host.
+
+Both targets passed the two finite clipping regressions, all eight selected
+polynomial/chord cases, the closed quartic secant and all seven font cases.
+Native also passed the independent cusp contact order, three finite rational
+contact cases, finite analytic parallel contact, and optional pair refusal.
+The top-level csgrs test confirmed the native font strokes reach Cartesian
+Y-up coordinates. The two Python audit suites passed all 16 tests. The
+scope check included all 4,651 tracked paths and the 115 main-integration
+review digests matched.
+
+The downstream `exact_support_cutter_reenters_correlated_chord_collinearly`
+test passed under dispatch tracing for both predicate policies, including
+the retained endpoint contact and its four subsequent Booleans. Host
+all-feature and WASI private library docs passed with warnings denied. All
+32 catalog pages carried the repertoire descriptions on both targets.
+Scoped Clippy and workspace formatting passed. These checks exercised the
+affected paths under the owner's waiver of the full workflow matrix.
+
 ## Next work
 
-Continue the generated residual harness at projected cubic/cubic C2 contact.
-Continue the smoke harness at projected arc/cubic second-order contact and reconcile
+Continue the generated residual harness at the planar midpoint property.
+Continue the smoke harness at the planar tangent proof forms and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
