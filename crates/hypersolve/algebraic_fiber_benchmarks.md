@@ -1,6 +1,6 @@
 # Hypersolve Algebraic Fiber Benchmarks
 
-Generated automatically by `cargo bench --bench algebraic_fiber`. These are deterministic wall-clock throughput probes with exact result checks, not Criterion statistical estimates. Override the default iteration count with `HYPERSOLVE_FIBER_BENCH_ITERATIONS`.
+Generated automatically by `cargo bench --bench algebraic_fiber`. Each row times a fixed workload under the strict policy and reports an aggregate checksum. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit unsigned integer to override the default of 1000. Test runs and `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress report publication.
 
 | Benchmark | Iterations | Total | Mean per iteration | Validation checksum |
 | --- | ---: | ---: | ---: | --- |

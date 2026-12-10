@@ -1,3 +1,7 @@
+//! Wall-clock probes for strict algebraic fiber counts, projected images and common
+//! components. Each row times a fixed input and records its operation-specific
+//! checks. The single aggregate duration includes the assertions in the timed loop.
+
 use std::fs;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -14,17 +18,24 @@ use hypersolve::{
     parameter_component_bivariate_polynomial_system, project_algebraic_fiber_polynomial_image,
 };
 
+/// Shared benchmark-mode detection and Criterion catalog publication.
 #[path = "support/benchmark_report.rs"]
 #[allow(dead_code)]
 mod benchmark_report;
 
+/// One completed workload, including the evidence printed beside its timing.
 struct TimingRow {
+    /// Stable identifier used in the Markdown table and console output.
     name: &'static str,
+    /// Positive number of timed executions of the entire named workload.
     iterations: u32,
+    /// Wall time for those executions, including their in-loop validation.
     elapsed: Duration,
+    /// Accumulated root, refinement, coefficient or component counts for this workload.
     detail: String,
 }
 
+/// Print the total and mean, then keep the row for publication in execution order.
 fn record_timing(
     rows: &mut Vec<TimingRow>,
     name: &'static str,
@@ -44,13 +55,12 @@ fn record_timing(
     });
 }
 
+/// Replace the custom timing table in the benchmark working directory. The caller
+/// checks report mode first. An unwritable destination fails the benchmark.
 fn write_timing_report(rows: &[TimingRow]) {
-    if std::env::var_os("HYPERSOLVE_SKIP_BENCHMARK_REPORTS").is_some() {
-        return;
-    }
     let mut report = String::from(
         "# Hypersolve Algebraic Fiber Benchmarks\n\n\
-Generated automatically by `cargo bench --bench algebraic_fiber`. These are deterministic wall-clock throughput probes with exact result checks, not Criterion statistical estimates. Override the default iteration count with `HYPERSOLVE_FIBER_BENCH_ITERATIONS`.\n\n\
+Generated automatically by `cargo bench --bench algebraic_fiber`. Each row times a fixed workload under the strict policy and reports an aggregate checksum. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit unsigned integer to override the default of 1000. Test runs and `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress report publication.\n\n\
 | Benchmark | Iterations | Total | Mean per iteration | Validation checksum |\n\
 | --- | ---: | ---: | ---: | --- |\n",
     );
@@ -69,6 +79,7 @@ Generated automatically by `cargo bench --bench algebraic_fiber`. These are dete
         .expect("algebraic fiber benchmark report should be writable");
 }
 
+/// Format a mean in nanoseconds using the largest applicable unit, up to seconds.
 fn format_duration(ns: f64) -> String {
     if ns < 1_000.0 {
         format!("{ns:.2} ns")
@@ -81,14 +92,18 @@ fn format_duration(ns: f64) -> String {
     }
 }
 
+/// Lift an integer coefficient into the exact scalar domain.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct an exact rational interval endpoint from a nonzero fixture denominator.
 fn q(numerator: i64, denominator: i64) -> Real {
     (r(numerator) / r(denominator)).expect("nonzero benchmark denominator")
 }
 
+/// Convolve coefficient rows in both variables to plant known factors in the test
+/// systems. Both fixture polynomials have a nonempty row and column extent.
 fn multiply_bivariate(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -112,7 +127,17 @@ fn multiply_bivariate(
     BivariatePolynomial::new(coefficients)
 }
 
-fn main() {
+/// Exercise the positive root of `2t³ − 1`, compare individual and batched counts,
+/// and check projection and factor-removal outcomes. An absent or unparsable
+/// iteration count selects 1000. Zero cannot produce a mean and returns an error.
+fn main() -> Result<(), &'static str> {
+    let iterations = std::env::var("HYPERSOLVE_FIBER_BENCH_ITERATIONS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(1_000);
+    if iterations == 0 {
+        return Err("HYPERSOLVE_FIBER_BENCH_ITERATIONS must be positive");
+    }
     let mut timing_rows = Vec::new();
     let retained_root = AlgebraicRootRepresentation {
         constraint_index: 0,
@@ -139,10 +164,6 @@ fn main() {
     ]);
     let lower = q(3, 5);
     let upper = q(2, 3);
-    let iterations = std::env::var("HYPERSOLVE_FIBER_BENCH_ITERATIONS")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-        .unwrap_or(1_000);
     let started = Instant::now();
     let mut root_count = 0_usize;
     let mut refinement_steps = 0_usize;
@@ -524,8 +545,8 @@ fn main() {
         format!("component={component_checksum}"),
     );
 
-    write_timing_report(&timing_rows);
     if !benchmark_report::reports_disabled() {
+        write_timing_report(&timing_rows);
         match benchmark_report::write_benchmarks_md() {
             Ok(summary) => eprintln!(
                 "updated {} from {} Criterion rows and {} benchmark suites",
@@ -536,4 +557,5 @@ fn main() {
             Err(error) => eprintln!("failed to update benchmarks.md: {error}"),
         }
     }
+    Ok(())
 }

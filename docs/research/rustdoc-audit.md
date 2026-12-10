@@ -46924,6 +46924,42 @@ explicit trait implementation members in each build. There were 97, 97 and
 workspace and standalone formatting, and 18 inventory-tool tests passed.
 Browser interaction and Trunk packaging were outside the focused run.
 
+## Hypersolve algebraic fiber and CGAL benchmark drivers (10 December 2026)
+
+Reviewed all of `crates/hypersolve/benches/algebraic_fiber.rs`, its shared
+benchmark report callback, `algebraic_fiber_benchmarks.md`, the CGAL quadratic
+comparison source and shell driver, and `cgal_quadratic_benchmarks.md`.
+The fiber driver times nine fixed workloads. Its checks include strict count
+statuses, agreement of independent and batched totals, exact image coefficients
+and component statuses. Its printed checksums also count refinements or
+coefficient slots. The CGAL driver times 50 batches after warmup, sorts the
+per-batch means and sums the numbers of returned roots across all calls.
+
+The fiber driver's zero-iteration setting panicked in duration division.
+Even a one-iteration `--test` run replaced the custom timing table. The driver
+now rejects zero before timing and uses the existing report-mode predicate for
+both publications. The command-line regression runs all nine rows, preserves
+a pre-existing report under test and disabled publication, and checks the
+zero-iteration error. A separate run compiled with a scratch manifest directory
+exercised actual publication and reproduced the nine-row table format.
+
+The CGAL driver left its executable in a shared temporary pathname after
+success or a compiler failure that wrote a partial binary. Each invocation
+now removes its own build directory on exit. Its report still uses a
+same-directory temporary file and rename. A compiler fixture exercises both
+exit paths and checks the previous report after failure. A real compile and
+run with CGAL 6.0.1 and headers unpacked in scratch produced checksum 1020000
+and left the designated temporary directory empty. The historical timing rows
+were preserved.
+
+The native benchmark build, Clippy with warnings denied, both shell regressions,
+the shared benchmark target-directory regression and ShellCheck passed. Cargo's
+standalone benchmark Rustdoc invocation omitted the library and development
+dependencies on this toolchain. Passing the locked benchmark build's exact
+extern artifacts to Rustdoc produced private HTML and private/hidden JSON with
+warnings denied. All 13 named declarations in the driver and all eight emitted
+by the shared report module had attached prose in this build.
+
 ## Next work
 
 Check nested material islands on initial import into the compound Geo preview,

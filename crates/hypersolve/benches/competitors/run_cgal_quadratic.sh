@@ -2,10 +2,21 @@
 set -euo pipefail
 
 compiler="${CXX:-g++}"
-binary="${TMPDIR:-/tmp}/hypersolve-cgal-quadratic"
 competitor_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd -- "$competitor_dir/../.." && pwd)"
 report_path="$repository_root/cgal_quadratic_benchmarks.md"
+
+# Each invocation owns its binary, even when reports share a destination.
+build_dir="$(mktemp -d "${TMPDIR:-/tmp}/hypersolve-cgal-quadratic.XXXXXXXX")"
+binary="$build_dir/quadratic"
+temporary_report=""
+cleanup() {
+  rm -rf -- "$build_dir"
+  if [[ -n "$temporary_report" ]]; then
+    rm -f -- "$temporary_report"
+  fi
+}
+trap cleanup EXIT
 
 "${compiler}" \
   -O3 \
@@ -41,16 +52,18 @@ if [[ -z "$cgal_version" || -z "$median_ns" || -z "$p05_ns" || -z "$p95_ns" || -
 fi
 
 temporary_report="$(mktemp "$repository_root/.cgal-quadratic-report.XXXXXX")"
-trap 'rm -f -- "$temporary_report"' EXIT
 {
-  printf '# Hypersolve CGAL Exact Quadratic Comparison\n\n'
-  printf 'Generated automatically by `benches/competitors/run_cgal_quadratic.sh`. '
-  printf 'The harness constructs both exact irrational roots of `x^2 - 2` with CGAL/Gmpq.\n\n'
-  printf '| Benchmark | CGAL | Median | p05 | p95 | Checksum |\n'
-  printf '| --- | --- | ---: | ---: | ---: | ---: |\n'
-  printf '| `%s` | `%s` | %s ns | %s ns | %s ns | %s |\n' \
+  cat <<'HEADER'
+# Hypersolve CGAL Exact Quadratic Comparison
+
+Generated automatically by `benches/competitors/run_cgal_quadratic.sh`. The harness constructs both exact irrational roots of `x^2 - 2` with CGAL/Gmpq.
+
+| Benchmark | CGAL | Median | p05 | p95 | Checksum |
+| --- | --- | ---: | ---: | ---: | ---: |
+HEADER
+  printf "| \`%s\` | \`%s\` | %s ns | %s ns | %s ns | %s |\n" \
     "$benchmark_id" "$cgal_version" "$median_ns" "$p05_ns" "$p95_ns" "$checksum"
 } > "$temporary_report"
 mv -- "$temporary_report" "$report_path"
-trap - EXIT
+temporary_report=""
 printf 'updated %s\n' "$report_path"
