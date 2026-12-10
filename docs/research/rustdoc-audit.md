@@ -46431,11 +46431,132 @@ cases. The tracked scope includes 4,651 files, 3,057 of them Rust, and 76
 Cargo manifests. Semantic review and the remaining target inventories are
 open. The owner waived the full workflow matrix for this session.
 
+## Semicircle pair fallbacks, overlap charts and exact planar fixtures (10 December 2026)
+
+Reviewed represented center displacement, common-center selection, parent
+distance and tangent-parameter replay, coincident diameter recovery, and the
+top-level pair dispatcher in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`.
+P6 and P14 apply when a failed optional proof would otherwise let the next
+geometric strategy publish a result. On `b190ab6a6` two regressions exposed
+a lost shared work refusal. One reused a selected circle center at (0, −1)
+after a refused promotion. The other intersected a semicircle with its
+reversal after a refused refinement. On retry the tests check both exact
+center coordinates and the reversed orientation of the overlap.
+
+The three coincident-circle radial fallbacks had the same behavior. After
+extracting their existing endpoint recovery, a test demonstrated that it
+could publish a complete overlap after an explicit storage refusal. Work and
+storage failures now survive the fallback. When the decline is purely
+geometric, comparing the first start with the second start and end establishes the sign of
+the radial dot product. The regression checks the orientation and both source
+boundary labels for identical halves. These tests exercise both policies.
+
+The rewritten optional paths use the existing classification helpers in
+`crates/hypercurve/src/policy.rs`. A convenience for raw values checks
+the shared work receipt before publishing a value or a missing witness.
+The dispatcher preserves the existing order of geometric strategies. Tests
+cover equal and distinct centers, tangency, full and partial overlap,
+reversal, and recursive and represented contact evidence. The quarter-radius
+tangency fixture distinguishes the optional represented proof from a
+recursive-field author. The complete intersection still has to supply the
+contact and both local parameters.
+
+Reviewed the fragment's lower and upper source cuts, tangent provenance,
+overlap correspondence data, selected-circle frame accessors and the
+intersection alternatives in `crates/hypercurve/src/bezier_offset.rs`.
+Reviewed the boundary and chart accessors on
+`BezierAlgebraicCuspSemicirclePairOverlap2` in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`. A shared arc
+retains an increasing range on each carrier and a separate relative
+orientation. A cut authored on the opposite carrier keeps its endpoint label
+and correspondence. Similarity transport can reuse the original parameter
+map. These are partial source reviews.
+
+Reviewed all of `crates/hypercurve/tests/exact_structural_facts.rs` and
+`crates/hypercurve/tests/hypercurve_exact_closure.rs`. The first fixture now
+checks that the shared collinear endpoint (1, 0) occurs at parameters one and
+zero on its two segments. The second checks an exact boundary witness on the
+round offset of the rational cap. Its horizontal closing segment moves from
+y = 0 to y = −1/10 at x = 2. Neighboring samples remain inside and outside.
+The other cases cover regularized overlapping rectangles, empty operands,
+a folded quartic parallel and a rational cap cut by a vertical stripe.
+
+The generated sketch diagnostic in `crates/hypersolve/tests/residual_props.rs`
+traces a wrong point-to-point distance from the source constraint through its
+lowered row to the exact squared-distance residual. The stale-reference test
+in `crates/hypersolve/tests/smoke.rs` checks the retained handles and absence
+of a scalar witness for an invalid segment, circle and workplane.
+
+Private Hypercurve Rustdoc emitted 14,819 named items on the all-feature
+host build. Of the 12,633 declarations, 4,008 lack attached prose.
+WASI Preview 1 emitted 14,085 items with 4,006 gaps among 12,007
+declarations. Both configurations closed 83 declaration gaps. The two
+Hypercurve integration views covered all 14 and 12 declarations in their
+respective files. The generated Hypersolve harness has 42 gaps among 133
+declarations and the smoke harness has 116 among 217. The integration views
+retain the test bodies and omit registration attributes.
+
+All 12 focused native circle-pair tests, five WASI circle-pair tests in
+both debug and release, 39 native region Boolean tests and all 15 native
+integration fixture tests passed. WASI also passed all nine structural
+tests. Hypersolve passed all 131 generated and 218 smoke tests on the host
+and the two affected cases on WASI. Native Hypercurve and Hypersolve
+library and test Clippy passed with all features and warnings denied.
+The private HTML and JSON builds and all 18 inventory-tool tests passed.
+
+### Standalone Hypercurve fuzz harnesses
+
+`crates/hypercurve/fuzz/Cargo.toml` declares 14 binaries with default
+documentation disabled. Its only other Rust source is the shared
+`crates/hypercurve/fuzz/fuzz_targets/support.rs`. Checked the binary paths
+against Cargo metadata, the ignore rules in `crates/hypercurve/fuzz/.gitignore`
+and the build instructions in `crates/hypercurve/fuzz/README.md`. An explicit
+`cargo doc --bins --no-deps --document-private-items` renders all 14 entry
+pages. The Hypercurve workflow builds them and checks public and private
+documentation lints. Running those lints on the previous retained-import
+source reproduced missing crate documentation and a missing private function
+description.
+
+| Reviewed source | What the harness checks or exercises |
+| --- | --- |
+| `crates/hypercurve/fuzz/fuzz_targets/bezier_algebraic_image.rs` | Half-parameter point incidence and derivative signs, a bounded nonmonotone image, and a rational quadratic's excluded denominator zero. |
+| `crates/hypercurve/fuzz/fuzz_targets/bezier_algebraic_parameter.rs` | Root counts and isolators for polynomials of degree at most two on candidate intervals with endpoints in sixteenths. |
+| `crates/hypercurve/fuzz/fuzz_targets/bezier_arrangement.rs` | Source endpoints and adjacency of each piece chain from a complete quadratic-pair topology. |
+| `crates/hypercurve/fuzz/fuzz_targets/bezier_split_materialization.rs` | Exact joins and inherited endpoints after rational and selected algebraic interior cuts. |
+| `crates/hypercurve/fuzz/fuzz_targets/bezier_tangent_order.rs` | Strict and approximate-policy inside and outside queries on parabolas with distinct curvature and a shared tangent. |
+| `crates/hypercurve/fuzz/fuzz_targets/bezier_region.rs` | Admission of chord-closed split quadratics, queries on nested squares under even–odd fill, and rational quadratic area contributions. |
+| `crates/hypercurve/fuzz/fuzz_targets/bspline.rs` | Clamped polynomial and rational span decomposition, signed homogeneous interior weights, and an attempted knot insertion/removal pair. |
+| `crates/hypercurve/fuzz/fuzz_targets/curve_self_intersection.rs` | Exact incidence and the isolated contact count after cubic knot insertion or subdivision, accounting separately for the split joint. |
+| `crates/hypercurve/fuzz/fuzz_targets/curve_string_editing.rs` | Open line-string edits, rectangle clipping, and trim-only corner edits. The harness accepts typed rejections. |
+| `crates/hypercurve/fuzz/fuzz_targets/hyperreal_representations.rs` | A fixed quarter-turn and translation of a unit segment across all 64 pairs of eight structural scalar kinds. |
+| `crates/hypercurve/fuzz/fuzz_targets/region_boolean.rs` | All four regularized Boolean operations on integer rectangles and membership at probes off both operand boundaries. |
+| `crates/hypercurve/fuzz/fuzz_targets/retained_import.rs` | Exactly representable integer coordinates at the open and closed finite-import entry points, including repeated closure. |
+| `crates/hypercurve/fuzz/fuzz_targets/svg.rs` | Up to 16 KiB of input to the text parsers, bounded export, and version 3 and 4 native attributes assembled from the original bytes. |
+
+The earlier straight-skeleton and shared-support review covers the remaining
+target and helper. The 14 private JSON inventories have attached prose on
+all 138 emitted declarations, counting shared helpers in each consuming
+target. The pinned libfuzzer-sys 0.4.12 byte-input expansion places its
+initializer, input callback and harness-body function inside an anonymous
+constant. Those three functions are outside the JSON count. The input
+callback normally executes the body and converts its return to a corpus
+status. Its debug-file mode records the bytes and returns early.
+
+The scalar harness previously accepted √2 and the rational lower endpoint
+of its own closed enclosure as compatible. The bounded equality predicate
+had already proved that the values differ. A fixed regression failed on the
+old comparison and passed after restricting the enclosure fallback to
+undecided equality. The workflow now executes that regression and all 64
+translation pairs. The standalone manifest passed strict Clippy and both
+documentation lints. All 14 private HTML entry pages were present and the
+workflow audit passed `zizmor --pedantic --strict-collection .`.
+
 ## Next work
 
 Continue the demo source review in the scene controllers and geometry converters.
-Continue the generated residual harness at the sketch distance failure diagnostic.
-Continue the smoke harness at stale and wrong references in degeneracy preflight and reconcile
+Continue the generated residual harness at single-row removal of a violated affine constraint.
+Continue the smoke harness at exact quaternion workplane axes and lift/project and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
@@ -46452,7 +46573,7 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace optional common-source center and authored tangent recovery in the semicircle pair kernel, and retry of the cached diagonal predicate when its coefficient sign is undecided. Follow other consumers
+observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. Check the lifetime of the selected-circle similarity cache against the transform and policy supplied by its consumers. Check retry of the cached diagonal predicate when its coefficient sign is undecided. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
