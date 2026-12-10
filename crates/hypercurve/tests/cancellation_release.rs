@@ -6,16 +6,21 @@ use std::time::Duration;
 
 use hypercurve::{
     CancellationToken, CurveCornerMode2, CurveFillet2, CurvePath2, CurveRegion2, OffsetCap,
-    OffsetCornerStyle2, Point2, PredicatePolicy, RationalQuadraticBezier2, Real, WorkBudget,
-    WorkKind, evaluate_with_cancellable_budget,
+    OffsetCornerStyle2, Point2, PredicatePolicy, RationalQuadraticBezier2,
+    RationalQuadraticConicKind, Real, WorkBudget, WorkKind, evaluate_with_cancellable_budget,
 };
 
+/// Forwards allocations to the system allocator and tracks requested live heap bytes across all threads.
 struct CountingAllocator;
+/// Installs the counter process-wide so allocations inside the geometry worker are included.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
+/// Sum of requested sizes of successful allocations that have yet to be freed.
 static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
+/// Maximum observed live byte count since the start of the current attempt.
 static PEAK_BYTES: AtomicIsize = AtomicIsize::new(0);
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Adds the requested size to the live count on success and records the new peak.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
@@ -24,10 +29,12 @@ unsafe impl GlobalAlloc for CountingAllocator {
         }
         p
     }
+    /// Subtracts the allocation’s original layout size before returning it to the system.
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         LIVE_BYTES.fetch_sub(layout.size() as isize, Ordering::Relaxed);
         unsafe { System.dealloc(p, layout) };
     }
+    /// Accounts for the size difference on success. A failed resize preserves the original allocation.
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let new = unsafe { System.realloc(p, layout, size) };
         if !new.is_null() {
@@ -39,34 +46,39 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
+/// Builds an exact rational fixture coordinate or weight from a nonzero denominator.
 fn fraction(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Places an integer control point in the exact Cartesian plane.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
 /// A weight-2/3 rational quadratic from `start` to `end`, its middle control
 /// at the chord midpoint moved vertically by `outward`.
-fn hyperbola(start: Point2, end: Point2, outward: i32) -> hypercurve::Curve2 {
+fn elliptic_arc(start: Point2, end: Point2, outward: i32) -> RationalQuadraticBezier2 {
     let middle = Point2::new(
         (start.x() + end.x()) * fraction(1, 2),
         (start.y() + end.y()) * fraction(1, 2) + Real::from(outward),
     );
     RationalQuadraticBezier2::try_new(start, middle, end, Real::one(), fraction(2, 3), Real::one())
         .unwrap()
-        .into()
 }
 
-/// The stalled bevel stroke of a filleted hyperbola pair from the open-path
-/// composition corpus. It does not complete, so only cancellation ends it.
-fn filleted_hyperbola_bevel_stroke() -> hypercurve::ExactCurveResult<CurveRegion2> {
-    let path = CurvePath2::try_new(vec![
-        hyperbola(point(3, 8), point(9, 7), -1),
-        hyperbola(point(9, 7), point(15, 7), -2),
-    ])
-    .unwrap();
+/// Returns the two noncollinear, positive-weight elliptic arcs meeting at (9, 7).
+fn stroke_source_arcs() -> [RationalQuadraticBezier2; 2] {
+    [
+        elliptic_arc(point(3, 8), point(9, 7), -1),
+        elliptic_arc(point(9, 7), point(15, 7), -2),
+    ]
+}
+
+/// Strokes the first trim-only radius-1/2 fillet solution with bevel joins and round caps.
+fn filleted_arc_bevel_stroke() -> hypercurve::ExactCurveResult<CurveRegion2> {
+    let [first, second] = stroke_source_arcs();
+    let path = CurvePath2::try_new(vec![first.into(), second.into()]).unwrap();
     let filleted = path
         .fillet_vertex(
             1,
@@ -76,7 +88,7 @@ fn filleted_hyperbola_bevel_stroke() -> hypercurve::ExactCurveResult<CurveRegion
         .into_solutions()
         .into_iter()
         .next()
-        .expect("the hyperbola corner admits a fillet");
+        .expect("the elliptic arcs admit a fillet at their common corner");
     CurveRegion2::stroke_path(
         &filleted,
         fraction(3, 4),
@@ -85,8 +97,9 @@ fn filleted_hyperbola_bevel_stroke() -> hypercurve::ExactCurveResult<CurveRegion
     )
 }
 
-/// One cancelled attempt: heap live while it runs, its peak, and the heap it
-/// leaves behind, each relative to the heap before it started.
+/// Starts an unlimited-work strict worker with a 256 MiB stack and requests cancellation
+/// after `running_for`. Requires a typed cancellation on join. Returns process-wide live
+/// heap growth just before cancellation, peak growth and growth after the worker exits.
 fn cancelled_attempt(running_for: Duration) -> (isize, isize, isize) {
     let baseline = LIVE_BYTES.load(Ordering::Relaxed);
     PEAK_BYTES.store(baseline, Ordering::Relaxed);
@@ -100,7 +113,7 @@ fn cancelled_attempt(running_for: Duration) -> (isize, isize, isize) {
                     PredicatePolicy::STRICT,
                     WorkBudget::UNLIMITED,
                     &token,
-                    || filleted_hyperbola_bevel_stroke().is_ok(),
+                    || filleted_arc_bevel_stroke().is_ok(),
                 )
                 .result
                 .map(|value| value.into_unverified())
@@ -117,11 +130,8 @@ fn cancelled_attempt(running_for: Duration) -> (isize, isize, isize) {
     (running, peak, retained)
 }
 
-/// The cancelled worker's temporary arithmetic is released when it returns.
-/// The first attempts warm bounded process-wide tables (about 1.2 MiB, then a
-/// geometrically shrinking remainder); once warm, a cancelled attempt leaves
-/// tens to hundreds of bytes of a peak near 4.7 MB. Retention that grew with
-/// each cancelled attempt would fail the last two.
+/// Requires six one-second attempts to reach cancellation with live heap allocations.
+/// After four warm-ups each of the last two must retain less than 1% of its peak growth.
 #[test]
 fn cancelled_stalled_stroke_releases_its_temporary_heap() {
     let attempts = [1; 6].map(|seconds| cancelled_attempt(Duration::from_secs(seconds)));
@@ -134,5 +144,15 @@ fn cancelled_stalled_stroke_releases_its_temporary_heap() {
             retained * 100 < *peak,
             "a warm cancelled attempt retained {retained} of its {peak} peak bytes"
         );
+    }
+    for (arc, determinant) in stroke_source_arcs().into_iter().zip([-6, -12]) {
+        assert_eq!(
+            arc.conic_kind().unwrap(),
+            RationalQuadraticConicKind::EllipseLike
+        );
+        let [start, middle, end] = arc.control_points();
+        let area = (end.x() - start.x()) * (middle.y() - start.y())
+            - (end.y() - start.y()) * (middle.x() - start.x());
+        assert_eq!(area, Real::from(determinant));
     }
 }

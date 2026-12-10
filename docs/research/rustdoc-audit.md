@@ -44666,17 +44666,116 @@ the original equations. The rational point-box trace still counts three exact
 comparisons. The recorded cost tradeoff and the separate borrowed-operand
 trial belong to their historical revisions.
 
+## Retained chords, contact bounds and cancellation (10 December 2026)
+
+Reproduced three ways to lose a refused refinement during Boolean pair
+discovery. The squared supporting-line query could report the whole curve,
+an optional bound could certify disjointness, and the chord/parallel consumer
+could return an incomplete pair for further processing. Each now has a
+permanent regression. A horizontal chord through a quadratic arch retries on
+the same carriers and recovers two distinct crossings. Both policies replay
+the points on the chord and the parallel. The three cases passed on native
+and WASI Preview 1. The ten chord/parallel cases, nine budget cases and the
+selected normal-circle fiber regression passed on native with dispatch tracing.
+
+Reviewed every item in
+`crates/hypercurve/src/curve_region_boolean/contact_index_tests.rs` and the
+index it exercises in `crates/hypercurve/src/curve_region_boolean.rs`.
+The four fixtures cover ordered float keys, inclusive overlap for 2,486
+boxes, same-root contacts with different isolators, and pruning at zero and
+maximum finite width. All four passed on native and WASI. Checked the private
+index and helper pages and the seven expanded contact and refusal tests.
+
+Reviewed `crates/hypercurve/tests/cancellation_release.rs` in full, including
+the global allocator shim. The original controls have signed determinants
+−6 and −12 and middle weight 2/3. Calling either support a hyperbola
+contradicted its negative weight discriminant. The fixture now asserts
+both determinants and elliptic classes after the heap measurements.
+Three fresh native processes each exercised six cancellations. Both warm
+attempts in each process met the original one-percent retention bound.
+Checked the private allocator and fixture pages and expanded registration.
+
+## Solver examples, benchmarks and accepted interval repairs (10 December 2026)
+
+Reviewed every authored item in `crates/hypersolve/examples/basic.rs`,
+`crates/hypersolve/benches/support/components.rs` and
+`crates/hypersolve/benches/support/quadratic_extraction.rs`.
+The example certifies the bound candidate at x = 2. It passed on native and
+WASI. Checked the private example and benchmark pages. Ran all 24 Criterion
+registrations in test mode, including reduction on both retained axes and
+univariate versus multivariate extraction with computable coefficients.
+
+Reviewed every item in `crates/hypersolve/src/solver_block.rs`, including
+inactive rows and constant expressions whose signs need further replay.
+An executable example distinguishes an empty problem from an active unresolved
+constant. It passed with all features and with defaults disabled. The
+mixed-row partition, generated-family counts and four substitution fixtures
+passed. Rechecked `crates/hypersolve/src/ordered_field_resultant/bounded.rs`
+against its 11 integration tests and the shared engine's final work poll.
+
+Reviewed `crates/hypersolve/benches/expression_program.rs` and
+`crates/hypersolve/benches/competitive.rs` in full. Documented setup, checks,
+timed operations and both Criterion entry points. Compared each entry
+point with the previous macro expansion and checked its private HTML.
+The twelve Horner graph registrations and four exact/float comparison
+registrations all passed in test mode.
+
+Read the outstanding-candidates and rational-translation sections of
+`INTERVAL_REFACTOR_PROGRESS.md`. Traced the 17 accepted repairs and the
+composed solver witness. Ran the affected native box, residual, Jacobian,
+projection, interval, cancellation, tensor and voxel fixtures, including
+the axial G1 box and zero-radius affine row. Verified the three repositories’
+archived branch counts and 21 worktree snapshot refs. Checked all 161
+predecessor/successor mappings of the evidence rewrite, translated parents
+and the original 134,258,687-byte payload against its LFS object. Verified
+all 39 translation archive members. The two Hyperreal translation witnesses
+and the RealBall membership witness passed natively and on WASI, using the
+checked-in test sources with runtime dependencies for the guest.
+
+Read the subsequent affine-noise, adaptive-order and full-width receipt
+sections. Checked all 10, 15 and 12 archived payloads respectively.
+Traced reuse of the accepted Picard candidate, the unpublished endpoint on
+a rejected affine proof, and shared derivative stages in ascending Taylor
+orders. The noise controller and noise witness each passed 13 cases in the
+native feature-only build. The all-feature adaptive suite passed 11.
+The three suites ran 38 direct WASI cases and three fresh guest replay cases
+through native parents. The small-stack thread fixture ran on native.
+All seven coefficient-budget tests passed on native and WASI, including
+the 512 nested combinations, folded u64 counts and receipt layout.
+Corrected the historical inference from instruction totals to allocation
+behavior. Timing, allocation and binary-size deltas were not remeasured.
+
+## Hyperspatial coverage replay (10 December 2026)
+
+Reviewed the measurement and replay paths in `crates/hyperspatial/scripts/coverage.py`,
+`crates/hyperspatial/scripts/coverage-gates.py`,
+`crates/hyperspatial/scripts/coverage_common.py` and
+`crates/hyperspatial/scripts/test_function_coverage.py`. On the starting
+revision the replay accepted a missing atan2 function, missing hashes and a
+stale passing percentage. The crate, inverse and exponential records could
+also lose source evidence. One malformed native family measured four covered
+lines out of three and still passed. Permanent regression cases exercise
+these failures. Replay now checks source identity, complete ranges and
+per-file counts before applying the existing floors. Historical function
+rows with complete counts can omit the individual uncovered line numbers.
+
+The seven measurement tests and the independent family gates passed. Replayed
+the archived parameter-encodings report against all 43 matching source digests.
+It retained 1,875/1,902 Hyperspatial lines, 136/140 inverse lines and 42/43
+atan2 lines. Eight corrupted copies failed without publishing a replay.
+These figures describe the archived LLVM measurements.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Outstanding candidates resolved, 21 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Correlated flow rounding and column cutoff accepted, 23 November 2026”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Follow the signed-line relation into the chord consumer in
-`curve_region_boolean/pair_kernels.rs`, including squared-incidence, bounds,
-overlap and side queries after an ordinary sign decline.
+parallel-pair kernels. Trace the adjacent-carrier and retained-intersection fallbacks in
+`algebraic_chord_parallel_pair_result`, including monotonicity, endpoint identity
+and tangent-side proofs.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

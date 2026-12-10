@@ -15387,8 +15387,8 @@ tenth executes 0.026% more, a tenth of its recorded +0.22–0.29%. That case's
 Picard path compiled differently: one drop-glue function is outlined and
 inlining in `certify_step` changed. The governing order ranks completeness
 above performance, so this new capability is accepted at that recorded cost.
-Identical instruction counts imply identical allocation behavior for those
-cases. The Picard1024 allocations were not measured separately.
+The instruction counts measure executed instructions. Allocation counts and
+requested bytes would require a separate measurement, including for Picard1024.
 
 **Size.** These are all-features release builds with Rust 1.100, against
 the caps of the 17 Hyperdynamics accounts (4,096 B for file and `.text`,

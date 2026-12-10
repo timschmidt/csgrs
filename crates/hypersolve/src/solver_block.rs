@@ -1,13 +1,10 @@
 //! Nonlinear solver-block analysis.
 //!
-//! `ProblemAnalysis` records row facts close to the model. `SolverBlock`
-//! is the next scheduling layer: it partitions active rows into the categories
-//! a nonlinear backend needs before it decides whether to run substitution,
-//! affine elimination, polynomial handling, or an external numeric proposal
-//! engine. This follows the exact guidance that exact geometry needs packages above
-//! BigNumber for expressions and geometric objects, and mirrors SolveSpace's
-//! explicit substitution/soluble-equation/Jacobian passes while keeping
-//! primitive numeric iteration outside the proof boundary.
+//! [`SolverBlock`] classifies source rows using the structural facts and
+//! coefficient forms retained in [`ProblemAnalysis`]. It keeps disabled rows
+//! in source order and counts only active dependencies in its Jacobian summary.
+//! A nonlinear row is eligible for a proposal backend. Its scheduling class
+//! provides no candidate or proof of satisfaction.
 
 use crate::analysis::{ConstraintFacts, ProblemAnalysis};
 use crate::symbolic::ExprDegree;
@@ -36,7 +33,8 @@ pub enum SolverBlockRowKind {
 }
 
 impl SolverBlockRowKind {
-    /// Returns whether this row can be handled without nonlinear iteration.
+    /// Returns whether the schedule can omit a nonlinear proposal for this class.
+    /// Includes disabled rows, unresolved constant signs and affine rows without an extracted form.
     pub const fn is_direct(self) -> bool {
         matches!(
             self,
@@ -99,7 +97,19 @@ pub struct SolverBlockFacts {
 }
 
 impl SolverBlockFacts {
-    /// Returns whether the active problem is purely affine after analysis.
+    /// Returns true when at least one row is active and every active row is affine or constant.
+    /// An unresolved constant sign still counts as constant.
+    ///
+    /// ```
+    /// use hypersolve::{Constraint, Expr, Problem, SolverBlock, SolverBlockRowKind};
+    ///
+    /// let mut problem = Problem::default();
+    /// assert!(!SolverBlock::new(&problem.analyze()).facts().all_active_rows_affine_or_constant());
+    /// problem.add_constraint(Constraint::equality("constant expression", Expr::int(2) - Expr::int(2)));
+    /// let block = SolverBlock::new(&problem.analyze());
+    /// assert_eq!(block.rows()[0].kind, SolverBlockRowKind::ConstantUnknown);
+    /// assert!(block.facts().all_active_rows_affine_or_constant());
+    /// ```
     pub fn all_active_rows_affine_or_constant(&self) -> bool {
         self.active_row_count > 0
             && self.nonlinear_proposal_row_count == 0

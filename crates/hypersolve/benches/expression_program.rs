@@ -4,17 +4,20 @@
 
 use std::hint::black_box;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperreal::Real;
 use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Start each graph operation with 100,000 structural entries and one million work units.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 1_000_000)
 }
 
+/// Compile, reimport and evaluate Horner trees for 1 + x + … + xᵈ at degrees 1, 8, 32 and 128.
+/// Evaluation includes the exact output assertion at x = 1 and destruction of the result.
 fn benchmarks(c: &mut Criterion) {
     let x = SymbolId(0);
     let variable = Expr::anonymous_symbol(x);
@@ -66,5 +69,14 @@ fn benchmarks(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, benchmarks);
-criterion_main!(benches);
+/// Apply Criterion’s command-line selection to the twelve graph measurements.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    benchmarks(&mut criterion);
+}
+
+/// Run the selected measurements and emit Criterion’s final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

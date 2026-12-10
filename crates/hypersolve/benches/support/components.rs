@@ -1,3 +1,4 @@
+//! Common components of two bivariate equations and removable coordinate-axis factors.
 use criterion::Criterion;
 use hyperreal::Real;
 use hypersolve::bivariate_arithmetic::bivariate_multiply;
@@ -8,6 +9,7 @@ use hypersolve::{
     parameter_component_bivariate_polynomial_system,
 };
 
+/// Lift ragged integer rows into exact coefficients in ascending powers of both parameters.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -16,6 +18,9 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Exercise the rational and implicit component fixtures with either retained axis.
+/// Require reduced equations before timing discovery. The axis-content fixtures
+/// check the primitive and reduced statuses before measuring their extraction.
 pub(super) fn benchmarks(criterion: &mut Criterion) {
     for (name, component) in [
         ("rational", polynomial(&[&[0, 2], &[-1, 1], &[-1]])),

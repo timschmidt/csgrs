@@ -7300,8 +7300,10 @@ fn validate_carrier_event_separation(
     Ok(())
 }
 
-/// Certified outward f64 box of a contact point: its exact rational
-/// coordinates, or else its certified bounds when their corners are rational.
+/// Outward binary64 bounds in xmin, xmax, ymin, ymax order. Enclose available
+/// coordinates directly, or take the outward corners of a strict point box.
+/// A scalar may supply an exact rational or certified rational bounds. If any
+/// required bound is unavailable, the caller must keep the contact eligible.
 fn exact_contact_point_box(point: &CurvePoint2) -> Option<[f64; 4]> {
     use crate::bezier_region::certified_f64_enclosure;
     if let Some(point) = point.coordinates() {
@@ -7329,11 +7331,17 @@ fn exact_contact_point_box(point: &CurvePoint2) -> Option<[f64; 4]> {
 /// (selected or unrepresented points) are always candidates.
 #[derive(Default)]
 struct ContactPointIndex {
+    /// Boxed contacts grouped by the numerical order of their left x endpoint.
     by_x_low: std::collections::BTreeMap<u64, Vec<usize>>,
+    /// Certified boxes keyed by contact insertion index, including inherited vertex boxes.
     boxes: Vec<Option<[f64; 4]>>,
+    /// Contacts whose position cannot be excluded by any query box.
     unboxed: Vec<usize>,
+    /// Upper bound on all indexed x widths. Overflow expands the key search to the left.
     max_width: f64,
+    /// First reusable box at each topology vertex, possibly inherited on a merge.
     vertex_boxes: Vec<Option<[f64; 4]>>,
+    /// Contact indices currently assigned to each topology vertex.
     vertex_incidences: Vec<Vec<usize>>,
 }
 
@@ -7371,6 +7379,7 @@ impl ContactPointIndex {
         }
     }
 
+    /// Grow the parallel vertex tables together, initially with no bounds or contacts.
     fn ensure_vertex(&mut self, vertex: usize) {
         if self.vertex_boxes.len() <= vertex {
             self.vertex_boxes.resize(vertex + 1, None);
@@ -7378,6 +7387,7 @@ impl ContactPointIndex {
         }
     }
 
+    /// Append the next contact, reusing the vertex box if the point supplies none.
     fn push(&mut self, index: usize, point: Option<&CurvePoint2>, vertex: usize) {
         debug_assert_eq!(index, self.boxes.len());
         self.ensure_vertex(vertex);
@@ -7404,6 +7414,7 @@ impl ContactPointIndex {
         }
     }
 
+    /// Move incidences to the surviving vertex and supply its missing box if possible.
     fn merge_vertex(&mut self, from: usize, to: usize) {
         self.ensure_vertex(from.max(to));
         let moved = std::mem::take(&mut self.vertex_incidences[from]);
@@ -7413,6 +7424,7 @@ impl ContactPointIndex {
         }
     }
 
+    /// Borrow the current membership. An unseen or merged-away vertex has no incidences.
     fn incidences(&self, vertex: usize) -> &[usize] {
         self.vertex_incidences
             .get(vertex)
@@ -7420,7 +7432,8 @@ impl ContactPointIndex {
     }
 
     /// Ascending candidate indices, or `None` when every contact must be
-    /// examined because the new contact has no exact box.
+    /// examined because the query has no certified box. An overlapping box
+    /// only admits the pair to the subsequent exact comparison.
     fn candidates(&self, point: Option<&CurvePoint2>) -> Option<Vec<usize>> {
         let bounds = point.and_then(exact_contact_point_box)?;
         let low = Self::key(bounds[0] - self.max_width);

@@ -1,3 +1,4 @@
+//! Recognizing univariate and multivariate quadratic residuals in authored expression trees.
 use criterion::Criterion;
 use hyperreal::{Rational, Real};
 use hypersolve::{
@@ -6,10 +7,14 @@ use hypersolve::{
 use std::collections::HashMap;
 use std::hint::black_box;
 
+/// Reference the variable at the given fixture index using its registered display name.
 fn symbol(index: u32) -> Expr {
     Expr::symbol(SymbolId(index), format!("x{index}"))
 }
 
+/// Measure successful extraction, cancellation and rejected higher-degree terms,
+/// then analyze sixteen-row problems. Check expected coefficients for symbolic π
+/// and compare other admitted expressions at the fixture bindings before timing.
 pub fn quadratic_extraction(c: &mut Criterion) {
     let mut group = c.benchmark_group("quadratic_extraction");
     for case in [

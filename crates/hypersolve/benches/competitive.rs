@@ -5,7 +5,7 @@
 //! residual proof. The existing CGAL/Gmpq harness remains the
 //! correctness-equivalent exact quadratic competitor.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::{
@@ -15,12 +15,15 @@ use hypersolve::{
 use nalgebra::{Matrix4, Vector4};
 use std::hint::black_box;
 
+/// Refresh the stored benchmark catalog after eligible benchmark runs.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 use std::time::Duration;
 
+/// Permit the 512-bit approximate predicate stage in the Bareiss comparison.
 const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 
+/// Bind x initially to one and constrain its square to two.
 fn sqrt_two_problem() -> Problem {
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", Real::one());
@@ -33,6 +36,7 @@ fn sqrt_two_problem() -> Problem {
     problem
 }
 
+/// Check and time two exact quadratic candidates from a prepared problem and two f64 root proposals.
 fn bench_quadratic_roots(c: &mut Criterion) {
     let problem = sqrt_two_problem();
     let analysis = problem.analyze();
@@ -62,6 +66,8 @@ fn bench_quadratic_roots(c: &mut Criterion) {
     group.finish();
 }
 
+/// Check the exact replay and the float solution against (1, 2, 3, 4) before timing
+/// Bareiss with residual replay and floating LU on the same tridiagonal system.
 fn bench_dense_linear(c: &mut Criterion) {
     let exact_matrix = vec![
         vec![Real::from(4), Real::from(1), Real::zero(), Real::zero()],
@@ -123,10 +129,16 @@ fn bench_dense_linear(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_quadratic_roots,
-    bench_dense_linear,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run both comparisons in registration order, then invoke the shared report callback.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_quadratic_roots(&mut criterion);
+    bench_dense_linear(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the configured comparisons and emit Criterion’s final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

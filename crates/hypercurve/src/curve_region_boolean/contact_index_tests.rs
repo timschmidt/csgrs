@@ -1,3 +1,4 @@
+//! Conservative spatial filtering of exact topology contacts and merged incidences.
 use super::{ContactPointIndex, exact_contact_point_box};
 use crate::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -5,6 +6,7 @@ use crate::{
     PredicatePolicy, RationalBezier2, Real, evaluate_under,
 };
 
+/// Enumerate 70 distinct finite bit patterns around binade edges, signed zeros and subnormals.
 fn endpoints() -> Vec<f64> {
     let mut values = vec![-f64::MAX, -1.0, -0.0, 0.0, 1.0, f64::MAX];
     for exponent in [-1022, -1000, -600, -54, -53, 0, 53, 600, 1000, 1023] {
@@ -22,6 +24,8 @@ fn endpoints() -> Vec<f64> {
     values
 }
 
+/// Compare ordered keys against numerical order for every pair, including both infinities and
+/// equal signed zeros.
 #[test]
 fn contact_index_keys_follow_mathematical_endpoint_order() {
     let mut values = endpoints();
@@ -37,6 +41,8 @@ fn contact_index_keys_follow_mathematical_endpoint_order() {
     }
 }
 
+/// Check closed overlaps against direct endpoint comparisons for 2,486 boxes, inherited bounds
+/// and an always-eligible unboxed contact.
 #[test]
 fn contact_index_matches_independent_box_overlap_at_float_extremes() {
     let values = endpoints();
@@ -96,6 +102,8 @@ fn contact_index_matches_independent_box_overlap_at_float_extremes() {
     assert_eq!(boxes.len(), 2486);
 }
 
+/// Start a restricted rational line at the root selected between the lower bound and one. Its
+/// x coordinate is the chosen root times the scale.
 fn selected_point(
     lower: Real,
     polynomial: &BezierParameterPolynomial,
@@ -118,6 +126,8 @@ fn selected_point(
         .start()
 }
 
+/// Require both isolators of the same quintic root to find every merged incidence under both
+/// policies, scale signs, lookup orders and cache states.
 #[test]
 fn contact_index_retains_identical_selected_points_with_different_isolators() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -175,6 +185,8 @@ fn contact_index_retains_identical_selected_points_with_different_isolators() {
     }
 }
 
+/// Check that exact widths of zero and the largest finite binary64 value retain those search
+/// widths.
 #[test]
 fn contact_index_exact_extreme_widths_keep_range_pruning() {
     // A measured regression rounded MAX to infinity and scanned unrelated
