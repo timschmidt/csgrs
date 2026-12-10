@@ -1010,6 +1010,29 @@ mod tests {
         assert_eq!(checked, 4 * 190 * 7 * 5);
     }
 
+    /// A positive power can need a finer exponent than its final enclosure.
+    /// The declined exact shortcut leaves the full arithmetic budget for directed rounding.
+    #[test]
+    fn subgrid_monomial_uses_the_general_power_budget_once() {
+        let shift = DyadicInterval::new((-3).into(), 1.into(), i32::MIN).unwrap();
+        let mut fast = DyadicBudget::new(256, 1_000_000);
+        let mut general = fast.clone();
+        let expected = DyadicInterval::new((-1).into(), 1.into(), i32::MIN).unwrap();
+        assert_eq!(
+            monomial_power(&shift, 3, i32::MIN, &mut fast)
+                .unwrap()
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            general_monomial_power(&shift, 3, i32::MIN, &mut general)
+                .unwrap()
+                .unwrap(),
+            expected
+        );
+        assert_eq!(fast.remaining_work(), general.remaining_work());
+    }
+
     #[test]
     /// Verify that an over-budget exact-power shortcut yields to the general route with the same remaining work.
     fn oversized_exact_powers_keep_the_general_path() {

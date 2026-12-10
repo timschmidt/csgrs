@@ -34,6 +34,44 @@ fn compile(source: &[Expr], variables: &[SymbolId]) -> ExpressionProgram {
     ExpressionProgram::compile(source, variables, &mut graph()).unwrap()
 }
 
+/// Powers below the stored exponent floor still enclose the exact image on the requested grid.
+#[test]
+fn integer_power_rounds_below_the_stored_exponent_floor() {
+    let program = compile(&[x().powi(2), x().powi(3)], &[SymbolId(0)]);
+    for precision in [i32::MIN, -4, 0] {
+        for (lo, hi, odd_lo, odd_hi) in [(1, 3, 0, 1), (-3, -1, -1, 0), (-3, 1, -1, 1)] {
+            let input = d(lo, hi, i32::MIN);
+            let expected = [d(0, 1, precision), d(odd_lo, odd_hi, precision)];
+            let powers = program.eval_dyadic(&[input], precision, &mut graph(), &mut arithmetic());
+            assert_eq!(powers.unwrap(), expected);
+        }
+    }
+}
+
+/// At a scale two bits below the floor the upper square may still normalize exactly.
+#[test]
+fn even_power_at_the_exponent_floor_keeps_its_small_budget_path() {
+    let program = compile(&[x().powi(2)], &[SymbolId(0)]);
+    let scale = i32::MIN / 2 - 1;
+    for (lo, hi) in [(-1, 2), (-2, 1)] {
+        let result = program
+            .eval_dyadic(
+                &[d(lo, hi, scale)],
+                i32::MIN,
+                &mut graph(),
+                &mut DyadicBudget::new(8, 512),
+            )
+            .unwrap();
+        assert_eq!(result, [d(0, 1, i32::MIN)]);
+    }
+    // 9/4 and 25/4 in units of the requested grid round outward to 2 and 7.
+    let input = d(3, 5, scale);
+    let result = program
+        .eval_dyadic(&[input], i32::MIN, &mut graph(), &mut arithmetic())
+        .unwrap();
+    assert_eq!(result, [d(2, 7, i32::MIN)]);
+}
+
 /// Check exact values of every expression constructor, extreme integer powers, and coarse-grid base-ten logs.
 #[test]
 fn every_operation_contains_an_independent_exact_value() {

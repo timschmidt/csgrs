@@ -44790,10 +44790,43 @@ The interrupted campaign had no published aggregate. All 19 corruptions
 of a recorded Hyperdynamics block were rejected and the 12 oracle tests
 passed. The timings belong to the archived binaries.
 
+## Positive-power exponent floor and the first performance atlas (10 December 2026)
+
+Read the positive-integer-power and performance-atlas records in
+`INTERVAL_REFACTOR_PROGRESS.md`. Verified all eight power-archive members and
+all thirteen atlas-archive members. The archived instruction counts precede
+the mantissa preflight. Re-rendered the nine atlas datasets covering 442
+operations. The first-probe failures and measured and predicted ceilings have
+distinct outcomes. A fresh sweep input can share a factory-owned cache with
+the initial probe. The native sweep regression now checks that lifetime.
+
+Reproduced an expression enclosure overflow for the square of
+`[1, 3] × 2^i32::MIN` on a representable output grid. Traced the shared
+positive-power shortcut through dyadic normalization, exact endpoint selection,
+directed rounding and Taylor monomial construction. The shortcut now defers
+before spending arithmetic work when a retained endpoint would fall below
+the exponent floor. The even-power regression checks both orientations of a
+zero-crossing interval whose dominant endpoint normalizes back onto the grid.
+The public expression tests also check signed cubes and nontrivial outward
+rounding. The Taylor regression compares remaining work with direct evaluation.
+
+Read the whole `crates/hypersolve/benches/taylor_combination.rs` target.
+Documented the two expression families, their domains and centers, construction
+orders, timed calls and shared run configuration. Compared the expanded
+Criterion entry points before and after documenting them. Rendered all twelve
+private target item pages and the seven case fields, and inspected the test
+and library configurations for the changed expression and Taylor paths.
+
+The three exponent-floor regressions passed on native and WASI Preview 1.
+The existing 26,600-case comparison, eleven expression tests, eighteen Taylor
+integration tests, four benchmark registrations and thirteen downstream
+flow-noise tests passed on native. The benchmark registrations exercise the
+calls without establishing new performance figures.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Exact positive integer powers and the size-policy revision, 24 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Certified initial-state sensitivity accepted, 24 November 2026”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

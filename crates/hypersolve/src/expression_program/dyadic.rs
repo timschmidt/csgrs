@@ -215,7 +215,8 @@ impl From<IntervalError> for DyadicFailure {
 /// the same grid. This skips the branch, pole and extended-interval machinery.
 /// When the exact endpoint powers could exceed the per-stage bit limit, the
 /// general path, which first removes each endpoint's own trailing zeros, keeps
-/// its original size behavior.
+/// its original size behavior. If an exact endpoint falls below the stored
+/// exponent floor, defer to that same path to round directly to the requested grid.
 pub(crate) fn positive_power(
     value: &DyadicInterval,
     power: u32,
@@ -223,12 +224,29 @@ pub(crate) fn positive_power(
     budget: &mut DyadicBudget,
 ) -> Result<Option<DyadicInterval>, IntervalError> {
     debug_assert!(power >= 1);
-    let Some((lower, upper, _)) = value.bounds() else {
+    let Some((lower, upper, scale)) = value.bounds() else {
         return Ok(None);
     };
     let bits = lower.bits().max(upper.bits()).checked_mul(u64::from(power));
     if bits.is_none_or(|bits| bits > budget.max_bits()) {
         return Ok(None);
+    }
+    let power_scale = i64::from(scale) * i64::from(power);
+    if power_scale < i64::from(i32::MIN) {
+        // A normalized interval at this scale has at least one odd endpoint.
+        // Its power keeps that odd endpoint unless an even power across zero
+        // selects zero and the power of the larger magnitude instead.
+        if !power.is_multiple_of(2) || !value.signs().contains_zero() {
+            return Ok(None);
+        }
+        let largest = lower.magnitude().max(upper.magnitude());
+        let twos = largest
+            .trailing_zeros()
+            .expect("nonzero interval at a negative scale");
+        let required = (i64::from(i32::MIN) - power_scale) as u64;
+        if twos < required.div_ceil(u64::from(power)) {
+            return Ok(None);
+        }
     }
     Ok(Some(
         value

@@ -1567,7 +1567,8 @@ mod tests {
     /// Exercise small sweep/fuzz/grid records, one JSON quote, fresh inputs, panic stopping, and a ladder.
     ///
     /// Asserts selected row counts, no repeated use of each fresh Cell, a formatted panic
-    /// reason and following skipped point, and one four-value ladder. Despite the name,
+    /// reason and following skipped point, and one four-value ladder. All outer inputs
+    /// share a factory-owned cache primed by the first probe. Despite the name,
     /// it does not call finish or parse a complete JSON document. Uses real clocks and
     /// quick settings, so severe scheduling delays can affect its stopping assumptions.
     /// No broader performance, success-receipt, or distribution claim follows.
@@ -1596,8 +1597,11 @@ mod tests {
         assert_eq!(atlas.operations[0].grids[0].ns.len(), 1);
         assert_eq!(quote("a\"b\n"), "\"a\\\"b\\n\"");
 
-        // Every timed call gets its own input object with the same value.
+        // Every call gets a fresh outer input. Its factory may retain a cache
+        // shared by all those inputs, including the initial probe.
         use std::cell::Cell;
+        let cache = std::rc::Rc::new(Cell::new(false));
+        let warm_reads = Cell::new(0u64);
         let built = Cell::new(0u64);
         let used = Cell::new(0u64);
         let mut atlas = Atlas::new("test", Config::quick(), None);
@@ -1607,15 +1611,17 @@ mod tests {
             &[1.0],
             |_, rng| {
                 built.set(built.get() + 1);
-                (rng.next_u64(), Cell::new(false))
+                (rng.next_u64(), Cell::new(false), cache.clone())
             },
-            |(value, seen)| {
+            |(value, seen, shared)| {
                 assert!(!seen.replace(true), "an input object was timed twice");
+                warm_reads.set(warm_reads.get() + u64::from(shared.replace(true)));
                 used.set(used.get() + 1);
                 *value
             },
         );
         assert!(used.get() > 1 && built.get() >= used.get());
+        assert_eq!(warm_reads.get(), used.get() - 1);
 
         // A panic is recorded as a failed point and ends the series.
         let mut atlas = Atlas::new("test", Config::quick(), None);

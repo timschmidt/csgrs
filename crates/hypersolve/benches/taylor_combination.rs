@@ -1,7 +1,7 @@
 //! Joining an independently built model versus fresh native Taylor construction
 //! of the combined expression. Both paths are validated against the same width
 //! contract before timing; preparation of the two source models is separate.
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hypersolve::{
     Expr, SymbolId,
@@ -10,15 +10,20 @@ use hypersolve::{
     },
 };
 use std::{hint::black_box, sync::Arc};
+/// Give each graph operation one million structural entries and 100 million work units.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Allow 16,384 bits per dyadic stage and one trillion cumulative work units.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct a closed dyadic interval on a shared binary grid.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Compile a single-output expression in symbol 7, then expand it at the given center
+/// over the closed domain at binary precision −64. Invalid fixture data panics.
 fn model(
     expr: Expr,
     center: DyadicInterval,
@@ -41,15 +46,25 @@ fn model(
             .unwrap(),
     )
 }
+/// Prepared scalar sources, their output map and the equivalent one-variable comparison problem.
 struct Case {
+    /// Criterion series label for this expression pair.
     name: &'static str,
+    /// First independently prepared scalar Taylor model.
     left: Arc<TaylorModel>,
+    /// Companion model with its own center, order and domain covering the comparison box.
     right: Arc<TaylorModel>,
+    /// Binary expression applied to the two joined outputs in left-to-right order.
     map: ExpressionProgram,
+    /// Combined expression in the original variable, compiled once for fresh model construction.
     native: ExpressionProgram,
+    /// Center, domain, order and precision used to rebuild the combined model.
     request: TaylorRequest,
+    /// Maximum permitted output interval width, stored as an exact singleton.
     width: DyadicInterval,
 }
+/// Compare sin(x) − (x − x³/6) and sin(x) cos(x) on [−1/8, 1/8].
+/// Both direct models use order four. The cubic operand uses order three.
 fn cases() -> Vec<Case> {
     let x = || Expr::anonymous_symbol(SymbolId(7));
     let (u, v) = (
@@ -89,6 +104,7 @@ fn cases() -> Vec<Case> {
         },
     ]
 }
+/// Join the retained source models and apply the binary output map with fresh budgets at each step.
 fn joined(case: &Case) -> TaylorPolynomialModel {
     case.left
         .clone()
@@ -97,14 +113,18 @@ fn joined(case: &Case) -> TaylorPolynomialModel {
         .transform(case.map.clone(), &mut graph(), &mut arithmetic())
         .unwrap()
 }
+/// Rebuild the combined Taylor model from the compiled one-variable expression.
 fn fresh(case: &Case) -> TaylorModel {
     case.native
         .taylor_model(case.request.clone(), &mut graph(), &mut arithmetic())
         .unwrap()
 }
+/// Compute the exact width of a preflight output interval with an independent budget.
 fn width(range: &DyadicInterval) -> DyadicInterval {
     range.width(&mut arithmetic()).unwrap()
 }
+/// Check both output widths against 2⁻²⁰ for the difference and 1/4 for the product,
+/// then time the join-and-transform and fresh model builds separately.
 fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("taylor_combination");
     for case in cases() {
@@ -135,5 +155,14 @@ fn bench(c: &mut Criterion) {
     }
     group.finish();
 }
-criterion_group!(benches, bench);
-criterion_main!(benches);
+/// Apply Criterion’s command-line selection to the four model-construction measurements.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench(&mut criterion);
+}
+
+/// Run the selected measurements and emit Criterion’s final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

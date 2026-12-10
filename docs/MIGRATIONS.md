@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dyadic powers at the stored exponent floor (2026-12-10)
+
+A positive integer power in `ExpressionProgram::eval_dyadic` or a Taylor
+monomial can now return its tight enclosure on the requested grid when the
+unrounded endpoints would require an exponent below the storage floor.
+Callers who encountered `Overflow` for these inputs can retry at the original
+precision. The arithmetic bit and work limits still apply.
+
 ## Boolean chord and parallel intersections under denied refinement (2026-12-10)
 
 When the supporting-line proof for a retained chord and parallel reaches a

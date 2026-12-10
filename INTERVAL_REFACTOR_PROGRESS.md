@@ -15641,9 +15641,10 @@ rotation put 81% of the instructions in Hypersolve's `taylor_model`. Of those,
 and `PowI` interval evaluation. A positive integer power is defined
 everywhere and maps a closed interval to a closed interval. So its tight
 outward grid image equals the exact interval power regridded outward, and the
-shared `positive_power` path now computes it that way. When the exact endpoint
-powers could exceed the per-stage bit limit, the general path is kept, so no
-new size refusal is introduced.
+shared `positive_power` path now computes it that way. The original shortcut kept the general path when its estimate of the exact
+endpoint powers exceeded the per-stage bit limit. A later regression showed
+that even small mantissas could overflow the temporary exponent before
+rounding. See the positive-power exponent-floor entry in the Rustdoc audit.
 
 **Exactness.** `integer_monomial_power_equals_the_general_rational_power_image`
 compares both paths on 26,600 combinations: endpoints -9..9 at four scales,
@@ -15691,10 +15692,11 @@ Hyperdynamics, Hypercurve and Hypertri.
 
 Measurement:
 - Inputs are built outside the timer.
-- Every timed call gets a fresh copy of its input, so results a library caches
-  on its operands are not reused.
+- In the default timing mode the input factory runs separately for each call.
+  Cache state depends on what the factory shares between inputs.
 - Batches are calibrated; each point records its median, minimum and maximum.
-- Errors, refusals and panics are recorded as failed points with their reason.
+- The initial probe supplies the recorded outcome. Unwinding panics end the series.
+  In the original timing run a probe over its time ceiling recorded the ceiling.
 - A single call over the ceiling ends its series. A call whose predicted time
   exceeds the ceiling is skipped.
 
