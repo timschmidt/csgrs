@@ -44950,12 +44950,56 @@ deltas. All 30 root-query reports matched across the two targets. The
 example counts allocations during an epoch, including any later cache
 growth. A zero net byte delta can include offsetting allocations and frees.
 
+## Taylor convolution storage and retained Bézier ranges (10 December 2026)
+
+On `ad41cf010` the Hypersolve recurrence checked the size of each row
+while retaining every earlier row. Isolated baseline runs completed
+`x′ = x²` through degree five with a fourteen-entry limit, and a bivariate
+order-five model of `x*y` with a 209-entry limit. The respective tables
+contained fifteen and 210 pairs. Both regression assertions requiring
+`SizeExhausted` failed. The shared index builder now checks the next pair
+against the aggregate count before inserting it. With the exact limits the
+ODE returns six ones and the bivariate model encloses the point value −1/8
+as a singleton. These checks cover one structural table at a time. They
+do not measure the heap occupied by a model.
+
+Read all of `crates/hypercurve/tests/hypercurve_curve_range.rs` and traced its
+range construction, parameter selection, certainty adapters, splits and
+reversal. Required certified receipts for directed range construction and
+both selected contact parameters. The tests exercise sixteen successive
+exterior cuts, both orientations, pole-free and pole-crossing rational
+charts, and reuse of a parameter in the selected chamfer field. The added
+quartic witness checks four exact control-hull extrema after two rational
+splits under both policies and both common weight signs. All four curve
+tests passed on native and WASI Preview 1. Rendered private documentation
+for the nine functions in this target and the 35 in the two changed solver
+test targets, using temporary copies with the test markers removed.
+
+Reviewed the five integration records from the Bernstein range comparison
+through adoption of recurrence coefficients and QR backoff. Verified all
+four members of the curve archive at `94e05c240` and ten of the ODE archive
+at `e5df9af38`. Recomputed all 24 displayed hull widths from homogeneous
+controls by rational subdivision. Reconciled the five summary rows with
+the archived timing table. The discarded QR reuse trial and cumulative
+oscillator timers describe historical runs. Checked the current branch
+preparation, the separate coefficient and remainder fallback, and the
+default and legacy QR schedules.
+
+The current validated-dynamics oracle accepted twenty archived certificates
+per ODE method. Ten of sixteen short cases differed in their endpoint or
+tube. Twenty-eight lane widths increased, by at most 2.275 × 10⁻¹¹ relative.
+The 25 all-feature Hypersolve model, ODE and recurrence tests passed on
+native. All sixteen ODE and recurrence tests passed on WASI Preview 1.
+The nine downstream field Taylor tests and fifteen QR tests passed on
+native.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-26: curve range boxes, Taylor against Bernstein subdivision (not adopted)”.
-Check the retained convolution-pair count against the graph stage limit
-and trace scalar interruption through the generated-formula fallback.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-26: memory and depth atlases”.
+Trace scalar interruption through the generated-formula fallback. Check
+the storage for reachable node series and dense exponent vectors against
+their declared stage limits.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

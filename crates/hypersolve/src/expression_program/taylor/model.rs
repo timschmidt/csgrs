@@ -295,6 +295,8 @@ impl ExpressionProgram {
     /// Original guards still participate in this dependency analysis and regularity
     /// proof. Orders zero through n form the polynomial; order n+1 bounds the
     /// integral remainder. A finite graph/native arithmetic limit may stop the build.
+    /// Each dense recurrence table must fit all its convolution pairs within
+    /// the graph entry limit, counting one pair per ordered monomial split.
     /// Scalar point arithmetic/refinement, scalar payloads and total heap bytes
     /// retain the existing accounting exclusions. There is no persistent failed cache.
     pub fn taylor_model(
@@ -681,9 +683,10 @@ impl ExpressionProgram {
     /// `Ok(None)`. A system with zero state lanes on a nonempty time interval
     /// yields zero rows at every order. Shape and resource failures are errors.
     /// The graph entry limit applies to the growing result and to the
-    /// per-step table of binding coefficients. Emitting a result entry consumes
-    /// work. Scalar storage and total heap bytes have
-    /// separate costs. A failed request publishes no partial table.
+    /// per-step tables of binding coefficients and convolution pairs. Step
+    /// `k` stores `k(k + 1)/2` pairs. Emitting a result entry consumes work.
+    /// Scalar storage and total heap bytes have separate costs. A failed
+    /// request publishes no partial table.
     #[allow(clippy::too_many_arguments)]
     pub fn ode_taylor_coefficients(
         &self,

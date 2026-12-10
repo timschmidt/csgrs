@@ -1,42 +1,49 @@
+//! Exercise exact restriction on the original Bézier parameter chart, including
+//! exterior intervals, reversed traversal and endpoints selected by an intersection.
+
+/// Run geometric operations under each fixture's policy and inspect their receipts.
 mod support;
 use hypercurve::*;
 
+/// Exact ratio for a control coordinate or parameter. Fixture denominators are nonzero.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Cartesian point with exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Require a certified operation receipt before inspecting the returned geometry or decision.
 fn certified<T>(outcome: impl support::IntoCertified<T>) -> T {
     outcome.into_certified()
 }
 
 use crate::support::decided;
 
+/// Require certified endpoint ordering when constructing a directed parameter range.
 fn range(
     start: CurveParameter2,
     end: CurveParameter2,
     policy: &PredicatePolicy,
 ) -> CurveParameterRange2 {
-    decided(
-        crate::support::under_classified_result(policy, || {
-            CurveParameterRange2::try_new(start, end)
-        })
-        .unwrap(),
-    )
+    certified(crate::support::under(policy, || CurveParameterRange2::try_new(start, end)).unwrap())
 }
 
+/// Require a certified decision that two exact points coincide, including when
+/// one is represented by a selected intersection.
 fn same(actual: &CurvePoint2, expected: &CurvePoint2, policy: &PredicatePolicy) {
     assert!(decided(certified(
         crate::support::under_outcome_classification(policy, || actual.coincides_with(expected))
     )));
 }
 
+/// Intersect Q(t) = (t − 2, (t − 2)²) on `[2, 3]` with y = 1/2 and compare the selected
+/// parameter to 2 + √(1/2). Cut back the other end sixteen times in both
+/// traversal directions and check endpoint identity after reversal.
 #[test]
 fn exterior_selected_bezier_ranges_retain_their_chart_through_repeated_cuts() {
-    // Q(t) = (t-2, (t-2)^2), restricted to a finite exterior chart.
     let source = CurveGeometry2::QuadraticBezier(QuadraticBezier2::new(
         p(-2, 4),
         Point2::new(q(-3, 2), Real::from(2)),
@@ -70,11 +77,9 @@ fn exterior_selected_bezier_ranges_retain_their_chart_through_repeated_cuts() {
             intersections.blockers()
         );
         assert_eq!(intersections.contacts().len(), 1);
-        let selected = decided(
-            crate::support::under_classified_result(&policy, || {
-                intersections.contacts()[0].first().parameter()
-            })
-            .unwrap(),
+        let selected = certified(
+            crate::support::under(&policy, || intersections.contacts()[0].first().parameter())
+                .unwrap(),
         );
         assert!(selected.scalar().is_none());
         assert_eq!(
@@ -138,9 +143,12 @@ fn exterior_selected_bezier_ranges_retain_their_chart_through_repeated_cuts() {
     }
 }
 
+/// Test both traversal directions on three pole-free charts of a rational
+/// quadratic with W(t) = 1 − 4t + 2t². Compare endpoint and midpoint values
+/// with the homogeneous quotients and require a construction blocker on each
+/// chart containing a root of W.
 #[test]
 fn rational_range_admission_checks_only_the_retained_interval() {
-    // W(t) = 1-4t+2t². Both roots are outside the retained intervals.
     let source = RationalBezier2::try_new(
         vec![p(0, 0), p(0, 1), p(1, 0)],
         vec![Real::one(), -Real::one(), -Real::one()],
@@ -204,10 +212,45 @@ fn rational_range_admission_checks_only_the_retained_interval() {
     }
 }
 
+/// Negating every homogeneous control preserves the affine control hull after
+/// restriction. The expected extrema come from the quartic blossom evaluated
+/// at 4 − i copies of 3/8 and i copies of 1/2, for i = 0 through 4.
+#[test]
+fn quartic_control_hull_survives_restriction_with_either_weight_sign() {
+    for sign in [1, -1] {
+        let controls =
+            [(0, 0, 1), (4, 8, 4), (2, -1, 1), (12, 8, 4), (4, 0, 1)].map(|(x, y, w)| {
+                HomogeneousControl2::new(
+                    Real::from(sign * x),
+                    Real::from(sign * y),
+                    Real::from(sign * w),
+                )
+            });
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let bounds = decided(certified(
+                crate::support::under(&policy, || -> ExactCurveResult<_> {
+                    let source = RationalBezier2::from_homogeneous_controls(controls.to_vec())?;
+                    let (_, tail) = source.split_at_exact(&q(3, 8))?;
+                    // The original 1/2 lies one fifth of the way along the tail.
+                    let (piece, _) = tail.split_at_exact(&q(1, 5))?;
+                    Ok(Aabb2::from_points(piece.affine_control_points().unwrap()))
+                })
+                .unwrap(),
+            ));
+            assert_eq!(bounds.min_x(), &q(1938, 1277));
+            assert_eq!(bounds.max_x(), &Real::from(2));
+            assert_eq!(bounds.min_y(), &q(29, 20));
+            assert_eq!(bounds.max_y(), &q(7485, 5108));
+        }
+    }
+}
+
+/// Intersect the unit-setback chamfer from (−1, 0) to (u², 2u) with the
+/// vertical quadratic at x = −1/2, where u is the positive root of u² = √5 − 2.
+/// Check the ordinate u/(1 + u²), trim at the selected intersection parameter
+/// and split both directed trims at 1/4.
 #[test]
 fn bezier_range_construction_reuses_selected_fiber_parameters() {
-    // The chamfer joins (-1,0) to (u²,2u), where u²=sqrt(5)-2.
-    // Its crossing at x=-1/2 has y=u/(1+u²), retained in that field.
     let squared = Real::from(5).sqrt().unwrap() - Real::from(2);
     let y = (squared.clone().sqrt().unwrap() / (Real::one() + &squared)).unwrap();
     let expected: CurvePoint2 = Point2::new(q(-1, 2), y).into();
@@ -245,11 +288,9 @@ fn bezier_range_construction_reuses_selected_fiber_parameters() {
             intersections.blockers()
         );
         assert_eq!(intersections.contacts().len(), 1);
-        let selected = decided(
-            crate::support::under_classified_result(&policy, || {
-                intersections.contacts()[0].second().parameter()
-            })
-            .unwrap(),
+        let selected = certified(
+            crate::support::under(&policy, || intersections.contacts()[0].second().parameter())
+                .unwrap(),
         );
         assert!(selected.as_bezier_parameter().is_none());
         same(intersections.contacts()[0].point(), &expected, &policy);

@@ -291,6 +291,29 @@ fn repeated_ode_outputs_respect_result_entry_limit_and_retry() {
     );
 }
 
+/// The degree-five step retains 1 + 2 + 3 + 4 + 5 convolution pairs. For
+/// x′ = x² starting at one, the solution 1/(1 − t) has every coefficient one.
+#[test]
+fn ode_convolution_table_obeys_the_entry_limit_across_rows() {
+    let rhs = program(&[s(1) * s(1)], &[1]);
+    let call = |limit| {
+        rhs.ode_taylor_coefficients(
+            &[OdeBinding::State(0)],
+            &d(0, 0, 0),
+            &[d(1, 1, 0)],
+            5,
+            -64,
+            &mut ExpressionBudget::new(limit, 100_000),
+            &mut a(),
+        )
+    };
+    assert!(matches!(
+        call(14),
+        Err(TaylorError::Expression(ExpressionError::SizeExhausted))
+    ));
+    assert_eq!(call(15).unwrap(), Some(vec![vec![d(1, 1, 0); 6]]));
+}
+
 /// The zero-dimensional system has no coefficient entries at any order.
 #[test]
 fn empty_ode_system_needs_no_degree_table() {

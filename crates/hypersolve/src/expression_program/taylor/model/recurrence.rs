@@ -61,7 +61,7 @@ struct Indices {
 }
 impl Indices {
     /// Enumerate monomials through the requested degree and precompute their convolution pairs.
-    /// The entry checks guard individual construction stages. Work charges accumulate across all indices.
+    /// Each retained pair uses one table entry. Work charges accumulate across all indices.
     fn new(dimensions: usize, degree: usize, graph: &mut ExpressionBudget) -> Result<Self, Stop> {
         let mut exponents = vec![vec![0; dimensions]];
         let mut frontier = vec![0];
@@ -89,14 +89,17 @@ impl Indices {
             lookup.insert(exponent.clone(), index);
         }
         let mut pairs = Vec::new();
+        let mut retained_pairs = 0;
         for alpha in &exponents {
             let mut list = Vec::new();
             let mut beta = vec![0; dimensions];
             loop {
                 graph.check_entries(&[list.len(), dimensions])?;
+                graph.check_entries(&[retained_pairs, 1])?;
                 graph.charge(dimensions.max(1))?;
                 let gamma: Vec<_> = alpha.iter().zip(&beta).map(|(a, b)| a - b).collect();
                 list.push((lookup[&beta], lookup[&gamma]));
+                retained_pairs += 1;
                 let Some(slot) = (0..dimensions).find(|&slot| beta[slot] < alpha[slot]) else {
                     break;
                 };

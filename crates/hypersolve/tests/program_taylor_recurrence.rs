@@ -5,7 +5,8 @@ use hyperreal::Real;
 use hypersolve::{
     Expr, SymbolId,
     expression_program::{
-        CoefficientProgram, ExpressionBudget, ExpressionProgram, TaylorModel, TaylorRequest,
+        CoefficientProgram, ExpressionBudget, ExpressionError, ExpressionProgram, TaylorError,
+        TaylorModel, TaylorRequest,
     },
 };
 /// Fresh graph budget for compiling the source or computing and replaying coefficients.
@@ -125,6 +126,38 @@ fn samples() -> Vec<Vec<DyadicInterval>> {
         .iter()
         .map(|&k| vec![d(k, k, -5)])
         .collect()
+}
+
+/// Splitting a bivariate monomial into two ordered factors gives four
+/// nonnegative exponents. There are C(6 + 4, 4) = 210 splits through degree
+/// six, the remainder degree of an order-five Lagrange model.
+#[test]
+fn bivariate_remainder_checks_the_whole_convolution_table() {
+    let source =
+        ExpressionProgram::compile(&[s(0) * s(1)], &[SymbolId(0), SymbolId(1)], &mut g()).unwrap();
+    let build = |limit| {
+        source.taylor_model(
+            TaylorRequest {
+                center: vec![d(0, 0, 0); 2],
+                domain: vec![d(-1, 1, 0); 2],
+                order: 5,
+                precision: -64,
+            },
+            &mut ExpressionBudget::new(limit, 100_000),
+            &mut a(),
+        )
+    };
+    assert!(matches!(
+        build(209),
+        Err(TaylorError::Expression(ExpressionError::SizeExhausted))
+    ));
+    let model = build(210).unwrap();
+    assert_eq!(
+        model
+            .enclose_on(&[d(-1, -1, -2), d(1, 1, -1)], &mut g(), &mut a())
+            .unwrap(),
+        vec![d(-1, -1, -3)]
+    );
 }
 
 #[test]

@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Taylor recurrence convolution tables under an entry limit (2026-12-10)
+
+Taylor model construction and ODE coefficient evaluation now return
+`ExpressionError::SizeExhausted` through `TaylorError::Expression` when the
+ordered monomial splits stored across one recurrence table exceed the graph
+entry limit. Previously the check considered one row at a time. For example,
+the fifth univariate ODE step uses fifteen pairs across five rows. A caller
+that allowed fourteen entries can retry that step with fifteen if the other
+stages fit. Each table has its own entry check and shares the operation's
+work budget.
+
 ## First-order ODE coefficients at inverse-function endpoints (2026-12-10)
 
 Callers of `ExpressionProgram::ode_taylor_coefficients` can retry degree-one

@@ -16466,20 +16466,24 @@ It ran in release at main 9b1a49bb5. The methods were:
 
 | Span | Natural | Natural ×4 | Taylor order 4 | Bernstein hull |
 | --- | --- | --- | --- | --- |
-| conic [0,1] | fails | 1.33/1.33, 164 µs | fails | 1.00/1.00, 8 µs |
-| conic [1/4,1/2] | 0.63/0.51, 36 µs | 0.34/0.39, 140 µs | 0.29/0.38, 255 µs | 0.26/0.36, 15 µs |
-| cubic [1/4,1/2] | 2.96/5.08, 49 µs | 1.19/1.25, 192 µs | 1.65/1.50, 350 µs | 0.63/0.12, 23 µs |
-| quartic [0,1/2] | fails | 4.93/5.88, 219 µs | fails | 2.00/1.60, 16 µs |
-| quartic [3/8,1/2] | 4.26/5.82, 57 µs | 1.25/1.26, 227 µs | 0.59/0.13, 439 µs | 0.48/0.015, 30 µs |
+| conic [0,1] | fails (24 µs) | 1.333/1.333 (169 µs) | fails (49 µs) | 1.000/1.000 (9 µs) |
+| conic [1/4,1/2] | 0.629/0.514 (36 µs) | 0.340/0.394 (148 µs) | 0.286/0.377 (259 µs) | 0.256/0.359 (15 µs) |
+| cubic [1/4,1/2] | 2.961/5.076 (50 µs) | 1.185/1.245 (196 µs) | 1.652/1.500 (355 µs) | 0.626/0.117 (23 µs) |
+| quartic [0,1/2] | fails (18 µs) | 4.927/5.884 (222 µs) | fails (74 µs) | 2.000/1.600 (16 µs) |
+| quartic [3/8,1/2] | 4.255/5.818 (58 µs) | 1.250/1.256 (230 µs) | 0.588/0.127 (446 µs) | 0.482/0.015 (30 µs) |
 
-On all twelve rows the Bernstein box is the narrowest and never fails. It
-costs 8–30 µs, less than one natural box (12–57 µs). Taylor boxes cost
-190–440 µs and fail wherever the natural weight enclosure contains zero.
-Taylor-model curve ranges therefore have no adoption case for positive-weight
-rational spans. None is added, and this Phase 13 curve-consumer question is
-closed. The exact hull needs positive weights; mixed-sign weights have no
-convex-hull property, and that domain was not measured. The interval adapter
-remains the way to get derivative and C1 evidence, which hulls do not supply.
+On all twelve rows the Bernstein box enclosed the curve and gave the
+smallest displayed width on each axis. The hull cost 9–30 µs. Natural
+evaluation took 14–58 µs including failed attempts. Successful Taylor
+boxes cost 195–446 µs at orders two and four. Both Taylor orders failed
+where the natural weight enclosure contained zero. Hypercurve retained
+its existing range adapter for derivative and C1 evidence. The comparison
+did not lead to adoption of Taylor position boxes.
+
+With positive weights, the curve point is a convex combination of the
+affine controls on the unit span. Uniformly negative weights give the same
+guarantee since all homogeneous controls can be negated together. The
+probe measured positive weights only. Mixed signs require a separate bound.
 
 Evidence: csgrs-evidence 94e05c240,
 `docs/evidence/2026-11-26-interval-curve-taylor-bernstein` (probe source, all
