@@ -44913,10 +44913,49 @@ removing the containment check failed this regression. The nine join tests
 passed on the current implementation. The binding-only regression also passed
 on WASI Preview 1. Timing and size figures remain archived measurements.
 
+## First-order ODE endpoint values and solver allocation profiles (10 December 2026)
+
+Read the certified-range map and the interval and exact Taylor recurrence
+sections of `INTERVAL_REFACTOR_PROGRESS.md`. Traced the generated outer
+model through binding admission, midpoint construction, the Lagrange
+remainder and composition. The outer reciprocal must be defined over the
+whole operand image. Compared the reported quotient widths, fallback paths
+and mutation results with the archived evidence, verifying seven payloads at
+`ee1352e9b` and eighteen at `daf58e5d6` in csgrs-evidence. The transcendental
+coefficient comparisons use finite enclosures. The historical timing and
+code-size measurements refer to the archived revisions.
+
+At revision `94360671e` the ODE recurrence declined the degree-one row
+of `x′ = acos(x)` at `x = 1`. Its derivative formula divides by zero, but
+only the field value is needed. Repaired the one-coefficient unary series
+after checking the primitive's domain. The permanent witness checks the
+exact row `[1, 0]` for both inverse cosine and inverse hyperbolic cosine,
+higher-order refusal at the same endpoint and refusal outside each domain.
+The native ODE, recurrence, combination and composition suites passed (32
+tests), as did the all-feature ODE, recurrence and model suites (23 tests).
+WASI Preview 1 passed all 23 ODE, recurrence and combination tests. Both
+Hyperdynamics field Taylor targets passed their nine downstream tests.
+Rendered the ODE test functions from a temporary copy with the nine
+`#[test]` markers removed, using the native test build's library artifacts.
+Cargo's standalone Rustdoc test-target invocation omitted the Hypersolve
+library dependency.
+
+Read all of `crates/hypersolve/examples/allocation_profile.rs`, including
+the system allocator forwarding, signed counters, epoch guard, scalar
+fixtures, solver calls and independent root-count workloads. Checked the
+private Rustdoc fields, methods, derived snapshot traits and inherited
+allocator method. Each native and WASI run with two iterations per row
+produced 66 default rows and 36 migration rows with zero final live-byte
+deltas. All 30 root-query reports matched across the two targets. The
+example counts allocations during an epoch, including any later cache
+growth. A zero net byte delta can include offsetting allocations and frees.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-25: division and transcendental maps over certified ranges”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-26: curve range boxes, Taylor against Bernstein subdivision (not adopted)”.
+Check the retained convolution-pair count against the graph stage limit
+and trace scalar interruption through the generated-formula fallback.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

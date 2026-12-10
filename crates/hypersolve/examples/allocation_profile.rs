@@ -1,8 +1,11 @@
-//! Steady-state allocation profile for every finite optimized `Real` class.
+//! Count process-wide system allocator requests during repeated solver operations.
 //!
-//! Fixtures and eight warm-up passes are created before each counting epoch.
-//! Rows include result construction/destruction but exclude fixture
-//! construction and first-use scalar cache materialization.
+//! The default workload uses 22 finite scalar recipes. Setting
+//! `HYPERSOLVE_INTERVAL_MIGRATION` selects polynomial evaluation and root
+//! validation workloads on three isolating records. Eight unmeasured warm-up calls
+//! precede each epoch. Any further cache growth during the epoch is counted.
+//! Rows include dropping each returned report. The counters describe requested
+//! bytes and exclude allocator metadata, stack space and resident-page accounting.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -15,26 +18,41 @@ use hypersolve::{
     context_from_problem, replay_sparse_linear_residuals, solve_dense_linear_system_bareiss,
 };
 
+/// Number of measured calls per row when the command line omits a count.
 const DEFAULT_ITERATIONS: usize = 32;
+/// Allow terminal approximation during the default dense solve and its residual replay.
 const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+/// Binary refinement floor passed to the dense solve and sparse candidate replay.
 const MIN_PRECISION: i32 = -256;
 
+/// Forward requests to the system allocator and count successful operations during a
+/// measurement epoch.
 struct CountingAllocator;
 
+/// Install the counting wrapper for the whole example, including library allocations.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Whether allocator calls on this process contribute to the current epoch.
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Number of successful allocation calls observed during this epoch.
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+/// Number of deallocations issued during this epoch, including blocks allocated earlier.
 static DEALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+/// Number of successful reallocations, including in-place resizes.
 static REALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+/// Sum of requested allocation sizes and full replacement sizes for successful reallocations.
 static ALLOCATED_BYTES: AtomicUsize = AtomicUsize::new(0);
-// Signed deltas expose any pre-epoch allocation freed during measurement
-// instead of letting a saturating subtraction hide it as a clean zero.
+/// Signed change in requested live bytes since the counters were reset.
 static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
+/// Largest observed signed change in live bytes during the epoch, starting at zero.
 static PEAK_LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
 
+/// Delegate allocation safety and alignment to `System`. Counter updates use atomics and
+/// allocate no memory.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count a successful allocation and its requested size before returning the system
+    /// pointer.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() && ENABLED.load(Ordering::Relaxed) {
@@ -45,6 +63,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
         pointer
     }
 
+    /// Subtract the original layout size while counting, then free the block through
+    /// `System`.
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         if ENABLED.load(Ordering::Relaxed) {
             DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
@@ -53,6 +73,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
         unsafe { System.dealloc(pointer, layout) };
     }
 
+    /// On success, count the full new size as requested bytes and only the size difference as
+    /// live bytes.
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let replacement = unsafe { System.realloc(pointer, layout, new_size) };
         if !replacement.is_null() && ENABLED.load(Ordering::Relaxed) {
@@ -68,6 +90,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
+/// Record a positive live-byte change and raise the peak if this observation exceeds it.
 fn add_live_bytes(bytes: usize) {
     let bytes = bytes as isize;
     let live = LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes;
@@ -85,21 +108,31 @@ fn add_live_bytes(bytes: usize) {
     }
 }
 
+/// Record released bytes even when the epoch did not observe the corresponding allocation.
 fn subtract_live_bytes(bytes: usize) {
     LIVE_BYTES.fetch_sub(bytes as isize, Ordering::Relaxed);
 }
 
+/// Counter readings for a single epoch, taken after all measured results have been dropped.
 #[derive(Clone, Copy)]
 struct AllocationStats {
+    /// Successful fresh allocations during the epoch.
     allocations: usize,
+    /// Blocks released during the epoch.
     deallocations: usize,
+    /// Successful resize requests during the epoch.
     reallocations: usize,
+    /// Total requested bytes across fresh allocations and successful resizes.
     allocated_bytes: usize,
+    /// Largest live-byte delta observed relative to the beginning of the epoch.
     peak_live_bytes: isize,
+    /// Net change in requested live bytes at the end of the epoch.
     live_bytes: isize,
 }
 
 impl AllocationStats {
+    /// Read the counters individually. Concurrent allocator activity can change them between
+    /// reads.
     fn snapshot() -> Self {
         Self {
             allocations: ALLOCATIONS.load(Ordering::Relaxed),
@@ -112,9 +145,11 @@ impl AllocationStats {
     }
 }
 
+/// Keep counting active for one nonoverlapping measurement epoch.
 struct CountingGuard;
 
 impl CountingGuard {
+    /// Reset every counter to zero, then enable process-wide accounting.
     fn start() -> Self {
         for counter in [
             &ALLOCATIONS,
@@ -132,15 +167,15 @@ impl CountingGuard {
 }
 
 impl Drop for CountingGuard {
+    /// Disable accounting on scope exit, including panic unwinding.
     fn drop(&mut self) {
         ENABLED.store(false, Ordering::SeqCst);
     }
 }
 
+/// Warm the same operation eight times, then count construction and destruction of each
+/// measured result.
 fn measure<T>(iterations: usize, mut operation: impl FnMut() -> T) -> AllocationStats {
-    // Exact-real approximation nodes refine lazily. Several warm-up passes
-    // ensure the counting epoch measures a stable cache depth rather than
-    // charging retained refinement state as an apparent live-byte leak.
     for _ in 0..8 {
         drop(black_box(operation()));
     }
@@ -153,6 +188,8 @@ fn measure<T>(iterations: usize, mut operation: impl FnMut() -> T) -> Allocation
     stats
 }
 
+/// Print per-call averages and epoch-wide peak and final deltas. A nonzero final delta fails
+/// the run.
 fn print_row(name: &str, operation: &str, iterations: usize, stats: AllocationStats) {
     let divisor = iterations as f64;
     println!(
@@ -170,10 +207,13 @@ fn print_row(name: &str, operation: &str, iterations: usize, stats: AllocationSt
     );
 }
 
+/// Construct an exact rational fixture. Its denominator must be nonzero.
 fn fraction(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Prepare the 22 named nonzero scalar coefficients once so repeated operations can reuse
+/// their state.
 fn representation_values() -> Vec<(&'static str, Real)> {
     let pi = Real::pi();
     let e = Real::e();
@@ -226,6 +266,8 @@ fn representation_values() -> Vec<(&'static str, Real)> {
     ]
 }
 
+/// Initialize x at the fixture value and constrain x minus that value, its square and its
+/// sine to zero.
 fn representation_problem(value: &Real) -> Problem {
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", value.clone());
@@ -237,6 +279,8 @@ fn representation_problem(value: &Real) -> Problem {
     problem
 }
 
+/// Read a positive iteration count (default 32) and run the selected workload. The default
+/// prints three rows per coefficient.
 fn main() {
     let iterations = std::env::args()
         .nth(1)
@@ -316,8 +360,9 @@ fn main() {
     }
 }
 
-// The same public client is compiled against both isolated revisions. Reuse
-// this example's counting epochs instead of introducing another allocator.
+/// Validate the positive roots in (1, 2) of x³ − 2, x⁵ − 2 and (x³ − 2)². Emit replay records
+/// and allocation rows for five query degrees and both policies, plus a distinct-root proof
+/// per root and policy.
 fn interval_migration_profile(iterations: usize) {
     use hypersolve::{
         AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,

@@ -625,9 +625,14 @@ impl<F: Field> Recurrence<'_, F> {
             .map(|&root| series[root].clone().expect("reached output"))
             .collect())
     }
-    /// Evaluate the primitive on the base value before constructing its higher coefficients.
+    /// Evaluate the primitive on the base coefficient first. A one-entry series
+    /// needs only that image, even at an endpoint where the derivative is singular.
     fn unary(&mut self, operation: UnaryOperation, u: &[F::Value]) -> Result<Vec<F::Value>, Stop> {
         let base = self.field.image(operation, &u[0])?;
+        if self.indices.len() == 1 {
+            self.charge(1)?;
+            return Ok(vec![base]);
+        }
         // Every branch keeps the primitive's own image, which also enforces
         // its domain guard, as the degree-zero coefficient.
         let w = match operation {

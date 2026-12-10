@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## First-order ODE coefficients at inverse-function endpoints (2026-12-10)
+
+Callers of `ExpressionProgram::ode_taylor_coefficients` can retry degree-one
+requests for `x′ = acos(x)` and `x′ = acosh(x)` at `x = 1`. Both now return
+the exact coefficient row `[1, 0]`. The inverse functions are defined at
+that endpoint, so the initial value and the field value suffice. Degree two
+still needs a derivative recurrence that divides by zero there and returns
+`Ok(None)`. The returned coefficients are conditional on a solution existing.
+
 ## Dyadic powers at the stored exponent floor (2026-12-10)
 
 A positive integer power in `ExpressionProgram::eval_dyadic` or a Taylor

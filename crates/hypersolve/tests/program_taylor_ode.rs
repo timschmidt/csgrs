@@ -154,6 +154,27 @@ fn box_coefficients_contain_every_corner_solution() {
     }
 }
 
+/// At x = 1 both fields admit the constant trajectory x(t) = 1. Its first
+/// coefficient uses the finite field value. The higher derivative formula
+/// needs a denominator that vanishes at the same endpoint.
+#[test]
+fn first_ode_coefficient_uses_inverse_function_value_at_its_boundary() {
+    let initial = [d(1, 1, 0)];
+    let time = d(0, 0, 0);
+    for (field, outside) in [(s(1).acos(), 2), (s(1).acosh(), 0)] {
+        let rhs = program(&[field], &[1]);
+        let coefficients = |state: &[DyadicInterval], degree| {
+            series(&rhs, &[OdeBinding::State(0)], time.clone(), state, degree)
+        };
+        assert_eq!(
+            coefficients(&initial, 1),
+            Some(vec![vec![d(1, 1, 0), d(0, 0, 0)]])
+        );
+        assert_eq!(coefficients(&initial, 2), None);
+        assert_eq!(coefficients(&[d(outside, outside, 0)], 1), None);
+    }
+}
+
 #[test]
 /// Exercise guard refusal, empty inputs, degree zero, binding counts and invalid state indices.
 fn unavailable_recurrences_and_invalid_shapes_are_distinct() {

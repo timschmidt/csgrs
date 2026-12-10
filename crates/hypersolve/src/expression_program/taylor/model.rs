@@ -672,8 +672,10 @@ impl ExpressionProgram {
     /// Taylor-mode recurrence `x_(k+1) = [f(t, x)]_k / (k + 1)` of the same
     /// per-primitive recurrences as `taylor_model`, so no Lie-derivative formulas
     /// are generated. A degree-zero request copies the initial lanes without
-    /// evaluating the field. Positive-degree evaluations check primitive domains
-    /// over the boxes. The derivative bounds assume a solution exists there.
+    /// evaluating the field. Degree one needs the field values over the boxes,
+    /// including finite values at endpoints where a primitive derivative is
+    /// singular. Higher degrees require the corresponding recurrences to exist.
+    /// The derivative bounds assume a solution exists there.
     ///
     /// An empty time or state interval or an unavailable recurrence yields
     /// `Ok(None)`. A system with zero state lanes on a nonempty time interval
