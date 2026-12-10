@@ -44407,17 +44407,105 @@ intervals bracketing the irrational quadrant and half-grid boundaries in
 pole tests passed with the directed oracles. Historical coverage measurements
 and timing results remain attached to their original revisions.
 
+## Selected chord queries and rational graph intersections (10 December 2026)
+
+Reviewed the complete source of
+`crates/hypercurve/src/bezier_offset/polynomial_field.rs`,
+`crates/hypercurve/src/polynomial_curve_rational.rs` and
+`crates/hypercurve/src/polynomial_curve_rational_overlap.rs`.
+Traced native parameter and selected fiber import, policy validation before
+cache reuse, projective division, homogeneous substitution, oriented
+contacts, monotone rational visits and clipping in both operand orders.
+The inverse uses the rational span already expressed in graph coordinates.
+The forward map takes the source abscissa of an original geometric point.
+A stationary abscissa can separate two visits to the same point.
+
+Reproduced two resource-handling errors at the internal dispatch boundaries.
+The selected chord-pair fallback discarded a storage refusal and accepted an
+available field value after a denied refinement. The rational section tangent
+test could also return a definite sign after a denied refinement. Both now
+use the existing optional-specialization policy. Three regression tests check
+refusal and retry, the ordinary fallback, preservation of a denominator error,
+and the positive tangent cross of the graph y = 0 against (t,t). The tangent
+case runs under both principal policies. The storage case injects a typed
+refusal at dispatch.
+
+Private Rustdoc JSON accounts for all 55 authored library declarations in
+these three source files on native all-features and no-default-features WASI
+Preview 1. Checked the private HTML, the two additional test modules in the
+test-configured inventory, all three expanded test functions, and the
+derived Clone and Debug implementations for the nine correspondence fields.
+The two generated trait methods inherit their trait documentation.
+
+Reviewed the whole integration target
+`crates/hypercurve/tests/polynomial_rational_sections.rs`. Documented its
+ten helpers and twenty tests, checked their expanded declarations, and built
+the private helper pages using the test target’s real compiler dependencies.
+The contact oracle checks both defining equations, the signed tangent, the
+two original locations, point replay and a subsequent intersection. The
+overlap cases exercise nonlinear visits, spline knot charts, the cusp
+endpoint, similarity pullbacks and repeated clipping at a selected abscissa.
+
+All 70 tests in the seven affected Hypercurve integration targets passed,
+including the degree-37 contact and fresh-process query replay. All three
+new unit regressions and four public tangency, monotone-visit, transformed
+overlap and budget/retry cases also passed on no-default-features WASI.
+The filtered native polynomial unit suite passed 79 tests. Running its one
+ignored independent-source query separately reproduced `Unsupported` on
+the first expected zero. The root has defining relation t² = 2 + √2, and
+the query multiplies that relation by √3 from another selected base. H09 in
+`crates/hypercurve/FUTURE_WORK.md` records this internal join limitation.
+The fixture and its exact expectation are retained. Hypercurve all-target,
+all-feature Clippy passed with Rust warnings denied. Cargo 1.100 also
+reported two manifest advisories for the optional benchmark dependencies
+`curvo` and `i_overlay`. Both are imported by the comparative benchmark.
+
+## Solver proof eligibility and path replay records (10 December 2026)
+
+Reviewed six consecutive entries in `INTERVAL_REFACTOR_PROGRESS.md`.
+Verified the compressed archive digests and all 1,935 univariate Krawczyk,
+831 coefficient diagnostic, 368 path inventory, 176 schedule replay and 797
+tangent certification payloads. Confirmed the earlier saturated coefficient
+display from the WASI records and checked its replacement against the current
+full-width receipt, including ordered-pair folding at 2⁶³ and all 512
+nested ceiling/observation cases. The certified algebraic point-box,
+strict contraction and row-evidence tests passed on native and WASI.
+The native dispatch-enabled suite also checked the rational point's four
+certified comparisons.
+
+Checked the archived 137-declaration scanner comparison, its increase from
+365 to 418 manual reviews, the twelve incorrect G1 outcomes in the old
+oracle, and the subsequent 427-review inventory. Matched 446 archived
+schedule-suite names and passes across both compilers and platforms.
+The 28 historical Interface measurements had maxima of 62,992 stack bytes
+and 15,400,960 linear-memory bytes. The current axis-projection, tangent,
+generated G1 and schedule-equivalence suites passed 11 cases per platform on Linux
+and WASI. The WASI example certified feed 2 and rejected feed 4 on replay. All nine interval inventory script tests passed. Timing and
+binary-size observations remain attributed to their historical revisions.
+
+Reviewed the generated tangent box record and verified all 1,361 payloads at
+`569c704b9`. The archived control returned 36 incorrect verdicts across 120
+cases. The strict-row trial still missed 24. Reviewed and documented the whole
+current test target `crates/hyperpath/tests/g1_solver_boundary.rs`. Its point
+oracle checks the strict dot product for nine pairs. Its closed-interval
+oracle computes both endpoint products and checks 180 reports across three
+packages and both policies, including zero and intervals crossing zero.
+The target passed on native and WASI. Built its private HTML with the test
+compiler's dependency arguments and inspected both expanded test functions.
+Cargo 1.100's standalone `cargo rustdoc --test g1_solver_boundary` omitted
+the test's Hyperpath library import. The direct build used the dependency
+arguments of the successful test compilation.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7 univariate Krawczyk proof eligibility”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 7, quadratic certificates over closed rectangles”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
-Continue the resource audit at mixed projection and orientation replay. Check
-the recursive-to-selected field fallback for chord-pair queries when a lower
-layer declines storage before coordinate materialization. Trace
-optional tangent-sign proofs, retained-range filters, and fallback after
-shared-component analysis in the rational and parallel-pair kernels.
+Continue the resource audit at mixed projection and orientation replay. Trace
+retained-range filters and fallback after shared-component analysis in the
+parallel-pair kernels. Check lower-level polynomial sign replay before refinement
+or promotion when a retained proof declines resources.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

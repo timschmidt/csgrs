@@ -1,13 +1,18 @@
+//! Exact dot-product oracles for generated axial G1 constraints at points and over closed intervals.
+
 use hyperlimit::Point2;
 use hyperpath::{
     TangentSpan, certify_g1_chain, certify_g1_join_candidate, certify_tangent_alignment_candidate,
     g1_join_problem, oriented_tangent_alignment_problem, tangent_alignment_problem,
 };
 
+/// Embed an integer as the horizontal coordinate of an exact point or tangent.
 fn axial(x: i32) -> Point2 {
     Point2::new(x.into(), 0.into())
 }
 
+/// Compare orientation, join and chain certificates with the strict integer product test.
+/// The unoriented alignment accepts all nine collinear pairs, including zero tangents.
 #[test]
 fn oriented_models_require_a_strictly_positive_dot_product() {
     for x in [-2, 0, 3] {
@@ -38,6 +43,10 @@ fn oriented_models_require_a_strictly_positive_dot_product() {
     }
 }
 
+/// Rebind the horizontal tangent coordinate over a closed interval. Its two endpoint
+/// dot products determine whether every point satisfies the strict orientation row, every
+/// point violates it, or the box straddles the boundary. Check all three packages under
+/// both policies, including the reported bounds and the four source rows.
 #[test]
 fn rebound_join_models_certify_the_entire_axial_tangent_box() {
     use hyperlimit::PredicatePolicy;

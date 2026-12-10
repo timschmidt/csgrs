@@ -10,6 +10,7 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
+/// Read each row as ascending powers of y and each successive row as the next power of x.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -18,6 +19,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Select the graph branches in the rectangle [−1,1] × [−2,2] using the default topology and fiber limits.
 fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         &equation,
@@ -32,10 +34,12 @@ fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
         .unwrap()
 }
 
+/// Form an exact rational fixture coordinate from integers with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Require the original bivariate equation to vanish at the retained point.
 fn on(point: &CurvePoint2, equation: BivariatePolynomial) {
     assert_eq!(
         point
@@ -47,14 +51,17 @@ fn on(point: &CurvePoint2, equation: BivariatePolynomial) {
     );
 }
 
+/// The graph equation 5 + 5y + y⁵ − x used to select transverse contacts.
 fn quintic() -> BivariatePolynomial {
     polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]])
 }
 
+/// The unit-circle equation x² + y² − 1 for checking section and overlap points.
 fn circle_equation() -> BivariatePolynomial {
     polynomial(&[&[-1, 0, 1], &[], &[1]])
 }
 
+/// Parameterize the clockwise unit quarter-circle from (1,0) to (0,−1) with rational weights.
 fn quarter_circle() -> Curve2 {
     // x=(1-t^2)/(1+t^2), y=-2t/(1+t^2), with rational Bernstein weights.
     RationalQuadraticBezier2::try_new(
@@ -69,6 +76,8 @@ fn quarter_circle() -> Curve2 {
     .into()
 }
 
+/// Check the unique fourth-quadrant contact against both equations and both parameterizations.
+/// Swap operands to check its tangent sign, replay the point, and intersect the split pieces.
 fn finite_contact(branch: &Curve2, curve: &Curve2, other_equation: &BivariatePolynomial) {
     for (a, b, swapped) in [(branch, curve, false), (curve, branch, true)] {
         let result = a.intersect_curve(b).unwrap();
@@ -125,6 +134,8 @@ fn finite_contact(branch: &Curve2, curve: &Curve2, other_equation: &BivariatePol
     }
 }
 
+/// Intersect both signs of the parameterized parabola (t²,±t) with the quintic.
+/// Only the negative-ordinate span contributes a contact.
 #[test]
 fn polynomial_spans_keep_finite_polynomial_contacts() {
     let set = curves(quintic());
@@ -148,12 +159,14 @@ fn polynomial_spans_keep_finite_polynomial_contacts() {
     }
 }
 
+/// Recover the transverse quintic contact on the rational quarter-circle and consume both restrictions.
 #[test]
 fn rational_spans_keep_finite_polynomial_contacts() {
     let set = curves(quintic());
     finite_contact(&set.curves()[0], &quarter_circle(), &circle_equation());
 }
 
+/// Clip both parameter ranges of a common parabola, check x = −1/2 and −1/4, and reintersect.
 #[test]
 fn polynomial_spans_keep_common_component_correspondence() {
     let set = curves(polynomial(&[&[0, 1], &[], &[-1]]));
@@ -224,6 +237,7 @@ fn polynomial_spans_keep_common_component_correspondence() {
     }
 }
 
+/// Match the reversed traversal of the lower circle branch to the rational quarter-circle in both orders.
 #[test]
 fn rational_spans_keep_common_component_correspondence() {
     let set = curves(circle_equation());
@@ -253,6 +267,7 @@ fn rational_spans_keep_common_component_correspondence() {
     }
 }
 
+/// Evaluate the positive-abscissa cusp branch at the selected x from a horizontal cut at y = 1/2.
 #[test]
 fn polynomial_branch_consumes_retained_rational_abscissa() {
     // C(t)=(t^3,t^2); at y=1/2 the positive t and x=t^3 remain correlated.
@@ -304,6 +319,7 @@ fn polynomial_branch_consumes_retained_rational_abscissa() {
     );
 }
 
+/// Reuse x from a cut of (t²,t⁵) after dropping the source. Check both the branch equation and 4x⁵ = 1.
 #[test]
 fn polynomial_branch_consumes_fifth_degree_rational_abscissa() {
     // C(t)=(t^2,t^5), so at y=1/2 the source x solves 4x^5=1.
@@ -352,6 +368,7 @@ fn polynomial_branch_consumes_fifth_degree_rational_abscissa() {
     );
 }
 
+/// Carry the selected x = t² of a quintic root into a second graph and compare the two exact points.
 #[test]
 fn polynomial_branch_consumes_generic_quintic_abscissa_without_projection() {
     let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
@@ -384,10 +401,12 @@ fn polynomial_branch_consumes_generic_quintic_abscissa_without_projection() {
     on(&replay, polynomial_from_parabola());
 }
 
+/// The sideways parabola y² − x on which the parameterization (t²,−t) lies.
 fn polynomial_from_parabola() -> BivariatePolynomial {
     polynomial(&[&[0, 0, 1], &[-1]])
 }
 
+/// Order possibly reversed overlap endpoints before passing them to source restriction.
 fn ascending(
     a: hypercurve::CurveParameter2,
     b: hypercurve::CurveParameter2,
@@ -399,6 +418,7 @@ fn ascending(
     }
 }
 
+/// Keep the forward and reverse visits of a quartic to the same parabola and clip each independently.
 #[test]
 fn rational_components_keep_monotone_visits_and_algebraic_clips() {
     let equation = polynomial(&[&[0, 1], &[], &[-1]]);
@@ -478,6 +498,7 @@ fn rational_components_keep_monotone_visits_and_algebraic_clips() {
     }
 }
 
+/// Keep isolated shared endpoints on a different circle or nodal branch even when there is no overlap.
 #[test]
 fn rational_common_support_keeps_other_branch_endpoint_contacts() {
     let set = curves(circle_equation());
@@ -524,6 +545,7 @@ fn rational_common_support_keeps_other_branch_endpoint_contacts() {
     assert_eq!(result.contacts()[0].tangent_cross_sign(), None);
 }
 
+/// Separate a tangent, two crossings and a near miss against y = x². A half-span trim retains one crossing.
 #[test]
 fn polynomial_rational_sections_keep_finite_domains_and_tangency() {
     let equation = polynomial(&[&[0, 1], &[], &[-1]]);
@@ -579,6 +601,7 @@ fn polynomial_rational_sections_keep_finite_domains_and_tangency() {
     );
 }
 
+/// Consume the native clockwise circular arc in the quintic contact and replay checks.
 #[test]
 fn polynomial_rational_sections_consume_native_circular_charts() {
     let set = curves(quintic());
@@ -594,6 +617,7 @@ fn polynomial_rational_sections_consume_native_circular_charts() {
     finite_contact(&set.curves()[0], &arc, &circle_equation());
 }
 
+/// Reconstruct endpoints of two parabolic overlaps from the original spline knots for both spline families.
 #[test]
 fn polynomial_rational_sections_keep_spline_source_charts() {
     let controls = vec![
@@ -650,6 +674,7 @@ fn polynomial_rational_sections_keep_spline_source_charts() {
     }
 }
 
+/// Check the transformed quintic equation, signed tangents and replayed locations under rotation and reflection.
 #[test]
 fn polynomial_rational_sections_keep_transformed_charts() {
     let set = curves(quintic());
@@ -718,6 +743,7 @@ fn polynomial_rational_sections_keep_transformed_charts() {
     }
 }
 
+/// Each branch of y² = x³ shares one closed visit with (t²,t³), including the cusp exactly once per overlap.
 #[test]
 fn rational_cusp_component_keeps_one_overlap_without_duplicate_contact() {
     let equation = polynomial(&[&[0, 0, 1], &[], &[], &[-1]]);
@@ -757,6 +783,7 @@ fn rational_cusp_component_keeps_one_overlap_without_duplicate_contact() {
     }
 }
 
+/// Rotate or reflect both descriptions of the parabola, then reverse either traversal and check endpoint pairing.
 #[test]
 fn rational_common_components_keep_transforms_and_traversal() {
     let set = curves(polynomial(&[&[0, 1], &[], &[-1]]));
@@ -831,6 +858,7 @@ fn rational_common_components_keep_transforms_and_traversal() {
     }
 }
 
+/// Transport a selected abscissa through the graph’s sole span and require a typed error for span one.
 #[test]
 fn polynomial_overlap_parameters_use_original_source_chart() {
     let set = curves(quintic());
@@ -867,6 +895,7 @@ fn polynomial_overlap_parameters_use_original_source_chart() {
     ));
 }
 
+/// Consume the exact contact of (t⁷,−t) with the quintic, retaining its degree-seven root relation.
 #[test]
 fn polynomial_rational_sections_keep_degree_seven_source_relations() {
     // C(t)=(t^7,-t); the contact parameter solves t^7+t^5+5t-5=0.
@@ -887,6 +916,7 @@ fn polynomial_rational_sections_keep_degree_seven_source_relations() {
     );
 }
 
+/// Exhaust a zero budget, retry the same intersection, then recut its pieces and verify certified point replay.
 #[test]
 fn polynomial_rational_sections_retry_and_replay() {
     let (a, b, point) = {
@@ -942,6 +972,7 @@ fn polynomial_rational_sections_retry_and_replay() {
     }
 }
 
+/// Clip twice at a selected algebraic abscissa, compare corresponding points, and reintersect under both policies.
 #[test]
 fn rational_overlaps_keep_selected_trims_across_policies() {
     let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(
@@ -1039,6 +1070,7 @@ fn rational_overlaps_keep_selected_trims_across_policies() {
     }
 }
 
+/// Replay and reintersect the exact quintic contact with (t³⁷,−t), exercising a source degree above 32.
 #[test]
 fn polynomial_rational_sections_keep_degree_thirty_seven_source_relations() {
     // C(t)=(t^37,-t), retaining the base selection t^37+t^5+5t-5=0.
