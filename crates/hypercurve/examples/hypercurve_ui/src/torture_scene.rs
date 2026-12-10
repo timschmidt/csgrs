@@ -286,8 +286,7 @@ impl TortureScene {
         let end = (self.evaluated_pairs + BOOLEAN_BATCH_SIZE).min(self.pairs.len());
         for (offset, pair) in self.pairs[self.evaluated_pairs..end].iter().enumerate() {
             match boolean_pair(pair, operation) {
-                Ok(Some((region, shape))) => {
-                    let segmented = shape.segmented_for_display();
+                Ok(Some((region, shape, segmented))) => {
                     self.result_regions.push(region);
                     self.result_display.materials.extend(shape.materials);
                     self.result_display.holes.extend(shape.holes);
@@ -446,10 +445,11 @@ fn extend_bounds(min: &mut [f64; 2], max: &mut [f64; 2], polyline: &Polyline) {
     }
 }
 
+/// Evaluate one region pair and assemble both displays before the batch publishes its exact result.
 fn boolean_pair(
     pair: &TorturePair,
     operation: BooleanMode,
-) -> Result<Option<(CurveRegion2, Shape)>, String> {
+) -> Result<Option<(CurveRegion2, Shape, Shape)>, String> {
     let region = pair
         .first
         .boolean_region(
@@ -462,7 +462,11 @@ fn boolean_pair(
             },
         )
         .map_err(|error| error.to_string())?;
-    Shape::from_curve_region(&region).map(|display| display.map(|display| (region, display)))
+    let Some(display) = Shape::from_curve_region(&region)? else {
+        return Ok(None);
+    };
+    let segmented = display.segmented_for_display()?;
+    Ok(Some((region, display, segmented)))
 }
 
 fn operation_combo(ui: &mut egui::Ui, operation: &mut Option<BooleanMode>) {

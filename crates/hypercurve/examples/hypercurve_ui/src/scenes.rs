@@ -411,21 +411,23 @@ impl PlineBooleanScene {
                                 match boolean_polylines(&self.polylines[0], &self.polylines[1], op)
                                 {
                                     Ok(Some(shape)) => {
-                                        let segmented;
                                         let display = if self.segmented {
-                                            segmented = shape.segmented_for_display();
-                                            &segmented
+                                            shape.segmented_for_display()
                                         } else {
-                                            &shape
+                                            Ok(shape)
                                         };
-                                        draw_shape(
-                                            plot_ui,
-                                            "boolean result",
-                                            display,
-                                            theme.result,
-                                            self.fill.then_some(theme.result.gamma_multiply(0.35)),
-                                            vertex,
-                                        );
+                                        match display {
+                                            Ok(display) => draw_shape(
+                                                plot_ui,
+                                                "boolean result",
+                                                &display,
+                                                theme.result,
+                                                self.fill
+                                                    .then_some(theme.result.gamma_multiply(0.35)),
+                                                vertex,
+                                            ),
+                                            Err(error) => self.last_error = Some(error),
+                                        }
                                     }
                                     Ok(None) => {
                                         self.last_error =
@@ -716,21 +718,22 @@ impl MultiPlineBooleanScene {
                     if let Some(op) = self.op {
                         match self.first.boolean(&self.second, op) {
                             Ok(Some(result)) => {
-                                let segmented;
                                 let display = if self.segmented {
-                                    segmented = result.segmented_for_display();
-                                    &segmented
+                                    result.segmented_for_display()
                                 } else {
-                                    &result
+                                    Ok(result)
                                 };
-                                draw_shape(
-                                    plot_ui,
-                                    "multi boolean result",
-                                    display,
-                                    theme.result,
-                                    Some(theme.result.gamma_multiply(0.35)),
-                                    Some(theme.vertex),
-                                );
+                                match display {
+                                    Ok(display) => draw_shape(
+                                        plot_ui,
+                                        "multi boolean result",
+                                        &display,
+                                        theme.result,
+                                        Some(theme.result.gamma_multiply(0.35)),
+                                        Some(theme.vertex),
+                                    ),
+                                    Err(error) => self.last_error = Some(error),
+                                }
                             }
                             Ok(None) => {
                                 self.last_error =
@@ -1320,7 +1323,7 @@ mod tests {
             has_higher_order_curve(&union),
             "boolean union should preserve native higher-order curves"
         );
-        let segmented = union.segmented_for_display();
+        let segmented = union.segmented_for_display().unwrap();
         assert!(
             segmented
                 .materials

@@ -1,9 +1,12 @@
+//! Finite editor controls, exact curve conversion and sampled plotting geometry.
+//! Retained paths and regions keep generated boundaries available to later kernel operations.
+
 use std::f64::consts::PI;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
 mod retained;
-use retained::{RetainedPath, RetainedRegion, retained_native_segments};
+use retained::{RetainedPath, RetainedRegion, native_path_segments, path_from_segments};
 
 use geo::{BooleanOps, Buffer, Coord, LineString, MultiPolygon, Polygon};
 use hypercurve::{
@@ -16,11 +19,17 @@ use hypercurve::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Exact kernel point used at the UI projection boundary.
 type HPoint = Point2;
+/// Kernel scalar used to lift finite editor inputs.
 type HReal = Real;
+/// Native line-or-arc segment accepted by contour tools.
 type HSegment = Segment2;
+/// Closed kernel contour used by the native slicing tools.
 type HContour = Contour2;
+/// Componentwise threshold for display sampling and Geo ring cleanup.
 const DISPLAY_COORD_EPS: f64 = 2e-5;
+/// Minimum absolute binary64 area retained when importing a Geo display ring.
 const MIN_DISPLAY_LOOP_AREA: f64 = 1e-6;
 
 /// A bulge polyline vertex. `bulge` describes the outgoing segment.
@@ -30,16 +39,21 @@ const MIN_DISPLAY_LOOP_AREA: f64 = 1e-6;
 /// the operation boundary before asking the exact curve kernel for topology.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Vertex {
+    /// Horizontal editor coordinate, lifted at its binary64 value.
     pub x: f64,
+    /// Vertical editor coordinate, lifted at its binary64 value.
     pub y: f64,
+    /// Tangent of one quarter of the signed sweep to the next bulge vertex. Zero gives a line.
     pub bulge: f64,
 }
 
 impl Vertex {
+    /// Store editor coordinates and an outgoing bulge. Conversion validates finiteness.
     pub const fn new(x: f64, y: f64, bulge: f64) -> Self {
         Self { x, y, bulge }
     }
 
+    /// Report the index and component of a nonfinite vertex.
     fn validate_finite(self, index: usize) -> Result<(), String> {
         validate_finite(self.x, &format!("vertex {index} x"))?;
         validate_finite(self.y, &format!("vertex {index} y"))?;
@@ -47,46 +61,73 @@ impl Vertex {
     }
 }
 
+/// One editable primitive in a serialized path. Coordinates and weights are
+/// stored as binary64. A matching retained path carries the exact generated geometry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CurvePrimitive {
+    /// Straight segment between ordered endpoints.
     Line {
+        /// Endpoint at parameter zero.
         start: Vertex,
+        /// Endpoint at parameter one.
         end: Vertex,
     },
+    /// Signed circular arc specified by endpoints and outgoing bulge.
     CircularArc {
+        /// Endpoint at parameter zero.
         start: Vertex,
+        /// Endpoint at parameter one.
         end: Vertex,
+        /// Tangent of a quarter of the signed sweep. A zero value authors a line.
         bulge: f64,
     },
+    /// Polynomial quadratic with one interior control.
     QuadraticBezier {
+        /// Endpoint at parameter zero.
         start: Vertex,
+        /// Middle Bézier control point.
         control: Vertex,
+        /// Endpoint at parameter one.
         end: Vertex,
     },
+    /// Polynomial cubic with two interior controls.
     CubicBezier {
+        /// Endpoint at parameter zero.
         start: Vertex,
+        /// Interior control adjacent to the start.
         control1: Vertex,
+        /// Interior control adjacent to the end.
         control2: Vertex,
+        /// Endpoint at parameter one.
         end: Vertex,
     },
+    /// Rational quadratic with three Euclidean controls and individual homogeneous weights.
     RationalQuadratic {
+        /// Endpoint at parameter zero.
         start: Vertex,
+        /// Middle Bézier control point.
         control: Vertex,
+        /// Endpoint at parameter one.
         end: Vertex,
         #[serde(default = "unit_weight")]
+        /// Weight of the start control. Defaults to one when absent from serialized input.
         start_weight: f64,
+        /// Weight of the middle control.
         control_weight: f64,
         #[serde(default = "unit_weight")]
+        /// Weight of the end control. Defaults to one when absent from serialized input.
         end_weight: f64,
     },
 }
 
+/// Default endpoint weight for rational quadratic editor records predating separate endpoint weights.
 const fn unit_weight() -> f64 {
     1.0
 }
 
 impl CurvePrimitive {
+    /// Number of editable positions, including the two endpoints. Weights and arc bulge have no positional handle.
     fn handle_count(&self) -> usize {
         match self {
             Self::Line { .. } | Self::CircularArc { .. } => 2,
@@ -95,6 +136,7 @@ impl CurvePrimitive {
         }
     }
 
+    /// Copy handles in traversal order, including each interior Bézier control.
     fn handles(&self) -> Vec<Vertex> {
         match *self {
             Self::Line { start, end } | Self::CircularArc { start, end, .. } => vec![start, end],
@@ -118,6 +160,7 @@ impl CurvePrimitive {
         }
     }
 
+    /// Replace the selected handle coordinates. An index beyond the primitive leaves it unchanged.
     fn set_handle(&mut self, index: usize, x: f64, y: f64) {
         let target = match self {
             Self::Line { start, end } | Self::CircularArc { start, end, .. } => match index {
@@ -160,6 +203,7 @@ impl CurvePrimitive {
         }
     }
 
+    /// Move every handle at the specified authored position, including matching path joints.
     fn set_matching_handles(&mut self, old: Vertex, x: f64, y: f64) {
         for index in 0..self.handle_count() {
             if self
@@ -172,9 +216,13 @@ impl CurvePrimitive {
         }
     }
 
+    /// Validate the stored handles and the scalar parameters specific to this primitive.
     fn validate_finite(&self, index: usize) -> Result<(), String> {
         for (handle_index, handle) in self.handles().into_iter().enumerate() {
             handle.validate_finite(handle_index)?;
+        }
+        if let Self::CircularArc { bulge, .. } = self {
+            validate_finite(*bulge, &format!("primitive {index} circular arc bulge"))?;
         }
         if let Self::RationalQuadratic {
             start_weight,
@@ -194,6 +242,8 @@ impl CurvePrimitive {
         Ok(())
     }
 
+    /// Append plotting coordinates for finite controls. Arcs use angular subdivision.
+    /// Quadratic and cubic paths use fixed parameter steps. Singular rational samples can be absent.
     fn append_samples(&self, points: &mut Vec<[f64; 2]>, max_angle_step: f64) {
         match *self {
             Self::Line { start, end } => {
@@ -264,6 +314,7 @@ impl CurvePrimitive {
         }
     }
 
+    /// Reverse traversal, exchanging endpoint weights and cubic controls or negating arc bulge as applicable.
     fn reversed(self) -> Self {
         match self {
             Self::Line { start, end } => Self::Line {
@@ -313,6 +364,7 @@ impl CurvePrimitive {
         }
     }
 
+    /// Build the native curve from validated finite handle coordinates and the original scalar parameters.
     fn to_curve(&self) -> Result<Curve2, String> {
         match *self {
             Self::Line { start, end } => {
@@ -371,6 +423,7 @@ impl CurvePrimitive {
         }
     }
 
+    /// Project supported native control records to binary64 for editing. Retained and unsupported families require another display projection.
     fn from_curve(curve: &Curve2) -> Result<Self, String> {
         match curve.geometry() {
             Some(CurveGeometry2::Line(line)) => Ok(Self::Line {
@@ -418,6 +471,7 @@ impl CurvePrimitive {
     }
 }
 
+/// Append a plotting sample only if either coordinate differs sufficiently from the previous sample.
 fn push_sample_point(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
     if points.last().is_none_or(|last| {
         (last[0] - point[0]).abs() > DISPLAY_COORD_EPS
@@ -427,11 +481,12 @@ fn push_sample_point(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
     }
 }
 
+/// Compare both finite editor coordinates for joint dragging, independently of the outgoing bulge.
 fn same_vertex_position(first: Vertex, second: Vertex) -> bool {
-    (first.x - second.x).abs() <= DISPLAY_COORD_EPS
-        && (first.y - second.y).abs() <= DISPLAY_COORD_EPS
+    first.x == second.x && first.y == second.y
 }
 
+/// Lift the binary coordinates of a prevalidated handle into the exact scalar domain.
 fn point_from_vertex(vertex: Vertex) -> Point2 {
     Point2::new(
         real_checked(vertex.x, "curve handle x").expect("finite curve handle x"),
@@ -442,22 +497,28 @@ fn point_from_vertex(vertex: Vertex) -> Point2 {
 /// Editable finite control records with an optional retained exact path.
 ///
 /// Unedited generated previews reuse their exact path. Changing the control
-/// records authors new geometry. Serialization exports the finite editor state;
+/// records authors new geometry. Serialization exports the finite editor state. The
 /// retained exact sources remain in memory.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Polyline {
+    /// Explicit primitives in traversal order. A populated list takes precedence over legacy vertices.
     #[serde(default)]
     pub curve_data: Vec<CurvePrimitive>,
+    /// Legacy bulge vertices or sampled display points in traversal order.
     #[serde(default)]
     pub vertex_data: Vec<Vertex>,
+    /// Join the last bulge vertex to the first when authoring a closed contour.
     pub is_closed: bool,
+    /// Hole marker used when grouping editor loops into a shape.
     #[serde(default)]
     pub is_hole: bool,
+    /// Snapshot linking this in-memory display to its exact path or its display-only marker.
     #[serde(skip)]
     retained: Option<Arc<RetainedPath>>,
 }
 
 impl Polyline {
+    /// Start an open wire with no vertices, controls or retained source.
     pub const fn new() -> Self {
         Self {
             curve_data: Vec::new(),
@@ -468,6 +529,7 @@ impl Polyline {
         }
     }
 
+    /// Store ordered primitive controls and the supplied closure flag for later validation.
     pub fn from_curve_data(curve_data: Vec<CurvePrimitive>, is_closed: bool) -> Self {
         Self {
             curve_data,
@@ -478,11 +540,13 @@ impl Polyline {
         }
     }
 
+    /// Mark this loop for the hole bin without altering its traversal.
     pub fn marked_hole(mut self) -> Self {
         self.is_hole = true;
         self
     }
 
+    /// Build a closed legacy bulge loop from binary64 fixture triples.
     #[cfg(test)]
     pub fn closed(vertices: &[(f64, f64, f64)]) -> Self {
         Self {
@@ -497,18 +561,21 @@ impl Polyline {
         }
     }
 
+    /// Append one outgoing bulge vertex when using the legacy vertex representation.
     pub fn add(&mut self, x: f64, y: f64, bulge: f64) {
         if self.curve_data.is_empty() {
             self.vertex_data.push(Vertex::new(x, y, bulge));
         }
     }
 
+    /// Remove an existing legacy vertex by index. Explicit primitive handles use their own edit path.
     pub fn remove(&mut self, index: usize) {
         if self.curve_data.is_empty() && index < self.vertex_data.len() {
             self.vertex_data.remove(index);
         }
     }
 
+    /// Look up a legacy vertex or a flattened primitive handle in traversal order.
     pub fn handle(&self, index: usize) -> Option<Vertex> {
         if self.curve_data.is_empty() {
             self.vertex_data.get(index).copied()
@@ -517,6 +584,7 @@ impl Polyline {
         }
     }
 
+    /// Move a legacy vertex or an explicit primitive handle. For primitive paths, propagate the drag to handles at the same authored coordinates.
     pub fn set_handle(&mut self, index: usize, x: f64, y: f64) {
         if self.curve_data.is_empty() {
             if let Some(vertex) = self.vertex_data.get_mut(index) {
@@ -545,14 +613,17 @@ impl Polyline {
         }
     }
 
+    /// Return the stored request for a closing edge.
     pub const fn is_closed(&self) -> bool {
         self.is_closed
     }
 
+    /// Borrow legacy bulge vertices in either direction. Explicit primitive handles live separately.
     pub fn iter_vertexes(&self) -> impl DoubleEndedIterator<Item = &Vertex> {
         self.vertex_data.iter()
     }
 
+    /// Copy legacy vertices or flatten each primitive’s handles, including repeated joints.
     pub fn handles(&self) -> Vec<Vertex> {
         if self.curve_data.is_empty() {
             return self.vertex_data.clone();
@@ -563,6 +634,7 @@ impl Polyline {
             .collect()
     }
 
+    /// Pair consecutive bulge vertices and add the last-to-first edge for a closed loop with at least two vertices.
     pub fn legacy_segments(&self) -> Vec<(Vertex, Vertex)> {
         let mut segments: Vec<_> = self
             .vertex_data
@@ -578,6 +650,7 @@ impl Polyline {
         segments
     }
 
+    /// Generate binary64 plotting samples from the active editor representation. The angle step controls circular subdivision.
     pub fn sample_points(&self, max_angle_step: f64) -> Vec<[f64; 2]> {
         if !self.curve_data.is_empty() {
             let mut points = Vec::new();
@@ -602,6 +675,7 @@ impl Polyline {
         points
     }
 
+    /// Apply the polygon shoelace formula to sampled display coordinates. Open or underspecified records give zero.
     pub fn signed_area_estimate(&self) -> f64 {
         if !self.is_closed || self.handles().len() < 2 {
             return 0.0;
@@ -611,6 +685,7 @@ impl Polyline {
         signed_area_of_points(&points)
     }
 
+    /// Treat a nonnegative sampled area as counterclockwise for display, including zero-area projections.
     pub fn is_counter_clockwise(&self) -> bool {
         self.signed_area_estimate() >= 0.0
     }
@@ -633,71 +708,72 @@ impl Polyline {
         Ok(())
     }
 
+    /// Imports a connected native wire. Closed records include the closing edge.
+    /// A higher-order support requires the general path interface.
     pub fn to_curve_string(&self) -> Result<CurveString2, String> {
-        if let Some(path) = self.retained_path()? {
-            return CurveString2::try_new(retained_native_segments(path)?)
-                .map_err(|error| error.to_string());
+        if self.is_closed {
+            return self
+                .to_contour()
+                .map(|contour| contour.curve_string().clone());
         }
-        if !self.curve_data.is_empty() {
-            return self.to_sampled_polyline(0.04).to_curve_string();
+        if let Some(segments) = self.native_path_segments()? {
+            return CurveString2::try_new(segments).map_err(|error| error.to_string());
         }
-        if self.vertex_data.len() < 2 {
-            return Err("a curve string needs at least two vertices".into());
-        }
-        let vertices = self.hyper_vertices()?;
-        CurveString2::from_bulge_vertices(&vertices[..]).map_err(|e| e.to_string())
+        CurveString2::from_bulge_vertices(&self.hyper_vertices()?)
+            .map_err(|error| error.to_string())
     }
 
+    /// Requires a closed chain of exact lines and circular arcs. Bulge records
+    /// close cyclically using the outgoing bulge on the last vertex.
     pub fn to_contour(&self) -> Result<HContour, String> {
-        if let Some(path) = self.retained_path()? {
-            if !self.is_closed {
-                return Err("polyline must be closed".into());
-            }
-            return Contour2::try_new(retained_native_segments(path)?)
-                .map_err(|error| error.to_string());
-        }
-        if !self.curve_data.is_empty() {
-            return self.to_sampled_polyline(0.04).to_contour();
-        }
         if !self.is_closed {
             return Err("polyline must be closed".into());
         }
-        if self.vertex_data.len() < 2 {
-            return Err("a closed contour needs at least two vertices".into());
+        if let Some(segments) = self.native_path_segments()? {
+            return Contour2::try_new(segments).map_err(|error| error.to_string());
         }
-        let vertices = self.hyper_vertices()?;
-        Contour2::from_bulge_vertices_with_fill_rule(&vertices[..], FillRule::NonZero)
-            .map_err(|e| e.to_string())
+        Contour2::from_bulge_vertices_with_fill_rule(&self.hyper_vertices()?, FillRule::NonZero)
+            .map_err(|error| error.to_string())
     }
 
+    /// Prefer the retained source. With fresh controls, validate and build each
+    /// primitive exactly. The caller imports legacy bulge vertices on `None`.
+    fn native_path_segments(&self) -> Result<Option<Vec<Segment2>>, String> {
+        if let Some(path) = self.retained_path()? {
+            return native_path_segments(path).map(Some);
+        }
+        if self.curve_data.is_empty() {
+            return Ok(None);
+        }
+        native_path_segments(&self.to_curve_path()?).map(Some)
+    }
+
+    /// Validates the finite editor records and recovers the selected exact path.
+    /// Newly authored bulge vertices form an open or closed chain according to
+    /// the editor flag. A projection lacking an exact source cannot supply a path.
     pub fn to_curve_path(&self) -> Result<CurvePath2, String> {
         self.validate_finite()?;
         if let Some(path) = self.retained_path()? {
             return Ok(path.clone());
         }
-        let curves = if self.curve_data.is_empty() {
-            self.to_contour()?
-                .segments()
-                .iter()
-                .map(|segment| match segment {
-                    Segment2::Line(line) => Curve2::from(line.clone()),
-                    Segment2::Arc(arc) => Curve2::from(arc.clone()),
-                })
-                .collect()
-        } else {
-            self.curve_data
-                .iter()
-                .map(CurvePrimitive::to_curve)
-                .collect::<Result<Vec<_>, _>>()?
-        };
+        if self.curve_data.is_empty() {
+            return path_from_segments(self.to_curve_string()?.segments());
+        }
+        let curves = self
+            .curve_data
+            .iter()
+            .map(CurvePrimitive::to_curve)
+            .collect::<Result<Vec<_>, _>>()?;
         CurvePath2::try_new(curves).map_err(|error| error.to_string())
     }
 
+    /// Return the first loop of the display offset, if any, for the rendering fixtures.
     #[cfg(test)]
     pub fn offset_for_display(&self, distance: f64) -> Result<Option<Self>, String> {
         Ok(self.offsets_for_display(distance)?.into_iter().next())
     }
 
+    /// Use a binary64 Geo buffer for an available closed polygon projection, otherwise request the kernel region offset.
     pub fn offsets_for_display(&self, distance: f64) -> Result<Vec<Self>, String> {
         self.validate_finite()?;
         validate_finite(distance, "offset distance")?;
@@ -711,29 +787,43 @@ impl Polyline {
         self.hypercurve_offset(distance)
     }
 
+    /// Project the exact round offset of a closed loop for display.
     pub fn hypercurve_offset(&self, distance: f64) -> Result<Vec<Self>, String> {
-        if self.is_closed {
-            let path = self.to_curve_path()?;
-            let filled_distance = real_checked(
-                left_offset_buffer_distance(self, distance),
-                "offset distance",
-            )?;
-            let offset = preview(|| {
-                let source = CurveRegion2::try_from_boundary_paths(
-                    std::slice::from_ref(&path),
-                    FillRule::NonZero,
-                )?;
-                source.offset(filled_distance.clone(), &OffsetCornerStyle2::Round)
-            })
-            .map_err(|error| error.to_string())?;
-            Ok(Shape::from_curve_region(&offset)?
-                .map(Shape::into_polylines)
-                .unwrap_or_default())
-        } else {
-            Err("filled-region offset requires a closed shape; use Outline for an open path".into())
-        }
+        required_display_loops(Shape::from_curve_region(
+            &self.left_offset_region(distance)?,
+        )?)
     }
 
+    /// Interpret the distance to the left of the exact source traversal. A
+    /// positive region offset grows material, so counterclockwise traversal
+    /// reverses the sign. A zero offset needs no orientation decision.
+    fn left_offset_region(&self, distance: f64) -> Result<CurveRegion2, String> {
+        if !self.is_closed {
+            return Err(
+                "filled-region offset requires a closed shape; use Outline for an open path".into(),
+            );
+        }
+        let path = self.to_curve_path()?;
+        let mut filled_distance = real_checked(distance, "offset distance")?;
+        if distance != 0.0
+            && retained::loop_is_counterclockwise(Some(&path), || {
+                path.boundary_loop()?.signed_area()
+            })?
+            .ok_or_else(|| "the source loop orientation is unresolved".to_owned())?
+        {
+            filled_distance = -filled_distance;
+        }
+        preview(|| {
+            let source = CurveRegion2::try_from_boundary_paths(
+                std::slice::from_ref(&path),
+                FillRule::NonZero,
+            )?;
+            source.offset(filled_distance.clone(), &OffsetCornerStyle2::Round)
+        })
+        .map_err(|error| error.to_string())
+    }
+
+    /// Stroke an open or closed exact path with a round join and the requested cap, then project its boundary.
     pub fn outline(&self, distance: f64, cap: OffsetCap) -> Result<Vec<Self>, String> {
         let path = self.to_curve_path()?;
         let distance = real_checked(distance, "outline distance")?;
@@ -741,11 +831,10 @@ impl Polyline {
             CurveRegion2::stroke_path(&path, distance.clone(), &OffsetCornerStyle2::Round, cap)
         })
         .map_err(|error| error.to_string())?;
-        Ok(Shape::from_curve_region(&outline)?
-            .map(Shape::into_polylines)
-            .unwrap_or_default())
+        required_display_loops(Shape::from_curve_region(&outline)?)
     }
 
+    /// Offset each native segment to its traversal left. Propagate a failed edge before publishing the raw preview.
     pub fn raw_offset_segments(&self, distance: f64) -> Result<Vec<Self>, String> {
         let distance = real_checked(distance, "offset distance")?;
         let segments = if self.is_closed {
@@ -755,17 +844,17 @@ impl Polyline {
         };
         let mut out = Vec::new();
         for segment in segments {
-            match preview(|| crate::geometry::classified(segment.offset_left(distance.clone())))
-                .map_err(|e| e.to_string())?
-            {
-                Classification::Decided(offset) => out.push(Self::from_segments(&[offset], false)),
-                Classification::Uncertain(_) => {}
-            }
+            let offset = preview(|| segment.offset_left(distance.clone()))
+                .map_err(|error| error.to_string())?;
+            out.push(Self::from_segments(&[offset], false)?);
         }
         Ok(out)
     }
 
-    pub fn from_segments(segments: &[HSegment], closed: bool) -> Self {
+    /// Projects native edges to editable bulge vertices and keeps their exact path
+    /// for reuse. An empty or disconnected sequence fails path construction.
+    pub fn from_segments(segments: &[HSegment], closed: bool) -> Result<Self, String> {
+        let path = path_from_segments(segments)?;
         let mut vertices = Vec::new();
         for segment in segments {
             vertices.push(vertex_for_segment_start(segment));
@@ -774,15 +863,19 @@ impl Polyline {
             let (x, y) = hpoint_xy(last.end());
             vertices.push(Vertex::new(x, y, 0.0));
         }
-        Self {
+        let mut display = Self {
             curve_data: Vec::new(),
             vertex_data: vertices,
             is_closed: closed,
             is_hole: false,
             retained: None,
-        }
+        };
+        display.retain_path(Some(path));
+        Ok(display)
     }
 
+    /// Project supported native controls and retain the original path for later operations.
+    /// The caller supplies the display closure flag.
     pub fn from_curve_path(path: &CurvePath2, closed: bool) -> Result<Self, String> {
         let curve_data = path
             .curves()
@@ -800,7 +893,17 @@ impl Polyline {
         Ok(display)
     }
 
-    fn to_sampled_polyline(&self, max_angle_step: f64) -> Self {
+    /// Sample for display and bind the new vertex records to the unsampled path.
+    /// If the source has no reusable path, the sampled copy remains display-only.
+    fn to_sampled_polyline(&self, max_angle_step: f64) -> Result<Self, String> {
+        let source = match self
+            .retained
+            .as_ref()
+            .and_then(|snapshot| snapshot.source_for(self))
+        {
+            Some(source) => source.clone(),
+            None => Some(self.to_curve_path()?),
+        };
         let mut display = Self {
             curve_data: Vec::new(),
             vertex_data: self
@@ -812,16 +915,11 @@ impl Polyline {
             is_hole: self.is_hole,
             retained: None,
         };
-        if let Some(source) = self
-            .retained
-            .as_ref()
-            .and_then(|source| source.source_for(self))
-        {
-            display.retain_path(source.clone());
-        }
-        display
+        display.retain_path(source);
+        Ok(display)
     }
 
+    /// Validate and lift each legacy vertex and outgoing bulge in source order.
     fn hyper_vertices(&self) -> Result<Vec<BulgeVertex2>, String> {
         self.vertex_data
             .iter()
@@ -859,12 +957,16 @@ impl IndexMut<usize> for Polyline {
 /// loop roles change. Segmented display preserves that same source.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Shape {
+    /// Loops assigned the material role when the region is rebuilt.
     pub materials: Vec<Polyline>,
+    /// Loops assigned the hole role when the region is rebuilt.
     pub holes: Vec<Polyline>,
+    /// Snapshot linking both ordered role lists to the original exact region.
     #[serde(skip)]
     retained: Option<Arc<RetainedRegion>>,
 }
 
+/// Build the translated and uniformly scaled mixed line, arc, quadratic, cubic and rational demo contour.
 pub fn curve_showcase_contour(origin_x: f64, origin_y: f64, scale: f64) -> Polyline {
     let a = demo_vertex(origin_x, origin_y, scale, -3.0, -1.0, 0.0);
     let b = demo_vertex(origin_x, origin_y, scale, -1.9, -1.25, 0.0);
@@ -910,6 +1012,7 @@ pub fn curve_showcase_contour(origin_x: f64, origin_y: f64, scale: f64) -> Polyl
     )
 }
 
+/// Build the upper clipping operand with a cubic upper edge and three straight sides.
 pub fn curve_boolean_clip_contour(origin_x: f64, origin_y: f64, scale: f64) -> Polyline {
     let lower_left = demo_vertex(origin_x, origin_y, scale, -1.0, 0.9, 0.0);
     let lower_right = demo_vertex(origin_x, origin_y, scale, 1.0, 0.9, 0.0);
@@ -940,6 +1043,7 @@ pub fn curve_boolean_clip_contour(origin_x: f64, origin_y: f64, scale: f64) -> P
     )
 }
 
+/// Build the wide lower clipping operand with a cubic bottom and three straight sides.
 pub fn curve_boolean_lower_clip_contour(origin_x: f64, origin_y: f64, scale: f64) -> Polyline {
     let lower_left = demo_vertex(origin_x, origin_y, scale, -4.0, -3.0, 0.0);
     let lower_right = demo_vertex(origin_x, origin_y, scale, 4.0, -3.0, 0.0);
@@ -970,6 +1074,7 @@ pub fn curve_boolean_lower_clip_contour(origin_x: f64, origin_y: f64, scale: f64
     )
 }
 
+/// Assemble the mixed-family scene, including its explicitly marked hole loops.
 pub fn curve_showcase_polylines(origin_x: f64, origin_y: f64, scale: f64) -> Vec<Polyline> {
     vec![
         curve_showcase_contour(origin_x, origin_y, scale),
@@ -1004,6 +1109,7 @@ pub fn curve_showcase_polylines(origin_x: f64, origin_y: f64, scale: f64) -> Vec
 }
 
 impl Shape {
+    /// Assign every supplied loop to the material bin without reconstructing a region.
     pub fn from_materials(materials: Vec<Polyline>) -> Self {
         Self {
             materials,
@@ -1012,6 +1118,7 @@ impl Shape {
         }
     }
 
+    /// Skip loops with fewer than two handles, honor explicit hole markers, and bin other loops by sampled orientation.
     pub fn from_polylines(polylines: Vec<Polyline>) -> Self {
         let mut materials = Vec::new();
         let mut holes = Vec::new();
@@ -1034,6 +1141,7 @@ impl Shape {
         }
     }
 
+    /// Check both role lists and include the loop index in any invalid-coordinate diagnostic.
     pub fn validate_finite(&self) -> Result<(), String> {
         for (index, material) in self.materials.iter().enumerate() {
             material
@@ -1047,6 +1155,7 @@ impl Shape {
         Ok(())
     }
 
+    /// Build exact regions, apply the chosen regularized operation and project its result. On failure, report available blocking loop and fragment indices.
     pub fn boolean(&self, other: &Self, op: BooleanMode) -> Result<Option<Self>, String> {
         self.validate_finite()?;
         other.validate_finite()?;
@@ -1103,26 +1212,30 @@ impl Shape {
         Self::from_curve_region(&result)
     }
 
+    /// Buffer the sampled Geo multipolygon by the negated UI distance and return finite display loops.
     pub fn offset_once(&self, distance: f64) -> Self {
         shape_from_geo(&shape_to_geo(self).buffer(-distance))
     }
 
+    /// Consume the shape in material-then-hole order. Returned loops keep their individual path snapshots.
     pub fn into_polylines(self) -> Vec<Polyline> {
         self.materials.into_iter().chain(self.holes).collect()
     }
 
-    pub fn segmented_for_display(&self) -> Self {
+    /// Sample each loop while retaining its exact source or display-only marker.
+    /// Invalid edits fail before any new shape is published.
+    pub fn segmented_for_display(&self) -> Result<Self, String> {
         let mut display = Self {
             materials: self
                 .materials
                 .iter()
                 .map(|polyline| polyline.to_sampled_polyline(0.04))
-                .collect(),
+                .collect::<Result<_, _>>()?,
             holes: self
                 .holes
                 .iter()
                 .map(|polyline| polyline.to_sampled_polyline(0.04))
-                .collect(),
+                .collect::<Result<_, _>>()?,
             retained: None,
         };
         if let Some(source) = self
@@ -1132,18 +1245,24 @@ impl Shape {
         {
             display.retain_region(source.clone());
         }
-        display
+        Ok(display)
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// Regularized set operation selected by the editor.
 pub enum BooleanMode {
+    /// Material in either operand.
     Union,
+    /// Material common to both operands.
     Intersection,
+    /// Material of the first operand outside the second.
     Difference,
+    /// Material belonging to exactly one operand.
     Xor,
 }
 
+/// Run with the fixed strict demo preview settings and their curve-local display tolerances.
 fn preview<T>(evaluate: impl FnOnce() -> T) -> T {
     // The test article is an interactive rendering boundary, so it uses
     // explicit preview options for curve-local display tolerances. The
@@ -1155,6 +1274,14 @@ fn preview<T>(evaluate: impl FnOnce() -> T) -> T {
         .evaluate(evaluate)
 }
 
+/// Extract the loops of a region requested for display by an offset or stroke.
+fn required_display_loops(shape: Option<Shape>) -> Result<Vec<Polyline>, String> {
+    shape
+        .map(Shape::into_polylines)
+        .ok_or_else(|| "the exact region has no resolved boundary display".to_owned())
+}
+
+/// Treat the two loops as individual material regions and project the selected Boolean result.
 pub fn boolean_polylines(
     first: &Polyline,
     second: &Polyline,
@@ -1164,6 +1291,7 @@ pub fn boolean_polylines(
         .boolean(&Shape::from_materials(vec![second.clone()]), op)
 }
 
+/// Obtain native contour intersection events and convert their coordinates to a display overlay.
 pub fn contour_intersections(
     first: &Polyline,
     second: &Polyline,
@@ -1171,6 +1299,13 @@ pub fn contour_intersections(
     let first = first.to_contour()?;
     let second = second.to_contour()?;
     let events = preview(|| first.intersect_contour(&second)).map_err(|e| e.to_string())?;
+    display_intersection_events(&events)
+}
+
+/// Project point coordinates and retain exact overlap segments in scan order.
+fn display_intersection_events(
+    events: &ContourIntersectionSet,
+) -> Result<(Vec<[f64; 2]>, Vec<Polyline>), String> {
     let mut points = Vec::new();
     let mut overlaps = Vec::new();
     for event in events.events() {
@@ -1180,14 +1315,20 @@ pub fn contour_intersections(
                 overlaps.push(Polyline::from_segments(
                     std::slice::from_ref(&overlap.segment),
                     false,
+                )?);
+            }
+            ContourIntersection::Uncertain(event) => {
+                return Err(format!(
+                    "intersection of segments {} and {} is unresolved: {:?}",
+                    event.a_segment_index, event.b_segment_index, event.reason
                 ));
             }
-            ContourIntersection::Uncertain(_) => {}
         }
     }
     Ok((points, overlaps))
 }
 
+/// Split native contours at pair and self events, then retain the visible fragments for each operand.
 pub fn contour_slices(
     first: &Polyline,
     second: &Polyline,
@@ -1199,22 +1340,23 @@ pub fn contour_slices(
     let first_fragments = split_contour_for_slices(&first_contour, &events, ContourOperand::First)?;
     let second_fragments =
         split_contour_for_slices(&second_contour, &events, ContourOperand::Second)?;
+    let display_fragments = |fragments: &ContourFragmentSet| -> Result<Vec<Polyline>, String> {
+        let mut visible = Vec::new();
+        for fragment in fragments.fragments() {
+            let wire = Polyline::from_segments(std::slice::from_ref(&fragment.segment), false)?;
+            if display_slice_is_non_degenerate(&wire) {
+                visible.push(wire);
+            }
+        }
+        Ok(visible)
+    };
     Ok((
-        first_fragments
-            .fragments()
-            .iter()
-            .map(|fragment| Polyline::from_segments(std::slice::from_ref(&fragment.segment), false))
-            .filter(display_slice_is_non_degenerate)
-            .collect(),
-        second_fragments
-            .fragments()
-            .iter()
-            .map(|fragment| Polyline::from_segments(std::slice::from_ref(&fragment.segment), false))
-            .filter(display_slice_is_non_degenerate)
-            .collect(),
+        display_fragments(&first_fragments)?,
+        display_fragments(&second_fragments)?,
     ))
 }
 
+/// Keep a fragment when a pair of consecutive samples spans a visible distance along either axis.
 fn display_slice_is_non_degenerate(slice: &Polyline) -> bool {
     let points = slice.sample_points(0.03);
     points.len() >= 2
@@ -1224,6 +1366,7 @@ fn display_slice_is_non_degenerate(slice: &Polyline) -> bool {
         })
 }
 
+/// Merge pair and self markers for one operand. An ordinary geometric decline falls back to its original unsplit edges for plotting.
 fn split_contour_for_slices(
     contour: &HContour,
     pair_events: &ContourIntersectionSet,
@@ -1262,6 +1405,7 @@ fn split_contour_for_slices(
     })
 }
 
+/// Wrap each unsplit edge with its source index, exact endpoints and full unit parameter range.
 fn source_contour_fragments(contour: &HContour) -> Result<ContourFragmentSet, String> {
     ContourFragmentSet::new(
         contour
@@ -1285,6 +1429,7 @@ fn source_contour_fragments(contour: &HContour) -> Result<ContourFragmentSet, St
     .map_err(|error| error.to_string())
 }
 
+/// Compute a cyclic shoelace area for display samples. Fewer than three points give zero.
 fn signed_area_of_points(points: &[[f64; 2]]) -> f64 {
     if points.len() < 3 {
         return 0.0;
@@ -1299,6 +1444,7 @@ fn signed_area_of_points(points: &[[f64; 2]]) -> f64 {
     0.5 * twice_area
 }
 
+/// Compute a binary64 shoelace area for a Geo ring before applying the display area threshold.
 fn signed_area_of_coords(coords: &[Coord<f64>]) -> f64 {
     if coords.len() < 3 {
         return 0.0;
@@ -1313,6 +1459,7 @@ fn signed_area_of_coords(coords: &[Coord<f64>]) -> f64 {
     0.5 * twice_area
 }
 
+/// Union sampled material polygons and subtract sampled hole polygons. Loops without a drawable ring are skipped.
 fn shape_to_geo(shape: &Shape) -> MultiPolygon<f64> {
     let mut region = MultiPolygon(Vec::new());
 
@@ -1337,6 +1484,7 @@ fn shape_to_geo(shape: &Shape) -> MultiPolygon<f64> {
     region
 }
 
+/// Map a traversal-left distance to the buffer convention using the displayed orientation.
 fn left_offset_buffer_distance(polyline: &Polyline, distance: f64) -> f64 {
     if polyline.is_counter_clockwise() {
         -distance
@@ -1345,6 +1493,7 @@ fn left_offset_buffer_distance(polyline: &Polyline, distance: f64) -> f64 {
     }
 }
 
+/// Sample a path at the Geo angle step and build an exterior-only polygon if a ring can be closed.
 fn polyline_to_geo_polygon(polyline: &Polyline) -> Option<Polygon<f64>> {
     let mut coords: Vec<_> = polyline
         .sample_points(SAMPLE_ANGLE_STEP_FOR_GEO)
@@ -1358,6 +1507,7 @@ fn polyline_to_geo_polygon(polyline: &Polyline) -> Option<Polygon<f64>> {
     Some(Polygon::new(LineString::new(coords), Vec::new()))
 }
 
+/// Project accepted exterior and interior rings into separate display bins with straight edges.
 fn shape_from_geo(polygons: &MultiPolygon<f64>) -> Shape {
     let mut materials = Vec::new();
     let mut holes = Vec::new();
@@ -1378,6 +1528,7 @@ fn shape_from_geo(polygons: &MultiPolygon<f64>) -> Shape {
     }
 }
 
+/// Remove duplicate closure and sanitize sampled vertices. Discard visibly degenerate rings before making a closed line loop.
 fn polyline_from_geo_ring(ring: &LineString<f64>) -> Option<Polyline> {
     let mut coords = ring.0.clone();
     if coords.len() > 1 && coords.first() == coords.last() {
@@ -1402,6 +1553,7 @@ fn polyline_from_geo_ring(ring: &LineString<f64>) -> Option<Polyline> {
     })
 }
 
+/// Repeatedly remove near-duplicate or nearly collinear neighbors using the display thresholds.
 fn sanitize_geo_ring_coords(coords: &mut Vec<Coord<f64>>) {
     coords.dedup_by(|a, b| coords_nearly_same(*a, *b));
     if coords.len() > 1 && coords_nearly_same(coords[0], *coords.last().unwrap()) {
@@ -1429,11 +1581,13 @@ fn sanitize_geo_ring_coords(coords: &mut Vec<Coord<f64>>) {
     }
 }
 
+/// Compare the two Geo coordinates componentwise against the display distance threshold.
 fn coords_nearly_same(first: Coord<f64>, second: Coord<f64>) -> bool {
     (first.x - second.x).abs() <= DISPLAY_COORD_EPS
         && (first.y - second.y).abs() <= DISPLAY_COORD_EPS
 }
 
+/// Compare the absolute 2D cross product with a tolerance scaled by the adjacent edge lengths.
 fn coords_nearly_collinear(previous: Coord<f64>, current: Coord<f64>, next: Coord<f64>) -> bool {
     let abx = current.x - previous.x;
     let aby = current.y - previous.y;
@@ -1444,6 +1598,7 @@ fn coords_nearly_collinear(previous: Coord<f64>, current: Coord<f64>, next: Coor
     cross.abs() <= DISPLAY_COORD_EPS * scale
 }
 
+/// Append the first coordinate when needed and require at least four entries including closure.
 fn close_geo_ring(coords: &mut Vec<Coord<f64>>) -> Option<()> {
     if coords.len() < 3 {
         return None;
@@ -1455,8 +1610,10 @@ fn close_geo_ring(coords: &mut Vec<Coord<f64>>) -> Option<()> {
     if coords.len() < 4 { None } else { Some(()) }
 }
 
+/// Nominal circular sampling angle in radians for the Geo polygon preview.
 const SAMPLE_ANGLE_STEP_FOR_GEO: f64 = 0.04;
 
+/// Convert a finite binary64 input to its exact binary rational value and label validation errors.
 fn real_checked(value: f64, label: &str) -> Result<HReal, String> {
     // UI/editor coordinates are accepted only as finite edge values and are
     // lifted to the exact binary rational represented by the `f64`.
@@ -1464,6 +1621,7 @@ fn real_checked(value: f64, label: &str) -> Result<HReal, String> {
     HReal::try_from(value).map_err(|_| format!("{label} could not be lifted exactly"))
 }
 
+/// Reject nonfinite primitive values with the supplied field label.
 fn validate_finite(value: f64, label: &str) -> Result<(), String> {
     if value.is_finite() {
         Ok(())
@@ -1472,25 +1630,30 @@ fn validate_finite(value: f64, label: &str) -> Result<(), String> {
     }
 }
 
+/// Project an exact point to a pair of binary64 plot coordinates.
 fn hpoint_array(point: &HPoint) -> [f64; 2] {
     let (x, y) = hpoint_xy(point);
     [x, y]
 }
 
+/// Project the two scalar coordinates independently for the editor.
 fn hpoint_xy(point: &HPoint) -> (f64, f64) {
     (real_to_f64(point.x()), real_to_f64(point.y()))
 }
 
+/// Request a lossy primitive display coordinate, falling back to the scalar conversion when necessary.
 fn real_to_f64(value: &HReal) -> f64 {
     value
         .to_f64_lossy()
         .unwrap_or_else(|| f64::from(value.clone()))
 }
 
+/// Scale and translate a fixture coordinate while preserving its outgoing bulge.
 fn demo_vertex(origin_x: f64, origin_y: f64, scale: f64, x: f64, y: f64, bulge: f64) -> Vertex {
     Vertex::new(origin_x + x * scale, origin_y + y * scale, bulge)
 }
 
+/// Close a quadratic cap with three lines and choose its displayed traversal.
 fn quadratic_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polyline {
     let a = demo_vertex(origin_x, origin_y, scale, -1.0, 0.0, 0.0);
     let b = demo_vertex(origin_x, origin_y, scale, 1.0, 0.0, 0.0);
@@ -1511,6 +1674,7 @@ fn quadratic_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polyli
     )
 }
 
+/// Build a two-cubic closed lens in the requested displayed orientation.
 fn cubic_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polyline {
     let a = demo_vertex(origin_x, origin_y, scale, -1.0, -0.1, 0.0);
     let b = demo_vertex(origin_x, origin_y, scale, 1.0, 0.12, 0.0);
@@ -1533,6 +1697,7 @@ fn cubic_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polyline {
     )
 }
 
+/// Build a rational cap with middle weight 0.34 and close it with three straight edges.
 fn rational_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polyline {
     let a = demo_vertex(origin_x, origin_y, scale, -1.0, -0.05, 0.0);
     let b = demo_vertex(origin_x, origin_y, scale, 1.0, -0.05, 0.0);
@@ -1556,6 +1721,7 @@ fn rational_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polylin
     )
 }
 
+/// Join two equal-bulge arcs and orient the closed lens for the demo.
 fn circular_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polyline {
     let a = demo_vertex(origin_x, origin_y, scale, -0.9, 0.0, 0.0);
     let b = demo_vertex(origin_x, origin_y, scale, 0.9, 0.0, 0.0);
@@ -1576,6 +1742,7 @@ fn circular_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polylin
     )
 }
 
+/// Evaluate both endpoints and evenly spaced binary64 parameter steps of a quadratic for display. Requires a positive step count.
 fn sample_quadratic_vertices(curve: &QuadraticBezier2, steps: usize) -> Vec<Vertex> {
     (0..=steps)
         .map(|index| curve.point_at(Real::try_from(index as f64 / steps as f64).unwrap()))
@@ -1583,6 +1750,7 @@ fn sample_quadratic_vertices(curve: &QuadraticBezier2, steps: usize) -> Vec<Vert
         .collect()
 }
 
+/// Evaluate a cubic at both endpoints and uniform binary64 parameter steps. Requires a positive step count.
 fn sample_cubic_vertices(curve: &CubicBezier2, steps: usize) -> Vec<Vertex> {
     (0..=steps)
         .map(|index| curve.point_at(Real::try_from(index as f64 / steps as f64).unwrap()))
@@ -1590,6 +1758,7 @@ fn sample_cubic_vertices(curve: &CubicBezier2, steps: usize) -> Vec<Vertex> {
         .collect()
 }
 
+/// Project successful evaluations at equally spaced binary64 parameters, skipping rejected evaluations. Requires a positive step count.
 fn sample_rational_quadratic_vertices(
     curve: &RationalQuadraticBezier2,
     steps: usize,
@@ -1604,11 +1773,13 @@ fn sample_rational_quadratic_vertices(
         .collect()
 }
 
+/// Round the two coordinates for the editor and set the outgoing bulge to zero.
 fn vertex_from_point(point: Point2) -> Vertex {
     let (x, y) = hpoint_xy(&point);
     Vertex::new(x, y, 0.0)
 }
 
+/// Build a closed primitive loop, reversing it if the sampled orientation differs from the requested display direction.
 fn oriented_curve_data(mut curve_data: Vec<CurvePrimitive>, ccw: bool) -> Polyline {
     let polyline = Polyline::from_curve_data(curve_data.clone(), true);
     if polyline.is_counter_clockwise() != ccw {
@@ -1617,6 +1788,7 @@ fn oriented_curve_data(mut curve_data: Vec<CurvePrimitive>, ccw: bool) -> Polyli
     Polyline::from_curve_data(curve_data, true)
 }
 
+/// Reverse primitive order and each primitive’s traversal.
 fn reverse_curve_data(curve_data: Vec<CurvePrimitive>) -> Vec<CurvePrimitive> {
     curve_data
         .into_iter()
@@ -1625,6 +1797,7 @@ fn reverse_curve_data(curve_data: Vec<CurvePrimitive>) -> Vec<CurvePrimitive> {
         .collect()
 }
 
+/// Project the start of a native edge, retaining its displayed outgoing bulge for circular arcs.
 fn vertex_for_segment_start(segment: &HSegment) -> Vertex {
     match segment {
         Segment2::Line(line) => {
@@ -1638,6 +1811,7 @@ fn vertex_for_segment_start(segment: &HSegment) -> Vertex {
     }
 }
 
+/// Project the retained bulge when available. Otherwise estimate the signed quarter-sweep tangent from the displayed center and endpoints.
 fn bulge_for_arc(arc: &hypercurve::CircularArc2) -> f64 {
     if let Some(bulge) = arc.bulge() {
         return real_to_f64(bulge);
@@ -1663,6 +1837,7 @@ fn bulge_for_arc(arc: &hypercurve::CircularArc2) -> f64 {
     (sweep / 4.0).tan()
 }
 
+/// Append the end of a displayed line or sample a bulge arc using a bounded angular subdivision.
 fn append_segment_samples(
     points: &mut Vec<[f64; 2]>,
     start: Vertex,
@@ -1691,6 +1866,7 @@ fn append_segment_samples(
     }
 }
 
+/// Estimate a circular center from the chord and bulge, treating sufficiently small displayed bulges as straight.
 fn arc_center_from_bulge(start: Vertex, end: Vertex) -> Option<(f64, f64)> {
     let b = start.bulge;
     if b.abs() < 1e-12 {
@@ -1705,14 +1881,16 @@ fn arc_center_from_bulge(start: Vertex, end: Vertex) -> Option<(f64, f64)> {
     ))
 }
 
-/// Keeps an exact Hypercurve query's undecided predicate as
-/// `Classification::Uncertain`, so the UI can fall back to another view.
+/// Permit another view when a geometric predicate declines. Preserve resource
+/// refusals with their original operation and any participating curve families.
 pub(crate) fn classified<T>(
     result: hypercurve::ExactCurveResult<T>,
 ) -> Result<Classification<T>, hypercurve::ExactCurveError> {
     match result {
         Ok(value) => Ok(Classification::Decided(value)),
-        Err(hypercurve::ExactCurveError::Blocked(blocker)) => {
+        Err(hypercurve::ExactCurveError::Blocked(blocker))
+            if !blocker.reason().is_resource_failure() =>
+        {
             Ok(Classification::Uncertain(blocker.reason()))
         }
         Err(error) => Err(error),
@@ -1721,13 +1899,17 @@ pub(crate) fn classified<T>(
 
 #[cfg(test)]
 mod tests {
+    //! Native contour splitting and finite rendering checks for clipped offsets and slice overlays.
     use proptest::prelude::*;
 
     use super::*;
 
+    /// Angular sampling step in radians for display-fragment checks.
     const SAMPLE_STEP: f64 = 0.03;
+    /// Coordinate and determinant tolerance for the sampled linework oracle.
     const GEOM_EPS: f64 = 1e-7;
 
+    /// Check a unit offset of the default bulge outline produces at least one simple plotted loop.
     #[test]
     fn display_offset_clips_default_article_shape() {
         let source = default_article_polyline();
@@ -1736,6 +1918,7 @@ mod tests {
         assert_valid_offset_set(&source.offsets_for_display(1.0).unwrap(), true);
     }
 
+    /// A nonadjacent self-intersection splits the first contour into nine visible edges. The second contributes four.
     #[test]
     fn contour_slices_include_nonadjacent_line_arc_self_intersections() {
         let first = Polyline::closed(&[
@@ -1760,6 +1943,7 @@ mod tests {
         assert_eq!(second_slices.len(), 4);
     }
 
+    /// An adjacent arc and line cross away from their joint. The overlay must show six pieces on the first contour and four on the second.
     #[test]
     fn contour_slices_include_adjacent_line_arc_crossings_beyond_shared_endpoint() {
         let first = Polyline::closed(&[
@@ -1781,6 +1965,7 @@ mod tests {
         assert_eq!(second_slices.len(), 4);
     }
 
+    /// Check both mirrored nine-band operands yield visible open fragments.
     #[test]
     fn contour_slices_handle_dense_multipolygon_style_linework() {
         let first = alternating_band_polyline(9, 0.0, 0.0, 1.0);
@@ -1792,6 +1977,7 @@ mod tests {
         assert_valid_slice_set(&second_slices, true);
     }
 
+    /// Reproduce a dense mixed-event radial fixture and require drawable fragments for both operands.
     #[test]
     fn contour_slices_keep_display_fragments_for_many_line_arc_events() {
         let first = radial_polyline_with_transform(
@@ -1857,6 +2043,7 @@ mod tests {
         assert_valid_slice_set(&second_slices, true);
     }
 
+    /// Check that a retained radial fixture with arc self-events yields nonempty visible slice sets.
     #[test]
     fn contour_slices_keep_display_fragments_for_self_arc_events() {
         let first = radial_polyline_with_transform(
@@ -1922,6 +2109,7 @@ mod tests {
         assert_valid_slice_set(&second_slices, true);
     }
 
+    /// Replay the small arc-triangle fixture with competing split markers and require drawable pieces on each operand.
     #[test]
     fn contour_slices_keep_display_fragments_for_small_arc_triangle() {
         let first = radial_polyline_with_transform(
@@ -1987,6 +2175,7 @@ mod tests {
         assert_valid_slice_set(&second_slices, true);
     }
 
+    /// Check the display buffer on convex corners from 8° through 172° at distance 0.35.
     #[test]
     fn clipped_offsets_handle_convex_line_line_corners_across_angles() {
         for degrees in [8.0_f64, 15.0, 30.0, 60.0, 90.0, 120.0, 150.0, 172.0] {
@@ -2001,6 +2190,7 @@ mod tests {
         }
     }
 
+    /// Vary the width of a reflex corner and check all surviving display loops at offset 0.8, including complete collapse.
     #[test]
     fn clipped_offsets_handle_reflex_line_line_corners_across_angles() {
         for width in [0.35_f64, 0.75, 1.5, 3.0, 5.0] {
@@ -2018,6 +2208,7 @@ mod tests {
         }
     }
 
+    /// Check both signs of a 0.75-unit buffer on mixed line and arc fixtures.
     #[test]
     fn clipped_offsets_handle_line_arc_corners() {
         let cases = [
@@ -2042,6 +2233,7 @@ mod tests {
         }
     }
 
+    /// Check both signs of a quarter-unit display offset on adjacent arc fixtures.
     #[test]
     fn clipped_offsets_handle_arc_arc_corners() {
         let cases = [
@@ -2065,6 +2257,7 @@ mod tests {
         }
     }
 
+    /// Buffer an outer square with a square hole, requiring surviving material and validating any remaining holes.
     #[test]
     fn shape_offset_clips_between_nearby_loops() {
         let shape = Shape::from_polylines(vec![
@@ -2087,6 +2280,7 @@ mod tests {
         assert_valid_offset_set(&offset.holes, false);
     }
 
+    /// A NaN vertex must report a finite-coordinate diagnostic for contour import, offset and Boolean construction.
     #[test]
     fn non_finite_ui_values_are_reported_before_exact_lifting() {
         let invalid = Polyline::closed(&[(0.0, 0.0, 0.0), (f64::NAN, 0.0, 0.0), (1.0, 1.0, 0.0)]);
@@ -2114,6 +2308,7 @@ mod tests {
             ..ProptestConfig::default()
         })]
 
+        /// Generate radial rings with straight and bulged edges. Validate every surviving display buffer loop.
         #[test]
         fn clipped_offset_fuzzes_line_line_line_arc_and_arc_arc_corners(
             vertex_count in 3_usize..10,
@@ -2127,6 +2322,7 @@ mod tests {
             assert_valid_offset_set(&offsets, false);
         }
 
+        /// Vary the skew and translation of opposing bands, requiring visible slice fragments on both contours.
         #[test]
         fn contour_slices_fuzz_dense_intersection_sets(
             bands in 4_usize..14,
@@ -2144,6 +2340,7 @@ mod tests {
             assert_valid_slice_set(&second_slices, true);
         }
 
+        /// Vary radii, bulges and transforms. A pair or self event requires a nonempty overlay on both operands.
         #[test]
         fn contour_slices_fuzz_arc_heavy_display_state(
             vertex_count in 3_usize..12,
@@ -2180,6 +2377,7 @@ mod tests {
         }
     }
 
+    /// Recreate the default closed line-and-arc article outline as legacy editor vertices.
     fn default_article_polyline() -> Polyline {
         Polyline::closed(&[
             (10.0, 10.0, -0.5),
@@ -2193,6 +2391,7 @@ mod tests {
         ])
     }
 
+    /// Build the radial generator at its default translation and angular phase.
     fn radial_fuzz_polyline(
         vertex_count: usize,
         radius_scale: &[f64],
@@ -2201,6 +2400,7 @@ mod tests {
         radial_polyline_with_transform(vertex_count, radius_scale, bulge_values, 0.0, 0.0, 0.0)
     }
 
+    /// Place vertices at equal angular steps with independently scaled radii. Every fourth edge is straight. The others use the supplied bulges.
     fn radial_polyline_with_transform(
         vertex_count: usize,
         radius_scale: &[f64],
@@ -2225,6 +2425,7 @@ mod tests {
         Polyline::closed(&vertices)
     }
 
+    /// Check for any cross-contour or self event that would require the fixture to display pieces.
     fn contour_has_slice_events(first: &Polyline, second: &Polyline) -> Result<bool, String> {
         let first = first.to_contour()?;
         let second = second.to_contour()?;
@@ -2239,6 +2440,7 @@ mod tests {
                 .is_empty())
     }
 
+    /// Build a closed zigzag band contour with alternating upper and lower vertices and the supplied skew.
     fn alternating_band_polyline(
         bands: usize,
         skew: f64,
@@ -2262,6 +2464,7 @@ mod tests {
         Polyline::closed(&vertices)
     }
 
+    /// Check each open fragment has usable endpoints and visible sampled extent. Optionally require at least one fragment.
     fn assert_valid_slice_set(slices: &[Polyline], require_non_empty: bool) {
         if require_non_empty {
             assert!(!slices.is_empty(), "expected at least one slice");
@@ -2295,6 +2498,7 @@ mod tests {
         }
     }
 
+    /// Require closed rings of measurable display area with at least three vertices and no sampled self-intersections. Emptiness is caller-selected.
     fn assert_valid_offset_set(polylines: &[Polyline], require_non_empty: bool) {
         if require_non_empty {
             assert!(
@@ -2320,6 +2524,7 @@ mod tests {
         }
     }
 
+    /// Close the sampled linework if needed and test all nonadjacent segment pairs for a displayed self-contact.
     fn sampled_polyline_has_self_intersections(polyline: &Polyline) -> bool {
         let mut points = polyline.sample_points(SAMPLE_STEP);
         points.dedup_by(|a, b| nearly_same_point(*a, *b));
@@ -2350,10 +2555,12 @@ mod tests {
         false
     }
 
+    /// Recognize consecutive indices and the wraparound joint of the sampled closed loop.
     fn sampled_segments_are_adjacent(first: usize, second: usize, len: usize) -> bool {
         first.abs_diff(second) == 1 || (first == 0 && second + 1 == len)
     }
 
+    /// Test overlapping boxes, near-collinear endpoint incidence and opposite orientation signs on display samples.
     fn sampled_segments_intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
         if !sampled_boxes_overlap(a, b, c, d) {
             return false;
@@ -2380,6 +2587,7 @@ mod tests {
         (ab_c > GEOM_EPS) != (ab_d > GEOM_EPS) && (cd_a > GEOM_EPS) != (cd_b > GEOM_EPS)
     }
 
+    /// Compare both coordinate intervals with the sampled-geometry tolerance.
     fn sampled_boxes_overlap(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
         a[0].min(b[0]) <= c[0].max(d[0]) + GEOM_EPS
             && c[0].min(d[0]) <= a[0].max(b[0]) + GEOM_EPS
@@ -2387,6 +2595,7 @@ mod tests {
             && c[1].min(d[1]) <= a[1].max(b[1]) + GEOM_EPS
     }
 
+    /// Check inclusion in the padded rectangular bounds of a segment after a separate collinearity test.
     fn point_on_sampled_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
         point[0] >= start[0].min(end[0]) - GEOM_EPS
             && point[0] <= start[0].max(end[0]) + GEOM_EPS
@@ -2394,10 +2603,12 @@ mod tests {
             && point[1] <= start[1].max(end[1]) + GEOM_EPS
     }
 
+    /// Evaluate the signed binary64 determinant of two displacements from the first sample.
     fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
         (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
     }
 
+    /// Compare both plotting coordinates against the sampled-geometry tolerance.
     fn nearly_same_point(first: [f64; 2], second: [f64; 2]) -> bool {
         (first[0] - second[0]).abs() <= GEOM_EPS && (first[1] - second[1]).abs() <= GEOM_EPS
     }

@@ -1,10 +1,14 @@
+//! Exact-source replay, display sampling and invalidation at the editor boundary.
+
 use super::super::*;
 use hypercurve::RegionPointLocation;
 
+/// Build an exact rational fixture coordinate with a nonzero denominator.
 fn fraction(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Construct a four-line loop in lower-left, lower-right, upper-right, upper-left order.
 fn rectangle(left: Real, bottom: Real, right: Real, top: Real) -> CurvePath2 {
     let points = [
         Point2::new(left.clone(), bottom.clone()),
@@ -24,6 +28,7 @@ fn rectangle(left: Real, bottom: Real, right: Real, top: Real) -> CurvePath2 {
     .unwrap()
 }
 
+/// Construct a unit-height rectangle extending 2⁻⁶⁰ beyond one, and a point halfway into that extension.
 fn narrow_extension() -> (CurveRegion2, Point2) {
     let small = fraction(1, 1_i64 << 60);
     let path = rectangle(
@@ -40,6 +45,8 @@ fn narrow_extension() -> (CurveRegion2, Point2) {
     (source, point)
 }
 
+/// Exercise an exact sub-ulp extension through segmentation, region reconstruction and intersection.
+/// Serializing only the editor coordinates loses the extension.
 #[test]
 fn preview_and_segmented_display_keep_geometry_beyond_f64_resolution() {
     let (source, point) = narrow_extension();
@@ -55,7 +62,7 @@ fn preview_and_segmented_display_keep_geometry_beyond_f64_resolution() {
     )
     .unwrap();
     let container = Shape::from_curve_region(&container).unwrap().unwrap();
-    for displayed in [display.clone(), display.segmented_for_display()] {
+    for displayed in [display.clone(), display.segmented_for_display().unwrap()] {
         let round_trip = displayed.to_curve_region().unwrap();
         assert_eq!(round_trip, source);
         assert_eq!(
@@ -101,6 +108,7 @@ fn preview_and_segmented_display_keep_geometry_beyond_f64_resolution() {
     );
 }
 
+/// Moving a shared handle authors a new filled area and leaves the unedited clone reusable.
 #[test]
 fn an_editor_handle_change_replaces_the_retained_source() {
     let (source, _) = narrow_extension();
@@ -113,6 +121,7 @@ fn an_editor_handle_change_replaces_the_retained_source() {
     assert_ne!(edited, source);
 }
 
+/// A directly edited seam reopens the path. A nonfinite control must fail conversion.
 #[test]
 fn direct_control_changes_cannot_reuse_a_stale_region_or_path() {
     let (source, _) = narrow_extension();
@@ -139,6 +148,7 @@ fn direct_control_changes_cannot_reuse_a_stale_region_or_path() {
     );
 }
 
+/// Moving the inner loop into the material bin fills its former hole on reconstruction.
 #[test]
 fn changing_loop_roles_invalidates_the_retained_region() {
     let paths = [
@@ -172,13 +182,14 @@ fn changing_loop_roles_invalidates_the_retained_region() {
     );
 }
 
+/// All three exact converters reject an unedited display-only boundary, including after sampling.
 #[test]
 fn projection_without_an_exact_path_cannot_reenter_topology() {
     let (source, _) = narrow_extension();
     let mut display = Shape::from_curve_region(&source).unwrap().unwrap();
     let polyline = &mut display.materials[0];
     polyline.retain_path(None);
-    for projected in [polyline.clone(), polyline.to_sampled_polyline(0.2)] {
+    for projected in [polyline.clone(), polyline.to_sampled_polyline(0.2).unwrap()] {
         assert!(
             projected
                 .to_curve_path()
@@ -201,4 +212,344 @@ fn projection_without_an_exact_path_cannot_reenter_topology() {
     // An actual edit authors new finite geometry and invalidates the projection.
     polyline.set_handle(0, -1.0, 0.0);
     assert!(polyline.to_curve_path().is_ok());
+}
+
+/// The last bulge on an open wire has no outgoing edge. Its first bulge must
+/// still produce a native semicircle in both the wire and path interfaces.
+#[test]
+fn open_bulge_records_preserve_the_arc_without_a_closing_edge() {
+    let mut wire = Polyline::new();
+    wire.add(0.0, 0.0, 1.0);
+    wire.add(2.0, 0.0, -0.5);
+    let native = wire.to_curve_string().unwrap();
+    let [Segment2::Arc(expected)] = native.segments() else {
+        panic!("the first unit bulge describes one semicircle");
+    };
+    let path = wire.to_curve_path().unwrap();
+    assert_eq!(path.curves(), &[Curve2::from(expected.clone())]);
+    assert_ne!(path.start(), path.end());
+}
+
+/// The authored lens has quadratic supports. Only a general path can carry
+/// those supports, including after the editor draws their sampled outlines.
+#[test]
+fn authored_lens_keeps_quadratics_across_display_sampling() {
+    let lens = quadratic_lens(0.0, 0.0, 1.0, true);
+    let exact = lens.to_curve_path().unwrap();
+    for displayed in [lens.clone(), lens.to_sampled_polyline(0.04).unwrap()] {
+        assert_eq!(displayed.to_curve_path().unwrap(), exact);
+        assert!(displayed.to_contour().is_err());
+        assert!(displayed.to_curve_string().is_err());
+    }
+}
+
+/// A bulge-one authored arc and its straight closing edge remain two native
+/// segments when consumed by contour operations or the segmented display.
+#[test]
+fn authored_arc_and_chord_stay_native_in_segment_conversions() {
+    let a = Vertex::new(0.0, 0.0, 0.0);
+    let b = Vertex::new(2.0, 0.0, 0.0);
+    let boundary = Polyline::from_curve_data(
+        vec![
+            CurvePrimitive::CircularArc {
+                start: a,
+                end: b,
+                bulge: 1.0,
+            },
+            CurvePrimitive::Line { start: b, end: a },
+        ],
+        true,
+    );
+    let native = Polyline::closed(&[(0.0, 0.0, 1.0), (2.0, 0.0, 0.0)])
+        .to_contour()
+        .unwrap();
+    for displayed in [
+        boundary.clone(),
+        boundary.to_sampled_polyline(0.04).unwrap(),
+    ] {
+        assert_eq!(
+            displayed.to_contour().unwrap().segments(),
+            native.segments()
+        );
+        assert_eq!(
+            displayed.to_curve_string().unwrap().segments(),
+            native.segments()
+        );
+    }
+}
+
+/// The native segment display rounds both abscissae to one. Reusing the wire
+/// must recover the distinct exact endpoints and their original order.
+#[test]
+fn segment_display_preserves_sub_ulp_endpoints() {
+    let line = LineSeg2::try_new(
+        Point2::from_values(1, 0),
+        Point2::new(Real::one() + fraction(1, 1_i64 << 60), Real::zero()),
+    )
+    .unwrap();
+    let segment = Segment2::Line(line);
+    let display = Polyline::from_segments(std::slice::from_ref(&segment), false).unwrap();
+    assert_eq!(display.vertex_data[0].x, display.vertex_data[1].x);
+    assert_eq!(display.to_curve_string().unwrap().segments(), &[segment]);
+}
+
+/// A clockwise rectangle narrower than one display ulp has zero displayed
+/// area. Both retained-path and loop-only evidence must distinguish its sides.
+#[test]
+fn loop_role_uses_exact_traversal_when_display_area_vanishes() {
+    let path = rectangle(
+        Real::one(),
+        Real::zero(),
+        Real::one() + fraction(1, 1_i64 << 60),
+        Real::one(),
+    )
+    .reversed()
+    .unwrap();
+    let display = Polyline::from_curve_path(&path, true).unwrap();
+    assert_eq!(display.signed_area_estimate(), 0.0);
+    let outer = rectangle(Real::zero(), Real::from(-1), Real::from(2), Real::from(2));
+    let region = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+        &[outer, path],
+        &[CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole],
+        &[FillRule::NonZero; 2],
+    )
+    .unwrap();
+    let hole = region
+        .loop_roles()
+        .unwrap()
+        .iter()
+        .position(|role| *role == CurveRegionLoopRole::Hole)
+        .unwrap();
+    let path = region.boundary_paths().unwrap()[hole].clone();
+    let boundary = &region.boundary_loops()[hole];
+    assert_eq!(
+        boundary.signed_area().unwrap(),
+        Some(-fraction(1, 1_i64 << 60))
+    );
+
+    for source in [Some(path), None] {
+        for (side, expected) in [
+            (false, CurveRegionLoopRole::Material),
+            (true, CurveRegionLoopRole::Hole),
+        ] {
+            assert_eq!(
+                super::role_from_material_side(source.as_ref(), boundary, side).unwrap(),
+                Some(expected)
+            );
+        }
+    }
+}
+
+/// A refused algebraic root refinement must reach the UI with its operation
+/// and resource reason intact. A fresh strict comparison still resolves.
+#[test]
+fn view_fallback_preserves_root_refinement_refusal() {
+    use hypercurve::{
+        BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
+        BezierParameterPolynomial, PredicatePolicy, UncertaintyReason, WorkBudget,
+        evaluate_with_budget,
+    };
+    let polynomial = BezierParameterPolynomial::try_new_power_basis(
+        [-1, 0, 2].into_iter().map(Real::from).collect(),
+    )
+    .unwrap();
+    let interval = BezierParameterInterval::try_new(fraction(2, 3), fraction(3, 4)).unwrap();
+    let root = BezierParameter2::Algebraic(
+        BezierAlgebraicParameter2::try_isolate(polynomial, interval).unwrap(),
+    );
+    let near = BezierParameter2::Exact(fraction(353553, 500000));
+    let attempt = evaluate_with_budget(PredicatePolicy::STRICT, WorkBudget::ZERO, || {
+        let error = near.cmp_by_refinement(&root).unwrap_err();
+        assert!(
+            matches!(&error, hypercurve::ExactCurveError::Blocked(b) if b.reason() == UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(
+            classified::<std::cmp::Ordering>(Err(error.clone())),
+            Err(error)
+        );
+    });
+    assert!(attempt.result.is_err());
+    assert_eq!(
+        near.cmp_by_refinement(&root).unwrap(),
+        std::cmp::Ordering::Less
+    );
+}
+
+/// An empty exact region has an empty boundary. Failure to project a nonempty
+/// operation result must reach the offset or stroke consumer as an error.
+#[test]
+fn missing_display_shape_cannot_be_published_as_empty_boundary() {
+    assert!(required_display_loops(None).is_err());
+    assert!(
+        required_display_loops(Some(Shape::default()))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Sampling a disconnected edit must propagate the connectivity error while
+/// an unchanged display-only projection stays drawable.
+#[test]
+fn segmented_display_propagates_invalid_authored_connectivity() {
+    let line = |a, b| CurvePrimitive::Line {
+        start: Vertex::new(a, 0.0, 0.0),
+        end: Vertex::new(b, 0.0, 0.0),
+    };
+    let boundary = Polyline::from_curve_data(vec![line(0.0, 1.0), line(2.0, 0.0)], true);
+    let error = boundary.to_curve_path().unwrap_err();
+    assert_eq!(
+        Shape::from_materials(vec![boundary])
+            .segmented_for_display()
+            .unwrap_err(),
+        error
+    );
+}
+
+/// Dragging a shared seam preserves coincident endpoints but leaves a distinct
+/// control closer than the display sampling tolerance at its authored position.
+#[test]
+fn editing_a_seam_preserves_a_nearby_distinct_control() {
+    let a = Vertex::new(0.0, 0.0, 0.0);
+    let b = Vertex::new(1.0, 1.0, 0.0);
+    let control = Vertex::new(2.0_f64.powi(-30), 0.0, 0.0);
+    let mut wire = Polyline::from_curve_data(
+        vec![
+            CurvePrimitive::QuadraticBezier {
+                start: a,
+                control,
+                end: b,
+            },
+            CurvePrimitive::Line { start: b, end: a },
+        ],
+        true,
+    );
+    wire.set_handle(0, -1.0, 0.0);
+    assert_eq!(wire.handle(0), Some(Vertex::new(-1.0, 0.0, 0.0)));
+    assert_eq!(wire.handle(4), wire.handle(0));
+    assert_eq!(wire.handle(1), Some(control));
+    assert!(wire.to_curve_path().is_ok());
+}
+
+/// The circular arc's signed bulge is stored separately from its endpoint
+/// handles and must pass the same finite-input check before shape conversion.
+#[test]
+fn circular_arc_validation_checks_the_authored_bulge() {
+    for bulge in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let wire = Polyline::from_curve_data(
+            vec![CurvePrimitive::CircularArc {
+                start: Vertex::new(0.0, 0.0, 0.0),
+                end: Vertex::new(1.0, 0.0, 0.0),
+                bulge,
+            }],
+            false,
+        );
+        assert!(wire.validate_finite().unwrap_err().contains("bulge"));
+        assert!(wire.to_curve_path().is_err());
+    }
+}
+
+/// A unit left offset collapses the second segment's unit semicircle. The
+/// successful offset of the first straight edge cannot stand for the whole wire.
+#[test]
+fn raw_offset_reports_an_unrepresentable_arc_after_a_valid_line() {
+    let mut wire = Polyline::new();
+    wire.add(-1.0, 0.0, 0.0);
+    wire.add(0.0, 0.0, 1.0);
+    wire.add(2.0, 0.0, 0.0);
+    let segments = wire.to_curve_string().unwrap().into_segments();
+    let error = segments[1].offset_left(Real::one()).unwrap_err();
+    assert!(
+        matches!(&error, hypercurve::ExactCurveError::Blocked(blocker)
+        if blocker.reason() == hypercurve::UncertaintyReason::Unsupported)
+    );
+    assert_eq!(
+        wire.raw_offset_segments(1.0).unwrap_err(),
+        error.to_string()
+    );
+    let retry = wire.raw_offset_segments(0.0).unwrap();
+    let replayed: Vec<_> = retry
+        .iter()
+        .flat_map(|wire| wire.to_curve_string().unwrap().into_segments())
+        .collect();
+    let [Segment2::Line(line), Segment2::Arc(arc)] = replayed.as_slice() else {
+        panic!("the retry must retain both native pieces");
+    };
+    assert_eq!(
+        (line.start(), line.end()),
+        (&Point2::from_values(-1, 0), &Point2::from_values(0, 0))
+    );
+    assert_eq!(arc.center(), &Point2::from_values(1, 0));
+    assert_eq!(arc.bulge(), Some(&Real::one()));
+    // The line's zero offset records its source and signed distance.
+    let expected: Vec<_> = segments
+        .iter()
+        .map(|s| s.offset_left(Real::zero()).unwrap())
+        .collect();
+    assert_eq!(replayed, expected);
+}
+
+/// A blocked segment pair cannot supply an empty intersection overlay. Keep
+/// the segment indices and distinguish storage refusal from geometric uncertainty.
+#[test]
+fn intersection_overlay_reports_an_unresolved_segment_pair() {
+    use hypercurve::{ContourUncertainIntersection, SegmentKind, UncertaintyReason};
+    for reason in [
+        UncertaintyReason::Predicate,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        let events = ContourIntersectionSet::new(vec![ContourIntersection::Uncertain(
+            ContourUncertainIntersection {
+                a_segment_index: 3,
+                b_segment_index: 7,
+                a_segment_kind: SegmentKind::Line,
+                b_segment_kind: SegmentKind::Arc,
+                reason,
+            },
+        )])
+        .unwrap();
+        let message = display_intersection_events(&events).unwrap_err();
+        assert!(message.contains("3 and 7"));
+        assert!(message.contains(&format!("{reason:?}")));
+    }
+    let empty = ContourIntersectionSet::new(Vec::new()).unwrap();
+    assert_eq!(
+        display_intersection_events(&empty).unwrap(),
+        (vec![], vec![])
+    );
+}
+
+/// A clockwise unit square translated beyond binary64 unit spacing still has
+/// its exterior on the left. The round expansion reaches each quarter-unit
+/// tangency and contraction by a unit removes the entire square.
+#[test]
+fn exact_offset_uses_source_orientation_when_preview_collapses() {
+    let base = Real::from(1_i64 << 55);
+    let path = rectangle(base.clone(), Real::zero(), &base + Real::one(), Real::one())
+        .reversed()
+        .unwrap();
+    let wire = Polyline::from_curve_path(&path, true).unwrap();
+    assert_eq!(wire.signed_area_estimate(), 0.0);
+    let outward = wire.left_offset_region(0.25).unwrap();
+    assert_eq!(outward.boundary_loops().len(), 1);
+    let curves = outward.boundary_loops()[0].curves();
+    assert_eq!(curves.len(), 8);
+    let quarter = fraction(1, 4);
+    for (x, y) in [
+        (-&quarter, Real::zero()),
+        (-&quarter, Real::one()),
+        (Real::zero(), -&quarter),
+        (Real::one(), -&quarter),
+        (Real::one() + &quarter, Real::zero()),
+        (Real::one() + &quarter, Real::one()),
+        (Real::zero(), Real::one() + &quarter),
+        (Real::one(), Real::one() + &quarter),
+    ] {
+        let point = Point2::new(&base + x, y).into();
+        assert!(
+            curves
+                .iter()
+                .any(|curve| curve.start().coincides_with(&point) == Ok(true))
+        );
+    }
+    assert!(wire.hypercurve_offset(-1.0).unwrap().is_empty());
 }
