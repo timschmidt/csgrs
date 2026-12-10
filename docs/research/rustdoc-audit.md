@@ -44277,10 +44277,78 @@ passed. The fuzz inventory includes both generated width-specific checkers
 and docs on every named item. The final tracked inventory contains 4,651
 paths, including 3,057 Rust files. The owner waived full CI for this session.
 
+## Spline position continuity and one-sided derivatives (10 December 2026)
+
+Reviewed the retained carriers in `crates/hypercurve/src/nurbs.rs` and
+`crates/hypercurve/src/polynomial_spline.rs`, Boehm extraction in
+`crates/hypercurve/src/bspline.rs` and the domain and seam rules in
+`crates/hypercurve/src/spline_periodic.rs`. Documented the source parameter
+scale, homogeneous endpoint projection, zero-weight controls, poles, knot
+multiplicities, exact trimming, cached qualifications and the degree-one
+rational span. Unequal weights can change its parameterization even when
+its image lies on a line. Reviewed the associated fixtures in
+`crates/hypercurve/src/bspline/decomposition_tests.rs`,
+`crates/hypercurve/src/nurbs/api_tests.rs` and
+`crates/hypercurve/src/polynomial_spline/api_tests.rs`.
+
+On `b2a80ce85`, the polynomial and rational degree-one curves with knots
+`[0,0,1,1,2,2]` and planar controls (0,0), (1,0), (1,5), (2,5) returned
+an automatic first derivative of (1,0) at 1. The left and right derivatives
+agree, but the curve jumps five units. Positive-order automatic evaluation
+now compares the incident positions as well as the requested derivatives at
+a knot or periodic seam. One-sided evaluation keeps its source span. The two
+new regressions in `crates/hypercurve/tests/selected_query_derivatives.rs`
+exercise the public `Curve2` API with represented and selected parameters,
+both principal policies, independent one-sided expectations and a continuous
+full-multiplicity control. The NURBS uses different homogeneous scales on the
+two spans. These are P6, P18 and P19 checks.
+
+All 110 native spline-related unit tests and all 30 tests across selected
+derivatives, NURBS interpolation and native curve images passed with every
+Hypercurve feature. On WASI with default features disabled, all 86 spline unit
+tests and 13 selected derivative integration tests passed. The four production
+files had descriptions on all 339 native and 338 WASI declarations in the
+private library inventories. Across the rest of Hypercurve, those inventories
+still list 4,880 and 4,760 undocumented ordinary declarations respectively.
+Clippy passed with warnings denied. Checked private
+library HTML and JSON, the test-configured library and the selected derivative
+test target. The test-configured library lists 381 documented declarations
+across the seven spline source and fixture files. Rustc expansion retains
+the descriptions on all 88 unit tests in those files and all 14 integration
+tests. The private test build also caught an unescaped grid interval in
+`crates/hypercurve/src/bezier_region/tests.rs`. Other Hypercurve files and
+configurations still have outstanding documentation and review work.
+
+## Generated interval inputs and release evidence (10 December 2026)
+
+Reviewed the fractional-power, dependency-graph, reciprocal-travel, generated
+square-root and two release entries in `INTERVAL_REFACTOR_PROGRESS.md`.
+Recomputed all member hashes and the compressed record digests for the six
+archives at `b11b4ff88` (415 members), `711e8b744` (36), `8d85879f5` (292),
+`e796d035c` (797), `dce6d287a` (41) and `c53161b1b` (253).
+
+Extended `crates/hyperinterval/tests/fractional_power_ingress.rs` to build
+fresh generated endpoints for both the exact cube-root work cutoff and the
+one-unit-short refusal. Square-root and half-power agreement now has an
+independent dyadic endpoint expectation for shared and separate positive
+endpoints. All 33 focused trace-enabled tests, five core ingress tests,
+affected Clippy checks and two archived fractional-power fuzz inputs passed.
+The external source-graph test passed its four fixtures and all nine
+coordinated graphs. Five sibling travel tests passed against the sibling's
+own csgrs checkout at `129f17824`.
+
+The stale release binary regression passed in a reused target directory.
+Both historical compilers recorded 22 selected Rust binaries, 21 local crate
+documentation indexes and 27 completed clients. Checked the five affected
+lockfiles against the executor repair at `311f3cca2` and the current checkout.
+Only the executor version and checksum changed in each historical lock. All
+26 current OpenSCAD collector and protocol controls passed with GNU time in
+a temporary mount namespace. Historical time, size and memory results remain tied to the archived builds.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Phase 3 and 5 — charge deferred rational reduction before fractional powers”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Phases 4 and 12 — subnormal midpoints in numerical proposals”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
