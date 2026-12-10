@@ -1529,13 +1529,18 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         )? {
             return Ok(Classification::Uncertain(reason));
         }
+        // Local factorization runs in a strict pass. It may reuse a certified
+        // endpoint even for an approximate caller. Other endpoints still
+        // participate through independent root isolation and sheet replay.
         let endpoint_roots = [self.start(), self.end()].map(|point| {
             let CurvePoint2(CurvePointData2::AnalyticParallel(point)) = point else {
                 return None;
             };
             (point.data.parallel == *parallel
                 && point.data.frame_tangent.as_ref() == frame_tangent
-                && policy.accepts_retained_policy(point.data.policy)
+                && policy
+                    .strict_counterpart()
+                    .accepts_retained_policy(point.data.policy)
                 && [
                     &point.data.tangent_distance,
                     &point.data.translation_x,
@@ -1545,9 +1550,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 .all(|value| value.zero_status() == ZeroKnowledge::Zero))
             .then(|| point.data.parameter.curve_parameter())
         });
-        if let Some(candidates) = policy
-            .strict_predicate_pass(|| system.local_parameters(domain, endpoint_roots, policy))?
-            && let Classification::Decided(contacts) = policy.strict_predicate_pass(|| {
+        let candidates = policy
+            .strict_predicate_pass(|| system.local_parameters(domain, endpoint_roots, policy))?;
+        if let Some(candidates) = decided!(crate::policy::optional_specialization(candidates), Ok) {
+            let contacts = policy.strict_predicate_pass(|| {
                 self.recursive_projective_parallel_contacts(
                     parallel,
                     system,
@@ -1558,9 +1564,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     clip_to_finite_chord,
                     policy,
                 )
-            })?
-        {
-            return Ok(Classification::Decided(contacts));
+            })?;
+            if let Some(contacts) = decided!(crate::policy::optional_predicate(contacts), Ok) {
+                return Ok(Classification::Decided(contacts));
+            }
         }
         self.recursive_projective_parallel_intersections_from_projection(
             parallel,
@@ -1574,6 +1581,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         )
     }
 
+    /// Replay projected incidence candidates against the authored parallel.
+    /// For a whole norm component, test the speed sheet at an interior sample.
+    /// An opposite-sheet component leaves common zeros of the two unsquared
+    /// terms. A degenerate projection keeps its separate outcome.
     pub(in crate::bezier_offset) fn recursive_projective_parallel_intersections_from_projection(
         &self,
         parallel: &BezierParallel2,

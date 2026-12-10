@@ -1811,6 +1811,9 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
     }
 }
 
+/// Sign a power-basis polynomial at a retained parameter. A recursive root
+/// supplies its own sign authority. For a native Bézier parameter, evaluate in
+/// the joint target embedding. Other parameter representations decline.
 pub(super) fn recursive_projective_polynomial_sign_at_parameter(
     field: &RecursiveQuadraticField,
     coefficients: &[RecursiveQuadraticValue],
@@ -1842,15 +1845,18 @@ pub(super) fn recursive_projective_polynomial_sign_at_parameter(
 }
 
 /// Keeps simple roots in the already-selected recursive coefficient field.
-/// The shared Hypersolve Bernstein engine is division-free; an unresolved
-/// repeated root merely declines so the complete dense projection below can
-/// remain the cold authority.
+/// On a finite interval the division-free Bernstein isolator returns exact
+/// endpoint values or brackets sharing the original polynomial authority.
+/// A zero polynomial or unresolved multiplicity leaves enumeration to the
+/// caller. A reached work limit stops isolation and an invalid interval fails.
 pub(super) fn recursive_quadratic_polynomial_local_parameters(
     field: &RecursiveQuadraticField,
     coefficients: &[RecursiveQuadraticValue],
     bounds: [&Real; 2],
     policy: &CurveContext,
-) -> CurveResult<Option<Vec<CurveParameter2>>> {
+) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
+    use crate::policy::classification_after_work;
+    decided!(classification_after_work(Classification::Decided(())), Ok);
     let mut context = RecursiveQuadraticOrderedFieldContext {
         field: field.clone(),
         policy: *policy,
@@ -1875,7 +1881,7 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
             if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
                 eprintln!("recursive polynomial local isolation stage=sign-uncertain");
             }
-            return Ok(None);
+            return Ok(classification_after_work(Classification::Decided(None)));
         }
         Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
     };
@@ -1889,8 +1895,14 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
     match report.status {
         OrderedFieldRootIsolationStatus::Isolated => {}
         OrderedFieldRootIsolationStatus::CompleteFallbackRequired
-        | OrderedFieldRootIsolationStatus::IdenticallyZero
-        | OrderedFieldRootIsolationStatus::BudgetExhausted => return Ok(None),
+        | OrderedFieldRootIsolationStatus::IdenticallyZero => {
+            return Ok(classification_after_work(Classification::Decided(None)));
+        }
+        OrderedFieldRootIsolationStatus::BudgetExhausted => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         OrderedFieldRootIsolationStatus::InvalidInterval => {
             return Err(CurveError::InvalidBezierRange);
         }
@@ -1926,14 +1938,17 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
         "recursive-polynomial-roots",
         "local-bernstein",
     );
-    Ok(Some(retained))
+    Ok(classification_after_work(Classification::Decided(Some(
+        retained,
+    ))))
 }
 
 /// Isolates every root in an original-parameter domain over a retained
 /// recursive quadratic field. Linear and quadratic roots remain projective
-/// values in that same tower. Higher degrees use the shared dense projection
-/// only as an enumerator and replay every candidate on the authored recursive
-/// sheet before publishing it.
+/// values when the direct formula applies. A certified unit crossing or local
+/// finite-interval isolation can retain a polynomial root directly. Global
+/// projection enumerates the remaining candidates for replay on the authored
+/// recursive sheet. An identically zero polynomial has no discrete root list.
 pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
     field: &RecursiveQuadraticField,
     mut coefficients: Vec<RecursiveQuadraticValue>,
@@ -1941,6 +1956,10 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
     domain: SelectedThirdAxisDomain2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<CurveParameter2>>> {
+    decided!(
+        crate::policy::classification_after_work(Classification::Decided(())),
+        Ok
+    );
     while coefficients
         .last()
         .is_some_and(RecursiveQuadraticValue::is_structurally_zero)
@@ -2098,9 +2117,10 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
             CurveParameterDomain2::new(range, None).finite_envelope(policy)?,
             Ok
         );
-        if let Some(candidates) =
-            recursive_quadratic_polynomial_local_parameters(field, &coefficients, bounds, policy)?
-        {
+        if let Some(candidates) = decided!(
+            recursive_quadratic_polynomial_local_parameters(field, &coefficients, bounds, policy)?,
+            Ok
+        ) {
             if unit_domain {
                 return Ok(Classification::Decided(candidates));
             }
@@ -2170,6 +2190,8 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
     Ok(Classification::Decided(retained))
 }
 
+/// Isolate on the supplied chart, first looking for a certified single
+/// crossing when the domain is the closed unit interval.
 pub(super) fn recursive_projective_polynomial_parameters(
     field: &RecursiveQuadraticField,
     coefficients: Vec<RecursiveQuadraticValue>,
@@ -2424,18 +2446,31 @@ pub(super) fn selected_trivariate_third_axis_is_identically_zero(
     Ok(Classification::Decided(true))
 }
 
+/// Allowed values of the target parameter after fixing the selected source
+/// coordinates. Both local isolation and projection use the same boundaries.
 #[derive(Clone, Copy)]
 pub(super) enum SelectedThirdAxisDomain2<'a> {
-    Finite(&'a CurveParameterRange2),
+    /// Closed interval between the retained endpoints, in either traversal order.
+    Finite(
+        /// Traversal endpoints retain the scalar or geometric authority needed to order roots.
+        &'a CurveParameterRange2,
+    ),
+    /// All finite real values of the target parameter.
     AffineLine,
+    /// Open continuation from an endpoint up to the next excluded event.
     IncidentRay {
+        /// Excluded parameter from which the continuation begins.
         anchor: &'a Real,
+        /// Side of the anchor on which to search.
         direction: BezierParameterRayDirection2,
+        /// First excluded parameter on that side, when the continuation is bounded.
         barrier: Option<&'a BezierParameter2>,
     },
 }
 
 impl SelectedThirdAxisDomain2<'_> {
+    /// Decide membership against the selected endpoints. On a ray, compare
+    /// against the anchor before testing the optional barrier.
     pub(super) fn contains_parameter(
         self,
         parameter: &CurveParameter2,
@@ -2474,6 +2509,8 @@ impl SelectedThirdAxisDomain2<'_> {
         }
     }
 
+    /// Decide whether the polynomial is nowhere zero on the selected domain.
+    /// A single admitted root suffices to disprove nonvanishing.
     pub(super) fn polynomial_is_nonzero(
         self,
         coefficients: &[Real],
@@ -2492,6 +2529,8 @@ impl SelectedThirdAxisDomain2<'_> {
             .map(|roots| roots.is_empty()))
     }
 
+    /// Choose an interior scalar under strict predicates. Use zero for the
+    /// whole line and a unit step from the anchor for an unbounded ray.
     pub(super) fn strict_sample(self, policy: &CurveContext) -> CurveResult<Classification<Real>> {
         policy.strict_predicate_pass(|| match self {
             Self::Finite(range) => range.strict_interior_scalar(policy),
@@ -2520,6 +2559,9 @@ impl SelectedThirdAxisDomain2<'_> {
         })
     }
 
+    /// Enumerate the selected roots. On the affine line, reverse the negative
+    /// ray into increasing order and insert zero exactly once if it is a root.
+    /// On an incident ray, retain roots strictly before its barrier.
     pub(super) fn isolate(
         self,
         polynomial: &BezierParameterPolynomial,
@@ -2575,6 +2617,8 @@ impl SelectedThirdAxisDomain2<'_> {
     }
 }
 
+/// Sample the incident continuation when specified, otherwise the interior
+/// of the finite parallel span, for an authored-sheet component test.
 pub(super) fn strict_sample_for_parallel_domain(
     range: &CurveParameterRange2,
     incident: Option<&BezierParallelIncidentDomain2>,

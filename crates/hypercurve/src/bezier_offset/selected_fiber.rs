@@ -1250,6 +1250,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
+        decided!(
+            policy.consume_retained_policy(self.data.authority.data.policy),
+            Ok
+        );
         let strict = CurveContext::STRICT;
         if compare_reals(&self.data.root.upper, value, &strict) == Some(std::cmp::Ordering::Less) {
             return Ok(Classification::Decided(std::cmp::Ordering::Less));
@@ -1333,6 +1337,14 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        decided!(
+            policy.consume_retained_policy(self.data.authority.data.policy),
+            Ok
+        );
+        decided!(
+            policy.consume_retained_policy(other.data.authority.data.policy),
+            Ok
+        );
         if self == other {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
@@ -1470,14 +1482,19 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         }
     }
 
-    /// Compare with a native parameter under a compatible policy. Retain a new
-    /// native representation only after certified equality on a replayable authority.
+    /// Compare with a native parameter and record the fiber's construction
+    /// policy even when a cached native representation decides the order.
+    /// Retain a new native representation only after certified equality.
     pub(crate) fn cmp_bezier_parameter(
         &self,
         other: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
+        decided!(
+            policy.consume_retained_policy(self.data.authority.data.policy),
+            Ok
+        );
         if let Some(parameter) = self.data.representations.bezier.get() {
             return parameter.cmp_by_refinement_with_policy(other, policy);
         }

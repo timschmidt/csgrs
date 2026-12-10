@@ -2147,6 +2147,8 @@ impl BezierRecursiveProjectiveChordParallelIntervalSystem2 {
 }
 
 impl BezierRecursiveProjectiveChordParallelSystem2 {
+    /// Eliminate the quadratic generators while keeping the original selected
+    /// base axes. Decline a failed projection or a change of base.
     pub(super) fn projected_polynomial(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -2155,6 +2157,8 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         recursive_quadratic_bases_equivalent(&base, &self.base).then_some(projection)
     }
 
+    /// Enumerate the last-axis projection on this base and domain under
+    /// strict predicates. Candidate roots still require authored-sheet replay.
     pub(super) fn projected_parameters(
         &self,
         projection: &DenseTensorPolynomial,
@@ -2166,6 +2170,8 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         })
     }
 
+    /// Project the chord incidence and classify the resulting fiber as
+    /// discrete, identically zero or degenerate. A missing projection declines.
     pub(super) fn parameters(
         &self,
         domain: SelectedThirdAxisDomain2<'_>,
@@ -2177,6 +2183,8 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         self.projected_parameters(projection, domain, policy)
     }
 
+    /// Keep the unsquared incidence if its speed coefficient vanishes
+    /// structurally. Otherwise eliminating speed admits both radical signs.
     pub(super) fn incidence_polynomial(&self) -> Option<&[RecursiveQuadraticValue]> {
         // A source-only incidence has no target-speed radical. Squaring it
         // needlessly doubles multiplicities before each coefficient-field
@@ -2207,27 +2215,33 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
     /// The caller certifies endpoint incidence on the authored parallel.
     /// Remove any such roots already in the coefficient field before isolation,
     /// then merge their original parameters back into the complete result.
-    /// Repeated roots and unresolved coefficient signs use global elimination.
+    /// Repeated roots and unresolved coefficient signs may use global elimination.
+    /// A resource refusal stops the request before any fallback or partial root list.
     pub(super) fn local_parameters(
         &self,
         domain: SelectedThirdAxisDomain2<'_>,
         endpoint_roots: [Option<CurveParameter2>; 2],
         policy: &CurveContext,
-    ) -> CurveResult<Option<Vec<CurveParameter2>>> {
+    ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
+        use crate::policy::{
+            classification_after_work, optional_predicate, optional_specialization,
+        };
+        decided!(classification_after_work(Classification::Decided(())), Ok);
         let SelectedThirdAxisDomain2::Finite(range) = domain else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         let domain = CurveParameterDomain2::new(range, None);
-        let Classification::Decided((_, bounds)) = domain.finite_envelope(policy)? else {
-            return Ok(None);
+        let Some((_, bounds)) = decided!(optional_predicate(domain.finite_envelope(policy)?), Ok)
+        else {
+            return Ok(Classification::Decided(None));
         };
         if compare_reals(bounds[0], bounds[1], &CurveContext::STRICT)
             != Some(std::cmp::Ordering::Less)
         {
-            return Ok(None);
+            return Ok(classification_after_work(Classification::Decided(None)));
         }
         let Some(coefficients) = self.incidence_polynomial() else {
-            return Ok(None);
+            return Ok(classification_after_work(Classification::Decided(None)));
         };
         let mut coefficients = Cow::Borrowed(coefficients);
         let mut owned_roots: Vec<CurveParameter2> = Vec::new();
@@ -2236,17 +2250,25 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             policy: policy.strict_counterpart(),
         };
         'endpoint: for parameter in endpoint_roots.into_iter().flatten() {
-            let Some(root) =
-                recursive_field_retained_parameter_value(&self.field, &parameter, policy)?
-            else {
+            let Some(root) = decided!(
+                optional_specialization(recursive_field_retained_parameter_value(
+                    &self.field,
+                    &parameter,
+                    policy
+                )?),
+                Ok
+            ) else {
                 continue;
             };
             for retained in &owned_roots {
                 if !matches!(
-                    policy.bounded_exact_predicate_pass(|| {
-                        parameter.cmp_by_refinement(retained, policy)
-                    })?,
-                    Classification::Decided(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
+                    decided!(
+                        optional_predicate(policy.bounded_exact_predicate_pass(|| {
+                            parameter.cmp_by_refinement(retained, policy)
+                        })?),
+                        Ok
+                    ),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
                 ) {
                     // One certified factor is enough when distinctness is
                     // unresolved; the remaining polynomial still owns it.
@@ -2260,7 +2282,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             ) {
                 Ok(quotient) => Cow::Owned(quotient),
                 Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
-                Err(RecursiveQuadraticOrderedFieldError::Uncertain) => return Ok(None),
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {
+                    return Ok(classification_after_work(Classification::Decided(None)));
+                }
             };
             owned_roots.push(parameter);
             #[cfg(feature = "dispatch-trace")]
@@ -2270,40 +2294,50 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
                 "retained-contact-factor",
             );
         }
-        let Some(mut candidates) = recursive_quadratic_polynomial_local_parameters(
-            &self.field,
-            &coefficients,
-            bounds,
-            policy,
-        )?
-        else {
-            return Ok(None);
+        let Some(mut candidates) = decided!(
+            recursive_quadratic_polynomial_local_parameters(
+                &self.field,
+                &coefficients,
+                bounds,
+                policy,
+            )?,
+            Ok
+        ) else {
+            return Ok(classification_after_work(Classification::Decided(None)));
         };
         for root in owned_roots {
             let mut index = 0;
             while let Some(candidate) = candidates.get(index) {
-                match root.cmp_by_refinement(candidate, policy)? {
-                    Classification::Decided(std::cmp::Ordering::Less) => break,
-                    Classification::Decided(std::cmp::Ordering::Equal) => {
+                match decided!(
+                    optional_predicate(root.cmp_by_refinement(candidate, policy)?),
+                    Ok
+                ) {
+                    Some(std::cmp::Ordering::Less) => break,
+                    Some(std::cmp::Ordering::Equal) => {
                         // A residual multiple root keeps its original authority.
                         candidates.remove(index);
                         break;
                     }
-                    Classification::Decided(std::cmp::Ordering::Greater) => index += 1,
-                    Classification::Uncertain(_) => return Ok(None),
+                    Some(std::cmp::Ordering::Greater) => index += 1,
+                    None => return Ok(Classification::Decided(None)),
                 }
             }
             candidates.insert(index, root);
         }
         let mut retained = Vec::with_capacity(candidates.len());
         for candidate in candidates {
-            match domain.contains_finite_parameter(&candidate, policy)? {
-                Classification::Decided(true) => retained.push(candidate),
-                Classification::Decided(false) => {}
-                Classification::Uncertain(_) => return Ok(None),
+            match decided!(
+                optional_predicate(domain.contains_finite_parameter(&candidate, policy)?),
+                Ok
+            ) {
+                Some(true) => retained.push(candidate),
+                Some(false) => {}
+                None => return Ok(Classification::Decided(None)),
             }
         }
-        Ok(Some(retained))
+        Ok(classification_after_work(Classification::Decided(Some(
+            retained,
+        ))))
     }
 
     /// Some(true) proves the authored sheet is a component; Some(false)
@@ -2941,6 +2975,10 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             Option<BezierRecursiveQuadraticUnitCrossing2>,
         )>,
     > {
+        use crate::policy::{
+            classification_after_work, optional_predicate, optional_specialization,
+        };
+        decided!(classification_after_work(Classification::Decided(())), Ok);
         let mut coefficients = self.incidence.clone();
         let mut field = RecursiveQuadraticOrderedFieldContext {
             field: self.field.clone(),
@@ -2952,29 +2990,32 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             .filter(|&(_, certified)| certified)
             .map(|(index, _)| Real::from(index as i8))
             .collect::<Vec<_>>();
-        let excluded_root = if let Some(contact) = excluded_contact {
-            policy.bounded_exact_predicate_pass(|| -> CurveResult<Option<_>> {
-                let Some(value) =
-                    recursive_field_retained_parameter_value(&self.field, contact, policy)?
-                else {
-                    return Ok(None);
-                };
+        let excluded_root = if let Some(contact) = excluded_contact
+            && let Some(value) = decided!(
+                optional_specialization(recursive_field_retained_parameter_value(
+                    &self.field,
+                    contact,
+                    policy
+                )?),
+                Ok
+            ) {
+            policy.bounded_exact_predicate_pass(|| -> CurveResult<Classification<Option<_>>> {
                 for root in &known_roots {
                     let endpoint = CurveParameter2::from(root.clone());
+                    let order = contact.cmp_by_refinement(&endpoint, policy)?;
                     if !matches!(
-                        contact.cmp_by_refinement(&endpoint, policy)?,
-                        Classification::Decided(
-                            std::cmp::Ordering::Less | std::cmp::Ordering::Greater
-                        )
+                        decided!(optional_predicate(order), Ok),
+                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
                     ) {
-                        return Ok(None);
+                        return Ok(Classification::Decided(None));
                     }
                 }
-                Ok(Some(value))
+                Ok(Classification::Decided(Some(value)))
             })?
         } else {
-            None
+            Classification::Decided(None)
         };
+        let excluded_root = decided!(classification_after_work(excluded_root), Ok);
         let mut known_roots = known_roots
             .into_iter()
             .map(|root| self.field.constant(root))
@@ -3008,17 +3049,19 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                 Ok(coefficients) => coefficients,
                 Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
                 Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                    return Ok(classification_after_work(Classification::Uncertain(
+                        UncertaintyReason::Predicate,
+                    )));
                 }
             };
         }
-        match recursive_projective_polynomial_parameters_with_crossing(
+        match classification_after_work(recursive_projective_polynomial_parameters_with_crossing(
             &self.field,
             coefficients,
             crossing.clone(),
             SelectedThirdAxisDomain2::Finite(range),
             policy,
-        )? {
+        )?) {
             Classification::Decided(mut parameters) => {
                 for (index, certified) in endpoint_roots.into_iter().enumerate() {
                     if !certified {
@@ -3028,7 +3071,9 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                         CurveParameter2::from(BezierParameter2::Exact(Real::from(index as i8)));
                     let mut repeated = false;
                     for parameter in &parameters {
-                        match parameter.same_value(&endpoint, &field.policy)? {
+                        match classification_after_work(
+                            parameter.same_value(&endpoint, &field.policy)?,
+                        ) {
                             Classification::Decided(true) => repeated = true,
                             Classification::Decided(false) => {}
                             Classification::Uncertain(reason) => {
@@ -3044,7 +3089,9 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
                         }
                     }
                 }
-                Ok(Classification::Decided((parameters, crossing)))
+                Ok(classification_after_work(Classification::Decided((
+                    parameters, crossing,
+                ))))
             }
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
@@ -3452,6 +3499,7 @@ impl BezierRecursiveProjectiveParameter2 {
         }))
     }
 
+    /// Retain a projective scalar with a freshly computed enclosing interval.
     pub(super) fn new(
         scalar: RecursiveQuadraticProjectiveScalar,
         policy: &CurveContext,
@@ -3459,6 +3507,9 @@ impl BezierRecursiveProjectiveParameter2 {
         Self::new_with_certified_bounds(scalar, None, policy)
     }
 
+    /// Validate the scalar and attach the caller's proved enclosure when
+    /// present. Otherwise refine until interval division succeeds. The
+    /// parameter retains the construction policy and starts without a projection.
     pub(super) fn new_with_certified_bounds(
         scalar: RecursiveQuadraticProjectiveScalar,
         certified_bounds: Option<(Real, Real)>,
@@ -3512,6 +3563,8 @@ impl BezierRecursiveProjectiveParameter2 {
         }
     }
 
+    /// Check whether this request may use the retained construction policy.
+    /// Consumers of qualified evidence also need to record that dependency.
     pub(super) fn validate_policy(&self, policy: &CurveContext) -> CurveResult<()> {
         policy.validate_retained_policy(self.data.policy)
     }
@@ -4087,6 +4140,7 @@ impl BezierRecursiveProjectiveParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
         let upper_order = compare_reals(&self.data.upper, value, &CurveContext::STRICT);
         if upper_order == Some(std::cmp::Ordering::Less) {
             return Ok(Classification::Decided(std::cmp::Ordering::Less));
@@ -4148,6 +4202,8 @@ impl BezierRecursiveProjectiveParameter2 {
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
+        decided!(policy.consume_retained_policy(other.data.policy), Ok);
         if self == other {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
@@ -4216,6 +4272,11 @@ impl BezierRecursiveProjectiveParameter2 {
         use std::cmp::Ordering;
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
+        decided!(
+            policy.consume_retained_policy(other.data.authority.data.policy),
+            Ok
+        );
         let strict = policy.strict_counterpart();
         let separated = |lower: &Real, upper: &Real, other_lower: &Real, other_upper: &Real| {
             if compare_reals(upper, other_lower, &strict) == Some(Ordering::Less) {
@@ -4320,6 +4381,8 @@ impl BezierRecursiveProjectiveParameter2 {
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
+        decided!(policy.consume_retained_policy(other.data.policy), Ok);
         if self == other {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
@@ -4711,12 +4774,16 @@ impl BezierRecursiveProjectiveParameter2 {
         }))
     }
 
+    /// Compare with an exact scalar or native selected root. Retained equality,
+    /// a common field or isolator refinement can settle the order before
+    /// projection. The decision inherits this parameter's construction policy.
     pub(crate) fn cmp_bezier_parameter(
         &self,
         other: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         self.validate_policy(policy)?;
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
         if let Some(value) = other.scalar() {
             return self.order_to_real(value, policy);
         }
@@ -4736,12 +4803,13 @@ impl BezierRecursiveProjectiveParameter2 {
         }
         if let Some(scalar) = self.projective_scalar() {
             let field = scalar.denominator.field();
-            if let Some(root) =
-                recursive_field_retained_parameter_value(&field, &other.clone().into(), policy)?
-                && let Some(difference) = scalar
-                    .denominator
-                    .multiply(&root)
-                    .and_then(|product| scalar.numerator.subtract(&product))
+            if let Some(root) = decided!(
+                recursive_field_retained_parameter_value(&field, &other.clone().into(), policy)?,
+                Ok
+            ) && let Some(difference) = scalar
+                .denominator
+                .multiply(&root)
+                .and_then(|product| scalar.numerator.subtract(&product))
                 && let Classification::Decided(sign) =
                     policy.strict_predicate_pass(|| difference.sign(policy))?
             {
@@ -6097,43 +6165,78 @@ impl BezierRecursiveQuadraticTargetEmbedding2 {
 
 /// Reuses a parameter already represented in this field. This optional
 /// import never adjoins a generator, rebases coefficients or projects a
-/// selected root into a new scalar representation.
+/// selected root into a new scalar representation. Importing a value consumes
+/// its inherited qualification and preserves any reached shared work limit.
 pub(super) fn recursive_field_retained_parameter_value(
     field: &RecursiveQuadraticField,
     parameter: &CurveParameter2,
     policy: &CurveContext,
-) -> CurveResult<Option<RecursiveQuadraticValue>> {
+) -> CurveResult<Classification<Option<RecursiveQuadraticValue>>> {
     let selected = parameter.as_selected_fiber();
     if let Some(selected) = selected {
         selected.validate_policy(policy)?;
     }
+    // An unavailable chart consumes no evidence. A successful import needs the
+    // construction policy of the selected fiber and of any cached field image.
+    let imported = |value: Option<RecursiveQuadraticValue>, image_policy| {
+        let value = decided!(
+            crate::policy::classification_after_work(Classification::Decided(value)),
+            Ok
+        );
+        if value.is_some() {
+            for retained in [
+                selected.map(|root| root.data.authority.data.policy),
+                image_policy,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                decided!(policy.consume_retained_policy(retained), Ok);
+            }
+        }
+        Ok(Classification::Decided(value))
+    };
     let retained = selected.and_then(|selected| selected.retained_bezier_parameter());
     if let Some(native) = parameter.as_bezier_parameter().or(retained.as_ref()) {
         if matches!(native, BezierParameter2::Algebraic(_)) {
-            return Ok(field.retained_root_value(&bezier_parameter_root_representation(native)));
+            return imported(
+                field.retained_root_value(&bezier_parameter_root_representation(native)),
+                None,
+            );
         }
-        return Ok(native
-            .scalar()
-            .and_then(|value| field.constant(value.clone())));
+        return imported(
+            native
+                .scalar()
+                .and_then(|value| field.constant(value.clone())),
+            None,
+        );
     }
     let projective = parameter
         .as_recursive_projective()
         .or_else(|| selected.and_then(|selected| selected.data.representations.projective.get()));
     if let Some(projective) = projective {
         projective.validate_policy(policy)?;
-        return Ok(projective.projective_scalar().and_then(|scalar| {
-            scalar
-                .denominator
-                .is_coefficientwise_stored_one()
-                .then(|| field.lift(&scalar.numerator))
-                .flatten()
-        }));
+        return imported(
+            projective.projective_scalar().and_then(|scalar| {
+                scalar
+                    .denominator
+                    .is_coefficientwise_stored_one()
+                    .then(|| field.lift(&scalar.numerator))
+                    .flatten()
+            }),
+            Some(projective.data.policy),
+        );
     }
-    Ok(parameter
-        .scalar()
-        .and_then(|value| field.constant(value.clone())))
+    imported(
+        parameter
+            .scalar()
+            .and_then(|value| field.constant(value.clone())),
+        None,
+    )
 }
 
+/// Transport both coordinate numerators and their shared denominator to the
+/// same foreign-base embedding. Any unrepresentable component declines.
 pub(super) fn foreign_embedding_projective_point(
     embedding: &RecursiveQuadraticForeignBaseEmbedding,
     point: &BezierRecursiveQuadraticProjectivePoint2,

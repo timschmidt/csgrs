@@ -972,6 +972,7 @@ fn formula_roots_compare_in_their_existing_native_coefficient_field() {
         .unwrap();
         let roots = [&lower, &upper].map(|parameter| {
             recursive_field_retained_parameter_value(&field, &parameter.clone().into(), &policy)
+                .map(crate::tests::decided)
                 .unwrap()
                 .expect("both roots are existing coefficient generators")
         });
@@ -2508,6 +2509,7 @@ fn recursive_local_root_orders_against_close_coefficient_generators() {
                     [&Real::zero(), &Real::one()],
                     &policy,
                 )
+                .map(crate::tests::decided)
                 .unwrap()
                 .expect("the shifted generator remains a simple local root");
                 let [root] = roots.as_slice() else {
@@ -2572,6 +2574,325 @@ fn recursive_local_root_orders_against_close_coefficient_generators() {
     }
 }
 
+/// The horizontal chord meets (2t, 2t² − t) at t = 0 and 1/2.
+/// Preserve the certified start when the other contact is factored out, and
+/// return the original work refusal if the shared scope has already stopped.
+#[test]
+fn chord_root_deflation_preserves_refusal_and_remaining_endpoint() {
+    use crate::tests::decided;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let source = RationalBezier2::try_new(
+        vec![pt!(0, 0), Point2::new(r!(1), r!(-1 / 2)), pt!(2, 1)],
+        vec![Real::one(); 3],
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided(
+            BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(2, 0).into(), &policy).unwrap(),
+        );
+        let system = decided(
+            chord
+                .recursive_projective_rational_system(&source, &policy)
+                .unwrap(),
+        )
+        .unwrap();
+        let range = CurveParameterRange2::unit();
+        for (owned, remaining) in [(r!(1 / 2), r!(0)), (r!(0), r!(1 / 2))] {
+            let contact = CurveParameter2::from(owned.clone());
+            let roots = || {
+                system
+                    .parameters(&range, None, [true, false], Some(&contact), &policy)
+                    .unwrap()
+            };
+            let refused = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert!(matches!(
+                    roots(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let (roots, _) = decided(roots());
+            let remaining = CurveParameter2::from(remaining);
+            assert_eq!(
+                roots
+                    .iter()
+                    .filter(|root| decided(root.same_value(&remaining, &policy).unwrap()))
+                    .count(),
+                1
+            );
+            let result = decided(
+                chord
+                    .recursive_projective_rational_intersections(
+                        &source,
+                        &range,
+                        Some(&contact),
+                        &policy,
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            let BezierAlgebraicChordRationalIntersections2::Contacts(contacts) = result else {
+                panic!("two isolated transverse contacts");
+            };
+            let [hit] = contacts.as_slice() else {
+                panic!("one caller-owned contact is excluded");
+            };
+            assert!(decided(
+                hit.other_parameter.same_value(&remaining, &policy).unwrap()
+            ));
+            let (x, sign) = if owned == Real::zero() {
+                (1, RealSign::Positive)
+            } else {
+                (0, RealSign::Negative)
+            };
+            assert!(decided(
+                hit.point
+                    .same_point(&Point2::from_values(x, 0).into(), &policy)
+            ));
+            assert_eq!(hit.tangent_cross_sign, sign);
+        }
+    }
+}
+
+/// A finite normal-parallel query with four norm roots can isolate locally.
+/// A refused attempt must stop before falling back to global projection.
+#[test]
+fn chord_parallel_local_roots_preserve_refusal_and_retry() {
+    use crate::tests::decided;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let parallel = QuadraticBezier2::new(pt!(-2, 2), pt!(0, -2), pt!(2, 2))
+        .parallel_left(r!(1 / 4))
+        .unwrap();
+    let range = CurveParameterRange2::unit();
+    let domain = SelectedThirdAxisDomain2::Finite(&range);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided(
+            BezierAlgebraicChord2::try_new(
+                Point2::new(r!(-2), r!(1 / 2)).into(),
+                Point2::new(r!(2), r!(1 / 2)).into(),
+                &policy,
+            )
+            .unwrap(),
+        );
+        let system = decided(
+            chord
+                .recursive_projective_parallel_system_with_frame(&parallel, None, true, &policy)
+                .unwrap(),
+        )
+        .unwrap();
+        let roots = || {
+            system
+                .local_parameters(domain, [None, None], &policy)
+                .unwrap()
+        };
+        let refused = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                roots(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            let contacts = chord
+                .recursive_projective_parallel_intersections_in_domain(
+                    &parallel, &system, None, None, domain, None, true, &policy,
+                )
+                .unwrap();
+            assert!(matches!(
+                contacts,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert!(system.projection.get().is_none());
+        let cold = with_budget(WorkBudget::ZERO, || {
+            assert!(matches!(
+                roots(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert!(cold.result.is_err());
+        assert!(system.projection.get().is_none());
+        assert_eq!(decided(roots()).unwrap().len(), 4);
+        assert!(system.projection.get().is_none());
+    }
+}
+
+/// A projective scalar over a rational field can carry the qualification of
+/// an earlier terminal. Reusing its numerator as a polynomial factor must
+/// consume that qualification, including when its denominator is stored one.
+#[test]
+fn chord_root_import_replays_projective_certainty() {
+    use crate::{CurveCertainty, policy::resolve_certified_value, tests::decided};
+    let policy = CurveContext::APPROXIMATE_512;
+    let chord = decided(
+        BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(2, 0).into(), &policy).unwrap(),
+    );
+    let source = RationalBezier2::try_new(
+        vec![pt!(0, 0), Point2::new(r!(1), r!(-1 / 2)), pt!(2, 1)],
+        vec![Real::one(); 3],
+    )
+    .unwrap();
+    let system = decided(
+        chord
+            .recursive_projective_rational_system(&source, &policy)
+            .unwrap(),
+    )
+    .unwrap();
+    let field = &system.field;
+    let parameter = resolve_certified_value(&policy, |attempt| {
+        attempt.observe_approximate_512();
+        let scalar = RecursiveQuadraticProjectiveScalar {
+            numerator: field.constant(r!(1 / 2)).unwrap(),
+            denominator: field.constant(Real::one()).unwrap(),
+        };
+        CurveParameter2::from_recursive_projective(decided(
+            BezierRecursiveProjectiveParameter2::new(scalar, attempt).unwrap(),
+        ))
+    })
+    .value;
+    let imported = |attempt: &CurveContext| {
+        recursive_field_retained_parameter_value(field, &parameter, attempt)
+    };
+    let replay = resolve_certified_value(&policy, imported);
+    assert!(decided(replay.value.unwrap()).is_some());
+    assert_eq!(replay.certainty, CurveCertainty::Approximate512Consumed);
+    assert!(matches!(
+        policy.strict_predicate_pass(|| imported(&policy)).unwrap(),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    ));
+    assert!(matches!(
+        imported(&CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    ));
+    for (other, expected) in [
+        (parameter.clone(), std::cmp::Ordering::Equal),
+        (CurveParameter2::from(Real::one()), std::cmp::Ordering::Less),
+        (CurveParameter2::from(r!(1 / 2)), std::cmp::Ordering::Equal),
+    ] {
+        let comparison = parameter.compare_with_policy(&other, &policy).unwrap();
+        assert_eq!(decided(comparison.value), expected);
+        assert_eq!(comparison.certainty, CurveCertainty::Approximate512Consumed);
+        assert!(matches!(
+            policy
+                .strict_predicate_pass(|| parameter.cmp_by_refinement(&other, &policy))
+                .unwrap(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        ));
+    }
+    let result = resolve_certified_value(&policy, |attempt| {
+        chord.recursive_projective_rational_intersections(
+            &source,
+            &CurveParameterRange2::unit(),
+            Some(&parameter),
+            attempt,
+        )
+    });
+    let BezierAlgebraicChordRationalIntersections2::Contacts(contacts) =
+        decided(result.value.unwrap()).unwrap()
+    else {
+        panic!("isolated roots");
+    };
+    let [remaining] = contacts.as_slice() else {
+        panic!("only the start remains");
+    };
+    assert!(decided(
+        remaining
+            .other_parameter
+            .same_value(&CurveParameter2::from(Real::zero()), &policy)
+            .unwrap()
+    ));
+    assert_eq!(result.certainty, CurveCertainty::Approximate512Consumed);
+}
+
+/// A selected fiber may expose a native scalar, or a native algebraic root
+/// foreign to the coefficient field. Only a successful import uses its policy.
+#[test]
+fn chord_root_import_observes_only_representable_fiber_values() {
+    use crate::{CurveCertainty, policy::resolve_certified_value, test_support::decided_ok};
+    let policy = CurveContext::APPROXIMATE_512;
+    let field = selected_source_field(vec![]);
+    let native = algebraic_parameter(vec![r!(-1 / 2), Real::zero(), Real::one()]);
+    let BezierParameter2::Algebraic(base) = &native else {
+        panic!("positive square root");
+    };
+    for (value, represented) in [
+        (BezierParameter2::Exact(r!(1 / 2)), true),
+        (native.clone(), false),
+    ] {
+        let parameter = resolve_certified_value(&policy, |attempt| {
+            attempt.observe_approximate_512();
+            CurveParameter2::from_selected_fiber(
+                BezierAlgebraicSelectedFiberAuthority2::from_bezier_parameter(
+                    base.clone(),
+                    value.clone(),
+                    attempt,
+                ),
+            )
+        })
+        .value;
+        let imported = resolve_certified_value(&policy, |attempt| {
+            decided_ok(recursive_field_retained_parameter_value(
+                &field, &parameter, attempt,
+            ))
+        });
+        assert_eq!(imported.value.is_some(), represented);
+        assert_eq!(
+            imported.certainty,
+            if represented {
+                CurveCertainty::Approximate512Consumed
+            } else {
+                CurveCertainty::Certified
+            }
+        );
+        for other in [parameter.clone(), CurveParameter2::from(value)] {
+            let order = parameter.compare_with_policy(&other, &policy).unwrap();
+            assert_eq!(
+                order.value,
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
+            assert_eq!(order.certainty, CurveCertainty::Approximate512Consumed);
+            assert!(matches!(
+                policy
+                    .strict_predicate_pass(|| parameter.cmp_by_refinement(&other, &policy))
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            ));
+        }
+    }
+}
+
+/// A positive constant has no roots. A cached sign or an empty root list must
+/// still respect a work refusal already reached by the enclosing operation.
+#[test]
+fn recursive_polynomial_constant_keeps_parent_refusal() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let field = selected_source_field(vec![]);
+    let one = field.constant(Real::one()).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let isolate = || {
+            recursive_projective_polynomial_parameters_with_crossing(
+                &field,
+                vec![one.clone()],
+                None,
+                SelectedThirdAxisDomain2::AffineLine,
+                &policy,
+            )
+            .unwrap()
+        };
+        let refused = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                isolate(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert!(crate::tests::decided(isolate()).is_empty());
+    }
+}
+
+/// Reuse a selected cube root in its original base and after a quadratic
+/// extension. An unrelated root cannot enter through a duplicate source axis.
 #[test]
 fn retained_parameter_import_keeps_original_axes_and_tower() {
     let half = r!(1 / 2);
@@ -2595,6 +2916,7 @@ fn retained_parameter_import_keeps_original_axes_and_tower() {
                 .bounded_exact_predicate_pass(|| {
                     recursive_field_retained_parameter_value(field, &contact, &policy)
                 })
+                .map(crate::tests::decided)
                 .unwrap()
                 .expect("an original selected axis is already in the field");
             assert!(field.same_field(&value.field()));
@@ -2619,6 +2941,7 @@ fn retained_parameter_import_keeps_original_axes_and_tower() {
             // an existing generator and must decline this optional import.
             assert!(
                 recursive_field_retained_parameter_value(field, &foreign.clone().into(), &policy)
+                    .map(crate::tests::decided)
                     .unwrap()
                     .is_none()
             );
@@ -2630,6 +2953,8 @@ fn retained_parameter_import_keeps_original_axes_and_tower() {
     assert_eq!(contact.as_bezier_parameter(), Some(&parameter));
 }
 
+/// On the parabola (t,t²), remove the caller-owned root of a secant and
+/// keep the contact at (2,4) in both traversals of an extended source range.
 #[test]
 fn exterior_chord_contact_deflation_preserves_other_contacts() {
     let half = r!(1 / 2);
@@ -25031,6 +25356,7 @@ fn recursive_circle_queries_preserve_tangent_scale_and_local_roots() {
                                 &policy,
                             )
                         })
+                        .map(crate::tests::decided)
                         .unwrap()
                         .expect("the positive root has a local singleton certificate");
                     assert_eq!(parameters.len(), 1);
@@ -25300,6 +25626,7 @@ fn recursive_chord_parallel_local_roots_reject_conjugates_and_clip_exactly() {
                             &policy,
                         )
                     })
+                    .map(crate::tests::decided)
                     .unwrap()
                     .expect("all four simple norm roots have local certificates");
                 assert_eq!(candidates.len(), 4);
@@ -25431,6 +25758,7 @@ fn recursive_parallel_expression_signs_keep_the_selected_speed_sheet() {
                         &policy,
                     )
                 })
+                .map(crate::tests::decided)
                 .unwrap()
                 .expect("the quartic has one simple root in either bracket");
             let [parameter] = parameters.as_slice() else {
@@ -25624,6 +25952,7 @@ fn recursive_parallel_expression_signs_reject_poles_and_zero_speed() {
                         &policy,
                     )
                 })
+                .map(crate::tests::decided)
                 .unwrap()
                 .expect("the singular parameter has a retained root certificate");
             let [parameter] = parameters.as_slice() else {
@@ -25832,6 +26161,7 @@ fn recursive_ordered_field_isolation_does_not_guess_polynomial_degree() {
             [&Real::zero(), &Real::one()],
             &policy,
         )
+        .map(crate::tests::decided)
         .unwrap();
         assert!(
             isolated.is_none(),
@@ -48203,6 +48533,7 @@ fn local_parallel_endpoint_clipping_reuses_a_coefficient_root() {
             [&-Real::one(), &Real::one()],
             &policy,
         )
+        .map(crate::tests::decided)
         .unwrap()
         .expect("both conjugates isolate in the retained field");
         assert_eq!(roots.len(), 2);
@@ -48383,6 +48714,7 @@ fn recursive_local_isolation_reuses_exact_signs_below_interval_precision() {
                 [&Real::zero(), &Real::one()],
                 &policy,
             )
+            .map(crate::tests::decided)
             .unwrap()
             .expect("the exact tiny sign must retain local isolation");
             let [root] = roots.as_slice() else {
@@ -48439,6 +48771,7 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
             [&-Real::one(), &Real::one()],
             &policy,
         )
+        .map(crate::tests::decided)
         .unwrap()
         .expect("both simple conjugates isolate locally");
         assert_eq!(roots.len(), 2);
@@ -48626,6 +48959,7 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
             [&half, &Real::one()],
             &policy,
         )
+        .map(crate::tests::decided)
         .unwrap()
         .expect("the positive simple root has a local isolator");
         assert_eq!(roots.len(), 1);
