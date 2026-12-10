@@ -8082,9 +8082,10 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                     RealSign::Zero => std::cmp::Ordering::Equal,
                     RealSign::Positive => std::cmp::Ordering::Greater,
                 };
-                if let Some(sign) =
-                    represented_exact_radial_linear_sign(&frame, &x_scale, &y_scale, &offset)
-                {
+                if let Some(sign) = decided!(
+                    represented_exact_radial_linear_sign(&frame, &x_scale, &y_scale, &offset),
+                    Ok
+                ) {
                     return Ok(Classification::Decided(ordering(sign)));
                 }
                 let [dot, cross] = decided!(

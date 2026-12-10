@@ -29,19 +29,51 @@ pub(super) fn represented_similarity_vector(
     x.zip(y).map(|(x, y)| [x, y])
 }
 
+/// Recover a Cartesian contact over one selected discriminant radical R.
+/// Each numerator is a + bR. Both coordinates use the same denominator,
+/// selected source tuple and radical sheet. A failure in either coordinate
+/// prevents publishing the point.
+pub(super) fn represented_contact_point(
+    numerators: [(&DenseTensorPolynomial, &DenseTensorPolynomial); 2],
+    denominator: (&DenseTensorPolynomial, &DenseTensorPolynomial),
+    discriminant: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    signed_radical: &AlgebraicRootRepresentation,
+) -> Classification<[AlgebraicRootRepresentation; 2]> {
+    let [x, y] = numerators.map(|(retained, candidate)| {
+        represented_tensor_nested_ratio(
+            retained,
+            candidate,
+            denominator.0,
+            denominator.1,
+            discriminant,
+            sources,
+            signed_radical,
+        )
+    });
+    x.zip(y).map(|(x, y)| [x, y])
+}
+
 /// Enclose a point in the Cartesian product of its two coordinate isolators.
 /// Replay local evidence, then request optional strict refinement. The original
-/// certified bounds suffice when a refinement makes no progress.
+/// certified bounds suffice when refinement makes no progress within the admitted work.
+/// A refusal before or during refinement terminates the bounds query.
 pub(super) fn represented_point_bounds_refined(
     x: &AlgebraicRootRepresentation,
     y: &AlgebraicRootRepresentation,
     refinement_steps: usize,
 ) -> Classification<Aabb2> {
+    decided!(crate::policy::classification_after_work(
+        Classification::Decided(())
+    ));
     if !x.has_valid_local_evidence() || !y.has_valid_local_evidence() {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
     let x = refined_represented_root(x, refinement_steps);
     let y = refined_represented_root(y, refinement_steps);
+    decided!(crate::policy::classification_after_work(
+        Classification::Decided(())
+    ));
     Classification::Decided(Aabb2::new_unchecked(
         Point2::new(x.interval.lower, y.interval.lower),
         Point2::new(x.interval.upper, y.interval.upper),
@@ -429,25 +461,33 @@ pub(super) fn represented_circle_dot_cross_from_exact_radial(
 
 /// Bound the linear expression in the signed radius times the two unit
 /// radial coordinates. Try 0, 2, 4 and 8 refinement steps. Return a strict
-/// sign from a one-sided enclosure or zero from an exact zero box.
+/// sign from a one-sided enclosure or zero from an exact zero box. Invalid
+/// local evidence and inconclusive bounds decline the filter. A reached shared
+/// work limit terminates the query, including when the old box still encloses the root.
 pub(super) fn represented_exact_radial_linear_sign(
     frame: &BezierRepresentedSelectedRadialCircleFrame2,
     x_scale: &Real,
     y_scale: &Real,
     offset: &Real,
-) -> Option<RealSign> {
+) -> Classification<Option<RealSign>> {
+    decided!(crate::policy::classification_after_work(
+        Classification::Decided(())
+    ));
     if !frame
         .unit_radial
         .iter()
         .all(AlgebraicRootRepresentation::has_valid_local_evidence)
     {
-        return None;
+        return Classification::Decided(None);
     }
     let x_scale = x_scale * &frame.signed_radius;
     let y_scale = y_scale * &frame.signed_radius;
     for refinement_steps in [0, 2, 4, 8] {
         let x = refined_represented_root(&frame.unit_radial[0], refinement_steps);
         let y = refined_represented_root(&frame.unit_radial[1], refinement_steps);
+        decided!(crate::policy::classification_after_work(
+            Classification::Decided(())
+        ));
         let interval = |source: &AlgebraicRootRepresentation, scale: &Real| {
             RealInterval {
                 lower: source.interval.lower.clone(),
@@ -458,27 +498,33 @@ pub(super) fn represented_exact_radial_linear_sign(
                 upper: scale.clone(),
             })
         };
+        let Some(x_term) = interval(&x, &x_scale) else {
+            return Classification::Decided(None);
+        };
+        let Some(y_term) = interval(&y, &y_scale) else {
+            return Classification::Decided(None);
+        };
         let value = RealInterval {
             lower: offset.clone(),
             upper: offset.clone(),
         }
-        .add(&interval(&x, &x_scale)?)
-        .add(&interval(&y, &y_scale)?);
+        .add(&x_term)
+        .add(&y_term);
         if compare_reals(&value.upper, &Real::zero(), &CurveContext::STRICT)
             == Some(std::cmp::Ordering::Less)
         {
-            return Some(RealSign::Negative);
+            return Classification::Decided(Some(RealSign::Negative));
         }
         if compare_reals(&value.lower, &Real::zero(), &CurveContext::STRICT)
             == Some(std::cmp::Ordering::Greater)
         {
-            return Some(RealSign::Positive);
+            return Classification::Decided(Some(RealSign::Positive));
         }
         if value.lower == Real::zero() && value.upper == Real::zero() {
-            return Some(RealSign::Zero);
+            return Classification::Decided(Some(RealSign::Zero));
         }
     }
-    None
+    Classification::Decided(None)
 }
 
 /// Locate an on-circle radial by an inexpensive oriented-cross enclosure.
@@ -492,7 +538,10 @@ pub(super) fn represented_circle_contact_location_from_exact_radial(
 ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleContactLocation2>>> {
     let cross_x = &contact_radial[1] * turn;
     let cross_y = -(&contact_radial[0] * turn);
-    match represented_exact_radial_linear_sign(frame, &cross_x, &cross_y, &Real::zero()) {
+    match decided!(
+        represented_exact_radial_linear_sign(frame, &cross_x, &cross_y, &Real::zero()),
+        Ok
+    ) {
         Some(RealSign::Positive) => {
             return Ok(Classification::Decided(Some(
                 BezierAlgebraicCuspSemicircleContactLocation2::Interior,

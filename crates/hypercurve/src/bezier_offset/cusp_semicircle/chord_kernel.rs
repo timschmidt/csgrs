@@ -5218,29 +5218,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                 ),
                 Ok
             );
-            let coordinate = |retained: &DenseTensorPolynomial,
-                              candidate: &DenseTensorPolynomial| {
-                represented_tensor_nested_ratio(
-                    retained,
-                    candidate,
-                    &direction_squared,
-                    &zero,
+            let point = decided!(
+                represented_contact_point(
+                    [(&point_retained_x, &dx), (&point_retained_y, &dy)],
+                    (&direction_squared, &zero),
                     &discriminant,
                     &sources,
                     &signed_radical,
-                )
-            };
-            let point = match (
-                coordinate(&point_retained_x, &dx),
-                coordinate(&point_retained_y, &dy),
-            ) {
-                (Classification::Decided(x), Classification::Decided(y)) => [x, y],
-                (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-                | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-                _ => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
-            }
+                ),
+                Ok
+            )
             .map(|coordinate| {
                 hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
                     .unwrap_or(coordinate)

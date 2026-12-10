@@ -1421,34 +1421,19 @@ impl BezierAlgebraicCuspSemicircle2 {
             {
                 decided!(represented_point_evidence_coordinates(point, policy)?, Ok)
             } else {
-                let x = represented_tensor_nested_ratio(
-                    &point_retained[0],
-                    &first_radial_candidate[0],
-                    &twice_q,
-                    &zero,
-                    &discriminant,
-                    &sources,
-                    &signed_radical,
-                );
-                let y = represented_tensor_nested_ratio(
-                    &point_retained[1],
-                    &first_radial_candidate[1],
-                    &twice_q,
-                    &zero,
-                    &discriminant,
-                    &sources,
-                    &signed_radical,
-                );
-                match (x, y) {
-                    (Classification::Decided(x), Classification::Decided(y)) => [x, y],
-                    (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-                    | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    }
-                    _ => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-                    }
-                }
+                decided!(
+                    represented_contact_point(
+                        [
+                            (&point_retained[0], &first_radial_candidate[0]),
+                            (&point_retained[1], &first_radial_candidate[1]),
+                        ],
+                        (&twice_q, &zero),
+                        &discriminant,
+                        &sources,
+                        &signed_radical,
+                    ),
+                    Ok
+                )
             }
             .map(|coordinate| {
                 hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)

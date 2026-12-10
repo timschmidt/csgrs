@@ -1742,13 +1742,18 @@ pub(crate) enum BezierAlgebraicCuspSemicircleParallelIntersections2 {
 /// algebraic semicircle parameters.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicirclePairParameterMap2 {
+    /// Operands and contact evidence shared by both parameter directions.
     data: Arc<BezierAlgebraicCuspSemicirclePairParameterMapData2>,
 }
 
+/// Operand order and evidence used to recover both charts of a circle-pair contact.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicirclePairParameterMapData2 {
+    /// First oriented semicircle in the intersection query.
     first_semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Second oriented semicircle, supplying the other angular chart.
     second_semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Selected branches and the representation used to replay their parameters.
     system: BezierCirclePairParameterMapSystem2,
     /// Canonical compact field for the untransformed authored pair. Direct
     /// pair points and circles centered at the same contact must share this
@@ -1756,41 +1761,71 @@ struct BezierAlgebraicCuspSemicirclePairParameterMapData2 {
     /// an ancestor instead of treating an equivalent reconstruction as an
     /// unrelated field.
     recursive_field: OnceLock<RecursiveQuadraticField>,
+    /// Construction policy retained for compatibility and certainty checks.
     policy: CurveContext,
 }
 
+/// Algebraic representations admitted for replay of an isolated pair contact.
 #[derive(Debug)]
 enum BezierCirclePairParameterMapSystem2 {
     /// Constant center displacements and exact chart parameters retain the
     /// original point fields without independently materializing coordinates.
-    Retained(Vec<BezierRetainedCirclePairContactData2>),
-    Represented(BezierRepresentedCirclePairParameterMapSystem2),
-    Recursive(BezierRecursiveCirclePairParameterMapSystem2),
+    Retained(
+        /// Accepted branches of the retained translation construction.
+        Vec<BezierRetainedCirclePairContactData2>,
+    ),
+    /// Cartesian root representations together with chart evidence on both operands.
+    Represented(
+        /// Centers and selected per-branch coordinates.
+        BezierRepresentedCirclePairParameterMapSystem2,
+    ),
+    /// Pair geometry and tangent expressions in a recursive field.
+    Recursive(
+        /// Contact records carrying the shared field and angular data.
+        BezierRecursiveCirclePairParameterMapSystem2,
+    ),
 }
 
+/// Contact of translated circles with directly retained scalar displacements.
 #[derive(Debug)]
 struct BezierRetainedCirclePairContactData2 {
+    /// Selected circle-intersection branch, with zero for tangency.
     branch: i8,
+    /// Angular chart position on each semicircle in operand order.
     parameters: [BezierAlgebraicCuspSemicircleParameter2; 2],
+    /// Displacement from each circle center to the common contact.
     radials: [[Real; 2]; 2],
+    /// Twice the determinant of the two turn-oriented, quarter-turned contact radials.
     tangent_cross: Real,
+    /// Twice the dot product of the same two tangent vectors.
     tangent_dot: Real,
 }
 
+/// Materialized centers and the accepted branches of their circle intersection.
 #[derive(Debug)]
 struct BezierRepresentedCirclePairParameterMapSystem2 {
+    /// World-space coordinates of the first circle center.
     first_center: [AlgebraicRootRepresentation; 2],
+    /// World-space coordinates of the second circle center.
     second_center: [AlgebraicRootRepresentation; 2],
+    /// Branch records that passed the angular restrictions of both semicircles.
     contacts: Vec<BezierRepresentedCirclePairContactData2>,
 }
 
+/// Represented coordinates and angular evidence for one common point.
 #[derive(Debug)]
 struct BezierRepresentedCirclePairContactData2 {
+    /// Discriminant sheet identifying the contact in this pair map.
     branch: i8,
+    /// Selected Cartesian coordinates in x, y order.
     point: [AlgebraicRootRepresentation; 2],
+    /// Evidence used to order this point in the first semicircle chart.
     first_parameter: BezierRepresentedCircleContactParameterData2,
+    /// Evidence used to order this point in the second semicircle chart.
     second_parameter: BezierRepresentedCircleContactParameterData2,
+    /// Twice the signed determinant of the turn-oriented, quarter-turned contact radials.
     tangent_cross: AlgebraicRootRepresentation,
+    /// Twice the dot product of those tangents, including the parallel case.
     tangent_dot: AlgebraicRootRepresentation,
     /// Stable recursive contact and both participating support centers.
     /// Descendants must reuse this allocation so either side of the pair
@@ -1798,17 +1833,25 @@ struct BezierRepresentedCirclePairContactData2 {
     recursive_contact_frame: OnceLock<BezierRecursiveQuadraticPairContactFrame2>,
 }
 
+/// Selected circle intersections evaluated in a common recursive quadratic field.
 #[derive(Debug)]
 struct BezierRecursiveCirclePairParameterMapSystem2 {
+    /// Accepted branch records used for point, parameter and tangent queries.
     contacts: Vec<BezierRecursiveCirclePairContactData2>,
 }
 
+/// A selected branch with its joint field coordinates and tangent predicates.
 #[derive(Debug)]
 struct BezierRecursiveCirclePairContactData2 {
+    /// Signed discriminant branch shared with the topology record.
     branch: i8,
+    /// Contact point and both support centers in a common field.
     frame: BezierRecursiveQuadraticPairContactFrame2,
+    /// Diameter and squared-radius expressions for each semicircle in operand order.
     angular: [BezierRecursiveCirclePairAngularData2; 2],
+    /// Homogeneous determinant expression used to sign the tangent crossing.
     tangent_cross: RecursiveQuadraticValue,
+    /// Homogeneous dot expression used to compare the directed tangents.
     tangent_dot: RecursiveQuadraticValue,
     /// Independent sign certificate for the zero-discriminant branch.  Its
     /// tangent cross is identically zero, while the two nonzero radial line
@@ -1816,41 +1859,69 @@ struct BezierRecursiveCirclePairContactData2 {
     tangent_dot_sign: Option<RealSign>,
 }
 
+/// Homogeneous angular quantities for comparing a contact in one semicircle chart.
 #[derive(Debug)]
 struct BezierRecursiveCirclePairAngularData2 {
+    /// Scaled dot product of the start radial with the contact radial.
     diameter: RecursiveQuadraticValue,
+    /// Squared radius in the same homogeneous scale as the diameter expression.
     radius_squared_denominator: RecursiveQuadraticValue,
 }
 
+/// Result of clipping a recursive contact against one oriented half-circle.
 struct BezierRecursiveCirclePairContactSide2 {
+    /// Whether the accepted point is at the start, at the end or in the open half.
     location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Chart quantities retained for comparisons after clipping.
     angular: BezierRecursiveCirclePairAngularData2,
 }
 
+/// Evidence used to place a represented contact in an oriented semicircle chart.
 #[derive(Clone, Debug)]
 enum BezierRepresentedCircleContactParameterData2 {
-    Materialized(BezierParameter2),
-    ExactContactRadial([Real; 2]),
+    /// A selected scalar in the semicircle's unit interval.
+    Materialized(
+        /// Parameter obtained from the signed angular coordinates.
+        BezierParameter2,
+    ),
+    /// A world-space radial used with the semicircle's frame to recover dot and cross.
+    ExactContactRadial(
+        /// Displacement from the center to the contact in x, y order.
+        [Real; 2],
+    ),
+    /// Reuse a previously selected parameter on the same or reversed chart.
     Retained {
+        /// Original angular selection.
         parameter: BezierAlgebraicCuspSemicircleParameter2,
+        /// True when replay uses one minus the original parameter.
         unit_complement: bool,
     },
+    /// Recover angular coordinates from the tangent products of an authored contact.
     AuthoredPairAngular {
+        /// Pair map owning the original tangent expressions.
         map: BezierAlgebraicCuspSemicirclePairParameterMap2,
+        /// Branch whose tangent products are used.
         contact: BezierAlgebraicCuspSemicirclePairContact2,
+        /// Multiplier taking the source tangent dot product to the radial dot.
         dot_scale: Real,
+        /// Multiplier taking the source determinant to the oriented radial cross.
         oriented_cross_scale: Real,
+        /// Squared radius in the target chart's angular denominator.
         radius_squared: Real,
     },
 }
 
+/// Topological classification of one accepted contact on both semicircles.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicCuspSemicirclePairContact2 {
     /// `-1` and `+1` select the two transverse circle intersections; zero is
     /// the unique tangent branch.
     branch: i8,
+    /// Position relative to the first semicircle endpoints.
     pub(crate) first_location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Position relative to the second semicircle endpoints.
     pub(crate) second_location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Sign of the determinant of the two directed tangents in operand order.
     pub(crate) tangent_cross_sign: RealSign,
 }
 
@@ -2316,46 +2387,76 @@ struct BezierSelectedRadialCircleFrameSystem2 {
 /// predicate without a fixed source-field rank.
 #[derive(Clone, Debug, PartialEq)]
 struct BezierRepresentedSelectedRadialCircleFrame2 {
+    /// Cartesian center coordinates of the selected circle.
     center: [AlgebraicRootRepresentation; 2],
+    /// Selected direction used with the signed radius to reconstruct the start radial.
     unit_radial: [AlgebraicRootRepresentation; 2],
+    /// Signed multiplier from the unit direction to the start radial.
     signed_radius: Real,
 }
 
+/// Two world-space centers expressed over a strictly matched source center.
 struct BezierRepresentedCommonSourceCenter2 {
+    /// Selected untransformed x and y roots shared by both centers.
     sources: Vec<AlgebraicRootRepresentation>,
+    /// Affine components of each source-to-world similarity, in operand order.
     transforms: [[Real; 6]; 2],
 }
 
+/// A center selected on an authored support circle and its relation to the other operand.
 struct BezierRepresentedAuthoredCenterRelation2 {
+    /// Squared radius of the transformed support, hence the squared distance between centers.
     distance_squared: Real,
+    /// Map of the original intersection defining the selected center.
     pair_map: BezierAlgebraicCuspSemicirclePairParameterMap2,
+    /// Selected branch of that intersection.
     pair_contact: BezierAlgebraicCuspSemicirclePairContact2,
+    /// Whether the selected-center candidate is the first current operand.
     candidate_first: bool,
+    /// Whether the source radial belongs to the first original support.
     radial_support_first: bool,
+    /// Whether the matching parent circle is the first original support.
     center_support_first: bool,
+    /// Divisor normalizing the retained radial in its source frame.
     normal_denominator: Real,
+    /// Optional map from the source frame to the candidate frame.
     source_similarity: Option<Similarity2>,
+    /// True when the matching center and start direction permit reuse of angular parameters.
     direct_parameter_evidence: bool,
 }
 
+/// An accepted location and its exact ordering evidence on one selected semicircle.
 struct BezierRepresentedCircleContactParameterEvidence2 {
+    /// Endpoint or interior classification on this half-circle.
     location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Parameter representation used to compare subsequent cuts on the same chart.
     parameter: BezierRepresentedCircleContactParameterData2,
 }
 
+/// Result of replaying a tangent from its authored center relation.
 enum BezierRepresentedAuthoredTangent2 {
+    /// The contact lies on both retained halves.
     Contact {
+        /// Location and chart evidence on both operands in query order.
         parameters: [BezierRepresentedCircleContactParameterEvidence2; 2],
+        /// Authored point reusable without reconstructing the contact coordinates.
         point: Option<CurvePoint2>,
     },
+    /// The supporting circles touch outside at least one selected half.
     OutsideRetainedHalf,
 }
 
+/// Provenance of a circle frame whose center was selected at a circle-pair contact.
 struct BezierSelectedRadialCircleFrameSource2<'a> {
+    /// Selected radial construction with its normalization divisor.
     frame: &'a BezierSelectedRadialFrameData2,
+    /// Map owning the source contact and both supporting circles.
     pair_map: &'a BezierAlgebraicCuspSemicirclePairParameterMap2,
+    /// Branch supplying the selected center.
     pair_contact: &'a BezierAlgebraicCuspSemicirclePairContact2,
+    /// True when the radial belongs to the first support in the pair.
     support_first: bool,
+    /// Optional transport applied after the source contact was selected.
     similarity: Option<Similarity2>,
 }
 
@@ -3313,8 +3414,11 @@ struct BezierRecursiveQuadraticChordContactFrame2 {
 /// recursive quadratic tower.
 #[derive(Clone, Debug)]
 struct BezierRecursiveQuadraticPairContactFrame2 {
+    /// Quadratic field shared by the three projective points.
     field: RecursiveQuadraticField,
+    /// Selected contact, common to both supports.
     point: BezierRecursiveQuadraticProjectivePoint2,
+    /// Support centers in the operand order of the pair map.
     centers: [BezierRecursiveQuadraticProjectivePoint2; 2],
 }
 
@@ -11540,38 +11644,45 @@ fn algebraic_chord_strict_coordinate_between(
     })
 }
 
+/// Optionally lift a single composite endpoint into a common projective field.
+/// An unavailable geometric representation leaves the native enclosure in charge.
+/// A work or storage refusal from lifting or refinement terminates the query.
 fn recursive_projective_endpoint_bounds_refined(
     endpoint: &CurvePoint2,
     refinement_steps: usize,
     policy: &CurveContext,
-) -> Option<Aabb2> {
-    let Classification::Decided(Some(mut points)) =
-        recursive_projective_evidence_points(&[endpoint], policy).ok()?
-    else {
-        return None;
+) -> Classification<Option<Aabb2>> {
+    let evidence = recursive_projective_evidence_points(&[endpoint], policy)
+        .unwrap_or(Classification::Decided(None));
+    let Some(points) = decided!(crate::policy::optional_specialization(evidence)) else {
+        return Classification::Decided(None);
     };
-    let point = points.pop()?;
-    if !points.is_empty() {
-        return None;
-    }
-    match point.bounds_refined(refinement_steps) {
-        Classification::Decided(bounds) => Some(bounds),
-        Classification::Uncertain(_) => None,
-    }
+    let [point] = points.as_slice() else {
+        return Classification::Decided(None);
+    };
+    crate::policy::optional_predicate(point.bounds_refined(refinement_steps))
 }
 
+/// State for successive endpoint enclosures at increasing refinement depths.
 enum AlgebraicChordEndpointBoundsRefinement2<'a> {
+    /// Keep successive subdivisions of a Bézier parameter for one normal parallel.
     AnalyticParallelBezier {
+        /// Parallel carrying the source, signed distance and any retained translation.
         point: &'a BezierAnalyticParallelPoint2,
+        /// Best available bracket and subdivision depth for the selected parameter.
         parameter: BezierParameterRefinement2<'a>,
     },
+    /// Re-enter endpoint dispatch at each requested depth.
     General {
+        /// Endpoint whose native representation selects the enclosure algorithm.
         endpoint: &'a CurvePoint2,
+        /// Predicate and refinement policy for this sequence of requests.
         policy: &'a CurveContext,
     },
 }
 
 impl<'a> AlgebraicChordEndpointBoundsRefinement2<'a> {
+    /// Reuse parameter refinement when an analytic parallel retains a Bézier parameter.
     fn new(endpoint: &'a CurvePoint2, policy: &'a CurveContext) -> Self {
         if let CurvePoint2(CurvePointData2::AnalyticParallel(point)) = endpoint
             && let BezierAnalyticParallelPointParameter2::Bezier(parameter) = &point.data.parameter
@@ -11584,12 +11695,16 @@ impl<'a> AlgebraicChordEndpointBoundsRefinement2<'a> {
         Self::General { endpoint, policy }
     }
 
+    /// Enclose the selected point at a cumulative depth, reusing any retained subdivisions.
+    /// A refusal during subdivision terminates the request even if an older bracket is usable.
     fn refine_to(&mut self, refinement_steps: usize) -> Classification<Aabb2> {
         match self {
             Self::AnalyticParallelBezier { point, parameter } => {
-                retained_analytic_parallel_point_bounds_at_bezier_parameter(
-                    point,
-                    parameter.refine_to(refinement_steps),
+                let parameter = decided!(crate::policy::classification_after_work(
+                    Classification::Decided(parameter.refine_to(refinement_steps))
+                ));
+                crate::policy::classification_after_work(
+                    retained_analytic_parallel_point_bounds_at_bezier_parameter(point, parameter),
                 )
             }
             Self::General { endpoint, policy } => {
@@ -11599,20 +11714,32 @@ impl<'a> AlgebraicChordEndpointBoundsRefinement2<'a> {
     }
 }
 
+/// Enclose an endpoint, allowing coordinate promotion when native bounds decline.
 pub(crate) fn algebraic_chord_endpoint_bounds_refined(
     endpoint: &CurvePoint2,
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> Classification<Aabb2> {
-    algebraic_chord_endpoint_bounds_refined_impl(endpoint, refinement_steps, policy, false)
+    crate::policy::classification_after_work(algebraic_chord_endpoint_bounds_refined_impl(
+        endpoint,
+        refinement_steps,
+        policy,
+        false,
+    ))
 }
 
+/// Enclose an endpoint using its native representation and the requested refinement depth.
 pub(crate) fn algebraic_chord_endpoint_local_bounds_refined(
     endpoint: &CurvePoint2,
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> Classification<Aabb2> {
-    algebraic_chord_endpoint_bounds_refined_impl(endpoint, refinement_steps, policy, true)
+    crate::policy::classification_after_work(algebraic_chord_endpoint_bounds_refined_impl(
+        endpoint,
+        refinement_steps,
+        policy,
+        true,
+    ))
 }
 
 /// Tightens a local point enclosure without promoting its coordinates into
@@ -11627,6 +11754,8 @@ pub(super) fn refined_local_endpoint_bounds(
     refine_local_endpoint_bounds(endpoint, refinement_steps, policy, bounds)
 }
 
+/// Try deeper native enclosures after a geometric decline. A completed box or
+/// resource failure is terminal. If every attempt declines, retain the first reason.
 fn refine_local_endpoint_bounds(
     endpoint: &CurvePoint2,
     refinement_steps: usize,
@@ -11636,12 +11765,7 @@ fn refine_local_endpoint_bounds(
     if hypersolve::work_budget::exhaustion().is_some() {
         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
     }
-    if bounds.is_decided()
-        || matches!(
-            bounds,
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-        )
-    {
+    if bounds.is_decided() || bounds.is_resource_failure() {
         return bounds;
     }
     // Reuse the existing finite local refinement attempts. This is a sufficient
@@ -11652,12 +11776,7 @@ fn refine_local_endpoint_bounds(
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
             }
-            if refined.is_decided()
-                || matches!(
-                    refined,
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-                )
-            {
+            if refined.is_decided() || refined.is_resource_failure() {
                 return refined;
             }
         }
@@ -11665,12 +11784,17 @@ fn refine_local_endpoint_bounds(
     bounds
 }
 
+/// Dispatch to the endpoint representation. Local queries stop after native
+/// enclosure attempts. Unrestricted queries may promote the selected coordinates.
 fn algebraic_chord_endpoint_bounds_refined_impl(
     endpoint: &CurvePoint2,
     refinement_steps: usize,
     policy: &CurveContext,
     local_only: bool,
 ) -> Classification<Aabb2> {
+    decided!(crate::policy::classification_after_work(
+        Classification::Decided(())
+    ));
     let composite = match endpoint {
         CurvePoint2(CurvePointData2::RationalImage(point)) => {
             Some(point.bounds(refinement_steps, policy))
@@ -11708,7 +11832,7 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
         CurvePoint2(CurvePointData2::Exact(_)) | CurvePoint2(CurvePointData2::Algebraic(_)) => None,
     };
     if let Some(bounds) = composite {
-        if bounds.is_decided() {
+        if bounds.is_decided() || bounds.is_resource_failure() {
             return bounds;
         }
         if !local_only {
@@ -11717,20 +11841,15 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
             // evidence before constructing a complete common point field.
             // A tighter conservative box also satisfies the original query.
             let refined = refine_local_endpoint_bounds(endpoint, refinement_steps, policy, bounds);
-            if refined.is_decided()
-                || matches!(
-                    refined,
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-                )
-            {
+            if refined.is_decided() || refined.is_resource_failure() {
                 return refined;
             }
-            return recursive_projective_endpoint_bounds_refined(
+            let projected = decided!(recursive_projective_endpoint_bounds_refined(
                 endpoint,
                 refinement_steps,
-                policy,
-            )
-            .map_or(refined, Classification::Decided);
+                policy
+            ));
+            return projected.map_or(refined, Classification::Decided);
         }
         return bounds;
     }
@@ -11755,6 +11874,9 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
                     policy,
                 ) {
                     Ok(Classification::Decided(parameter)) => parameter,
+                    Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
                     Ok(Classification::Uncertain(_)) | Err(_) => {
                         return Classification::Uncertain(UncertaintyReason::Unsupported);
                     }

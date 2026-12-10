@@ -168,3 +168,95 @@ fn selected_trivariate_projection_propagates_norm_budget_without_tensor_fallback
         assert_eq!(&retried, parameters);
     }
 }
+
+/// A singleton endpoint has an exact box available for a fresh request.
+/// It may repair an inconclusive local box, but cannot erase a work or storage
+/// refusal reported by the operation that requested it.
+#[test]
+fn endpoint_box_fallback_preserves_resource_failures() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let point = Point2::new(Real::from(2), Real::from(3));
+    let endpoint = CurvePoint2::from(point.clone());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reason in [
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            assert_eq!(
+                refine_local_endpoint_bounds(
+                    &endpoint,
+                    0,
+                    &policy,
+                    Classification::Uncertain(reason)
+                ),
+                Classification::Uncertain(reason)
+            );
+        }
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            for bounds in [
+                algebraic_chord_endpoint_bounds_refined(&endpoint, 0, &policy),
+                algebraic_chord_endpoint_local_bounds_refined(&endpoint, 0, &policy),
+            ] {
+                assert_eq!(
+                    bounds,
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            }
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            refine_local_endpoint_bounds(
+                &endpoint,
+                0,
+                &policy,
+                Classification::Uncertain(UncertaintyReason::Predicate)
+            ),
+            Classification::Decided(Aabb2::from_point(point.clone()))
+        );
+    }
+}
+
+/// A zero-offset unit line evaluates to (t, 0). Reusing its parameter bracket
+/// must surface a refused subdivision and still allow refinement on a fresh budget.
+#[test]
+fn incremental_endpoint_bounds_preserve_refusal_and_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let origin = Point2::new(Real::zero(), Real::zero());
+    let unit = Point2::new(Real::one(), Real::zero());
+    let parallel = QuadraticBezier2::from_line_segment(LineSeg2::try_new(origin, unit).unwrap())
+        .parallel_left(Real::zero())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let alpha = parameter(
+            vec![-fraction(1, 2), Real::zero(), Real::one()],
+            fraction(2, 3),
+            fraction(3, 4),
+        );
+        let endpoint = CurvePoint2::from(BezierAnalyticParallelPoint2::new(
+            parallel.clone(),
+            alpha,
+            &policy,
+        ));
+        let mut refinement = AlgebraicChordEndpointBoundsRefinement2::new(&endpoint, &policy);
+        let Classification::Decided(coarse) = refinement.refine_to(0) else {
+            panic!("the initial parameter bracket must enclose the line point");
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                refinement.refine_to(4),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Classification::Decided(fine) = refinement.refine_to(4) else {
+            panic!("a fresh work scope must tighten the same endpoint bracket");
+        };
+        assert_ne!(coarse, fine);
+        assert_eq!(fine.min_y(), &Real::zero());
+        assert_eq!(fine.max_y(), &Real::zero());
+        assert!(fine.min_x() > &Real::zero());
+        assert!(fine.min_x() * fine.min_x() < fraction(1, 2));
+        assert!(fine.max_x() * fine.max_x() > fraction(1, 2));
+    }
+}

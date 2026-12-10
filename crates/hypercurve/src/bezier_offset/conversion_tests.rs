@@ -34425,7 +34425,7 @@ fn selected_point_bounds_reject_a_stale_bracket() {
     };
     assert_eq!(
         represented_exact_radial_linear_sign(&frame, &Real::one(), &Real::zero(), &Real::one()),
-        None
+        Classification::Decided(None)
     );
 }
 
@@ -42843,6 +42843,126 @@ fn represented_chord_unit_direction_keeps_reached_work_limits() {
                 Some(std::cmp::Ordering::Equal)
             );
         }
+    }
+}
+
+/// The line y = 3 meets the radius-five circles centered at (0,0) and
+/// (0,6) at (±4,3). Both contact solvers recover the same pair of
+/// coordinates from a shared radical. A scope refusal survives both images.
+#[test]
+fn represented_contact_point_recovers_both_sheets_and_preserves_refusal() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let constant =
+        |n: i32| DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::from(n)]).unwrap();
+    let (zero, two, six, discriminant) = (constant(0), constant(2), constant(6), constant(16));
+    let solve = |radical: &AlgebraicRootRepresentation| {
+        represented_contact_point(
+            [(&zero, &two), (&six, &zero)],
+            (&two, &zero),
+            &discriminant,
+            &[],
+            radical,
+        )
+    };
+    for x in [-4, 4] {
+        let radical = AlgebraicRootRepresentation::from_exact_value(&Real::from(x));
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert_eq!(
+                solve(&radical),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let Classification::Decided(point) = solve(&radical) else {
+            panic!("a fresh scope must recover the selected contact");
+        };
+        for (coordinate, value) in point.iter().zip([x, 3]) {
+            let expected = AlgebraicRootRepresentation::from_exact_value(&Real::from(value));
+            assert!(represented_roots_strictly_equal(coordinate, &expected));
+        }
+    }
+    let invalid = AlgebraicRootRepresentation::from_exact_value(&Real::from(3));
+    assert_eq!(
+        solve(&invalid),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    );
+}
+
+/// The enclosure of (sqrt(1/2), 3) is reusable after a denied refinement.
+/// An operation that asks for a refined box must carry the work refusal.
+#[test]
+fn represented_point_bounds_preserve_refinement_refusal_and_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let half = r!(1 / 2);
+    let BezierParameter2::Algebraic(root) =
+        algebraic_parameter(vec![-half.clone(), Real::zero(), Real::one()])
+    else {
+        panic!("the positive root is irrational")
+    };
+    let x = parameter_representation(&root, &CurveContext::STRICT);
+    let y = AlgebraicRootRepresentation::from_exact_value(&Real::from(3));
+    let mut bounds = None;
+    let denied = with_budget(WorkBudget::ZERO, || {
+        bounds = Some(represented_point_bounds_refined(&x, &y, 8));
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert!(matches!(
+        bounds,
+        Some(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted
+        ))
+    ));
+    let Classification::Decided(bounds) = represented_point_bounds_refined(&x, &y, 8) else {
+        panic!("an unbounded retry must enclose the point")
+    };
+    assert_eq!(bounds.min_y(), &Real::from(3));
+    assert_eq!(bounds.max_y(), &Real::from(3));
+    assert!(bounds.min_x() >= &Real::zero());
+    assert!(bounds.min_x() * bounds.min_x() < half);
+    assert!(bounds.max_x() * bounds.max_x() > half);
+}
+
+/// In the unit frame, the positive y radial belongs to the open upper half
+/// and the negative y radial lies outside. The same cheap signs are unavailable
+/// to a query whose shared work scope has already refused refinement.
+#[test]
+fn represented_circle_half_plane_keeps_reached_work_limit() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let exact = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+    let frame = BezierRepresentedSelectedRadialCircleFrame2 {
+        center: [exact(0), exact(0)],
+        unit_radial: [exact(1), exact(0)],
+        signed_radius: Real::one(),
+    };
+    for (y, location) in [
+        (
+            1,
+            Some(BezierAlgebraicCuspSemicircleContactLocation2::Interior),
+        ),
+        (-1, None),
+    ] {
+        let locate = || {
+            represented_circle_contact_location_from_exact_radial(
+                &frame,
+                &[Real::zero(), Real::from(y)],
+                &Real::one(),
+                &Real::one(),
+            )
+            .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                locate(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(locate(), Classification::Decided(location));
     }
 }
 
