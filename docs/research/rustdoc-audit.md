@@ -46639,12 +46639,78 @@ to the full workflow matrix. The scope inventory covers 4,651 tracked paths,
 including 3,057 Rust paths and 76 Cargo manifests. Repository-wide semantic
 and configuration coverage remains open.
 
+## Hypersolve generated residuals and sketch-domain evidence (10 December 2026)
+
+Reviewed the remainder of `crates/hypersolve/tests/residual_props.rs` from
+three-row removal through the final subresultant property. This completes
+the sequential source review begun at the opening of the file. The last 40
+properties cover bounded removal searches, proposal-only diagnostics, seed
+selection, polynomial preparation, root isolation and certification, real
+operand domains, interval boxes, affine substitutions, determinants and
+resultants. Their Rustdoc describes the input restrictions and the claims
+each fixture checks. For example, a binary64 proposal receipt and a replayed
+zero residual support different claims.
+
+The three-row removal fixtures exercise the source-index contract in
+`crates/hypersolve/src/failed_constraints.rs`. Inserting a satisfied row
+between misses leaves three blockers at indices 0, 2 and 3. The set search
+must enumerate their three singletons, three pairs and one triple, with the
+original labels and the correct number of remaining blockers. The minimal
+search at bound three retains just the clearing triple. All probes use the
+same candidate bindings.
+
+The isolation generator on `d26711961` checked each known integer root
+against any returned interval. One interval containing both roots and a
+second containing neither could satisfy that condition. The updated fixture
+checks disjoint bounds, each root's own interval and count, any explicit
+root witness, and the polynomial's source index, symbol, degree and
+square-free status. Positive-width partition ownership in
+`crates/hypersolve/src/root_isolation.rs` excludes the lower endpoint and
+includes the upper endpoint.
+
+A temporary mutation kept the two output rows and replaced their bounds
+with [−40, 40] and [50, 60], clearing their optional exact-root witnesses.
+The previous property passed with that mutation. The new property rejected
+it on a minimized input with roots −1 and 0. This demonstrates a defect
+in the earlier acceptance test. The tested isolator produced valid results
+on the unmodified corpus.
+
+In `crates/hypersolve/tests/smoke.rs`, reviewed the two entity-domain
+fixtures and the two adjacent construction-certificate fixtures against
+`crates/hypersolve/src/sketch_entity_domains.rs` and
+`crates/hypersolve/src/sketch_certificates.rs`. Each of ten valid or
+invalid domain rows now checks its scalar witness and related handles.
+The nonunit quaternion yields a squared-norm residual of three. The arc
+check uses endpoint separation. Four invalid-reference rows lack a scalar
+witness, including two obligations on the same point with different
+expected entity kinds. The construction fixtures trace source metadata and
+distinguish preflight, lowering and residual replay failures.
+
+Reconciled the earlier smoke sections with the emitted item inventory.
+Fifteen workplane and projection fixtures before the expression-evaluation
+section still lacked attached Rustdoc. Their descriptions now identify
+the exact frame, distance, radius, range, angle-branch and incidence
+claims and the rejected operand or bounds where exercised.
+
+Both the native and WASI Preview 1 fixture builds produced private HTML
+and private/hidden JSON with Rustdoc warnings denied. The documentation
+builds retained the test bodies and omitted registration attributes.
+All 133 emitted declarations in `residual_props.rs` have attached prose,
+including all 131 generated properties. The smoke file has 94 gaps among
+217 declarations on each target. All 94 start at or after the expression
+evaluation fixture. The executable smoke harness also includes its separate
+linear adapter support module.
+
+All 131 generated and 218 smoke tests passed on the all-feature native build
+and on default-feature WASI Preview 1. Native all-feature Clippy passed for
+both targets with warnings denied. Workspace formatting, diff whitespace
+and all 18 inventory-tool tests passed. The full workflow matrix was waived
+for this session. The repository-wide file and configuration audit remains open.
+
 ## Next work
 
 Continue the demo source review in the remaining scene controllers, plotting, and editor. Check finite-input handling in direct plotting and the role inference used when importing a list of editor polylines.
-Continue the generated residual harness at three-row and minimal-cardinality removal of violated affine constraints.
-Continue the smoke harness at sketch entity domains following the workplane fixtures and reconcile
-its remaining cases with the earlier section reviews.
+Continue the smoke harness at expression evaluation, symbolic differentiation and the named proposal routes. Reconcile the remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
