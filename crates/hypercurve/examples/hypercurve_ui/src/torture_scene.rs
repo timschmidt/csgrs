@@ -1,3 +1,5 @@
+//! Generate sparse polygon layers and evaluate corresponding region pairs in frame-sized batches.
+
 use std::f64::consts::TAU;
 
 use egui::{CentralPanel, ScrollArea, SidePanel, Slider};
@@ -9,27 +11,44 @@ use crate::geometry::{BooleanMode, CurvePrimitive, Polyline, Shape, Vertex};
 use crate::plotting::draw_shape;
 use crate::theme::Theme;
 
+/// Generate two thousand input pairs on first opening with the default workload.
 const DEFAULT_REGIONS_PER_LAYER: usize = 2_000;
+/// Number of straight boundary edges in each default generated polygon.
 const DEFAULT_CURVES_PER_REGION: usize = 6;
+/// Smallest region count accepted by shared state and the input slider.
 const MIN_REGIONS_PER_LAYER: usize = 16;
+/// Upper limit on regions in either layer before applying the edge budget.
 const MAX_REGIONS_PER_LAYER: usize = 20_000;
+/// Minimum number of radial vertices in a generated polygon.
 const MIN_CURVES_PER_REGION: usize = 3;
+/// Maximum number of authored straight edges per polygon.
 const MAX_CURVES_PER_REGION: usize = 16;
+/// Joint cap on input edges per layer used to bound the region-count slider.
 const MAX_CURVES_PER_LAYER: usize = 160_000;
+/// Maximum operand pairs attempted per UI update. One pair may perform many predicate calls.
 const BOOLEAN_BATCH_SIZE: usize = 8;
+/// Distance in plot units between neighboring placement grid centers.
 const GRID_SPACING: f64 = 3.0;
 
+/// Shareable workload request. The generator rebuilds geometry from these controls and the seed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TortureSceneState {
+    /// Requested region count for each of the two layers, clamped on restoration.
     pub regions_per_layer: usize,
+    /// Requested number of edges in each generated polygon, clamped before bounding the pair
+    /// count.
     pub curves_per_region: usize,
+    /// Optional pairwise set operation. An absent selection displays the two input layers.
     pub operation: Option<BooleanMode>,
+    /// Seed used to initialize the pseudo-random placement and outline generator.
     pub seed: u64,
+    /// Select the sampled output loops when displaying Boolean results.
     #[serde(default)]
     pub segmented: bool,
 }
 
 impl Default for TortureSceneState {
+    /// Select the initial seed, two thousand six-edge polygons per layer and the input display.
     fn default() -> Self {
         Self {
             regions_per_layer: DEFAULT_REGIONS_PER_LAYER,
@@ -41,39 +60,65 @@ impl Default for TortureSceneState {
     }
 }
 
+/// Two exact regularized polygons from corresponding sparse layers at a single grid position.
 struct TorturePair {
+    /// Layer A region, the first operand of the pair.
     first: CurveRegion2,
+    /// Layer B region, subtracted from A in difference mode.
     second: CurveRegion2,
 }
 
+/// Interactive pairwise Boolean workload with exact operands and accumulated display projections.
 pub struct TortureScene {
+    /// Pending generation count, which can differ from the currently displayed pair count.
     requested_regions_per_layer: usize,
+    /// Edge count selected for the next generation.
     requested_curves_per_region: usize,
+    /// Optional pairwise set operation. An absent selection displays the two input layers.
     operation: Option<BooleanMode>,
+    /// Seed used to initialize the pseudo-random placement and outline generator.
     seed: u64,
+    /// Corresponding input regions in row-major generation order.
     pairs: Vec<TorturePair>,
+    /// Layer A source outlines for plotting.
     first_display: Shape,
+    /// Layer B source outlines for plotting.
     second_display: Shape,
+    /// Completed exact pair results with both accompanying displays available, including empty
+    /// regions.
     result_regions: Vec<CurveRegion2>,
+    /// Native boundary loops from successfully projected pairs accumulated so far.
     result_display: Shape,
+    /// Chord projections of the same successful pairs, grouped by boundary role.
     segmented_result_display: Shape,
+    /// Select the sampled output loops when displaying Boolean results.
     segmented: bool,
+    /// Edge count of the last successfully generated corpus, used for the displayed input total.
     generated_curves_per_region: usize,
+    /// Operation associated with the result buffers and batch cursor.
     evaluated_operation: Option<BooleanMode>,
+    /// Number of pairs attempted for the current operation, including blocked pairs.
     evaluated_pairs: usize,
+    /// Count of attempts that failed evaluation or could not supply both displays.
     blocked_pairs: usize,
+    /// Source layer bounds padded by one unit for the fit-to-view action.
     fit_bounds: PlotBounds,
+    /// Apply the stored bounds to the next plot frame when they are valid.
     fit_pending: bool,
+    /// Generation error or first reported pair failure, cleared when a Boolean run restarts.
     last_error: Option<String>,
 }
 
 impl Default for TortureScene {
+    /// Initialize the default controls with empty buffers for lazy generation.
     fn default() -> Self {
         Self::from_state(TortureSceneState::default())
     }
 }
 
 impl TortureScene {
+    /// Clamp requested counts to the per-region and per-layer limits. Defer polygon generation
+    /// until the scene is opened.
     pub fn from_state(mut state: TortureSceneState) -> Self {
         state.curves_per_region = state
             .curves_per_region
@@ -104,6 +149,8 @@ impl TortureScene {
         }
     }
 
+    /// Export the current controls and seed. Pending slider values can differ from the last
+    /// regenerated corpus.
     #[cfg(any(target_arch = "wasm32", test))]
     pub const fn state(&self) -> TortureSceneState {
         TortureSceneState {
@@ -115,6 +162,8 @@ impl TortureScene {
         }
     }
 
+    /// Display the generation controls and inputs or progressive Boolean results. Advance one
+    /// batch before painting the plot.
     pub fn ui(&mut self, ctx: &egui::Context, theme: &Theme) {
         self.ensure_generated();
         SidePanel::right("torture_controls")
@@ -240,12 +289,15 @@ impl TortureScene {
         });
     }
 
+    /// Generate the requested corpus when there are no input pairs yet.
     fn ensure_generated(&mut self) {
         if self.pairs.is_empty() {
             self.regenerate();
         }
     }
 
+    /// Construct a fresh corpus before replacing the displayed layers, fit bounds and Boolean run.
+    /// Preserve the previous corpus on error.
     fn regenerate(&mut self) {
         match generate_pairs(
             self.requested_regions_per_layer,
@@ -266,6 +318,8 @@ impl TortureScene {
         }
     }
 
+    /// Discard accumulated results and diagnostics and reset the pair cursor for the selected
+    /// operation.
     fn restart_boolean(&mut self) {
         self.result_regions.clear();
         self.result_display = Shape::default();
@@ -276,6 +330,8 @@ impl TortureScene {
         self.last_error = None;
     }
 
+    /// Attempt up to eight more pairs. Publish an exact result with both displays, count failed
+    /// pairs and request another frame while work remains.
     fn advance_boolean(&mut self, ctx: &egui::Context) {
         if self.evaluated_operation != self.operation {
             self.restart_boolean();
@@ -314,13 +370,20 @@ impl TortureScene {
     }
 }
 
+/// Complete pair corpus, both source displays and their padded plot bounds from one generation.
 struct GeneratedPairs {
+    /// Corresponding input regions in row-major generation order.
     pairs: Vec<TorturePair>,
+    /// Layer A source outlines for plotting.
     first_display: Vec<Polyline>,
+    /// Layer B source outlines for plotting.
     second_display: Vec<Polyline>,
+    /// Source layer bounds padded by one unit for the fit-to-view action.
     fit_bounds: PlotBounds,
 }
 
+/// Build two jittered polygon layers on a shared grid. Offset each second center by 0.55 to 0.75
+/// units and pad their joint bounds by one unit.
 fn generate_pairs(
     count: usize,
     curves_per_region: usize,
@@ -385,11 +448,16 @@ fn generate_pairs(
     })
 }
 
+/// An even-odd region and the corresponding polygonal editor outline built from the same vertices.
 struct GeneratedRegion {
+    /// Exact even-odd filled polygon authored from the binary64 vertex values.
     region: CurveRegion2,
+    /// Closed line-primitive editor loop in the same traversal order.
     display: Polyline,
 }
 
+/// Construct an evenly spaced angular fan of jittered radial vertices. Lift the binary64 positions
+/// into exact line segments and admit the closed region with even-odd fill.
 fn fuzzed_region(
     center: [f64; 2],
     radius: f64,
@@ -429,6 +497,8 @@ fn fuzzed_region(
     })
 }
 
+/// Lift both finite binary64 coordinates at their exact binary rational values. Label the axis if
+/// conversion fails.
 fn exact_point(vertex: Vertex) -> Result<Point2, String> {
     Ok(Point2::new(
         Real::try_from(vertex.x).map_err(|_| "failed to lift torture x coordinate")?,
@@ -436,6 +506,7 @@ fn exact_point(vertex: Vertex) -> Result<Point2, String> {
     ))
 }
 
+/// Expand the current plot extrema over every handle of a generated line loop.
 fn extend_bounds(min: &mut [f64; 2], max: &mut [f64; 2], polyline: &Polyline) {
     for vertex in polyline.handles() {
         min[0] = min[0].min(vertex.x);
@@ -469,6 +540,7 @@ fn boolean_pair(
     Ok(Some((region, display, segmented)))
 }
 
+/// Select source display or one of the four operations on corresponding layer pairs.
 fn operation_combo(ui: &mut egui::Ui, operation: &mut Option<BooleanMode>) {
     let selected = match operation {
         None => "Inputs",
@@ -488,6 +560,8 @@ fn operation_combo(ui: &mut egui::Ui, operation: &mut Option<BooleanMode>) {
         });
 }
 
+/// For a positive edge count, limit the number of regions by both the region cap and integer edge
+/// budget.
 const fn max_regions_for_curves(curves_per_region: usize) -> usize {
     let by_curve_budget = MAX_CURVES_PER_LAYER / curves_per_region;
     if by_curve_budget < MAX_REGIONS_PER_LAYER {
@@ -497,13 +571,20 @@ const fn max_regions_for_curves(curves_per_region: usize) -> usize {
     }
 }
 
-struct FuzzRng(u64);
+/// Deterministic xorshift64* generator for the binary64 polygon fixtures.
+struct FuzzRng(
+    /// Current nonzero xorshift state before the output multiplier.
+    u64,
+);
 
 impl FuzzRng {
+    /// Set the seed’s low bit to one so the xorshift state cannot start at zero.
     fn new(seed: u64) -> Self {
         Self(seed | 1)
     }
 
+    /// Advance the xorshift state and scale the upper 53 multiplied output bits to a binary64
+    /// value in [0, 1).
     fn unit(&mut self) -> f64 {
         let mut value = self.0;
         value ^= value >> 12;
@@ -514,6 +595,8 @@ impl FuzzRng {
         sample as f64 * (1.0 / ((1_u64 << 53) as f64))
     }
 
+    /// For nonnegative magnitude, scale the next unit draw into the half-open interval from minus
+    /// to plus that magnitude.
     fn signed(&mut self, magnitude: f64) -> f64 {
         (self.unit() * 2.0 - 1.0) * magnitude
     }
@@ -521,8 +604,11 @@ impl FuzzRng {
 
 #[cfg(test)]
 mod tests {
+    //! Seeded input generation, result projection and batch progression.
     use super::*;
 
+    /// Check both layer sizes and edge counts, fit bounds and partial bounding-box overlap for
+    /// twelve seeded pairs.
     #[test]
     fn generator_builds_two_requested_sparse_layers() {
         let generated = generate_pairs(12, 7, 42).unwrap();
@@ -557,6 +643,7 @@ mod tests {
         }
     }
 
+    /// Force lazy generation and count the default pairs and source outlines.
     #[test]
     fn default_torture_scene_materializes_thousands_of_regions() {
         let mut scene = TortureScene::default();
@@ -568,6 +655,7 @@ mod tests {
         );
     }
 
+    /// Require an exact result and both displays for each operation on the same seeded pair.
     #[test]
     fn one_fuzzed_pair_resolves_every_boolean() {
         let generated = generate_pairs(1, 6, 7).unwrap();
@@ -586,6 +674,8 @@ mod tests {
         }
     }
 
+    /// Advance two full batches and one idle update. Check the exact result count and the
+    /// segmented material displays.
     #[test]
     fn boolean_batches_append_to_the_exact_result_buffer() {
         let mut scene = TortureScene::from_state(TortureSceneState {
@@ -618,6 +708,7 @@ mod tests {
         assert_eq!(scene.result_regions.len(), MIN_REGIONS_PER_LAYER);
     }
 
+    /// Compute the min-x, min-y, max-x and max-y of all displayed handles for the overlap check.
     fn test_bounds(polyline: &Polyline) -> [f64; 4] {
         polyline.handles().into_iter().fold(
             [

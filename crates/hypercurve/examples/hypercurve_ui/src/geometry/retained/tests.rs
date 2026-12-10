@@ -306,7 +306,7 @@ fn loop_role_uses_exact_traversal_when_display_area_vanishes() {
     .reversed()
     .unwrap();
     let display = Polyline::from_curve_path(&path, true).unwrap();
-    assert_eq!(display.signed_area_estimate(), 0.0);
+    assert_eq!(display.signed_area_estimate().unwrap(), 0.0);
     let outer = rectangle(Real::zero(), Real::from(-1), Real::from(2), Real::from(2));
     let region = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
         &[outer, path],
@@ -528,7 +528,7 @@ fn exact_offset_uses_source_orientation_when_preview_collapses() {
         .reversed()
         .unwrap();
     let wire = Polyline::from_curve_path(&path, true).unwrap();
-    assert_eq!(wire.signed_area_estimate(), 0.0);
+    assert_eq!(wire.signed_area_estimate().unwrap(), 0.0);
     let outward = wire.left_offset_region(0.25).unwrap();
     assert_eq!(outward.boundary_loops().len(), 1);
     let curves = outward.boundary_loops()[0].curves();

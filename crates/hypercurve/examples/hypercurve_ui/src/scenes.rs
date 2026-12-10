@@ -1,3 +1,5 @@
+//! Scene selection, editable demo state, shared-input validation and plot interactions.
+
 use egui::{CentralPanel, ScrollArea, SidePanel, Slider, TopBottomPanel};
 use egui_plot::Plot;
 use hypercurve::OffsetCap;
@@ -14,29 +16,41 @@ use crate::plotting::{draw_points, draw_polyline, draw_shape, find_near_vertex};
 use crate::theme::Theme;
 use crate::torture_scene::{TortureScene, TortureSceneState};
 
+/// Compressed historical URL payload used by the baked-layout decoder.
 const DEFAULT_SHARE_STATE: &str = "_Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4DpvBzZdAD2IisaUU5CGpmN9JTsoyCLgCC9eAQQ27Q7WqXNVd1y0-wb6C1ZgWGQnHCWS18V4qXLh9BwxxVau-JTy2x52gCslzqlWcvTnvroRR15N7jOzVVKyl9y2jv_M52lTtD-auC6XkxvB1uahKO3gEPYUyEv6Gz_MtxPx9VmO4SWWxTvjiLar2l_sqU_RXR2jG_u8ckoi6XsMR4Ypa1_H3UgTxdY1Mw1vVzb03gcFA6p644S5WfbZk6vYaSrOPWgCqmTmvytc3SFWzLb4J14ulU_EaDmga_jUJm7IFOQYHd4BlE7dqpJdM6LeRDGuffyga2fw9t6Ia75wfsjHtwv-nX2EkT4ynH5ftPgW5rXpy5_QFZJ6bXF1csuEPDJOXku8sXjrfiYaLiruWVnSJF2223Y1kml1-fQlOM9ffefyN6IDMvqviF_AiqNkiWIcbISOkWt4bMcU1ukFUpAKq1rJH9UHHZMVfKbNgufEQOHAgpjD2jyFo2QgML-rfFOE_Z2heRMVwNs3TgWO4b4gJqivtckylIX4FKlBdk6vWzNa9mWmWMmNJJRi7Ua2gAAihbBdUjwe9Qg1pYls0TdAX6wl77uxtNfsUE9jsWVykb-A4FK2xtgia3Qftm5ZyOq6Ne-qrvNig0GDmfvD39trEh8IrmXS5HamvtQ-ykAxhEhdRlAa5Z00o7qnOriQ1LVwLjUMfCeVV_qnDfffktSxpcXizohgii-18Ya0KcjSBtuGXkZJspigsiclxxq1BN7_QvzrRXu2fyvGC4lg9aBIDfqVdbjIqec1EPCNBmYdZLENv2Gl__XzrpJZSMq9Br7RtiJDuFeBH0FpE7N4ZXE9uxgYPQ_YmvFoltQBxixjYzsD4xkqrBgwdroopPH3VRhtvhsEHRRtzvpDcW9akf-p1P9XCEKVIqx5tWpILNz3FceiWZ1yXd_aU5csv2HORALO9DzITMTJVtS9XWKsaAnKaKiAgkmygfOJccAOaY34nPhKuoEyQ5N5goJaCCQc1r-EyzsHx2W5JAAvQWxrohY7mPjqS4YNwQJfwVecQ2IpRrlYiJZhx4GGdkyspvtqpNpT60MN3tejmUwo7Vf5ORdM7bdMSUFF1AYcJmp9Qe69FP8srOe-t56Ko343cIaj6wsBwpuMC9TjznzorbaxKNrgrV5uERkmmY9WhEVml5aU5wNfynTUyrLWQnFLIu7TMoUbI1DEizED2yGHVDK1nuULgS5IgXF78UvoLLPPOevuwVAH92wBDhU-VOGNNjh5XOGUtOJWqbAB9YsfYOUQOmUUZCgrqk4ddDuEslYuq0IxEqvHCL_lkpGfMDsjMSDZwPwD18h51w63uWLvrcxDeDK0__IQDUWLbFcpH4up_vSjz-o6ZH42uCS1BJJvaSUCH7pq1BLXPXfpC3N8PdCDD-uzsd0JTWUmOxzVRRKFdzI-CVY0t7-IaQ3IoqOxAqhzRf0aRJiqs6Fngh_Q1UfGVg5M7V2t2GlZhV7egkTiebB35_Q9lwx6hd5sj_FYMkErLxlDb8VDqN8e50BlIO6gbJVyOQZPkIZ61NSLM1K0f-WKisquSNQDWHlM1_bT19tskwgtv7NcNTacTU9krJeELOs0HuZ7QpRKUW7C6EXeUlLLRP7I8phHC2ohj0kL7FkcBSn5yYzz-vyJK0Nng4nsmuqsTXXea8mzrasJv_rzFbyjDS-TYtI-Rb_4gJD77Ky0l6Md3Lc2H9Ybpg8xXwQYKcdK5ZfATErySZwI2cUXriPIQ3oo5kNA-c6g8LW-ubiEPX9bZbstnq399FVV2-d1QerKnoRk-OaNSt-6lYZUAr_DUQwjWBZTIHdjZlV729bgItkLp3E15HLdfYBuzaPt0nTc5V3_MYrbjPP1GqBe0gsIJanMnkImcivePNoZkP3U9vSwPns7TdP0S8fY7oiI8qHYa6ccEnaYkNeSsMva35J_adLKl1nsEEfAISNkpxUu9j0pvwLhQun7FtDStB08iwlgGQwqbt0_dWnYhSNz4DWhnslYJ5iR5QGmfwp-Cjn4FbvmHU0Kg8bfvi0H8iGdcO-wi1y62cXAMXT29ttcq4JhAQjDBiAIln-b1OcUz2gDepJ_cVM2Pw2804zM-PzfDOqVLEGKtWvn8A9o6hUxvfthzJ22G2BU0i-NtwVUlPGoFEOtuDynRckWPik1IUEvHCD13CdFv5-oDMkkPOMPCIItHsFfhQoYoe1XNrHTAynvp8i9UJFPsQT6rpXkyQDIL9uuNPnwiV6OaM4YPIJ_rhuP7Io3TE2SZDbQZY4GQHnEi_UAKfY6RdCCWGSdDaZu1k79aOFpGlGOcKFewbI4eQivTPTSYLl_FETVMzahSO-EfEUiGfREAKMEx51zQMsWOFZGhsRDnjZ7O56rEZO_eNTTKewzw3CSD2z5E7rJQQ9vrsLLEoPDelZs7uH5VNb24eETW5l05USIdpa461PKssUAAAClYjLYKsxz0gAB0g7wdAAAswEN9rHEZ_sCAAAAAARZWg";
 
+/// Live controllers for the seven demo tabs, retained while the user switches scenes.
 pub struct DemoScenes {
+    /// Selected tab index in the displayed seven-tab order.
     active: usize,
+    /// Two-polyline Boolean operands and display controls.
     pline_boolean: PlineBooleanScene,
+    /// Single-wire offset source and construction controls.
     pline_offset: PlineOffsetScene,
+    /// Two compound Boolean shapes and their selected operation.
     multi_boolean: MultiPlineBooleanScene,
+    /// Multi-loop buffer inputs and repetition controls.
     multi_offset: MultiPlineOffsetScene,
+    /// Fillet controller with its adjustable circular radius.
     fillet: CornerScene,
+    /// Chamfer controller with its adjustable chord setback.
     chamfer: CornerScene,
+    /// Workload selection and parameters for the stress scene.
     torture: TortureScene,
+    /// Last clipboard action status or share encoding error.
     #[cfg(target_arch = "wasm32")]
     share_status: Option<String>,
 }
 
 impl Default for DemoScenes {
+    /// Open the built-in scenes with the polyline Boolean tab selected.
     fn default() -> Self {
         Self::fallback_default()
     }
 }
 
 impl DemoScenes {
-    /// No-query startup state decoded from the requested shared demo URL.
+    /// Decode the historical shared layout and reset the two corner amounts. Invalid data uses the built-in scenes.
     #[allow(dead_code)]
     fn shared_url_default() -> Self {
         match crate::share::decode_state::<DemoScenesState>(DEFAULT_SHARE_STATE) {
@@ -56,6 +70,7 @@ impl DemoScenes {
         Self::fallback_default()
     }
 
+    /// Construct all seven built-in controllers and select the first tab.
     fn fallback_default() -> Self {
         Self {
             active: 0,
@@ -71,6 +86,8 @@ impl DemoScenes {
         }
     }
 
+    /// On the browser, try the shared state in the current URL. Invalid or absent state opens the
+    /// built-in scenes.
     pub fn new() -> Self {
         #[cfg(target_arch = "wasm32")]
         {
@@ -89,6 +106,7 @@ impl DemoScenes {
         Self::default()
     }
 
+    /// Render the tab strip, browser share action and selected controller.
     pub fn ui(&mut self, ctx: &egui::Context) {
         TopBottomPanel::top("scene_tabs").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -145,6 +163,8 @@ impl DemoScenes {
         }
     }
 
+    /// Validate a version-one payload into fresh controllers and clamp the tab index to six.
+    /// Propagate a rejected scene before publishing the collection.
     fn from_state(state: DemoScenesState) -> Result<Self, String> {
         if state.version != 1 {
             return Err(format!("unsupported state version {}", state.version));
@@ -161,6 +181,7 @@ impl DemoScenes {
         Ok(scenes)
     }
 
+    /// Collect version-one scene records, the active tab and both corner amounts for sharing.
     #[cfg(any(target_arch = "wasm32", test))]
     fn state(&self) -> DemoScenesState {
         DemoScenesState {
@@ -177,53 +198,80 @@ impl DemoScenes {
     }
 }
 
+/// Versioned share payload containing editor records and scene controls.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DemoScenesState {
+    /// Share format version. The decoder currently accepts one.
     version: u8,
+    /// Selected tab index in the displayed seven-tab order.
     active: usize,
+    /// Two-polyline Boolean operands and display controls.
     pline_boolean: PlineBooleanSceneState,
+    /// Single-wire offset source and construction controls.
     pline_offset: PlineOffsetSceneState,
+    /// Two compound Boolean shapes and their selected operation.
     multi_boolean: MultiPlineBooleanSceneState,
+    /// Multi-loop buffer inputs and repetition controls.
     multi_offset: MultiPlineOffsetSceneState,
+    /// Circular radius restored by the fillet tab.
     #[serde(default = "default_fillet_radius")]
     fillet_radius: f64,
+    /// Chord setback restored by the chamfer tab.
     #[serde(default = "default_chamfer_setback")]
     chamfer_setback: f64,
+    /// Workload selection and parameters for the stress scene.
     #[serde(default)]
     torture: TortureSceneState,
 }
 
+/// Initial fillet radius, also supplied for older share records missing this field.
 const fn default_fillet_radius() -> f64 {
     5.0
 }
 
+/// Initial chord setback, also supplied for older share records missing this field.
 const fn default_chamfer_setback() -> f64 {
     4.0
 }
 
+/// Serializable operands and display choices for the two-polyline Boolean scene.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PlineBooleanSceneState {
+    /// Stored wires in operand order. The Boolean display uses the first two.
     polylines: Vec<Polyline>,
+    /// Selected set operation or contour view.
     mode: BooleanSceneMode,
+    /// Enable translucent interior paint for the operands or Boolean output.
     fill: bool,
+    /// Display the editable control handles on the plotted shapes.
     show_vertices: bool,
+    /// Sample the Boolean result into display chords when enabled.
     #[serde(default)]
     segmented: bool,
 }
 
+/// Choice of a regularized Boolean operation, native contour overlay or input display.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 enum BooleanSceneMode {
+    /// Show the two source loops for editing.
     #[default]
     None,
+    /// Display material belonging to either operand.
     Union,
+    /// Display material shared by both operands.
     Intersection,
+    /// Remove the second operand from the first.
     Difference,
+    /// Display material belonging to exactly one operand.
     Xor,
+    /// Show native contour intersection points and overlaps.
     Intersects,
+    /// Show the visible fragments split at contour events.
     Slices,
 }
 
 impl BooleanSceneMode {
+    /// Return the control label displayed for this selection.
     fn label(self) -> &'static str {
         match self {
             Self::None => "None",
@@ -236,6 +284,8 @@ impl BooleanSceneMode {
         }
     }
 
+    /// Map set-operation modes to the kernel-facing Boolean choice. Input and contour displays
+    /// have no set operation.
     fn boolean_mode(self) -> Option<BooleanMode> {
         match self {
             Self::Union => Some(BooleanMode::Union),
@@ -247,18 +297,28 @@ impl BooleanSceneMode {
     }
 }
 
+/// Interactive Boolean and contour overlays for the first two editor polylines.
 pub struct PlineBooleanScene {
+    /// Stored wires in operand order. The Boolean display uses the first two.
     polylines: Vec<Polyline>,
+    /// Selected set operation or contour view.
     mode: BooleanSceneMode,
+    /// Enable translucent interior paint for the operands or Boolean output.
     fill: bool,
+    /// Display the editable control handles on the plotted shapes.
     show_vertices: bool,
+    /// Sample the Boolean result into display chords when enabled.
     segmented: bool,
+    /// Pointer capture and pan state for the current frame sequence.
     drag: DragState,
+    /// Table and JSON drafts for this scene’s source polylines.
     editor: PolylineEditor,
+    /// Most recent operation diagnostic shown in the side panel.
     last_error: Option<String>,
 }
 
 impl Default for PlineBooleanScene {
+    /// Stage the mixed contour and lower clip with fill and handles enabled.
     fn default() -> Self {
         let first = curve_showcase_contour(0.0, 0.0, 6.2);
         let second = curve_boolean_lower_clip_contour(0.0, 0.0, 6.2);
@@ -279,6 +339,7 @@ impl Default for PlineBooleanScene {
 }
 
 impl PlineBooleanScene {
+    /// Capture the shareable scene inputs and controls, leaving pointer and window state local.
     #[cfg(any(target_arch = "wasm32", test))]
     fn state(&self) -> PlineBooleanSceneState {
         PlineBooleanSceneState {
@@ -290,6 +351,8 @@ impl PlineBooleanScene {
         }
     }
 
+    /// Require two or more finite closed wires before restoring controls and resetting the draft
+    /// and pointer state.
     fn apply_state(&mut self, state: PlineBooleanSceneState) -> Result<(), String> {
         validate_polylines(&state.polylines, 2, "polyline boolean")?;
         validate_closed_polylines(&state.polylines, "polyline boolean")?;
@@ -305,6 +368,8 @@ impl PlineBooleanScene {
         Ok(())
     }
 
+    /// Draw the editor and operands or selected Boolean result, intersection markers or slices.
+    /// Display operation failures in the controls.
     fn ui(&mut self, ctx: &egui::Context, theme: &Theme) {
         SidePanel::right("pline_boolean_controls")
             .default_width(240.0)
@@ -443,15 +508,21 @@ impl PlineBooleanScene {
     }
 }
 
+/// Construction used to produce a single-wire offset or stroke preview.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum OffsetMode {
+    /// Iterate the display offset, buffering sampled closed wires when available.
     Offset,
+    /// Project the kernel’s round filled-region offset to the traversal left.
     HypercurveOffset,
+    /// Offset native edges independently to their traversal left.
     RawOffsetSegments,
+    /// Stroke the path with round caps and half-width max(|offset|, 0.001).
     Outline,
 }
 
 impl OffsetMode {
+    /// Return the control label displayed for this selection.
     fn label(self) -> &'static str {
         match self {
             Self::Offset => "Offset",
@@ -462,25 +533,39 @@ impl OffsetMode {
     }
 }
 
+/// Serializable source records, offset construction and repetition controls.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PlineOffsetSceneState {
+    /// Editor wires in source order. The offset and outline views use the first.
     polylines: Vec<Polyline>,
+    /// Selected single-wire construction.
     mode: OffsetMode,
+    /// Signed distance in editor units, clamped to [−50, 50] on restore.
     offset: f64,
+    /// Maximum number of displayed successive buffer steps.
     max_offset_count: usize,
 }
 
+/// Single-wire editor with sampled offsets and native offset, raw edge and outline modes.
 pub struct PlineOffsetScene {
+    /// Editor wires in source order. The offset and outline views use the first.
     polylines: Vec<Polyline>,
+    /// Selected single-wire construction.
     mode: OffsetMode,
+    /// Signed distance in editor units, clamped to [−50, 50] on restore.
     offset: f64,
+    /// Maximum number of displayed successive buffer steps.
     max_offset_count: usize,
+    /// Pointer capture and pan state for the current frame sequence.
     drag: DragState,
+    /// Table and JSON drafts for this scene’s source polylines.
     editor: PolylineEditor,
+    /// Most recent operation diagnostic shown in the side panel.
     last_error: Option<String>,
 }
 
 impl Default for PlineOffsetScene {
+    /// Stage the mixed wire for ten display offsets at distance one.
     fn default() -> Self {
         let polyline = curve_showcase_contour(0.0, 0.0, 6.4);
         let polylines = vec![polyline];
@@ -499,6 +584,7 @@ impl Default for PlineOffsetScene {
 }
 
 impl PlineOffsetScene {
+    /// Capture the shareable scene inputs and controls, leaving pointer and window state local.
     #[cfg(any(target_arch = "wasm32", test))]
     fn state(&self) -> PlineOffsetSceneState {
         PlineOffsetSceneState {
@@ -509,6 +595,8 @@ impl PlineOffsetScene {
         }
     }
 
+    /// Require at least one finite wire and finite distance. Clamp repetitions to fifty and
+    /// distance to the slider range before refreshing the editor.
     fn apply_state(&mut self, state: PlineOffsetSceneState) -> Result<(), String> {
         validate_polylines(&state.polylines, 1, "polyline offset")?;
         validate_finite_state(state.offset, "polyline offset distance")?;
@@ -523,6 +611,8 @@ impl PlineOffsetScene {
         Ok(())
     }
 
+    /// Draw the source and selected offset results, retaining any generation error for the
+    /// controls.
     fn ui(&mut self, ctx: &egui::Context, theme: &Theme) {
         SidePanel::right("pline_offset_controls")
             .default_width(240.0)
@@ -597,6 +687,8 @@ impl PlineOffsetScene {
         });
     }
 
+    /// Build output for the first wire under the selected mode. Repeated display offsets stop on
+    /// an empty generation and propagate a failed step.
     fn build_offset_state(&self) -> Result<Vec<Polyline>, String> {
         let source = &self.polylines[0];
         match self.mode {
@@ -625,25 +717,38 @@ impl PlineOffsetScene {
     }
 }
 
+/// Shareable pair of shapes including material and hole assignments.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct MultiPlineBooleanSceneState {
+    /// First operand, including the minuend for difference.
     first: Shape,
+    /// Second operand, including the subtrahend for difference.
     second: Shape,
+    /// Selected regularized operation. An absent selection displays the operands.
     op: Option<BooleanMode>,
+    /// Sample the Boolean result into display chords when enabled.
     #[serde(default)]
     segmented: bool,
 }
 
+/// Editable material and hole loops for two regularized Boolean operands.
 pub struct MultiPlineBooleanScene {
+    /// First operand, including the minuend for difference.
     first: Shape,
+    /// Second operand, including the subtrahend for difference.
     second: Shape,
+    /// Selected regularized operation. An absent selection displays the operands.
     op: Option<BooleanMode>,
+    /// Sample the Boolean result into display chords when enabled.
     segmented: bool,
+    /// Pointer capture and pan state for the current frame sequence.
     drag: ShapeDragState,
+    /// Most recent operation diagnostic shown in the side panel.
     last_error: Option<String>,
 }
 
 impl Default for MultiPlineBooleanScene {
+    /// Assign the authored material and hole markers and start with the clipping operand visible.
     fn default() -> Self {
         let plines = default_multi_boolean_plines();
         Self {
@@ -658,6 +763,7 @@ impl Default for MultiPlineBooleanScene {
 }
 
 impl MultiPlineBooleanScene {
+    /// Capture the shareable scene inputs and controls, leaving pointer and window state local.
     #[cfg(any(target_arch = "wasm32", test))]
     fn state(&self) -> MultiPlineBooleanSceneState {
         MultiPlineBooleanSceneState {
@@ -668,6 +774,8 @@ impl MultiPlineBooleanScene {
         }
     }
 
+    /// Validate both closed shape operands before publishing the restored operation and clearing
+    /// transient state.
     fn apply_state(&mut self, state: MultiPlineBooleanSceneState) -> Result<(), String> {
         validate_shape(&state.first, "first multi-polyline boolean shape")?;
         validate_shape(&state.second, "second multi-polyline boolean shape")?;
@@ -680,6 +788,7 @@ impl MultiPlineBooleanScene {
         Ok(())
     }
 
+    /// Handle dragging across both role lists and display operands or the chosen Boolean boundary.
     fn ui(&mut self, ctx: &egui::Context, theme: &Theme) {
         SidePanel::right("multi_boolean_controls")
             .default_width(240.0)
@@ -764,33 +873,51 @@ impl MultiPlineBooleanScene {
     }
 }
 
+/// Output layer shown for offsets of a sampled multi-loop region.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 enum MultiOffsetMode {
+    /// Show successive compound buffer boundaries up to the count control.
     #[default]
     Offset,
+    /// Overlay point intersections between distinct material contours of the first buffer.
     OffsetIntersects,
+    /// Show the first compound buffer boundary.
     OffsetLoops,
 }
 
+/// Stored editor loops and controls for the compound Geo buffer preview.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct MultiPlineOffsetSceneState {
+    /// Ordered source loops grouped for the sampled compound buffer.
     polylines: Vec<Polyline>,
+    /// Selected compound preview layer.
     mode: MultiOffsetMode,
+    /// Signed distance in editor units, clamped to [−50, 50] on restore.
     offset: f64,
+    /// Maximum number of displayed successive buffer steps.
     max_offset_count: usize,
 }
 
+/// Compound buffer preview with editable source loops and optional material intersection markers.
 pub struct MultiPlineOffsetScene {
+    /// Ordered source loops grouped for the sampled compound buffer.
     polylines: Vec<Polyline>,
+    /// Selected compound preview layer.
     mode: MultiOffsetMode,
+    /// Signed distance in editor units, clamped to [−50, 50] on restore.
     offset: f64,
+    /// Maximum number of displayed successive buffer steps.
     max_offset_count: usize,
+    /// Pointer capture and pan state for the current frame sequence.
     drag: DragState,
+    /// Table and JSON drafts for this scene’s source polylines.
     editor: PolylineEditor,
+    /// Most recent operation diagnostic shown in the side panel.
     last_error: Option<String>,
 }
 
 impl Default for MultiPlineOffsetScene {
+    /// Stage the enlarged mixed-family loops for twelve buffer previews at distance two.
     fn default() -> Self {
         let polylines = default_multi_offset_plines();
         let mut editor = PolylineEditor::multi("Multi-Polyline Editor");
@@ -808,6 +935,7 @@ impl Default for MultiPlineOffsetScene {
 }
 
 impl MultiPlineOffsetScene {
+    /// Capture the shareable scene inputs and controls, leaving pointer and window state local.
     #[cfg(any(target_arch = "wasm32", test))]
     fn state(&self) -> MultiPlineOffsetSceneState {
         MultiPlineOffsetSceneState {
@@ -818,6 +946,8 @@ impl MultiPlineOffsetScene {
         }
     }
 
+    /// Validate closed wires and a finite distance, bound the sliders and reset pointer and editor
+    /// state.
     fn apply_state(&mut self, state: MultiPlineOffsetSceneState) -> Result<(), String> {
         validate_polylines(&state.polylines, 1, "multi-polyline offset")?;
         validate_closed_polylines(&state.polylines, "multi-polyline offset")?;
@@ -833,6 +963,8 @@ impl MultiPlineOffsetScene {
         Ok(())
     }
 
+    /// Group edited loops by display winding and draw the selected buffer layers. Sampling and
+    /// operation failures are retained for the controls.
     fn ui(&mut self, ctx: &egui::Context, theme: &Theme) {
         SidePanel::right("multi_offset_controls")
             .default_width(240.0)
@@ -878,12 +1010,12 @@ impl MultiPlineOffsetScene {
         self.editor.ui(ctx, &mut self.polylines, theme);
 
         CentralPanel::default().show(ctx, |ui| {
-            Plot::new("multi_offset_plot")
+            self.last_error = Plot::new("multi_offset_plot")
                 .data_aspect(1.0)
                 .allow_drag(false)
                 .show(ui, |plot_ui| {
                     handle_polyline_drag(plot_ui, &mut self.polylines, &mut self.drag);
-                    let source = Shape::from_display_winding(self.polylines.clone());
+                    let source = Shape::from_display_winding(self.polylines.clone())?;
                     draw_shape(
                         plot_ui,
                         "multi source",
@@ -893,8 +1025,10 @@ impl MultiPlineOffsetScene {
                         Some(theme.vertex),
                     );
 
-                    self.last_error = None;
-                    let offset_once = source.offset_once(self.offset);
+                    if self.mode == MultiOffsetMode::Offset && self.max_offset_count == 0 {
+                        return Ok(());
+                    }
+                    let offset_once = source.offset_once(self.offset)?;
                     match self.mode {
                         MultiOffsetMode::Offset => {
                             let mut current = offset_once;
@@ -910,7 +1044,9 @@ impl MultiPlineOffsetScene {
                                     None,
                                     None,
                                 );
-                                current = current.offset_once(self.offset);
+                                if index + 1 < self.max_offset_count {
+                                    current = current.offset_once(self.offset)?;
+                                }
                             }
                         }
                         MultiOffsetMode::OffsetLoops => {
@@ -932,46 +1068,57 @@ impl MultiPlineOffsetScene {
                                 None,
                                 None,
                             );
-                            let mut points = Vec::new();
-                            for i in 0..offset_once.materials.len() {
-                                for j in (i + 1)..offset_once.materials.len() {
-                                    if let Ok((hits, _)) = contour_intersections(
-                                        &offset_once.materials[i],
-                                        &offset_once.materials[j],
-                                    ) {
-                                        points.extend(hits);
-                                    }
-                                }
-                            }
-                            draw_points(plot_ui, "offset intersections", &points, theme.error);
+                            let points = offset_once.display_material_intersections()?;
+                            draw_points(
+                                plot_ui,
+                                "sampled offset intersections",
+                                &points,
+                                theme.error,
+                            );
                         }
                     }
-                });
+                    Ok(())
+                })
+                .inner
+                .err();
         });
     }
 }
 
+/// Pointer capture for editing one polyline handle or panning the current plot.
 #[derive(Default)]
 struct DragState {
+    /// Indices of the captured polyline and flattened handle.
     grabbed: Option<(usize, usize)>,
+    /// Whether a press away from a handle started panning.
     dragging_plot: bool,
 }
 
+/// Pointer capture across both operands and their separate material and hole lists.
 #[derive(Default)]
 struct ShapeDragState {
+    /// Operand index, loop role, loop index and handle index captured by the press.
     grabbed: Option<(usize, ShapeContourRole, usize, usize)>,
+    /// Whether a press away from a handle started panning.
     dragging_plot: bool,
 }
 
+/// Loop list containing a grabbed handle within a Boolean operand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ShapeContourRole {
+    /// The grabbed loop belongs to the material list.
     Material,
+    /// The grabbed loop belongs to the hole list.
     Hole,
 }
 
+/// Maximum loops in one validated shared list or compound operand.
 const MAX_SHARED_POLYLINES: usize = 256;
+/// Maximum flattened handles across one validated shared list or compound operand.
 const MAX_SHARED_VERTICES: usize = 16_384;
 
+/// Check the scene’s minimum input count, shared count and total handle limits, and finite records
+/// with at least two handles per wire.
 fn validate_polylines(polylines: &[Polyline], min_count: usize, label: &str) -> Result<(), String> {
     if polylines.len() < min_count {
         return Err(format!("{label} needs at least {min_count} polyline(s)"));
@@ -1003,6 +1150,7 @@ fn validate_polylines(polylines: &[Polyline], min_count: usize, label: &str) -> 
     Ok(())
 }
 
+/// Identify the first record whose closure flag is unset in a closed-loop scene.
 fn validate_closed_polylines(polylines: &[Polyline], label: &str) -> Result<(), String> {
     for (index, polyline) in polylines.iter().enumerate() {
         if !polyline.is_closed() {
@@ -1012,6 +1160,8 @@ fn validate_closed_polylines(polylines: &[Polyline], label: &str) -> Result<(), 
     Ok(())
 }
 
+/// Check the combined material and hole lists against share limits and closure requirements. Both
+/// lists may be empty.
 fn validate_shape(shape: &Shape, label: &str) -> Result<(), String> {
     let polylines = shape
         .materials
@@ -1019,10 +1169,11 @@ fn validate_shape(shape: &Shape, label: &str) -> Result<(), String> {
         .chain(shape.holes.iter())
         .cloned()
         .collect::<Vec<_>>();
-    validate_polylines(&polylines, 1, label)?;
+    validate_polylines(&polylines, 0, label)?;
     validate_closed_polylines(&polylines, label)
 }
 
+/// Reject a nonfinite stored scalar before clamping it to the slider range.
 fn validate_finite_state(value: f64, label: &str) -> Result<(), String> {
     if value.is_finite() {
         Ok(())
@@ -1031,6 +1182,8 @@ fn validate_finite_state(value: f64, label: &str) -> Result<(), String> {
     }
 }
 
+/// Capture the first handle hit and apply plot-coordinate deltas until release. A press away from
+/// handles pans the plot.
 fn handle_polyline_drag(
     plot_ui: &mut egui_plot::PlotUi<'_>,
     polylines: &mut [Polyline],
@@ -1067,6 +1220,7 @@ fn handle_polyline_drag(
     }
 }
 
+/// Drag a handle in its original operand and loop role, or pan when the press misses both shapes.
 fn handle_shape_drag(
     plot_ui: &mut egui_plot::PlotUi<'_>,
     first: &mut Shape,
@@ -1110,6 +1264,7 @@ fn handle_shape_drag(
     }
 }
 
+/// Search material handles before hole handles and attach the operand index and role to the hit.
 fn find_near_shape_vertex(
     plot_ui: &egui_plot::PlotUi<'_>,
     coord: egui::Pos2,
@@ -1124,6 +1279,7 @@ fn find_near_shape_vertex(
         })
 }
 
+/// Display all set operations and contour views in selection order.
 fn mode_combo(ui: &mut egui::Ui, id: &str, mode: &mut BooleanSceneMode) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(mode.label())
@@ -1142,15 +1298,19 @@ fn mode_combo(ui: &mut egui::Ui, id: &str, mode: &mut BooleanSceneMode) {
         });
 }
 
+/// Build the marked mixed-family Boolean fixture at scale 6.2.
 fn default_multi_boolean_plines() -> Vec<Polyline> {
     curve_showcase_polylines(0.0, 0.0, 6.2)
 }
 
+/// Build the mixed-family buffer fixture at scale 55.
 fn default_multi_offset_plines() -> Vec<Polyline> {
     curve_showcase_polylines(0.0, 0.0, 55.0)
 }
 
+/// Cycle through eight overlay colors by step or fragment index.
 fn multi_color(index: usize) -> egui::Color32 {
+    /// Repeating palette for overlaid generations and split fragments.
     const COLORS: [egui::Color32; 8] = [
         egui::Color32::from_rgb(80, 170, 255),
         egui::Color32::from_rgb(255, 130, 130),
@@ -1166,9 +1326,11 @@ fn multi_color(index: usize) -> egui::Color32 {
 
 #[cfg(test)]
 mod tests {
+    //! Scene restore, default geometry and shared-input regressions.
     use super::*;
     use crate::geometry::CurvePrimitive;
 
+    /// Decode the original shared mixed-family operands that exposed a Boolean blocker.
     fn shared_blocker_polylines() -> Vec<Polyline> {
         serde_json::from_str(
             r#"[
@@ -1193,6 +1355,7 @@ mod tests {
         .expect("shared Polyline Boolean state should deserialize")
     }
 
+    /// Require a nonempty boundary using only explicit primitive records on every loop.
     fn assert_native_boolean_curves(shape: &Shape, op: BooleanMode) {
         let polylines = shape
             .materials
@@ -1208,6 +1371,7 @@ mod tests {
         );
     }
 
+    /// Detect any explicit non-line primitive, including a circular arc.
     fn has_higher_order_curve(shape: &Shape) -> bool {
         shape
             .materials
@@ -1221,6 +1385,7 @@ mod tests {
             })
     }
 
+    /// Check projected endpoints of every explicit line in both role lists.
     fn assert_no_zero_length_lines(shape: &Shape, op: BooleanMode) {
         for (loop_index, polyline) in shape.materials.iter().chain(shape.holes.iter()).enumerate() {
             for (curve_index, curve) in polyline.curve_data.iter().enumerate() {
@@ -1234,12 +1399,13 @@ mod tests {
         }
     }
 
+    /// Require the combined display samples to span more than one unit on each axis.
     fn assert_visible_extent(shape: &Shape, op: BooleanMode) {
         let points = shape
             .materials
             .iter()
             .chain(shape.holes.iter())
-            .flat_map(|polyline| polyline.sample_points(0.04))
+            .flat_map(|polyline| polyline.sample_points(0.04).unwrap())
             .collect::<Vec<_>>();
         let min_x = points
             .iter()
@@ -1273,6 +1439,8 @@ mod tests {
         assert!(shape.holes.iter().all(|polyline| polyline.is_hole));
     }
 
+    /// Run all four set operations on the default compound fixture and inspect the native boundary
+    /// records.
     #[test]
     fn multi_boolean_defaults_resolve_all_boolean_modes() {
         let scene = MultiPlineBooleanScene::default();
@@ -1294,6 +1462,8 @@ mod tests {
         }
     }
 
+    /// Check all four results for visible extent and usable lines, then compare native and
+    /// segmented display records.
     #[test]
     fn polyline_boolean_defaults_resolve_all_boolean_modes() {
         let scene = PlineBooleanScene::default();
@@ -1338,6 +1508,8 @@ mod tests {
         );
     }
 
+    /// Replay the saved mixed-family case for every set operation and collect all diagnostics
+    /// before asserting.
     #[test]
     fn shared_polyline_boolean_state_resolves_all_boolean_modes() {
         let polylines = shared_blocker_polylines();
@@ -1362,6 +1534,7 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// Require the built-in wire and default offset controls to yield visible output.
     #[test]
     fn polyline_offset_default_scene_produces_visible_offsets() {
         let scene = PlineOffsetScene::default();
@@ -1375,15 +1548,16 @@ mod tests {
     /// The default sampled offset preview retains at least one visible loop at distance two.
     #[test]
     fn multi_offset_default_scene_produces_first_visible_offset() {
-        let source = Shape::from_display_winding(default_multi_offset_plines());
+        let source = Shape::from_display_winding(default_multi_offset_plines()).unwrap();
+        let offset = source.offset_once(2.0).unwrap();
 
         assert!(
-            !source.offset_once(2.0).materials.is_empty()
-                || !source.offset_once(2.0).holes.is_empty(),
+            !offset.materials.is_empty() || !offset.holes.is_empty(),
             "default multi-polyline offset scene should produce at least one visible offset"
         );
     }
 
+    /// Encode, decode and restore the default state, checking the tab and selected operand counts.
     #[test]
     fn demo_state_round_trips_through_share_encoding() {
         let scenes = DemoScenes::default();
@@ -1402,6 +1576,21 @@ mod tests {
         );
     }
 
+    /// Import the original compressed version-one fixture. Its absent corner and
+    /// segmentation fields take their serde defaults before the controllers open.
+    #[test]
+    fn original_share_payload_restores_missing_scene_controls() {
+        let state: DemoScenesState = crate::share::decode_state(DEFAULT_SHARE_STATE).unwrap();
+        let scenes = DemoScenes::from_state(state).unwrap();
+        assert_eq!(scenes.active, 0);
+        assert_eq!(scenes.fillet.amount(), 5.0);
+        assert_eq!(scenes.chamfer.amount(), 4.0);
+        assert!(!scenes.pline_boolean.segmented);
+        assert!(!scenes.multi_boolean.segmented);
+    }
+
+    /// Check built-in tab, corner amounts, loop roles and primitive counts against the requested
+    /// layout.
     #[test]
     fn default_state_matches_requested_share_url_layout() {
         let state = DemoScenes::default().state();
@@ -1429,6 +1618,25 @@ mod tests {
         );
     }
 
+    /// Restore a canonical empty Boolean operand, then evaluate the union identity.
+    #[test]
+    fn shared_multi_boolean_accepts_an_empty_operand() {
+        let mut state = MultiPlineBooleanScene::default().state();
+        state.first = Shape::default();
+        let mut scene = MultiPlineBooleanScene::default();
+        scene.apply_state(state).unwrap();
+        let result = scene
+            .first
+            .boolean(&scene.second, BooleanMode::Union)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result.to_curve_region().unwrap(),
+            scene.second.to_curve_region().unwrap()
+        );
+    }
+
+    /// Reject a NaN distance during restore before slider clamping.
     #[test]
     fn demo_state_rejects_non_finite_offsets() {
         let mut state = DemoScenes::default().state();
@@ -1437,6 +1645,7 @@ mod tests {
         assert!(DemoScenes::from_state(state).is_err());
     }
 
+    /// Reject a stored two-wire Boolean scene with just one operand.
     #[test]
     fn demo_state_rejects_incomplete_boolean_inputs() {
         let mut state = DemoScenes::default().state();

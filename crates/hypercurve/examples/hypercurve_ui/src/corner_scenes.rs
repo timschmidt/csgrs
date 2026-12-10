@@ -1,3 +1,5 @@
+//! Exact fillet and chamfer demonstrations for affine-parameter corners with tangent circular joins.
+
 use egui::{CentralPanel, ScrollArea, SidePanel, Slider};
 use egui_plot::{Plot, PlotPoint, Text};
 use hypercurve::{
@@ -10,15 +12,24 @@ use crate::geometry::{Polyline, Shape};
 use crate::plotting::draw_shape;
 use crate::theme::Theme;
 
+/// Requested finite projection chord error in model units for the source and edited outlines.
 const DISPLAY_CHORD_ERROR: f64 = 0.02;
+/// Number of authored storage families exercised by each hole.
 const FAMILY_COUNT: usize = 8;
+/// Number of distinct interior loop templates.
 const HOLE_COUNT: usize = 4;
+/// Local enlargement applied to hole coordinates before translating into the region frame.
 const HOLE_SCALE: i32 = 3;
+/// Common scale applied to source coordinates, including hole origins.
 const REGION_SCALE: i32 = 3;
+/// Expected number of spans when each fixture family occurs twice.
 #[cfg(test)]
 const OUTER_CURVE_COUNT: usize = FAMILY_COUNT * 2;
+/// One circular arc and seven affine-parameter spans in a hole.
 const HOLE_CURVE_COUNT: usize = FAMILY_COUNT;
+/// Twelve turns on the exterior and six on each of the four holes.
 const EDITED_CORNER_COUNT: usize = 36;
+/// Storage families whose occurrences the fixture tests count.
 #[cfg(test)]
 const ALL_FAMILIES: [CurveFamily2; 8] = [
     CurveFamily2::Line,
@@ -31,13 +42,17 @@ const ALL_FAMILIES: [CurveFamily2; 8] = [
     CurveFamily2::Nurbs,
 ];
 
+/// Corner construction used at nonsmooth joins of this fixed affine-and-arc fixture.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CornerOperation {
+    /// Insert a constant-radius tangent arc.
     Fillet,
+    /// Join equal chord setbacks with a straight segment.
     Chamfer,
 }
 
 impl CornerOperation {
+    /// Return the selected tab’s control heading.
     const fn heading(self) -> &'static str {
         match self {
             Self::Fillet => "Fillets",
@@ -45,6 +60,7 @@ impl CornerOperation {
         }
     }
 
+    /// Name the slider dimension as radius or setback.
     const fn amount_label(self) -> &'static str {
         match self {
             Self::Fillet => "Radius",
@@ -52,6 +68,7 @@ impl CornerOperation {
         }
     }
 
+    /// Return the finite slider range qualified by the fixture tests for this operation.
     const fn amount_bounds(self) -> (f64, f64) {
         match self {
             Self::Fillet => (0.25, 18.0),
@@ -60,14 +77,21 @@ impl CornerOperation {
     }
 }
 
+/// Integer vertices, arc center and family order for one reusable hole outline.
 #[derive(Clone, Copy, Debug)]
 struct HoleTemplate {
+    /// Translation of the hole in the unscaled region frame.
     origin: (i32, i32),
+    /// Cyclic local vertices. The first two delimit the circular arc.
     points: [(i32, i32); HOLE_CURVE_COUNT],
+    /// Circle center in the same local coordinates as the vertices.
     arc_center: (i32, i32),
+    /// Ordered affine-image storage families from the arc end back to the start.
     families_after_arc: [CurveFamily2; FAMILY_COUNT - 1],
 }
 
+/// Return four distinct hole outlines with tangent joins at the circular arcs and integer chord
+/// directions.
 fn hole_templates() -> [HoleTemplate; HOLE_COUNT] {
     // Affine chords use integer Pythagorean directions, while each arc meets
     // its neighbors tangentially. That keeps every corner decision exact.
@@ -167,23 +191,37 @@ fn hole_templates() -> [HoleTemplate; HOLE_COUNT] {
     ]
 }
 
+/// Completed even-odd region and its source-preserving chord display.
 struct CornerRegionResult {
+    /// Exact filled result after all edited paths have been admitted.
     region: CurveRegion2,
+    /// Projected contours with the region and original edited paths retained.
     display: Shape,
 }
 
+/// Slider-controlled construction on a fixed concave outer loop and four holes.
 pub struct CornerScene {
+    /// Fixed construction selected by this tab.
     operation: CornerOperation,
+    /// Slider radius or Euclidean chord setback, stored in binary64 model units.
     amount: f64,
+    /// Original even-odd filled set shared across amount changes.
     source_region: CurveRegion2,
+    /// Projected input boundaries used for the source overlay.
     source_display: Shape,
+    /// Binary64 bits of the last attempted amount. Applying a shared amount invalidates this key.
     cached_amount_bits: Option<u64>,
+    /// Exact result of the most recent successful refresh, cleared on failure.
     result_region: Option<CurveRegion2>,
+    /// Matching projected result for the current attempted amount.
     result_display: Option<Shape>,
+    /// Diagnostic from the last failed refresh, cleared on success.
     last_error: Option<String>,
 }
 
 impl CornerScene {
+    /// Construct the built-in paths and region and clamp the initial finite amount to the slider
+    /// range. Panics on a nonfinite initial value or an invalid built-in fixture.
     pub fn new(operation: CornerOperation, amount: f64) -> Self {
         assert!(amount.is_finite(), "demo corner amount must be finite");
         let (minimum, maximum) = operation.amount_bounds();
@@ -192,7 +230,8 @@ impl CornerScene {
         let source_region =
             CurveRegion2::try_from_boundary_paths(&source_paths, hypercurve::FillRule::EvenOdd)
                 .expect("demo CurveRegion2 must be valid");
-        let source_display = display_region(&source_paths).expect("demo region must be drawable");
+        let source_display =
+            display_region(&source_region, &source_paths).expect("demo region must be drawable");
         Self {
             operation,
             amount,
@@ -205,11 +244,13 @@ impl CornerScene {
         }
     }
 
+    /// Return the current clamped control value for scene sharing.
     #[cfg(any(target_arch = "wasm32", test))]
     pub const fn amount(&self) -> f64 {
         self.amount
     }
 
+    /// Reject a nonfinite restored amount, otherwise clamp it and invalidate the cached attempt.
     pub fn apply_amount(&mut self, amount: f64) -> Result<(), String> {
         if !amount.is_finite() {
             return Err(format!("{} must be finite", self.operation.amount_label()));
@@ -220,6 +261,8 @@ impl CornerScene {
         Ok(())
     }
 
+    /// Refresh the selected edit after the slider update. Paint the source and any current result
+    /// and report construction failures.
     pub fn ui(&mut self, ctx: &egui::Context, theme: &Theme) {
         SidePanel::right(match self.operation {
             CornerOperation::Fillet => "fillet_controls",
@@ -242,6 +285,7 @@ impl CornerScene {
                 ui.small(
                     "Every curve family appears twice on the concave outer loop and once in each hole. Every non-smooth corner is edited.",
                 );
+                self.refresh_result();
                 if let Some(result) = &self.result_region {
                     ui.small(format!("Result retains {} exact boundary loops", result.len()));
                 }
@@ -252,7 +296,6 @@ impl CornerScene {
             });
         });
 
-        self.refresh_result();
         CentralPanel::default().show(ctx, |ui| {
             Plot::new(match self.operation {
                 CornerOperation::Fillet => "fillet_plot",
@@ -284,7 +327,7 @@ impl CornerScene {
                         "corner operation label",
                         PlotPoint::new(0.0, 125.0),
                         format!(
-                            "{} · {} exact corners",
+                            "{} · {} source corners",
                             self.operation.heading(),
                             EDITED_CORNER_COUNT
                         ),
@@ -295,27 +338,18 @@ impl CornerScene {
         });
     }
 
+    /// Evaluate the exact binary value of a changed slider amount against the original paths.
+    /// Publish the region and projection together or clear both on failure.
     fn refresh_result(&mut self) {
         let amount_bits = self.amount.to_bits();
         if self.cached_amount_bits == Some(amount_bits) {
             return;
         }
         self.cached_amount_bits = Some(amount_bits);
-        let exact_amount = match Real::try_from(self.amount).map_err(string_error) {
-            Ok(amount) => amount,
-            Err(error) => {
-                self.last_error = Some(error);
-                return;
-            }
-        };
-        let source_paths = match curve_region_paths() {
-            Ok(paths) => paths,
-            Err(error) => {
-                self.last_error = Some(error);
-                return;
-            }
-        };
-        match build_corner_result(self.operation, exact_amount, &source_paths) {
+        let result = Real::try_from(self.amount)
+            .map_err(string_error)
+            .and_then(|amount| build_corner_result(self.operation, amount, &curve_region_paths()?));
+        match result {
             Ok(result) => {
                 self.result_region = Some(result.region);
                 self.result_display = Some(result.display);
@@ -329,12 +363,15 @@ impl CornerScene {
         }
     }
 
+    /// Borrow the unedited filled set for fixture assertions.
     #[cfg(test)]
     fn source_region(&self) -> &CurveRegion2 {
         &self.source_region
     }
 }
 
+/// Edit each source path, preserving the failing boundary index. Admit the edited paths under
+/// even-odd fill and project them for the scene.
 fn build_corner_result(
     operation: CornerOperation,
     amount: Real,
@@ -351,18 +388,26 @@ fn build_corner_result(
     let region =
         CurveRegion2::try_from_boundary_paths(&result_paths, hypercurve::FillRule::EvenOdd)
             .map_err(string_error)?;
-    let display = display_region(&result_paths)?;
+    let display = display_region(&region, &result_paths)?;
     Ok(CornerRegionResult { region, display })
 }
 
+/// Trim parameters on the two original incident charts and optional-use circle construction data.
 #[derive(Clone)]
 struct CornerWitness {
+    /// Trim end on the incoming original span.
     previous_parameter: Real,
+    /// Trim start on the outgoing original span.
     next_parameter: Real,
+    /// Center of a fillet circle. The chamfer connector uses only its trimmed endpoints.
     center: Point2,
+    /// Whether the incoming tangent makes a clockwise turn onto the outgoing tangent.
     clockwise: bool,
 }
 
+/// On the closed fixture path, compute every witness before trimming. Splice one arc or chord at
+/// each nonsmooth join. The nonsmooth incident spans must have affine chord parameterizations and
+/// the retained trim intervals must be valid.
 fn edit_all_corners(
     source: &CurvePath2,
     operation: CornerOperation,
@@ -453,6 +498,9 @@ fn edit_all_corners(
     CurvePath2::try_new(result).map_err(string_error)
 }
 
+/// Classify a fixture join by structural cross and dot signs. Return true for a clockwise turn and
+/// no turn for parallel forward tangents. Opposite tangents take the counterclockwise convention.
+/// Missing signs and degenerate tangents can fail.
 fn corner_orientation(source: &CurvePath2, vertex_index: usize) -> Result<Option<bool>, String> {
     let previous_index = if vertex_index == 0 {
         source.curves().len() - 1
@@ -487,6 +535,8 @@ fn corner_orientation(source: &CurvePath2, vertex_index: usize) -> Result<Option
     })
 }
 
+/// Rotate a native circular radius in its traversal direction. For other spans evaluate the
+/// interior one-sided derivative at a scalar endpoint and require represented coordinates.
 fn endpoint_tangent(curve: &Curve2, at_start: bool) -> Result<(Real, Real), String> {
     if let Some(CurveGeometry2::CircularArc(arc)) = curve.geometry() {
         let endpoint = if at_start { arc.start() } else { arc.end() };
@@ -516,6 +566,7 @@ fn endpoint_tangent(curve: &Curve2, at_start: bool) -> Result<(Real, Real), Stri
     Ok((dx.clone(), dy.clone()))
 }
 
+/// Select the affine chord construction for a nonsmooth fixture join.
 fn corner_witness_for(
     source: &CurvePath2,
     vertex_index: usize,
@@ -525,6 +576,9 @@ fn corner_witness_for(
     linear_image_corner_witness(source, vertex_index, operation, amount)
 }
 
+/// For incident spans affine in their original parameters, convert Euclidean setback to a domain
+/// fraction. For a fillet use radius times the half-angle tangent and offset the incoming contact
+/// along its inward turn normal. Zero chord lengths and singular half-angle division fail.
 fn linear_image_corner_witness(
     source: &CurvePath2,
     vertex_index: usize,
@@ -607,6 +661,7 @@ fn linear_image_corner_witness(
     })
 }
 
+/// Subtract represented scalar start coordinates from the end coordinates.
 fn chord_vector(curve: &Curve2) -> Result<(Real, Real), String> {
     let start = curve.start();
     let end = curve.end();
@@ -619,6 +674,7 @@ fn chord_vector(curve: &Curve2) -> Result<(Real, Real), String> {
     Ok(end.delta_from(start))
 }
 
+/// Build the material outline followed by the four hole paths in template order.
 fn curve_region_paths() -> Result<Vec<CurvePath2>, String> {
     let mut paths = Vec::with_capacity(HOLE_COUNT + 1);
     paths.push(outer_boundary()?);
@@ -628,6 +684,8 @@ fn curve_region_paths() -> Result<Vec<CurvePath2>, String> {
     Ok(paths)
 }
 
+/// Construct the sixteen-piece concave loop with two quarter arcs and affine spans in seven other
+/// storage families.
 fn outer_boundary() -> Result<CurvePath2, String> {
     // The two quarter arcs have tangent affine neighbors. Every other chord
     // has an integer Pythagorean direction so all 12 corners are certifiable.
@@ -680,6 +738,8 @@ fn outer_boundary() -> Result<CurvePath2, String> {
     CurvePath2::try_new(curves).map_err(string_error)
 }
 
+/// Scale and translate the template and join its opening arc to seven affine spans in cyclic
+/// order.
 fn eight_family_hole(template: HoleTemplate) -> Result<CurvePath2, String> {
     let points = template
         .points
@@ -704,12 +764,17 @@ fn eight_family_hole(template: HoleTemplate) -> Result<CurvePath2, String> {
     CurvePath2::try_new(curves).map_err(string_error)
 }
 
+/// Construct the counterclockwise circular arc at the supplied center and propagate invalid
+/// endpoint or radius data.
 fn circular_arc_curve(start: Point2, end: Point2, center: Point2) -> Result<Curve2, String> {
     CircularArc2::try_from_center(start, end, center, false)
         .map(Curve2::from)
         .map_err(string_error)
 }
 
+/// Represent the affine segment in a requested line, polynomial, rational or spline family. Evenly
+/// spaced controls and unit weights preserve affine parameters. Unsupported fixture families
+/// return a diagnostic.
 fn affine_family_curve(family: CurveFamily2, start: Point2, end: Point2) -> Result<Curve2, String> {
     let midpoint = interpolate_point(&start, &end, rational(1, 2));
     let first_third = interpolate_point(&start, &end, rational(1, 3));
@@ -761,17 +826,21 @@ fn affine_family_curve(family: CurveFamily2, start: Point2, end: Point2) -> Resu
     })
 }
 
+/// Evaluate the affine chord at the supplied scalar parameter.
 fn interpolate_point(start: &Point2, end: &Point2, parameter: Real) -> Point2 {
     let x = start.x() + &((end.x() - start.x()) * &parameter);
     let y = start.y() + &((end.y() - start.y()) * parameter);
     Point2::new(x, y)
 }
 
+/// Clamped unit-interval knot vector for two controls and degree one.
 fn linear_spline_knots() -> Vec<Real> {
     vec![Real::zero(), Real::zero(), Real::one(), Real::one()]
 }
 
-fn display_region(paths: &[CurvePath2]) -> Result<Shape, String> {
+/// Project the nonempty fixture path list, marking all paths after the first as holes. Bind the
+/// resulting display to the region admitted from these same paths.
+fn display_region(region: &CurveRegion2, paths: &[CurvePath2]) -> Result<Shape, String> {
     let material = sample_path(&paths[0])?;
     let holes = paths[1..]
         .iter()
@@ -779,9 +848,12 @@ fn display_region(paths: &[CurvePath2]) -> Result<Shape, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut display = Shape::from_materials(vec![material]);
     display.holes = holes;
+    display.retain_region(Some(region.clone()));
     Ok(display)
 }
 
+/// Project the path with the fixture chord error and retain its exact definition behind the
+/// displayed straight edges.
 fn sample_path(path: &CurvePath2) -> Result<Polyline, String> {
     let options = FiniteProjectionOptions::try_new(DISPLAY_CHORD_ERROR).map_err(string_error)?;
     let projection = path
@@ -792,39 +864,49 @@ fn sample_path(path: &CurvePath2) -> Result<Polyline, String> {
         display.add(x, y, 0.0);
     }
     display.is_closed = projection.is_closed();
+    display.retain_path(Some(path.clone()));
     Ok(display)
 }
 
+/// Construct a nondegenerate exact line segment and return its validation diagnostic on failure.
 fn line_curve(start: Point2, end: Point2) -> Result<Curve2, String> {
     LineSeg2::try_new(start, end)
         .map(Curve2::from)
         .map_err(string_error)
 }
 
+/// Apply the fixture’s global integer scale before lifting the two model coordinates.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(REGION_SCALE * x), Real::from(REGION_SCALE * y))
 }
 
+/// Scale the hole vertex about its local origin, translate it and apply the global fixture scale.
 fn local_point(origin: (i32, i32), x: i32, y: i32) -> Point2 {
     point(origin.0 + HOLE_SCALE * x, origin.1 + HOLE_SCALE * y)
 }
 
+/// Build an exact fixture ratio. All callers supply nonzero denominators.
 fn rational(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).expect("nonzero exact denominator")
 }
 
+/// Rebuild the supplied color with the requested alpha channel for result fill.
 fn translucent(color: egui::Color32, alpha: u8) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
+/// Carry a kernel or projection diagnostic into the scene’s text error channel.
 fn string_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
 #[cfg(test)]
 mod tests {
+    //! Geometric witnesses for the mixed-family corner fixtures and their display caches.
     use super::*;
 
+    /// Check boundary counts, distinct hole templates and family orders, and both turn directions
+    /// on the outer loop.
     #[test]
     fn corner_region_has_an_irregular_outer_loop_and_four_unique_holes() {
         let scene = CornerScene::new(CornerOperation::Fillet, 1.0);
@@ -889,6 +971,8 @@ mod tests {
         assert!(outer_turns.contains(&true), "outer loop should be concave");
     }
 
+    /// Require a filled result with all five boundaries and a matching hole display at each slider
+    /// endpoint.
     #[test]
     fn both_corner_tabs_materialize_every_boundary_at_both_slider_extremes() {
         for operation in [CornerOperation::Fillet, CornerOperation::Chamfer] {
@@ -911,6 +995,8 @@ mod tests {
         }
     }
 
+    /// Check connector counts, exact fillet radii and tangency, both chamfer endpoint setbacks and
+    /// removal of each original sharp vertex.
     #[test]
     fn every_non_smooth_corner_is_edited_at_both_slider_extremes() {
         let source_paths = curve_region_paths().unwrap();
@@ -976,6 +1062,15 @@ mod tests {
                             continue;
                         }
                         let original_vertex = source.curves()[vertex_index].start();
+                        if operation == CornerOperation::Chamfer {
+                            let corner = original_vertex.coordinates().unwrap();
+                            let squared_setback = &amount * &amount;
+                            assert!(edited.curves().iter().any(|curve| matches!(
+                                curve.geometry(), Some(CurveGeometry2::Line(line))
+                                    if corner.distance_squared(line.start()) == squared_setback
+                                        && corner.distance_squared(line.end()) == squared_setback
+                            )), "missing chord at boundary {boundary_index} vertex {vertex_index}");
+                        }
                         assert!(
                             edited.curves().iter().all(|curve| {
                                 curve.start() != original_vertex && curve.end() != original_vertex
@@ -988,6 +1083,54 @@ mod tests {
         }
     }
 
+    /// The finite corner display must give back the original mixed-family edges
+    /// and the exact even-odd filled set when reused by another operation.
+    #[test]
+    fn corner_display_preserves_paths_and_region() {
+        let mut scene = CornerScene::new(CornerOperation::Fillet, 1.0);
+        let source_paths = curve_region_paths().unwrap();
+        for (wire, path) in scene
+            .source_display
+            .materials
+            .iter()
+            .chain(&scene.source_display.holes)
+            .zip(&source_paths)
+        {
+            assert_eq!(
+                wire.to_curve_path().unwrap().curves().len(),
+                path.curves().len()
+            );
+            assert_eq!(wire.to_curve_path().unwrap(), *path);
+        }
+        assert_eq!(
+            scene.source_display.to_curve_region().unwrap(),
+            scene.source_region
+        );
+        scene.refresh_result();
+        assert_eq!(
+            scene
+                .result_display
+                .as_ref()
+                .unwrap()
+                .to_curve_region()
+                .unwrap(),
+            *scene.result_region.as_ref().unwrap()
+        );
+    }
+
+    /// A failed recomputation must remove both outputs from the previous amount.
+    #[test]
+    fn failed_corner_refresh_clears_previous_geometry() {
+        let mut scene = CornerScene::new(CornerOperation::Chamfer, 1.0);
+        scene.refresh_result();
+        assert!(scene.result_display.is_some());
+        scene.amount = f64::NAN;
+        scene.refresh_result();
+        assert!(scene.last_error.is_some());
+        assert!(scene.result_region.is_none() && scene.result_display.is_none());
+    }
+
+    /// Check the exact indices of the two smooth neighbors of each circular arc.
     #[test]
     fn only_the_intended_arc_joins_are_smooth() {
         let paths = curve_region_paths().unwrap();

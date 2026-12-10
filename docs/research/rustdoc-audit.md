@@ -46390,8 +46390,8 @@ Reviewed `crates/hypercurve/examples/hypercurve_ui/src/main.rs`,
 browser and test paths. Checked the canvas and loading element in
 `crates/hypercurve/examples/hypercurve_ui/index.html` against the browser
 entry point. Checked the standalone manifest, Trunk output naming and ignore
-rules. The scene controller decodes its embedded default on both targets.
-The browser can also import and copy a query string with finite editor
+rules. Ordinary startup constructs the built-in scenes directly. The embedded
+historical share payload has a separate decoder. The browser can import and copy a query string with finite editor
 records. Reopening a scene authors geometry from those records.
 
 The native private Rustdoc build reproduced an auto-trait recursion overflow
@@ -46806,11 +46806,86 @@ configuration and wait-timeout lacks a browser implementation. The browser
 test harness remains unverified. Workspace and standalone formatting, diff
 whitespace and all 18 inventory-tool tests passed.
 
+## Hypercurve scene controllers and sampled offset admission (10 December 2026)
+
+Reviewed the complete `scenes.rs`, `corner_scenes.rs` and `torture_scene.rs`
+in `crates/hypercurve/examples/hypercurve_ui/src/`, including the fixture
+tables, share state, drag handling, slider limits, render paths, batch cursor,
+generation and failure paths, and tests. Checked the sampling and region
+conversions these controllers call in `geometry.rs` and `geometry/retained.rs`.
+The stress generator lifts its binary64 polygon vertices exactly. It attempts
+up to eight corresponding pairs per frame and counts blocked pairs. Its share
+record stores the requested workload, so pending slider changes can produce a
+different corpus on reload. The frame batch count bounds pair attempts only.
+
+At `a879ebf42` the single-wire offset accepted a zero control weight by
+omitting the rational cap and buffering the other three edges. Compound
+preview winding panicked when a Bézier handle contained NaN. Sampling now
+validates controls, propagates construction and evaluation errors, and checks
+binary64 sample coordinates. Common-sign nonzero rational weights exclude
+denominator zeros directly. Mixed signs require a finite bound from the
+kernel over the whole unit chart. Regression weights `(1,-1,1)` and
+`(1,-4,16)` have double denominator roots at 1/2 and 1/5. The latter is
+between the 24 sample steps. An invalid hole or open ring fails the compound
+buffer. The valid mixed-weight cap `(1,-1/4,1)` also exposed an empty
+erosion when a self-crossing sampled ring reached Geo's buffer directly.
+The preview now resolves even-odd material before buffering. Regression
+probes check surviving material near the base and empty space above the cap.
+
+A Geo buffer around a square previously reentered exact region construction
+as a straight polygon. Its nonempty loops now carry display-only path
+markers. A sampled empty shape carries the marker on the shape itself.
+Regression tests exercise repeated buffers, segmentation, exact re-entry
+and material intersection markers. Crossings in this overlay come from a
+Geo segment sweep over the displayed chords. Restoring an authored empty
+Boolean operand previously failed a minimum-loop check. It now admits the
+empty set and preserves the exact union identity (P6, P14 and P19).
+
+The corner demo previously tried to reconstruct exact geometry from its chord
+projection. Replaying the mixed-family source failed on a zero-length line.
+Its display now retains the source and edited paths and the corresponding
+even-odd region. A failed scalar conversion during a refresh previously left
+the prior geometry in the result fields. The refresh clears both outputs on
+failure. The slider-extreme tests also check both Euclidean chord setbacks of
+each chamfer against its original vertex. These fixture constructions rely
+on affine parameterizations at edited corners and tangent joins at the
+circular arcs. Their checks qualify that fixture domain.
+
+Corrected the demo README's description of Geo, the supported fixture
+families, the working directory for build commands and the Pages workflow.
+The earlier startup audit incorrectly described the historical compressed
+fixture as the ordinary default. Current startup constructs the built-in
+scenes directly. A regression decodes the original payload, restores it and
+checks defaults for its absent fields.
+
+| Private Rustdoc inventory | Named declarations with attached prose | Explicit trait members with attached prose | Compiler-derived trait members |
+| --- | ---: | ---: | ---: |
+| Native application | 534/534 | 37/37 | 97 |
+| Browser application | 555/555 | 37/37 | 97 |
+| Native fixture build | 663/663 | 37/37 | 102 |
+
+The separate locked fixture build exposed test bodies, shared-state exporters
+and the property generators without registering tests. Both ordinary targets
+built private HTML and private/hidden JSON with warnings denied. The derived
+members implement cloning, formatting, equality, defaults and serde, including
+the compiler's Eq assertion. They have no independently attached item prose.
+The inventories account for these records separately from authored members.
+This closes the outstanding authored Rustdoc declarations for the standalone
+demo in these configurations. The repository-wide audit remains open.
+
+All 71 native demo tests passed, including nine new regressions. Clippy
+passed with warnings denied on all native demo targets and the browser
+application. The locked release build produced the WebAssembly binary.
+Workspace and demo formatting, diff whitespace and all 18 inventory-tool
+tests passed. Browser runtime interaction and Trunk packaging were outside
+this run. The owner waived the full workflow matrix for the session.
+
 ## Next work
 
-Continue the demo source review in the remaining scene controllers. Trace
-finite sampling and validation in offset preview preparation before the plot
-receives its inputs, including incomplete samples from rational spans.
+Trace repeated single-wire Geo offsets once an intermediate step yields
+several components or holes. Check how a sequence preserves traversal-left
+distance and intermediate region regularization across all output loops.
+Audit the Geo overlay’s finite coordinate envelope for extreme magnitudes.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

@@ -116,11 +116,7 @@ impl DrawPolyline {
     /// Validate controls before sampling and reject binary64 overflow in the samples. Coalesce
     /// adjacent display points within the plot tolerance.
     fn from_polyline(polyline: &Polyline) -> Option<Self> {
-        polyline.validate_finite().ok()?;
-        let mut points = polyline.sample_points(SAMPLE_ANGLE_STEP);
-        if !points.iter().flatten().all(|value| value.is_finite()) {
-            return None;
-        }
+        let mut points = polyline.sample_points(SAMPLE_ANGLE_STEP).ok()?;
         points.dedup_by(|a, b| points_equal(*a, *b));
         Some(Self {
             points,

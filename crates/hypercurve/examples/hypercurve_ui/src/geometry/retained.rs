@@ -50,8 +50,8 @@ impl RetainedPath {
 #[derive(Clone, Debug)]
 /// Region snapshot that preserves exact fill and per-loop source provenance.
 pub(super) struct RetainedRegion {
-    /// Original filled set, including its boundary topology.
-    source: CurveRegion2,
+    /// Original filled set, or a display-only marker for an approximate result.
+    source: Option<CurveRegion2>,
     /// Material loops in editor order, including any retained paths.
     materials: Vec<Polyline>,
     /// Hole loops compared separately so moving a loop between bins invalidates reuse.
@@ -60,7 +60,7 @@ pub(super) struct RetainedRegion {
 
 impl RetainedRegion {
     /// Save the original region and the two ordered lists displayed for it.
-    pub(super) fn new(source: CurveRegion2, display: &Shape) -> Self {
+    pub(super) fn new(source: Option<CurveRegion2>, display: &Shape) -> Self {
         Self {
             source,
             materials: display.materials.clone(),
@@ -68,8 +68,8 @@ impl RetainedRegion {
         }
     }
 
-    /// Borrow the exact region while both lists match their saved editor state.
-    pub(super) fn source_for(&self, display: &Shape) -> Option<&CurveRegion2> {
+    /// Borrow the original region or its display-only marker while both lists match their snapshot.
+    pub(super) fn source_for(&self, display: &Shape) -> Option<&Option<CurveRegion2>> {
         (self.materials == display.materials && self.holes == display.holes).then_some(&self.source)
     }
 }
@@ -90,8 +90,9 @@ impl Polyline {
             .transpose()
     }
 
-    /// Attach source provenance to the current controls, vertices and closure flag.
-    pub(super) fn retain_path(&mut self, source: Option<CurvePath2>) {
+    /// Snapshot the current records. The caller supplies the path used to produce
+    /// them, or marks the projection as display-only.
+    pub(crate) fn retain_path(&mut self, source: Option<CurvePath2>) {
         self.retained = Some(Arc::new(RetainedPath::new(source, self)));
     }
 }
@@ -106,7 +107,9 @@ impl Shape {
             .as_ref()
             .and_then(|source| source.source_for(self))
         {
-            return Ok(source.clone());
+            return source
+                .clone()
+                .ok_or_else(|| "the sampled buffer has no reusable exact region".into());
         }
         let mut paths = Vec::with_capacity(self.materials.len() + self.holes.len());
         let mut roles = Vec::with_capacity(paths.capacity());
@@ -130,7 +133,7 @@ impl Shape {
     pub fn from_curve_region(region: &CurveRegion2) -> Result<Option<Self>, String> {
         if region.is_empty() {
             let mut shape = Self::default();
-            shape.retain_region(region.clone());
+            shape.retain_region(Some(region.clone()));
             return Ok(Some(shape));
         }
         let exact_paths = match crate::geometry::classified(region.boundary_paths())
@@ -222,12 +225,13 @@ impl Shape {
                 }
             }
         }
-        shape.retain_region(region.clone());
+        shape.retain_region(Some(region.clone()));
         Ok(Some(shape))
     }
 
-    /// Associate the source with the current material and hole bins.
-    pub(super) fn retain_region(&mut self, source: CurveRegion2) {
+    /// Bind the current loop lists to the region they were projected from, or
+    /// mark a sampled result for which the caller has no exact region.
+    pub(crate) fn retain_region(&mut self, source: Option<CurveRegion2>) {
         self.retained = Some(Arc::new(RetainedRegion::new(source, self)));
     }
 }

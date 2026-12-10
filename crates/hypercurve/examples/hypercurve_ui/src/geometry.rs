@@ -243,15 +243,19 @@ impl CurvePrimitive {
     }
 
     /// Append plotting coordinates for finite controls. Arcs use angular subdivision.
-    /// Quadratic and cubic paths use fixed parameter steps. Singular rational samples can be absent.
-    fn append_samples(&self, points: &mut Vec<[f64; 2]>, max_angle_step: f64) {
+    /// Polynomial spans use fixed parameter steps. A rational span requires a finite unit chart.
+    fn append_samples(
+        &self,
+        points: &mut Vec<[f64; 2]>,
+        max_angle_step: f64,
+    ) -> Result<(), String> {
         match *self {
             Self::Line { start, end } => {
-                push_sample_point(points, [start.x, start.y]);
-                push_sample_point(points, [end.x, end.y]);
+                push_sample_point(points, [start.x, start.y])?;
+                push_sample_point(points, [end.x, end.y])?;
             }
             Self::CircularArc { start, end, bulge } => {
-                push_sample_point(points, [start.x, start.y]);
+                push_sample_point(points, [start.x, start.y])?;
                 append_segment_samples(
                     points,
                     Vertex::new(start.x, start.y, bulge),
@@ -270,7 +274,7 @@ impl CurvePrimitive {
                     point_from_vertex(end),
                 );
                 for vertex in sample_quadratic_vertices(&curve, 18) {
-                    push_sample_point(points, [vertex.x, vertex.y]);
+                    push_sample_point(points, [vertex.x, vertex.y])?;
                 }
             }
             Self::CubicBezier {
@@ -286,7 +290,7 @@ impl CurvePrimitive {
                     point_from_vertex(end),
                 );
                 for vertex in sample_cubic_vertices(&curve, 24) {
-                    push_sample_point(points, [vertex.x, vertex.y]);
+                    push_sample_point(points, [vertex.x, vertex.y])?;
                 }
             }
             Self::RationalQuadratic {
@@ -297,21 +301,24 @@ impl CurvePrimitive {
                 control_weight,
                 end_weight,
             } => {
-                let Ok(curve) = RationalQuadraticBezier2::try_new(
-                    point_from_vertex(start),
-                    point_from_vertex(control),
-                    point_from_vertex(end),
-                    Real::try_from(start_weight).unwrap_or_else(|_| Real::one()),
-                    Real::try_from(control_weight).unwrap_or_else(|_| Real::one()),
-                    Real::try_from(end_weight).unwrap_or_else(|_| Real::one()),
-                ) else {
-                    return;
-                };
-                for vertex in sample_rational_quadratic_vertices(&curve, 24) {
-                    push_sample_point(points, [vertex.x, vertex.y]);
+                let curve = rational_quadratic_from_controls(
+                    [start, control, end],
+                    [start_weight, control_weight, end_weight],
+                )?;
+                if (start_weight.signum() != control_weight.signum()
+                    || start_weight.signum() != end_weight.signum())
+                    && let Classification::Uncertain(reason) = curve.certified_bounds()
+                {
+                    return Err(format!(
+                        "rational quadratic has no certified finite display bound on [0, 1]: {reason:?}"
+                    ));
+                }
+                for vertex in sample_rational_quadratic_vertices(&curve, 24)? {
+                    push_sample_point(points, [vertex.x, vertex.y])?;
                 }
             }
         }
+        Ok(())
     }
 
     /// Reverse traversal, exchanging endpoint weights and cubic controls or negating arc bulge as applicable.
@@ -410,16 +417,11 @@ impl CurvePrimitive {
                 start_weight,
                 control_weight,
                 end_weight,
-            } => RationalQuadraticBezier2::try_new(
-                point_from_vertex(start),
-                point_from_vertex(control),
-                point_from_vertex(end),
-                real_checked(start_weight, "rational quadratic start weight")?,
-                real_checked(control_weight, "rational quadratic control weight")?,
-                real_checked(end_weight, "rational quadratic end weight")?,
+            } => rational_quadratic_from_controls(
+                [start, control, end],
+                [start_weight, control_weight, end_weight],
             )
-            .map(Curve2::from)
-            .map_err(|error| error.to_string()),
+            .map(Curve2::from),
         }
     }
 
@@ -471,14 +473,34 @@ impl CurvePrimitive {
     }
 }
 
+/// Construct the same weighted span for exact import and plotting. The caller
+/// validates Cartesian controls. Invalid weights propagate from the scalar or curve constructor.
+fn rational_quadratic_from_controls(
+    [start, control, end]: [Vertex; 3],
+    [start_weight, control_weight, end_weight]: [f64; 3],
+) -> Result<RationalQuadraticBezier2, String> {
+    RationalQuadraticBezier2::try_new(
+        point_from_vertex(start),
+        point_from_vertex(control),
+        point_from_vertex(end),
+        real_checked(start_weight, "rational quadratic start weight")?,
+        real_checked(control_weight, "rational quadratic control weight")?,
+        real_checked(end_weight, "rational quadratic end weight")?,
+    )
+    .map_err(|error| error.to_string())
+}
+
 /// Append a plotting sample only if either coordinate differs sufficiently from the previous sample.
-fn push_sample_point(points: &mut Vec<[f64; 2]>, point: [f64; 2]) {
+fn push_sample_point(points: &mut Vec<[f64; 2]>, point: [f64; 2]) -> Result<(), String> {
+    validate_finite(point[0], "sample x")?;
+    validate_finite(point[1], "sample y")?;
     if points.last().is_none_or(|last| {
         (last[0] - point[0]).abs() > DISPLAY_COORD_EPS
             || (last[1] - point[1]).abs() > DISPLAY_COORD_EPS
     }) {
         points.push(point);
     }
+    Ok(())
 }
 
 /// Compare both finite editor coordinates for joint dragging, independently of the outgoing bulge.
@@ -650,44 +672,50 @@ impl Polyline {
         segments
     }
 
-    /// Generate binary64 plotting samples from the active editor representation. The angle step controls circular subdivision.
-    pub fn sample_points(&self, max_angle_step: f64) -> Vec<[f64; 2]> {
-        if !self.curve_data.is_empty() {
-            let mut points = Vec::new();
-            for primitive in &self.curve_data {
-                primitive.append_samples(&mut points, max_angle_step);
+    /// Generate binary64 chords from finite editor controls. Reject a failed
+    /// span or nonfinite sample before returning any part of the wire.
+    pub fn sample_points(&self, max_angle_step: f64) -> Result<Vec<[f64; 2]>, String> {
+        self.validate_finite()?;
+        validate_finite(max_angle_step, "display angle step")?;
+        let mut points = Vec::new();
+        if self.curve_data.is_empty() {
+            for (start, end) in self.legacy_segments() {
+                if points.is_empty() {
+                    points.push([start.x, start.y]);
+                }
+                append_segment_samples(&mut points, start, end, max_angle_step);
+            }
+        } else {
+            for (index, primitive) in self.curve_data.iter().enumerate() {
+                primitive
+                    .append_samples(&mut points, max_angle_step)
+                    .map_err(|error| format!("curve primitive {index}: {error}"))?;
             }
             points.dedup_by(|a, b| {
                 (a[0] - b[0]).abs() <= DISPLAY_COORD_EPS && (a[1] - b[1]).abs() <= DISPLAY_COORD_EPS
             });
-            return points;
         }
-
-        let mut points = Vec::new();
-        let mut first = true;
-        for (start, end) in self.legacy_segments() {
-            if first {
-                points.push([start.x, start.y]);
-                first = false;
-            }
-            append_segment_samples(&mut points, start, end, max_angle_step);
+        if !points.iter().flatten().all(|value| value.is_finite()) {
+            return Err("display sample exceeds finite coordinates".into());
         }
-        points
+        Ok(points)
     }
 
     /// Apply the polygon shoelace formula to sampled display coordinates. Open or underspecified records give zero.
-    pub fn signed_area_estimate(&self) -> f64 {
+    pub fn signed_area_estimate(&self) -> Result<f64, String> {
         if !self.is_closed || self.handles().len() < 2 {
-            return 0.0;
+            return Ok(0.0);
         }
 
-        let points = self.sample_points(0.04);
-        signed_area_of_points(&points)
+        let points = self.sample_points(0.04)?;
+        let area = signed_area_of_points(&points);
+        validate_finite(area, "sampled signed area")?;
+        Ok(area)
     }
 
     /// Treat a nonnegative sampled area as counterclockwise for display, including zero-area projections.
-    pub fn is_counter_clockwise(&self) -> bool {
-        self.signed_area_estimate() >= 0.0
+    pub fn is_counter_clockwise(&self) -> Result<bool, String> {
+        Ok(self.signed_area_estimate()? >= 0.0)
     }
 
     /// Validate that all editable UI coordinates are finite primitive floats.
@@ -773,15 +801,20 @@ impl Polyline {
         Ok(self.offsets_for_display(distance)?.into_iter().next())
     }
 
-    /// Use a binary64 Geo buffer for an available closed polygon projection, otherwise request the kernel region offset.
+    /// Buffer a closed sampled wire using even-odd fill and its displayed traversal.
+    /// Geo output retains its display-only provenance. An absent polygon projection
+    /// falls back to the kernel offset. A sampling or validation error propagates.
     pub fn offsets_for_display(&self, distance: f64) -> Result<Vec<Self>, String> {
         self.validate_finite()?;
         validate_finite(distance, "offset distance")?;
         if self.is_closed
-            && let Some(polygon) = polyline_to_geo_polygon(self)
+            && let Some(polygon) = polyline_to_geo_polygon(self)?
         {
-            let buffered = polygon.buffer(left_offset_buffer_distance(self, distance));
-            return Ok(shape_from_geo(&buffered).into_polylines());
+            // A sampled wire may cross itself. Geo's buffer accepts polygonal regions.
+            let region = polygon.union(&MultiPolygon(Vec::new()));
+            let ccw = signed_area_of_coords(&polygon.exterior().0) >= 0.0;
+            let buffered = region.buffer(if ccw { -distance } else { distance });
+            return Ok(shape_from_geo(&buffered)?.into_polylines());
         }
 
         self.hypercurve_offset(distance)
@@ -907,7 +940,7 @@ impl Polyline {
         let mut display = Self {
             curve_data: Vec::new(),
             vertex_data: self
-                .sample_points(max_angle_step)
+                .sample_points(max_angle_step)?
                 .into_iter()
                 .map(|point| Vertex::new(point[0], point[1], 0.0))
                 .collect(),
@@ -938,14 +971,17 @@ impl Polyline {
 }
 
 impl Index<usize> for Polyline {
+    /// Legacy bulge vertex or display sample at the requested storage index.
     type Output = Vertex;
 
+    /// Borrow from the vertex array. An index outside that array panics, including on primitive-only records.
     fn index(&self, index: usize) -> &Self::Output {
         &self.vertex_data[index]
     }
 }
 
 impl IndexMut<usize> for Polyline {
+    /// Mutably borrow a stored vertex. Out-of-range indices panic. A changed value invalidates a matching path snapshot.
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         &mut self.vertex_data[index]
     }
@@ -953,15 +989,16 @@ impl IndexMut<usize> for Polyline {
 
 /// Multi-contour shape with explicit material and hole bins.
 ///
-/// A generated preview retains its exact region until its editable records or
-/// loop roles change. Segmented display preserves that same source.
+/// An exact preview retains its source until its editable records or roles change.
+/// A Geo buffer marks its sampled boundaries as display-only. An empty sampled
+/// result keeps the marker on the shape itself. Segmentation preserves these distinctions.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Shape {
     /// Loops assigned the material role when the region is rebuilt.
     pub materials: Vec<Polyline>,
     /// Loops assigned the hole role when the region is rebuilt.
     pub holes: Vec<Polyline>,
-    /// Snapshot linking both ordered role lists to the original exact region.
+    /// Snapshot of both role lists with an exact region or a display-only marker.
     #[serde(skip)]
     retained: Option<Arc<RetainedRegion>>,
 }
@@ -1131,26 +1168,24 @@ impl Shape {
 
     /// Group loops for the sampled Geo buffer preview. Skip loops with fewer
     /// than two handles and use display winding for loops without a hole marker.
-    pub fn from_display_winding(polylines: Vec<Polyline>) -> Self {
+    pub fn from_display_winding(polylines: Vec<Polyline>) -> Result<Self, String> {
         let mut materials = Vec::new();
         let mut holes = Vec::new();
         for polyline in polylines {
             if polyline.handles().len() < 2 {
                 continue;
             }
-            if polyline.is_hole {
+            if polyline.is_hole || !polyline.is_counter_clockwise()? {
                 holes.push(polyline);
-            } else if polyline.is_counter_clockwise() {
-                materials.push(polyline);
             } else {
-                holes.push(polyline);
+                materials.push(polyline);
             }
         }
-        Self {
+        Ok(Self {
             materials,
             holes,
             retained: None,
-        }
+        })
     }
 
     /// Check both role lists and include the loop index in any invalid-coordinate diagnostic.
@@ -1224,9 +1259,12 @@ impl Shape {
         Self::from_curve_region(&result)
     }
 
-    /// Buffer the sampled Geo multipolygon by the negated UI distance and return finite display loops.
-    pub fn offset_once(&self, distance: f64) -> Self {
-        shape_from_geo(&shape_to_geo(self).buffer(-distance))
+    /// Buffer sampled materials minus holes by the negated UI distance. Invalid
+    /// distances, input rings and nonfinite projections propagate an error. A
+    /// successful preview can feed further display buffers, including when empty.
+    pub fn offset_once(&self, distance: f64) -> Result<Self, String> {
+        validate_finite(distance, "offset distance")?;
+        shape_from_geo(&shape_to_geo(self)?.buffer(-distance))
     }
 
     /// Export materials followed by holes, preserving their current assignments
@@ -1363,7 +1401,7 @@ pub fn contour_slices(
         let mut visible = Vec::new();
         for fragment in fragments.fragments() {
             let wire = Polyline::from_segments(std::slice::from_ref(&fragment.segment), false)?;
-            if display_slice_is_non_degenerate(&wire) {
+            if display_slice_is_non_degenerate(&wire)? {
                 visible.push(wire);
             }
         }
@@ -1376,13 +1414,13 @@ pub fn contour_slices(
 }
 
 /// Keep a fragment when a pair of consecutive samples spans a visible distance along either axis.
-fn display_slice_is_non_degenerate(slice: &Polyline) -> bool {
-    let points = slice.sample_points(0.03);
-    points.len() >= 2
+fn display_slice_is_non_degenerate(slice: &Polyline) -> Result<bool, String> {
+    let points = slice.sample_points(0.03)?;
+    Ok(points.len() >= 2
         && points.windows(2).any(|pair| {
             (pair[0][0] - pair[1][0]).abs() > DISPLAY_COORD_EPS
                 || (pair[0][1] - pair[1][1]).abs() > DISPLAY_COORD_EPS
-        })
+        }))
 }
 
 /// Merge pair and self markers for one operand. An ordinary geometric decline falls back to its original unsplit edges for plotting.
@@ -1479,88 +1517,143 @@ fn signed_area_of_coords(coords: &[Coord<f64>]) -> f64 {
 }
 
 /// Union sampled material polygons and subtract sampled hole polygons. Loops without a drawable ring are skipped.
-fn shape_to_geo(shape: &Shape) -> MultiPolygon<f64> {
+fn shape_to_geo(shape: &Shape) -> Result<MultiPolygon<f64>, String> {
     let mut region = MultiPolygon(Vec::new());
 
     for material in &shape.materials {
-        let Some(polygon) = polyline_to_geo_polygon(material) else {
+        let Some(polygon) = polyline_to_geo_polygon(material)? else {
             continue;
         };
-        region = if region.0.is_empty() {
-            MultiPolygon(vec![polygon])
-        } else {
-            region.union(&polygon)
-        };
+        region = region.union(&polygon);
     }
 
     for hole in &shape.holes {
-        let Some(polygon) = polyline_to_geo_polygon(hole) else {
+        let Some(polygon) = polyline_to_geo_polygon(hole)? else {
             continue;
         };
         region = region.difference(&polygon);
     }
 
-    region
-}
-
-/// Map a traversal-left distance to the buffer convention using the displayed orientation.
-fn left_offset_buffer_distance(polyline: &Polyline, distance: f64) -> f64 {
-    if polyline.is_counter_clockwise() {
-        -distance
-    } else {
-        distance
-    }
+    Ok(region)
 }
 
 /// Sample a path at the Geo angle step and build an exterior-only polygon if a ring can be closed.
-fn polyline_to_geo_polygon(polyline: &Polyline) -> Option<Polygon<f64>> {
+fn polyline_to_geo_polygon(polyline: &Polyline) -> Result<Option<Polygon<f64>>, String> {
+    if !polyline.is_closed {
+        return Err("a filled offset preview requires a closed loop".into());
+    }
     let mut coords: Vec<_> = polyline
-        .sample_points(SAMPLE_ANGLE_STEP_FOR_GEO)
+        .sample_points(SAMPLE_ANGLE_STEP_FOR_GEO)?
         .into_iter()
         .map(|point| Coord {
             x: point[0],
             y: point[1],
         })
         .collect();
-    close_geo_ring(&mut coords)?;
-    Some(Polygon::new(LineString::new(coords), Vec::new()))
+    if close_geo_ring(&mut coords).is_none() {
+        return Ok(None);
+    }
+    validate_finite(signed_area_of_coords(&coords), "sampled ring area")?;
+    Ok(Some(Polygon::new(LineString::new(coords), Vec::new())))
 }
 
-/// Project accepted exterior and interior rings into separate display bins with straight edges.
-fn shape_from_geo(polygons: &MultiPolygon<f64>) -> Shape {
+/// Publish sampled Geo rings with display-only markers. Skip holes belonging to
+/// a collapsed exterior and retain the provenance of an empty projection.
+fn shape_from_geo(polygons: &MultiPolygon<f64>) -> Result<Shape, String> {
     let mut materials = Vec::new();
     let mut holes = Vec::new();
     for polygon in &polygons.0 {
-        if let Some(material) = polyline_from_geo_ring(polygon.exterior()) {
-            materials.push(material);
-        }
+        let Some(material) = polyline_from_geo_ring(polygon.exterior())? else {
+            continue;
+        };
+        materials.push(material);
         for interior in polygon.interiors() {
-            if let Some(hole) = polyline_from_geo_ring(interior) {
+            if let Some(hole) = polyline_from_geo_ring(interior)? {
                 holes.push(hole);
             }
         }
     }
-    Shape {
+    let mut shape = Shape {
         materials,
         holes,
         retained: None,
+    };
+    if shape.materials.is_empty() && shape.holes.is_empty() {
+        // An empty projection has no loop on which to retain its display-only status.
+        shape.retain_region(None);
+    }
+    Ok(shape)
+}
+
+/// A sampled edge tagged with its material loop for the Geo intersection sweep.
+#[derive(Clone, Copy)]
+struct DisplayEdge {
+    /// Index in the displayed shape's material list.
+    material: usize,
+    /// Binary64 chord in plot coordinates.
+    chord: geo::Line<f64>,
+}
+
+impl geo::sweep::Cross for DisplayEdge {
+    /// Coordinate precision of the display buffer.
+    type Scalar = f64;
+    /// Supply the chord used to locate contacts in the plot overlay.
+    fn line(&self) -> geo::Line<f64> {
+        self.chord
+    }
+}
+
+impl Shape {
+    /// Locate single-point contacts between distinct sampled material rings.
+    /// Collinear overlaps have no isolated marker. The result describes the
+    /// chord overlay and carries no incidence evidence for the source curves.
+    pub fn display_material_intersections(&self) -> Result<Vec<[f64; 2]>, String> {
+        let mut edges = Vec::new();
+        for (material, wire) in self.materials.iter().enumerate() {
+            if let Some(polygon) = polyline_to_geo_polygon(wire)? {
+                edges.extend(
+                    polygon
+                        .exterior()
+                        .lines()
+                        .map(|chord| DisplayEdge { material, chord }),
+                );
+            }
+        }
+        Ok(edges
+            .into_iter()
+            .collect::<geo::sweep::Intersections<_>>()
+            .filter_map(|(first, second, hit)| match hit {
+                geo::LineIntersection::SinglePoint { intersection, .. }
+                    if first.material != second.material =>
+                {
+                    Some([intersection.x, intersection.y])
+                }
+                _ => None,
+            })
+            .collect())
     }
 }
 
 /// Remove duplicate closure and sanitize sampled vertices. Discard visibly degenerate rings before making a closed line loop.
-fn polyline_from_geo_ring(ring: &LineString<f64>) -> Option<Polyline> {
+fn polyline_from_geo_ring(ring: &LineString<f64>) -> Result<Option<Polyline>, String> {
+    for coord in &ring.0 {
+        validate_finite(coord.x, "buffer ring x")?;
+        validate_finite(coord.y, "buffer ring y")?;
+    }
     let mut coords = ring.0.clone();
     if coords.len() > 1 && coords.first() == coords.last() {
         coords.pop();
     }
     sanitize_geo_ring_coords(&mut coords);
     if coords.len() < 3 {
-        return None;
+        return Ok(None);
     }
-    if signed_area_of_coords(&coords).abs() <= MIN_DISPLAY_LOOP_AREA {
-        return None;
+    let area = signed_area_of_coords(&coords);
+    validate_finite(area, "buffer ring area")?;
+    if area.abs() <= MIN_DISPLAY_LOOP_AREA {
+        return Ok(None);
     }
-    Some(Polyline {
+    let mut wire = Polyline {
         curve_data: Vec::new(),
         vertex_data: coords
             .into_iter()
@@ -1569,7 +1662,9 @@ fn polyline_from_geo_ring(ring: &LineString<f64>) -> Option<Polyline> {
         is_closed: true,
         is_hole: false,
         retained: None,
-    })
+    };
+    wire.retain_path(None);
+    Ok(Some(wire))
 }
 
 /// Repeatedly remove near-duplicate or nearly collinear neighbors using the display thresholds.
@@ -1777,16 +1872,16 @@ fn sample_cubic_vertices(curve: &CubicBezier2, steps: usize) -> Vec<Vertex> {
         .collect()
 }
 
-/// Project successful evaluations at equally spaced binary64 parameters, skipping rejected evaluations. Requires a positive step count.
+/// Project every sample from a finite rational chart. An evaluation error aborts the span. Requires a positive step count.
 fn sample_rational_quadratic_vertices(
     curve: &RationalQuadraticBezier2,
     steps: usize,
-) -> Vec<Vertex> {
+) -> Result<Vec<Vertex>, String> {
     (0..=steps)
-        .filter_map(|index| {
+        .map(|index| {
             curve
                 .point_at(Real::try_from(index as f64 / steps as f64).unwrap())
-                .ok()
+                .map_err(|error| error.to_string())
                 .map(vertex_from_point)
         })
         .collect()
@@ -1798,10 +1893,15 @@ fn vertex_from_point(point: Point2) -> Vertex {
     Vertex::new(x, y, 0.0)
 }
 
-/// Build a closed primitive loop, reversing it if the sampled orientation differs from the requested display direction.
+/// Orient the built-in fixture by its sampled area. The finite fixture coordinates
+/// and pole-free rational weights must yield a representable area.
 fn oriented_curve_data(mut curve_data: Vec<CurvePrimitive>, ccw: bool) -> Polyline {
     let polyline = Polyline::from_curve_data(curve_data.clone(), true);
-    if polyline.is_counter_clockwise() != ccw {
+    if polyline
+        .is_counter_clockwise()
+        .expect("showcase loops have finite controls and pole-free charts")
+        != ccw
+    {
         curve_data = reverse_curve_data(curve_data);
     }
     Polyline::from_curve_data(curve_data, true)
@@ -2292,9 +2392,10 @@ mod tests {
                 (12.0, 7.0, 0.0),
                 (12.0, 3.0, 0.0),
             ]),
-        ]);
+        ])
+        .unwrap();
 
-        let offset = shape.offset_once(1.25);
+        let offset = shape.offset_once(1.25).unwrap();
         assert_valid_offset_set(&offset.materials, true);
         assert_valid_offset_set(&offset.holes, false);
     }
@@ -2318,6 +2419,152 @@ mod tests {
                 .unwrap_err()
                 .contains("must be finite")
         );
+    }
+
+    /// Close a rational quadratic cap with three lines so a missing cap can
+    /// otherwise masquerade as an ordinary buffered polygon.
+    fn weighted_cap(weights: [f64; 3]) -> Polyline {
+        let mut loop_record = rational_lens(0.0, 0.0, 1.0, false);
+        for primitive in &mut loop_record.curve_data {
+            if let CurvePrimitive::RationalQuadratic {
+                start_weight,
+                control_weight,
+                end_weight,
+                ..
+            } = primitive
+            {
+                [*start_weight, *control_weight, *end_weight] = weights;
+            }
+        }
+        loop_record
+    }
+
+    /// Reject zero weights and poles both on and between the 24 preview steps.
+    /// A negative middle weight with a finite whole chart still buffers.
+    #[test]
+    fn display_buffer_requires_a_finite_whole_rational_chart() {
+        for weights in [[1.0, 0.0, 1.0], [1.0, -1.0, 1.0], [1.0, -4.0, 16.0]] {
+            let source = weighted_cap(weights);
+            assert!(source.offsets_for_display(-0.01).is_err(), "{weights:?}");
+        }
+        // At x=0 the cap is near y=-13/30 and the straight base is at y=-0.48.
+        // The probe at -0.46 survives a 0.01 erosion. The origin is above the cap.
+        let loops = weighted_cap([1.0, -0.25, 1.0])
+            .offsets_for_display(-0.01)
+            .unwrap();
+        assert!(!loops.is_empty());
+        let region = shape_to_geo(&Shape::from_marked_loops(loops)).unwrap();
+        assert!(geo::Contains::contains(
+            &region,
+            &geo::Point::new(0.0, -0.46)
+        ));
+        assert!(!geo::Contains::contains(
+            &region,
+            &geo::Point::new(0.0, 0.0)
+        ));
+    }
+
+    /// Invalid editor controls must be reported before preview winding samples the loop.
+    #[test]
+    fn offset_winding_rejects_a_nonfinite_curve_handle() {
+        let mut source = quadratic_lens(0.0, 0.0, 1.0, false);
+        source.set_handle(1, f64::NAN, 1.0);
+        assert!(
+            Shape::from_display_winding(vec![source])
+                .unwrap_err()
+                .contains("must be finite")
+        );
+    }
+
+    /// A valid exterior cannot hide a hole with a pole, an open loop, or a
+    /// nonfinite buffer distance. Empty geometry remains a valid finite preview.
+    #[test]
+    fn compound_buffer_propagates_invalid_operand_and_distance() {
+        let exterior = Polyline::closed(&[(-3.0, -3.0, 0.0), (3.0, -3.0, 0.0), (0.0, 3.0, 0.0)]);
+        let mut shape = Shape::from_materials(vec![exterior]);
+        shape.holes.push(weighted_cap([1.0, -4.0, 16.0]));
+        assert!(
+            shape
+                .offset_once(0.25)
+                .unwrap_err()
+                .contains("finite display bound")
+        );
+        shape.holes[0].is_closed = false;
+        assert!(shape.offset_once(0.25).unwrap_err().contains("closed loop"));
+        let empty = Shape::default();
+        assert!(
+            empty
+                .offset_once(f64::NAN)
+                .unwrap_err()
+                .contains("offset distance")
+        );
+        assert!(empty.offset_once(1.0).unwrap().into_polylines().is_empty());
+    }
+
+    /// A sampled buffer around a square has rounded corners. Its displayed straight
+    /// chords can feed another preview but cannot reconstruct the exact offset.
+    #[test]
+    fn sampled_buffer_chords_remain_display_only() {
+        let square = Polyline::closed(&[
+            (0.0, 0.0, 0.0),
+            (4.0, 0.0, 0.0),
+            (4.0, 4.0, 0.0),
+            (0.0, 4.0, 0.0),
+        ]);
+        let shape = Shape::from_materials(vec![square.clone()]);
+        let buffered = shape.offset_once(-0.5).unwrap();
+        assert!(!buffered.materials.is_empty());
+        assert!(
+            buffered
+                .to_curve_region()
+                .unwrap_err()
+                .contains("no reusable exact path")
+        );
+        let vanished = buffered.offset_once(100.0).unwrap();
+        assert!(vanished.materials.is_empty());
+        assert!(
+            vanished
+                .segmented_for_display()
+                .unwrap()
+                .to_curve_region()
+                .unwrap_err()
+                .contains("no reusable exact region")
+        );
+        assert!(!buffered.offset_once(-0.5).unwrap().materials.is_empty());
+        for wire in square.offsets_for_display(-0.5).unwrap() {
+            assert!(wire.to_curve_path().is_err());
+            assert!(
+                wire.to_sampled_polyline(0.04)
+                    .unwrap()
+                    .to_contour()
+                    .is_err()
+            );
+        }
+    }
+
+    /// Crossings of two sampled rectangles yield two overlay points. Corners
+    /// shared by consecutive edges of one material produce no extra markers.
+    #[test]
+    fn buffer_overlay_intersects_only_distinct_display_materials() {
+        let first = Polyline::closed(&[
+            (0.0, 0.0, 0.0),
+            (2.0, 0.0, 0.0),
+            (2.0, 2.0, 0.0),
+            (0.0, 2.0, 0.0),
+        ]);
+        let second = Polyline::closed(&[
+            (1.0, 1.0, 0.0),
+            (3.0, 1.0, 0.0),
+            (3.0, 3.0, 0.0),
+            (1.0, 3.0, 0.0),
+        ]);
+        let mut shape = Shape::from_materials(vec![first, second]);
+        for wire in &mut shape.materials {
+            wire.retain_path(None);
+        }
+        let mut points = shape.display_material_intersections().unwrap();
+        points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(points, [[1.0, 2.0], [2.0, 1.0]]);
     }
 
     proptest! {
@@ -2503,7 +2750,7 @@ mod tests {
                     "slice vertex bulge must be finite"
                 );
             }
-            let points = slice.sample_points(SAMPLE_STEP);
+            let points = slice.sample_points(SAMPLE_STEP).unwrap();
             assert!(
                 points.len() >= 2,
                 "slice sampling should retain at least two points"
@@ -2533,7 +2780,7 @@ mod tests {
                 "offset loops must have at least three vertices"
             );
             assert!(
-                polyline.signed_area_estimate().abs() > MIN_DISPLAY_LOOP_AREA,
+                polyline.signed_area_estimate().unwrap().abs() > MIN_DISPLAY_LOOP_AREA,
                 "offset loops must enclose measurable area"
             );
             assert!(
@@ -2545,7 +2792,7 @@ mod tests {
 
     /// Close the sampled linework if needed and test all nonadjacent segment pairs for a displayed self-contact.
     fn sampled_polyline_has_self_intersections(polyline: &Polyline) -> bool {
-        let mut points = polyline.sample_points(SAMPLE_STEP);
+        let mut points = polyline.sample_points(SAMPLE_STEP).unwrap();
         points.dedup_by(|a, b| nearly_same_point(*a, *b));
         if points.len() < 4 {
             return false;
