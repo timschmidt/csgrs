@@ -1,9 +1,13 @@
+//! Exact Green-area regressions for translated unit-radius capsules with
+//! irrational edge directions, including reconstruction and hole subtraction.
+
 use hypercurve::{
-    CircularArc2, Contour2, CurveRegion2, FillRule, LineSeg2, Point2, PredicatePolicy, Real,
-    Segment2, evaluate_under,
+    CircularArc2, Contour2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
+    PredicatePolicy, Real, Segment2, evaluate_under,
 };
 use std::cmp::Ordering;
 
+/// Require a decided equality under strict arithmetic for the symbolic areas.
 fn equal(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(actual, expected, PredicatePolicy::STRICT).value(),
@@ -11,9 +15,9 @@ fn equal(actual: &Real, expected: &Real) {
     );
 }
 
-// Construct from the analytic orthonormal frame, independently of stroke_path
-// and its parallel-line/cap implementation. The complete forty-loop fixture
-// matches the original translated directions and radius.
+/// Construct the indexed capsule directly from its unit normal and two
+/// semicircles. Each group of three repeats the directions (1,2), (2,3),
+/// and (3,5), with the start translated by ten units between capsules.
 fn capsule(index: i32) -> Contour2 {
     let [dx, dy] = [[1, 2], [2, 3], [3, 5]][index as usize % 3];
     let length = Real::from(dx * dx + dy * dy).sqrt().unwrap();
@@ -38,14 +42,17 @@ fn capsule(index: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Sum 2 times the segment length plus π per capsule, with fourteen
+/// occurrences of the first direction and thirteen of each other direction.
 fn expected() -> Real {
-    // Fourteen sqrt(5) directions and thirteen of each remaining direction.
     Real::from(28) * Real::from(5).sqrt().unwrap()
         + Real::from(26) * Real::from(13).sqrt().unwrap()
         + Real::from(26) * Real::from(34).sqrt().unwrap()
         + Real::from(40) * Real::pi()
 }
 
+/// Reversal negates signed area. Rebuilding the forty disconnected material
+/// loops with nonzero winding preserves their roles and total filled area.
 #[test]
 fn forty_analytic_capsules_keep_exact_contour_and_rebuilt_region_area() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -75,6 +82,10 @@ fn forty_analytic_capsules_keep_exact_contour_and_rebuilt_region_area() {
                 FillRule::NonZero,
             )
             .unwrap();
+            assert_eq!(
+                rebuilt.loop_roles().unwrap(),
+                vec![CurveRegionLoopRole::Material; 40]
+            );
             equal(&rebuilt.filled_area().unwrap().unwrap(), &expected());
         })
         .certified()
@@ -82,6 +93,8 @@ fn forty_analytic_capsules_keep_exact_contour_and_rebuilt_region_area() {
     }
 }
 
+/// Forty disjoint capsule holes each subtract their analytic area once
+/// from a surrounding 410-by-40 rectangle.
 #[test]
 fn forty_analytic_capsule_holes_keep_exact_material_minus_hole_area() {
     let points = [(0, 0), (410, 0), (410, 40), (0, 40)];
@@ -104,6 +117,15 @@ fn forty_analytic_capsule_holes_keep_exact_material_minus_hole_area() {
     let region =
         CurveRegion2::try_from_native_contours(vec![outer], (0..40).map(capsule).collect())
             .unwrap();
+    let roles = region.loop_roles().unwrap();
+    assert_eq!(roles.len(), 41);
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|&&role| role == CurveRegionLoopRole::Hole)
+            .count(),
+        40
+    );
     equal(
         &region.filled_area().unwrap().unwrap(),
         &(Real::from(410 * 40) - expected()),

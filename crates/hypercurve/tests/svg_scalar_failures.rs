@@ -1,8 +1,12 @@
+//! Native SVG replay distinguishes malformed real coordinates from a
+//! well-formed scalar whose claimed certificate cannot be verified.
 #![cfg(feature = "svg")]
 
 use hypercurve::{Real, SvgError, import_svg_document};
 use std::fmt::Write;
 
+/// Embed the supplied scalar bytes as the starting x coordinate of one
+/// native line. The visible SVG path is valid independently of the extension.
 fn document_with_first_coordinate(invalid: &[u8]) -> String {
     let zero = Real::zero().to_bytes();
     let one = Real::one().to_bytes();
@@ -21,6 +25,7 @@ fn document_with_first_coordinate(invalid: &[u8]) -> String {
     )
 }
 
+/// An opaque irrational requires a computable payload for exact replay.
 #[test]
 fn exact_svg_rejects_a_coordinate_without_its_required_scalar_payload() {
     // CBOR for rational=1, class=Irrational, computable=null. The map is
@@ -36,6 +41,8 @@ fn exact_svg_rejects_a_coordinate_without_its_required_scalar_payload() {
     );
 }
 
+/// Undefined radicals and reciprocals invalidate the coordinate even when
+/// their enclosing expression multiplies by zero.
 #[test]
 fn exact_svg_rejects_undefined_scalar_graphs_before_publishing_a_path() {
     // CBOR Real records with rational=1 and class=Irrational. The respective
@@ -82,6 +89,7 @@ fn exact_svg_rejects_undefined_scalar_graphs_before_publishing_a_path() {
     }
 }
 
+/// Reject a logarithm with zero argument while decoding the native path.
 #[test]
 fn exact_svg_rejects_invalid_named_parameters_before_lazy_evaluation() {
     // Class Ln(0), no payload. A fact query used to overflow the stack.
@@ -93,6 +101,8 @@ fn exact_svg_rejects_invalid_named_parameters_before_lazy_evaluation() {
         if detail.contains("invalid exact coordinate") && detail.contains("ParseError")));
 }
 
+/// A conflicting named class and payload retain the scalar verifier's typed
+/// unknown-certificate error through the SVG error chain.
 #[test]
 fn exact_svg_preserves_an_undecided_scalar_certificate() {
     // The Pi tag and E payload do not match structurally. The import proof

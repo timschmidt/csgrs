@@ -1,8 +1,14 @@
+//! Point-location regressions for a parabolic lens under exact translations
+//! and scales that can overflow or underflow floating-point ray filters.
+
 use hypercurve::{
     Curve2, CurveGeometry2, CurveParameterRange2, CurvePath2, CurveRegion2, FillRule, Point2,
     PredicatePolicy, QuadraticBezier2, Real, RegionPointLocation, evaluate_under,
 };
 
+/// Build the same nonzero-winding lens from unit spans or a shifted chart.
+/// Optionally reverse the loop and populate coordinate enclosure caches
+/// before region construction.
 fn lens(
     x: &Real,
     y: &Real,
@@ -61,6 +67,8 @@ fn lens(
     CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap()
 }
 
+/// An interior center stays inside when both coordinates approach either
+/// extreme of the binary64 range.
 #[test]
 fn retained_lens_centers_survive_extreme_finite_translations() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -83,6 +91,8 @@ fn retained_lens_centers_survive_extreme_finite_translations() {
     }
 }
 
+/// Check boundary, interior and exterior points against the normalized
+/// parabolas and compare filled area with their integrated separation.
 #[test]
 fn exact_lens_oracle_is_independent_of_scale_chart_direction_and_warmth() {
     use RegionPointLocation::{Boundary, Inside, Outside};

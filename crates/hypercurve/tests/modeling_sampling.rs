@@ -1,14 +1,18 @@
-//! Retained algebraic endpoints must not use an arbitrary isolator midpoint.
+//! Finite sampling of a clipped and scaled parabola checks that both
+//! algebraic cut endpoints meet the requested display tolerance.
 use hypercurve::{
     BooleanOp, Curve2, CurveCertainty, CurvePath2, CurveRegion2, FillRule, FiniteProjectionOptions,
     LineSeg2, Point2, PredicatePolicy, QuadraticBezier2, Real, evaluate_under,
     finite_ring_signed_area,
 };
 
+/// Build an exact integer point for the authored paths before clipping.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Cut the region between y = x² and y = 4 at y = 2, then double x
+/// and triple y. Reversing the input traversal preserves its nonzero fill.
 fn clipped_parabola(reversed: bool) -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
         Curve2::from(QuadraticBezier2::new(
@@ -51,8 +55,9 @@ fn clipped_parabola(reversed: bool) -> CurveRegion2 {
         .unwrap()
 }
 
+/// Check both tips, every sampled vertex and the chordal area against the
+/// analytic region bounded by y = 3x²/4 and y = 6.
 fn check_samples(points: &[[f64; 2]]) {
-    // Independently, the scaled region is {3*x*x/4 <= y <= 6}.
     let area = finite_ring_signed_area(points).abs();
     let deficit = 16.0 * std::f64::consts::SQRT_2 - area;
     assert!((-0.001..0.014).contains(&deficit), "area deficit {deficit}");
@@ -71,6 +76,8 @@ fn check_samples(points: &[[f64; 2]]) {
     }
 }
 
+/// Exercise both sampling consumers first and after cache reuse. Each
+/// policy must certify its predicate decisions at the clipped endpoints.
 #[test]
 fn cold_and_replayed_algebraic_samples_retain_both_cut_endpoints() {
     let options = FiniteProjectionOptions::try_new(1e-3).unwrap();

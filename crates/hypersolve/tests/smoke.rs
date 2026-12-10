@@ -5165,6 +5165,10 @@ fn sketch_length_ratio_and_point_line_distance_lower_to_exact_rows() {
         certification.rows[7].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
+    // Reversing the 2:1 ratio gives 5² − 4·10². The point at y = 4
+    // has squared-distance excess (4² − 3²) times the line's length squared.
+    assert_eq!(certification.rows[5].signed_residual, Some(real(-375)));
+    assert_eq!(certification.rows[7].signed_residual, Some(real(175)));
 }
 
 /// Reject a negative ratio numerator or zero scalar denominator before evaluating line lengths.

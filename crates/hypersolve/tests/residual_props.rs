@@ -5143,6 +5143,7 @@ proptest! {
     }
 
     /// Vary heights while keeping the query offset and the compared projected length equal.
+    /// The horizontal support spans ten units in the workplane, even when the length is zero.
     #[test]
     fn sketch_projected_equal_length_point_line_distance3_identity_workplane_matches_horizontal_distance(
         x0 in -8_i16..=8,
@@ -5182,10 +5183,8 @@ proptest! {
         );
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.problem.constraints.len(), 3);
@@ -5201,9 +5200,13 @@ proptest! {
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedLineLengthPointLineDistancePolynomial
         );
+        let guard = &forms.forms[2];
+        prop_assert_eq!(guard.kind, SketchResidualFormKind::PositiveDenominatorLengthSquared);
+        prop_assert_eq!(guard.residual.eval_real(context.bindings()).unwrap(), Real::from(100));
     }
 
-    /// Match projected point-pair lengths with integral offsets to a horizontal supporting line.
+    /// Match projected point-pair lengths with offsets on either side of a horizontal line.
+    /// The support guard depends only on the ten-unit projected direction.
     #[test]
     fn sketch_projected_equal_point_distance_point_line_distance3_identity_workplane_matches_horizontal_distance(
         x0 in -8_i16..=8,
@@ -5245,10 +5248,8 @@ proptest! {
         );
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.problem.constraints.len(), 3);
@@ -5264,9 +5265,13 @@ proptest! {
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedPointDistancePointLineDistancePolynomial
         );
+        let guard = &forms.forms[2];
+        prop_assert_eq!(guard.kind, SketchResidualFormKind::PositiveDenominatorLengthSquared);
+        prop_assert_eq!(guard.residual.eval_real(context.bindings()).unwrap(), Real::from(100));
     }
 
-    /// Replay equal projected offsets while varying both supporting lines and spatial point heights.
+    /// Replay equal projected offsets with independent heights. The ten-unit and
+    /// fourteen-unit supports contribute distinct squared-length guards.
     #[test]
     fn sketch_projected_equal_point_line_distances3_identity_workplane_matches_horizontal_offsets(
         x0 in -8_i16..=8,
@@ -5310,10 +5315,8 @@ proptest! {
         );
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.problem.constraints.len(), 4);
@@ -5329,6 +5332,11 @@ proptest! {
             forms.forms[1].kind,
             SketchResidualFormKind::SquaredProjectedEqualPointLineDistancesPolynomial
         );
+        // The proof uses each projected support's squared length as a positive divisor.
+        for (guard, expected) in forms.forms[2..].iter().zip([100, 196]) {
+            prop_assert_eq!(guard.kind, SketchResidualFormKind::PositiveDenominatorLengthSquared);
+            prop_assert_eq!(guard.residual.eval_real(context.bindings()).unwrap(), Real::from(expected));
+        }
     }
 
     #[test]

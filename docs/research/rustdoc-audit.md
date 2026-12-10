@@ -46097,17 +46097,112 @@ the rendered rational evaluation, supporting-line, root bracket and finite
 clipping contracts. The owner waived the full workflow matrix for this
 session. Repository-wide semantic review remains open.
 
+## Chord root isolation, selected-parameter replay and finite sampling (10 December 2026)
+
+The Hypercurve chord kernel owns contact exclusion and clipping. Hypersolve
+owns the ordered-field isolator and shared work budget. P6, P8, P9 and P37
+apply when a caller supplies a proved contact and when a fast isolation
+attempt must hand unresolved geometry to projection.
+
+On parent revision `b2b51d69c`, rational deflation could publish roots after
+the shared scope had refused refinement. Finite chord/parallel isolation
+could turn the same refusal into an optional decline. A separate regression
+exercised a positive constant polynomial after refusal and found that its
+empty root set could escape the stopped scope. These paths now propagate
+the reached work limit. Ordinary unresolved multiplicity can still proceed
+to global elimination. The parallel regression checks both a prior refusal
+and exhaustion during cold isolation, the empty projection cache and a
+fresh successful retry.
+
+For the rational quadratic (2t, 2t² − t), a horizontal chord has roots at
+zero and one half. Excluding either root leaves the other point, with
+opposite tangent signs at the two crossings. A qualified projective
+representation of one half previously lost its certainty when imported as
+a field value. Rebuilding the coefficient field exposed a second route
+through direct parameter comparison that also reported certified exclusion.
+The permanent witnesses check the surviving contact, qualification across
+a fresh observation, strict replay, and selected-fiber imports that succeed
+or decline according to the available field. On WASI, comparing a qualified
+fiber to itself also returned certified equality. The same tests now exercise
+the retained and native equality shortcuts in
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`.
+
+Reviewed the retained factor imports, finite local isolator, domain filters
+and comparison entries in
+`crates/hypercurve/src/bezier_offset/recursive_field.rs` and
+`crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`, with their
+consumers in `crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`
+and the rational chord kernel. Reviewed the corresponding regression cases
+in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`. The target domain
+includes the closed finite chart, the entire affine line and an open incident
+ray with an optional excluded barrier. The affine-line enumerator handles
+zero separately from its two open rays. The squared speed relation admits
+both signs, so projected roots require replay against the authored parallel.
+
+Reviewed four complete Hypercurve integration targets.
+
+- `crates/hypercurve/tests/contour_area_normal_form.rs` sums 2L + π for each
+  independently constructed unit capsule. The reconstructed region now
+  checks forty material loops, and the rectangle fixture checks forty holes
+  among forty-one boundaries.
+- `crates/hypercurve/tests/ray_filter_extreme_coordinates.rs` uses the exact
+  lens bounded by y = ±(1 − x²)/2. After translation and scaling it checks
+  the interior, boundary, exterior and area under both traversals and chart
+  choices, including scales outside the finite binary64 range.
+- `crates/hypercurve/tests/modeling_sampling.rs` compares both display
+  consumers with the scaled parabola and its two algebraic cut endpoints,
+  alternating the sampling order and predicate policy.
+- `crates/hypercurve/tests/svg_scalar_failures.rs` supplies malformed scalar
+  payloads in an otherwise valid native line and checks the typed cause of
+  an unverified named scalar certificate.
+
+Reviewed three generated Hypersolve properties in
+`crates/hypersolve/tests/residual_props.rs` for projected length versus
+point-line distance, point-pair distance versus point-line distance and two
+point-line distances. They now check the independently known squared
+support lengths, 100 and 196 where applicable. Reviewed the planar ratio and
+point-line distance fixture and its invalid-input companion in
+`crates/hypersolve/tests/smoke.rs`. Its two violated equalities now check
+signed residuals of −375 and 175.
+
+The four integration harnesses passed all nine tests. Private Rustdoc
+views using their compiled dependency fingerprints and feature selections
+included the module prose and all seventeen functions. For these views,
+scratch copies omitted only the test registration attributes. The executed
+harnesses retained the original registrations.
+
+The all-feature host Hypercurve private and hidden library inventory emitted
+14,812 named items and tuple fields. Attached prose is missing on 4,264 of
+12,626 declarations, down from 4,289. The WASI Preview 1 no-default library
+emitted 14,078 named items and tuple fields with 4,262 gaps among 12,000
+declarations, down from 4,287. Inspected the rendered local polynomial root
+contract, third-axis domain and incidence projection. The repository scope
+scan read all 4,651 tracked paths, including 3,057 Rust files.
+
+Native Hypercurve verification with dispatch tracing passed 70 root,
+chord and selected-fiber tests in the combined filter. Two pre-existing
+cases were marked ignored: the independent-source polynomial join and the
+long analytic-contact region benchmark. Fifteen policy and retained-field
+checks, four generated-chord integration tests and all 39 region Boolean
+tests passed. WASI Preview 1 passed all eight selected root and deflation
+tests, including the recovered certainty receipt and larger-budget retry.
+Hypersolve passed all 131 generated residual properties and all 218 smoke
+tests. Both crates passed all-feature library and test Clippy with warnings
+denied. Workspace formatting, private Hypercurve Rustdoc with warnings
+denied and the 18 inventory tests passed. The owner waived the full
+workflow matrix for this session. Repository-wide semantic review is open.
+
 ## Next work
 
-Continue the generated residual harness at projected length versus point-line distance.
-Continue the smoke harness at length ratios and point-line distances and reconcile
+Continue the generated residual harness at projected oriented angles.
+Continue the smoke harness at planar length differences and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, extraction of caller-owned factors in
-recursive rational root isolation, the joint-field determinant fallback, the conic parameter inverse in the
+parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, qualified evidence in selected-fiber sign and refinement consumers,
+the joint-field determinant fallback, the conic parameter inverse in the
 parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
