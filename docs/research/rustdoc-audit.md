@@ -44823,10 +44823,41 @@ integration tests, four benchmark registrations and thirteen downstream
 flow-noise tests passed on native. The benchmark registrations exercise the
 calls without establishing new performance figures.
 
+## Initial-state sensitivity and the pendulum example (10 December 2026)
+
+Read the native, transported and affine-noise sensitivity admission records
+in `INTERVAL_REFACTOR_PROGRESS.md`. Verified all 16, 49 and 7 payloads of
+their respective evidence archives against the recorded SHA-256 digests.
+Traced segment ends, tubes, stopped prefixes and horizon publication through
+the shared derivation. Checked the fixed-chart conjugation, chosen QR frame
+transitions and the Picard proofs retained by the noise source. Reconciled
+the historical grid statement with the existing coefficient-growth witness.
+The capacity probe printed four significant digits after subtracting
+binary64 endpoints. Its nonlinear measurements cover caps N, 4N and 64,
+and the study did not run a second column ranking. Updated the historical
+table and conclusions to identify their precision and measured domain.
+
+Read all of `crates/hyperdynamics/examples/flow_sensitivity.rs`, including
+the field bindings, release box, duration, step cap and exact determinant
+check. The old nearest-rounded decimal upper endpoint was inward on the
+example itself. The new regression reproduced a symmetric nonzero interval
+printing as signed zeros. It also covers adjacent integer endpoints above
+binary64 precision and the empty set. The example now prints the two
+canonical mantissas and their common binary scale. Parsed all seven printed
+enclosures as rationals, recovered the printed determinant from the four
+derivative entries and checked that it contains one after 256 segments.
+
+Warnings-denied private example HTML rendered both authored functions. Its
+regression passed on native and WASI Preview 1. The native sensitivity suite
+passed all eight isolated-feature tests and all sixteen all-feature tests.
+Fourteen all-feature tests ran directly in WASI and both remaining native
+parents verified fresh guest replay with a recorded child receipt. The
+historical mutation, size and timing campaigns were not rerun.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Certified initial-state sensitivity accepted, 24 November 2026”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Backoff schedule for QR frame proposals accepted as opt-in, 25 November 2026”.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace

@@ -20,15 +20,21 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
-// Rounded decimal display of an exact dyadic bound.
-fn approx(bound: Option<(&impl std::fmt::Display, i32)>) -> f64 {
-    let (mantissa, exponent) = bound.expect("nonempty interval");
-    mantissa.to_string().parse::<f64>().unwrap() * 2f64.powi(exponent)
-}
+/// Print both integer mantissas and their common power of two. Every digit
+/// belongs to the certified enclosure, including when the endpoints differ
+/// beyond binary64 precision. The empty set has no endpoints.
 fn show(x: &DyadicInterval) -> String {
-    format!("[{:.12}, {:.12}]", approx(x.lower()), approx(x.upper()))
+    match x.bounds() {
+        Some((lo, hi, 0)) => format!("[{lo}, {hi}]"),
+        Some((lo, hi, exponent)) => format!("[{lo}, {hi}] × 2^{exponent}"),
+        None => "∅".into(),
+    }
 }
 
+/// Integrate the release box for one second and derive the endpoint Jacobian
+/// from its certified Picard segments. Print the state, derivative and
+/// determinant enclosures. Propagate construction, completion or budget
+/// failures, and assert that the exact determinant interval contains one.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [time, theta, omega] = [SymbolId(0), SymbolId(1), SymbolId(2)];
     let source = ExpressionProgram::compile(
@@ -94,4 +100,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("contains 1, as phase-space area conservation requires");
     Ok(())
+}
+
+/// Exercise the example's printed enclosure at magnitudes lost by decimal and binary rounding.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both sub-decimal endpoints and adjacent large mantissas must remain distinguishable.
+    #[test]
+    fn display_preserves_the_exact_endpoints() {
+        let tiny = DyadicInterval::new((-1).into(), 1.into(), -48).unwrap();
+        assert_eq!(show(&tiny), "[-1, 1] × 2^-48");
+        let large =
+            DyadicInterval::new((1_i64 << 53).into(), ((1_i64 << 53) + 1).into(), 0).unwrap();
+        assert_eq!(show(&large), "[9007199254740992, 9007199254740993]");
+        assert_eq!(show(&DyadicInterval::empty()), "∅");
+    }
 }

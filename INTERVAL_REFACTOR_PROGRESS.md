@@ -15757,9 +15757,11 @@ Raw evidence: `docs/evidence/2026-11-24-perf-atlas` (evidence commit
 
 Phases 6/13, plan 10.7. The opt-in Hyperdynamics feature `flow-sensitivity`
 adds `EvolutionReport::sensitivity`. It encloses the derivative of the flow,
-`D_x0 φ(t, t0, x0)`, for every initial state of a native Picard evolution. It
-gives the derivative at each segment end, across each whole segment and at the
-requested horizon.
+`D_x0 φ(t, t0, x0)`, for every initial state of a native Picard evolution,
+at each certified segment end and across the segment.
+The whole-horizon matrix is available when the source completes. A stopped
+source with certified segments retains its prefix, and an earlier stop
+returns the source failure.
 
 The 15 November prototype (stage 77) was rejected on size. Its correctness
 corpus was also unfinished. Under this day's size-policy revision, size no
@@ -15774,8 +15776,8 @@ contraction bound `q = h·sup‖A‖∞ < 1`. It does not evaluate the field aga
   `q^(p+1)/(p+1)!/(1-q)`.
 - Hulling each nonconstant term with zero covers intermediate times.
 - Segments compose on the left.
-- Products are regridded outward to the policy grid, so bit sizes stay bounded
-  over long horizons.
+- Outward regridding limits fractional precision after each composition.
+  Growing derivatives can still require larger integer coefficients.
 
 Changes from the prototype:
 - Matrix scaling is a private entry map over Hyperinterval's multiplication.
@@ -15812,7 +15814,9 @@ Five deliberate defects were each caught by at least one test:
 - dropping `1/(1-q)`.
 
 The pendulum example checks Liouville's theorem: over 256 steps the certified
-derivative's determinant is in [0.99297, 1.00705], which contains 1.
+derivative's determinant enclosure contains 1. The original example printed
+nearest-rounded decimal endpoints (about 0.99297 and 1.00705). The current
+example prints both integer bounds and their common binary scale.
 
 **Validation.** On stable and 1.95.0:
 - `fmt` and Clippy with and without features;
@@ -15940,7 +15944,8 @@ the linear rotation:
 No shipped artifact depends on Hyperdynamics. Release text of the development
 artifacts built with all features:
 - the pendulum example: +13,008 bytes (1,856,394 → 1,869,402). Its output is
-  unchanged: the determinant is in [0.992970974774, 1.007048120213];
+  unchanged at this revision. The displayed determinant endpoints rounded to
+  0.992970974774 and 1.007048120213;
 - the perf atlas: +759,504 bytes, including the new sweep.
 
 **Validation.** On stable and 1.95.0:
@@ -15996,31 +16001,29 @@ Three mutations were each killed: skipping the first segment, mapping
 **Sensitivity-driven column ranking.** Each noise step's candidates are the
 retained columns plus one fresh residual axis per nonzero row. The model keeps
 the `maximum_noise` largest by current certified variation and folds the rest
-into residuals. Ranking by future sensitivity could change the outcome only
-when the cap forces a choice. Retaining every column bounds what any ranking
-can achieve. A focused probe swept caps 0, 1, 2, N, 4N and 64 with order-4
-flows, default rounding and the 16-bit cutoff, from boxes of radius `2^-16`.
-One release run on one host:
+into residuals. The archived probe compared the existing ranking at caps
+0, 1, 2, N, 4N and 64 for order-4 flows, default rounding and the 16-bit
+cutoff, from boxes of radius `2^-16`. It converted both endpoint bounds to
+binary64, subtracted them and printed four significant digits. The table
+reports those displayed widths and timings from one release run on one host.
 
-| System, horizon | Width at cap N vs 64 | Time at caps N / 4N / 64 |
+| System, horizon | Displayed widths as cap increases from N to 64 | Time at caps N / 4N / 64 |
 | --- | --- | --- |
-| Rotation, t=4 | 13.5% wider | 0.10 / 0.27 / 2.2 s |
-| Symmetric saddle, t=2 | identical at every cap, including 0 | 0.10 / 0.25 / 0.70 s |
-| Van der Pol from (2, 0), t=2 | identical | 1.1 / 5.4 / 75 s |
-| Lotka-Volterra, t=2 | identical | 3.8 / 11 / 12 s |
-| Lorenz, t=1/16 | identical | 2.5 / 12 / 57 s |
+| Rotation, t=4 | 13.5% and 13.4% narrower on the two axes | 0.10 / 0.27 / 2.2 s |
+| Symmetric saddle, t=2 | same digits at every measured cap, including 0 | 0.10 / 0.25 / 0.70 s |
+| Van der Pol from (2, 0), t=2 | same digits | 1.1 / 5.4 / 75 s |
+| Lotka-Volterra, t=2 | same digits | 3.8 / 11 / 12 s |
+| Lorenz, t=1/16 | same digits | 2.5 / 12 / 57 s |
 
-At caps of N or more, four of five systems leave nothing for a ranking to
-gain. On the rotation, the only gain is the 13.5% that a larger cap already
-buys. A two-pass ranking would need a first evolution to compute future
-derivatives, doubling the cost. It is therefore not pursued. Below N the
-choice matters (rotation at cap 1 is 14× wider than at cap 2). There, raising
-the cap to N costs less than any second pass.
+On rotation, the cap-1 widths were about 14 times the cap-2 widths.
+The project deferred a two-pass ranking that would require an additional
+evolution to estimate future derivatives. The probe measured one ranking.
+Determining what an alternative ranking could achieve at a fixed cap would
+require another comparison.
 
-**Tracked performance candidate.** The shipped default of 16 columns gives
-Van der Pol, Lotka-Volterra and Lorenz no narrower endpoint than a cap of N,
-at 3–30× the time. The cutoff does not fold the extra columns, because each
-step's fresh residual columns stay above `2^-16` of the largest. The default
+**Tracked performance candidate.** The default is 16 columns. The probe
+timed caps N, 4N and 64 on these nonlinear systems. Their equal displayed
+widths and different costs motivated a separate default-cap comparison. The default
 was accepted on 23 November against the external CAPD corpus. Its long-horizon
 rotation rows are where extra columns help, so changing it needs that corpus
 rerun. It is recorded here for reconsideration, not changed.
@@ -16028,7 +16031,7 @@ rerun. It is recorded here for reconsideration, not changed.
 **Atlas.** The source-method sensitivity sweep adds an order-4, 2-column
 affine-noise source. With 16 columns, building the sources outside the timer
 took 2.7 hours of the quick sweep, because the slow-point cutoff only bounds the
-timed call. With 2 columns, which matched 64 on Van der Pol in the probe, the
+timed call. With 2 columns, which matched the displayed cap-64 widths on Van der Pol, the
 filtered quick sweep takes 790 s. Median times of the timed sensitivity call
 (quick mode, one host, single samples at 128 and 256):
 - On the rotation, affine noise costs the same per segment as Taylor 4
