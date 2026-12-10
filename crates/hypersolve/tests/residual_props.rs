@@ -2037,6 +2037,8 @@ proptest! {
         }
     }
 
+    /// At any selected integer parameter the affine cubic has velocity 3D. Its dot
+    /// product with the incident segment of direction sD is 3s times D·D.
     #[test]
     fn sketch_cubic_line_tangent_rows_match_generated_affine_cubics(
         ax in -8_i16..=8,
@@ -2092,9 +2094,11 @@ proptest! {
             SketchResidualFormKind::CubicLineTangentDotProductPredicate
         );
         let dot = forms.forms[3].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(3 * tangent_scale * (dx * dx + dy * dy)));
     }
 
+    /// Project both spatial line endpoints into the translated XY plane. Their
+    /// heights disappear and the line direction sD pairs with cubic velocity 3D.
     #[test]
     fn sketch_projected_cubic_line_tangent_rows_match_generated_affine_cubics(
         ox in -4_i16..=4,
@@ -2187,9 +2191,11 @@ proptest! {
             SketchResidualFormKind::ProjectedCubicLineTangentDotProductPredicate
         );
         let dot = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(3 * tangent_scale * (dx * dx + dy * dy)));
     }
 
+    /// Vary the heights of all four spatial controls independently. The projected
+    /// cubic keeps velocity 3D and the projected segment has direction sD.
     #[test]
     fn sketch_projected_cubic_curve_line_tangent_rows_match_projected_affine_cubics(
         ox in -4_i16..=4,
@@ -2299,9 +2305,11 @@ proptest! {
             SketchResidualFormKind::ProjectedCubicCurveLineTangentDotProductPredicate
         );
         let dot = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(3 * tangent_scale * (dx * dx + dy * dy)));
     }
 
+    /// At the projected junction the two cubics have velocities 3D and 3sD.
+    /// Independent control heights leave their dot product equal to 9s times D·D.
     #[test]
     fn sketch_projected_cubic_curve_cubic_curve_tangent_rows_match_projected_affine_cubics(
         ox in -4_i16..=4,
@@ -2432,7 +2440,7 @@ proptest! {
             SketchResidualFormKind::ProjectedCubicCurveCubicCurveTangentDotProductPredicate
         );
         let dot = forms.forms[4].residual.eval_real(context.bindings()).unwrap();
-        prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
+        prop_assert_eq!(dot, Real::from(9 * tangent_scale * (dx * dx + dy * dy)));
     }
 
     #[test]

@@ -1667,7 +1667,8 @@ fn sketch_cubic_cubic_tangent_lowers_exact_derivative_branch_rows() {
     );
 }
 
-/// Test radius, tangent direction and endpoint coincidence on a planar cubic.
+/// The initial radius (5, 0) and velocity (0, 6) give determinant 30.
+/// Reversing the velocity violates the counterclockwise branch.
 #[test]
 fn sketch_arc_cubic_tangent_lowers_exact_derivative_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1763,14 +1764,20 @@ fn sketch_arc_cubic_tangent_lowers_exact_derivative_branch_rows() {
         forms.forms[4]
             .residual
             .eval_real(context.bindings())
-            .unwrap()
-            .structural_facts()
-            .sign,
-        Some(hyperreal::RealSign::Positive)
+            .unwrap(),
+        real(30)
+    );
+    assert_eq!(
+        forms.forms[5]
+            .residual
+            .eval_real(context.bindings())
+            .unwrap(),
+        real(5)
     );
 }
 
-/// Test arc contact after projecting the spatial cubic into the workplane.
+/// The projected cubic starts at the arc endpoint with planar velocity (0, 6).
+/// Its oriented radial determinant is 30 despite the spatial control heights.
 #[test]
 fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1891,10 +1898,15 @@ fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_br
         forms.forms[5]
             .residual
             .eval_real(context.bindings())
-            .unwrap()
-            .structural_facts()
-            .sign,
-        Some(hyperreal::RealSign::Positive)
+            .unwrap(),
+        real(30)
+    );
+    assert_eq!(
+        forms.forms[6]
+            .residual
+            .eval_real(context.bindings())
+            .unwrap(),
+        real(5)
     );
 
     let wrong_forms = sketch.residual_forms_for_constraint(wrong);

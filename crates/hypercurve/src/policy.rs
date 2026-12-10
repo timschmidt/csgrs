@@ -1224,6 +1224,12 @@ pub(crate) fn optional_specialization<T>(
     }
 }
 
+/// Use a decided predicate as optional evidence. An ordinary geometric decline
+/// permits another proof, while work and storage refusals stop the operation.
+pub(crate) fn optional_predicate<T>(result: Classification<T>) -> Classification<Option<T>> {
+    optional_specialization(result.map(Some))
+}
+
 /// Evaluate one kernel operation whose predicate calls use the supplied context.
 ///
 /// `APPROXIMATE_512` follows the same operation once. Hyperlimit performs its

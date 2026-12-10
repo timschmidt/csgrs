@@ -45349,18 +45349,99 @@ The tracked inventory contains 4,651 paths including 3,057 Rust files.
 All 115 current main-integration file hashes matched their register entries.
 The remaining repository-wide semantic and configuration reviews are open.
 
+## Finite chord intersections and selected polynomial fixtures (10 December 2026)
+
+At `1dc6fd532`, after a root-refinement refusal in a zero-work scope,
+the batched endpoint-side kernel accepted the shared endpoints of the chord
+(0,0) to (2,1). The finite intersection caller also discarded the disjoint
+chord (0,3) to (2,4). Both inner results lost the refusal (P6, P19).
+The permanent test covers structural incidence enabled and disabled under
+STRICT and APPROXIMATE_512. On retry it checks both pairs of endpoint
+parameters for the full overlap and the empty contact list for separation.
+
+A separate cold fixture intersects the chord from (2u², u) to (2u²+1, u+1)
+with y = 3/2, where u is the selected positive root of 2u¹⁹⁵ = 1. Zero
+work yields an inner budget blocker. A retry with ceilings of 16,384
+refinements and 1,024 promotions returns one negatively oriented crossing
+with strict interior parameter evidence on both finite chords. The existing
+bounds oracle starts from independently constructed operands. This preserves
+its assertions about cold local boxes and deferred coordinate projections.
+The optional predicate test in `crates/hypercurve/src/policy/budget_tests.rs`
+also distinguishes a decided negative answer, a geometric decline, an explicit
+storage refusal and an enclosing promotion refusal.
+
+Reviewed the four-endpoint dispatch and refinement pass in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`, finite
+intersection dispatch, and collinear interval clipping in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/chord_kernel.rs`.
+Both callers validate retained policies first and check the work state at
+pass boundaries. The batched path now distinguishes resource refusals from
+ordinary declines when consuming classified sides, endpoint equality, order,
+bounds and tangent evidence. Its approximate on-support terminal requires
+completed joint bounds at 512 steps and an active scope with no refusal.
+The separate consumers that return a plain optional sign or incidence from
+recursive fields and retained points still require review at their source.
+
+Reviewed the contact, overlap, point evidence, location and side result
+declarations and accessors in `crates/hypercurve/src/bezier_offset.rs`.
+The side arrays follow each operand's endpoint order and refer to the
+opposite support. The second overlap range follows the same geometric
+endpoints as the first, so it descends for reversed traversal. Documented
+the signs, anchor orders and coordinate cache conditions after tracing their
+producers and consumers. Collinear clipping's function-local boundary carries
+whichever traversal parameters have already been established.
+
+**Whole file.** Reviewed `crates/hypercurve/tests/polynomial_selected_chords.rs`
+including all eight fixture helpers and eight test functions. The secant
+y = x + α, with 128α³ = 1, cuts y² = x on opposite sides of y = 1/2.
+The corresponding tangent touches once at (α², α). The tests also cover
+a shared component at a reducible node, full and near-disjoint overlaps,
+branch separation and a trim displaced by 2⁻⁸⁰. Extended the overlap
+orientation, successful retry and interior-crossing checks with independent
+expectations for both traversals, the line equation and the signed derivative.
+
+In `crates/hypersolve/tests/residual_props.rs` reviewed the four generated
+tangent fixtures from planar cubic/line through projected spatial cubic/cubic.
+For equally spaced controls the derivative is 3D. Against a segment sD or
+a second cubic with derivative 3sD, the respective dot products are exactly
+3s(D·D) and 9s(D·D), including outside the unit parameter span. Reviewed
+the planar and projected arc/cubic first-order contact cases in
+`crates/hypersolve/tests/smoke.rs`. Both now check determinant 30 and the
+separate radius guard 5. Updated the public constructor description in
+`crates/hypercurve/src/curve.rs` to explain the active predicate context,
+the ordered-coordinate requirement and construction blockers.
+
+The 24 chord-pair and related downstream library cases passed natively and on
+WASI with dispatch tracing enabled. All eight polynomial/chord cases passed
+on both targets. All seven SVG-enabled displacement cases passed on the host,
+including exact replay in a fresh process and reflected displacements consumed
+by chamfers. Both Hypersolve harnesses passed on the host (131 generated
+properties and 217 smoke cases). WASI passed five selected properties and two
+smoke cases. Compiler expansion registered all 131 properties on each target
+and retained the four reviewed descriptions. Scratch private Rustdoc rendered
+all sixteen polynomial/chord functions and the two reviewed smoke cases.
+
+The five resource-policy tests passed on both targets. Host all-feature and
+WASI private library docs built with warnings denied. Inspected the rendered
+constructor and chord methods and the host private Rustdoc JSON for all
+seven reviewed contact, overlap, side and point-evidence types, their
+variants and 28 fields. Scoped Clippy, formatting and all fifteen audit-tool
+tests passed. The scope inventory covered all 4,651 indexed paths. All 115
+main-integration digests matched the current files. These inventories leave
+the broader semantic and configuration audit open.
+
 ## Next work
 
-Continue the generated residual harness at cubic/line tangency on affine cubics.
-Continue the smoke harness at arc/cubic tangent derivative rows and reconcile
+Continue the generated residual harness at projected cubic/cubic C2 contact.
+Continue the smoke harness at projected arc/cubic second-order contact and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
 parallel-pair kernels. Continue `algebraic_chord_parallel_pair_result` at its strict rational-component
-probe, represented-line fallback and full analytic intersection. Review the
-four endpoint/support relations in `pair_sides_by_refinement`.
+probe, represented-line fallback and full analytic intersection. Trace the optional recursive support-line and tangent-cross helpers,
+retained point incidence and parameter order that feed four-endpoint refinement.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

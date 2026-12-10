@@ -2149,13 +2149,10 @@ impl BezierAlgebraicChord2 {
         self.oriented_side_by_refinement_with_limit(point, policy, 512, false, true)
     }
 
-    /// Classifies all four endpoint/support relations for two general retained
-    /// chords in one refinement pass.
-    ///
-    /// Calling the scalar fallback four times repeats both endpoint equality
-    /// and the same support enclosures. Unary regularization is dominated by
-    /// these all-pairs tests, so share each exact enclosure while preserving
-    /// identical STRICT and APPROXIMATE_512 terminal behavior.
+    /// Classify both chords' endpoints against the opposite oriented support.
+    /// A separating proof can finish the pair before every side is known.
+    /// Try bounded exact evidence first and keep a resource refusal from either
+    /// pass. Both chords must be valid under the caller's retained policy.
     pub(in crate::bezier_offset) fn pair_sides_by_refinement(
         &self,
         other: &Self,
@@ -2164,14 +2161,35 @@ impl BezierAlgebraicChord2 {
     ) -> CurveResult<Classification<BezierAlgebraicChordPairSides2>> {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        let classify = || {
+            self.pair_sides_in_current_pass(other, retain_structural_incidence, policy)
+                .map(crate::policy::classification_after_work)
+        };
         if !policy.has_bounded_exact_predicate_budget() {
-            let bounded = policy.bounded_exact_predicate_pass(|| {
-                self.pair_sides_by_refinement(other, retain_structural_incidence, policy)
-            })?;
-            if matches!(bounded, Classification::Decided(_)) {
+            let bounded = policy.bounded_exact_predicate_pass(classify)?;
+            if bounded.is_decided() || bounded.is_resource_failure() {
                 return Ok(bounded);
             }
         }
+        classify()
+    }
+
+    /// Share the four endpoint bounds and replay construction incidence when
+    /// requested. The shared-box ladder tries levels 0, 2, 4 and 8 in a bounded
+    /// pass. In the full pass, boxes at level 512 allow the approximate policy
+    /// to treat remaining sides as on-support and record that observation.
+    fn pair_sides_in_current_pass(
+        &self,
+        other: &Self,
+        retain_structural_incidence: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<BezierAlgebraicChordPairSides2>> {
+        use crate::policy::optional_predicate;
         let first_points = [self.start(), self.end()];
         let second_points = [other.start(), other.end()];
         #[cfg(test)]
@@ -2393,15 +2411,8 @@ impl BezierAlgebraicChord2 {
                 (&mut second_sides[index], self, second_points[index]),
             ] {
                 if target.is_none() {
-                    match support.joint_field_oriented_side(point, policy)? {
-                        Classification::Decided(side) => *target = Some(side),
-                        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                            return Ok(Classification::Uncertain(
-                                UncertaintyReason::BudgetExhausted,
-                            ));
-                        }
-                        Classification::Uncertain(_) => {}
-                    }
+                    let side = support.joint_field_oriented_side(point, policy)?;
+                    *target = decided!(optional_predicate(side), Ok);
                 }
             }
             if first_sides[index].is_none()
@@ -2561,7 +2572,7 @@ impl BezierAlgebraicChord2 {
                                               second_sides: &mut [Option<crate::classify::LineSide>;
                                                        2],
                                               equal: &[[bool; 2]; 2]|
-         -> CurveResult<bool> {
+         -> CurveResult<Classification<bool>> {
             let Some((first_index, second_index)) =
                 equal.iter().enumerate().find_map(|(first_index, row)| {
                     row.iter()
@@ -2569,15 +2580,14 @@ impl BezierAlgebraicChord2 {
                         .map(|second_index| (first_index, second_index))
                 })
             else {
-                return Ok(false);
+                return Ok(Classification::Decided(false));
             };
             if first_sides[1 - first_index].is_some() && second_sides[1 - second_index].is_some() {
-                return Ok(false);
+                return Ok(Classification::Decided(false));
             }
-            let Classification::Decided(tangent_cross) =
-                policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?
-            else {
-                return Ok(false);
+            let cross = policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?;
+            let Some(tangent_cross) = decided!(optional_predicate(cross), Ok) else {
+                return Ok(Classification::Decided(false));
             };
             let oriented_side = |reverse: bool| {
                 crate::classify::LineSide::from_real_sign(if reverse {
@@ -2588,7 +2598,7 @@ impl BezierAlgebraicChord2 {
             };
             first_sides[1 - first_index] = Some(oriented_side(first_index == 0));
             second_sides[1 - second_index] = Some(oriented_side(second_index == 1));
-            Ok(true)
+            Ok(Classification::Decided(true))
         };
         if let Some(sides) = decided_sides(&first_sides, &second_sides) {
             return Ok(Classification::Decided(sides));
@@ -2610,8 +2620,9 @@ impl BezierAlgebraicChord2 {
             {
                 continue;
             }
-            let Classification::Decided(cross @ (RealSign::Positive | RealSign::Negative)) =
-                policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?
+            let cross = policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?;
+            let Some(cross @ (RealSign::Positive | RealSign::Negative)) =
+                decided!(optional_predicate(cross), Ok)
             else {
                 continue;
             };
@@ -2624,9 +2635,9 @@ impl BezierAlgebraicChord2 {
                 },
             ));
             for (first_index, endpoint) in first_points.iter().enumerate() {
-                let order = match point.cmp_on_chord_to_evidence(self, endpoint, policy)? {
-                    Classification::Decided(order) => order,
-                    Classification::Uncertain(_) => continue,
+                let order = point.cmp_on_chord_to_evidence(self, endpoint, policy)?;
+                let Some(order) = decided!(optional_predicate(order), Ok) else {
+                    continue;
                 };
                 first_sides[first_index] = Some(match order {
                     std::cmp::Ordering::Equal => crate::classify::LineSide::On,
@@ -2655,8 +2666,9 @@ impl BezierAlgebraicChord2 {
             {
                 continue;
             }
-            let Classification::Decided(cross @ (RealSign::Positive | RealSign::Negative)) =
-                policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?
+            let cross = policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?;
+            let Some(cross @ (RealSign::Positive | RealSign::Negative)) =
+                decided!(optional_predicate(cross), Ok)
             else {
                 continue;
             };
@@ -2669,9 +2681,9 @@ impl BezierAlgebraicChord2 {
                 },
             ));
             for (second_index, endpoint) in second_points.iter().enumerate() {
-                let order = match point.cmp_on_chord_to_evidence(other, endpoint, policy)? {
-                    Classification::Decided(order) => order,
-                    Classification::Uncertain(_) => continue,
+                let order = point.cmp_on_chord_to_evidence(other, endpoint, policy)?;
+                let Some(order) = decided!(optional_predicate(order), Ok) else {
+                    continue;
                 };
                 second_sides[second_index] = Some(match order {
                     std::cmp::Ordering::Equal => crate::classify::LineSide::On,
@@ -2697,8 +2709,10 @@ impl BezierAlgebraicChord2 {
         // traversal tangents (with the appropriate endpoint orientation).
         // Reuse that two-vector predicate before adjoining the shared point
         // and both opposite endpoints into a generic three-point field.
-        if complete_shared_endpoint_sides(&mut first_sides, &mut second_sides, &equal)?
-            && let Some(sides) = decided_sides(&first_sides, &second_sides)
+        if decided!(
+            complete_shared_endpoint_sides(&mut first_sides, &mut second_sides, &equal)?,
+            Ok
+        ) && let Some(sides) = decided_sides(&first_sides, &second_sides)
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -2724,11 +2738,8 @@ impl BezierAlgebraicChord2 {
                     if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
                         eprintln!("pair precedence first={index} begin");
                     }
-                    if let Classification::Decided(side) =
-                        point.oriented_side_to_chord(other, policy)?
-                    {
-                        first_sides[index] = Some(side);
-                    }
+                    let side = point.oriented_side_to_chord(other, policy)?;
+                    first_sides[index] = decided!(optional_predicate(side), Ok);
                 }
                 if second_sides[index].is_none()
                     && let CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) =
@@ -2738,11 +2749,8 @@ impl BezierAlgebraicChord2 {
                     if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
                         eprintln!("pair precedence second={index} begin");
                     }
-                    if let Classification::Decided(side) =
-                        point.oriented_side_to_chord(self, policy)?
-                    {
-                        second_sides[index] = Some(side);
-                    }
+                    let side = point.oriented_side_to_chord(self, policy)?;
+                    second_sides[index] = decided!(optional_predicate(side), Ok);
                 }
             }
         }
@@ -2804,10 +2812,7 @@ impl BezierAlgebraicChord2 {
             && !policy.has_bounded_exact_predicate_budget()
             && let Some(sign) = self.retained_tangent_cross_sign(other, policy)
         {
-            recursive_support_cross = match sign? {
-                Classification::Decided(sign) => Some(sign),
-                Classification::Uncertain(_) => None,
-            };
+            recursive_support_cross = decided!(optional_predicate(sign?), Ok);
         }
         if recursive_support_cross.is_none() && !policy.has_bounded_exact_predicate_budget() {
             #[cfg(test)]
@@ -2927,7 +2932,7 @@ impl BezierAlgebraicChord2 {
                                          second_sides: &mut [Option<crate::classify::LineSide>;
                                                   2],
                                          equal: &mut [[bool; 2]; 2]|
-         -> CurveResult<()> {
+         -> CurveResult<Classification<()>> {
             for (first_index, first) in first_points.iter().enumerate() {
                 for (second_index, second) in second_points.iter().enumerate() {
                     if first_sides[first_index].is_some() && second_sides[second_index].is_some() {
@@ -2943,12 +2948,14 @@ impl BezierAlgebraicChord2 {
                     {
                         continue;
                     }
-                    let is_equal = match first.same_point(second, policy) {
-                        Classification::Decided(is_equal) => is_equal,
-                        Classification::Uncertain(_) => {
-                            second.same_point(first, policy) == Classification::Decided(true)
-                        }
-                    };
+                    let is_equal =
+                        match decided!(optional_predicate(first.same_point(second, policy)), Ok) {
+                            Some(is_equal) => is_equal,
+                            None => {
+                                decided!(optional_predicate(second.same_point(first, policy)), Ok)
+                                    == Some(true)
+                            }
+                        };
                     if !is_equal {
                         continue;
                     }
@@ -2974,7 +2981,7 @@ impl BezierAlgebraicChord2 {
                     }
                 }
             }
-            Ok(())
+            Ok(Classification::Decided(()))
         };
         let interval_side = |start: &Aabb2, end: &Aabb2, point: &Aabb2| {
             let start_x = real_interval_from_axis(start, Axis2::X);
@@ -3017,26 +3024,26 @@ impl BezierAlgebraicChord2 {
             if policy.has_bounded_exact_predicate_budget() && refinement_steps > 8 {
                 break;
             }
-            let (
-                Classification::Decided(first_start),
-                Classification::Decided(first_end),
-                Classification::Decided(second_start),
-                Classification::Decided(second_end),
-            ) = (
-                endpoint_bounds(self.start(), refinement_steps),
-                endpoint_bounds(self.end(), refinement_steps),
-                endpoint_bounds(other.start(), refinement_steps),
-                endpoint_bounds(other.end(), refinement_steps),
-            )
+            let first = endpoint_bounds(self.start(), refinement_steps)
+                .zip(endpoint_bounds(self.end(), refinement_steps));
+            let second = endpoint_bounds(other.start(), refinement_steps)
+                .zip(endpoint_bounds(other.end(), refinement_steps));
+            let Some(((first_start, first_end), (second_start, second_end))) =
+                decided!(optional_predicate(first.zip(second)), Ok)
             else {
                 continue;
             };
             terminal_refined |= refinement_steps == 512;
-            if let (Classification::Decided(first_bounds), Classification::Decided(second_bounds)) = (
-                first_start.union(&first_end),
-                second_start.union(&second_end),
-            ) && first_bounds.overlaps_with_policy(&second_bounds, &CurveContext::STRICT)
-                == Classification::Decided(false)
+            let bounds = first_start
+                .union(&first_end)
+                .zip(second_start.union(&second_end));
+            if let Some((first_bounds, second_bounds)) = decided!(optional_predicate(bounds), Ok)
+                && decided!(
+                    optional_predicate(
+                        first_bounds.overlaps_with_policy(&second_bounds, &CurveContext::STRICT)
+                    ),
+                    Ok
+                ) == Some(false)
             {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
@@ -3064,8 +3071,10 @@ impl BezierAlgebraicChord2 {
                 return Ok(Classification::Decided(sides));
             }
         }
-        if complete_shared_endpoint_sides(&mut first_sides, &mut second_sides, &equal)?
-            && let Some(sides) = decided_sides(&first_sides, &second_sides)
+        if decided!(
+            complete_shared_endpoint_sides(&mut first_sides, &mut second_sides, &equal)?,
+            Ok
+        ) && let Some(sides) = decided_sides(&first_sides, &second_sides)
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -3086,8 +3095,9 @@ impl BezierAlgebraicChord2 {
                     CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
                 )
                 && let Some(direction) = other.certified_axis_direction()
-                && let Some(Classification::Decided(side)) =
+                && let Some(result) =
                     other.axis_oriented_side(first_points[index], direction, policy)
+                && let Some(side) = decided!(optional_predicate(result), Ok)
             {
                 first_sides[index] = Some(side);
             }
@@ -3097,8 +3107,9 @@ impl BezierAlgebraicChord2 {
                     CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
                 )
                 && let Some(direction) = self.certified_axis_direction()
-                && let Some(Classification::Decided(side)) =
+                && let Some(result) =
                     self.axis_oriented_side(second_points[index], direction, policy)
+                && let Some(side) = decided!(optional_predicate(result), Ok)
             {
                 second_sides[index] = Some(side);
             }
@@ -3127,17 +3138,13 @@ impl BezierAlgebraicChord2 {
                         "pair scalar refinement index={index} before={first_sides:?}/{second_sides:?}"
                     );
                 }
-                if first_sides[index].is_none()
-                    && let Classification::Decided(side) =
-                        other.oriented_side_by_refinement(first_points[index], policy)?
-                {
-                    first_sides[index] = Some(side);
+                if first_sides[index].is_none() {
+                    let side = other.oriented_side_by_refinement(first_points[index], policy)?;
+                    first_sides[index] = decided!(optional_predicate(side), Ok);
                 }
-                if second_sides[index].is_none()
-                    && let Classification::Decided(side) =
-                        self.oriented_side_by_refinement(second_points[index], policy)?
-                {
-                    second_sides[index] = Some(side);
+                if second_sides[index].is_none() {
+                    let side = self.oriented_side_by_refinement(second_points[index], policy)?;
+                    second_sides[index] = decided!(optional_predicate(side), Ok);
                 }
             }
         }
@@ -3157,9 +3164,14 @@ impl BezierAlgebraicChord2 {
             return Ok(Classification::Decided(sides));
         }
         if !policy.has_bounded_exact_predicate_budget() && !policy.selects_approximate_512() {
-            check_endpoint_equalities(&mut first_sides, &mut second_sides, &mut equal)?;
-            if complete_shared_endpoint_sides(&mut first_sides, &mut second_sides, &equal)?
-                && let Some(sides) = decided_sides(&first_sides, &second_sides)
+            decided!(
+                check_endpoint_equalities(&mut first_sides, &mut second_sides, &mut equal)?,
+                Ok
+            );
+            if decided!(
+                complete_shared_endpoint_sides(&mut first_sides, &mut second_sides, &equal)?,
+                Ok
+            ) && let Some(sides) = decided_sides(&first_sides, &second_sides)
             {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
@@ -3182,17 +3194,13 @@ impl BezierAlgebraicChord2 {
             && (!policy.selects_approximate_512() || policy.permits_approximate_512())
         {
             for index in 0..2 {
-                if first_sides[index].is_none()
-                    && let Classification::Decided(side) =
-                        other.represented_oriented_side(first_points[index], policy)?
-                {
-                    first_sides[index] = Some(side);
+                if first_sides[index].is_none() {
+                    let side = other.represented_oriented_side(first_points[index], policy)?;
+                    first_sides[index] = decided!(optional_predicate(side), Ok);
                 }
-                if second_sides[index].is_none()
-                    && let Classification::Decided(side) =
-                        self.represented_oriented_side(second_points[index], policy)?
-                {
-                    second_sides[index] = Some(side);
+                if second_sides[index].is_none() {
+                    let side = self.represented_oriented_side(second_points[index], policy)?;
+                    second_sides[index] = decided!(optional_predicate(side), Ok);
                 }
             }
         }
@@ -3212,6 +3220,11 @@ impl BezierAlgebraicChord2 {
                 policy.selects_approximate_512(),
                 policy.permits_approximate_512(),
             );
+        }
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
         }
         if terminal_refined && policy.permits_approximate_512() {
             policy.observe_approximate_512();

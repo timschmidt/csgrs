@@ -11,9 +11,11 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
+/// Build an exact fixture ratio with a nonzero integer denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Build Σ aᵢⱼ xⁱyʲ from rows indexed by the power of x and columns by the power of y.
 fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -21,6 +23,7 @@ fn p(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Decompose the zero set in the supplied box and require its selected real branches to construct.
 fn set(equation: BivariatePolynomial, x: [Real; 2], y: [Real; 2]) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         &equation,
@@ -34,9 +37,11 @@ fn set(equation: BivariatePolynomial, x: [Real; 2], y: [Real; 2]) -> PolynomialC
     PolynomialCurveSet2::from_topology(topology, AlgebraicFiberRootIsolationConfig::default())
         .unwrap()
 }
+/// Evaluate a polynomial on the retained point as a rational form with denominator one.
 fn form(point: &CurvePoint2, numerator: BivariatePolynomial) -> CurvePointRationalForm2 {
     point.rational_form(numerator, p(&[&[1]])).unwrap()
 }
+/// Keep the selected point’s abscissa and replace its ordinate by the supplied rational function of both source coordinates.
 fn shifted(
     point: CurvePoint2,
     numerator: BivariatePolynomial,
@@ -50,6 +55,7 @@ fn shifted(
     .into_point()
     .unwrap()
 }
+/// Select the branch y = √x in the closed unit square.
 fn parabola() -> Curve2 {
     let set = set(
         p(&[&[0, 0, 1], &[-1]]),
@@ -59,6 +65,8 @@ fn parabola() -> Curve2 {
     assert_eq!(set.curves().len(), 1);
     set.curves()[0].clone()
 }
+/// Construct the secant y = x + α or the tangent 2αy = x + α², where 128α³ = 1.
+/// Return a source point with ordinate α for independent incidence checks.
 fn selected_line(tangent: bool) -> (Curve2, CurvePoint2) {
     // alpha^3=1/128, 0<alpha<1/4. No coordinate materialization is needed.
     let set = set(
@@ -82,6 +90,7 @@ fn selected_line(tangent: bool) -> (Curve2, CurvePoint2) {
         source,
     )
 }
+/// Map the expected negative-or-positive orientation to its nonzero sign.
 fn sign(negative: bool) -> RealSign {
     if negative {
         RealSign::Negative
@@ -90,6 +99,8 @@ fn sign(negative: bool) -> RealSign {
     }
 }
 
+/// The secant gives two roots of y² − y + α on opposite sides of 1/2.
+/// Check both parameter replays and the orientation changes under reflection, reversal and operand exchange.
 #[test]
 fn selected_oblique_chord_intersections_preserve_parameters_and_orientation() {
     let reflection = Similarity2::try_from_real_affine(
@@ -200,6 +211,7 @@ fn selected_oblique_chord_intersections_preserve_parameters_and_orientation() {
     }
 }
 
+/// The tangent equation restricts to (y − α)² on the parabola. Verify one contact at ordinate α and replay it on both curves.
 #[test]
 fn selected_chord_tangency_keeps_the_even_root_and_joint_point() {
     let (line, alpha) = selected_line(true);
@@ -207,6 +219,7 @@ fn selected_chord_tangency_keeps_the_even_root_and_joint_point() {
     for (a, b) in [(&branch, &line), (&line, &branch)] {
         let topology = a.intersection_topology(b).unwrap();
         assert!(topology.result().is_complete());
+        assert!(topology.result().overlaps().is_empty());
         assert_eq!(topology.result().contacts().len(), 1);
         assert_eq!((topology.first().len(), topology.second().len()), (2, 2));
         let contact = &topology.result().contacts()[0];
@@ -236,6 +249,7 @@ fn selected_chord_tangency_keeps_the_even_root_and_joint_point() {
     }
 }
 
+/// The chord covers the branch y = √2 x on [1, 2] in either direction. A vertical shift of 2⁻⁸⁰ separates the parallel supports.
 #[test]
 fn selected_oblique_component_overlap_does_not_merge_nearby_lines() {
     let set = set(
@@ -257,6 +271,14 @@ fn selected_oblique_component_overlap_does_not_merge_nearby_lines() {
             assert!(topology.result().contacts().is_empty());
             assert_eq!(topology.result().overlaps().len(), 1);
             let overlap = &topology.result().overlaps()[0];
+            assert_eq!(
+                overlap.orientation(),
+                if reverse {
+                    hypercurve::CurveOverlapOrientation2::Reversed
+                } else {
+                    hypercurve::CurveOverlapOrientation2::Same
+                }
+            );
             for (u, v) in [
                 (
                     overlap.first_range().start(),
@@ -287,6 +309,7 @@ fn selected_oblique_component_overlap_does_not_merge_nearby_lines() {
     assert!(branch.intersect_curve(&nearby).unwrap().is_disjoint());
 }
 
+/// At the node of y² = 2x² the selected other branch meets the chord only at the origin. Check both parameters and any reported tangent sign.
 #[test]
 fn selected_chord_common_component_keeps_other_branch_endpoint_incidence() {
     let set = set(
@@ -332,10 +355,11 @@ fn selected_chord_common_component_keeps_other_branch_endpoint_incidence() {
     }
 }
 
+/// Require a typed refusal at zero work and recover both intersections with the same operands under larger refinement and promotion limits.
 #[test]
 fn selected_chord_incidence_budget_refusal_allows_a_larger_retry() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
-    let (line, _) = selected_line(false);
+    let (line, alpha) = selected_line(false);
     let branch = parabola();
     let denied = with_budget(WorkBudget::ZERO, || {
         assert!(
@@ -352,7 +376,14 @@ fn selected_chord_incidence_budget_refusal_allows_a_larger_retry() {
             let result = branch.intersect_curve(&line).unwrap();
             assert!(result.is_complete());
             assert_eq!(result.contacts().len(), 2);
+            let intercept = form(&alpha, p(&[&[0, 1]]));
             for contact in result.contacts() {
+                let x = form(contact.point(), p(&[&[], &[1]]));
+                let y = form(contact.point(), p(&[&[0, 1]]));
+                assert_eq!(
+                    y.subtract(&x).unwrap().compare(&intercept).unwrap(),
+                    Ordering::Equal
+                );
                 assert_eq!(
                     form(contact.point(), p(&[&[0, 0, 1], &[-1]]))
                         .compare_to_real(&Real::zero())
@@ -365,6 +396,7 @@ fn selected_chord_incidence_budget_refusal_allows_a_larger_retry() {
     assert!(retry.result.is_ok());
 }
 
+/// Opposite signs of the branch and chord ordinates prove separation throughout the selected intervals. Reflection, reversal and exchange preserve the unsplit paths.
 #[test]
 fn selected_chord_separation_uses_the_whole_branch_and_its_source_chart() {
     let branches = set(
@@ -432,6 +464,7 @@ fn selected_chord_separation_uses_the_whole_branch_and_its_source_chart() {
     }
 }
 
+/// The graph y = 4x² − 1 crosses the horizontal line y = α twice despite same-side endpoints. Check both equations, transverse signs and parameter replays.
 #[test]
 fn selected_chord_separation_does_not_hide_interior_crossings() {
     // The selected graph y=4x^2-1 has positive endpoint ordinates but is
@@ -482,6 +515,11 @@ fn selected_chord_separation_does_not_hide_interior_crossings() {
                 .unwrap()
                 == Ordering::Less;
             sides[usize::from(!negative)] += 1;
+            // cross((1, 8x), (1, 0)) has sign −sign(x) in graph-first order.
+            assert_eq!(
+                contact.tangent_cross_sign(),
+                Some(sign(!negative ^ swapped))
+            );
             for (curve, location) in [(first, contact.first()), (second, contact.second())] {
                 assert!(
                     curve
@@ -496,6 +534,7 @@ fn selected_chord_separation_does_not_hide_interior_crossings() {
     }
 }
 
+/// Trim y² = x at x = α² and stop the horizontal chord at α² or 2⁻⁸⁰ to either side. Only the extending chord splits at an interior contact.
 #[test]
 fn selected_chord_clips_at_an_algebraic_boundary_without_merging_nearby_ends() {
     let (_, alpha) = selected_line(true);

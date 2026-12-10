@@ -1,10 +1,42 @@
-//! Failed work admissions must leave exact and approximate cache slots available for retry.
+//! Check how optional predicates, exact caches and approximate retries propagate resource refusals.
 
 use std::cell::Cell;
 
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
 use super::*;
+
+/// A negative geometric answer supplies evidence. Only a geometric decline
+/// opens the fallback. A refusal can survive the scope that recorded it.
+#[test]
+fn optional_predicate_preserves_explicit_resource_refusals() {
+    use Classification::{Decided, Uncertain};
+    assert_eq!(optional_predicate(Decided(false)), Decided(Some(false)));
+    assert_eq!(
+        optional_predicate::<bool>(Uncertain(UncertaintyReason::Predicate)),
+        Decided(None)
+    );
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        assert_eq!(
+            optional_predicate::<bool>(Uncertain(reason)),
+            Uncertain(reason)
+        );
+    }
+    let refused = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        assert_eq!(
+            optional_predicate(Decided(false)),
+            Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(
+        refused.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+}
 
 #[test]
 /// Propagate an inner scope’s resource reason even after the ambient budget guard has exited.

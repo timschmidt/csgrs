@@ -1141,6 +1141,119 @@ fn chord_parallel_monotonicity_covers_the_retained_parameter_range() {
     }
 }
 
+/// Build fresh operands with u³ = α and α⁶⁵ = 1/2. The oblique chord starts
+/// at (2u², u) and advances by (1, 1) across the horizontal chord at y = 3/2.
+/// Each construction gets its own refinement and coordinate caches.
+fn selected_fiber_chord_pair(
+    policy: &CurveContext,
+) -> (
+    BezierAlgebraicChord2,
+    BezierAlgebraicChord2,
+    BezierAlgebraicSelectedFiberParameter2,
+) {
+    let half = r!(1 / 2);
+    let height = r!(3 / 2);
+    let seed = high_degree_quadratic_selected_fiber_parameter_for_test(half.clone(), policy);
+    let selected = BezierAlgebraicSelectedFiberAuthority2::new(
+        BivariatePolynomial::new(vec![
+            vec![Real::zero(), Real::zero(), Real::zero(), Real::one()],
+            vec![Real::from(-1_i8)],
+        ]),
+        seed.data.authority.data.retained_parameter.clone(),
+        policy,
+    )
+    .parameter(IsolatedRootInterval {
+        lower: Real::zero(),
+        upper: Real::one(),
+        exact_root: None,
+        distinct_root_count: 1,
+    });
+    let parallel = QuadraticBezier2::new(
+        pt!(0, 0),
+        Point2::new(Real::zero(), half.clone()),
+        pt!(2, 1),
+    )
+    .parallel_left(Real::zero())
+    .unwrap();
+    let start = CurvePoint2::from(BezierAnalyticParallelPoint2::new_selected_fiber(
+        parallel,
+        selected.clone(),
+        policy,
+    ));
+    let Classification::Decided(end) =
+        BezierAlgebraicChord2::translated_endpoint(&start, &Real::one(), &Real::one(), policy)
+            .unwrap()
+    else {
+        panic!("the selected endpoint must translate exactly");
+    };
+    let first = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
+        start,
+        end,
+        Axis2::X,
+        true,
+        policy,
+    );
+    let second = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+        Point2::new(Real::zero(), height.clone()).into(),
+        Point2::new(Real::from(4_i8), height).into(),
+        BezierAlgebraicChordAxisDirection2::PositiveX,
+        policy,
+    );
+    (first, second, selected)
+}
+
+/// Deny work during intersection of cold degree-195 endpoint data. Retry the
+/// same operands and require the negatively oriented crossing strictly inside both chords.
+#[test]
+fn chord_pair_selected_fiber_crossing_recovers_after_work_refusal() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (first, second, _) = selected_fiber_chord_pair(&policy);
+        let refused = with_budget(WorkBudget::ZERO, || {
+            let result = first.chord_intersections(&second, &policy).unwrap();
+            assert!(
+                matches!(
+                    result,
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ),
+                "{result:?}"
+            );
+        });
+        assert!(refused.result.is_err());
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 16384,
+                promotions: 1024,
+            },
+            || first.chord_intersections(&second, &policy).unwrap(),
+        );
+        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(contacts)) =
+            retry
+                .result
+                .expect("the selected crossing fits the retry budget")
+        else {
+            panic!("the chord intersection must recover the transverse contact")
+        };
+        let [contact] = contacts.as_slice() else {
+            panic!("expected one transverse crossing")
+        };
+        assert_eq!(contact.tangent_cross_sign(), RealSign::Negative);
+        assert!(
+            contact
+                .first_parameter()
+                .is_certified_strict_interior_of(&first)
+        );
+        assert!(
+            contact
+                .second_parameter()
+                .is_certified_strict_interior_of(&second)
+        );
+    }
+}
+
+/// In the selected fiber u^195 = 1/2 the diagonal through (2u², u) meets
+/// y = 3/2 at x = 2u² − u + 3/2. Refine native bounds around that point
+/// while retaining the shared parameter and deferring global projection.
 #[test]
 fn chord_pair_bounds_refine_native_fibers_before_global_projection() {
     use crate::classify::LineSide::{Left, Right};
@@ -1154,52 +1267,7 @@ fn chord_pair_bounds_refine_native_fibers_before_global_projection() {
     let u = half.clone().pow(r!(1 / 195)).unwrap();
     let expected = Point2::new(Real::from(2_i8) * &u * &u - &u + &height, height.clone());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let seed = high_degree_quadratic_selected_fiber_parameter_for_test(half.clone(), &policy);
-        let selected = BezierAlgebraicSelectedFiberAuthority2::new(
-            BivariatePolynomial::new(vec![
-                vec![Real::zero(), Real::zero(), Real::zero(), Real::one()],
-                vec![Real::from(-1_i8)],
-            ]),
-            seed.data.authority.data.retained_parameter.clone(),
-            &policy,
-        )
-        .parameter(IsolatedRootInterval {
-            lower: Real::zero(),
-            upper: Real::one(),
-            exact_root: None,
-            distinct_root_count: 1,
-        });
-        let parallel = QuadraticBezier2::new(
-            pt!(0, 0),
-            Point2::new(Real::zero(), half.clone()),
-            pt!(2, 1),
-        )
-        .parallel_left(Real::zero())
-        .unwrap();
-        let start = CurvePoint2::from(BezierAnalyticParallelPoint2::new_selected_fiber(
-            parallel,
-            selected.clone(),
-            &policy,
-        ));
-        let Classification::Decided(end) =
-            BezierAlgebraicChord2::translated_endpoint(&start, &Real::one(), &Real::one(), &policy)
-                .unwrap()
-        else {
-            panic!("the selected endpoint must translate exactly");
-        };
-        let first = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
-            start,
-            end,
-            Axis2::X,
-            true,
-            &policy,
-        );
-        let second = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
-            Point2::new(Real::zero(), height.clone()).into(),
-            Point2::new(Real::from(4_i8), height.clone()).into(),
-            BezierAlgebraicChordAxisDirection2::PositiveX,
-            &policy,
-        );
+        let (first, second, selected) = selected_fiber_chord_pair(&policy);
         let intersection = BezierAlgebraicChordPairPoint2::new(
             first,
             second,
@@ -3756,6 +3824,71 @@ fn retained_chord_side_and_finite_incidence_preserve_refinement_denial() {
         })
         .result
         .unwrap();
+    }
+}
+
+/// For identical chords the four oriented sides are zero and the intersection
+/// is the full overlap. A refused root refinement must reach both consumers
+/// before either publishes that result or discards a disjoint pair.
+#[test]
+fn retained_chord_pair_refinement_denial_precedes_overlap_and_disjointness() {
+    use crate::classify::LineSide;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = |start: Point2, end: Point2| {
+            crate::tests::decided(
+                BezierAlgebraicChord2::try_new(start.into(), end.into(), &policy).unwrap(),
+            )
+        };
+        let first = chord(pt!(0, 0), pt!(2, 1));
+        let separate = chord(pt!(0, 3), pt!(2, 4));
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            for structural in [true, false] {
+                assert!(matches!(
+                    first
+                        .pair_sides_by_refinement(&first, structural, &policy)
+                        .unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            }
+            for other in [&first, &separate] {
+                assert!(matches!(
+                    first.chord_intersections(other, &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            }
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        for structural in [true, false] {
+            assert!(
+                matches!(first.pair_sides_by_refinement(&first, structural, &policy).unwrap(),
+                Classification::Decided(BezierAlgebraicChordPairSides2::Complete(a, b))
+                    if a == [LineSide::On; 2] && b == a)
+            );
+        }
+        let overlap = first.chord_intersections(&first, &policy).unwrap();
+        let Classification::Decided(BezierAlgebraicChordPairIntersections2::Overlaps(parts)) =
+            overlap
+        else {
+            panic!("the chord intersects itself in one positive-length interval")
+        };
+        let [part] = parts.as_slice() else {
+            panic!("expected the full overlap")
+        };
+        assert_eq!(part.orientation(), CurveOverlapOrientation2::Same);
+        for range in [part.first_range(), part.second_range()] {
+            assert_eq!(
+                range.map(|p| p.endpoint_of(&first)),
+                [Some(false), Some(true)]
+            );
+        }
+        assert!(
+            matches!(first.chord_intersections(&separate, &policy).unwrap(),
+            Classification::Decided(BezierAlgebraicChordPairIntersections2::Contacts(points))
+                if points.is_empty())
+        );
     }
 }
 

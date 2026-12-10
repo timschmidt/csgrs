@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Resource refusals in finite chord intersections (2026-12-10)
+
+The retained chord-pair kernel now reports an already refused work request
+before using common endpoints or disjoint bounds to finish an intersection.
+Both input policies are validated first. A resource refusal returned by
+the bounded or strict pass ends that attempt. A fresh work scope can retry
+the same two operands, including their retained parameter correspondences.
+
 ## Resource refusals in retained chord-side replay (2026-12-10)
 
 Chord-side refinement and the finite-incidence query that consumes it now

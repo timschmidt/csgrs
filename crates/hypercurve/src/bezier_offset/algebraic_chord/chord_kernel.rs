@@ -3,34 +3,45 @@
 use super::*;
 
 impl BezierAlgebraicChord2 {
-    /// Intersects two retained exact chords without materializing either
-    /// endpoint field. Endpoint-side predicates need at most three selected
-    /// roots at once; strict interior contacts retain the two nonparallel
-    /// supports as compact correlated point evidence.
+    /// Intersect two finite retained chords. An isolated interior crossing keeps
+    /// both supports as correlated point evidence. Collinear overlaps retain
+    /// the corresponding parameter ranges on both traversals. Under approximate
+    /// policy an unresolved strict pass may retry with its terminal enabled.
+    /// Work or storage refusal ends the attempt before geometric fallback.
     pub(crate) fn chord_intersections(
-        &self,
-        other: &Self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersections2>> {
-        if policy.permits_approximate_512() {
-            let strict =
-                policy.strict_predicate_pass(|| self.chord_intersections_once(other, policy));
-            match strict {
-                Ok(decided @ Classification::Decided(_)) => return Ok(decided),
-                Ok(Classification::Uncertain(_)) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        self.chord_intersections_once(other, policy)
-    }
-
-    pub(in crate::bezier_offset) fn chord_intersections_once(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersections2>> {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        let intersect = || {
+            self.chord_intersections_once(other, policy)
+                .map(crate::policy::classification_after_work)
+        };
+        if policy.permits_approximate_512() {
+            let strict = policy.strict_predicate_pass(intersect)?;
+            if strict.is_decided() || strict.is_resource_failure() {
+                return Ok(strict);
+            }
+        }
+        intersect()
+    }
+
+    /// Run the finite intersection proofs under the active predicate pass after
+    /// both retained policies have been validated. Strict side separation can
+    /// discard the pair before either support intersection is constructed.
+    fn chord_intersections_once(
+        &self,
+        other: &Self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersections2>> {
+        use crate::policy::optional_predicate;
         // Refine each finite chord before entering their infinite-support
         // relation. Disjoint Cartesian projections are an exact rejection
         // certificate under every policy and avoid both a STRICT boundary
@@ -43,15 +54,14 @@ impl BezierAlgebraicChord2 {
         // where the exact support relation below is cheaper.
         if !policy.has_bounded_exact_predicate_budget() {
             for refinement_steps in [0, 2, 4, 8, 16, 32, 64] {
-                let (Classification::Decided(first), Classification::Decided(second)) = (
-                    self.conservative_bounds_refined(refinement_steps, policy)?,
-                    other.conservative_bounds_refined(refinement_steps, policy)?,
-                ) else {
+                let bounds = self
+                    .conservative_bounds_refined(refinement_steps, policy)?
+                    .zip(other.conservative_bounds_refined(refinement_steps, policy)?);
+                let Some((first, second)) = decided!(optional_predicate(bounds), Ok) else {
                     continue;
                 };
-                if first.overlaps_with_policy(&second, &CurveContext::STRICT)
-                    == Classification::Decided(false)
-                {
+                let overlap = first.overlaps_with_policy(&second, &CurveContext::STRICT);
+                if decided!(optional_predicate(overlap), Ok) == Some(false) {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
                         "hypercurve",
@@ -110,30 +120,16 @@ impl BezierAlgebraicChord2 {
             // expensive support-equality predicate.
             let tangent_cross =
                 policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?;
-            let collinearity = if tangent_cross == Classification::Decided(RealSign::Zero) {
-                self.support_collinearity(other, policy)?
-            } else {
-                // An unresolved optional direction precheck cannot make a
-                // support-identity result actionable: the complete endpoint
-                // side kernel below must still run. Avoid constructing that
-                // redundant four-field collinearity predicate.
-                Classification::Decided(false)
-            };
-            if tangent_cross == Classification::Decided(RealSign::Zero) {
-                match collinearity {
-                    Classification::Decided(true) => {
-                        return self.collinear_chord_intersections(other, policy);
-                    }
-                    Classification::Decided(false) => {
-                        return Ok(Classification::Decided(
+            if decided!(optional_predicate(tangent_cross), Ok) == Some(RealSign::Zero) {
+                let collinear = self.support_collinearity(other, policy)?;
+                if let Some(shared) = decided!(optional_predicate(collinear), Ok) {
+                    return if shared {
+                        self.collinear_chord_intersections(other, policy)
+                    } else {
+                        Ok(Classification::Decided(
                             BezierAlgebraicChordPairIntersections2::Contacts(Vec::new()),
-                        ));
-                    }
-                    // Collinearity is only the cheap parallel fast path.  The
-                    // complete four-endpoint side kernel below can still
-                    // distinguish a common support from two disjoint parallel
-                    // supports without materializing either endpoint field.
-                    Classification::Uncertain(_) => {}
+                        ))
+                    };
                 }
             }
         }
@@ -163,15 +159,18 @@ impl BezierAlgebraicChord2 {
             let mut second_sides = [crate::classify::LineSide::On; 2];
             let mut decided = true;
             for (result, point) in first_sides.iter_mut().zip([self.start(), self.end()]) {
-                match side(other, second_direction, point)? {
-                    Classification::Decided(side) => *result = side,
-                    Classification::Uncertain(_) => decided = false,
+                match decided!(
+                    optional_predicate(side(other, second_direction, point)?),
+                    Ok
+                ) {
+                    Some(side) => *result = side,
+                    None => decided = false,
                 }
             }
             for (result, point) in second_sides.iter_mut().zip([other.start(), other.end()]) {
-                match side(self, first_direction, point)? {
-                    Classification::Decided(side) => *result = side,
-                    Classification::Uncertain(_) => decided = false,
+                match decided!(optional_predicate(side(self, first_direction, point)?), Ok) {
+                    Some(side) => *result = side,
+                    None => decided = false,
                 }
             }
             decided.then_some((first_sides, second_sides))
@@ -244,7 +243,8 @@ impl BezierAlgebraicChord2 {
             let both_on = first_sides == all_on && second_sides == all_on;
             let tangent_cross =
                 policy.strict_predicate_pass(|| self.tangent_cross_sign(other, policy))?;
-            if both_on && tangent_cross == Classification::Decided(RealSign::Zero) {
+            let cross = decided!(optional_predicate(tangent_cross), Ok);
+            if both_on && cross == Some(RealSign::Zero) {
                 return self.collinear_chord_intersections(other, policy);
             }
 
@@ -573,15 +573,22 @@ impl BezierAlgebraicChord2 {
         support.oriented_side(point, policy)
     }
 
+    /// Intersect two known collinear finite intervals on an injective coordinate
+    /// axis. Merge equal bounds with their endpoint evidence. Coincident limits
+    /// give a single contact and strict overlap retains both parameter ranges.
     pub(in crate::bezier_offset) fn collinear_chord_intersections(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordPairIntersections2>> {
+        /// An input endpoint ordered on the common axis, with parameters already known.
         #[derive(Clone)]
         struct Boundary {
+            /// Exact endpoint evidence used to compare or map this boundary.
             point: CurvePoint2,
+            /// Its parameter on the first chord, when supplied or subsequently established.
             first_parameter: Option<BezierAlgebraicChordParameter2>,
+            /// Its parameter on the second chord, when supplied or subsequently established.
             second_parameter: Option<BezierAlgebraicChordParameter2>,
         }
 

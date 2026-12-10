@@ -664,12 +664,14 @@ impl Curve2 {
         Self::from_geometry_with_lineage(geometry, lineage)
     }
 
-    /// Constructs the exact nonzero line segment between two general points.
+    /// Construct the finite segment traversed from `start` to `end`. The chord
+    /// retains both point definitions, including selected intersections and
+    /// corner constructions whose coordinates have no standalone representation.
     ///
-    /// Endpoints may be represented or retained algebraic points, including
-    /// selected intersection and corner locations; neither is rounded nor
-    /// projected into a common field. Coincidence that `policy` cannot decide
-    /// is returned as uncertainty, and coincident endpoints are invalid.
+    /// The active predicate context must establish a strictly ordered coordinate
+    /// for the two endpoints. Coincident endpoints are invalid. An unresolved
+    /// construction returns a typed blocker. The default context is strict.
+    /// An enclosing [`crate::evaluate_under`] records any provisional decision.
     pub fn try_line(start: CurvePoint2, end: CurvePoint2) -> crate::ExactCurveResult<Self> {
         Self::try_line_with_policy(start, end, &crate::policy::principal_context())
             .map_err(|cause| {

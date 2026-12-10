@@ -5096,11 +5096,16 @@ pub(crate) enum BezierAlgebraicChordParallelIntersections2 {
     DegenerateProjection,
 }
 
+/// An isolated common point of two finite chords and its traversal parameters.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordPairContact2 {
+    /// Parameter of the contact on the first finite chord.
     first_parameter: BezierAlgebraicChordParameter2,
+    /// Parameter of the same point on the second finite chord.
     second_parameter: BezierAlgebraicChordParameter2,
+    /// Either the retained endpoint or the correlated intersection of the supports.
     point: CurvePoint2,
+    /// Sign of the first traversal tangent crossed with the second, zero for collinear contact.
     tangent_cross_sign: RealSign,
 }
 
@@ -5112,30 +5117,44 @@ pub(crate) struct BezierAlgebraicChordPairContact2 {
 /// No primitive-element projection or rounded coordinate is required.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordPairPoint2 {
+    /// Share the defining supports, location evidence and lazily populated coordinates.
     data: Arc<BezierAlgebraicChordPairPointData2>,
 }
 
+/// Immutable construction evidence for one intersection of two nonparallel supports.
 #[derive(Debug)]
 struct BezierAlgebraicChordPairPointData2 {
+    /// First chord defining the ordered tangent cross.
     first: BezierAlgebraicChord2,
+    /// Second chord whose support contains the same intersection.
     second: BezierAlgebraicChord2,
+    /// Incidence or traversal order supplied at construction.
     location: BezierAlgebraicChordPairPointLocation2,
+    /// Retained predicate context checked when replaying the construction.
     policy: CurveContext,
     /// Lazily retained compact homogeneous lines for the two defining
     /// supports. The `Arc` keeps the always-present pair allocation to one
     /// additional word; the six recursive values are allocated only if a
     /// cold three-support predicate actually needs them.
     recursive_support_lines: OnceLock<Arc<[BezierRecursiveQuadraticProjectivePoint2; 2]>>,
+    /// Homogeneous coordinates retained after successful recursive-field construction.
     recursive_point: OnceLock<BezierRecursiveQuadraticProjectivePoint2>,
+    /// Whether any defining endpoint already carries a joint selected field.
     selected_field_hint: OnceLock<bool>,
+    /// Cartesian coordinates retained after successful strict selected-field construction.
     selected_point: OnceLock<Box<[crate::selected_field::Value; 2]>>,
 }
 
+/// Proven relations between the support intersection and the defining chords.
 #[derive(Clone, Copy, Debug)]
 enum BezierAlgebraicChordPairPointLocation2 {
+    /// Retained oriented-area signs used to locate the support crossing.
     EndpointSides {
+        /// Start and end of the first chord relative to the second support.
         first: [crate::classify::LineSide; 2],
+        /// Start and end of the second chord relative to the first support.
         second: [crate::classify::LineSide; 2],
+        /// Sign of the oriented cross product of the defining directions.
         tangent_cross_sign: RealSign,
     },
     /// Exact offset construction already knows the intersection order from
@@ -5143,10 +5162,15 @@ enum BezierAlgebraicChordPairPointLocation2 {
     /// signed left offsets meet at parameters whose signs are respectively
     /// `-sign(d * cross(u,v))` and `sign(d * cross(u,v))`.
     AnchorOrders {
+        /// Whether the first anchor is its traversal end.
         first_at_end: bool,
+        /// Order of the intersection relative to the first anchor along its chord.
         first: std::cmp::Ordering,
+        /// Whether the second anchor is its traversal end.
         second_at_end: bool,
+        /// Order of the intersection relative to the second anchor along its chord.
         second: std::cmp::Ordering,
+        /// Sign of the oriented cross product of the defining directions.
         tangent_cross_sign: RealSign,
     },
 }
@@ -5165,26 +5189,39 @@ impl PartialEq for BezierAlgebraicChordPairPoint2 {
 /// second range descends when the chords have opposite orientations.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordPairOverlap2 {
+    /// The earlier and later overlap boundaries along the first chord.
     first_range: [BezierAlgebraicChordParameter2; 2],
+    /// The same two geometric boundaries in the second chord's parameter domain.
     second_range: [BezierAlgebraicChordParameter2; 2],
+    /// Whether both traversals run through the interval in the same direction.
     orientation: CurveOverlapOrientation2,
 }
 
+/// Finite intersections of two nondegenerate retained chords.
 #[derive(Clone, Debug)]
 pub(crate) enum BezierAlgebraicChordPairIntersections2 {
-    Contacts(Vec<BezierAlgebraicChordPairContact2>),
-    Overlaps(Vec<BezierAlgebraicChordPairOverlap2>),
+    /// Isolated common points, including endpoint contacts. Empty for disjoint chords.
+    Contacts(
+        /// Each contact carries the point and its parameters on both chords.
+        Vec<BezierAlgebraicChordPairContact2>,
+    ),
+    /// Positive-length collinear intersections.
+    Overlaps(
+        /// Paired finite intervals in the first chord's traversal order.
+        Vec<BezierAlgebraicChordPairOverlap2>,
+    ),
 }
 
-/// Exact outcome of the shared four-endpoint side kernel.
-///
-/// A strict same-side certificate for either finite chord already proves
-/// disjointness. Preserve that result without manufacturing the two unused
-/// endpoint sides merely to satisfy the complete-arrangement representation.
+/// Endpoint relations produced in one pass. The active predicate policy owns
+/// the certainty of the result, including any observed on-support terminal.
 enum BezierAlgebraicChordPairSides2 {
+    /// Strict side separation or disjoint enclosing boxes exclude finite contact.
     Disjoint,
+    /// Sides of both endpoints in start-to-end order on each chord.
     Complete(
+        /// Endpoints of the first chord relative to the oriented second support.
         [crate::classify::LineSide; 2],
+        /// Endpoints of the second chord relative to the oriented first support.
         [crate::classify::LineSide; 2],
     ),
 }
@@ -8579,32 +8616,39 @@ impl BezierAlgebraicChordRetainedParallelContact2 {
 }
 
 impl BezierAlgebraicChordPairContact2 {
+    /// Borrow the contact parameter on the first finite chord.
     pub(crate) fn first_parameter(&self) -> &BezierAlgebraicChordParameter2 {
         &self.first_parameter
     }
 
+    /// Borrow the contact parameter on the second finite chord.
     pub(crate) fn second_parameter(&self) -> &BezierAlgebraicChordParameter2 {
         &self.second_parameter
     }
 
+    /// Borrow the common point evidence used by both traversals.
     pub(crate) fn point(&self) -> &CurvePoint2 {
         &self.point
     }
 
+    /// Return the signed crossing orientation in operand order.
     pub(crate) const fn tangent_cross_sign(&self) -> RealSign {
         self.tangent_cross_sign
     }
 }
 
 impl BezierAlgebraicChordPairOverlap2 {
+    /// Borrow the two overlap parameters in forward order on the first chord.
     pub(crate) fn first_range(&self) -> [&BezierAlgebraicChordParameter2; 2] {
         [&self.first_range[0], &self.first_range[1]]
     }
 
+    /// Borrow the corresponding second-chord parameters in the same geometric order.
     pub(crate) fn second_range(&self) -> [&BezierAlgebraicChordParameter2; 2] {
         [&self.second_range[0], &self.second_range[1]]
     }
 
+    /// Report whether the second traversal runs forward between those two boundaries.
     pub(crate) const fn orientation(&self) -> CurveOverlapOrientation2 {
         self.orientation
     }
