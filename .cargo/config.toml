@@ -27,6 +27,3 @@ rustflags = [
 debug = 1
 # Enable incremental compilation
 incremental = true
-
-[alias]
-xtask = "run --manifest-path ./xtask/Cargo.toml --"

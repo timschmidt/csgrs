@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -200,6 +201,29 @@ class ScopeInventory(unittest.TestCase):
         self.assertFalse(report["metadata_scan_complete"])
         self.assertFalse(report["ledger_observation_unchanged"])
         self.assertEqual(report["ledger_sha256"], hashlib.sha256(b"# Audit in progress\n").hexdigest())
+
+
+class RepositoryManifests(unittest.TestCase):
+    """Check manifest entry points advertised by the root Cargo configuration."""
+
+    def test_alias_manifest_paths_exist(self):
+        """A root alias using --manifest-path must name a manifest in a clean checkout."""
+        root = SCRIPT.parents[1]
+        config = tomllib.loads((root / ".cargo/config.toml").read_text())
+        for name, command in config.get("alias", {}).items():
+            args = command.split() if isinstance(command, str) else command
+            with self.subTest(alias=name):
+                for i, arg in enumerate(args):
+                    if arg == "--":
+                        break
+                    if arg == "--manifest-path":
+                        self.assertLess(i + 1, len(args), "missing manifest path")
+                        path = args[i + 1]
+                    elif arg.startswith("--manifest-path="):
+                        path = arg.split("=", 1)[1]
+                    else:
+                        continue
+                    self.assertTrue((root / path).is_file(), path)
 
 
 class IntegrationRegister(unittest.TestCase):
