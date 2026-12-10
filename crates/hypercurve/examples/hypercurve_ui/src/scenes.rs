@@ -647,7 +647,7 @@ impl Default for MultiPlineBooleanScene {
     fn default() -> Self {
         let plines = default_multi_boolean_plines();
         Self {
-            first: Shape::from_polylines(plines),
+            first: Shape::from_marked_loops(plines),
             second: Shape::from_materials(vec![curve_boolean_clip_contour(0.0, 0.0, 6.2)]),
             op: None,
             segmented: false,
@@ -883,7 +883,7 @@ impl MultiPlineOffsetScene {
                 .allow_drag(false)
                 .show(ui, |plot_ui| {
                     handle_polyline_drag(plot_ui, &mut self.polylines, &mut self.drag);
-                    let source = Shape::from_polylines(self.polylines.clone());
+                    let source = Shape::from_display_winding(self.polylines.clone());
                     draw_shape(
                         plot_ui,
                         "multi source",
@@ -1263,12 +1263,14 @@ mod tests {
         );
     }
 
+    /// Check the Boolean scene’s two authored material contours and three marked cutouts.
     #[test]
     fn multi_defaults_are_sorted_into_material_and_hole_bins() {
-        let shape = Shape::from_polylines(default_multi_boolean_plines());
-
-        assert!(!shape.materials.is_empty());
-        assert!(!shape.holes.is_empty());
+        let shape = MultiPlineBooleanScene::default().first;
+        assert_eq!(shape.materials.len(), 2);
+        assert_eq!(shape.holes.len(), 3);
+        assert!(shape.materials.iter().all(|polyline| !polyline.is_hole));
+        assert!(shape.holes.iter().all(|polyline| polyline.is_hole));
     }
 
     #[test]
@@ -1370,9 +1372,10 @@ mod tests {
         );
     }
 
+    /// The default sampled offset preview retains at least one visible loop at distance two.
     #[test]
     fn multi_offset_default_scene_produces_first_visible_offset() {
-        let source = Shape::from_polylines(default_multi_offset_plines());
+        let source = Shape::from_display_winding(default_multi_offset_plines());
 
         assert!(
             !source.offset_once(2.0).materials.is_empty()

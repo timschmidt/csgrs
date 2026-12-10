@@ -46757,9 +46757,60 @@ workspace formatting, diff whitespace and all 18 audit-tool tests passed.
 The full workflow matrix was waived for this session. Repository-wide
 semantic review and configuration coverage remain open.
 
+## Hypercurve editor drafts, marked loop roles and finite plotting (10 December 2026)
+
+Reviewed all of `crates/hypercurve/examples/hypercurve_ui/src/editor.rs`
+and `plotting.rs`, including the plot trait implementations and rendering
+fixtures. The table clones the scene's controls and retained path snapshots.
+Applying JSON builds fresh polylines from the finite editor format. The two
+drafts have separate apply actions. The review traced initialization, cancel,
+window reopening, layout-dependent JSON, flattened handle indices and changes
+to scene state. The two edited scene controllers received a caller review for
+loop grouping. Their remaining members are still open for review.
+
+On `94d0a722b`, grouping a clockwise material and a counterclockwise marked
+hole produced two holes. The Boolean fixture specifies hole markers when it
+authors the operands. Its import now preserves those assignments regardless
+of traversal. The independent Geo buffer preview still uses its existing
+sampled winding convention for unmarked editor loops. Flattening a shape
+also copies the current material and hole assignments into its outgoing
+markers. Previously, stale markers could exchange the two roles on reimport.
+Two regressions in `geometry/retained/tests.rs` check exact path identity and
+region membership. The membership probes are half of 2⁻⁶⁰ beyond displayed
+coordinates on the material and hole boundaries (P14, P19).
+
+A nonfinite Bézier control in a hole panicked during direct plot construction
+on the previous code. The renderer now checks controls before sampling and
+rejects nonfinite chord endpoints produced by otherwise finite controls. A
+failed loop withholds the compound plot item. Overflow during the frame's
+conversion to screen coordinates withholds the compound path, while individual
+finite handles can still be painted. Three plotting regressions exercise a NaN
+control, binary64 arc radius overflow and binary32 screen overflow. These
+checks govern the sampled display. Geometric validation and certified region
+membership belong to the exact consumers (P6, P19).
+
+Private HTML and private/hidden JSON built with warnings denied for the native
+and browser demo binaries. Both inventories found attached prose on all 35
+editor declarations, 43 plotting declarations and 24 explicit plotting trait
+members. A separate native Rustdoc build exposed the plotting and retained
+test modules and their bodies without test registration. It found prose on
+all 47 plotting declarations and all 24 declarations in the retained test
+source. Across the full demo, 254 of 530 native and 262 of 551 browser
+declarations still lack attached documentation.
+
+All 62 native demo tests passed, including the five new regressions.
+Clippy with warnings denied passed on all native demo targets and the browser
+application binary. An additional browser all-target Clippy attempt stopped in
+the dev-dependency graph. The locked getrandom 0.3 backend lacks its browser
+configuration and wait-timeout lacks a browser implementation. The browser
+test harness remains unverified. Workspace and standalone formatting, diff
+whitespace and all 18 inventory-tool tests passed.
+
 ## Next work
 
-Continue the demo source review in the remaining scene controllers, plotting, and editor. Check finite-input handling in direct plotting and the role inference used when importing a list of editor polylines.
+Continue the demo source review in the remaining scene controllers. Trace
+finite sampling and validation in offset preview preparation before the plot
+receives its inputs, including incomplete samples from rational spans.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

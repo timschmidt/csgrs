@@ -1118,8 +1118,20 @@ impl Shape {
         }
     }
 
-    /// Skip loops with fewer than two handles, honor explicit hole markers, and bin other loops by sampled orientation.
-    pub fn from_polylines(polylines: Vec<Polyline>) -> Self {
+    /// Group loops whose author supplied their roles. Unmarked loops are material
+    /// in either traversal direction. Region construction validates each path.
+    pub fn from_marked_loops(polylines: Vec<Polyline>) -> Self {
+        let (holes, materials) = polylines.into_iter().partition(|polyline| polyline.is_hole);
+        Self {
+            materials,
+            holes,
+            retained: None,
+        }
+    }
+
+    /// Group loops for the sampled Geo buffer preview. Skip loops with fewer
+    /// than two handles and use display winding for loops without a hole marker.
+    pub fn from_display_winding(polylines: Vec<Polyline>) -> Self {
         let mut materials = Vec::new();
         let mut holes = Vec::new();
         for polyline in polylines {
@@ -1217,9 +1229,16 @@ impl Shape {
         shape_from_geo(&shape_to_geo(self).buffer(-distance))
     }
 
-    /// Consume the shape in material-then-hole order. Returned loops keep their individual path snapshots.
-    pub fn into_polylines(self) -> Vec<Polyline> {
-        self.materials.into_iter().chain(self.holes).collect()
+    /// Export materials followed by holes, preserving their current assignments
+    /// in the editor markers. Each loop keeps its individual path snapshot.
+    pub fn into_polylines(mut self) -> Vec<Polyline> {
+        for material in &mut self.materials {
+            material.is_hole = false;
+        }
+        self.materials
+            .into_iter()
+            .chain(self.holes.into_iter().map(Polyline::marked_hole))
+            .collect()
     }
 
     /// Sample each loop while retaining its exact source or display-only marker.
@@ -2260,7 +2279,7 @@ mod tests {
     /// Buffer an outer square with a square hole, requiring surviving material and validating any remaining holes.
     #[test]
     fn shape_offset_clips_between_nearby_loops() {
-        let shape = Shape::from_polylines(vec![
+        let shape = Shape::from_display_winding(vec![
             Polyline::closed(&[
                 (0.0, 0.0, 0.0),
                 (18.0, 0.0, 0.0),

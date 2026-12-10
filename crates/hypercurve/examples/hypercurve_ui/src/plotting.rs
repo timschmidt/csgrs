@@ -1,3 +1,5 @@
+//! Sample editor geometry for screen rendering, handle picking and plot bounds.
+
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
@@ -13,9 +15,13 @@ use lyon::tessellation::{
 
 use crate::geometry::{Polyline, Shape};
 
+/// Handle radius in egui screen points, also included in the pointer hit box.
 pub const PLOT_VERTEX_RADIUS: f32 = 4.0;
+/// Requested angular increment in radians for the display sampler’s circular segments.
 const SAMPLE_ANGLE_STEP: f64 = 0.04;
 
+/// Submit one sampled wire with optional fill and handle markers. Invalid coordinates or nonfinite
+/// samples suppress the item.
 pub fn draw_polyline(
     plot_ui: &mut PlotUi<'_>,
     name: impl Into<String>,
@@ -24,14 +30,18 @@ pub fn draw_polyline(
     fill: Option<Color32>,
     vertex_color: Option<Color32>,
 ) {
+    let Some(item) = PolylinePlotItem::new(name, polyline) else {
+        return;
+    };
     plot_ui.add(
-        PolylinePlotItem::new(name, polyline)
-            .stroke_color(stroke)
+        item.stroke_color(stroke)
             .fill_color(fill.unwrap_or(Color32::TRANSPARENT))
             .vertex_color(vertex_color.unwrap_or(Color32::TRANSPARENT)),
     );
 }
 
+/// Submit materials and holes in one compound plot item. A nonfinite loop suppresses the whole item
+/// so its other loops cannot paint a misleading fill.
 pub fn draw_shape(
     plot_ui: &mut PlotUi<'_>,
     name: &str,
@@ -40,25 +50,36 @@ pub fn draw_shape(
     fill: Option<Color32>,
     vertex_color: Option<Color32>,
 ) {
+    let Some(item) = ShapePlotItem::new(name, shape) else {
+        return;
+    };
     plot_ui.add(
-        ShapePlotItem::new(name, shape)
-            .stroke_color(stroke)
+        item.stroke_color(stroke)
             .fill_color(fill.unwrap_or(Color32::TRANSPARENT))
             .vertex_color(vertex_color.unwrap_or(Color32::TRANSPARENT)),
     );
 }
 
+/// Plot the finite members of an independent point overlay with markers at 1.5 times the handle
+/// radius.
 pub fn draw_points(plot_ui: &mut PlotUi<'_>, name: &str, points: &[[f64; 2]], color: Color32) {
+    let points: Vec<_> = points
+        .iter()
+        .copied()
+        .filter(|point| point.iter().all(|v| v.is_finite()))
+        .collect();
     if points.is_empty() {
         return;
     }
     plot_ui.points(
-        Points::new(name, PlotPoints::from(points.to_vec()))
+        Points::new(name, PlotPoints::from(points))
             .radius(PLOT_VERTEX_RADIUS * 1.5)
             .color(color),
     );
 }
 
+/// Return the first polyline and flattened handle indices whose screen-space box contains the
+/// pointer. The box includes the input device’s aim radius.
 pub fn find_near_vertex(
     plot_ui: &PlotUi<'_>,
     coord: egui::Pos2,
@@ -67,6 +88,9 @@ pub fn find_near_vertex(
     for (pline_index, polyline) in polylines.iter().enumerate() {
         for (vertex_index, vertex) in polyline.handles().into_iter().enumerate() {
             let screen = plot_ui.screen_from_plot(PlotPoint::new(vertex.x, vertex.y));
+            if !screen.is_finite() {
+                continue;
+            }
             let hit_size = 2.0 * (plot_ui.ctx().input(|i| i.aim_radius()) + PLOT_VERTEX_RADIUS);
             let hit_box = egui::Rect::from_center_size(screen, egui::Vec2::splat(hit_size));
             if hit_box.contains(coord) {
@@ -77,57 +101,78 @@ pub fn find_near_vertex(
     None
 }
 
+/// Finite display samples and editable handle positions in plot coordinates.
 #[derive(Clone, Debug)]
 struct DrawPolyline {
+    /// Ordered chord endpoints used for path tessellation and plot bounds.
     points: Vec<[f64; 2]>,
+    /// Handle centers drawn independently of sampled chords.
     vertices: Vec<[f64; 2]>,
+    /// Whether to close the last chord back to the first sample.
     closed: bool,
 }
 
 impl DrawPolyline {
-    fn from_polyline(polyline: &Polyline) -> Self {
+    /// Validate controls before sampling and reject binary64 overflow in the samples. Coalesce
+    /// adjacent display points within the plot tolerance.
+    fn from_polyline(polyline: &Polyline) -> Option<Self> {
+        polyline.validate_finite().ok()?;
         let mut points = polyline.sample_points(SAMPLE_ANGLE_STEP);
+        if !points.iter().flatten().all(|value| value.is_finite()) {
+            return None;
+        }
         points.dedup_by(|a, b| points_equal(*a, *b));
-        Self {
+        Some(Self {
             points,
             vertices: polyline.handles().into_iter().map(|v| [v.x, v.y]).collect(),
             closed: polyline.is_closed(),
-        }
+        })
     }
 }
 
+/// One sampled editor wire painted as a custom egui plot item.
 struct PolylinePlotItem {
+    /// Label returned to the plot legend.
     name: String,
+    /// Single sampled wire consumed by the common path renderer.
     polylines: Vec<DrawPolyline>,
+    /// Outline paint, with transparent selecting no stroke.
     stroke_color: Color32,
+    /// Interior paint, with transparent selecting no fill.
     fill_color: Color32,
+    /// Handle marker paint, with transparent hiding the handles.
     vertex_color: Color32,
+    /// Item identity and common plot metadata used by egui_plot.
     base: PlotItemBase,
 }
 
 impl PolylinePlotItem {
-    fn new(name: impl Into<String>, polyline: &Polyline) -> Self {
+    /// Create an initially transparent item when the wire supplies finite controls and samples.
+    fn new(name: impl Into<String>, polyline: &Polyline) -> Option<Self> {
         let name = name.into();
-        Self {
+        Some(Self {
             base: PlotItemBase::new(name.clone()),
             name,
-            polylines: vec![DrawPolyline::from_polyline(polyline)],
+            polylines: vec![DrawPolyline::from_polyline(polyline)?],
             stroke_color: Color32::TRANSPARENT,
             fill_color: Color32::TRANSPARENT,
             vertex_color: Color32::TRANSPARENT,
-        }
+        })
     }
 
+    /// Set the sampled path outline color.
     fn stroke_color(mut self, color: Color32) -> Self {
         self.stroke_color = color;
         self
     }
 
+    /// Set the color for Lyon’s default even-odd fill.
     fn fill_color(mut self, color: Color32) -> Self {
         self.fill_color = color;
         self
     }
 
+    /// Set the color of the circular control-handle markers.
     fn vertex_color(mut self, color: Color32) -> Self {
         self.vertex_color = color;
         self
@@ -135,18 +180,23 @@ impl PolylinePlotItem {
 }
 
 impl PlotItem for PolylinePlotItem {
+    /// Tessellate a representable screen-space path and append any representable handle markers.
     fn shapes(&self, _ui: &egui::Ui, transform: &PlotTransform, shapes: &mut Vec<EguiShape>) {
-        let path = polylines_path(&self.polylines, transform);
-        push_path_shapes(&path, self.stroke_color, self.fill_color, shapes);
+        if let Some(path) = polylines_path(&self.polylines, transform) {
+            push_path_shapes(&path, self.stroke_color, self.fill_color, shapes);
+        }
         push_polyline_vertices(&self.polylines, self.vertex_color, transform, shapes);
     }
 
+    /// Samples are fixed when the item is built, independent of the visible x range.
     fn initialize(&mut self, _x_range: RangeInclusive<f64>) {}
 
+    /// Borrow the scene-supplied plot label.
     fn name(&self) -> &str {
         &self.name
     }
 
+    /// Use fill paint for the legend when enabled, otherwise use the stroke.
     fn color(&self) -> Color32 {
         if self.fill_color == Color32::TRANSPARENT {
             self.stroke_color
@@ -155,46 +205,62 @@ impl PlotItem for PolylinePlotItem {
         }
     }
 
+    /// Ignore highlight requests for this custom-painted geometry.
     fn highlight(&mut self) {}
 
+    /// Report the fixed unhighlighted state.
     fn highlighted(&self) -> bool {
         false
     }
 
+    /// Disable the standard plot hover overlay for the sampled contours.
     fn allow_hover(&self) -> bool {
         false
     }
 
+    /// Expose no generic plot geometry for cursor inspection.
     fn geometry(&self) -> PlotGeometry<'_> {
         PlotGeometry::None
     }
 
+    /// Enclose the sampled path points for plot auto-ranging.
     fn bounds(&self) -> PlotBounds {
         draw_polylines_bounds(&self.polylines)
     }
 
+    /// Borrow the common item metadata for plot bookkeeping.
     fn base(&self) -> &PlotItemBase {
         &self.base
     }
 
+    /// Allow the plot to update the shared item metadata.
     fn base_mut(&mut self) -> &mut PlotItemBase {
         &mut self.base
     }
 }
 
+/// A compound display path containing material contours followed by holes.
 struct ShapePlotItem {
+    /// Label returned to the plot legend.
     name: String,
+    /// Sampled material contours followed by sampled holes in display order.
     polylines: Vec<DrawPolyline>,
+    /// Outline paint, with transparent selecting no stroke.
     stroke_color: Color32,
+    /// Interior paint, with transparent selecting no fill.
     fill_color: Color32,
+    /// Handle marker paint, with transparent hiding the handles.
     vertex_color: Color32,
+    /// Item identity and common plot metadata used by egui_plot.
     base: PlotItemBase,
 }
 
 impl ShapePlotItem {
-    fn new(name: impl Into<String>, shape: &Shape) -> Self {
+    /// Collect every contour before creating the item. A failed contour cancels the compound
+    /// display.
+    fn new(name: impl Into<String>, shape: &Shape) -> Option<Self> {
         let name = name.into();
-        Self {
+        Some(Self {
             base: PlotItemBase::new(name.clone()),
             name,
             polylines: shape
@@ -202,23 +268,26 @@ impl ShapePlotItem {
                 .iter()
                 .chain(shape.holes.iter())
                 .map(DrawPolyline::from_polyline)
-                .collect(),
+                .collect::<Option<_>>()?,
             stroke_color: Color32::TRANSPARENT,
             fill_color: Color32::TRANSPARENT,
             vertex_color: Color32::TRANSPARENT,
-        }
+        })
     }
 
+    /// Set the sampled path outline color.
     fn stroke_color(mut self, color: Color32) -> Self {
         self.stroke_color = color;
         self
     }
 
+    /// Set the color for Lyon’s default even-odd fill.
     fn fill_color(mut self, color: Color32) -> Self {
         self.fill_color = color;
         self
     }
 
+    /// Set the color of the circular control-handle markers.
     fn vertex_color(mut self, color: Color32) -> Self {
         self.vertex_color = color;
         self
@@ -226,18 +295,23 @@ impl ShapePlotItem {
 }
 
 impl PlotItem for ShapePlotItem {
+    /// Tessellate a representable screen-space path and append any representable handle markers.
     fn shapes(&self, _ui: &egui::Ui, transform: &PlotTransform, shapes: &mut Vec<EguiShape>) {
-        let path = polylines_path(&self.polylines, transform);
-        push_path_shapes(&path, self.stroke_color, self.fill_color, shapes);
+        if let Some(path) = polylines_path(&self.polylines, transform) {
+            push_path_shapes(&path, self.stroke_color, self.fill_color, shapes);
+        }
         push_polyline_vertices(&self.polylines, self.vertex_color, transform, shapes);
     }
 
+    /// Samples are fixed when the item is built, independent of the visible x range.
     fn initialize(&mut self, _x_range: RangeInclusive<f64>) {}
 
+    /// Borrow the scene-supplied plot label.
     fn name(&self) -> &str {
         &self.name
     }
 
+    /// Use fill paint for the legend when enabled, otherwise use the stroke.
     fn color(&self) -> Color32 {
         if self.fill_color == Color32::TRANSPARENT {
             self.stroke_color
@@ -246,65 +320,71 @@ impl PlotItem for ShapePlotItem {
         }
     }
 
+    /// Ignore highlight requests for this custom-painted geometry.
     fn highlight(&mut self) {}
 
+    /// Report the fixed unhighlighted state.
     fn highlighted(&self) -> bool {
         false
     }
 
+    /// Disable the standard plot hover overlay for the sampled contours.
     fn allow_hover(&self) -> bool {
         false
     }
 
+    /// Expose no generic plot geometry for cursor inspection.
     fn geometry(&self) -> PlotGeometry<'_> {
         PlotGeometry::None
     }
 
+    /// Enclose the sampled path points for plot auto-ranging.
     fn bounds(&self) -> PlotBounds {
         draw_polylines_bounds(&self.polylines)
     }
 
+    /// Borrow the common item metadata for plot bookkeeping.
     fn base(&self) -> &PlotItemBase {
         &self.base
     }
 
+    /// Allow the plot to update the shared item metadata.
     fn base_mut(&mut self) -> &mut PlotItemBase {
         &mut self.base
     }
 }
 
-fn polylines_path(polylines: &[DrawPolyline], transform: &PlotTransform) -> Path {
+/// Build one screen-space path across all contours. Discard it if any required point overflows the
+/// transform.
+fn polylines_path(polylines: &[DrawPolyline], transform: &PlotTransform) -> Option<Path> {
     let mut builder = Path::builder();
     for polyline in polylines {
-        append_polyline_path(polyline, transform, &mut builder);
+        append_polyline_path(polyline, transform, &mut builder)?;
     }
-    builder.build()
+    Some(builder.build())
 }
 
+/// Append a subpath for two or more samples. A failed screen conversion invalidates the enclosing
+/// builder.
 fn append_polyline_path(
     polyline: &DrawPolyline,
     transform: &PlotTransform,
     builder: &mut lyon::path::Builder,
-) {
-    if polyline.points.len() < 2 {
-        return;
+) -> Option<()> {
+    if let [first, rest @ ..] = polyline.points.as_slice()
+        && !rest.is_empty()
+    {
+        builder.begin(lyon_point(*first, transform)?);
+        for point in rest {
+            builder.line_to(lyon_point(*point, transform)?);
+        }
+        builder.end(polyline.closed);
     }
-
-    let Some(first) = polyline.points.first() else {
-        return;
-    };
-
-    builder.begin(lyon_point(*first, transform));
-    for point in polyline.points.iter().skip(1) {
-        builder.line_to(lyon_point(*point, transform));
-    }
-    if polyline.closed {
-        builder.close();
-    } else {
-        builder.end(false);
-    }
+    Some(())
 }
 
+/// Tessellate enabled paint layers independently, appending a mesh for each successful fill or
+/// 1.4-point stroke.
 fn push_path_shapes(
     path: &Path,
     stroke_color: Color32,
@@ -355,6 +435,8 @@ fn push_path_shapes(
     }
 }
 
+/// Draw enabled handles whose transformed positions are finite, including controls outside the
+/// sampled boundary.
 fn push_polyline_vertices(
     polylines: &[DrawPolyline],
     vertex_color: Color32,
@@ -367,8 +449,12 @@ fn push_polyline_vertices(
 
     for polyline in polylines {
         for vertex in &polyline.vertices {
+            let position = transform.position_from_point(&PlotPoint::new(vertex[0], vertex[1]));
+            if !position.is_finite() {
+                continue;
+            }
             shapes.push(EguiShape::circle_filled(
-                transform.position_from_point(&PlotPoint::new(vertex[0], vertex[1])),
+                position,
                 PLOT_VERTEX_RADIUS,
                 vertex_color,
             ));
@@ -376,20 +462,28 @@ fn push_polyline_vertices(
     }
 }
 
-fn lyon_point(point: [f64; 2], transform: &PlotTransform) -> lyon::math::Point {
+/// Transform a plot sample to a finite screen-space point representable by Lyon.
+fn lyon_point(point: [f64; 2], transform: &PlotTransform) -> Option<lyon::math::Point> {
     let position = transform.position_from_point(&PlotPoint::new(point[0], point[1]));
-    lyon::math::point(position.x, position.y)
+    position
+        .is_finite()
+        .then(|| lyon::math::point(position.x, position.y))
 }
 
+/// Compare adjacent display points within 1e-9 on each plot axis for rendering deduplication.
 fn points_equal(first: [f64; 2], second: [f64; 2]) -> bool {
     (first[0] - second[0]).abs() <= 1e-9 && (first[1] - second[1]).abs() <= 1e-9
 }
 
+/// Convert Lyon’s tessellated screen vertices into uniformly colored egui mesh vertices.
 struct VertexConstructor {
+    /// Color copied to each output vertex of this mesh.
     color: Color32,
 }
 
 impl lyon::tessellation::FillVertexConstructor<egui::epaint::Vertex> for VertexConstructor {
+    /// Copy the tessellated position and assigned paint into a vertex with default texture
+    /// coordinates.
     fn new_vertex(&mut self, vertex: lyon::tessellation::FillVertex) -> egui::epaint::Vertex {
         egui::epaint::Vertex {
             pos: egui::pos2(vertex.position().x, vertex.position().y),
@@ -400,6 +494,8 @@ impl lyon::tessellation::FillVertexConstructor<egui::epaint::Vertex> for VertexC
 }
 
 impl lyon::tessellation::StrokeVertexConstructor<egui::epaint::Vertex> for VertexConstructor {
+    /// Copy the tessellated position and assigned paint into a vertex with default texture
+    /// coordinates.
     fn new_vertex(&mut self, vertex: lyon::tessellation::StrokeVertex) -> egui::epaint::Vertex {
         egui::epaint::Vertex {
             pos: egui::pos2(vertex.position().x, vertex.position().y),
@@ -409,6 +505,8 @@ impl lyon::tessellation::StrokeVertexConstructor<egui::epaint::Vertex> for Verte
     }
 }
 
+/// Enclose all chord endpoints in plot coordinates. Return empty bounds when finite extrema are
+/// unavailable.
 fn draw_polylines_bounds(polylines: &[DrawPolyline]) -> PlotBounds {
     let mut min = [f64::INFINITY, f64::INFINITY];
     let mut max = [f64::NEG_INFINITY, f64::NEG_INFINITY];
@@ -425,5 +523,56 @@ fn draw_polylines_bounds(polylines: &[DrawPolyline]) -> PlotBounds {
         PlotBounds::from_min_max(min, max)
     } else {
         PlotBounds::NOTHING
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Invalid authoring records and overflow at the plot-to-screen boundary.
+    use super::*;
+    use crate::geometry::{CurvePrimitive, Vertex};
+
+    /// A malformed Bézier control in a hole must never reach exact scalar conversion during drawing.
+    #[test]
+    fn malformed_hole_cannot_panic_during_shape_plotting() {
+        let material = Polyline::closed(&[(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]);
+        let hole = Polyline::from_curve_data(
+            vec![CurvePrimitive::QuadraticBezier {
+                start: Vertex::new(0.0, 0.0, 0.0),
+                control: Vertex::new(f64::NAN, 1.0, 0.0),
+                end: Vertex::new(1.0, 0.0, 0.0),
+            }],
+            true,
+        )
+        .marked_hole();
+        let shape = Shape::from_marked_loops(vec![material, hole]);
+        assert!(ShapePlotItem::new("invalid hole", &shape).is_none());
+    }
+
+    /// Finite arc controls can overflow the binary64 center and radius during sampling.
+    #[test]
+    fn overflowing_arc_samples_omit_the_plot_item() {
+        let arc = Polyline::closed(&[(1e300, 0.0, 1.0), (-1e300, 0.0, 0.0)]);
+        assert!(arc.validate_finite().is_ok());
+        assert!(PolylinePlotItem::new("overflow", &arc).is_none());
+    }
+
+    /// A finite model-space point can overflow the screen coordinate type after zooming.
+    #[test]
+    fn unrepresentable_screen_point_withholds_the_compound_path() {
+        let transform = PlotTransform::new(
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0)),
+            PlotBounds::from_min_max([0.0, 0.0], [1.0, 1.0]),
+            [false, false],
+        );
+        let outer = Polyline::closed(&[(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]);
+        let mut loops = vec![DrawPolyline::from_polyline(&outer).unwrap()];
+        assert!(polylines_path(&loops, &transform).is_some());
+        loops.push(DrawPolyline {
+            points: vec![[0.0, 0.0], [1e200, 1.0]],
+            vertices: vec![],
+            closed: true,
+        });
+        assert!(polylines_path(&loops, &transform).is_none());
     }
 }

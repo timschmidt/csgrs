@@ -553,3 +553,62 @@ fn exact_offset_uses_source_orientation_when_preview_collapses() {
     }
     assert!(wire.hypercurve_offset(-1.0).unwrap().is_empty());
 }
+
+/// Import a clockwise material and a counterclockwise marked hole using the
+/// authored roles. Both paths retain an endpoint beyond binary64 resolution.
+#[test]
+fn marked_loop_import_preserves_roles_and_exact_paths() {
+    let delta = fraction(1, 1_i64 << 60);
+    let outer = rectangle(
+        Real::zero(),
+        Real::zero(),
+        Real::from(4) + &delta,
+        Real::from(4),
+    )
+    .reversed()
+    .unwrap();
+    let inner = rectangle(
+        Real::one(),
+        Real::one(),
+        Real::from(3) + &delta,
+        Real::from(3),
+    );
+    let material = Polyline::from_curve_path(&outer, true).unwrap();
+    let hole = Polyline::from_curve_path(&inner, true)
+        .unwrap()
+        .marked_hole();
+    let shape = Shape::from_marked_loops(vec![hole, material]);
+    assert_eq!((shape.materials.len(), shape.holes.len()), (1, 1));
+    let region = shape.to_curve_region().unwrap();
+    let half_delta = (&delta / Real::from(2)).unwrap();
+    for (x, expected) in [
+        (Real::from(4) + &half_delta, RegionPointLocation::Inside),
+        (Real::from(3) + &half_delta, RegionPointLocation::Outside),
+    ] {
+        assert_eq!(
+            region
+                .classify_point(&Point2::new(x, Real::from(2)).into())
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+/// The shape bins override stale editor markers when flattening loops for import.
+#[test]
+fn flattened_loops_keep_their_assigned_roles() {
+    let outer = rectangle(Real::zero(), Real::zero(), Real::from(4), Real::from(4));
+    let inner = rectangle(Real::one(), Real::one(), Real::from(3), Real::from(3));
+    let shape = Shape {
+        materials: vec![
+            Polyline::from_curve_path(&outer, true)
+                .unwrap()
+                .marked_hole(),
+        ],
+        holes: vec![Polyline::from_curve_path(&inner, true).unwrap()],
+        retained: None,
+    };
+    let rebuilt = Shape::from_marked_loops(shape.into_polylines());
+    assert_eq!(rebuilt.materials[0].to_curve_path().unwrap(), outer);
+    assert_eq!(rebuilt.holes[0].to_curve_path().unwrap(), inner);
+}
