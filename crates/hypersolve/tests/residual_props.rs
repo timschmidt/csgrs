@@ -5731,6 +5731,8 @@ proptest! {
         );
     }
 
+    /// Three violated affine rows straddle a satisfied row. Check the source indices, labels and
+    /// remaining blocker count of every single, pair and triple removal.
     #[test]
     fn failed_constraint_set_removal_generated_three_misses_clear_at_cardinality_three(
         value in -32_i16..=32,
@@ -5751,6 +5753,10 @@ proptest! {
         problem.add_constraint(Constraint::equality(
             "first generated miss",
             x.clone() - Expr::int(first_target),
+        ));
+        problem.add_constraint(Constraint::equality(
+            "satisfied at the candidate",
+            x.clone() - Expr::int(value),
         ));
         problem.add_constraint(Constraint::equality(
             "second generated miss",
@@ -5778,9 +5784,28 @@ proptest! {
         prop_assert_eq!(triple_bounded.original.blocking_rows, 3);
         prop_assert_eq!(triple_bounded.probes.len(), 7);
         prop_assert_eq!(triple_bounded.clearing_removals, 1);
+        let expected_sets: [&[usize]; 7] = [
+            &[0], &[2], &[3], &[0, 2], &[0, 3], &[2, 3], &[0, 2, 3],
+        ];
+        prop_assert_eq!(&pair_bounded.probes, &triple_bounded.probes[..6]);
+        for (probe, indices) in triple_bounded.probes.iter().zip(expected_sets) {
+            prop_assert_eq!(&probe.constraint_indices, indices);
+            let names: Vec<_> = indices.iter()
+                .map(|&index| problem.constraints[index].name.as_str())
+                .collect();
+            prop_assert_eq!(&probe.names, &names);
+            let expected_status = if indices.len() == 3 {
+                FailedConstraintRemovalStatus::ClearsAllBlockingRows
+            } else {
+                FailedConstraintRemovalStatus::StillBlocking { blocking_rows: 3 - indices.len() }
+            };
+            prop_assert_eq!(&probe.removal_status, &expected_status);
+        }
         prop_assert!(triple_bounded.has_removal_resolution());
     }
 
+    /// For three affine misses, a bound of two retains all six unsuccessful probes. A bound of
+    /// three returns the sole minimal clearing set with its original source labels.
     #[test]
     fn failed_constraint_minimal_removal_generated_three_misses_stop_at_cardinality_three(
         value in -32_i16..=32,
@@ -5801,6 +5826,10 @@ proptest! {
         problem.add_constraint(Constraint::equality(
             "first generated miss",
             x.clone() - Expr::int(first_target),
+        ));
+        problem.add_constraint(Constraint::equality(
+            "satisfied at the candidate",
+            x.clone() - Expr::int(value),
         ));
         problem.add_constraint(Constraint::equality(
             "second generated miss",
@@ -5830,9 +5859,18 @@ proptest! {
         prop_assert_eq!(triple_bound.minimal_cardinality, Some(3));
         prop_assert_eq!(triple_bound.probes.len(), 1);
         prop_assert_eq!(triple_bound.clearing_removals, 1);
+        let probe = &triple_bound.probes[0];
+        prop_assert_eq!(&probe.constraint_indices, &[0, 2, 3]);
+        prop_assert_eq!(
+            &probe.names,
+            &["first generated miss", "second generated miss", "third generated miss"]
+        );
+        prop_assert_eq!(&probe.removal_status, &FailedConstraintRemovalStatus::ClearsAllBlockingRows);
         prop_assert!(triple_bound.has_minimal_removal_resolution());
     }
 
+    /// Generate constant equalities followed by affine rows. Count nonzero constants as
+    /// contradictions and check the constant rows’ classification in the solver block.
     #[test]
     fn solver_block_counts_generated_row_families(
         constants in prop::collection::vec(-8_i16..=8, 1..12),
@@ -5868,6 +5906,8 @@ proptest! {
         )));
     }
 
+    /// Vary the active flags on affine equalities. Every active row of a proposal-only report must
+    /// remain bounded unknown with its lossy adapter status.
     #[test]
     fn lossy_adapter_only_generated_reports_cover_active_rows(
         active_flags in prop::collection::vec(any::<bool>(), 1..24),
@@ -5907,6 +5947,8 @@ proptest! {
         prop_assert!(all_lossy_only);
     }
 
+    /// Start at zero with a nonzero affine target. Check that Levenberg–Marquardt records a
+    /// binary64 proposal and labels every reported linear step as lossy.
     #[test]
     fn levenberg_marquardt_generated_affine_targets_report_lossy_route(
         target in (-24_i16..=24).prop_filter("nonzero target exercises dense step", |value| *value != 0),
@@ -5944,6 +5986,8 @@ proptest! {
         prop_assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
     }
 
+    /// Disable iteration and count exact preprocessing for x − y = offset, an affine y anchor and a
+    /// quadratic in z. Only a double root supplies an unambiguous z seed.
     #[test]
     fn modified_newton_generated_preprocessing_counts_exact_rows(
         offset in -12_i16..=12,
@@ -6002,6 +6046,8 @@ proptest! {
         prop_assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 0);
     }
 
+    /// Anchor y at its target and couple x to y by an integer offset. Both variables receive
+    /// substitution seeds before the first proposal iteration.
     #[test]
     fn modified_newton_generated_substitution_classes_seed_from_affine_anchor(
         start_x in -12_i16..=12,
@@ -6041,6 +6087,8 @@ proptest! {
         prop_assert_eq!(report.preprocessing.substitution_seed_assignments, 2);
     }
 
+    /// Impose an upper bound on x and a lower bound on y whose intersection under x − y = offset is
+    /// a singleton. Check both substitution seed assignments.
     #[test]
     fn modified_newton_generated_unanchored_substitution_seeds_from_bounds(
         start_x in -24_i16..=24,
@@ -6080,6 +6128,8 @@ proptest! {
         prop_assert_eq!(report.preprocessing.substitution_seed_assignments, 2);
     }
 
+    /// For x − target = 0, require one accepted affine seed and convergence before iteration for
+    /// every generated starting value.
     #[test]
     fn modified_newton_generated_affine_seeds_converge_without_iteration(
         start in -12_i16..=12,
@@ -6109,6 +6159,8 @@ proptest! {
         prop_assert_eq!(report.preprocessing.rejected_affine_seed_assignments, 0);
     }
 
+    /// Generate a perfect-square residual with a double integer root. Preprocessing must assign its
+    /// unique quadratic seed before iteration.
     #[test]
     fn modified_newton_generated_unique_quadratic_seeds_converge_without_iteration(
         start in -12_i16..=12,
@@ -6139,6 +6191,8 @@ proptest! {
         prop_assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
     }
 
+    /// Set a lower bound strictly above the smaller of two integer roots. Require one accepted
+    /// quadratic seed and convergence before iteration.
     #[test]
     fn modified_newton_generated_bounded_quadratic_seeds_choose_exact_branch(
         start in -12_i16..=12,
@@ -6174,6 +6228,8 @@ proptest! {
         prop_assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
     }
 
+    /// Give an unconstrained variable a positive drag weight and zero damping. Check proposal
+    /// convergence and the accepted weight count.
     #[test]
     fn modified_newton_generated_dragged_weights_report_and_converge(
         start in -12_i16..=12,
@@ -6204,6 +6260,8 @@ proptest! {
         prop_assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 0);
     }
 
+    /// Recover a nonconstant quadratic’s three integer coefficients and compare its prepared
+    /// evaluation with integer arithmetic at the generated x.
     #[test]
     fn univariate_quadratic_forms_replay_generated_coefficients_exactly(
         a in -8_i16..=8,
@@ -6243,6 +6301,8 @@ proptest! {
         );
     }
 
+    /// Evaluate a bivariate quadratic with a nonzero degree-two part. Compare both its prepared
+    /// form and the residual evaluator with the integer polynomial.
     #[test]
     fn multivariate_quadratic_forms_replay_generated_coefficients_exactly(
         ax2 in -4_i16..=4,
@@ -6295,6 +6355,8 @@ proptest! {
         );
     }
 
+    /// Subtract the integer polynomial value at the supplied candidate. Require exact zero residual
+    /// and a satisfied certificate for the bivariate quadratic.
     #[test]
     fn candidate_certification_generated_multivariate_quadratics_replay_exactly(
         ax2 in -4_i16..=4,
@@ -6337,6 +6399,8 @@ proptest! {
         prop_assert!(report.all_satisfied());
     }
 
+    /// Scale a monic polynomial with two generated integer roots by a nonzero signed factor. Check
+    /// double-root coalescing and the returned quadratic-formula branch order.
     #[test]
     fn direct_quadratic_solver_generated_integer_roots_replay_exactly(
         first in -16_i16..=16,
@@ -6375,6 +6439,8 @@ proptest! {
         }
     }
 
+    /// Add an affine equality selecting one of two distinct integer quadratic roots. Only that
+    /// candidate can replay both equations successfully.
     #[test]
     fn direct_quadratic_candidate_replay_selects_generated_root_exactly(
         selected in -16_i16..=16,
@@ -6422,6 +6488,8 @@ proptest! {
         prop_assert!(certified.certification.as_ref().unwrap().all_satisfied());
     }
 
+    /// Check disjoint isolators for two distinct integer roots and match each interval to its own
+    /// root. Verify exact values when present, root counts and source multiplicity.
     #[test]
     fn root_isolation_generated_integer_roots_are_distinct_intervals(
         first in -24_i16..=24,
@@ -6448,32 +6516,34 @@ proptest! {
         prop_assert_eq!(reports.len(), 1);
         prop_assert_eq!(&reports[0].status, &RootIsolationStatus::Isolated);
         prop_assert_eq!(reports[0].intervals.len(), 2);
-        for root in [first, second] {
-            let root = Real::from(root);
-            let containing = reports[0].intervals.iter().any(|interval| {
-                if interval.exact_root.as_ref() == Some(&root) {
-                    return true;
-                }
-                let lower_ok = hyperlimit::compare_reals(
-                    &interval.lower,
-                    &root,
-                    hyperlimit::PredicatePolicy::APPROXIMATE_512,
-                )
-                .value()
-                    == Some(std::cmp::Ordering::Less);
-                let upper_ok = hyperlimit::compare_reals(
-                    &root,
-                    &interval.upper,
-                    hyperlimit::PredicatePolicy::APPROXIMATE_512,
-                )
-                .value()
-                    == Some(std::cmp::Ordering::Less);
-                lower_ok && upper_ok
-            });
-            prop_assert!(containing);
+        let report = &reports[0];
+        prop_assert_eq!(report.constraint_index, 0);
+        prop_assert_eq!(report.symbol, Some(SymbolId(0)));
+        prop_assert_eq!(report.degree, Some(2));
+        prop_assert_eq!(&report.multiplicity, &Some(hypersolve::RootMultiplicityStatus::SquareFree));
+        let mut intervals = [&report.intervals[0], &report.intervals[1]];
+        if intervals[0].lower > intervals[1].lower {
+            intervals.swap(0, 1);
+        }
+        prop_assert!(intervals[0].upper <= intervals[1].lower);
+        let roots = [Real::from(first.min(second)), Real::from(first.max(second))];
+        for (i, interval) in intervals.into_iter().enumerate() {
+            let root = &roots[i];
+            let other = &roots[1 - i];
+            // Positive-width isolators own (lower, upper].
+            prop_assert!(other <= &interval.lower || &interval.upper < other);
+            prop_assert_eq!(interval.distinct_root_count, 1);
+            if let Some(exact) = &interval.exact_root {
+                prop_assert_eq!(exact, root);
+                prop_assert!(&interval.lower <= root && root <= &interval.upper);
+            } else {
+                prop_assert!(&interval.lower < root && root < &interval.upper);
+            }
         }
     }
 
+    /// Enumerate a monic quadratic’s branches, counting a repeated integer root once. Require a
+    /// satisfied residual certificate on each returned branch.
     #[test]
     fn exact_quadratic_branch_enumeration_generated_roots_count_certified_branches(
         first in -12_i16..=12,
@@ -6507,6 +6577,8 @@ proptest! {
         prop_assert!(all_certified);
     }
 
+    /// Evaluate a scaled quadratic at one of two distinct integer roots. The simple-root alpha test
+    /// must certify the candidate.
     #[test]
     fn univariate_quadratic_alpha_generated_exact_simple_roots_certify(
         root in -16_i16..=16,
@@ -6541,6 +6613,8 @@ proptest! {
         prop_assert!(report.all_examined_rows_certified());
     }
 
+    /// Center a radius-zero ball at a simple integer root. Require a certified univariate Krawczyk
+    /// row with zero Newton step.
     #[test]
     fn univariate_quadratic_krawczyk_generated_simple_integer_roots_certify(
         root in -16_i16..=16,
@@ -6578,6 +6652,8 @@ proptest! {
         prop_assert!(report.all_examined_rows_certified());
     }
 
+    /// Center unit-radius boxes on the positive roots of two diagonal quadratics. Check the
+    /// uniqueness verdict and each coordinate’s contraction and image radius.
     #[test]
     fn multivariate_quadratic_krawczyk_generated_diagonal_roots_certify(
         x_root in 2_i16..=16,
@@ -6629,6 +6705,8 @@ proptest! {
         prop_assert!(all_variables_bounded);
     }
 
+    /// At an integer center, offset its squared target by 16 through 32. Require a failed alpha
+    /// bound or a zero derivative and no overall certificate.
     #[test]
     fn univariate_quadratic_alpha_generated_large_positive_offsets_fail_bound(
         center in -4_i16..=4,
@@ -6658,6 +6736,8 @@ proptest! {
         prop_assert!(!report.all_examined_rows_certified());
     }
 
+    /// Generate signed integer square-root operands. Negative inputs violate the operand domain and
+    /// zero is admitted.
     #[test]
     fn candidate_domain_generated_sqrt_signs_are_certified(
         value in -64_i16..=64,
@@ -6689,6 +6769,8 @@ proptest! {
         }
     }
 
+    /// Simplify constant radicals, logarithms and inverse trigonometric or hyperbolic expressions
+    /// on both sides of their real domains. Invalid calls retain their expression node.
     #[test]
     fn simplify_generated_sqrt_and_log_domains_preserve_invalid_nodes(
         sqrt_value in -64_i16..=64,
@@ -6734,6 +6816,8 @@ proptest! {
         }
     }
 
+    /// Check the seven operand domains of reciprocal, logarithms, inverse sine and cosine, acosh
+    /// and atanh, including their open and closed integer boundaries.
     #[test]
     fn candidate_domain_generated_division_and_log_boundaries_are_certified(
         denominator in -64_i16..=64,
@@ -6820,6 +6904,8 @@ proptest! {
         );
     }
 
+    /// For a positive multiple of x² on a ball away from zero, require a positive ball-sign witness
+    /// and a certified equality violation.
     #[test]
     fn quadratic_interval_generated_positive_balls_certify_violation(
         a in 1_i16..=8,
@@ -6855,6 +6941,8 @@ proptest! {
         prop_assert_eq!(ball_certified_positive, true);
     }
 
+    /// Classify an affine residual over a symmetric integer interval. A singleton at the target
+    /// certifies equality, a disjoint interval proves violation and other cases stay unknown.
     #[test]
     fn interval_box_reports_generated_affine_status(
         center in -64_i16..=64,
@@ -6894,6 +6982,8 @@ proptest! {
         prop_assert!(report.certification.is_some());
     }
 
+    /// Build two diagonal affine equations with known integer roots. Verify each signed Krawczyk
+    /// correction recovers its root inside the supplied variable ball.
     #[test]
     fn affine_krawczyk_generated_diagonal_systems_certify_exact_roots(
         x_root in -32_i16..=32,
@@ -6945,6 +7035,8 @@ proptest! {
         prop_assert_eq!(report.steps[1].step.clone(), Real::from(-i64::from(y_step)));
     }
 
+    /// Solve two independent unit-coefficient affine equations. Check the assignments against their
+    /// authored targets and replay them together in a fresh candidate context.
     #[test]
     fn direct_affine_system_generated_diagonal_rows_replay_exactly(
         x_root in -64_i16..=64,
@@ -6979,6 +7071,8 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Bound the cross term xy on two strictly positive intervals. Require the ball’s positive sign
+    /// and a certified violation of xy = 0.
     #[test]
     fn multivariate_quadratic_interval_generated_positive_balls_certify_violation(
         x_value in 10_i16..=20,
@@ -7023,6 +7117,8 @@ proptest! {
         prop_assert_eq!(ball_certified_positive, true);
     }
 
+    /// Close a two-symbol substitution cycle with independent signed offsets. Its net offset is
+    /// their sum, and the cycle is consistent precisely when that sum vanishes.
     #[test]
     fn substitution_cycle_validation_sums_generated_offsets_exactly(
         first in -64_i16..=64,
@@ -7063,6 +7159,8 @@ proptest! {
         );
     }
 
+    /// Eliminate two chained substitutions from a third affine equation. Check its representative
+    /// coefficient, translated constant and zero or contradiction counts.
     #[test]
     fn substitution_class_elimination_carries_generated_offsets(
         x_to_y_offset in -20_i16..=20,
@@ -7125,6 +7223,8 @@ proptest! {
         }
     }
 
+    /// Bind the last member of a three-symbol offset chain and recover all three values. A
+    /// conflicting pair of supplied bindings must produce no new assignments.
     #[test]
     fn substitution_class_application_reconstructs_generated_contexts_exactly(
         y_offset in -64_i16..=64,
@@ -7178,6 +7278,8 @@ proptest! {
         prop_assert_eq!(conflict_report.applied_bindings, 0);
     }
 
+    /// Build a planar squared-distance equality from integer coordinate differences and replay the
+    /// four supplied coordinates as an exact solution.
     #[test]
     fn geometry_domain_generated_squared_distance_certifies_exactly(
         ax in -32_i16..=32,
@@ -7206,6 +7308,8 @@ proptest! {
         );
     }
 
+    /// For a two-by-two triangular integer matrix, vary the off-diagonal entry and require the
+    /// exact product of the diagonal entries as its determinant.
     #[test]
     fn bareiss_generated_triangular_determinants_are_exact(
         a in 1_i16..=32,
@@ -7226,6 +7330,8 @@ proptest! {
         prop_assert_eq!(report.determinant, Real::from(a * b));
     }
 
+    /// Construct the right-hand side from a known integer vector and a positive diagonal matrix.
+    /// Check both Bareiss solution coordinates and exact residual replay.
     #[test]
     fn bareiss_generated_diagonal_systems_replay_exactly(
         a in 1_i16..=32,
@@ -7251,6 +7357,8 @@ proptest! {
         prop_assert!(report.residual_replay.accepted);
     }
 
+    /// Compute the resultant of two monic linear factors and verify its signed value, including
+    /// zero for equal roots.
     #[test]
     fn resultant_generated_linear_roots_match_exact_difference(
         left_root in -64_i16..=64,
@@ -7267,6 +7375,8 @@ proptest! {
         prop_assert_eq!(report.resultant, Real::from(left_root - right_root));
     }
 
+    /// Pair a monic linear factor with a quadratic containing it. Require zero resultant for
+    /// distinct and repeated quadratic roots.
     #[test]
     fn resultant_generated_common_factor_is_zero(
         shared_root in -32_i16..=32,
@@ -7287,6 +7397,8 @@ proptest! {
         prop_assert_eq!(report.resultant, Real::zero());
     }
 
+    /// Compute the subresultant chain of a monic quadratic and one of its linear factors. The last
+    /// nonzero degree must be one even for a repeated root.
     #[test]
     fn subresultant_generated_common_factor_chain_is_nonconstant(
         shared_root in -32_i16..=32,

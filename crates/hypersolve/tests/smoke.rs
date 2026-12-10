@@ -8944,6 +8944,8 @@ fn sketch_workplane_frame_reports_nonunit_and_invalid_references() {
     );
 }
 
+/// Check ten domain rows against their exact scalar witnesses and referenced handles.
+/// Distinct arc endpoints satisfy this particular check independently of their radius.
 #[test]
 fn sketch_entity_domains_certify_unit_normals_radii_tangents_and_arcs() {
     let mut sketch = SketchSolveProblem::new();
@@ -8988,43 +8990,76 @@ fn sketch_entity_domains_certify_unit_normals_radii_tangents_and_arcs() {
     assert_eq!(report.invalid_reference_checks, 0);
     assert!(report.has_certified_invalid_domain());
     assert!(!report.all_certified_valid());
-    assert!(report.checks.iter().any(|check| {
-        check.entity == unit_normal
-            && check.kind == SketchEntityDomainKind::UnitNormal
-            && check.status == SketchEntityDomainStatus::CertifiedValid
-    }));
-    assert!(report.checks.iter().any(|check| {
-        check.entity == nonunit_normal
-            && check.kind == SketchEntityDomainKind::UnitNormal
-            && check.status == SketchEntityDomainStatus::CertifiedInvalid
-    }));
-    assert!(report.checks.iter().any(|check| {
-        check.entity == circle
-            && check.kind == SketchEntityDomainKind::PositiveRadius
-            && check.status == SketchEntityDomainStatus::CertifiedInvalid
-    }));
-    assert!(report.checks.iter().any(|check| {
-        check.entity == zero_tangent
-            && check.kind == SketchEntityDomainKind::NonzeroTangentLineSegment2
-            && check.status == SketchEntityDomainStatus::CertifiedInvalid
-    }));
-    assert!(report.checks.iter().any(|check| {
-        check.entity == line3
-            && check.kind == SketchEntityDomainKind::NonzeroLengthLineSegment3
-            && check.status == SketchEntityDomainStatus::CertifiedValid
-    }));
-    assert!(report.checks.iter().any(|check| {
-        check.entity == zero_line3
-            && check.kind == SketchEntityDomainKind::NonzeroLengthLineSegment3
-            && check.status == SketchEntityDomainStatus::CertifiedInvalid
-    }));
-    assert!(report.checks.iter().any(|check| {
-        check.entity == full_arc
-            && check.kind == SketchEntityDomainKind::NondegenerateArc2
-            && check.status == SketchEntityDomainStatus::CertifiedInvalid
-    }));
+    use SketchEntityDomainKind as Kind;
+    use SketchEntityDomainStatus::{CertifiedInvalid, CertifiedValid};
+    for (entity, kind, status, witness, related) in [
+        (unit_normal, Kind::UnitNormal, CertifiedValid, 0, &[][..]),
+        (nonunit_normal, Kind::UnitNormal, CertifiedInvalid, 3, &[]),
+        (radius, Kind::PositiveRadius, CertifiedValid, 2, &[]),
+        (
+            circle,
+            Kind::PositiveRadius,
+            CertifiedInvalid,
+            0,
+            &[zero_radius],
+        ),
+        (
+            line,
+            Kind::NonzeroLengthLineSegment2,
+            CertifiedValid,
+            1,
+            &[origin, unit_x],
+        ),
+        (
+            line3,
+            Kind::NonzeroLengthLineSegment3,
+            CertifiedValid,
+            1,
+            &[origin3, unit_z],
+        ),
+        (
+            zero_line3,
+            Kind::NonzeroLengthLineSegment3,
+            CertifiedInvalid,
+            0,
+            &[origin3, same3],
+        ),
+        (
+            zero_tangent,
+            Kind::NonzeroTangentLineSegment2,
+            CertifiedInvalid,
+            0,
+            &[origin, same],
+        ),
+        (
+            arc,
+            Kind::NondegenerateArc2,
+            CertifiedValid,
+            1,
+            &[origin, unit_x],
+        ),
+        (
+            full_arc,
+            Kind::NondegenerateArc2,
+            CertifiedInvalid,
+            0,
+            &[same, same],
+        ),
+    ] {
+        let check = report
+            .checks
+            .iter()
+            .find(|row| row.entity == entity)
+            .unwrap();
+        assert_eq!(check.kind, kind);
+        assert_eq!(check.status, status);
+        assert_eq!(check.witness, Some(real(witness)));
+        assert_eq!(check.related_entities, related);
+    }
 }
 
+/// Require four typed reference failures without scalar witnesses. The two domains
+/// attached to the same point retain separate expected families.
 #[test]
 fn sketch_entity_domains_report_stale_and_wrong_references() {
     let mut sketch = SketchSolveProblem::new();
@@ -9048,6 +9083,18 @@ fn sketch_entity_domains_report_stale_and_wrong_references() {
     let report = preflight_sketch_entity_domains(&sketch);
 
     assert_eq!(report.invalid_reference_checks, 4);
+    assert_eq!(report.checks.len(), 4);
+    assert!(report.checks.iter().all(|check| check.witness.is_none()));
+    assert!(report.checks.iter().any(|check| {
+        check.entity == wrong_radius
+            && check.domain_index == 1
+            && check.kind == SketchEntityDomainKind::PositiveRadius
+            && check.status
+                == SketchEntityDomainStatus::WrongEntityKind {
+                    handle: point,
+                    expected: "distance, circle, or arc",
+                }
+    }));
     assert!(report.checks.iter().any(|check| {
         check.entity == wrong_unit
             && matches!(
@@ -9084,6 +9131,8 @@ fn sketch_entity_domains_report_stale_and_wrong_references() {
     );
 }
 
+/// Replay a 3–4–5 distance and trace its retained constraint label, unit and importer
+/// metadata through a certified construction.
 #[test]
 fn sketch_construction_certificate_bundles_replay_preflight_and_provenance() {
     let mut sketch = SketchSolveProblem::new();
@@ -9126,6 +9175,8 @@ fn sketch_construction_certificate_bundles_replay_preflight_and_provenance() {
     }));
 }
 
+/// Distinguish a degenerate sketch, a missing constraint operand and a fully
+/// lowered 3–4–5 distance whose authored target is six.
 #[test]
 fn sketch_construction_certificate_reports_preflight_lowering_and_replay_failures() {
     let mut invalid = SketchSolveProblem::new();
