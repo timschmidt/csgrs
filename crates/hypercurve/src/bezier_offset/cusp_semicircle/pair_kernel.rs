@@ -1,6 +1,9 @@
 //! Coincident, translated and represented circle-pair intersections.
 
 use super::*;
+use crate::policy::{
+    classification_after_work, decided_after_work, optional_predicate, optional_specialization,
+};
 
 impl BezierAlgebraicCuspSemicircle2 {
     /// Publishes the single coincident-support topology classification from
@@ -119,6 +122,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Return the two linear rows followed by translation, using the identity for an untransformed point.
     pub(in crate::bezier_offset) fn optional_similarity_components(
         similarity: Option<&Similarity2>,
     ) -> [Real; 6] {
@@ -145,6 +149,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
+    /// Peel nested similarities in application order. Reject a retained point from an incompatible policy.
     pub(in crate::bezier_offset) fn retained_similarity_source<'a>(
         mut point: &'a CurvePoint2,
         policy: &CurveContext,
@@ -197,11 +202,12 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Some(translation))
     }
 
+    /// Recover center displacement from chord centers or identical pair-contact provenance with equal linear maps.
     pub(in crate::bezier_offset) fn represented_structural_translation(
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> CurveResult<Option<[Real; 2]>> {
+    ) -> CurveResult<Classification<Option<[Real; 2]>>> {
         if let (Some(first), Some(second)) = (
             self.data.frame.chord_normal(),
             other.data.frame.chord_normal(),
@@ -214,24 +220,28 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "represented-circle-pair-translation",
                 "retained-similarity-point",
             );
-            return Ok(Some(translation));
+            return Ok(decided_after_work(Some(translation)));
         }
         if !self.uses_selected_radial_frame() || !other.uses_selected_radial_frame() {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         }
-        let first = match self.selected_radial_frame_source(policy)? {
-            Classification::Decided(source) => source,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(first) = decided!(
+            optional_predicate(self.selected_radial_frame_source(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        let second = match other.selected_radial_frame_source(policy)? {
-            Classification::Decided(source) => source,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(second) = decided!(
+            optional_predicate(other.selected_radial_frame_source(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
         if !Arc::ptr_eq(&first.pair_map.data, &second.pair_map.data)
             || first.pair_contact != second.pair_contact
             || first.support_first != second.support_first
         {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         }
         let first = Self::optional_similarity_components(first.similarity.as_ref());
         let second = Self::optional_similarity_components(second.similarity.as_ref());
@@ -239,9 +249,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             compare_reals(&first[index], &second[index], &CurveContext::STRICT)
                 != Some(std::cmp::Ordering::Equal)
         }) {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         }
-        Ok(Some([&second[4] - &first[4], &second[5] - &first[5]]))
+        Ok(decided_after_work(Some([
+            &second[4] - &first[4],
+            &second[5] - &first[5],
+        ])))
     }
 
     /// Reuses one authored center point when two recursive frames are exact
@@ -252,41 +265,52 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// unrelated tensor axes needlessly forms every conjugate cross-product.
     /// After STRICT affine-root replay proves that the two untransformed
     /// centers agree, both world centers are instead retained as affine
-    /// expressions of the same two selected coordinates.
+    /// expressions of the same two selected coordinates. A geometric decline leaves
+    /// an independent tensor available. A work or storage refusal terminates the search.
     pub(in crate::bezier_offset) fn represented_common_source_center_tensor(
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> CurveResult<Option<BezierRepresentedCommonSourceCenter2>> {
+    ) -> CurveResult<Classification<Option<BezierRepresentedCommonSourceCenter2>>> {
         if !self.uses_selected_radial_frame() || !other.uses_selected_radial_frame() {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         }
-        let first = match self.selected_radial_frame_source(policy)? {
-            Classification::Decided(source) => source,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(first) = decided!(
+            optional_predicate(self.selected_radial_frame_source(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        let second = match other.selected_radial_frame_source(policy)? {
-            Classification::Decided(source) => source,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(second) = decided!(
+            optional_predicate(other.selected_radial_frame_source(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        let first_center = match first
-            .pair_map
-            .represented_selected_radial_contact_point(first.pair_contact)?
-        {
-            Classification::Decided(center) => center,
-            Classification::Uncertain(_) => return Ok(None),
-        }
-        .map(|coordinate| {
+        let Some(first_center) = decided!(
+            optional_predicate(
+                first
+                    .pair_map
+                    .represented_selected_radial_contact_point(first.pair_contact)?
+            ),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        let first_center = first_center.map(|coordinate| {
             hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
         });
-        let second_center = match second
-            .pair_map
-            .represented_selected_radial_contact_point(second.pair_contact)?
-        {
-            Classification::Decided(center) => center,
-            Classification::Uncertain(_) => return Ok(None),
-        }
-        .map(|coordinate| {
+        let Some(second_center) = decided!(
+            optional_predicate(
+                second
+                    .pair_map
+                    .represented_selected_radial_contact_point(second.pair_contact)?
+            ),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        let second_center = second_center.map(|coordinate| {
             hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
         });
         for axis in 0..2 {
@@ -305,23 +329,25 @@ impl BezierAlgebraicCuspSemicircle2 {
                     offset: Real::zero(),
                 }
             } else {
-                return Ok(None);
+                return Ok(decided_after_work(None));
             };
             if compare_reals(&relation.scale, &Real::one(), &CurveContext::STRICT)
                 != Some(std::cmp::Ordering::Equal)
                 || compare_reals(&relation.offset, &Real::zero(), &CurveContext::STRICT)
                     != Some(std::cmp::Ordering::Equal)
             {
-                return Ok(None);
+                return Ok(decided_after_work(None));
             }
         }
 
         let first_transform = Self::optional_similarity_components(first.similarity.as_ref());
         let second_transform = Self::optional_similarity_components(second.similarity.as_ref());
-        Ok(Some(BezierRepresentedCommonSourceCenter2 {
-            sources: first_center.to_vec(),
-            transforms: [first_transform, second_transform],
-        }))
+        Ok(decided_after_work(Some(
+            BezierRepresentedCommonSourceCenter2 {
+                sources: first_center.to_vec(),
+                transforms: [first_transform, second_transform],
+            },
+        )))
     }
 
     /// Recovers a rational translation between independently materialized
@@ -373,13 +399,15 @@ impl BezierAlgebraicCuspSemicircle2 {
         other_frame: Option<&BezierRepresentedSelectedRadialCircleFrame2>,
         candidate_first: bool,
         policy: &CurveContext,
-    ) -> CurveResult<Option<BezierRepresentedAuthoredCenterRelation2>> {
+    ) -> CurveResult<Classification<Option<BezierRepresentedAuthoredCenterRelation2>>> {
         if !candidate.uses_selected_radial_frame() {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         }
-        let source = match candidate.selected_radial_frame_source(policy)? {
-            Classification::Decided(source) => source,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(source) = decided!(
+            optional_predicate(candidate.selected_radial_frame_source(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
         for (support_index, original_support) in [
             &source.pair_map.data.first_semicircle,
@@ -396,10 +424,13 @@ impl BezierAlgebraicCuspSemicircle2 {
             let equivalent_frame = if structurally_equal {
                 None
             } else if other_frame.is_some() {
-                match transformed_support.represented_circle_frame(policy)? {
-                    Classification::Decided(frame) => Some(frame),
-                    Classification::Uncertain(_) => continue,
-                }
+                let Some(frame) = decided!(
+                    optional_predicate(transformed_support.represented_circle_frame(policy)?),
+                    Ok
+                ) else {
+                    continue;
+                };
+                Some(frame)
             } else {
                 continue;
             };
@@ -432,51 +463,59 @@ impl BezierAlgebraicCuspSemicircle2 {
                         (same_center, same_unit_radial)
                     });
             if same_center {
-                return Ok(Some(BezierRepresentedAuthoredCenterRelation2 {
-                    distance_squared: transformed_support.radial_distance()
-                        * transformed_support.radial_distance(),
-                    pair_map: source.pair_map.clone(),
-                    pair_contact: source.pair_contact.clone(),
-                    candidate_first,
-                    radial_support_first: source.support_first,
-                    center_support_first: support_index == 0,
-                    normal_denominator: source.frame.normal_denominator.clone(),
-                    source_similarity: source.similarity.clone(),
-                    direct_parameter_evidence: same_unit_radial,
-                }));
+                return Ok(decided_after_work(Some(
+                    BezierRepresentedAuthoredCenterRelation2 {
+                        distance_squared: transformed_support.radial_distance()
+                            * transformed_support.radial_distance(),
+                        pair_map: source.pair_map.clone(),
+                        pair_contact: source.pair_contact.clone(),
+                        candidate_first,
+                        radial_support_first: source.support_first,
+                        center_support_first: support_index == 0,
+                        normal_denominator: source.frame.normal_denominator.clone(),
+                        source_similarity: source.similarity.clone(),
+                        direct_parameter_evidence: same_unit_radial,
+                    },
+                )));
             }
         }
-        Ok(None)
+        Ok(decided_after_work(None))
     }
 
+    /// Search both operand orders for the original support frame that authored a center.
     pub(in crate::bezier_offset) fn represented_structural_center_relation(
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> CurveResult<Option<BezierRepresentedAuthoredCenterRelation2>> {
-        if let Some(relation) =
-            Self::represented_authored_center_relation(self, other, None, true, policy)?
-        {
-            return Ok(Some(relation));
+    ) -> CurveResult<Classification<Option<BezierRepresentedAuthoredCenterRelation2>>> {
+        if let Some(relation) = decided!(
+            Self::represented_authored_center_relation(self, other, None, true, policy)?,
+            Ok
+        ) {
+            return Ok(decided_after_work(Some(relation)));
         }
         Self::represented_authored_center_relation(other, self, None, false, policy)
     }
 
+    /// Permit strict coordinate equality to identify a parent center independently represented on the other operand.
     pub(in crate::bezier_offset) fn represented_equivalent_center_relation(
         &self,
         other: &Self,
         first_frame: &BezierRepresentedSelectedRadialCircleFrame2,
         second_frame: &BezierRepresentedSelectedRadialCircleFrame2,
         policy: &CurveContext,
-    ) -> CurveResult<Option<BezierRepresentedAuthoredCenterRelation2>> {
-        if let Some(relation) = Self::represented_authored_center_relation(
-            self,
-            other,
-            Some(second_frame),
-            true,
-            policy,
-        )? {
-            return Ok(Some(relation));
+    ) -> CurveResult<Classification<Option<BezierRepresentedAuthoredCenterRelation2>>> {
+        if let Some(relation) = decided!(
+            Self::represented_authored_center_relation(
+                self,
+                other,
+                Some(second_frame),
+                true,
+                policy,
+            )?,
+            Ok
+        ) {
+            return Ok(decided_after_work(Some(relation)));
         }
         Self::represented_authored_center_relation(other, self, Some(first_frame), false, policy)
     }
@@ -486,7 +525,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// is the retained source contact itself, while the child-side angle is a
     /// scaled dot/cross image of the two retained source radials. Keeping those
     /// values in their original authority avoids eliminating the same repeated
-    /// zero-radical parameter through a larger independent tensor.
+    /// zero-radical parameter through a larger independent tensor. Resource refusals
+    /// survive both the companion-contact and angular-coordinate proofs.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::bezier_offset) fn represented_authored_tangent_parameters(
         &self,
@@ -495,15 +535,15 @@ impl BezierAlgebraicCuspSemicircle2 {
         first_frame: &BezierRepresentedSelectedRadialCircleFrame2,
         second_frame: &BezierRepresentedSelectedRadialCircleFrame2,
         center_fraction: &Real,
-    ) -> CurveResult<Option<BezierRepresentedAuthoredTangent2>> {
+    ) -> CurveResult<Classification<Option<BezierRepresentedAuthoredTangent2>>> {
         if !relation.direct_parameter_evidence {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         }
         let Some((_, source_data)) = relation
             .pair_map
             .represented_contact_data(&relation.pair_contact)
         else {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         };
         let (candidate, candidate_frame, parent, parent_frame) = if relation.candidate_first {
             (self, first_frame, other, second_frame)
@@ -544,7 +584,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     "an authored tangent retained a zero parent radial scale".into(),
                 ));
             }
-            None => return Ok(None),
+            None => return Ok(decided_after_work(None)),
         };
         let source_parent_location = if relation.center_support_first {
             relation.pair_contact.first_location
@@ -563,7 +603,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                     (RealSign::Positive, true) => false,
                     (RealSign::Negative, false) => true,
                     (RealSign::Positive | RealSign::Negative, _) => {
-                        return Ok(Some(BezierRepresentedAuthoredTangent2::OutsideRetainedHalf));
+                        return Ok(decided_after_work(Some(
+                            BezierRepresentedAuthoredTangent2::OutsideRetainedHalf,
+                        )));
                     }
                     (RealSign::Zero, _) => unreachable!("the zero direction was rejected"),
                 };
@@ -632,7 +674,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         "an authored nonzero tangent had zero diameter coordinates".into(),
                     ));
                 }
-                None => return Ok(None),
+                None => return Ok(decided_after_work(None)),
             };
             BezierRepresentedCircleContactParameterEvidence2 {
                 location,
@@ -646,9 +688,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                     ),
                 ),
             }
-        } else if let Classification::Decided(Some(parameter)) = candidate
-            .certified_selected_pair_contact_parameter(parent, &relation.pair_map.data.policy)?
-        {
+        } else if let Some(parameter) = decided!(
+            optional_specialization(candidate.certified_selected_pair_contact_parameter(
+                parent,
+                &relation.pair_map.data.policy
+            )?),
+            Ok
+        ) {
             // The tangent lies on the companion support that authored this
             // selected circle's other endpoint. Retain that endpoint's
             // existing pair authority directly: a concentric offset changes
@@ -681,24 +727,30 @@ impl BezierAlgebraicCuspSemicircle2 {
                 * Real::from(radial_cross_orientation)
                 * &source_metric_scale
                 / two_turn_product)?;
-            let dot = match represented_affine_coordinate(
-                &[(&source_data.tangent_dot, &dot_scale)],
-                &Real::zero(),
-            ) {
-                Classification::Decided(dot) => dot,
-                Classification::Uncertain(_) => return Ok(None),
+            let Some(dot) = decided!(
+                optional_predicate(represented_affine_coordinate(
+                    &[(&source_data.tangent_dot, &dot_scale)],
+                    &Real::zero(),
+                )),
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
             };
-            let oriented_cross = match represented_affine_coordinate(
-                &[(&source_data.tangent_cross, &oriented_cross_scale)],
-                &Real::zero(),
-            ) {
-                Classification::Decided(cross) => cross,
-                Classification::Uncertain(_) => return Ok(None),
+            let Some(oriented_cross) = decided!(
+                optional_predicate(represented_affine_coordinate(
+                    &[(&source_data.tangent_cross, &oriented_cross_scale)],
+                    &Real::zero(),
+                )),
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
             };
             let location = match represented_strict_sign(&oriented_cross) {
                 Some(RealSign::Positive) => BezierAlgebraicCuspSemicircleContactLocation2::Interior,
                 Some(RealSign::Negative) => {
-                    return Ok(Some(BezierRepresentedAuthoredTangent2::OutsideRetainedHalf));
+                    return Ok(decided_after_work(Some(
+                        BezierRepresentedAuthoredTangent2::OutsideRetainedHalf,
+                    )));
                 }
                 Some(RealSign::Zero) => match represented_strict_sign(&dot) {
                     Some(RealSign::Positive) => {
@@ -710,9 +762,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                             "an authored nonzero tangent had zero diameter coordinates".into(),
                         ));
                     }
-                    None => return Ok(None),
+                    None => return Ok(decided_after_work(None)),
                 },
-                None => return Ok(None),
+                None => return Ok(decided_after_work(None)),
             };
             BezierRepresentedCircleContactParameterEvidence2 {
                 location,
@@ -755,14 +807,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                 })
             }
         };
-        Ok(Some(BezierRepresentedAuthoredTangent2::Contact {
-            parameters: if relation.candidate_first {
-                [candidate_evidence, parent_evidence]
-            } else {
-                [parent_evidence, candidate_evidence]
+        Ok(decided_after_work(Some(
+            BezierRepresentedAuthoredTangent2::Contact {
+                parameters: if relation.candidate_first {
+                    [candidate_evidence, parent_evidence]
+                } else {
+                    [parent_evidence, candidate_evidence]
+                },
+                point,
             },
-            point,
-        }))
+        )))
     }
 
     pub(in crate::bezier_offset) fn represented_coincident_pair_intersections(
@@ -794,47 +848,20 @@ impl BezierAlgebraicCuspSemicircle2 {
         ) {
             Classification::Decided(values) => values,
             Classification::Uncertain(reason) => {
-                if let Some(radial_dot) = self.coincident_endpoint_radial_dot(other, policy)? {
-                    return self.coincident_pair_intersections_from_radial_signs(
-                        other,
-                        RealSign::Zero,
-                        Some(radial_dot),
-                        None,
-                        policy,
-                    );
-                }
-                return Ok(Classification::Uncertain(reason));
+                return self.coincident_pair_from_endpoint_evidence(other, reason, policy);
             }
         };
         let radial_cross_sign = match represented_policy_sign(&radial_cross, policy) {
             Classification::Decided(sign) => sign,
             Classification::Uncertain(reason) => {
-                if let Some(radial_dot) = self.coincident_endpoint_radial_dot(other, policy)? {
-                    return self.coincident_pair_intersections_from_radial_signs(
-                        other,
-                        RealSign::Zero,
-                        Some(radial_dot),
-                        None,
-                        policy,
-                    );
-                }
-                return Ok(Classification::Uncertain(reason));
+                return self.coincident_pair_from_endpoint_evidence(other, reason, policy);
             }
         };
         let radial_dot_sign = if radial_cross_sign == RealSign::Zero {
             Some(match represented_policy_sign(&radial_dot, policy) {
                 Classification::Decided(sign) => sign,
                 Classification::Uncertain(reason) => {
-                    if let Some(radial_dot) = self.coincident_endpoint_radial_dot(other, policy)? {
-                        return self.coincident_pair_intersections_from_radial_signs(
-                            other,
-                            RealSign::Zero,
-                            Some(radial_dot),
-                            None,
-                            policy,
-                        );
-                    }
-                    return Ok(Classification::Uncertain(reason));
+                    return self.coincident_pair_from_endpoint_evidence(other, reason, policy);
                 }
             })
         } else {
@@ -860,38 +887,56 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
-    /// Recovers the aligned or antipodal radial relation from exact endpoint
-    /// identity after the coordinate product loses its shared circle sheet.
-    /// Equal centers and radii are already certified by the caller, so one
-    /// coincident diameter endpoint uniquely fixes the physical start radial.
-    pub(in crate::bezier_offset) fn coincident_endpoint_radial_dot(
+    /// Try endpoint coincidence when a radial predicate declines. Preserve the
+    /// original reason if neither endpoint proves an aligned or antipodal diameter.
+    pub(in crate::bezier_offset) fn coincident_pair_from_endpoint_evidence(
         &self,
         other: &Self,
+        reason: UncertaintyReason,
         policy: &CurveContext,
-    ) -> CurveResult<Option<RealSign>> {
-        let first_start = match self.start_point_evidence(policy)? {
-            Classification::Decided(point) => point,
-            Classification::Uncertain(_) => return Ok(None),
+    ) -> CurveResult<Classification<BezierAlgebraicCuspSemicirclePairIntersections2>> {
+        if reason.is_resource_failure() {
+            return Ok(Classification::Uncertain(reason));
+        }
+        decided!(decided_after_work(()), Ok);
+        let Some(first_start) =
+            decided!(optional_predicate(self.start_point_evidence(policy)?), Ok)
+        else {
+            return Ok(Classification::Uncertain(reason));
         };
-        let second_start = match other.start_point_evidence(policy)? {
-            Classification::Decided(point) => point,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(second_start) =
+            decided!(optional_predicate(other.start_point_evidence(policy)?), Ok)
+        else {
+            return Ok(Classification::Uncertain(reason));
         };
-        let second_end = match other.end_point_evidence(policy)? {
-            Classification::Decided(point) => point,
-            Classification::Uncertain(_) => return Ok(None),
+        let Some(second_end) = decided!(optional_predicate(other.end_point_evidence(policy)?), Ok)
+        else {
+            return Ok(Classification::Uncertain(reason));
         };
+        // The coincident supports have equal, nonzero radius. Their start
+        // radials agree exactly when the starts coincide, and are antipodal
+        // when the first start coincides with the second end.
         let same = |first: &CurvePoint2, second: &CurvePoint2| {
-            first.same_point(second, policy) == Classification::Decided(true)
-                || second.same_point(first, policy) == Classification::Decided(true)
+            if decided!(optional_predicate(first.same_point(second, policy))) == Some(true) {
+                return Classification::Decided(true);
+            }
+            optional_predicate(second.same_point(first, policy))
+                .map(|evidence| evidence == Some(true))
         };
-        Ok(if same(&first_start, &second_start) {
-            Some(RealSign::Positive)
-        } else if same(&first_start, &second_end) {
-            Some(RealSign::Negative)
+        let dot = if decided!(same(&first_start, &second_start), Ok) {
+            RealSign::Positive
+        } else if decided!(same(&first_start, &second_end), Ok) {
+            RealSign::Negative
         } else {
-            None
-        })
+            return Ok(Classification::Uncertain(reason));
+        };
+        self.coincident_pair_intersections_from_radial_signs(
+            other,
+            RealSign::Zero,
+            Some(dot),
+            None,
+            policy,
+        )
     }
 
     /// Exact translated-frame circle-pair lane. Structural provenance is the
@@ -1135,15 +1180,19 @@ impl BezierAlgebraicCuspSemicircle2 {
         structural_translation: Option<&[Real; 2]>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicirclePairIntersections2>> {
-        if let Some(result) = self.represented_translation_pair_intersections(
+        let translated = self.represented_translation_pair_intersections(
             other,
             structural_center_relation.is_some(),
             structural_translation,
             policy,
-        )? {
+        )?;
+        if let Some(result) = decided!(decided_after_work(translated), Ok) {
             return Ok(result);
         }
-        let common_source = self.represented_common_source_center_tensor(other, policy)?;
+        let common_source = decided!(
+            self.represented_common_source_center_tensor(other, policy)?,
+            Ok
+        );
         let first_frame = decided!(self.represented_circle_frame(policy)?, Ok);
         let second_frame = decided!(other.represented_circle_frame(policy)?, Ok);
         let first_radius_squared = self.radial_distance() * self.radial_distance();
@@ -1244,13 +1293,20 @@ impl BezierAlgebraicCuspSemicircle2 {
                 ],
             )
         };
-        let equivalent_center_relation = if structural_center_relation.is_none()
-            && sources.len() >= 3
-        {
-            self.represented_equivalent_center_relation(other, &first_frame, &second_frame, policy)?
-        } else {
-            None
-        };
+        let equivalent_center_relation =
+            if structural_center_relation.is_none() && sources.len() >= 3 {
+                decided!(
+                    self.represented_equivalent_center_relation(
+                        other,
+                        &first_frame,
+                        &second_frame,
+                        policy
+                    )?,
+                    Ok
+                )
+            } else {
+                None
+            };
         let structural_center_relation =
             structural_center_relation.or(equivalent_center_relation.as_ref());
         let rank = sources.len() + 1;
@@ -1347,13 +1403,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                     &relation.distance_squared + &first_radius_squared - &second_radius_squared;
                 let center_fraction =
                     (center_line / (Real::from(2_i8) * &relation.distance_squared))?;
-                self.represented_authored_tangent_parameters(
-                    other,
-                    relation,
-                    &first_frame,
-                    &second_frame,
-                    &center_fraction,
-                )?
+                decided!(
+                    self.represented_authored_tangent_parameters(
+                        other,
+                        relation,
+                        &first_frame,
+                        &second_frame,
+                        &center_fraction,
+                    )?,
+                    Ok
+                )
             } else {
                 None
             }
@@ -2783,6 +2842,18 @@ impl BezierAlgebraicCuspSemicircle2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicirclePairIntersections2>> {
+        decided!(decided_after_work(()), Ok);
+        self.pair_intersections_in_scope(other, policy)
+            .map(classification_after_work)
+    }
+
+    /// Try the coincident, translated, shared-field and represented proofs in their
+    /// native order. An ordinary predicate decline may admit the next proof.
+    fn pair_intersections_in_scope(
+        &self,
+        other: &Self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<BezierAlgebraicCuspSemicirclePairIntersections2>> {
         // Equal selected frames prove equal centers without materializing any
         // algebraic coordinates. Radius and radial signs then enter the same
         // coincident-support topology publisher as every represented frame.
@@ -2823,26 +2894,23 @@ impl BezierAlgebraicCuspSemicircle2 {
                 other.center_point_evidence(policy)?,
             ))
         })?;
-        match centers {
-            (Classification::Decided(first), Classification::Decided(second))
-                if point_retains_joint_field(&first) || point_retains_joint_field(&second) =>
+        if let Some((first, second)) = decided!(optional_predicate(centers.0.zip(centers.1)), Ok)
+            && (point_retains_joint_field(&first) || point_retains_joint_field(&second))
+        {
+            let translated = policy.strict_predicate_pass(|| {
+                self.retained_translation_pair_intersections(other, &first, &second, policy)
+            })?;
+            if let Some(result) = decided!(decided_after_work(translated), Ok)
+                && let Some(intersections) = decided!(optional_predicate(result), Ok)
             {
-                if let Some(result) = policy.strict_predicate_pass(|| {
-                    self.retained_translation_pair_intersections(other, &first, &second, policy)
-                })? {
-                    match result {
-                        Classification::Decided(_)
-                        | Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                            return Ok(result);
-                        }
-                        Classification::Uncertain(_) => {}
-                    }
-                }
-                // A negative discriminant excludes contacts on the complete
-                // supports, hence on every selected half. Preserve the shared
-                // centers instead of demanding independent scalar coordinates
-                // merely to establish this exclusion.
-                match policy.strict_predicate_pass(|| {
+                return Ok(Classification::Decided(intersections));
+            }
+            // A negative discriminant excludes contacts on the complete
+            // supports, hence on every selected half. Preserve the shared
+            // centers instead of demanding independent scalar coordinates
+            // merely to establish this exclusion.
+            if let Some(RealSign::Negative) = decided!(
+                optional_predicate(policy.strict_predicate_pass(|| {
                     common_point_circle_pair_discriminant_sign(
                         &first,
                         &second,
@@ -2850,30 +2918,19 @@ impl BezierAlgebraicCuspSemicircle2 {
                         &(other.radial_distance() * other.radial_distance()),
                         policy,
                     )
-                })? {
-                    Classification::Decided(RealSign::Negative) => {
-                        return Ok(Classification::Decided(
-                            BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts,
-                        ));
-                    }
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                        return Ok(Classification::Uncertain(
-                            UncertaintyReason::BudgetExhausted,
-                        ));
-                    }
-                    Classification::Decided(_) | Classification::Uncertain(_) => {}
-                }
-            }
-            (Classification::Uncertain(UncertaintyReason::BudgetExhausted), _)
-            | (_, Classification::Uncertain(UncertaintyReason::BudgetExhausted)) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
+                })?),
+                Ok
+            ) {
+                return Ok(Classification::Decided(
+                    BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts,
                 ));
             }
-            _ => {}
         }
-        let center_relation = self.represented_structural_center_relation(other, policy)?;
-        let translation = self.represented_structural_translation(other, policy)?;
+        let center_relation = decided!(
+            self.represented_structural_center_relation(other, policy)?,
+            Ok
+        );
+        let translation = decided!(self.represented_structural_translation(other, policy)?, Ok);
         let represented = || {
             self.represented_pair_intersections(
                 other,
@@ -2886,13 +2943,17 @@ impl BezierAlgebraicCuspSemicircle2 {
         // A center-distance certificate alone does not bound the cost of
         // reconstructing angular coordinates, so prefer shared fields there.
         if translation.is_some()
-            && let Classification::Decided(intersections) =
-                policy.strict_predicate_pass(represented)?
+            && let Some(intersections) = decided!(
+                optional_predicate(policy.strict_predicate_pass(represented)?),
+                Ok
+            )
         {
             return Ok(Classification::Decided(intersections));
         }
-        if let Some(Classification::Decided(intersections)) =
-            policy.strict_predicate_pass(|| self.recursive_pair_intersections(other, policy))?
+        let recursive =
+            policy.strict_predicate_pass(|| self.recursive_pair_intersections(other, policy))?;
+        if let Some(attempt) = decided!(decided_after_work(recursive), Ok)
+            && let Some(intersections) = decided!(optional_predicate(attempt), Ok)
         {
             return Ok(Classification::Decided(intersections));
         }

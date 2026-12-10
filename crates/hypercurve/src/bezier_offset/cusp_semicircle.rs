@@ -4347,20 +4347,24 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
 }
 
 impl BezierAlgebraicCuspSemicirclePairOverlap2 {
+    /// Return the relative traversal of the two overlapping halves.
     pub(crate) fn orientation(&self) -> CurveOverlapOrientation2 {
         self.data.orientation
     }
 
+    /// Expose the endpoint labels in first-chart order for topology assertions.
     #[cfg(test)]
     pub(crate) fn first_boundaries(&self) -> [BezierAlgebraicCuspSemicirclePairEndpoint2; 2] {
         self.data.first_boundaries
     }
 
+    /// Expose the endpoint labels in second-chart order for topology assertions.
     #[cfg(test)]
     pub(crate) fn second_boundaries(&self) -> [BezierAlgebraicCuspSemicirclePairEndpoint2; 2] {
         self.data.second_boundaries
     }
 
+    /// Borrow the selected carrier for the requested chart, including a transported carrier.
     pub(super) fn semicircle(&self, first: bool) -> &BezierAlgebraicCuspSemicircle2 {
         let (first_semicircle, second_semicircle) = match &self.data.parameter_map {
             BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2::ExactEndpoints {
@@ -4385,6 +4389,7 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         }
     }
 
+    /// Recognize the identity or unit-complement correspondence through similarity transport.
     pub(super) fn has_exact_endpoint_map(&self) -> bool {
         match &self.data.parameter_map {
             BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2::ExactEndpoints {
@@ -4398,6 +4403,7 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         }
     }
 
+    /// Check whether the oriented source and destination charts and retained policies agree.
     pub(super) fn shares_parameter_map(
         &self,
         source_first: bool,
@@ -4417,6 +4423,7 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
             && self.semicircle(!source_first) == other.semicircle(!other_source_first)
     }
 
+    /// Use zero or one for an endpoint of the requested carrier. A cut authored on the other carrier keeps the overlap as its map.
     pub(super) fn boundary_parameter(
         &self,
         endpoint: BezierAlgebraicCuspSemicirclePairEndpoint2,
@@ -4441,18 +4448,22 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         }
     }
 
+    /// Lower overlap cut in the first chart.
     pub(crate) fn first_start_parameter(&self) -> BezierAlgebraicCuspSemicircleParameter2 {
         self.boundary_parameter(self.data.first_boundaries[0], true)
     }
 
+    /// Upper overlap cut in the first chart.
     pub(crate) fn first_end_parameter(&self) -> BezierAlgebraicCuspSemicircleParameter2 {
         self.boundary_parameter(self.data.first_boundaries[1], true)
     }
 
+    /// Lower overlap cut in the second chart.
     pub(crate) fn second_start_parameter(&self) -> BezierAlgebraicCuspSemicircleParameter2 {
         self.boundary_parameter(self.data.second_boundaries[0], false)
     }
 
+    /// Upper overlap cut in the second chart.
     pub(crate) fn second_end_parameter(&self) -> BezierAlgebraicCuspSemicircleParameter2 {
         self.boundary_parameter(self.data.second_boundaries[1], false)
     }

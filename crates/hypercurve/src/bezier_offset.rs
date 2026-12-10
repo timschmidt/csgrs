@@ -3860,9 +3860,13 @@ impl PartialEq for BezierAlgebraicCuspDerivedPointSource2 {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BezierAlgebraicCuspSemicirclePairEndpoint2 {
+    /// The first semicircle at chart parameter zero.
     FirstStart,
+    /// The first semicircle at chart parameter one.
     FirstEnd,
+    /// The second semicircle at chart parameter zero.
     SecondStart,
+    /// The second semicircle at chart parameter one.
     SecondEnd,
 }
 
@@ -3870,6 +3874,7 @@ pub(crate) enum BezierAlgebraicCuspSemicirclePairEndpoint2 {
 /// semicircles on the same supporting circle.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicirclePairOverlap2 {
+    /// Shared correspondence and boundary labels for this overlap.
     data: Arc<BezierAlgebraicCuspSemicirclePairOverlapData2>,
 }
 
@@ -5858,17 +5863,23 @@ impl PartialEq for BezierAlgebraicCuspSemicircleFragment2 {
 
 #[derive(Clone, Debug)]
 struct BezierAlgebraicCuspSemicircleFragmentData2 {
+    /// Supporting selected semicircle before trimming.
     semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Lower cut in the source chart, including its native parameter evidence.
     start: BezierAlgebraicCuspSemicircleParameter2,
+    /// Upper cut in the source chart.
     end: BezierAlgebraicCuspSemicircleParameter2,
     /// Exact endpoint images are constructed at most once and shared by every
     /// topology, validation, and adjacency consumer of this fragment.
     start_point_image: OnceLock<Option<RationalBezierAlgebraicPointImage2>>,
+    /// Lazily retained image at the upper source cut, including an unavailable image.
     end_point_image: OnceLock<Option<RationalBezierAlgebraicPointImage2>>,
     /// Source-parameter endpoint bits whose authored boundary neighbor is
     /// certified tangent. Bit zero names `start`; bit one names `end`.
     certified_tangent_endpoints: u8,
+    /// Traverse the retained interval from end to start when set.
     reversed: bool,
+    /// Policy retained for predicates on this fragment.
     policy: CurveContext,
 }
 
@@ -5876,12 +5887,17 @@ struct BezierAlgebraicCuspSemicircleFragmentData2 {
 /// participating support that authored its direction. `orientation` is the
 /// fragment traversal tangent relative to that support's intrinsic tangent.
 struct BezierRetainedPairTangentProvenance2<'a> {
+    /// Circle pair whose contact supplies the tangent proof.
     map: &'a BezierAlgebraicCuspSemicirclePairParameterMap2,
+    /// Selected tangent or transverse intersection branch on that pair.
     contact: &'a BezierAlgebraicCuspSemicirclePairContact2,
+    /// Select the first support when true and the second otherwise.
     first: bool,
+    /// Sign transporting the selected support tangent into fragment traversal.
     orientation: RealSign,
 }
 
+/// Copy an initialized cache value into a separate lock or leave the new lock empty.
 fn cloned_once_lock<T: Clone>(source: &OnceLock<T>) -> OnceLock<T> {
     let cloned = OnceLock::new();
     if let Some(value) = source.get() {
@@ -5906,31 +5922,48 @@ pub(crate) struct BezierAlgebraicCuspSemicircleAlgebraicRay2 {
     clockwise: bool,
 }
 
+/// Positive-length common arc, with its cuts ordered separately in both charts.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicirclePairOverlapData2 {
+    /// Correspondence used to transport cuts from either operand.
     parameter_map: BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2,
+    /// Endpoint labels in increasing first-operand parameter order.
     first_boundaries: [BezierAlgebraicCuspSemicirclePairEndpoint2; 2],
+    /// Endpoint labels in increasing second-operand parameter order.
     second_boundaries: [BezierAlgebraicCuspSemicirclePairEndpoint2; 2],
+    /// Whether both semicircles traverse the common arc in the same direction.
     orientation: CurveOverlapOrientation2,
+    /// Policy retained with the overlap and its source evidence.
     policy: CurveContext,
 }
 
+/// Evidence for transporting a boundary or interior cut between two coincident supports.
 #[derive(Debug)]
 enum BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2 {
+    /// Aligned diameter endpoints give an identity or unit-complement map.
     ExactEndpoints {
+        /// Carrier whose parameter is first in the correspondence.
         first_semicircle: BezierAlgebraicCuspSemicircle2,
+        /// Carrier whose parameter is second in the correspondence.
         second_semicircle: BezierAlgebraicCuspSemicircle2,
     },
     /// Rank-independent coincident support. Dot and cross are exact selected
     /// images of the two parameter-zero radials; the exact squared radii
     /// complete every angular correspondence predicate without coordinates.
     Represented {
+        /// Carrier whose parameter is first in the correspondence.
         first_semicircle: BezierAlgebraicCuspSemicircle2,
+        /// Carrier whose parameter is second in the correspondence.
         second_semicircle: BezierAlgebraicCuspSemicircle2,
+        /// Dot product of the physical start radials, including the signed radii.
         radial_dot: AlgebraicRootRepresentation,
+        /// Oriented cross product of the first and second physical start radials.
         radial_cross: AlgebraicRootRepresentation,
+        /// Squared radius in the first chart.
         first_radius_squared: Real,
+        /// Squared radius in the second chart.
         second_radius_squared: Real,
+        /// Traversal sense used to orient the first radial chart.
         first_clockwise: bool,
     },
     /// Similarity-transformed carriers sharing the source overlap's invariant
@@ -5938,8 +5971,11 @@ enum BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2 {
     /// parameters unchanged; retaining the source proof avoids cloning its
     /// correlated polynomial system for every transformed boundary cut.
     SimilarityTransport {
+        /// Carrier whose parameter is first in the correspondence.
         first_semicircle: BezierAlgebraicCuspSemicircle2,
+        /// Carrier whose parameter is second in the correspondence.
         second_semicircle: BezierAlgebraicCuspSemicircle2,
+        /// Overlap whose parameter correspondence survives the shared similarity.
         source: BezierAlgebraicCuspSemicirclePairOverlap2,
     },
 }
@@ -5950,41 +5986,66 @@ enum BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2 {
 /// exact polynomial-frame transforms and proof-wrapper allocations.
 #[derive(Default)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSimilarityCache2 {
+    /// Source frames and their images for the current similarity.
     frames: Vec<(BezierSelectedCircleFrame2, BezierSelectedCircleFrame2)>,
+    /// Source carriers and transformed carriers shared across cuts.
     semicircles: Vec<(
         BezierAlgebraicCuspSemicircle2,
         BezierAlgebraicCuspSemicircle2,
     )>,
+    /// Source and transported overlap records which reuse one parameter correspondence.
     overlaps: Vec<(
         BezierAlgebraicCuspSemicirclePairOverlap2,
         BezierAlgebraicCuspSemicirclePairOverlap2,
     )>,
+    /// Mapped source cut, its carrier, and its transported parameter.
     parameters: Vec<(
         Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         BezierAlgebraicCuspSemicircle2,
         BezierAlgebraicCuspSemicircleParameter2,
     )>,
+    /// Source chords and their transformed counterparts for this operation.
     chords: Vec<(BezierAlgebraicChord2, BezierAlgebraicChord2)>,
 }
 
+/// Intersection of the two selected halves after clipping the supporting-circle solutions.
 #[derive(Clone, Debug)]
 pub(crate) enum BezierAlgebraicCuspSemicirclePairIntersections2 {
+    /// No point is shared by the two selected halves.
     NoContacts,
+    /// Isolated circle intersections carrying a chart map for later restrictions.
     Contacts {
+        /// Branches retained on both halves, including directed tangent signs.
         contacts: Vec<BezierAlgebraicCuspSemicirclePairContact2>,
+        /// Shared evidence for evaluating each branch in either parameter chart.
         parameter_map: BezierAlgebraicCuspSemicirclePairParameterMap2,
     },
-    EndpointContacts(Vec<BezierAlgebraicCuspSemicirclePairContact2>),
-    Overlap(BezierAlgebraicCuspSemicirclePairOverlap2),
+    /// Complementary halves meet at their common diameter endpoints.
+    EndpointContacts(
+        /// Endpoint labels and tangent signs on both operands.
+        Vec<BezierAlgebraicCuspSemicirclePairContact2>,
+    ),
+    /// A common arc of positive length with exact parameter correspondence.
+    Overlap(
+        /// Oriented common arc and its two chart restrictions.
+        BezierAlgebraicCuspSemicirclePairOverlap2,
+    ),
 }
 
+/// Support-level result of comparing centers and radii in a recursive quadratic field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BezierRecursiveCirclePairSupportRelation2 {
+    /// The center displacement vanishes. The radii still determine whether the supports coincide.
     Concentric,
-    Discriminant(RealSign),
+    /// Sign of the circle-pair discriminant for distinct centers, before clipping to the halves.
+    Discriminant(
+        /// Negative excludes intersections, zero denotes tangency and positive admits two supporting intersections.
+        RealSign,
+    ),
 }
 
 impl BezierSelectedCircleFrame2 {
+    /// Return the retained policy for a selected normal or radial. A rational frame has no frame-level policy receipt.
     fn evidence_policy(&self) -> Option<CurveContext> {
         match self {
             Self::Rational(_) => None,
@@ -5994,6 +6055,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Check allocation identity within the same frame representation as a fast path for shared constructions.
     fn shares_storage(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Rational(first), Self::Rational(second)) => {
@@ -6025,6 +6087,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Borrow the one-root rational frame when the center and normal have that representation.
     fn rational(&self) -> Option<&BezierParallelAlgebraicCuspFrame2> {
         match self {
             Self::Rational(frame) => Some(frame),
@@ -6032,6 +6095,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Borrow the retained parallel and center parameter when they determine the unit normal.
     fn parallel_normal(&self) -> Option<&BezierSelectedParallelNormalFrameData2> {
         match self {
             Self::Rational(_) | Self::ChordNormal(_) | Self::SelectedRadial(_) => None,
@@ -6039,6 +6103,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Borrow the selected center and chord whose left normal supplies the radial.
     fn chord_normal(&self) -> Option<&BezierSelectedChordNormalFrameData2> {
         match self {
             Self::ChordNormal(frame) => Some(frame),
@@ -6046,6 +6111,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Borrow the contact parameter and normalization data for a frame authored on a circle pair.
     fn selected_radial(&self) -> Option<&BezierSelectedRadialFrameData2> {
         match self {
             Self::SelectedRadial(frame) => Some(frame),
@@ -6053,6 +6119,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Require the one-root representation for rational-image construction. Other frame families return a topology error.
     fn rational_required(&self) -> CurveResult<&BezierParallelAlgebraicCuspFrame2> {
         self.rational().ok_or_else(|| {
             CurveError::Topology(
@@ -6061,6 +6128,7 @@ impl BezierSelectedCircleFrame2 {
         })
     }
 
+    /// Read the center support’s signed parallel distance. Chord-normal and selected-radial frames use zero in this convention.
     fn center_parallel_distance(&self) -> Real {
         match self {
             Self::Rational(frame) => frame.center_parallel_distance(),
@@ -6069,6 +6137,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Borrow the underlying parallel when the frame retained one, including an optional rational-frame source.
     fn source_parallel(&self) -> Option<&BezierParallel2> {
         match self {
             Self::Rational(frame) => frame.data.parallel.as_ref(),
@@ -6077,6 +6146,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Transport rational and parallel-normal frames and retain the center parameter. Chord and radial frames require correlated transport through the shared cache.
     fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         match self {
             Self::Rational(frame) => Ok(Self::Rational(frame.transform_similarity(transform)?)),
@@ -6093,6 +6163,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// For a rational frame, add the signed distance times the normal numerators to the source numerators over the common denominator.
     fn point_numerators_at_parallel_distance(
         &self,
         distance: &Real,
@@ -6102,6 +6173,7 @@ impl BezierSelectedCircleFrame2 {
             .point_numerators_at_parallel_distance(distance))
     }
 
+    /// Construct the one-root rational image at the given signed normal distance, propagating frame or image construction errors.
     fn point_image_at_parallel_distance(
         &self,
         distance: &Real,
@@ -6111,6 +6183,7 @@ impl BezierSelectedCircleFrame2 {
             .point_image_at_parallel_distance(distance, policy)
     }
 
+    /// Attempt to certify one of the four axial unit normals on the rational frame. Other frame families decline this shortcut.
     fn certified_cardinal_normal(&self) -> CurveResult<Option<(i8, i8)>> {
         match self.rational() {
             Some(frame) => frame.certified_cardinal_normal(),
@@ -6118,6 +6191,7 @@ impl BezierSelectedCircleFrame2 {
         }
     }
 
+    /// Recognize a constant unit normal from rational-frame coefficient proportionality and its squared norm.
     fn represented_unit_normal(&self) -> CurveResult<Option<(Real, Real)>> {
         match self.rational() {
             Some(frame) => frame.represented_unit_normal(),
@@ -6126,6 +6200,7 @@ impl BezierSelectedCircleFrame2 {
     }
 }
 
+/// Endpoints map to zero and one. An interior contact needs its retained chart evidence.
 fn algebraic_cusp_semicircle_endpoint_parameter(
     location: BezierAlgebraicCuspSemicircleContactLocation2,
 ) -> Option<BezierAlgebraicCuspSemicircleParameter2> {

@@ -1210,6 +1210,12 @@ pub(crate) fn classification_after_work<T>(value: Classification<T>) -> Classifi
     }
 }
 
+/// Publish a value from a non-classifying proof only while its shared work scope
+/// permits completion. This also applies to an optional proof that found no witness.
+pub(crate) fn decided_after_work<T>(value: T) -> Classification<T> {
+    classification_after_work(Classification::Decided(value))
+}
+
 /// Keep the value of an optional geometric specialization or allow its fallback
 /// after an ordinary predicate decline. An explicit storage refusal or exhausted
 /// work scope terminates the caller, including when a cheap predicate decided.

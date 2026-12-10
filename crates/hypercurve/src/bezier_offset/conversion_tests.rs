@@ -34594,10 +34594,12 @@ fn unrelated_recursive_circle_centers_intersect_exactly() {
         let first = recursively_pair_radial_half(&policy).complementary_half();
         let second = recursively_pair_radial_rational_center_half(&policy);
         assert!(
-            first
-                .represented_common_source_center_tensor(&second, &policy)
-                .unwrap()
-                .is_none(),
+            matches!(
+                first
+                    .represented_common_source_center_tensor(&second, &policy)
+                    .unwrap(),
+                Classification::Decided(None)
+            ),
             "the unrelated-center regression must exercise the independent fallback",
         );
         for (left, right) in [(&first, &second), (&second, &first)] {
@@ -34661,6 +34663,8 @@ fn unrelated_recursive_circle_centers_intersect_exactly() {
     }
 }
 
+/// Quarter-radius halves meet at one contact halfway between their centers.
+/// Check its retained parameters and tangent signs under operand exchange and traversal reversal.
 #[test]
 fn represented_recursive_contact_centers_handle_exact_tangency() {
     let half = r!(1 / 2);
@@ -34698,13 +34702,77 @@ fn represented_recursive_contact_centers_handle_exact_tangency() {
             panic!("the parent circle must retain its quarter radius");
         };
         assert!(
-            parent
-                .represented_common_source_center_tensor(&nested, &policy)
-                .unwrap()
-                .is_none(),
+            matches!(
+                parent
+                    .represented_common_source_center_tensor(&nested, &policy)
+                    .unwrap(),
+                Classification::Decided(None)
+            ),
             "the nested tangency must exercise independent represented centers",
         );
 
+        // Both radii are 1/4 and their centers are 1/2 apart. The contact
+        // bisects the segment of centers. Exercise the authored proof directly
+        // before the intersection dispatcher has another proof available.
+        let Classification::Decided(Some(relation)) = parent
+            .represented_structural_center_relation(&nested, &policy)
+            .unwrap()
+        else {
+            panic!("the nested center retains the parent support");
+        };
+        let Classification::Decided(first_frame) =
+            parent.represented_circle_frame(&policy).unwrap()
+        else {
+            panic!("represented parent");
+        };
+        let Classification::Decided(second_frame) =
+            nested.represented_circle_frame(&policy).unwrap()
+        else {
+            panic!("represented child");
+        };
+        let recover = || {
+            parent
+                .represented_authored_tangent_parameters(
+                    &nested,
+                    &relation,
+                    &first_frame,
+                    &second_frame,
+                    &half,
+                )
+                .unwrap()
+        };
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                recover(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        if relation.direct_parameter_evidence
+            && relation
+                .pair_map
+                .represented_contact_data(&relation.pair_contact)
+                .is_some()
+        {
+            let Classification::Decided(Some(BezierRepresentedAuthoredTangent2::Contact {
+                parameters,
+                ..
+            })) = recover()
+            else {
+                panic!("a represented authored branch must supply both tangent parameters");
+            };
+            assert!(
+                parameters
+                    .iter()
+                    .all(|p| p.location == BezierAlgebraicCuspSemicircleContactLocation2::Interior)
+            );
+        } else {
+            // A recursive-field author can retain the exact contact without
+            // materializing the dot and cross used by the represented proof.
+            assert!(matches!(recover(), Classification::Decided(None)));
+        }
         let assert_tangent = |first: &BezierAlgebraicCuspSemicircle2,
                               second: &BezierAlgebraicCuspSemicircle2,
                               tangent_dot: RealSign| {
@@ -34822,10 +34890,12 @@ fn nonstructural_recursive_centers_handle_exact_tangency() {
             .complementary_half();
         let second = recursively_pair_radial_half(&policy);
         assert!(
-            first
-                .represented_structural_center_relation(&second, &policy)
-                .unwrap()
-                .is_none(),
+            matches!(
+                first
+                    .represented_structural_center_relation(&second, &policy)
+                    .unwrap(),
+                Classification::Decided(None)
+            ),
             "the equal-distance tangency must exercise the generic quotient path",
         );
         for (left, right) in [(&first, &second), (&second, &first)] {
@@ -34910,10 +34980,12 @@ fn independently_reencoded_recursive_parent_handles_exact_tangency() {
             panic!("the independently reencoded parent must retain its quarter radius");
         };
         assert!(
-            parent
-                .represented_structural_center_relation(&nested, &policy)
-                .unwrap()
-                .is_none(),
+            matches!(
+                parent
+                    .represented_structural_center_relation(&nested, &policy)
+                    .unwrap(),
+                Classification::Decided(None)
+            ),
             "independent parent authorship must not use frame identity",
         );
         for (first, second) in [(&parent, &nested), (&nested, &parent)] {
@@ -60615,6 +60687,105 @@ fn mapped_circle_cut_ray_retains_concentric_offsets_and_reversal() {
             )
             .unwrap(),
             Classification::Decided(if reverse { 1 } else { -1 })
+        );
+    }
+}
+
+/// A shared generated center at (0, -1) has a two-coordinate tensor base.
+/// A reached promotion limit must remain visible even for identical center evidence.
+#[test]
+fn represented_common_center_preserves_work_refusal_and_retries() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = recursively_pair_radial_rational_center_half(&policy);
+        let recover = || {
+            circle
+                .represented_common_source_center_tensor(&circle, &policy)
+                .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert!(matches!(
+                recover(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let Classification::Decided(Some(center)) = recover() else {
+            panic!("the fresh query must recover the shared center");
+        };
+        assert_eq!(center.sources.len(), 2);
+        for (coordinate, value) in center.sources.iter().zip([0, -1]) {
+            assert!(represented_roots_strictly_equal(
+                coordinate,
+                &AlgebraicRootRepresentation::from_exact_value(&Real::from(value))
+            ));
+        }
+    }
+}
+
+/// Reversed traversal selects exactly the same semicircle. The structural shortcut
+/// must preserve a denied refinement and a fresh query must recover the reversed overlap.
+#[test]
+fn semicircle_pair_preserves_work_refusal_on_coincident_supports() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let first = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
+        let other = first.reversed();
+        let intersect = || first.pair_intersections(&other, &policy).unwrap();
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                intersect(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
+            overlap,
+        )) = intersect()
+        else {
+            panic!("identical supports with reversed traversal must overlap");
+        };
+        assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed);
+    }
+}
+
+/// The same diameter endpoints can resolve an ordinary radial predicate decline.
+/// The fallback must preserve explicit storage and work refusals even for that diameter.
+#[test]
+fn coincident_diameter_fallback_keeps_resource_refusals() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
+        let recover = |reason| {
+            circle
+                .coincident_pair_from_endpoint_evidence(&circle, reason, &policy)
+                .unwrap()
+        };
+        for reason in [
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            assert!(
+                matches!(recover(reason), Classification::Uncertain(actual) if actual == reason)
+            );
+        }
+        let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
+            overlap,
+        )) = recover(UncertaintyReason::Predicate)
+        else {
+            panic!("equal endpoints certify the complete overlap");
+        };
+        assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
+        assert_eq!(
+            overlap.first_boundaries(),
+            [
+                BezierAlgebraicCuspSemicirclePairEndpoint2::FirstStart,
+                BezierAlgebraicCuspSemicirclePairEndpoint2::FirstEnd
+            ]
         );
     }
 }
