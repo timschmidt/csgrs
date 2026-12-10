@@ -1360,6 +1360,66 @@ fn tensor_image_closed_enclosure_keeps_the_selected_endpoint() {
     assert_selects(&value, &int(4));
 }
 
+/// The relation z = √2 + √3 + √5 + √7 owns the positive sum in (8, 9].
+/// Extending the output stride with 254 zero coefficients must preserve that
+/// selection. Replay the original result and test its isolator and conjugate.
+#[test]
+fn tensor_image_padding_keeps_the_selected_four_radical_sum() {
+    let radicands = [2, 3, 5, 7];
+    let sources = radicands.map(|n| root(&[-n, 0, 1], int(1), int(n)));
+    let expected = radicands
+        .into_iter()
+        .map(sqrt)
+        .fold(int(0), |sum, x| sum + x);
+    let mut compact = on_axis(5, 4, ints(&[0, 1]));
+    for axis in 0..4 {
+        compact = compact.subtract(&on_axis(5, axis, ints(&[0, 1]))).unwrap();
+    }
+    assert_eq!(compact.dimensions(), &[2; 5]);
+    let mut padded = vec![int(0); 16 * 256];
+    let (compact_rows, _) = compact.coefficients().as_chunks::<2>();
+    let (padded_rows, _) = padded.as_chunks_mut::<256>();
+    for (old, new) in compact_rows.iter().zip(padded_rows) {
+        new[..2].clone_from_slice(old);
+    }
+    let interval = IsolatedRootInterval {
+        lower: int(8),
+        upper: int(9),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    for relation in [compact, tensor(&[2, 2, 2, 2, 256], padded)] {
+        let report = represent_algebraic_tensor_image(&relation, &sources, &interval);
+        assert_eq!(report.status, AlgebraicTensorImageStatus::Transformed);
+        assert_eq!(report.elimination_count, 4);
+        assert_selects(&report.representation.unwrap(), &expected);
+    }
+}
+
+/// The roots of f(x) = x³ − 3x + 1 sum to zero. The roots in (−2, −1] and
+/// (0, 1] therefore sum to −2 cos(2π/9), the negative of the remaining root.
+/// Both f and f² must select that same root of z³ − 3z − 1 in (−2, −1].
+#[test]
+fn tensor_image_of_two_cubic_conjugates_keeps_the_vieta_sum() {
+    let relation = tensor(&[2, 2, 2], ints(&[0, 1, -1, 0, -1, 0, 0, 0]));
+    let interval = IsolatedRootInterval {
+        lower: int(-2),
+        upper: int(-1),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    let expected = int(-2) * q(2, 9).cos_pi();
+    for polynomial in [&[1, -3, 0, 1][..], &[1, -6, 9, 2, -6, 0, 1]] {
+        let left = root(polynomial, int(-2), int(-1));
+        let mut right = root(polynomial, int(0), int(1));
+        right.interval_index = 1;
+        let report = represent_algebraic_tensor_image(&relation, &[left, right], &interval);
+        assert_eq!(report.status, AlgebraicTensorImageStatus::Transformed);
+        assert_eq!(report.elimination_count, 2);
+        assert_selects_root_of(&report.representation.unwrap(), &expected, &[-1, -3, 0, 1]);
+    }
+}
+
 /// Linear and nonlinear eliminants obey the same witness and interval ownership
 /// rules when the image is a rational point.
 #[test]

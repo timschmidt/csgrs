@@ -1,15 +1,24 @@
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+//! Criterion workloads for Hypersolve analysis, replay, certification and elimination.
+//! Each fixture selects its own policy, resource settings and expected outcome.
+//! Some rows deliberately exercise failed predicates, invalid domains or limited isolation.
+
+use criterion::{BatchSize, Criterion};
 use hyperreal::{Rational, Real};
 use num::bigint::{BigInt, BigUint};
 
+/// Publish the shared benchmark catalog after an eligible timing run.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
+/// Measure discovery of common bivariate components and coordinate-axis factors.
 #[path = "support/components.rs"]
 mod components;
+/// Time linear lift construction in both elimination orders.
 #[path = "support/parameter_lifts.rs"]
 mod parameter_lifts;
+/// Check and time quadratic residual recognition on authored expressions.
 #[path = "support/quadratic_extraction.rs"]
 mod quadratic_extraction;
+use hypersolve::SketchConstraintKind;
 use hypersolve::{
     AlgebraicFiberDiagonalDeflationStatus, AlgebraicFiberPolynomialImageProjectionConfig,
     AlgebraicFiberPolynomialImageProjectionStatus, AlgebraicFiberProjectionStatus,
@@ -81,10 +90,12 @@ use hypersolve::{
     transform_algebraic_roots_binary,
 };
 
+/// Embed an integer coefficient into the exact rational scalar domain.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Construct 2⁻ᵉ exactly with a big-integer denominator for close-root fixtures.
 fn benchmark_dyadic(exponent: usize) -> Real {
     Real::new(
         Rational::from_bigint_fraction(BigInt::from(1_u8), BigUint::from(1_u8) << exponent)
@@ -92,6 +103,7 @@ fn benchmark_dyadic(exponent: usize) -> Real {
     )
 }
 
+/// Convolve two nonempty ascending-power coefficient lists, retaining trailing zeros.
 fn benchmark_polynomial_product(left: &[Real], right: &[Real]) -> Vec<Real> {
     let mut product = vec![Real::zero(); left.len() + right.len() - 1];
     for (left_power, left_coefficient) in left.iter().enumerate() {
@@ -103,6 +115,8 @@ fn benchmark_polynomial_product(left: &[Real], right: &[Real]) -> Vec<Real> {
     product
 }
 
+/// Build an exact positive pivot obscured by shared normal and contact expressions.
+/// The two unperturbed terms cancel in their difference, leaving 2⁻³⁰⁰⁰.
 fn exact_normal_positive() -> Real {
     let root_two = r(2).sqrt().unwrap();
     let root_two_over_pi = (root_two.clone() / Real::pi()).unwrap();
@@ -118,6 +132,8 @@ fn exact_normal_positive() -> Real {
     contact - domain + r(2).powi_i64(-3000).unwrap()
 }
 
+/// Select the positive root of x² − n in (1, n] for n in {2, 3, 5, 7}.
+/// The fixture seeds its validation record. The tensor consumer replays the evidence.
 fn selected_square_root(square: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: square as usize,
@@ -137,6 +153,8 @@ fn selected_square_root(square: i64) -> AlgebraicRootRepresentation {
     }
 }
 
+/// Select a conjugate of x³ − 3x + 1 using the supplied index and integer isolator.
+/// The negative and small positive branches share their polynomial and source symbol.
 fn selected_cubic_root(
     interval_index: usize,
     lower: i64,
@@ -160,6 +178,8 @@ fn selected_cubic_root(
     }
 }
 
+/// Keep the selected cubic interval while squaring its defining polynomial.
+/// The selected value stays fixed while its multiplicity doubles.
 fn selected_repeated_cubic_root(
     interval_index: usize,
     lower: i64,
@@ -178,10 +198,13 @@ fn selected_repeated_cubic_root(
     root
 }
 
+/// Build z − Σxᵢ with a linear output chart and degree one on every source axis.
 fn selected_sum_tensor(source_count: usize) -> DenseTensorPolynomial {
     selected_sum_tensor_with_output_dimension(source_count, 2)
 }
 
+/// Store z − Σxᵢ with the output exponent varying fastest. The output extent
+/// must be at least two. Extra coefficient slots hold exact zeros for the padding comparison.
 fn selected_sum_tensor_with_output_dimension(
     source_count: usize,
     output_dimension: usize,
@@ -204,6 +227,8 @@ fn selected_sum_tensor_with_output_dimension(
     DenseTensorPolynomial::try_new(dimensions, coefficients).unwrap()
 }
 
+/// Encode (x − y)(8z³ − 1). Distinct selected sources give real root 1/2,
+/// while coincident foreign conjugates make the entire z fiber vanish.
 fn opposite_conjugate_cubic_tensor() -> DenseTensorPolynomial {
     let dimensions = vec![2, 2, 4];
     let mut coefficients = vec![Real::zero(); dimensions.iter().product()];
@@ -213,6 +238,66 @@ fn opposite_conjugate_cubic_tensor() -> DenseTensorPolynomial {
     DenseTensorPolynomial::try_new(dimensions, coefficients).unwrap()
 }
 
+/// Require a complete represented image with all source axes eliminated before timing
+/// the same construction. The caller supplies the interval owning the intended sum.
+fn bench_selected_image(
+    c: &mut Criterion,
+    name: &str,
+    relation: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    interval: &IsolatedRootInterval,
+) {
+    let evaluate = || represent_algebraic_tensor_image(relation, sources, interval);
+    let report = evaluate();
+    assert_eq!(
+        report.status,
+        hypersolve::AlgebraicTensorImageStatus::Transformed,
+        "{name}"
+    );
+    assert_eq!(report.elimination_count, sources.len(), "{name}");
+    assert!(
+        report
+            .representation
+            .as_ref()
+            .is_some_and(AlgebraicRootRepresentation::has_valid_local_evidence),
+        "{name}"
+    );
+    c.bench_function(name, |b| b.iter(evaluate));
+}
+
+/// Check that the tagged projection yields a nonconstant polynomial vanishing at
+/// the selected real fiber root 1/2. Only construction is inside the timing loop.
+fn bench_tagged_half(
+    c: &mut Criterion,
+    name: &str,
+    relation: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) {
+    let evaluate = || project_selected_tensor_fiber_via_tagged_norm(relation, sources);
+    let report = evaluate();
+    assert_eq!(
+        report.status,
+        AlgebraicFiberProjectionStatus::Constructed,
+        "{name}"
+    );
+    assert!(
+        report
+            .coefficients
+            .iter()
+            .skip(1)
+            .any(|c| c.exact_rational_ref().is_some_and(|q| !q.is_zero())),
+        "{name}"
+    );
+    let half = Real::new(Rational::fraction(1, 2).unwrap());
+    assert_eq!(
+        Real::eval_poly(&report.coefficients, &half),
+        Real::zero(),
+        "{name}"
+    );
+    c.bench_function(name, |b| b.iter(evaluate));
+}
+
+/// Bind x = 2 and repeat the same satisfied affine equality with successive positive integer scales.
 fn affine_problem(row_count: usize) -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
@@ -226,6 +311,7 @@ fn affine_problem(row_count: usize) -> Problem {
     problem
 }
 
+/// Start the two-equation system x + y = 5, x − y = 1 at (2, 2). Its unique root is (3, 2).
 fn affine_krawczyk_problem() -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
@@ -243,6 +329,8 @@ fn affine_krawczyk_problem() -> Problem {
     problem
 }
 
+/// Encode y = x + 3 and z = x − 2, then add differently weighted y/z rows
+/// for affine elimination from the initial all-zero assignment.
 fn substitution_elimination_problem(row_count: usize) -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
@@ -269,6 +357,7 @@ fn substitution_elimination_problem(row_count: usize) -> Problem {
     problem
 }
 
+/// Start x at 3 and add positive multiples of (x − 1)² as repeated-root constraints.
 fn univariate_quadratic_problem(row_count: usize) -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
@@ -284,6 +373,7 @@ fn univariate_quadratic_problem(row_count: usize) -> Problem {
     problem
 }
 
+/// Start at x = 1 and constrain x² = 2 for the two irrational solution branches.
 fn sqrt_two_quadratic_problem() -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
@@ -295,6 +385,7 @@ fn sqrt_two_quadratic_problem() -> Problem {
     problem
 }
 
+/// Bind (x, y) to (3, 5) and vary the coefficients of xy, x², y and the constant across rows.
 fn multivariate_quadratic_problem(row_count: usize) -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
@@ -313,6 +404,8 @@ fn multivariate_quadratic_problem(row_count: usize) -> Problem {
     problem
 }
 
+/// Bind (x, y) to (9, 3). Each scaled row mixes valid square-root, log and acosh
+/// inputs with out-of-domain acos(3) and atanh(3) for domain diagnosis.
 fn domain_problem(row_count: usize) -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
@@ -334,6 +427,8 @@ fn domain_problem(row_count: usize) -> Problem {
     problem
 }
 
+/// Repeat a 3–4–5 displacement with matching point distance and circle incidence.
+/// The line also carries an unsatisfied horizontal constraint for diagnostic workloads.
 fn sketch_problem(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -364,6 +459,7 @@ fn sketch_problem(row_count: usize) -> hypersolve::SketchSolveProblem {
     sketch
 }
 
+/// Place a (3, 4) radius vector inside each counterclockwise minor quarter-circle of radius five.
 fn sketch_problem_with_point_on_arcs(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -405,6 +501,8 @@ fn sketch_problem_with_point_on_lines(row_count: usize) -> hypersolve::SketchSol
     sketch
 }
 
+/// Attach millimetre units, tolerance one and labels to base-sketch parameters.
+/// Label each source constraint with the fixture’s lossy adapter provenance.
 fn sketch_problem_with_metadata(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = sketch_problem(row_count);
     for index in 0..sketch.parameters().len() {
@@ -433,6 +531,8 @@ fn sketch_problem_with_metadata(row_count: usize) -> hypersolve::SketchSolveProb
     sketch
 }
 
+/// Pair each indexed scalar with bounds from −1 to row count plus one and a
+/// unit-weight stay objective at its initial value.
 fn sketch_problem_with_ranges(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -455,6 +555,7 @@ fn sketch_problem_with_ranges(row_count: usize) -> hypersolve::SketchSolveProble
     sketch
 }
 
+/// Place each 3–4–5 point displacement inside a [4, 6] clearance window.
 fn sketch_problem_with_distance_ranges(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -472,6 +573,7 @@ fn sketch_problem_with_distance_ranges(row_count: usize) -> hypersolve::SketchSo
     sketch
 }
 
+/// Pair two differently oriented five-unit lines and two circles of radius five per row.
 fn sketch_problem_with_equal_length_and_radius(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -502,6 +604,7 @@ fn sketch_problem_with_equal_length_and_radius(row_count: usize) -> hypersolve::
     sketch
 }
 
+/// Give each circle and quarter-circle arc the same center and radius five.
 fn sketch_problem_with_concentric_relations(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -523,6 +626,7 @@ fn sketch_problem_with_concentric_relations(row_count: usize) -> hypersolve::Ske
     sketch
 }
 
+/// Project each spatial point onto its arc center using a shared XY workplane.
 fn sketch_problem_with_projected_point_concentric_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -560,6 +664,8 @@ fn sketch_problem_with_projected_point_concentric_relations(
     sketch
 }
 
+/// Compare a spatial segment’s five-unit XY projection to a planar arc radius.
+/// Its endpoints differ by eight units in height.
 fn sketch_problem_with_projected_line_radius_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -595,6 +701,8 @@ fn sketch_problem_with_projected_line_radius_relations(
     sketch
 }
 
+/// Compare the five-unit projected distance between spatial points at different heights
+/// to the radius of a quarter-circle on the XY workplane.
 fn sketch_problem_with_projected_point_radius_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -635,6 +743,8 @@ fn sketch_problem_with_projected_point_radius_relations(
     sketch
 }
 
+/// Project a point and a tilted line onto XY. Their perpendicular separation
+/// is three units, equal to the radius of the reference arc.
 fn sketch_problem_with_projected_point_line_radius_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -703,6 +813,8 @@ fn sketch_problem_with_projected_point_line_radius_relations(
     sketch
 }
 
+/// Pair lines of lengths ten and five at ratio two to one, then constrain a third
+/// point to lie three units from the horizontal support through their starts.
 fn sketch_problem_with_length_ratio_and_point_line(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -737,6 +849,7 @@ fn sketch_problem_with_length_ratio_and_point_line(
     sketch
 }
 
+/// Constrain two collinear segments from a common start to differ by 7 − 4 = 3 units.
 fn sketch_problem_with_length_differences(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -758,6 +871,7 @@ fn sketch_problem_with_length_differences(row_count: usize) -> hypersolve::Sketc
     sketch
 }
 
+/// Match a horizontal segment of length πr to a semicircle, cycling radii from one to five.
 fn sketch_problem_with_line_arc_lengths(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -791,6 +905,7 @@ fn sketch_problem_with_line_arc_lengths(row_count: usize) -> hypersolve::SketchS
     sketch
 }
 
+/// Select the clockwise major arc from east to north and compare its length to 3πr/2.
 fn sketch_problem_with_line_arc_sweep_lengths(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let three_halves = Real::new(Rational::fraction(3, 2).unwrap());
@@ -826,6 +941,8 @@ fn sketch_problem_with_line_arc_sweep_lengths(row_count: usize) -> hypersolve::S
     sketch
 }
 
+/// Compare the XY span of a line whose endpoints differ in height to the
+/// clockwise major arc length 3πr/2.
 fn sketch_problem_with_projected_line_arc_sweep_lengths(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -873,6 +990,8 @@ fn sketch_problem_with_projected_line_arc_sweep_lengths(
     sketch
 }
 
+/// Match a three-unit segment to one perpendicular point-line separation and
+/// compare that separation with another three-unit separation.
 fn sketch_problem_with_equal_point_line_distances(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -911,6 +1030,8 @@ fn sketch_problem_with_equal_point_line_distances(
     sketch
 }
 
+/// Constrain two displaced horizontal lines to be parallel and a vertical line
+/// to be perpendicular to the first.
 fn sketch_problem_with_line_orientation_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -942,6 +1063,8 @@ fn sketch_problem_with_line_orientation_relations(
     sketch
 }
 
+/// Compare angles between horizontal and (3, 4) directions and a translated
+/// pair whose direction vectors are doubled.
 fn sketch_problem_with_equal_angle_relations(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -970,6 +1093,7 @@ fn sketch_problem_with_equal_angle_relations(row_count: usize) -> hypersolve::Sk
     sketch
 }
 
+/// Compare signed turns from the positive horizontal direction to slopes 4/3 at two scales.
 fn sketch_problem_with_oriented_angle_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1000,6 +1124,8 @@ fn sketch_problem_with_oriented_angle_relations(
     sketch
 }
 
+/// Use four spatial lines through a common point. Their XY directions form equal oriented angles
+/// even as the endpoints vary in height.
 fn sketch_problem_with_projected_oriented_angle_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1051,6 +1177,8 @@ fn sketch_problem_with_projected_oriented_angle_relations(
     sketch
 }
 
+/// Register parallel, perpendicular and same-direction constraints on the XY projections of three
+/// spatial lines per index.
 fn sketch_problem_with_projected_line_orientation_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1098,6 +1226,8 @@ fn sketch_problem_with_projected_line_orientation_relations(
     sketch
 }
 
+/// Constrain the indexed point (i, i+1) to bisect a diagonal segment with endpoint offsets of ±(2,
+/// 2).
 fn sketch_problem_with_midpoint_relations(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -1116,6 +1246,8 @@ fn sketch_problem_with_midpoint_relations(row_count: usize) -> hypersolve::Sketc
     sketch
 }
 
+/// Pair points across horizontal and vertical axes with nonzero displacements in the reflected
+/// coordinate.
 fn sketch_problem_with_axis_symmetry_relations(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -1142,6 +1274,8 @@ fn sketch_problem_with_axis_symmetry_relations(row_count: usize) -> hypersolve::
     sketch
 }
 
+/// Lower a reflection constraint on a line directed along (3, 4). The point difference is
+/// perpendicular to the line, but their midpoint lies off its support.
 fn sketch_problem_with_line_symmetry_relations(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -1162,6 +1296,8 @@ fn sketch_problem_with_line_symmetry_relations(row_count: usize) -> hypersolve::
     sketch
 }
 
+/// Project the oblique reflection fixture onto XY, where the point difference is normal to the
+/// axis and the midpoint is off-axis. Lowering constructs its residuals.
 fn sketch_problem_with_projected_line_symmetry_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1212,6 +1348,7 @@ fn sketch_problem_with_projected_line_symmetry_relations(
     sketch
 }
 
+/// Compare directions (3, 1) and (6, 2) on displaced line segments.
 fn sketch_problem_with_same_direction_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1234,6 +1371,7 @@ fn sketch_problem_with_same_direction_relations(
     sketch
 }
 
+/// Use displaced segments directed along (3, 4) and (6, 8) for the tangent-direction constraint.
 fn sketch_problem_with_tangent_same_direction_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1257,6 +1395,8 @@ fn sketch_problem_with_tangent_same_direction_relations(
     sketch
 }
 
+/// Join the starts of a radius-five arc and an upward line at the arc’s eastern point with
+/// counterclockwise orientation.
 fn sketch_problem_with_arc_line_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1284,6 +1424,8 @@ fn sketch_problem_with_arc_line_tangent_relations(
     sketch
 }
 
+/// Project a spatial line into the arc workplane. Its start meets the eastern arc endpoint with an
+/// upward projected tangent.
 fn sketch_problem_with_projected_arc_line_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1332,6 +1474,8 @@ fn sketch_problem_with_projected_arc_line_tangent_relations(
     sketch
 }
 
+/// Project four spatial controls onto a vertical cubic. Its tangent at zero points
+/// counterclockwise along the radius-five arc at its start.
 fn sketch_problem_with_projected_arc_cubic_curve_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1372,6 +1516,8 @@ fn sketch_problem_with_projected_arc_cubic_curve_tangent_relations(
     sketch
 }
 
+/// Build a spatial cubic whose XY jet at zero matches the signed curvature of a counterclockwise
+/// radius-five arc. Heights vary independently.
 fn sketch_problem_with_projected_arc_cubic_curve_second_order_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1417,6 +1563,8 @@ fn sketch_problem_with_projected_arc_cubic_curve_second_order_relations(
     sketch
 }
 
+/// Join two radius-five arcs at their starts, with centers ten units apart and radii directed
+/// oppositely at the contact.
 fn sketch_problem_with_arc_arc_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1458,6 +1606,8 @@ fn sketch_problem_with_arc_arc_tangent_relations(
     sketch
 }
 
+/// Select external tangency for circles of radii five and three whose centers are eight units
+/// apart.
 fn sketch_problem_with_circle_circle_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1490,6 +1640,8 @@ fn sketch_problem_with_circle_circle_tangent_relations(
     sketch
 }
 
+/// At cubic parameter zero, compare the upward derivative of collinear controls with the
+/// counterclockwise tangent at the arc’s eastern endpoint.
 fn sketch_problem_with_arc_cubic_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1520,6 +1672,8 @@ fn sketch_problem_with_arc_cubic_tangent_relations(
     sketch
 }
 
+/// Place the first cubic control at the arc start and choose the next two so the upward tangent
+/// has signed curvature 1/5 there.
 fn sketch_problem_with_arc_cubic_second_order_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1550,6 +1704,8 @@ fn sketch_problem_with_arc_cubic_second_order_relations(
     sketch
 }
 
+/// Bind the parameter to one and place the incidence point at the last control of a diagonal
+/// planar cubic.
 fn sketch_problem_with_point_on_cubic_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1574,6 +1730,8 @@ fn sketch_problem_with_point_on_cubic_relations(
     sketch
 }
 
+/// Project a spatial point through a translated workplane onto the endpoint of a planar cubic at
+/// parameter one.
 fn sketch_problem_with_projected_point_on_cubic_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1607,6 +1765,8 @@ fn sketch_problem_with_projected_point_on_cubic_relations(
     sketch
 }
 
+/// Place the spatial query point above the last spatial cubic control in XY. Compare their
+/// projections at parameter one.
 fn sketch_problem_with_projected_point_on_cubic_curve_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1660,6 +1820,8 @@ fn sketch_problem_with_projected_point_on_cubic_curve_relations(
     sketch
 }
 
+/// Continue a planar cubic whose controls advance by (1, 2) with a line starting at its last
+/// control.
 fn sketch_problem_with_cubic_line_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1687,6 +1849,8 @@ fn sketch_problem_with_cubic_line_tangent_relations(
     sketch
 }
 
+/// Match a planar cubic at parameter one to the projected start and direction of a tilted spatial
+/// line on a translated workplane.
 fn sketch_problem_with_projected_cubic_line_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1732,6 +1896,8 @@ fn sketch_problem_with_projected_cubic_line_tangent_relations(
     sketch
 }
 
+/// Project both the spatial cubic and line onto the translated workplane. Their projected
+/// endpoints meet with direction (1, 2).
 fn sketch_problem_with_projected_cubic_curve_line_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1797,6 +1963,8 @@ fn sketch_problem_with_projected_cubic_curve_line_tangent_relations(
     sketch
 }
 
+/// Join two spatial cubics in projection at parameters one and zero. The second projected control
+/// spacing doubles, preserving tangent direction.
 fn sketch_problem_with_projected_cubic_curve_cubic_curve_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1871,6 +2039,8 @@ fn sketch_problem_with_projected_cubic_curve_cubic_curve_tangent_relations(
     sketch
 }
 
+/// Join spatial cubics at their shared control. Equal projected control steps yield equal first
+/// derivatives and zero second derivatives at the join.
 fn sketch_problem_with_projected_cubic_curve_cubic_curve_c2_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1939,6 +2109,8 @@ fn sketch_problem_with_projected_cubic_curve_cubic_curve_c2_relations(
     sketch
 }
 
+/// Join two curved spatial cubics whose projected endpoint tangents and signed curvatures agree at
+/// parameters one and zero.
 fn sketch_problem_with_projected_cubic_curve_cubic_curve_g2_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -1997,6 +2169,8 @@ fn sketch_problem_with_projected_cubic_curve_cubic_curve_g2_relations(
     sketch
 }
 
+/// Use collinear cubic controls advancing by (1, 2) to constrain the outgoing tangent at one to
+/// the incoming tangent at zero.
 fn sketch_problem_with_cubic_cubic_tangent_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2026,6 +2200,8 @@ fn sketch_problem_with_cubic_cubic_tangent_relations(
     sketch
 }
 
+/// Use two uniformly parameterized straight cubics to exercise equality of position and both
+/// endpoint derivatives through second order.
 fn sketch_problem_with_cubic_cubic_c2_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2055,6 +2231,8 @@ fn sketch_problem_with_cubic_cubic_c2_relations(
     sketch
 }
 
+/// Join two regular straight cubics with the same directed tangent and zero curvature at the
+/// shared endpoint.
 fn sketch_problem_with_cubic_cubic_g2_relations(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2084,6 +2262,8 @@ fn sketch_problem_with_cubic_cubic_g2_relations(
     sketch
 }
 
+/// Chain successive integers starting at zero with a nondecreasing constraint on each neighboring
+/// pair.
 fn sketch_problem_with_parameter_orderings(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let mut previous = sketch.add_parameter("order0", r(0));
@@ -2100,6 +2280,7 @@ fn sketch_problem_with_parameter_orderings(row_count: usize) -> hypersolve::Sket
     sketch
 }
 
+/// Separate successive scalar values by two units and request a minimum margin of one.
 fn sketch_problem_with_parameter_margins(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let mut previous = sketch.add_parameter("margin0", r(0));
@@ -2117,6 +2298,8 @@ fn sketch_problem_with_parameter_margins(row_count: usize) -> hypersolve::Sketch
     sketch
 }
 
+/// Declare each positive integer parameter both positive and bounded between zero and the row
+/// count plus one.
 fn sketch_problem_with_parameter_domains(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -2133,6 +2316,8 @@ fn sketch_problem_with_parameter_domains(row_count: usize) -> hypersolve::Sketch
     sketch
 }
 
+/// Combine ordinary unit lines and positive radii with arcs whose start equals their center and
+/// workplanes built from 2D entities for preflight.
 fn sketch_problem_with_degeneracy_checks(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -2148,6 +2333,8 @@ fn sketch_problem_with_degeneracy_checks(row_count: usize) -> hypersolve::Sketch
     sketch
 }
 
+/// Return the sketch, its identity-oriented frame at (10, 20, 30), and UV point handles in index
+/// order for the lift workload.
 fn sketch_problem_with_workplane_lifts(
     row_count: usize,
 ) -> (
@@ -2171,6 +2358,8 @@ fn sketch_problem_with_workplane_lifts(
     (sketch, workplane, points)
 }
 
+/// Constrain two points with a large height difference to a five-unit distance in the XY
+/// workplane.
 fn sketch_problem_with_projected_distances(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let origin = sketch.add_point3d("project.origin", r(0), r(0), r(0));
@@ -2193,6 +2382,7 @@ fn sketch_problem_with_projected_distances(row_count: usize) -> hypersolve::Sket
     sketch
 }
 
+/// Bound the five-unit XY displacement of each spatial point pair between four and six.
 fn sketch_problem_with_projected_distance_ranges(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2217,6 +2407,7 @@ fn sketch_problem_with_projected_distance_ranges(
     sketch
 }
 
+/// Compare two spatial point pairs whose projected displacements both equal (3, 4).
 fn sketch_problem_with_projected_equal_point_distances(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2243,6 +2434,8 @@ fn sketch_problem_with_projected_equal_point_distances(
     sketch
 }
 
+/// Constrain a point’s projected perpendicular distance to a horizontal XY line to three,
+/// independently of the endpoint heights.
 fn sketch_problem_with_projected_point_line_distances(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2269,6 +2462,7 @@ fn sketch_problem_with_projected_point_line_distances(
     sketch
 }
 
+/// Project a spatial point onto the east side of a radius-five circle in a translated workplane.
 fn sketch_problem_with_projected_point_on_circles(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2298,6 +2492,8 @@ fn sketch_problem_with_projected_point_on_circles(
     sketch
 }
 
+/// Project a spatial segment onto a horizontal tangent five units above the circle center in a
+/// translated workplane.
 fn sketch_problem_with_projected_line_circle_tangencies(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2324,6 +2520,8 @@ fn sketch_problem_with_projected_line_circle_tangencies(
     sketch
 }
 
+/// Project a point to the (3, 4) radius vector of a counterclockwise minor quarter-arc on a
+/// translated plane.
 fn sketch_problem_with_projected_point_on_arcs(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let origin = sketch.add_point3d("project-arc.origin", r(1), r(2), r(3));
@@ -2375,6 +2573,7 @@ fn sketch_problem_with_projected_point_on_lines(
     sketch
 }
 
+/// Constrain a three-unit XY point-to-line separation between bounds two and four.
 fn sketch_problem_with_projected_point_line_distance_ranges(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2402,6 +2601,8 @@ fn sketch_problem_with_projected_point_line_distance_ranges(
     sketch
 }
 
+/// Compare a projected (3, 4) segment with a horizontal segment of length five, using distinct
+/// heights at their endpoints.
 fn sketch_problem_with_projected_equal_lengths(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let origin = sketch.add_point3d("project-length.origin", r(0), r(0), r(0));
@@ -2426,6 +2627,7 @@ fn sketch_problem_with_projected_equal_lengths(row_count: usize) -> hypersolve::
     sketch
 }
 
+/// Give a spatial segment with five-unit projected length the allowed range [4, 6].
 fn sketch_problem_with_projected_line_length_ranges(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2450,6 +2652,8 @@ fn sketch_problem_with_projected_line_length_ranges(
     sketch
 }
 
+/// Require the projected lengths of two spatial segments to have ratio two to one using
+/// displacements (6, 8) and (3, 4).
 fn sketch_problem_with_projected_length_ratios(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let origin = sketch.add_point3d("project-ratio.origin", r(0), r(0), r(0));
@@ -2476,6 +2680,8 @@ fn sketch_problem_with_projected_length_ratios(row_count: usize) -> hypersolve::
     sketch
 }
 
+/// Constrain the projected distances of two spatial point pairs, ten and five, to the ratio two to
+/// one.
 fn sketch_problem_with_projected_point_distance_ratios(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2502,6 +2708,8 @@ fn sketch_problem_with_projected_point_distance_ratios(
     sketch
 }
 
+/// Constrain the difference of two projected horizontal segment lengths, ten and five, to a
+/// five-unit distance entity.
 fn sketch_problem_with_projected_length_differences(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2530,6 +2738,8 @@ fn sketch_problem_with_projected_length_differences(
     sketch
 }
 
+/// Request a five-unit difference between projected distances of two point pairs with unequal
+/// heights.
 fn sketch_problem_with_projected_point_distance_differences(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2556,6 +2766,8 @@ fn sketch_problem_with_projected_point_distance_differences(
     sketch
 }
 
+/// Match a projected horizontal segment of length five with the perpendicular distance from a
+/// point to another projected line.
 fn sketch_problem_with_projected_length_point_line_distances(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2585,6 +2797,8 @@ fn sketch_problem_with_projected_length_point_line_distances(
     sketch
 }
 
+/// Compare a five-unit projected point-pair distance with the projected point-to-line clearance of
+/// another point.
 fn sketch_problem_with_projected_point_distance_point_line_distances(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2614,6 +2828,8 @@ fn sketch_problem_with_projected_point_distance_point_line_distances(
     sketch
 }
 
+/// Give two spatial points five-unit perpendicular clearances from their respective projected
+/// horizontal lines.
 fn sketch_problem_with_projected_equal_point_line_distances(
     row_count: usize,
 ) -> hypersolve::SketchSolveProblem {
@@ -2644,6 +2860,8 @@ fn sketch_problem_with_projected_equal_point_line_distances(
     sketch
 }
 
+/// Pair spatial points with identical XY coordinates and opposite signed heights above the same
+/// workplane.
 fn sketch_problem_with_workplane_symmetry(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     let origin = sketch.add_point3d("sym.origin", r(0), r(0), r(0));
@@ -2665,6 +2883,8 @@ fn sketch_problem_with_workplane_symmetry(row_count: usize) -> hypersolve::Sketc
     sketch
 }
 
+/// Request unit normal, positive radius, regular line and nondegenerate arc checks. The arc starts
+/// at its center, exercising a failed domain.
 fn sketch_problem_with_entity_domains(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -2687,6 +2907,8 @@ fn sketch_problem_with_entity_domains(row_count: usize) -> hypersolve::SketchSol
     sketch
 }
 
+/// Accumulate sin(0), cos(0), √i, logs of one and inverse functions at exact zero or unit inputs
+/// for i from one through the row count.
 fn unary_endpoint_expression(row_count: usize) -> Expr {
     let mut expression = Expr::zero();
     for index in 1..=row_count {
@@ -2704,6 +2926,48 @@ fn unary_endpoint_expression(row_count: usize) -> Expr {
     expression
 }
 
+/// Select the indexed constraints for each residual workload in source order. Check the
+/// handle and generated forms before timing extraction, and consume each complete report.
+/// Generation alone makes no claim about satisfaction at the fixture coordinates.
+fn bench_residual_forms(
+    c: &mut Criterion,
+    name: &str,
+    sketch: &hypersolve::SketchSolveProblem,
+    expected_count: usize,
+    includes: fn(&SketchConstraintKind) -> bool,
+) {
+    let handles: Vec<_> = sketch
+        .constraints()
+        .iter()
+        .filter(|constraint| includes(&constraint.kind))
+        .map(|constraint| constraint.handle)
+        .collect();
+    assert_eq!(handles.len(), expected_count, "{name}: fixture count");
+    for handle in &handles {
+        let report = sketch.residual_forms_for_constraint(*handle);
+        assert_eq!(report.constraint, *handle, "{name}");
+        assert_eq!(
+            report.status,
+            hypersolve::SketchResidualFormsStatus::Generated,
+            "{name}"
+        );
+        assert!(
+            !report.forms.is_empty(),
+            "{name}: missing residual expressions"
+        );
+    }
+    c.bench_function(name, |b| {
+        b.iter(|| {
+            for handle in &handles {
+                std::hint::black_box(sketch.residual_forms_for_constraint(*handle));
+            }
+        })
+    });
+}
+
+/// Register the prepared sketch, scalar, linear system, root, fiber, curve and tensor workloads.
+/// Each row measures the operation named in its Criterion identifier. Domain diagnosis and bounded
+/// failures have their own workloads.
 fn certification(c: &mut Criterion) {
     components::benchmarks(c);
     parameter_lifts::benchmarks(c);
@@ -3054,1110 +3318,560 @@ fn certification(c: &mut Criterion) {
     c.bench_function("sketch_construction_certificate", |b| {
         b.iter(|| certify_sketch_construction(&sketch))
     });
-    let form_handles = sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+    bench_residual_forms(c, "sketch_distance_residual_forms", &sketch, 16, |kind| {
+        matches!(kind, SketchConstraintKind::PointPointDistance { .. })
+    });
+    bench_residual_forms(
+        c,
+        "sketch_concentric_residual_forms",
+        &concentric_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::Concentric2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_concentric_residual_forms",
+        &projected_point_concentric_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedPointConcentric3 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_line_radius_residual_forms",
+        &projected_line_radius_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::PointPointDistance { .. }
+                kind,
+                SketchConstraintKind::ProjectedLineRadiusEquality3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_distance_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &form_handles {
-                let _ = sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let concentric_form_handles = concentric_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_radius_residual_forms",
+        &projected_point_radius_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::Concentric2 { .. }
+                kind,
+                SketchConstraintKind::ProjectedPointRadiusEquality3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_concentric_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &concentric_form_handles {
-                let _ = concentric_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_concentric_form_handles = projected_point_concentric_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_line_radius_residual_forms",
+        &projected_point_line_radius_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointConcentric3 { .. }
+                kind,
+                SketchConstraintKind::ProjectedPointLineRadiusEquality3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_concentric_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_point_concentric_form_handles {
-                let _ = projected_point_concentric_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_line_radius_form_handles = projected_line_radius_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedLineRadiusEquality3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_line_radius_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_line_radius_form_handles {
-                let _ = projected_line_radius_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_radius_form_handles = projected_point_radius_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointRadiusEquality3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_radius_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_point_radius_form_handles {
-                let _ = projected_point_radius_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_line_radius_form_handles = projected_point_line_radius_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointLineRadiusEquality3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_line_radius_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_point_line_radius_form_handles {
-                let _ = projected_point_line_radius_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let line_arc_form_handles = line_arc_length_sketch
-        .constraints()
-        .iter()
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_line_arc_length_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &line_arc_form_handles {
-                let _ = line_arc_length_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let line_arc_sweep_form_handles = line_arc_sweep_length_sketch
-        .constraints()
-        .iter()
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_line_arc_sweep_length_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &line_arc_sweep_form_handles {
-                let _ = line_arc_sweep_length_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_line_arc_sweep_form_handles = projected_line_arc_sweep_length_sketch
-        .constraints()
-        .iter()
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function(
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_line_arc_length_residual_forms",
+        &line_arc_length_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::EqualLineArcLength2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_line_arc_sweep_length_residual_forms",
+        &line_arc_sweep_length_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::EqualLineArcSweepLength2 { .. }),
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_line_arc_sweep_length_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_line_arc_sweep_form_handles {
-                    let _ = projected_line_arc_sweep_length_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_line_arc_sweep_length_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedEqualLineArcSweepLength3 { .. }
+            )
         },
     );
-    let circle_form_handles = sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::PointOnCircle { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_circle_incidence_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &circle_form_handles {
-                let _ = sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let point_on_arc_form_handles = point_on_arc_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::PointOnArc2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_point_on_arc_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &point_on_arc_form_handles {
-                let _ = point_on_arc_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let point_on_line_form_handles = point_on_line_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::PointOnLine2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_point_on_line_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &point_on_line_form_handles {
-                let _ = point_on_line_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let cubic_form_handles = point_on_cubic_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::PointOnCubic2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_point_on_cubic_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &cubic_form_handles {
-                let _ = point_on_cubic_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_cubic_form_handles = projected_point_on_cubic_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointOnCubic3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_on_cubic_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_cubic_form_handles {
-                let _ = projected_point_on_cubic_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_cubic_curve_form_handles = projected_point_on_cubic_curve_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointOnCubicCurve3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
+        "sketch_circle_incidence_residual_forms",
+        &sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::PointOnCircle { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_point_on_arc_residual_forms",
+        &point_on_arc_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::PointOnArc2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_point_on_line_residual_forms",
+        &point_on_line_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::PointOnLine2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_point_on_cubic_residual_forms",
+        &point_on_cubic_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::PointOnCubic2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_on_cubic_residual_forms",
+        &projected_point_on_cubic_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedPointOnCubic3 { .. }),
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_point_on_cubic_curve_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_cubic_curve_form_handles {
-                    let _ = projected_point_on_cubic_curve_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_point_on_cubic_curve_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedPointOnCubicCurve3 { .. }
+            )
         },
     );
-    let cubic_tangent_form_handles = cubic_line_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+    bench_residual_forms(
+        c,
+        "sketch_cubic_line_tangent_residual_forms",
+        &cubic_line_tangent_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::CubicLineTangent2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_cubic_line_tangent_residual_forms",
+        &projected_cubic_line_tangent_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::CubicLineTangent2 { .. }
+                kind,
+                SketchConstraintKind::ProjectedCubicLineTangent3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_cubic_line_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &cubic_tangent_form_handles {
-                let _ = cubic_line_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_cubic_tangent_form_handles = projected_cubic_line_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedCubicLineTangent3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_cubic_line_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_cubic_tangent_form_handles {
-                let _ = projected_cubic_line_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_cubic_curve_tangent_form_handles = projected_cubic_curve_line_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedCubicCurveLineTangent3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function(
+        },
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_cubic_curve_line_tangent_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_cubic_curve_tangent_form_handles {
-                    let _ = projected_cubic_curve_line_tangent_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_cubic_curve_line_tangent_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedCubicCurveLineTangent3 { .. }
+            )
         },
     );
-    let projected_cubic_curve_cubic_curve_tangent_form_handles =
-        projected_cubic_curve_cubic_curve_tangent_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedCubicCurveCubicCurveTangent3 { .. }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
         "sketch_projected_cubic_curve_cubic_curve_tangent_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_cubic_curve_cubic_curve_tangent_form_handles {
-                    let _ = projected_cubic_curve_cubic_curve_tangent_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_cubic_curve_cubic_curve_tangent_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedCubicCurveCubicCurveTangent3 { .. }
+            )
         },
     );
-    let projected_cubic_curve_cubic_curve_c2_form_handles =
-        projected_cubic_curve_cubic_curve_c2_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedCubicCurveCubicCurveC2Continuity3 {
-                        ..
-                    }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
         "sketch_projected_cubic_curve_cubic_curve_c2_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_cubic_curve_cubic_curve_c2_form_handles {
-                    let _ = projected_cubic_curve_cubic_curve_c2_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_cubic_curve_cubic_curve_c2_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedCubicCurveCubicCurveC2Continuity3 { .. }
+            )
         },
     );
-    let projected_cubic_curve_cubic_curve_g2_form_handles =
-        projected_cubic_curve_cubic_curve_g2_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedCubicCurveCubicCurveG2Continuity3 {
-                        ..
-                    }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
         "sketch_projected_cubic_curve_cubic_curve_g2_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_cubic_curve_cubic_curve_g2_form_handles {
-                    let _ = projected_cubic_curve_cubic_curve_g2_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_cubic_curve_cubic_curve_g2_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedCubicCurveCubicCurveG2Continuity3 { .. }
+            )
         },
     );
-    let cubic_cubic_tangent_form_handles = cubic_cubic_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+    bench_residual_forms(
+        c,
+        "sketch_cubic_cubic_tangent_residual_forms",
+        &cubic_cubic_tangent_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::CubicCubicTangent2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_cubic_cubic_g2_residual_forms",
+        &cubic_cubic_g2_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::CubicCubicG2Continuity2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_cubic_cubic_c2_residual_forms",
+        &cubic_cubic_c2_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::CubicCubicC2Continuity2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_point_line_residual_forms",
+        &length_ratio_point_line_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::PointLineDistance2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_equal_angle_residual_forms",
+        &equal_angle_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::EqualAngleLines2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_oriented_angle_residual_forms",
+        &oriented_angle_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::EqualOrientedAngleLines2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_oriented_angle_residual_forms",
+        &projected_oriented_angle_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::CubicCubicTangent2 { .. }
+                kind,
+                SketchConstraintKind::ProjectedEqualOrientedAngleLines3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_cubic_cubic_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &cubic_cubic_tangent_form_handles {
-                let _ = cubic_cubic_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let cubic_cubic_g2_form_handles = cubic_cubic_g2_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_line_orientation_residual_forms",
+        &projected_line_orientation_sketch,
+        48,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::CubicCubicG2Continuity2 { .. }
+                kind,
+                SketchConstraintKind::ProjectedParallelLines3 { .. }
+                    | SketchConstraintKind::ProjectedPerpendicularLines3 { .. }
+                    | SketchConstraintKind::ProjectedSameDirectionLines3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_cubic_cubic_g2_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &cubic_cubic_g2_form_handles {
-                let _ = cubic_cubic_g2_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let cubic_cubic_c2_form_handles = cubic_cubic_c2_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_tangent_residual_forms",
+        &tangent_same_direction_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::CubicCubicC2Continuity2 { .. }
+                kind,
+                SketchConstraintKind::TangentSameDirectionLines2 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_cubic_cubic_c2_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &cubic_cubic_c2_form_handles {
-                let _ = cubic_cubic_c2_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let point_line_form_handles = length_ratio_point_line_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::PointLineDistance2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_point_line_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &point_line_form_handles {
-                let _ = length_ratio_point_line_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let angle_form_handles = equal_angle_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::EqualAngleLines2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_equal_angle_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &angle_form_handles {
-                let _ = equal_angle_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let oriented_angle_form_handles = oriented_angle_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::EqualOrientedAngleLines2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_oriented_angle_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &oriented_angle_form_handles {
-                let _ = oriented_angle_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_oriented_angle_form_handles = projected_oriented_angle_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedEqualOrientedAngleLines3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_oriented_angle_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_oriented_angle_form_handles {
-                let _ = projected_oriented_angle_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_line_orientation_form_handles = projected_line_orientation_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedParallelLines3 { .. }
-                    | hypersolve::SketchConstraintKind::ProjectedPerpendicularLines3 { .. }
-                    | hypersolve::SketchConstraintKind::ProjectedSameDirectionLines3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_line_orientation_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_line_orientation_form_handles {
-                let _ = projected_line_orientation_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let tangent_form_handles = tangent_same_direction_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::TangentSameDirectionLines2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &tangent_form_handles {
-                let _ = tangent_same_direction_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let arc_line_tangent_form_handles = arc_line_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ArcLineTangent2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_arc_line_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &arc_line_tangent_form_handles {
-                let _ = arc_line_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_arc_line_tangent_form_handles = projected_arc_line_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedArcLineTangent3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_arc_line_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_arc_line_tangent_form_handles {
-                let _ = projected_arc_line_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_arc_cubic_curve_tangent_form_handles = projected_arc_cubic_curve_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedArcCubicCurveTangent3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function(
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_arc_line_tangent_residual_forms",
+        &arc_line_tangent_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ArcLineTangent2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_arc_line_tangent_residual_forms",
+        &projected_arc_line_tangent_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedArcLineTangent3 { .. }),
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_arc_cubic_curve_tangent_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_arc_cubic_curve_tangent_form_handles {
-                    let _ = projected_arc_cubic_curve_tangent_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_arc_cubic_curve_tangent_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedArcCubicCurveTangent3 { .. }
+            )
         },
     );
-    let projected_arc_cubic_curve_second_order_form_handles =
-        projected_arc_cubic_curve_second_order_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedArcCubicCurveSecondOrderContact3 {
-                        ..
-                    }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
         "sketch_projected_arc_cubic_curve_second_order_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_arc_cubic_curve_second_order_form_handles {
-                    let _ = projected_arc_cubic_curve_second_order_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_arc_cubic_curve_second_order_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedArcCubicCurveSecondOrderContact3 { .. }
+            )
         },
     );
-    let arc_arc_tangent_form_handles = arc_arc_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+    bench_residual_forms(
+        c,
+        "sketch_arc_arc_tangent_residual_forms",
+        &arc_arc_tangent_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ArcArcTangent2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_circle_circle_tangent_residual_forms",
+        &circle_circle_tangent_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::CircleCircleTangent2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_arc_cubic_tangent_residual_forms",
+        &arc_cubic_tangent_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ArcCubicTangent2 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_arc_cubic_second_order_residual_forms",
+        &arc_cubic_second_order_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ArcArcTangent2 { .. }
+                kind,
+                SketchConstraintKind::ArcCubicSecondOrderContact2 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_arc_arc_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &arc_arc_tangent_form_handles {
-                let _ = arc_arc_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let circle_circle_tangent_form_handles = circle_circle_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_distance_residual_forms",
+        &projected_distance_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::CircleCircleTangent2 { .. }
+                kind,
+                SketchConstraintKind::ProjectedPointPointDistance { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_circle_circle_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &circle_circle_tangent_form_handles {
-                let _ = circle_circle_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let arc_cubic_tangent_form_handles = arc_cubic_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_distance_range_residual_forms",
+        &projected_distance_range_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ArcCubicTangent2 { .. }
+                kind,
+                SketchConstraintKind::ProjectedPointPointDistanceRange { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_arc_cubic_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &arc_cubic_tangent_form_handles {
-                let _ = arc_cubic_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let arc_cubic_second_order_form_handles = arc_cubic_second_order_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ArcCubicSecondOrderContact2 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_arc_cubic_second_order_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &arc_cubic_second_order_form_handles {
-                let _ = arc_cubic_second_order_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_form_handles = projected_distance_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointPointDistance { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_distance_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_form_handles {
-                let _ = projected_distance_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_range_form_handles = projected_distance_range_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointPointDistanceRange { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_distance_range_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_range_form_handles {
-                let _ = projected_distance_range_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_equal_point_distance_form_handles = projected_equal_point_distance_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedEqualPointPointDistances3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function(
+        },
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_equal_point_distances_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_equal_point_distance_form_handles {
-                    let _ = projected_equal_point_distance_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_equal_point_distance_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedEqualPointPointDistances3 { .. }
+            )
         },
     );
-    let projected_point_line_form_handles = projected_point_line_distance_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_line_distance_residual_forms",
+        &projected_point_line_distance_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointLineDistance { .. }
+                kind,
+                SketchConstraintKind::ProjectedPointLineDistance { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_line_distance_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_point_line_form_handles {
-                let _ = projected_point_line_distance_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_on_circle_form_handles = projected_point_on_circle_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_on_circle_residual_forms",
+        &projected_point_on_circle_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedPointOnCircle3 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_line_circle_tangent_residual_forms",
+        &projected_line_circle_tangent_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointOnCircle3 { .. }
+                kind,
+                SketchConstraintKind::ProjectedLineCircleTangent3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_on_circle_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_point_on_circle_form_handles {
-                let _ = projected_point_on_circle_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_line_circle_tangent_form_handles = projected_line_circle_tangent_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedLineCircleTangent3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_line_circle_tangent_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_line_circle_tangent_form_handles {
-                let _ = projected_line_circle_tangent_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_on_arc_form_handles = projected_point_on_arc_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointOnArc3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_on_arc_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_point_on_arc_form_handles {
-                let _ = projected_point_on_arc_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_on_line_form_handles = projected_point_on_line_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointOnLine3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_point_on_line_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_point_on_line_form_handles {
-                let _ = projected_point_on_line_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_line_range_form_handles = projected_point_line_distance_range_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointLineDistanceRange { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function(
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_on_arc_residual_forms",
+        &projected_point_on_arc_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedPointOnArc3 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_point_on_line_residual_forms",
+        &projected_point_on_line_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedPointOnLine3 { .. }),
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_point_line_distance_range_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_point_line_range_form_handles {
-                    let _ = projected_point_line_distance_range_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_point_line_distance_range_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedPointLineDistanceRange { .. }
+            )
         },
     );
-    let projected_equal_length_form_handles = projected_equal_length_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+    bench_residual_forms(
+        c,
+        "sketch_projected_equal_length_residual_forms",
+        &projected_equal_length_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedEqualLengthLines3 { .. }
+                kind,
+                SketchConstraintKind::ProjectedEqualLengthLines3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_equal_length_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_equal_length_form_handles {
-                let _ = projected_equal_length_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_line_length_range_form_handles = projected_line_length_range_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+        },
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_line_length_range_residual_forms",
+        &projected_line_length_range_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedLineLengthRange3 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_projected_length_ratio_residual_forms",
+        &projected_length_ratio_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedLineLengthRange3 { .. }
+                kind,
+                SketchConstraintKind::ProjectedLengthRatioLines3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_line_length_range_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_line_length_range_form_handles {
-                let _ = projected_line_length_range_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_length_ratio_form_handles = projected_length_ratio_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedLengthRatioLines3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_length_ratio_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_length_ratio_form_handles {
-                let _ = projected_length_ratio_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_distance_ratio_form_handles = projected_point_distance_ratio_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedPointDistanceRatio3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function(
+        },
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_point_distance_ratio_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_point_distance_ratio_form_handles {
-                    let _ = projected_point_distance_ratio_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_point_distance_ratio_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedPointDistanceRatio3 { .. }
+            )
         },
     );
-    let projected_length_difference_form_handles = projected_length_difference_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
+    bench_residual_forms(
+        c,
+        "sketch_projected_length_difference_residual_forms",
+        &projected_length_difference_sketch,
+        16,
+        |kind| {
             matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedLengthDifferenceLines3 { .. }
+                kind,
+                SketchConstraintKind::ProjectedLengthDifferenceLines3 { .. }
             )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_length_difference_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_length_difference_form_handles {
-                let _ = projected_length_difference_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let projected_point_distance_difference_form_handles =
-        projected_point_distance_difference_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedPointDistanceDifference3 { .. }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+        },
+    );
+    bench_residual_forms(
+        c,
         "sketch_projected_point_distance_difference_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_point_distance_difference_form_handles {
-                    let _ = projected_point_distance_difference_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_point_distance_difference_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedPointDistanceDifference3 { .. }
+            )
         },
     );
-    let projected_length_point_line_distance_form_handles =
-        projected_length_point_line_distance_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedEqualLengthPointLineDistance3 { .. }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
         "sketch_projected_length_point_line_distance_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_length_point_line_distance_form_handles {
-                    let _ = projected_length_point_line_distance_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_length_point_line_distance_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedEqualLengthPointLineDistance3 { .. }
+            )
         },
     );
-    let projected_point_distance_point_line_distance_form_handles =
-        projected_point_distance_point_line_distance_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedEqualPointDistancePointLineDistance3 {
-                        ..
-                    }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
         "sketch_projected_point_distance_point_line_distance_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_point_distance_point_line_distance_form_handles {
-                    let _ = projected_point_distance_point_line_distance_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_point_distance_point_line_distance_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedEqualPointDistancePointLineDistance3 { .. }
+            )
         },
     );
-    let projected_equal_point_line_distance_form_handles =
-        projected_equal_point_line_distance_sketch
-            .constraints()
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.kind,
-                    hypersolve::SketchConstraintKind::ProjectedEqualPointLineDistances3 { .. }
-                )
-            })
-            .map(|constraint| constraint.handle)
-            .collect::<Vec<_>>();
-    c.bench_function(
+    bench_residual_forms(
+        c,
         "sketch_projected_equal_point_line_distances_residual_forms",
-        |b| {
-            b.iter(|| {
-                for handle in &projected_equal_point_line_distance_form_handles {
-                    let _ = projected_equal_point_line_distance_sketch
-                        .residual_forms_for_constraint(*handle);
-                }
-            })
+        &projected_equal_point_line_distance_sketch,
+        16,
+        |kind| {
+            matches!(
+                kind,
+                SketchConstraintKind::ProjectedEqualPointLineDistances3 { .. }
+            )
         },
     );
-    let projected_line_symmetry_form_handles = projected_line_symmetry_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::ProjectedSymmetricLine3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_projected_line_symmetry_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &projected_line_symmetry_form_handles {
-                let _ = projected_line_symmetry_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
-    let workplane_symmetry_form_handles = workplane_symmetry_sketch
-        .constraints()
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                hypersolve::SketchConstraintKind::SymmetricWorkplane3 { .. }
-            )
-        })
-        .map(|constraint| constraint.handle)
-        .collect::<Vec<_>>();
-    c.bench_function("sketch_workplane_symmetry_residual_forms", |b| {
-        b.iter(|| {
-            for handle in &workplane_symmetry_form_handles {
-                let _ = workplane_symmetry_sketch.residual_forms_for_constraint(*handle);
-            }
-        })
-    });
+    bench_residual_forms(
+        c,
+        "sketch_projected_line_symmetry_residual_forms",
+        &projected_line_symmetry_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::ProjectedSymmetricLine3 { .. }),
+    );
+    bench_residual_forms(
+        c,
+        "sketch_workplane_symmetry_residual_forms",
+        &workplane_symmetry_sketch,
+        16,
+        |kind| matches!(kind, SketchConstraintKind::SymmetricWorkplane3 { .. }),
+    );
     let compatibility_fixtures = sketch_compatibility_fixtures();
     c.bench_function("sketch_compatibility_fixture_replay", |b| {
         b.iter(|| {
@@ -4788,28 +4502,21 @@ fn certification(c: &mut Criterion) {
         exact_root: None,
         distinct_root_count: 1,
     };
-    c.bench_function("represent_algebraic_tensor_image/sum_four_roots", |b| {
-        b.iter(|| {
-            represent_algebraic_tensor_image(
-                &selected_sum_relation,
-                &selected_sum_sources,
-                &selected_sum_interval,
-            )
-        })
-    });
+    bench_selected_image(
+        c,
+        "represent_algebraic_tensor_image/sum_four_roots",
+        &selected_sum_relation,
+        &selected_sum_sources,
+        &selected_sum_interval,
+    );
     let padded_selected_sum_relation =
         selected_sum_tensor_with_output_dimension(selected_sum_sources.len(), 256);
-    c.bench_function(
+    bench_selected_image(
+        c,
         "represent_algebraic_tensor_image/sum_four_roots_padded_256",
-        |b| {
-            b.iter(|| {
-                represent_algebraic_tensor_image(
-                    &padded_selected_sum_relation,
-                    &selected_sum_sources,
-                    &selected_sum_interval,
-                )
-            })
-        },
+        &padded_selected_sum_relation,
+        &selected_sum_sources,
+        &selected_sum_interval,
     );
     let conjugate_cubic_sources = [selected_cubic_root(0, -2, -1), selected_cubic_root(1, 0, 1)];
     let conjugate_cubic_relation = selected_sum_tensor(conjugate_cubic_sources.len());
@@ -4819,33 +4526,23 @@ fn certification(c: &mut Criterion) {
         exact_root: None,
         distinct_root_count: 1,
     };
-    c.bench_function(
+    bench_selected_image(
+        c,
         "represent_algebraic_tensor_image/two_conjugate_cubic_roots",
-        |b| {
-            b.iter(|| {
-                represent_algebraic_tensor_image(
-                    &conjugate_cubic_relation,
-                    &conjugate_cubic_sources,
-                    &conjugate_cubic_interval,
-                )
-            })
-        },
+        &conjugate_cubic_relation,
+        &conjugate_cubic_sources,
+        &conjugate_cubic_interval,
     );
     let repeated_cubic_sources = [
         selected_repeated_cubic_root(0, -2, -1),
         selected_repeated_cubic_root(1, 0, 1),
     ];
-    c.bench_function(
+    bench_selected_image(
+        c,
         "represent_algebraic_tensor_image/two_conjugate_repeated_degree_six_roots",
-        |b| {
-            b.iter(|| {
-                represent_algebraic_tensor_image(
-                    &conjugate_cubic_relation,
-                    &repeated_cubic_sources,
-                    &conjugate_cubic_interval,
-                )
-            })
-        },
+        &conjugate_cubic_relation,
+        &repeated_cubic_sources,
+        &conjugate_cubic_interval,
     );
     let tagged_positive = selected_square_root(2);
     let mut tagged_negative = tagged_positive.clone();
@@ -4859,13 +4556,11 @@ fn certification(c: &mut Criterion) {
     };
     let tagged_sources = [tagged_positive, tagged_negative];
     let tagged_relation = opposite_conjugate_cubic_tensor();
-    c.bench_function(
+    bench_tagged_half(
+        c,
         "project_selected_tensor_fiber_via_tagged_norm/opposite_conjugate_cubic",
-        |b| {
-            b.iter(|| {
-                project_selected_tensor_fiber_via_tagged_norm(&tagged_relation, &tagged_sources)
-            })
-        },
+        &tagged_relation,
+        &tagged_sources,
     );
     let mut distinct_tagged_negative = selected_square_root(3);
     distinct_tagged_negative.constraint_index = 4;
@@ -4877,21 +4572,11 @@ fn certification(c: &mut Criterion) {
         distinct_root_count: 1,
     };
     let distinct_tagged_sources = [tagged_sources[0].clone(), distinct_tagged_negative];
-    assert_eq!(
-        project_selected_tensor_fiber_via_tagged_norm(&tagged_relation, &distinct_tagged_sources)
-            .status,
-        AlgebraicFiberProjectionStatus::Constructed
-    );
-    c.bench_function(
+    bench_tagged_half(
+        c,
         "project_selected_tensor_fiber_via_tagged_norm/distinct_quadratic_carriers",
-        |b| {
-            b.iter(|| {
-                project_selected_tensor_fiber_via_tagged_norm(
-                    &tagged_relation,
-                    &distinct_tagged_sources,
-                )
-            })
-        },
+        &tagged_relation,
+        &distinct_tagged_sources,
     );
     let mut repeated_tagged_sources = tagged_sources.clone();
     let repeated_sqrt_two = vec![
@@ -4906,21 +4591,11 @@ fn certification(c: &mut Criterion) {
     for source in &mut repeated_tagged_sources {
         source.polynomial_coefficients = repeated_sqrt_two.clone();
     }
-    assert_eq!(
-        project_selected_tensor_fiber_via_tagged_norm(&tagged_relation, &repeated_tagged_sources)
-            .status,
-        AlgebraicFiberProjectionStatus::Constructed
-    );
-    c.bench_function(
+    bench_tagged_half(
+        c,
         "project_selected_tensor_fiber_via_tagged_norm/repeated_degree_six_carriers",
-        |b| {
-            b.iter(|| {
-                project_selected_tensor_fiber_via_tagged_norm(
-                    &tagged_relation,
-                    &repeated_tagged_sources,
-                )
-            })
-        },
+        &tagged_relation,
+        &repeated_tagged_sources,
     );
     c.bench_function(
         "resultant_tensor_polynomial_univariate_constraint/strict_exact_zero_output_degree",
@@ -8330,6 +8005,9 @@ fn certification(c: &mut Criterion) {
     });
 }
 
+/// Cycle through thirteen exact polynomial inputs per row on [0, 1]. Before timing, check degrees,
+/// completed root counts and the expected depth limits for repeated roots or a zero subdivision
+/// budget.
 fn bernstein_subdivision(c: &mut Criterion) {
     use hypersolve::{
         BernsteinSubdivisionConfig, BernsteinSubdivisionIntervalStatus as IntervalStatus,
@@ -8446,11 +8124,18 @@ fn bernstein_subdivision(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    certification,
-    bernstein_subdivision,
-    quadratic_extraction::quadratic_extraction,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Register the certification, Bernstein and quadratic extraction workloads in order,
+/// then pass the configured Criterion instance to the benchmark catalog writer.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    certification(&mut criterion);
+    bernstein_subdivision(&mut criterion);
+    quadratic_extraction::quadratic_extraction(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the selected workloads and emit Criterion’s final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

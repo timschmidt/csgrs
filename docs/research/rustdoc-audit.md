@@ -46960,8 +46960,61 @@ extern artifacts to Rustdoc produced private HTML and private/hidden JSON with
 warnings denied. All 13 named declarations in the driver and all eight emitted
 by the shared report module had attached prose in this build.
 
+## Hypersolve certification benchmark declarations and completion checks (10 December 2026)
+
+Reviewed the scalar, tensor and sketch fixture builders in
+`crates/hypersolve/benches/certification.rs`, the Criterion entry points,
+the Bernstein subdivision controls, the sketch form and selected-tensor
+registrations, and their report consumers. The benchmark owns the claim that a
+timing row performed its named workload. P6, P19 and P37 apply. For example,
+the oblique reflection fixture can generate the requested residuals even
+though its point-pair midpoint lies off the proposed axis. Generation and
+satisfaction are separate claims.
+
+The locked native private/hidden Rustdoc inventory on `3f958c1bb` had attached
+prose on two of 97 named declarations in the benchmark entry file. It now has
+prose on all 100. The four included support files have 17 of 17. The explicit
+Criterion entry points retain the group registration order and final summary
+of the previous macro expansion. The complete before/after benchmark catalogs
+matched byte for byte, with 417 registered rows.
+
+In a disposable copy of the baseline a selector declaring zero roots still
+printed Criterion success for the four-radical sum. Changing the circle
+incidence filter to select an absent family also printed success. Both changes
+now fail their named workload checks. The 58 residual-form rows verify the
+expected number of handles, report ownership, generated status and nonempty
+forms before timing. They consume all extracted reports in source order. The
+projected orientation row selects 48 constraints across three families. Each
+of the other 57 selects 16. The four tensor-image rows require all source axes
+to be eliminated and a locally valid selected result. The three tagged-fiber
+rows check that the projected polynomial is nonconstant and vanishes at 1/2.
+
+Two regression cases in `crates/hypersolve/tests/represented_roots.rs` reuse
+the independent selected-root oracle. The four-radical sum must survive both
+the compact output axis and a stride of 256. For two roots of x³ − 3x + 1,
+Vieta gives their sum as the negative of the third root. The test checks the
+selected root of z³ − 3z − 1 against −2 cos(2π/9) for both the cubic and its
+square. Neither case substitutes a witness into the returned record.
+
+All 417 Criterion rows passed in native test mode. The represented-root suite
+passed all 78 native tests and 76 WASI Preview 1 tests, with two expected-panic
+cases ignored on that target. Both new tests ran on both targets. The native
+bench and test passed Clippy with warnings denied. Private HTML and hidden-item
+JSON built with warnings denied against the locked native benchmark artifacts.
+A separate private fixture build exposed all test bodies. Its 83 suite and 67
+support declarations and all 15 explicit trait members had prose. Eleven
+compiler-derived members have no independently attached prose. Workspace
+formatting, diff whitespace and all 18 inventory-tool tests passed. These
+checks establish declaration coverage and the tested workload outcomes. The
+remaining timing bodies in the certification callback still require individual
+review before granting whole-file review credit. No timing comparison was run.
+
 ## Next work
 
+Continue the certification callback at the remaining linear, fiber, resultant
+and root timing bodies. Reconcile their expected success or refusal with the
+actual reports before admitting measurements. Review the Hypersolve dispatch
+trace driver’s counters, outcomes and report publication.
 Check nested material islands on initial import into the compound Geo preview,
 and cancellation in the sampled traversal-area sum at large translations.
 The generated residual and smoke harness source reviews are recorded above.
