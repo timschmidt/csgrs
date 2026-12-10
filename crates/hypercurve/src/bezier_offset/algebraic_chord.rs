@@ -1307,6 +1307,7 @@ impl BezierAlgebraicChord2 {
         })
     }
 
+    /// Name the traversal start by retaining this chord and its start tag.
     pub(crate) fn start_parameter(&self) -> BezierAlgebraicChordParameter2 {
         BezierAlgebraicChordParameter2 {
             data: BezierAlgebraicChordParameterStorage2::Endpoint {
@@ -1316,6 +1317,7 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Name the traversal end by retaining this chord and its end tag.
     pub(crate) fn end_parameter(&self) -> BezierAlgebraicChordParameter2 {
         BezierAlgebraicChordParameter2 {
             data: BezierAlgebraicChordParameterStorage2::Endpoint {
@@ -1325,6 +1327,8 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Store the point, support and monotone axis together. The flag records a prior
+    /// strict containment proof for this particular finite chord.
     pub(super) fn parameter_on_retained_support_with_interior_certificate(
         &self,
         point: CurvePoint2,
@@ -1342,6 +1346,8 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Name a point on the retained line using the chord’s injective coordinate.
+    /// The parameter carries no certificate that it lies between the finite endpoints.
     pub(super) fn parameter_on_retained_support(
         &self,
         point: CurvePoint2,
@@ -1349,6 +1355,8 @@ impl BezierAlgebraicChord2 {
         self.parameter_on_retained_support_with_interior_certificate(point, false)
     }
 
+    /// Retain the caller’s proof that this point lies strictly between this chord’s
+    /// endpoints. Reuse of that interior certificate requires the same finite chord.
     pub(crate) fn parameter_at_certified_interior_point(
         &self,
         point: CurvePoint2,
@@ -1387,12 +1395,24 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Clip a point of known support incidence to this chord's closed traversal.
+    /// Reuse the original parameter at either endpoint, certify strict containment
+    /// between them, and return `None` on either exterior ray. A strict endpoint
+    /// identity can settle an undecided order before approximate replay. A policy
+    /// mismatch is an error and a resource failure ends the classification.
     pub(crate) fn parameter_at_certified_point(
         &self,
         point: CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicChordParameter2>>> {
+        use crate::policy::{classification_after_work, optional_predicate};
+
         self.validate_policy(policy)?;
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         let parameter = self.parameter_on_retained_support(point.clone());
         let start = self.start_parameter();
         let end = self.end_parameter();
@@ -1410,51 +1430,60 @@ impl BezierAlgebraicChord2 {
         // that equality, replay point identity under STRICT and retain the
         // descendant's existing endpoint parameter.
         let retained_endpoint_parameter = || {
-            let at_end = policy.strict_predicate_pass(|| {
-                [(false, self.start()), (true, self.end())]
-                    .into_iter()
-                    .find_map(|(at_end, endpoint)| {
-                        (point.same_point(endpoint, policy) == Classification::Decided(true)
-                            || endpoint.same_point(&point, policy) == Classification::Decided(true))
-                        .then_some(at_end)
-                    })
-            })?;
-            retained_endpoint(if at_end { end.clone() } else { start.clone() })
+            for (endpoint, parameter) in [(self.start(), &start), (self.end(), &end)] {
+                if decided!(optional_predicate(point.same_point(endpoint, policy))) == Some(true)
+                    || decided!(optional_predicate(endpoint.same_point(&point, policy)))
+                        == Some(true)
+                {
+                    return Classification::Decided(retained_endpoint(parameter.clone()));
+                }
+            }
+            Classification::Decided(None)
         };
         let compare_orders = || -> CurveResult<_> {
-            Ok(if let Some(direction) = self.certified_axis_direction() {
-                let axis = direction.axis();
-                let order = |endpoint: &CurvePoint2| {
-                    if let CurvePoint2(CurvePointData2::AlgebraicChordPair(pair)) = endpoint {
-                        return pair
-                            .cmp_on_chord_to_evidence(self, &point, policy)
-                            .map(|classification| classification.map(std::cmp::Ordering::reverse));
-                    }
-                    Self::point_axis_order(&point, endpoint, axis, policy).map(|classification| {
-                        if self.data.parameter_axis.coordinate_increases {
-                            classification
-                        } else {
-                            classification.map(std::cmp::Ordering::reverse)
-                        }
-                    })
+            let direction = self.certified_axis_direction();
+            let order = |bound: &BezierAlgebraicChordParameter2| {
+                let Some(direction) = direction else {
+                    return parameter.cmp_by_refinement(bound, policy);
                 };
-                (order(self.start())?, order(self.end())?)
-            } else {
-                (
-                    parameter.cmp_by_refinement(&start, policy)?,
-                    parameter.cmp_by_refinement(&end, policy)?,
-                )
-            })
+                let endpoint = bound.point();
+                if let CurvePoint2(CurvePointData2::AlgebraicChordPair(pair)) = endpoint {
+                    return pair
+                        .cmp_on_chord_to_evidence(self, &point, policy)
+                        .map(|classification| classification.map(std::cmp::Ordering::reverse));
+                }
+                Self::point_axis_order(&point, endpoint, direction.axis(), policy).map(|order| {
+                    if self.data.parameter_axis.coordinate_increases {
+                        order
+                    } else {
+                        order.map(std::cmp::Ordering::reverse)
+                    }
+                })
+            };
+            let lower = classification_after_work(order(&start)?);
+            if let Classification::Uncertain(reason) = lower
+                && reason.is_resource_failure()
+            {
+                return Ok(Classification::Uncertain(reason));
+            }
+            let upper = classification_after_work(order(&end)?);
+            if let Classification::Uncertain(reason) = upper
+                && reason.is_resource_failure()
+            {
+                return Ok(Classification::Uncertain(reason));
+            }
+            let lower = decided!(lower, Ok);
+            Ok(upper.map(|upper| (lower, upper)))
         };
         // Endpoint identity can prove what independent coordinate boxes
         // cannot. Exhaust that certificate before permitting a terminal
         // equality decision to bind this exact contact to a weaker policy.
         let mut orders = policy.strict_predicate_pass(compare_orders)?;
-        if matches!(
-            orders,
-            (Classification::Uncertain(_), _) | (_, Classification::Uncertain(_))
-        ) {
-            if let Some(parameter) = retained_endpoint_parameter() {
+        if orders.is_uncertain() && !orders.is_resource_failure() {
+            if let Some(parameter) = decided!(
+                policy.strict_predicate_pass(retained_endpoint_parameter),
+                Ok
+            ) {
                 return Ok(Classification::Decided(Some(parameter)));
             }
             if policy.permits_approximate_512() {
@@ -1484,12 +1513,7 @@ impl BezierAlgebraicChord2 {
                 kind(self.end()),
             );
         }
-        let (lower, upper) = match orders {
-            (Classification::Decided(lower), Classification::Decided(upper)) => (lower, upper),
-            (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
+        let (lower, upper) = decided!(orders, Ok);
         Ok(Classification::Decided(match (lower, upper) {
             (std::cmp::Ordering::Equal, _) => retained_endpoint(start),
             (_, std::cmp::Ordering::Equal) => retained_endpoint(end),
@@ -1503,24 +1527,39 @@ impl BezierAlgebraicChord2 {
     /// Clips a support-certified point through retained endpoint identity and
     /// outward coordinate boxes. Equal source parameters prove endpoint
     /// ownership; strict axis separation proves interior or exterior location.
+    /// The highest box refinement level is eight in a bounded predicate pass and
+    /// 512 otherwise. Persistent overlap leaves the location undecided. Work or
+    /// storage refusal stops the search at the level where it occurs.
     pub(super) fn parameter_at_certified_support_point_by_local_evidence(
         &self,
         point: CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicChordParameter2>>> {
+        use crate::policy::{
+            classification_after_work, optional_predicate, optional_specialization,
+        };
+
         self.validate_policy(policy)?;
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         for (at_end, endpoint) in [(false, self.start()), (true, self.end())] {
             let same = point.shares_storage(endpoint)
                 || point == *endpoint
-                || matches!(
-                    (&point, endpoint),
+                || match (&point, endpoint) {
                     (
                         CurvePoint2(CurvePointData2::AnalyticParallel(point)),
                         CurvePoint2(CurvePointData2::AnalyticParallel(endpoint)),
-                    ) if policy.bounded_exact_predicate_pass(|| {
-                        point.shared_parameter_point_equality(endpoint, policy)
-                    })? == Classification::Decided(Some(true))
-                );
+                    ) => {
+                        let same = policy.bounded_exact_predicate_pass(|| {
+                            point.shared_parameter_point_equality(endpoint, policy)
+                        })?;
+                        decided!(optional_specialization(same), Ok) == Some(true)
+                    }
+                    _ => false,
+                };
             if same {
                 return Ok(Classification::Decided(Some(if at_end {
                     self.end_parameter()
@@ -1533,20 +1572,25 @@ impl BezierAlgebraicChord2 {
             Axis2::X => (bounds.min_x().clone(), bounds.max_x().clone()),
             Axis2::Y => (bounds.min_y().clone(), bounds.max_y().clone()),
         };
+        let strictly_before = |left: &Real, right: &Real| {
+            classification_after_work(Classification::Decided(
+                compare_reals(left, right, &CurveContext::STRICT) == Some(std::cmp::Ordering::Less),
+            ))
+        };
         for steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if policy.has_bounded_exact_predicate_budget() && steps > 8 {
                 break;
             }
-            let (
-                Classification::Decided(start),
-                Classification::Decided(end),
-                Classification::Decided(point_bounds),
-            ) = (
-                algebraic_chord_endpoint_local_bounds_refined(self.start(), steps, policy),
-                algebraic_chord_endpoint_local_bounds_refined(self.end(), steps, policy),
-                algebraic_chord_endpoint_local_bounds_refined(&point, steps, policy),
-            )
-            else {
+            let bounds = |point| {
+                optional_predicate(algebraic_chord_endpoint_local_bounds_refined(
+                    point, steps, policy,
+                ))
+            };
+            let (Some(start), Some(end), Some(point_bounds)) = (
+                decided!(bounds(self.start()), Ok),
+                decided!(bounds(self.end()), Ok),
+                decided!(bounds(&point), Ok),
+            ) else {
                 continue;
             };
             let (low, high) = if self.data.parameter_axis.coordinate_increases {
@@ -1557,19 +1601,15 @@ impl BezierAlgebraicChord2 {
             let (low_min, low_max) = axis_interval(low);
             let (high_min, high_max) = axis_interval(high);
             let (point_min, point_max) = axis_interval(&point_bounds);
-            let after_low = compare_reals(&low_max, &point_min, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Less);
-            let before_high = compare_reals(&point_max, &high_min, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Less);
+            let after_low = decided!(strictly_before(&low_max, &point_min), Ok);
+            let before_high = decided!(strictly_before(&point_max, &high_min), Ok);
             if after_low && before_high {
                 return Ok(Classification::Decided(Some(
                     self.parameter_at_certified_interior_point(point),
                 )));
             }
-            let before_low = compare_reals(&point_max, &low_min, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Less);
-            let after_high = compare_reals(&high_max, &point_min, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Less);
+            let before_low = decided!(strictly_before(&point_max, &low_min), Ok);
+            let after_high = decided!(strictly_before(&high_max, &point_min), Ok);
             if before_low || after_high {
                 return Ok(Classification::Decided(None));
             }

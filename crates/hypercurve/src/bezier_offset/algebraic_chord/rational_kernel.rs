@@ -373,6 +373,11 @@ impl BezierAlgebraicChord2 {
         )))
     }
 
+    /// Solve chord incidence over the source’s retained rational range, replay
+    /// candidate points and tangents, and clip them to the finite chord. The
+    /// optional exclusion identifies a source parameter already handled by the
+    /// caller. A missing system can decline this path. A failed clipping proof
+    /// retains its typed blocker before the contact list is published.
     pub(in crate::bezier_offset) fn recursive_projective_rational_intersections(
         &self,
         source: &RationalBezier2,
@@ -380,6 +385,7 @@ impl BezierAlgebraicChord2 {
         excluded_source_parameter: Option<&CurveParameter2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicChordRationalIntersections2>>> {
+        /// Attribute a failed replay stage in the trace and return its original reason.
         macro_rules! recursive_rational_uncertain {
             ($stage:literal, $reason:expr) => {{
                 #[cfg(test)]
@@ -797,12 +803,20 @@ impl BezierAlgebraicChord2 {
                     }
                     let parameter = match bounds {
                         Classification::Decided(parameter) => parameter,
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            recursive_rational_uncertain!("finite-chord-parameter", reason);
+                        }
                         Classification::Uncertain(_) => {
                             let bounded = policy.bounded_exact_predicate_pass(|| {
                                 self.parameter_at_certified_point(point.clone(), policy)
                             })?;
                             match bounded {
                                 Classification::Decided(parameter) => parameter,
+                                Classification::Uncertain(reason)
+                                    if reason.is_resource_failure() =>
+                                {
+                                    recursive_rational_uncertain!("finite-chord-parameter", reason);
+                                }
                                 Classification::Uncertain(_) => {
                                     match self.parameter_at_certified_point(point, policy)? {
                                         Classification::Decided(parameter) => parameter,

@@ -1045,6 +1045,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         let mut chord_parameter = match exact {
             Classification::Decided(Some(parameter)) => Some(parameter),
             Classification::Decided(None) => return Ok(Classification::Decided(None)),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(_) => None,
         };
 
@@ -1060,6 +1063,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 }
                 Classification::Decided(None) => {
                     return Ok(Classification::Decided(None));
+                }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => {}
             }
@@ -2066,6 +2072,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         })
     }
 
+    /// Intersect the selected parallel domain in its retained tangent frame. For
+    /// finite clipping, try endpoint contact and local boxes around support hits
+    /// before bringing both chord endpoints into the joint system. A geometric
+    /// decline can advance to that system. A resource refusal ends the attempt.
     pub(in crate::bezier_offset) fn recursive_projective_parallel_intersections_with_frame(
         &self,
         parallel: &BezierParallel2,
@@ -2076,11 +2086,24 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         clip_to_finite_chord: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicChordParallelIntersections2>>> {
+        use crate::policy::{
+            classification_after_work, optional_predicate, optional_specialization,
+        };
+
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         if clip_to_finite_chord
             && frame_tangent.is_none()
             && let SelectedThirdAxisDomain2::Finite(range) = domain
-            && let Some(contacts) =
-                self.closed_parallel_endpoint_contacts(parallel, range, policy)?
+            && let Some(contacts) = decided!(
+                classification_after_work(Classification::Decided(
+                    self.closed_parallel_endpoint_contacts(parallel, range, policy)?
+                )),
+                Ok
+            )
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -2098,27 +2121,28 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             // oldest exact support frame; only actual contacts need a finite
             // axis-order test. If a contact cannot be clipped from local boxes,
             // the complete joined endpoint system below remains authoritative.
-            let support_system = match self.recursive_projective_parallel_system_with_frame(
+            let support_system = self.recursive_projective_parallel_system_with_frame(
                 parallel,
                 frame_tangent.as_deref(),
                 false,
                 policy,
-            )? {
-                Classification::Decided(Some(system)) => Some(system),
-                Classification::Decided(None) | Classification::Uncertain(_) => None,
-            };
-            if let Some(support_system) = support_system
-                && let Classification::Decided(intersections) = self
-                    .recursive_projective_parallel_intersections_in_domain(
-                        parallel,
-                        &support_system,
-                        frame_tangent.as_ref(),
-                        derivative_scale_sign,
-                        domain,
-                        component_sample,
-                        false,
-                        policy,
-                    )?
+            )?;
+            if let Some(support_system) = decided!(optional_specialization(support_system), Ok)
+                && let Some(intersections) = decided!(
+                    optional_predicate(
+                        self.recursive_projective_parallel_intersections_in_domain(
+                            parallel,
+                            &support_system,
+                            frame_tangent.as_ref(),
+                            derivative_scale_sign,
+                            domain,
+                            component_sample,
+                            false,
+                            policy,
+                        )?
+                    ),
+                    Ok
+                )
             {
                 match intersections {
                     BezierAlgebraicChordParallelIntersections2::Contacts(contacts) => {
@@ -2137,6 +2161,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                     clipped.push(contact);
                                 }
                                 Classification::Decided(None) => {}
+                                Classification::Uncertain(reason)
+                                    if reason.is_resource_failure() =>
+                                {
+                                    return Ok(Classification::Uncertain(reason));
+                                }
                                 Classification::Uncertain(_) => {
                                     complete = false;
                                     break;

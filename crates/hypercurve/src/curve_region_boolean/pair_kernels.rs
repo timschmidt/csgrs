@@ -1073,12 +1073,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// otherwise, without rediscovering it through recursive field signs.
     fn cross_operand_tangent_support_contact(
         &self,
+        pair: &RegionCarrierPair,
         cusp: &crate::BezierAlgebraicCuspSemicircleFragment2,
         cusp_index: usize,
         chord: &crate::BezierAlgebraicChord2,
         chord_index: usize,
         cusp_is_first: bool,
     ) -> ExactCurveResult<Option<RegionPairResult>> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
+        }
         let cusp_carrier = &self.data.carriers[cusp_index];
         if cusp_carrier.operand == self.data.carriers[chord_index].operand {
             return Ok(None);
@@ -1111,18 +1115,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         &self.data.policy,
                     )
                     .map_err(|cause| self.invalid(sibling_index, cause))?
-                || self
-                    .data
-                    .policy
-                    .strict_predicate_pass(|| {
-                        cusp.certified_adjacent_chord_is_endpoint_only(
-                            sibling_chord,
-                            cusp_at_start,
-                            &self.data.policy,
-                        )
-                    })
-                    .map_err(|cause| self.invalid(sibling_index, cause))?
-                    == Classification::Decided(true);
+                || self.optional_pair_decision(
+                    pair,
+                    self.data
+                        .policy
+                        .strict_predicate_pass(|| {
+                            cusp.certified_adjacent_chord_is_endpoint_only(
+                                sibling_chord,
+                                cusp_at_start,
+                                &self.data.policy,
+                            )
+                        })
+                        .map_err(|cause| self.invalid(sibling_index, cause))?,
+                )? == Some(true);
             if !support_meets_only_at_endpoint {
                 continue;
             }
@@ -1131,12 +1136,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
             } else {
                 sibling_chord.end().clone()
             };
-            let chord_parameter = match chord
+            let clipped = chord
                 .parameter_at_certified_point(point.clone(), &self.data.policy)
-                .map_err(|cause| self.invalid(chord_index, cause))?
-            {
-                Classification::Decided(parameter) => parameter,
-                Classification::Uncertain(_) => continue,
+                .map_err(|cause| self.invalid(chord_index, cause))?;
+            let Some(chord_parameter) = self.optional_pair_decision(pair, clipped)? else {
+                continue;
             };
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -3597,6 +3601,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         );
                     }
                     if let Some(result) = self.cross_operand_tangent_support_contact(
+                        pair,
                         cusp,
                         cusp_index,
                         chord,

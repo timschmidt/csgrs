@@ -1202,6 +1202,95 @@ fn selected_fiber_chord_pair(
     (first, second, selected)
 }
 
+/// Clipping a point already certified on the horizontal support may reuse its
+/// endpoint, mark it interior, or discard it. None of those answers can be
+/// published once a sibling refinement has exhausted the shared work scope.
+#[test]
+fn finite_chord_parameter_preserves_work_refusal_and_retries_each_location() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            pt!(0, 0).into(),
+            pt!(2, 0).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveX,
+            &policy,
+        );
+        for clip in [
+            BezierAlgebraicChord2::parameter_at_certified_point,
+            BezierAlgebraicChord2::parameter_at_certified_support_point_by_local_evidence,
+        ] {
+            for x in [-1, 0, 1, 2, 3] {
+                let point = CurvePoint2::from(pt!(x, 0));
+                let locate = || clip(&chord, point.clone(), &policy).unwrap();
+                let stopped = with_budget(WorkBudget::ZERO, || {
+                    assert!(consume(WorkKind::RootRefinement, 1).is_err());
+                    assert!(
+                        matches!(
+                            locate(),
+                            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                        ),
+                        "published a finite parameter classification at x={x} after refusal"
+                    );
+                });
+                assert!(stopped.result.is_err());
+                let Classification::Decided(parameter) = locate() else {
+                    panic!("fresh scope must decide the finite parameter at x={x}");
+                };
+                match x {
+                    0 => assert_eq!(parameter.unwrap().endpoint_of(&chord), Some(false)),
+                    2 => assert_eq!(parameter.unwrap().endpoint_of(&chord), Some(true)),
+                    1 => assert!(parameter.unwrap().is_certified_strict_interior_of(&chord)),
+                    _ => assert!(parameter.is_none()),
+                }
+            }
+        }
+    }
+}
+
+/// On the diagonal chord through (2u², u), translating the start by (1/64, 1/64)
+/// puts the point strictly inside. Cold isolators overlap; denying their refinement
+/// must survive the local box search, and retry must retain the original point.
+#[test]
+fn finite_chord_parameter_retries_cold_selected_fiber_bounds() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (chord, _, _) = selected_fiber_chord_pair(&policy);
+        let step = r!(1 / 64);
+        let Classification::Decided(point) =
+            BezierAlgebraicChord2::translated_endpoint(chord.start(), &step, &step, &policy)
+                .unwrap()
+        else {
+            panic!("the selected point must retain its diagonal translation");
+        };
+        let locate = || {
+            chord
+                .parameter_at_certified_support_point_by_local_evidence(point.clone(), &policy)
+                .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            assert!(matches!(
+                locate(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert!(denied.result.is_err());
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 16384,
+                promotions: 1024,
+            },
+            locate,
+        );
+        let Classification::Decided(Some(parameter)) = retry.result.unwrap() else {
+            panic!("strictly separated boxes must prove finite containment");
+        };
+        assert!(parameter.is_certified_strict_interior_of(&chord));
+        assert_eq!(parameter.point(), &point);
+    }
+}
+
 /// Deny work during intersection of cold degree-195 endpoint data. Retry the
 /// same operands and require the negatively oriented crossing strictly inside both chords.
 #[test]
@@ -39308,8 +39397,13 @@ fn general_algebraic_cusp_points_are_exact_rational_images() {
     }
 }
 
+/// A secant of the closed quartic parallel can meet its seam at parameters zero
+/// and one. Check both chord traversals and source trims, refuse an exhausted
+/// query, and retry with point provenance and oriented tangent signs intact.
 #[test]
 fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
     let source = RationalBezier2::try_new(
         [(0, 0), (3, 0), (0, 3), (-3, 0), (0, 0)]
@@ -39404,6 +39498,29 @@ fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
                                 .collect::<Vec<_>>(),
                             expected
                         );
+                        let refused = with_budget(WorkBudget::ZERO, || {
+                            consume(WorkKind::RootRefinement, 1).unwrap_err();
+                            #[cfg(feature = "dispatch-trace")]
+                            hyperreal::dispatch_trace::reset();
+                            assert!(matches!(
+                                chord
+                                    .parallel_intersections_on_regular_range(
+                                        &parallel, &range, &policy
+                                    )
+                                    .unwrap(),
+                                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                            ));
+                            #[cfg(feature = "dispatch-trace")]
+                            assert_eq!(
+                                hyperreal::dispatch_trace::take_trace().path_count(
+                                    "hypercurve",
+                                    "algebraic-chord-parallel-kernel",
+                                    "closed-convex-endpoints",
+                                ),
+                                0
+                            );
+                        });
+                        assert!(refused.result.is_err());
                         let Classification::Decided(
                             BezierAlgebraicChordParallelIntersections2::Contacts(actual),
                         ) = chord

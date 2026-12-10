@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Resource refusals while locating finite chord parameters (2026-12-10)
+
+Clipping a point of known support incidence to a finite chord can return
+`BudgetExhausted` even for an endpoint or an exterior point when an earlier
+request exhausted the same work scope. Previously the inner classification
+could report an endpoint, an interior parameter or an empty result while the
+outer work receipt recorded refusal. The local box search and endpoint replay
+now preserve resource failures. Retry with a fresh work allowance and the
+original chord and point.
+
 ## Resource refusals in finite chord intersections (2026-12-10)
 
 The retained chord-pair kernel now reports an already refused work request
