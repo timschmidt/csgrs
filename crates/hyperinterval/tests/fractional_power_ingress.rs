@@ -55,8 +55,8 @@ fn generated_base_must_fit_before_reduction() {
 /// Reserve both possible reductions before warming either cache and verify the successful cube-root bounds.
 #[test]
 fn both_endpoint_reductions_are_admitted_before_either_cache_is_warmed() {
-    let left = coordinate(6., -8.);
-    let right = coordinate(10., 27.);
+    let endpoints = || (coordinate(6., -8.), coordinate(10., 27.));
+    let (left, right) = endpoints();
     let left_work = 3 * left.reduction_input_bits().pow(2);
     let right_work = 3 * right.reduction_input_bits().pow(2);
     assert!(left_work > 0 && right_work > 0);
@@ -100,6 +100,18 @@ fn both_endpoint_reductions_are_admitted_before_either_cache_is_warmed() {
     let mut exact = DyadicBudget::new(1024, work);
     assert_eq!(run(&mut exact).unwrap(), image);
     assert_eq!(exact.remaining_work(), 0);
+    for allowance in [work - 1, work] {
+        let (left, right) = endpoints();
+        let cold = RationalInterval::new(left, right).unwrap();
+        let mut budget = DyadicBudget::new(1024, allowance);
+        let result = cold.pow_rational(&1.into(), &3.into(), -4, &mut budget);
+        if allowance == work {
+            assert_eq!(result.unwrap(), image);
+            assert_eq!(budget.remaining_work(), 0);
+        } else {
+            assert_eq!(result, Err(IntervalError::WorkExhausted));
+        }
+    }
 }
 
 /// Validate the exponent denominator before returning the constant-one image on a zero numerator.
@@ -159,7 +171,7 @@ fn generated_square_root_endpoints_are_admitted_before_use() {
 
     for warm in [false, true] {
         for case in 0..3 {
-            let (input, _) = rational_sqrt_sources::source(case, warm);
+            let (input, lower) = rational_sqrt_sources::source(case, warm);
             let bits = input.upper().unwrap().reduction_input_bits();
             let mut denied = DyadicBudget::new(bits - 1, 100_000_000);
             #[cfg(feature = "dispatch-trace")]
@@ -184,6 +196,13 @@ fn generated_square_root_endpoints_are_admitted_before_use() {
             let power = input
                 .pow_rational(&1.into(), &2.into(), -4, &mut budget())
                 .unwrap();
+            // On the sixteenths grid sqrt(2) lies between 22 and 23,
+            // and sqrt(3) lies between 27 and 28.
+            assert_eq!(image.domain, DomainCoverage::Complete);
+            assert_eq!(
+                image.range,
+                DyadicInterval::new(lower.into(), 28.into(), -4).unwrap()
+            );
             assert_eq!(power.domain, image.domain);
             let [component] = power.range.components() else {
                 panic!("positive square root must have one component");
