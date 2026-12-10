@@ -45992,17 +45992,122 @@ rendered trim traversal, evidence validation, parameter comparison, target
 embedding and optional-support contracts. The owner waived the full workflow
 matrix for this session. The semantic audit remains open.
 
+## Rational chord contacts, finite clipping and projected bounds (10 December 2026)
+
+At `9385b8497` the recursive chord/rational kernel returned zero contacts
+between the horizontal segment from (−3, 0) to (3, 0) and a finite rational
+quadratic with affine controls (−1, 1), (0, 10/3), (1, 1) and weights
+(1, −1/2, 1). Its denominator is 1 − 3t(1−t), bounded below by 1/4 on
+the unit interval. Its signed y numerator vanishes at 1/4 and 3/4.
+The affine control net lies strictly above both contacts. The kernel now
+requires a common strict control-weight sign before using that net to
+exclude roots. The separate endpoint and low-degree crossing proofs still
+apply when weights are mixed.
+
+The regression checks the points (−8/7, 0) and (8/7, 0), their source
+parameters, and their opposite tangent signs. Lowering the middle control to
+(0, 2) gives the tangent contact (0, 0) at 1/2. Restricting the chord to
+[−1, 2] drops only the left crossing. Global weight negation preserves both
+fixtures, and reversing traversal reverses each transverse sign. These are
+P14/P17/P20 checks against the defining equations under both policies.
+
+A prepared supporting-line predicate previously returned `On` for a shared
+endpoint after a refused refinement. It also accepted strict replay of a
+qualified chord and dropped the qualification in a fresh approximate
+operation. Preparation and use now preserve reached work limits, and queries
+consume the retained chord policy before identity and determinant proofs.
+A separate regression uses the selected seventh roots α⁷ = 1/2 and
+β⁷ = 1/3. The mapped point (β, 3) lies left of the line from (α, 0)
+to (1, 1). Using the mapped point as a chord endpoint previously panicked
+in the independent-field normalizer. Composite endpoints now retain their
+own evaluator, and a composite side query can use endpoint refinement.
+
+Reviewed finite candidate ordering in `bezier_offset/recursive_field.rs`
+and the geometric-sign and clipping stages in
+`bezier_offset/algebraic_chord/rational_kernel.rs`. Comparison of the
+vertical line x = 2 with the endpoints at x = 0 and x = 4 uses the bracket
+[1/4, 3/4] of 2t − 1. A refused refinement previously allowed the filter to
+return a strict order. The classified filter now distinguishes separated
+coordinates, unavailable enclosures and resource failure. A fresh scope
+recovers both orders. Inspected the retained parameter authorities, endpoint
+signs, nested polynomial isolators and homogeneous evaluation of a projective
+scalar in `bezier_offset/recursive_quadratic.rs`.
+
+Reviewed the supporting-line and algebraic-ray evaluators in
+`crates/hypercurve/src/bezier_offset.rs`. Documented the prepared variants,
+endpoint embeddings, closed-segment containment and winding signs. Reviewed
+the affine and homogeneous constructors, controls, elevation, point and
+derivative evaluation and unit-chart bounds in
+`crates/hypercurve/src/rational_bezier_general.rs`. The public point query
+can use Bernstein evaluation for high degrees before a power basis exists.
+Its previous documentation promised Horner evaluation on every query.
+
+Reviewed five generated Hypersolve properties from projected line-length
+ranges through projected point-distance differences in `tests/residual_props.rs`.
+For the XY workplane, varying vertex heights leaves the projected length L
+unchanged. The strengthened range witness compares both proof forms to
+L² − b² and both normalized certification rows to their independent signed
+values, including equality at a bound. Reviewed the consecutive planar range,
+length/radius equality and concentricity fixtures through their invalid-input
+cases in `tests/smoke.rs`. The 3–4–5 segment in [4, 6] now checks the exact
+certification values −9 and −11.
+
+Reviewed three complete Hypercurve integration targets.
+In `crates/hypercurve/tests/hypercurve_fuzz_regressions.rs` the oriented
+semicircle has y ≤ 16 and the finite segment has y ≥ 17.
+`crates/hypercurve/tests/point_equality_contract.rs` compares both coordinate
+orders for rational and symbolic points. The construction at parameter 1/n
+gives the independent expectation (1, m/n). Substituting one rational
+coordinate leaves the trigonometric identity and its positive perturbation
+to be checked on the other axis.
+`crates/hypercurve/tests/line_constant_coordinates.rs` uses the unique unit
+root α of α⁵ + α − 1. The selected point (2α, α) has parameter (1 + α)/3
+on the extended segment. The vertical chord's reversal checks a unique
+location for each end and its midpoint. The subdivision fixture also checks
+the varying coordinate at parameter 2/5.
+
+All seven tests in those three targets passed. Private Rustdoc JSON for each
+target contained its crate description and all four functions with attached
+documentation. These views used the integration target's actual compiler
+dependency and feature arguments and scratch sources with only the test
+attributes removed. The ordinary harnesses ran the original test registrations.
+Both degree-257 point evaluation regressions passed, including comparison with
+homogeneous de Casteljau interpolation for varying positive weights.
+
+The all-feature host Hypercurve private Rustdoc JSON emitted 14,812 named
+items and tuple fields. Of its 12,626 declarations, 4,289 still lack attached
+prose, down from 4,340. The no-default WASI Preview 1 library emitted 14,078
+named items and tuple fields with 4,287 gaps among 12,000 declarations.
+Both inventories include private and hidden items. The chord/rational kernel
+module and all six functions emitted for the host library have descriptions.
+The separate host gap counts for named re-exports, authored trait members
+and derived members remain 295, 70 and 1,701. The repository file scan read
+all 4,651 tracked paths, including 3,057 Rust sources.
+
+The ten tests matching `recursive_chord_` passed with dispatch tracing on
+Linux and WASI Preview 1. The mixed-weight fixture checked both the recursive
+kernel and the owning rational intersection dispatcher. Native verification
+also passed six recursive projective chord tests, four trim tests, four
+generated-chord integration tests, all 39 region Boolean tests, and all ten
+selected SVG replay tests including the separate-process case. Hypersolve
+passed its 131 generated properties and 218 smoke tests. Workspace
+formatting, the two crates' all-feature library and test Clippy checks,
+warning-denied private Rustdoc and the 18 inventory tests passed. Inspected
+the rendered rational evaluation, supporting-line, root bracket and finite
+clipping contracts. The owner waived the full workflow matrix for this
+session. Repository-wide semantic review remains open.
+
 ## Next work
 
-Continue the generated residual harness at projected line-length ranges.
-Continue the smoke harness at squared point-distance ranges and reconcile
+Continue the generated residual harness at projected length versus point-line distance.
+Continue the smoke harness at length ratios and point-line distances and reconcile
 its remaining cases with the earlier section reviews.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
-parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, endpoint-side signs after recursive
-rational-system preparation, the conic parameter inverse in the
+parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, extraction of caller-owned factors in
+recursive rational root isolation, the joint-field determinant fallback, the conic parameter inverse in the
 parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and

@@ -1,10 +1,14 @@
+//! Constant coordinates and native parameter charts on represented and selected lines.
+
 use hypercurve::{LineSeg2, Point2};
 use hyperreal::{Rational, Real};
 
+/// Construct an exact fixture fraction from a signed numerator and positive denominator.
 fn rational(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// The vertical segment at x = (√5 − 3)/6 passes through (x, 2/5) at t = 2/5.
 #[test]
 fn line_subdivision_preserves_constant_coordinate_identity() {
     let x = (Real::from(5).sqrt().unwrap() - Real::from(3)) / Real::from(6);
@@ -17,8 +21,12 @@ fn line_subdivision_preserves_constant_coordinate_identity() {
 
     let interior = line.point_at(rational(2, 5));
     assert_eq!(interior.x(), &x);
+    assert_eq!(interior.y(), &rational(2, 5));
 }
 
+/// The unit root of t⁵ + t − 1 selects (2t, t). In the longer segment
+/// its parameter is (1 + t)/3. Verify reversal, restrictions that include or
+/// exclude it, and separation from a parallel line displaced by 2⁻⁶⁰.
 #[test]
 fn native_lines_locate_selected_points_in_their_original_chart() {
     use hypercurve::{Curve2, CurveParameter2, CurveParameterRange2, CurvePointLocations2};
@@ -100,6 +108,9 @@ fn native_lines_locate_selected_points_in_their_original_chart() {
     );
 }
 
+/// Separate evaluations at the same selected root construct a vertical chord.
+/// Check both ends and its midpoint in the order-dual chart, and apply the
+/// reversal map twice to recover each original parameter.
 #[test]
 fn selected_chord_reversal_transports_the_point_order_chart() {
     use hypercurve::{Curve2, CurveParameter2};
@@ -128,7 +139,10 @@ fn selected_chord_reversal_transports_the_point_order_chart() {
     for point in [point(0), point(1), point(2)] {
         let parameter = match chord.point_locations(&point).unwrap() {
             hypercurve::CurvePointLocations2::Locations(locations) => {
-                locations[0].parameter().unwrap()
+                let [location] = locations.as_slice() else {
+                    panic!("one point location on a nondegenerate chord");
+                };
+                location.parameter().unwrap()
             }
             _ => panic!("finite line"),
         };

@@ -1,11 +1,17 @@
+//! Coordinatewise equality witnesses for represented points with rational and symbolic data.
+
 use hypercurve::Point2;
 use hyperlimit::PredicatePolicy;
 use hyperreal::{Real, ZeroKnowledge};
 
+/// Represent an exact fixture fraction with a nonzero integer denominator.
 fn fraction(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Swap the rational and symbolic axes. Equal thirds and two representations of
+/// 2π compare equal, while changing either coordinate distinguishes the points
+/// through strict, approximate-permitted and strict replay.
 #[test]
 fn mixed_rational_and_symbolic_coordinates_keep_both_proof_paths() {
     let epsilon: Real = "1e-400".parse().unwrap();
@@ -40,6 +46,8 @@ fn mixed_rational_and_symbolic_coordinates_keep_both_proof_paths() {
     }
 }
 
+/// At t = 1/n the displacement (n, m) gives (1, m/n). Check both retained
+/// rational coordinates, symmetric equality and a neighbor offset by 1/n.
 #[test]
 fn exact_construction_coordinates_match_the_affine_line_oracle() {
     // At t=1/n on (0,0)+t(n,m), the exact point is (1,m/n).
@@ -68,6 +76,9 @@ fn exact_construction_coordinates_match_the_affine_line_oracle() {
     }
 }
 
+/// Refine the trigonometric identity sin²(e) + cos²(e) − 1 at several precisions.
+/// Its zero proof may strengthen. Adding 10⁻⁴⁰⁰ must always prevent equality
+/// with zero on either axis, even when the other coordinate is a known third.
 #[test]
 fn known_rational_coordinate_preserves_symbolic_coordinate_proofs() {
     let sine = Real::e().sin();
