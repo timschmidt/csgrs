@@ -59,6 +59,38 @@ impl AlgebraicFiberRootRefiner {
     /// satisfy the specialized equation and equal both bounds. A caller's root-count field
     /// alone is not a proof; ownership is replayed against the retained fiber.
     /// Failure publishes no interval. The retained field can serve a later retry.
+    ///
+    /// With a zero step request the refiner still replays ownership. For example,
+    /// with the base `α = 2` the equation `u² = α` has one root in `(1, 2)`
+    /// and two in `(-2, 2)`. Each new interval must identify its own root even
+    /// when both calls use the same refiner.
+    ///
+    /// ```
+    /// use hyperreal::Real;
+    /// use hypersolve::{AlgebraicFiberRootIsolationStatus, AlgebraicFiberRootRefiner,
+    ///     AlgebraicRootRepresentation, BivariatePolynomial, CurveResultantParameter,
+    ///     IsolatedRootInterval, PredicatePolicy};
+    ///
+    /// let base = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+    /// let fiber = BivariatePolynomial::new(vec![
+    ///     vec![Real::zero(), Real::zero(), Real::one()],
+    ///     vec![-Real::one()],
+    /// ]);
+    /// let mut refiner = AlgebraicFiberRootRefiner::try_new(
+    ///     &fiber, CurveResultantParameter::First, &base, PredicatePolicy::STRICT,
+    /// ).unwrap();
+    /// let select = |lower: i32| IsolatedRootInterval {
+    ///     lower: lower.into(), upper: 2.into(), exact_root: None, distinct_root_count: 1,
+    /// };
+    /// let positive = refiner.refine(&select(1), 4);
+    /// assert_eq!(positive.status, AlgebraicFiberRootIsolationStatus::Isolated);
+    /// let refined = &positive.intervals[0];
+    /// assert!(&refined.lower * &refined.lower < Real::from(2));
+    /// assert!(&refined.upper * &refined.upper > Real::from(2));
+    /// let ambiguous = refiner.refine(&select(-2), 0);
+    /// assert_eq!(ambiguous.status, AlgebraicFiberRootIsolationStatus::InvalidEvidence);
+    /// assert!(ambiguous.intervals.is_empty());
+    /// ```
     pub fn refine(
         &mut self,
         root: &IsolatedRootInterval,

@@ -8,9 +8,9 @@ fn fraction(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
-/// Select u = α on a fiber with an additional double root at −1, where 2α² = 1 and α > 0.
-fn selected_parameter(policy: &CurveContext) -> BezierAlgebraicSelectedFiberParameter2 {
-    let alpha = BezierAlgebraicParameter2::try_isolate(
+/// Isolate the positive solution of 2α² = 1 for use as a fiber base.
+fn selected_base() -> BezierAlgebraicParameter2 {
+    BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
             -fraction(1, 2),
             Real::zero(),
@@ -19,7 +19,12 @@ fn selected_parameter(policy: &CurveContext) -> BezierAlgebraicSelectedFiberPara
         .unwrap(),
         BezierParameterInterval::try_new(fraction(2, 3), fraction(3, 4)).unwrap(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// Select u = α on a fiber with an additional double root at −1, where 2α² = 1 and α > 0.
+fn selected_parameter(policy: &CurveContext) -> BezierAlgebraicSelectedFiberParameter2 {
+    let alpha = selected_base();
     // (u-alpha)(u+1)^2, selecting u=alpha. The repeated foreign component
     // must remain explicit when it is saturated out of an image relation.
     let interval = IsolatedRootInterval {
@@ -593,6 +598,98 @@ fn selected_fiber_order_shortcuts_preserve_shared_refusal() {
                 Classification::Decided(Ordering::Less),
                 Classification::Decided(Ordering::Equal)
             ]
+        );
+    }
+}
+
+/// The strict coefficient test for F(t,t) distinguishes an unproved zero from
+/// a nonzero polynomial. Each selected u is positive, even when the diagonal
+/// shortcut declines and the sign comes from the fiber's isolating interval.
+#[test]
+fn selected_fiber_diagonal_cache_requires_a_coefficient_proof() {
+    let base = selected_base();
+    let zero = crate::test_support::terminally_unresolved_zero();
+    assert_eq!(real_sign(&zero, &CurveContext::STRICT), None);
+    let predicate = BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]);
+    // F(t,u) = u - t + c + k*t, with alpha in (2/3,3/4).
+    // Even with k=1/16 the unique root stays in (1/2,3/4).
+    for (constant, slope, expected) in [
+        (zero.clone(), Real::zero(), None),
+        (zero.clone(), fraction(1, 16), Some(false)),
+        (Real::zero(), Real::zero(), Some(true)),
+        (fraction(1, 16), Real::zero(), Some(false)),
+    ] {
+        let incidence =
+            BivariatePolynomial::new(vec![vec![constant, Real::one()], vec![slope - Real::one()]]);
+        let authority = BezierAlgebraicSelectedFiberAuthority2::new(
+            incidence,
+            base.clone(),
+            &CurveContext::STRICT,
+        );
+        let root = authority.parameter(IsolatedRootInterval {
+            lower: fraction(1, 2),
+            upper: fraction(3, 4),
+            exact_root: None,
+            distinct_root_count: 1,
+        });
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            #[cfg(feature = "dispatch-trace")]
+            let _recording = hyperreal::dispatch_trace::recording_scope();
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::reset();
+            let result = crate::policy::resolve_certified_value(&policy, |attempt| {
+                root.clone().predicate_sign(&predicate, attempt).unwrap()
+            });
+            assert_eq!(result.value, Classification::Decided(RealSign::Positive));
+            assert_eq!(result.certainty, crate::CurveCertainty::Certified);
+            #[cfg(feature = "dispatch-trace")]
+            assert_eq!(
+                hyperreal::dispatch_trace::take_trace().path_count(
+                    "hypercurve",
+                    "selected-fiber-predicate-sign",
+                    "retained-diagonal-identity",
+                ),
+                u64::from(expected == Some(true))
+            );
+            assert_eq!(
+                authority
+                    .data
+                    .incidence_has_parameter_diagonal
+                    .get()
+                    .copied(),
+                expected
+            );
+        }
+    }
+}
+
+/// A refused cold proof leaves the shared slot open. A refused warm read
+/// preserves both the refusal and the previously established identity.
+#[test]
+fn selected_fiber_diagonal_proof_retries_after_work_refusal() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let root = selected_parameter(&CurveContext::STRICT);
+    let authority = &root.data.authority;
+    for warmed in [false, true] {
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                authority.parameter_diagonal_identity(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                authority
+                    .data
+                    .incidence_has_parameter_diagonal
+                    .get()
+                    .copied(),
+                warmed.then_some(true)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(
+            authority.clone().parameter_diagonal_identity(),
+            Classification::Decided(true)
         );
     }
 }

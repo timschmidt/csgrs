@@ -37,10 +37,38 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
                 retained_parameter,
                 policy,
                 retained_refinement_64: OnceLock::new(),
-                incidence_has_parameter_diagonal: OnceLock::new(),
+                incidence_has_parameter_diagonal: once_cell::sync::OnceCell::new(),
                 root_refiner: Mutex::new(None),
             }),
         }
+    }
+
+    /// Decide whether substituting the base variable for the fiber variable
+    /// annihilates every coefficient. One strictly nonzero coefficient refutes
+    /// the identity. Only completed proofs are shared across roots and clones.
+    /// Each root must separately prove its isolator selects the diagonal branch.
+    pub(super) fn parameter_diagonal_identity(&self) -> Classification<bool> {
+        use crate::policy::classification_after_work;
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        let result = self
+            .data
+            .incidence_has_parameter_diagonal
+            .get_or_try_init(|| {
+                let coefficients = bivariate_substitute_second_equal_first(&self.data.incidence);
+                match classification_after_work(polynomial_coefficients_are_identically_zero(
+                    &coefficients,
+                    &CurveContext::STRICT,
+                )) {
+                    Classification::Decided(identity) => Ok(identity),
+                    Classification::Uncertain(reason) => Err(reason),
+                }
+            });
+        classification_after_work(match result {
+            Ok(identity) => Classification::Decided(*identity),
+            Err(reason) => Classification::Uncertain(reason),
+        })
     }
 
     /// Reuse a strict 64-step base enclosure for requests up to that depth.

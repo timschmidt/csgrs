@@ -1996,17 +1996,13 @@ pub(super) fn sign_at_admitted_fiber_root(
     // A selected fiber may retain the source diagonal u=alpha. If alpha is
     // strictly inside this singleton's isolator, both scalars are the same root;
     // replay the predicate on that diagonal instead of refining a zero box.
-    // Cache the coefficient identity on the shared incidence authority.
-    if *authority
-        .data
-        .incidence_has_parameter_diagonal
-        .get_or_init(|| {
-            bivariate_substitute_second_equal_first(incidence)
-                .iter()
-                .all(|coefficient| {
-                    real_sign(coefficient, &CurveContext::STRICT) == Some(RealSign::Zero)
-                })
-        })
+    // An ordinary coefficient decline leaves interval and common-root proofs
+    // available. A work refusal ends the query before those fallbacks.
+    let diagonal = decided!(
+        crate::policy::optional_predicate(authority.parameter_diagonal_identity()),
+        Ok
+    );
+    if diagonal == Some(true)
         && matches!(
             retained_parameter.cmp_by_refinement_with_policy(
                 &BezierParameter2::Exact(root.lower.clone()),

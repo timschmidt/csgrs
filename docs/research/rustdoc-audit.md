@@ -47989,6 +47989,54 @@ The tracked inventory read all 4,655 paths. Of 3,058 Rust paths, 1,567 still
 lack an exact ledger reference. Declaration-level and configuration-level
 review across the repository remains open.
 
+### Diagonal incidence proofs and selected-fiber solver examples
+
+At `11c7f38c2`, a clone of the authority for a selected fiber could read a
+cached refutation of F(t,t) = 0 after strict coefficient arithmetic declined.
+Reproduced the failure in
+`crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs` with the
+positive root of 2α² = 1 and F(t,u) = u − t + c + kt. For k = 0 the constant c
+was an exact zero expressed by the sine addition formula. The root's positive
+sign was certified, but the cache held `Some(false)` after the query.
+
+For P19 and P20 the incidence authority now shares a proof only when every
+coefficient vanishes or at least one is strictly nonzero. An undecided
+coefficient leaves the proof retryable unless another coefficient refutes the
+identity. Replayed the root sign through clones under both policies. The tests
+cover an undecided constant alone, a later nonzero coefficient, an exact
+identity, a nonzero constant, and denial and retry before and after publication.
+The sign consumer in `crates/hypercurve/src/bezier_offset/fiber_sign.rs`
+still checks that the selected singleton contains α in its interior before
+consuming the identity. The dispatch assertion counts one diagonal proof per
+query on the exact identity and zero on the other three cases.
+
+Revisited the two Hypersolve modules previously grouped under selected fiber
+interval ownership. In `crates/hypersolve/src/algebraic_fiber/refinement.rs`,
+the executable example refines the positive square root of two and rejects a
+two-root interval on the same refiner even when zero steps are requested.
+In `crates/hypersolve/src/algebraic_fiber/subresultant.rs`, the example
+eliminates z from z − u and z + u on u² = 2 and checks the full returned
+coefficient 2u. Reviewed the maximal-order convention, joint denominator
+clearing and restoration of omitted trailing zeros against their consumers.
+
+The private library inventory with SVG and dispatch tracing found attached
+prose on all 45 named items in the Hypercurve sign module and all 46 in
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`. Hypersolve's private
+inventory counted 9 of 9 in refinement and 8 of 11 in subresultants. The
+three without local prose are derived clone, equality and debug methods on
+the error enum. Checked both rendered public solver examples. The expanded
+Hypercurve test harness retains prose on all 16 functions in the selected-fiber
+budget fixture and registers its 13 tests.
+
+The native run passed 30 Hypercurve library cases, four downstream fiber-point
+incidence cases, eight solver unit tests, all 26 interval-evidence and
+common-fiber-scale integration tests, and both solver doctests. On WASI
+Preview 1 the three diagonal cases and the same 26 solver integration tests
+passed. Private Rustdoc and library/test Clippy passed with warnings denied.
+Workspace formatting and all 18 audit-tool tests passed under the focused-check
+waiver. The inventory read all 4,655 tracked paths. Of 3,058 Rust paths, 1,565 still lack an exact
+ledger reference. Repository-wide semantic and configuration review remains open.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -48029,7 +48077,7 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Check the coefficient test in `crates/hypercurve/src/bezier_offset/fiber_sign.rs` that fills `incidence_has_parameter_diagonal`. Its current `all` predicate maps both an undecided strict sign and a proved nonzero coefficient to false. Reproduce publication on an algebraic base and check retry across shared authority clones. Follow other consumers
+observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace work refusal from the rational-unit determinant shortcut into the division-free fallback over a retained fiber. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 

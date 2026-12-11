@@ -7,11 +7,11 @@ use super::*;
 pub enum AlgebraicFiberSubresultantError {
     /// The selected base root did not replay its singleton evidence.
     InvalidEvidence,
-    /// An input is empty or the source fiber is constant.
+    /// A coefficient list is empty or the fiber specializes to zero or a constant at the base.
     InvalidPolynomial,
     /// The order exceeds one of the supplied polynomial degrees.
     InvalidOrder,
-    /// An exact coefficient decision or arithmetic operation did not finish.
+    /// An exact arithmetic decision, checked matrix size or matrix reservation failed.
     Undecided,
     /// The enclosing work budget recorded a denial before or during field arithmetic.
     BudgetExhausted,
@@ -30,6 +30,34 @@ pub enum AlgebraicFiberSubresultantError {
 /// fiber coordinate is inverted. One common nonzero scale clears base-field
 /// denominators across all returned coefficients, preserving the polynomial's
 /// roots and its specialized GCD meaning. All evidence is replayed strictly.
+///
+/// Coefficients in the returned vector are in ascending powers of `z`.
+/// At positive maximal order the result is the reduced lower-degree input
+/// (the second input for a tie), up to the common denominator scale. At
+/// order zero two nonzero constants give the empty determinant, one.
+///
+/// For example, the resultant of `z - u` and `z + u` is `2u`. Both signs
+/// of the root of `u² = 2` remain available in the returned coefficient.
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::{AlgebraicRootRepresentation, BivariatePolynomial, subresultant_in_algebraic_fiber};
+///
+/// let row = |coefficients: &[i32]| {
+///     BivariatePolynomial::new(vec![coefficients.iter().copied().map(Real::from).collect()])
+/// };
+/// let base = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+/// let fiber = BivariatePolynomial::new(vec![
+///     vec![Real::zero(), Real::zero(), Real::one()],
+///     vec![-Real::one()],
+/// ]);
+/// let result = subresultant_in_algebraic_fiber(
+///     &[row(&[0, -1]), row(&[1])],
+///     &[row(&[0, 1]), row(&[1])],
+///     0, &fiber, &base,
+/// ).unwrap();
+/// assert_eq!(result, vec![row(&[0, 2])]);
+/// ```
 pub fn subresultant_in_algebraic_fiber(
     first: &[BivariatePolynomial],
     second: &[BivariatePolynomial],
@@ -126,6 +154,7 @@ pub fn subresultant_in_algebraic_fiber(
         let lengths = coefficients.iter().map(Vec::len).collect::<Vec<_>>();
         let flattened = coefficients.into_iter().flatten().collect::<Vec<_>>();
         let mut cleared = local_polynomial_clear_denominators(flattened, field)?.into_iter();
+        // Clearing trims trailing zeros. Restore their positions before rebuilding each row.
         let coefficients = lengths
             .into_iter()
             .map(|length| {

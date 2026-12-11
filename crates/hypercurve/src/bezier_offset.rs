@@ -2131,8 +2131,9 @@ struct BezierAlgebraicSelectedFiberAuthorityData2 {
     policy: CurveContext,
     /// Reusable base enclosure after strict refinement with a limit of 64 steps.
     retained_refinement_64: OnceLock<Arc<BezierParameter2>>,
-    /// Whether strict coefficient signs proved the identity F(t,t) = 0.
-    incidence_has_parameter_diagonal: OnceLock<bool>,
+    /// Strict proof or refutation of the polynomial identity F(t,t) = 0.
+    /// A coefficient with undecided sign alone cannot populate this shared slot.
+    incidence_has_parameter_diagonal: once_cell::sync::OnceCell<bool>,
     /// Lazily prepared local field and root-count state shared by refinements.
     root_refiner: Mutex<Option<Box<hypersolve::AlgebraicFiberRootRefiner>>>,
 }
