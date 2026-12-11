@@ -38,23 +38,28 @@ pub enum ContourOperand {
 /// A normalized set of contour-pair topology events.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContourIntersectionSet {
+    /// Records in collector or caller-supplied order. Per-segment sorting borrows these records.
     events: Vec<ContourIntersection>,
 }
 
 impl ContourIntersectionSet {
-    /// Constructs an event set from already-normalized events.
+    /// Admit caller-supplied events in their given order. Reject duplicate
+    /// records, inconsistent point kinds, and overlap geometry or ranges
+    /// that fail the local strict checks with [`CurveError::Topology`].
+    /// Source segment indices and incidence require the original contours.
     pub fn new(events: Vec<ContourIntersection>) -> CurveResult<Self> {
         validate_contour_intersection_events(&events, &CurveContext::STRICT)?;
         Ok(Self { events })
     }
 
+    /// Finish a collector whose segment kernels already supplied normalized records.
     fn from_normalized_events(events: Vec<ContourIntersection>) -> Self {
         // Module-private collectors normalize each relation as it is appended;
         // public or forged event vectors still go through `new` above.
         Self { events }
     }
 
-    /// Returns all events in segment-pair scan order.
+    /// Borrow the events in collection order, or the input order for [`Self::new`].
     pub fn events(&self) -> &[ContourIntersection] {
         &self.events
     }
@@ -98,7 +103,9 @@ impl ContourIntersectionSet {
             .count()
     }
 
-    /// Returns events for one segment sorted by that segment's local parameter.
+    /// Borrow the events on this operand's segment in ascending local order.
+    /// An overlap sorts at its smaller parameter. Ties retain collection order.
+    /// An unresolved event or parameter comparison returns a typed blocker.
     pub fn sorted_events_for_segment(
         &self,
         operand: ContourOperand,
@@ -147,6 +154,8 @@ impl ContourIntersectionSet {
     }
 }
 
+/// Check each record locally and reject any equal later record. An empty
+/// collection succeeds. The duplicate scan takes at most quadratic comparisons.
 fn validate_contour_intersection_events(
     events: &[ContourIntersection],
     policy: &CurveContext,
@@ -162,6 +171,8 @@ fn validate_contour_intersection_events(
     Ok(())
 }
 
+/// Check point and overlap evidence available without either contour.
+/// An uncertain record carries its reason without claiming a location.
 fn validate_contour_intersection_event(
     event: &ContourIntersection,
     policy: &CurveContext,
@@ -175,12 +186,21 @@ fn validate_contour_intersection_event(
         ContourIntersection::Overlap(overlap) => {
             validate_overlap_event_geometry(&overlap.segment, policy)?;
             validate_event_unit_range(&overlap.a_range, policy, "first overlap")?;
-            validate_event_unit_range(&overlap.b_range, policy, "second overlap")
+            validate_event_unit_range(&overlap.b_range, policy, "second overlap")?;
+            let kind = overlap.segment.kind();
+            if overlap.a_segment_kind != kind || overlap.b_segment_kind != kind {
+                return Err(CurveError::Topology(
+                    "contour overlap geometry must match both operand segment kinds".into(),
+                ));
+            }
+            Ok(())
         }
         ContourIntersection::Uncertain(_) => Ok(()),
     }
 }
 
+/// Require an endpoint label exactly when either unit parameter lies on
+/// a boundary. Crossing and tangency are interior point classifications.
 fn validate_point_event_kind(
     point: &ContourPointIntersection,
     policy: &CurveContext,
@@ -214,6 +234,7 @@ fn validate_point_event_kind(
     }
 }
 
+/// Require decided membership in the closed unit chart, naming the operand on failure.
 fn validate_event_unit_parameter(
     parameter: &Real,
     policy: &CurveContext,
@@ -227,6 +248,7 @@ fn validate_event_unit_parameter(
     Ok(())
 }
 
+/// Check both unit bounds and prove positive extent in either traversal direction.
 fn validate_event_unit_range(
     range: &ParamRange,
     policy: &CurveContext,
@@ -245,6 +267,7 @@ fn validate_event_unit_range(
     }
 }
 
+/// Require a decided nonzero squared line length or squared arc radius.
 fn validate_overlap_event_geometry(segment: &Segment2, policy: &CurveContext) -> CurveResult<()> {
     let value = match segment {
         Segment2::Line(line) => line.length_squared(),
@@ -310,6 +333,8 @@ impl ContourIntersection {
         }
     }
 
+    /// Select the point parameter or the lesser overlap bound for this operand.
+    /// An unresolved pair contributes its original reason to the sorting failure.
     fn order_param(
         &self,
         operand: ContourOperand,
@@ -346,9 +371,9 @@ pub struct ContourPointIntersection {
     pub b_segment_kind: SegmentKind,
     /// Intersection point.
     pub point: Point2,
-    /// Local parameter on the first contour segment.
+    /// Affine line parameter or directed angular sweep fraction on the first segment.
     pub a_param: Real,
-    /// Local parameter on the second contour segment.
+    /// Affine line parameter or directed angular sweep fraction on the second segment.
     pub b_param: Real,
     /// Local contact kind.
     pub kind: IntersectionKind,
@@ -365,11 +390,13 @@ pub struct ContourOverlapIntersection {
     pub a_segment_kind: SegmentKind,
     /// Primitive family of the second contour segment.
     pub b_segment_kind: SegmentKind,
-    /// Overlap geometry.
+    /// Positive-dimensional common subsegment of the family recorded for both operands.
     pub segment: Segment2,
-    /// Parameter range on the first contour segment.
+    /// Parameters of the overlap's start and end on the first segment.
+    /// A circular arc uses directed angular sweep fractions.
     pub a_range: ParamRange,
-    /// Parameter range on the second contour segment.
+    /// Corresponding start and end on the second segment, descending for
+    /// opposite traversal. Circular arcs use the same angular convention.
     pub b_range: ParamRange,
 }
 
@@ -1633,6 +1660,7 @@ fn combine_connectivity_match(
     }
 }
 
+/// Insert after existing ties. An undecided comparison leaves the local order unavailable.
 fn insertion_index(
     sorted: &[(&ContourIntersection, Real)],
     order_param: &Real,

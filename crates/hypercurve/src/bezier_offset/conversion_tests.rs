@@ -4879,6 +4879,9 @@ fn rational_parallel_endpoint_uses_transverse_tangent_before_exterior_germs() {
     assert!(contact.is_certified_transverse());
 }
 
+/// Isolate the unit-interval roots of an ascending power polynomial under
+/// STRICT. Fail the fixture if isolation is undecided or returns a scalar
+/// witness where the test needs a selected algebraic parameter.
 fn algebraic_parameters(coefficients: Vec<Real>) -> Vec<BezierParameter2> {
     let polynomial = match BezierParameterPolynomial::try_new_power_basis_with_policy(
         coefficients,
@@ -4904,6 +4907,7 @@ fn algebraic_parameters(coefficients: Vec<Real>) -> Vec<BezierParameter2> {
     parameters
 }
 
+/// Require exactly one of the selected roots returned by [`algebraic_parameters`].
 fn algebraic_parameter(coefficients: Vec<Real>) -> BezierParameter2 {
     let parameters = algebraic_parameters(coefficients);
     let [parameter] = parameters.as_slice() else {
@@ -26590,6 +26594,102 @@ fn recursive_polynomial_order_distinguishes_a_root_just_outside_the_bracket() {
             expected
         );
         assert!(root.data.projection.parameter.get().is_none());
+    }
+}
+
+/// The diagonal from (α, 0) to (α+1, 1) meets (t, 0) at α³ = 1/2.
+/// A budget covering the midpoint but refusing source refinement must leave
+/// the shared contact ready to prepare its coefficient enclosures on retry.
+#[test]
+fn monotone_contact_retries_interrupted_interval_preparation() {
+    use crate::test_support::decided_ok;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let parallel =
+        QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap())
+            .parallel_left(Real::zero())
+            .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let alpha = algebraic_parameter(vec![-r!(1 / 2), Real::zero(), Real::zero(), Real::one()]);
+        let start = BezierAnalyticParallelPoint2::new(parallel.clone(), alpha, &policy);
+        let end = start
+            .translated(&Real::one(), &Real::one(), &policy)
+            .unwrap();
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            start.into(),
+            end.into(),
+            &policy,
+        ));
+        let system = decided_ok(
+            chord.recursive_projective_parallel_system_with_frame(&parallel, None, false, &policy),
+        )
+        .unwrap();
+        assert_eq!(
+            decided_ok(system.incidence_sign_at_real(&Real::zero(), &policy)),
+            RealSign::Positive
+        );
+        assert_eq!(
+            decided_ok(system.incidence_sign_at_real(&Real::one(), &policy)),
+            RealSign::Negative
+        );
+        let root = decided_ok(BezierRecursiveProjectiveParameter2::new_monotone(
+            Arc::new(system),
+            chord,
+            parallel.clone(),
+            Real::zero(),
+            Real::one(),
+            RealSign::Positive,
+            RealSign::Negative,
+            &policy,
+        ));
+        let limited = with_budget(
+            WorkBudget {
+                refinements: 1,
+                ..WorkBudget::UNLIMITED
+            },
+            || {
+                assert!(matches!(
+                    root.refined(1, &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            },
+        );
+        assert_eq!(limited.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let cache = &root.monotone_authority().unwrap().refinement_cache;
+        {
+            let state = cache.lock().unwrap();
+            assert!(
+                state.interval_system.is_none(),
+                "interrupted coefficient bounds were cached"
+            );
+            assert_eq!(state.steps, 0);
+        }
+        let reversed = root.unit_complement();
+        let retry = || decided_ok(reversed.refined(3, &policy));
+        #[cfg(feature = "dispatch-trace")]
+        let refined = {
+            hyperreal::dispatch_trace::reset();
+            let result = hyperreal::dispatch_trace::with_recording(retry);
+            assert_eq!(
+                hyperreal::dispatch_trace::take_trace().path_count(
+                    "hypercurve",
+                    "recursive-projective-monotone-refinement",
+                    "prepared-incidence-interval",
+                ),
+                3
+            );
+            result
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let refined = retry();
+        // (3/4)³ < 1/2 < (7/8)³.
+        assert_eq!(refined.data.lower, r!(1 / 8));
+        assert_eq!(refined.data.upper, r!(1 / 4));
+        let warm = with_budget(WorkBudget::ZERO, || decided_ok(root.refined(3, &policy)))
+            .result
+            .unwrap();
+        assert_eq!(warm.data.lower, r!(3 / 4));
+        assert_eq!(warm.data.upper, r!(7 / 8));
+        assert!(cache.lock().unwrap().interval_system.is_some());
     }
 }
 

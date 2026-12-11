@@ -3211,7 +3211,8 @@ struct BezierRecursiveMonotoneRefinementCache2 {
     steps: usize,
     /// Prepared coefficient bounds used by the midpoint sign filter when available.
     interval_system: Option<Arc<BezierRecursiveProjectiveChordParallelIntervalSystem2>>,
-    /// Set when preparation starts, allowing other calls to use the exact sign fallback.
+    /// Reserve preparation for one caller. Other views can use exact signs
+    /// meanwhile. An observed work refusal clears the flag for a later retry.
     interval_system_attempted: bool,
 }
 

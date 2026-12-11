@@ -1,3 +1,6 @@
+//! Contour event admission, local ordering, finite overlaps and self-contact filtering.
+
+/// Run contour predicates under the selected fixture policy.
 mod support;
 use hypercurve::{
     BulgeVertex2, CircularArc2, Classification, Contour2, ContourIntersection,
@@ -6,26 +9,33 @@ use hypercurve::{
     SegmentKind,
 };
 
+/// Embed a signed fixture coordinate or integral chart parameter exactly.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a fixture ratio with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Construct a Cartesian point on the integer grid used by the contours.
 fn p(x: i32, y: i32) -> hypercurve::Point2 {
     hypercurve::Point2::new(s(x), s(y))
 }
 
+/// Attach a bulge to the outgoing edge. These fixtures use zero for lines
+/// and one for counterclockwise semicircles.
 fn vertex(x: i32, y: i32, bulge: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(bulge))
 }
 
+/// Close the bulge chain and fail the fixture if construction rejects it.
 fn contour(vertices: &[BulgeVertex2]) -> Contour2 {
     Contour2::from_bulge_vertices(vertices).unwrap()
 }
 
+/// Start at the lower left of a positive-area box and traverse counterclockwise.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     contour(&[
         vertex(xmin, ymin, 0),
@@ -35,10 +45,12 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     ])
 }
 
+/// Require strict decisions when querying or sorting the constructed events.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Extract the exact position for order assertions, failing on other event kinds.
 fn point_event_point(event: &ContourIntersection) -> hypercurve::Point2 {
     let ContourIntersection::Point(point) = event else {
         panic!("expected point event");
@@ -46,6 +58,7 @@ fn point_event_point(event: &ContourIntersection) -> hypercurve::Point2 {
     point.point.clone()
 }
 
+/// Require an event invariant violation to reach the caller as a topology error.
 fn assert_topology_error<T>(result: hypercurve::CurveResult<T>) {
     match result {
         Err(CurveError::Topology(_)) => {}
@@ -54,6 +67,7 @@ fn assert_topology_error<T>(result: hypercurve::CurveResult<T>) {
     }
 }
 
+/// Check the enum's inline size against the overlap payload on this target.
 #[test]
 fn point_event_storage_does_not_inline_overlap_geometry() {
     assert!(
@@ -62,6 +76,7 @@ fn point_event_storage_does_not_inline_overlap_geometry() {
     );
 }
 
+/// Sort two crossings along the first rectangle's bottom edge from left to right.
 #[test]
 fn contour_events_sort_points_by_first_segment_parameter() {
     let a = rectangle(0, 0, 4, 4);
@@ -87,6 +102,7 @@ fn contour_events_sort_points_by_first_segment_parameter() {
     assert_eq!(point_event_point(sorted[1]), p(3, 0));
 }
 
+/// Replay an empty set and a computed pair, then reject two copies of one event.
 #[test]
 fn contour_intersection_set_constructor_rejects_duplicate_events() {
     ContourIntersectionSet::new(Vec::new()).unwrap();
@@ -110,6 +126,8 @@ fn contour_intersection_set_constructor_rejects_duplicate_events() {
     ]));
 }
 
+/// Exercise unit bounds, endpoint classifications, reversed ranges and the
+/// positive-dimensional geometry requirement on externally supplied events.
 #[test]
 fn contour_intersection_set_constructor_validates_event_parameters() {
     let point = ContourIntersection::Point(ContourPointIntersection {
@@ -186,6 +204,38 @@ fn contour_intersection_set_constructor_validates_event_parameters() {
     assert_topology_error(ContourIntersectionSet::new(vec![outside_overlap]));
 }
 
+/// A nondegenerate overlap has the same primitive family on both operands
+/// and on its retained subsegment. Try all label pairs for each geometry.
+#[test]
+fn contour_overlap_admission_requires_matching_primitive_families() {
+    let line = Segment2::Line(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap());
+    let arc = arc_overlap_cutter().segments()[0].clone();
+    for segment in [line, arc] {
+        for first in [SegmentKind::Line, SegmentKind::Arc] {
+            for second in [SegmentKind::Line, SegmentKind::Arc] {
+                let event = ContourOverlapIntersection {
+                    a_segment_index: 0,
+                    b_segment_index: 1,
+                    a_segment_kind: first,
+                    b_segment_kind: second,
+                    segment: segment.clone(),
+                    a_range: ParamRange::new(s(0), s(1)),
+                    b_range: ParamRange::new(s(1), s(0)),
+                };
+                let result = ContourIntersectionSet::new(vec![ContourIntersection::Overlap(
+                    Box::new(event),
+                )]);
+                if (first, second) == (segment.kind(), segment.kind()) {
+                    assert_eq!(result.unwrap().overlap_event_count(), 1);
+                } else {
+                    assert_topology_error(result);
+                }
+            }
+        }
+    }
+}
+
+/// The upward cutter sees the lower semicircle first and the upper one second.
 #[test]
 fn contour_events_sort_line_arc_hits_by_second_segment_parameter() {
     let circle = contour(&[vertex(0, 0, 1), vertex(2, 0, 1)]);
@@ -212,6 +262,7 @@ fn contour_events_sort_line_arc_hits_by_second_segment_parameter() {
     assert_eq!(point_event_point(sorted[1]), p(1, 1));
 }
 
+/// Identify the common horizontal subsegment from 2 to 4 on the x-axis.
 #[test]
 fn contour_events_preserve_line_overlap() {
     let a = rectangle(0, 0, 4, 4);
@@ -234,8 +285,11 @@ fn contour_events_preserve_line_overlap() {
     assert_eq!(overlap.a_segment_kind, SegmentKind::Line);
     assert_eq!(overlap.b_segment_kind, SegmentKind::Line);
     assert!(matches!(overlap.segment, Segment2::Line(_)));
+    assert_eq!(overlap.a_range, ParamRange::new(q(1, 2), s(1)));
+    assert_eq!(overlap.b_range, ParamRange::new(s(0), q(1, 2)));
 }
 
+/// Close a quarter of the unit circle centered at (1, 0) with two line edges.
 fn arc_overlap_cutter() -> Contour2 {
     Contour2::try_new(vec![
         Segment2::Arc(CircularArc2::try_from_center(p(1, -1), p(2, 0), p(1, 0), false).unwrap()),
@@ -245,6 +299,7 @@ fn arc_overlap_cutter() -> Contour2 {
     .unwrap()
 }
 
+/// The quarter-circle cutter and the lower semicircle retain a common arc.
 #[test]
 fn contour_events_preserve_arc_overlap() {
     let a = contour(&[vertex(0, 0, 1), vertex(2, 0, 1)]);
@@ -263,8 +318,24 @@ fn contour_events_preserve_arc_overlap() {
     assert_eq!(overlap.b_segment_index, 0);
     assert_eq!(overlap.a_segment_kind, SegmentKind::Arc);
     assert_eq!(overlap.b_segment_kind, SegmentKind::Arc);
+    assert_eq!(overlap.segment.start(), &p(1, -1));
+    assert_eq!(overlap.segment.end(), &p(2, 0));
+    for (source, range) in [
+        (&a.segments()[0], &overlap.a_range),
+        (&b.segments()[0], &overlap.b_range),
+    ] {
+        let Segment2::Arc(arc) = source else {
+            panic!("both overlap operands are circular arcs");
+        };
+        assert_eq!(
+            arc.point_at_sweep_fraction(range.start()).unwrap(),
+            p(1, -1)
+        );
+        assert_eq!(arc.point_at_sweep_fraction(range.end()).unwrap(), p(2, 0));
+    }
 }
 
+/// Identify the rectangular corner contact by coordinate, endpoint kind and both line labels.
 #[test]
 fn contour_event_kinds_are_carried_to_point_events() {
     let a = rectangle(0, 0, 4, 4);
@@ -288,6 +359,7 @@ fn contour_event_kinds_are_carried_to_point_events() {
     }));
 }
 
+/// Strictly separated rectangles produce an empty event collection.
 #[test]
 fn contour_event_broad_phase_skips_decided_disjoint_boxes() {
     let a = rectangle(0, 0, 4, 4);
@@ -298,6 +370,7 @@ fn contour_event_broad_phase_skips_decided_disjoint_boxes() {
     assert!(events.is_empty());
 }
 
+/// Ordinary joins around one simple rectangle contribute no self-intersections.
 #[test]
 fn contour_self_events_ignore_ordinary_connectivity() {
     let rectangle = rectangle(0, 0, 4, 4);
@@ -307,6 +380,7 @@ fn contour_self_events_ignore_ordinary_connectivity() {
     assert!(events.is_empty());
 }
 
+/// Keep the interior crossing of the first arc and the fourth edge at (1, −1).
 #[test]
 fn contour_self_events_keep_nonadjacent_line_arc_crossing() {
     let contour = contour(&[
@@ -333,6 +407,7 @@ fn contour_self_events_keep_nonadjacent_line_arc_crossing() {
     }));
 }
 
+/// Adjacent segments can cross again away from their common endpoint (2, 0).
 #[test]
 fn contour_self_events_keep_adjacent_line_arc_crossing_but_drop_shared_endpoint() {
     let contour = contour(&[
@@ -364,6 +439,7 @@ fn contour_self_events_keep_adjacent_line_arc_crossing_but_drop_shared_endpoint(
     }));
 }
 
+/// A shared vertical edge survives candidate filtering when the two boxes only touch.
 #[test]
 fn contour_event_broad_phase_keeps_edge_touching_boxes() {
     let a = rectangle(0, 0, 4, 4);
@@ -376,6 +452,8 @@ fn contour_event_broad_phase_keeps_edge_touching_boxes() {
             event,
             ContourIntersection::Overlap(overlap)
                 if overlap.a_segment_index == 1 && overlap.b_segment_index == 3
+                    && overlap.a_range == ParamRange::new(q(1, 4), q(3, 4))
+                    && overlap.b_range == ParamRange::new(s(1), s(0))
         )
     }));
 }

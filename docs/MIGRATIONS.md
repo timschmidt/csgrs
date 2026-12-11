@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Contour overlap event admission (2026-12-10)
+
+`ContourIntersectionSet::new` now returns `CurveError::Topology` when
+either operand's segment kind disagrees with the retained overlap geometry.
+A finite overlap of positive length requires two lines or two circular arcs
+of the same support. When constructing an event, preserve each operand's
+actual kind and its directed parameter range. Oppositely traversed ranges
+remain valid. The constructor checks record consistency. Checking incidence
+and segment indices against the original contours requires those operands.
+
 ## Möbius images and selected poles (2026-12-10)
 
 Exhaustive matches on `AlgebraicRootMobiusTransformStatus` must handle

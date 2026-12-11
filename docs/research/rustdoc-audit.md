@@ -47803,16 +47803,101 @@ without measuring performance. Workspace formatting and all 18 tests for the
 Rustdoc field and scope audit tools passed. Verification used the owner's
 session waiver for the full workflow matrix.
 
+### Monotone contact refinement and contour event admission
+
+At `ff768c06d` a one-unit root-refinement budget admitted a target midpoint
+and then refused refinement of its coefficient source. The source helper
+returned its original isolator, and the monotone contact retained coefficient
+enclosures computed on that wider interval. The shared attempt flag then
+prevented preparation with a larger budget. This violates P4 and P20.
+The reproducer uses the chord from (α, 0) to (α+1, 1) and the line (t, 0),
+where α is the positive root of 2α³−1. Its unique crossing is t = α.
+
+Reviewed the shared source bracket in `crates/hypercurve/src/bezier_offset.rs`
+and its preparation, midpoint sign dispatch and publication in
+`crates/hypercurve/src/bezier_offset/recursive_field.rs`. The regression
+is in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+An observed denial now releases the preparation reservation and returns
+`BudgetExhausted` before changing the bracket. A concurrent reader can still
+use the exact midpoint sign while another caller prepares coefficients.
+The regression retries through 1−t under both policies. All three bisections
+use the prepared coefficient filter. The reversed bracket is [1/8, 1/4]
+and the original contact recovers [3/4, 7/8] with zero additional work units.
+The preparation depth and coefficient precision do not bound total work or
+memory. Reviewed the two polynomial-sign schedules, their qualified zero
+terminal, and the exact promotion fallbacks. This is a partial source review.
+
+Reviewed the whole integration target
+`crates/hypercurve/tests/hypercurve_events.rs`, its ten fixture helpers and
+14 tests. The tests cover event ordering on both operands, constructor errors,
+the inline size of point records, self-connectivity, adjacent and nonadjacent
+crossings, and touching and disjoint boxes. Line overlaps now check both
+directed parameter ranges. Arc overlaps replay both ends on both original
+arcs using directed angular sweep fractions.
+
+The same revision accepted a straight overlap with a circular operand label.
+In the line/arc domain a positive-dimensional subsegment has the family
+of both operands. The public event-set constructor now enforces that local
+invariant after its existing range and geometry checks. The regression covers
+all eight combinations of retained geometry and operand labels, including
+two successes with a descending second range. Reviewed the event validators,
+native collector arms and local ordering in `crates/hypercurve/src/events.rs`
+and their fragment consumers.
+
+All 14 contour event tests passed on native and WASI Preview 1. Private
+Rustdoc built with warnings denied for Hypercurve with SVG and dispatch
+tracing. Inspected the rendered constructor, parameter charts and cache
+contract. Using the event target's test compiler arguments, private HTML
+rendered the ten fixture helpers. The native test expansion retains prose
+on all 24 authored functions and registers all 14 tests. Hypercurve library
+and test Clippy passed with warnings denied in this configuration.
+Sixteen focused library tests passed for monotone contact refinement,
+recursive incidence, local chord roots and event collection. Both monotone
+contact tests also passed without optional features. Workspace formatting
+and the 18 audit tooling tests passed under the session's full-check waiver.
+
+All eight selected-chord tests, 11 SVG chord replay tests and nine public
+work-budget tests passed. In the fragment target, all 14 deterministic
+regressions and six randomized tests passed. The additional 512-case
+`approximate_arc_heavy_slices_do_not_surface_radius_mismatch` stress run
+was stopped after 15 minutes in the debug build. Its outcome is unverified.
+
+The file inventory read all 4,655 tracked paths, including 3,058 Rust
+sources and 76 Cargo manifests. Of those Rust paths, 1,571 lack an exact
+path reference in this ledger. A path reference locates evidence and gives
+no measure of how many declarations or configurations have been reviewed.
+
+### Open contour split-marker findings
+
+A public probe on the rectangle [0, 4] × [0, 4] supplied a line crossing
+at parameter 1/2 and point (2, 1) on its bottom edge. Splitting returned
+five fragments with the first ending at (2, 1), although its source has
+y = 0. Event record validation alone cannot establish source incidence.
+
+A second probe intersected the original rectangle with the box
+[2, 3] × [−1, 1] and translated only the source rectangle up by two.
+Both the original native events and their split markers produced six
+fragments on the translated contour, the first ending at (2, 0).
+Rebuilding the same marker bins through `ContourSplitMarkers::new`
+allowed the original contour and rejected the translated one.
+
+A third probe merged one genuine crossing followed by an `Ordering`
+uncertainty into eight endpoint markers. The pair merge returned the
+blocker with nine markers and the self merge returned it with ten.
+
 ## Next work
+
+Repair source binding for contour event and marker replay, including the
+three probes above. Preserve incidence proofs from native collectors and
+their policy scope. Check failed merge publication through both point-bearing
+markers and the parameter-only split map.
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each
 expected success or refusal against the report before timing it. In
 `algebraic_chord_points_linear_order`, check when the second comparison of
 retained projections can gain a proof after the 32–512-step interval loop,
-including changes to cached evidence and the policy receipt. Check whether
-failed preparation of a monotone interval system after marking the attempt
-in the shared refinement cache affects a later retry. Check singleton witness
+including changes to cached evidence and the policy receipt. Check singleton witness
 replay through `AlgebraicField::finish` and `from_value`. Ordinary batch
 values initially share the source certificate, while `finish` can attach
 the batch's refined root to the returned value.

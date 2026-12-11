@@ -914,13 +914,13 @@ impl BezierRecursiveMonotoneParameter2 {
         })
     }
 
-    /// Lazily prepares one coefficient enclosure shared by every clone of
-    /// this monotone root. Refining the selected coefficient-field roots is
-    /// substantially more expensive than bisecting the target parameter, so
-    /// it must happen once rather than once per coefficient and midpoint.
+    /// Share one coefficient enclosure across this contact and its mapped views.
+    /// A concurrent preparation or an uninterrupted attempt with unavailable
+    /// bounds leaves the exact midpoint sign as the fallback. A denied attempt
+    /// releases its reservation so a later scope can refine the same sources.
     pub(super) fn prepared_interval_system(
         &self,
-    ) -> Option<Arc<BezierRecursiveProjectiveChordParallelIntervalSystem2>> {
+    ) -> Classification<Option<Arc<BezierRecursiveProjectiveChordParallelIntervalSystem2>>> {
         const SOURCE_REFINEMENT_STEPS: usize = 1664;
         const COEFFICIENT_PRECISION: i32 = -1920;
 
@@ -930,10 +930,10 @@ impl BezierRecursiveMonotoneParameter2 {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(system) = cache.interval_system.as_ref() {
-                return Some(Arc::clone(system));
+                return Classification::Decided(Some(Arc::clone(system)));
             }
             if cache.interval_system_attempted {
-                return None;
+                return Classification::Decided(None);
             }
             cache.interval_system_attempted = true;
         }
@@ -950,18 +950,21 @@ impl BezierRecursiveMonotoneParameter2 {
         if std::env::var_os("HYPERCURVE_DEBUG_MONOTONE_INTERVAL").is_some() {
             eprintln!("prepared monotone interval system={}", prepared.is_some());
         }
-        let prepared = prepared?;
-        let prepared = Arc::new(prepared);
         let mut cache = self
             .refinement_cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let retained = cache
-            .interval_system
-            .get_or_insert_with(|| Arc::clone(&prepared));
-        Some(Arc::clone(retained))
+        if hypersolve::work_budget::exhaustion().is_some() {
+            cache.interval_system_attempted = false;
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        cache.interval_system = prepared.map(Arc::new);
+        Classification::Decided(cache.interval_system.clone())
     }
 
+    /// Bisect a proper source bracket at the cost of one refinement unit plus
+    /// any coefficient work. A certified midpoint zero collapses the bracket.
+    /// An interrupted preparation or unresolved incidence leaves it untouched.
     pub(super) fn refine_once(&mut self, policy: &CurveContext) -> CurveResult<Classification<()>> {
         if self.exact_source_value().is_some() {
             return Ok(Classification::Decided(()));
@@ -974,7 +977,7 @@ impl BezierRecursiveMonotoneParameter2 {
             ));
         }
         let midpoint = ((&self.source_lower + &self.source_upper) / Real::from(2_i8))?;
-        let interval_system = self.prepared_interval_system();
+        let interval_system = decided!(self.prepared_interval_system(), Ok);
         let target = interval_system
             .as_ref()
             .and_then(|system| system.parameter_interval(&midpoint))
@@ -1040,6 +1043,9 @@ impl BezierRecursiveMonotoneParameter2 {
         Ok(Classification::Decided(()))
     }
 
+    /// Request additional steps relative to this view. Start from the deepest
+    /// shared source bracket and publish only a completed, deeper refinement.
+    /// A collapsed bracket satisfies any representable remaining depth.
     pub(super) fn refined_by(
         &self,
         steps: usize,
@@ -1238,6 +1244,10 @@ impl BezierRecursiveMonotoneParameter2 {
         Ok(Classification::Decided(mapped))
     }
 
+    /// Sign an ascending power polynomial at the selected source contact.
+    /// Try a scalar witness or interval signs through 512 bisections. After
+    /// that schedule, a permitted approximate terminal records its use and
+    /// returns zero. Exact completion requires promoting the selected root.
     pub(super) fn source_polynomial_sign(
         &self,
         coefficients: &[Real],
@@ -1300,6 +1310,10 @@ impl BezierRecursiveMonotoneParameter2 {
         signed_coefficients_at_parameter(coefficients, &parameter, policy)
     }
 
+    /// Sign an ascending power polynomial in the exposed parameter chart.
+    /// Enclose the mapped source after each refinement batch. If the enclosures
+    /// still straddle zero after 512 steps, use the permitted approximate zero
+    /// terminal or promote the mapped root for exact evaluation.
     pub(super) fn mapped_polynomial_sign(
         &self,
         coefficients: &[Real],
@@ -2632,6 +2646,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             .map(|incidence_sign| product_sign(incidence_sign, weight_sign)))
     }
 
+    /// Evaluate ascending coefficients by Horner's rule at a scalar in the
+    /// retained field. An empty slice gives field zero. Incompatible field
+    /// arithmetic or an unrepresentable intermediate leaves the value unavailable.
     pub(super) fn polynomial_value_at_real(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -2669,10 +2686,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         Some(value)
     }
 
-    /// Refines the independent coefficient-field sources once and retains an
-    /// exact outward enclosure for every target-polynomial coefficient.
-    /// Subsequent monotone bisections contain only small interval Horner
-    /// evaluations; no algebraic source isolation is repeated.
+    /// Request one refinement per selected coefficient source and bound each
+    /// incidence and squared-speed coefficient on the resulting shared box.
+    /// Stop on observed source-work denial or an unavailable enclosure.
+    /// The caller checks the work receipt before retaining these bounds.
     pub(super) fn prepare_incidence_interval_system(
         &self,
         source_refinement_steps: usize,
@@ -2693,9 +2710,11 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
                         (&refined.interval.upper - &refined.interval.lower).to_f64_lossy(),
                     );
                 }
-                refined
+                hypersolve::work_budget::exhaustion()
+                    .is_none()
+                    .then_some(refined)
             })
-            .collect::<Vec<_>>();
+            .collect::<Option<Vec<_>>>()?;
         let intervals = |coefficients: &[RecursiveQuadraticValue]| {
             coefficients
                 .iter()
@@ -5047,6 +5066,8 @@ impl BezierRecursiveProjectiveParameter2 {
         Ok(projected)
     }
 
+    /// Transport the selected parameter to `1 - t` with its retained policy.
+    /// On a monotone contact the reversed chart shares the original source bracket.
     pub(crate) fn unit_complement(&self) -> Self {
         let Classification::Decided(parameter) = self
             .affine_image_unbounded(&Real::from(-1_i8), &Real::one(), &self.data.policy)
