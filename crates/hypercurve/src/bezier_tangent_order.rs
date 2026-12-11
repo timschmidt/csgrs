@@ -1,17 +1,16 @@
-//! Certified tangent-order predicates for algebraic Bezier endpoint images.
+//! Order Bézier endpoint derivatives for arrangement traversal.
 //!
-//! Native and retained arrangement traversal use the same cross/dot half-plane
-//! ordering. Represented coordinate roots use Hypersolve arithmetic and certified
-//! interval signs. Exact derivative images can instead retain a selected source;
-//! their signs are evaluated in that source without coordinate projection.
-//! Proved affine parameter relations transport foreign source expressions into
-//! the same field; distinct selected roots are never treated as equal.
-//! Source identity and denominator domains remain available for replay. Scalar
-//! normalization reuses reduced Hypersolve field values in scoped arithmetic
-//! batches, preserving correlation without retaining growing expression trees.
-//! An unavailable coordinate-root view does not make an exact vector invalid.
-//! Unresolved decisions remain classified; no parameter interval is sampled as
-//! a coordinate.
+//! Cross and dot signs place each candidate in a half-turn from the base.
+//! When first-order directions coincide, higher derivatives can distinguish
+//! the outgoing branches. Represented roots use Hypersolve arithmetic or
+//! interval bounds. Retained derivative maps can be evaluated together in a
+//! selected parameter field when the parameter relation and denominators admit it.
+//!
+//! Scalar sign tests follow the curve policy. A caller that permits a terminal
+//! decision needs its enclosing certainty receipt. Read the report status even
+//! for a decided classification. It can carry a tie, a stationary tangent or an
+//! unresolved construction. Work refusals are also recorded by the enclosing
+//! Hypersolve budget.
 
 use hypersolve::RealInterval;
 use std::{cmp::Ordering, sync::Arc};
@@ -28,16 +27,29 @@ use hypersolve::{
 /// selected-source derivative image. Coordinate projection is optional.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicTangentVector2 {
+    /// Cartesian roots or a derivative image sharing the original parameter selection.
     definition: TangentVectorDefinition,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// Data retained for ordering and reversing a tangent.
 enum TangentVectorDefinition {
-    Coordinates(Arc<(AlgebraicRootRepresentation, AlgebraicRootRepresentation)>),
-    Image(RationalBezierAlgebraicTangentImage2),
+    /// Independent selected roots in the Cartesian frame.
+    Coordinates(
+        /// Shared horizontal and vertical components, in that order.
+        Arc<(AlgebraicRootRepresentation, AlgebraicRootRepresentation)>,
+    ),
+    /// Derivative evaluated at one selected curve parameter.
+    Image(
+        /// Retains the coordinate maps for joint predicates.
+        RationalBezierAlgebraicTangentImage2,
+    ),
 }
 
 impl BezierAlgebraicTangentVector2 {
+    /// Build the scaled derivative as a point at the original parameter. Standalone Cartesian
+    /// roots lack the source map and yield `Unsupported`. Image construction propagates its
+    /// error or uncertainty.
     pub(crate) fn coordinate_image(
         &self,
         scale: &Real,
@@ -81,6 +93,8 @@ impl BezierAlgebraicTangentVector2 {
         }
     }
 
+    /// Borrow the derivative image when this vector retains its source parameter and coordinate
+    /// maps.
     fn image(&self) -> Option<&RationalBezierAlgebraicTangentImage2> {
         match &self.definition {
             TangentVectorDefinition::Image(image) => Some(image),
@@ -88,8 +102,8 @@ impl BezierAlgebraicTangentVector2 {
         }
     }
 
-    /// Returns the exact sign of one coordinate when its retained image can
-    /// decide it.
+    /// Sign one image coordinate under the curve policy. Standalone root pairs
+    /// yield Unsupported because this query requires the derivative image.
     pub(crate) fn coordinate_sign(
         &self,
         use_x: bool,
@@ -103,6 +117,8 @@ impl BezierAlgebraicTangentVector2 {
         }
     }
 
+    /// Reverse both components, preserving the retained rational expression when available.
+    /// Otherwise both coordinates must admit represented negation.
     pub(crate) fn negated(&self, policy: &CurveContext) -> Option<Self> {
         if let Some(image) = self
             .image()
@@ -118,12 +134,12 @@ impl BezierAlgebraicTangentVector2 {
     }
 }
 
-/// Certified turn ordering for two candidate tangents around a base tangent.
+/// Relative traversal order under the caller’s angular convention and predicate policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BezierTangentTurnOrdering2 {
-    /// The first candidate is encountered before the second in counter-clockwise order.
+    /// Traverse the first candidate before the second.
     FirstBeforeSecond,
-    /// The second candidate is encountered before the first in counter-clockwise order.
+    /// Traverse the second candidate before the first.
     SecondBeforeFirst,
 }
 
@@ -132,38 +148,40 @@ pub(crate) enum BezierTangentTurnOrdering2 {
 pub(crate) enum BezierAlgebraicTangentOrderStatus {
     /// The two candidate turns were ordered.
     Ordered,
-    /// The candidates have the same exact direction.
+    /// The candidates occupy the same half-turn and their determinant compares equal to zero.
     SameDirection,
-    /// One of the input tangent vectors was certified zero.
+    /// The applicable speed or collinearity checks classified a tangent as zero.
     ZeroTangent,
     /// Exact algebraic arithmetic failed to construct a needed scalar.
     ArithmeticFailed,
-    /// A needed scalar sign could not be certified.
+    /// The active predicate policy did not decide a required sign.
     SignUndecided,
 }
 
 /// Status for comparing two same-direction algebraic tangent branches with
-/// second-order local evidence.
+/// second- or third-order local evidence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum BezierAlgebraicSameTangentOrderStatus {
-    /// The two same-tangent candidates were ordered by signed curvature.
+    /// The side witnesses or their normalized difference distinguished the branches.
     Ordered,
-    /// The retained evidence still represents the same local branch direction.
+    /// This derivative comparison did not distinguish the branches, including a vanishing side witness.
     SameDirection,
-    /// One of the input first-derivative vectors was certified zero.
+    /// A first derivative was classified as stationary.
     ZeroTangent,
     /// Exact algebraic arithmetic failed to construct a needed scalar.
     ArithmeticFailed,
-    /// A needed scalar sign could not be certified.
+    /// The active predicate policy did not decide a required sign.
     SignUndecided,
 }
 
 /// Sign construction evidence for a cross, dot, or norm-squared scalar.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicScalarSignEvidence {
+    /// Represented arithmetic steps, in evaluation order. Source and interval filters leave this empty.
     arithmetic: Vec<AlgebraicRootArithmeticReport>,
+    /// Reusable scalar when constructed. A sign-only enclosure can decide without one.
     value: Option<TangentScalar>,
-    /// Certified sign relative to zero.
+    /// Sign relative to zero, with scalar predicate certainty tracked by the enclosing operation.
     pub sign: Option<Ordering>,
     /// Compact diagnostic for construction or sign failure.
     pub message: Option<String>,
@@ -172,10 +190,23 @@ pub(crate) struct BezierAlgebraicScalarSignEvidence {
 // Each scalar has one exact definition. Bilinear inputs are retained lazily
 // for sign-only predicates; normalization consumes them in a selected field.
 #[derive(Clone, Debug, PartialEq)]
+/// Scalar evidence available to a later curvature or graph-derivative comparison.
 enum TangentScalar {
-    Represented(AlgebraicRootRepresentation),
-    Selected(AlgebraicFieldValue),
-    Bilinear(Box<RetainedTangentBilinear>),
+    /// An independent, selected scalar root.
+    Represented(
+        /// Polynomial, selection and local evidence for the constructed scalar.
+        AlgebraicRootRepresentation,
+    ),
+    /// An expression reduced in a selected parameter field.
+    Selected(
+        /// Value retaining the base root needed for sign replay.
+        AlgebraicFieldValue,
+    ),
+    /// A product sum or difference deferred until its value is needed.
+    Bilinear(
+        /// Original ordered vectors and choice of product.
+        Box<RetainedTangentBilinear>,
+    ),
 }
 
 impl BezierAlgebraicScalarSignEvidence {
@@ -198,35 +229,39 @@ impl BezierAlgebraicScalarSignEvidence {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// Replay a dot product or planar determinant in a compatible selected field.
 struct RetainedTangentBilinear {
+    /// Left operand, whose order fixes the sign of a determinant.
     first: BezierAlgebraicTangentVector2,
+    /// Right operand with its original coordinate or source definition.
     second: BezierAlgebraicTangentVector2,
+    /// True selects the inner product. False selects the oriented determinant.
     dot: bool,
 }
 
-/// Evidence for a certified algebraic tangent-order predicate.
+/// Outcome and sign witnesses for angular ordering of selected algebraic derivatives.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicTangentOrderEvidence {
     /// Final predicate status.
     pub status: BezierAlgebraicTangentOrderStatus,
-    /// Certified ordering when `status == Ordered`.
+    /// Traversal choice when `status == Ordered`. The enclosing operation tracks certainty.
     pub ordering: Option<BezierTangentTurnOrdering2>,
     /// Base/first cross-product sign evidence.
     pub base_first_cross: Option<BezierAlgebraicScalarSignEvidence>,
     /// Base/second cross-product sign evidence.
     pub base_second_cross: Option<BezierAlgebraicScalarSignEvidence>,
-    /// First/second cross-product sign evidence.
+    /// Candidate determinant within a shared half, or the collinear dot-product diagnostic when assigning a half fails.
     pub first_second_cross: Option<BezierAlgebraicScalarSignEvidence>,
     /// Compact diagnostic for unresolved predicates.
     pub message: Option<String>,
 }
 
-/// Evidence for a certified algebraic same-tangent higher-order predicate.
+/// Outcome and derivative witnesses for branches with the same first-order direction.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicSameTangentOrderEvidence {
     /// Final predicate status.
     pub status: BezierAlgebraicSameTangentOrderStatus,
-    /// Certified ordering when `status == Ordered`.
+    /// Traversal choice when `status == Ordered`. The enclosing operation tracks certainty.
     pub ordering: Option<BezierTangentTurnOrdering2>,
     /// First candidate's signed normal derivative witness at the compared order.
     pub first_side_witness: Option<BezierAlgebraicScalarSignEvidence>,
@@ -258,6 +293,9 @@ pub(crate) fn compare_algebraic_tangent_turn_from_base(
     compare_algebraic_tangent_turn_from_base_impl(base, first, second, policy, true, false)
 }
 
+/// Order outgoing candidates counterclockwise from the base. Enclosure signs suffice when they
+/// decide the turn. Read the report status to distinguish an order from a tie or failed
+/// comparison.
 pub(crate) fn compare_algebraic_tangent_turn_from_base_sign_only(
     base: &BezierAlgebraicTangentVector2,
     first: &BezierAlgebraicTangentVector2,
@@ -267,6 +305,8 @@ pub(crate) fn compare_algebraic_tangent_turn_from_base_sign_only(
     compare_algebraic_tangent_turn_from_base_impl(base, first, second, policy, false, false)
 }
 
+/// Order outgoing candidates for filled-left face traversal. Keep the base-relative half
+/// ordering and reverse the candidate comparison within a half.
 pub(crate) fn compare_algebraic_tangent_filled_left_face_sign_only(
     base: &BezierAlgebraicTangentVector2,
     first: &BezierAlgebraicTangentVector2,
@@ -276,6 +316,8 @@ pub(crate) fn compare_algebraic_tangent_filled_left_face_sign_only(
     compare_algebraic_tangent_turn_from_base_impl(base, first, second, policy, false, true)
 }
 
+/// Determine the orientation of two endpoint derivatives. A missing scalar yields Unsupported
+/// and a retained scalar with unresolved sign yields RealSign.
 pub(crate) fn algebraic_endpoint_tangent_cross_sign(
     first: &RationalBezierAlgebraicTangentImage2,
     second: &RationalBezierAlgebraicTangentImage2,
@@ -297,6 +339,9 @@ pub(crate) fn algebraic_endpoint_tangent_cross_sign(
     }
 }
 
+/// Check regular directions, partition candidates at the base and opposite rays, then compare
+/// their determinant within a shared half. The flags request scalar witnesses and choose the
+/// within-half traversal convention.
 fn compare_algebraic_tangent_turn_from_base_impl(
     base: &BezierAlgebraicTangentVector2,
     first: &BezierAlgebraicTangentVector2,
@@ -614,7 +659,7 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
 /// departure, and same-side magnitudes are compared as `cross^2 / |B'|^8` by
 /// clearing positive speed denominators. Source-side witnesses may be signed
 /// in their selected parameter; same-side magnitudes retain reduced selected-field
-/// values or represented scalar roots. Only certified signs determine the order.
+/// values or represented scalar roots. Scalar sign decisions follow the curve policy.
 pub(crate) fn compare_algebraic_same_tangent_third_order(
     first_tangent: &BezierAlgebraicTangentVector2,
     first_third_derivative: &BezierAlgebraicTangentVector2,
@@ -791,6 +836,8 @@ pub(crate) fn compare_algebraic_equal_curvature_third_order(
     ))
 }
 
+/// Construct S cross(v,j) − 3 cross(v,a) (v·a), where S = v·v. Division by S³ later gives the
+/// third graph derivative with tangential acceleration removed.
 fn graph_third_derivative_witness(
     [tangent, acceleration, jerk]: [&BezierAlgebraicTangentVector2; 3],
     speed: &BezierAlgebraicScalarSignEvidence,
@@ -814,35 +861,30 @@ fn graph_third_derivative_witness(
     ) {
         return evidence;
     }
-    let normal = binary_from_evidence_values(
+    let normal = binary_from_roots(
         speed.represented_scalar(),
-        None,
         jerk_cross.represented_scalar(),
-        None,
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
-    let along = binary_from_evidence_values(
+    let along = binary_from_roots(
         acceleration_cross.represented_scalar(),
-        None,
         acceleration_dot.represented_scalar(),
-        None,
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
-    let correction = binary_from_evidence_values(
-        along.result_representation.as_ref(),
-        along.exact_result.as_ref(),
-        None,
-        Some(&Real::from(3)),
+    let correction = binary_from_roots(
+        computed_root(&along).as_ref(),
+        Some(&AlgebraicRootRepresentation::from_exact_value(&Real::from(
+            3,
+        ))),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
-    let difference = subtract(
-        normal.result_representation.as_ref(),
-        normal.exact_result.as_ref(),
-        correction.result_representation.as_ref(),
-        correction.exact_result.as_ref(),
+    let difference = combine_products(
+        &normal,
+        &correction,
+        AlgebraicRootArithmeticOp::Subtract,
         policy,
     );
     let mut arithmetic = jerk_cross.arithmetic;
@@ -852,6 +894,8 @@ fn graph_third_derivative_witness(
     scalar_sign_evidence(arithmetic, policy)
 }
 
+/// Subtract the two graph-derivative numerators after multiplying each by the other squared
+/// speed cubed. Positive speeds preserve the sign when clearing denominators.
 fn normalized_graph_third_difference(
     first: &BezierAlgebraicScalarSignEvidence,
     second: &BezierAlgebraicScalarSignEvidence,
@@ -885,27 +929,22 @@ fn normalized_graph_third_difference(
     };
     let first_power = power_representation(first_speed, 3, policy);
     let second_power = power_representation(second_speed, 3, policy);
-    let first_scaled = binary_from_evidence_values(
+    let first_scaled = binary_from_roots(
         Some(first),
-        None,
         second_power.representation.as_ref(),
-        second_power.exact.as_ref(),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
-    let second_scaled = binary_from_evidence_values(
+    let second_scaled = binary_from_roots(
         Some(second),
-        None,
         first_power.representation.as_ref(),
-        first_power.exact.as_ref(),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     );
-    let difference = subtract(
-        first_scaled.result_representation.as_ref(),
-        first_scaled.exact_result.as_ref(),
-        second_scaled.result_representation.as_ref(),
-        second_scaled.exact_result.as_ref(),
+    let difference = combine_products(
+        &first_scaled,
+        &second_scaled,
+        AlgebraicRootArithmeticOp::Subtract,
         policy,
     );
     let mut arithmetic = first_power.arithmetic;
@@ -915,37 +954,75 @@ fn normalized_graph_third_difference(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Decision consumed by tangent branching after inspecting a scalar report.
 enum ScalarSignStatus {
+    /// Strictly above zero under the active predicate policy.
     Positive,
+    /// Strictly below zero under the active predicate policy.
     Negative,
+    /// Equal to zero under the active predicate policy.
     Zero,
+    /// A retained scalar has no decided sign.
     Undecided,
+    /// Neither a usable scalar nor a sign was obtained.
     ArithmeticFailed,
 }
 
+/// Direction-existence check performed before comparing angular turns.
 enum AlgebraicTangentNonzero {
+    /// A component excludes zero or the squared speed is positive.
     Nonzero,
-    Zero(BezierAlgebraicScalarSignEvidence),
-    Undecided(BezierAlgebraicScalarSignEvidence),
-    ArithmeticFailed(BezierAlgebraicScalarSignEvidence),
-}
-
-enum AlgebraicHalfTurn {
-    Half(u8, BezierAlgebraicScalarSignEvidence),
-    ZeroTangent(
-        BezierAlgebraicScalarSignEvidence,
+    /// The squared speed vanishes.
+    Zero(
+        /// Evidence used to classify the stationary tangent.
         BezierAlgebraicScalarSignEvidence,
     ),
+    /// The squared-speed evidence could not establish regularity or a stationary point.
     Undecided(
+        /// Includes an unexpected negative squared speed.
         BezierAlgebraicScalarSignEvidence,
+    ),
+    /// Construction of a required scalar failed.
+    ArithmeticFailed(
+        /// Retained arithmetic and diagnostic from the speed check.
+        BezierAlgebraicScalarSignEvidence,
+    ),
+}
+
+/// Position of a candidate relative to the directed base and its opposite ray.
+enum AlgebraicHalfTurn {
+    /// The cross sign places the ray, using the dot sign to break collinearity.
+    Half(
+        /// Zero covers the counterclockwise half starting at the base, one the remaining half.
+        u8,
+        /// Base-cross-candidate evidence.
+        BezierAlgebraicScalarSignEvidence,
+    ),
+    /// Both the determinant and inner product vanished.
+    ZeroTangent(
+        /// Collinearity evidence.
+        BezierAlgebraicScalarSignEvidence,
+        /// Vanishing dot product after the collinearity check.
+        BezierAlgebraicScalarSignEvidence,
+    ),
+    /// An available scalar did not yield the sign needed to place the ray.
+    Undecided(
+        /// Determinant evidence gathered first.
+        BezierAlgebraicScalarSignEvidence,
+        /// Inner product evidence when the determinant vanished.
         Option<BezierAlgebraicScalarSignEvidence>,
     ),
+    /// A required scalar could not be constructed.
     ArithmeticFailed(
+        /// Attempted determinant, including available diagnostics.
         BezierAlgebraicScalarSignEvidence,
+        /// Attempted inner product if collinearity required one.
         Option<BezierAlgebraicScalarSignEvidence>,
     ),
 }
 
+/// A nonzero component establishes regularity. Otherwise classify the squared norm and retain
+/// evidence for a zero, unresolved or unconstructible speed.
 fn tangent_nonzero(
     tangent: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
@@ -968,6 +1045,8 @@ fn tangent_nonzero(
     }
 }
 
+/// Use the base-cross-candidate sign to partition the directed circle. Collinear rays use the
+/// dot sign to assign the base ray to half zero and the opposite ray to half one.
 fn turn_half(
     base: &BezierAlgebraicTangentVector2,
     candidate: &BezierAlgebraicTangentVector2,
@@ -995,6 +1074,8 @@ fn turn_half(
     }
 }
 
+/// Sign the planar determinant. Retain its represented difference when requested, use a
+/// deciding enclosure for sign-only work, or evaluate unprojected derivatives at their source.
 fn cross_sign(
     left: &BezierAlgebraicTangentVector2,
     right: &BezierAlgebraicTangentVector2,
@@ -1012,16 +1093,15 @@ fn cross_sign(
     {
         return interval_scalar_sign_evidence(
             sign,
-            "cross-product sign certified from rational root enclosures",
+            "cross-product sign from coordinate root enclosures",
         );
     }
     let left_x_right_y = multiply(left_x, right_y, policy);
     let left_y_right_x = multiply(left_y, right_x, policy);
-    let scalar = subtract(
-        left_x_right_y.result_representation.as_ref(),
-        left_x_right_y.exact_result.as_ref(),
-        left_y_right_x.result_representation.as_ref(),
-        left_y_right_x.exact_result.as_ref(),
+    let scalar = combine_products(
+        &left_x_right_y,
+        &left_y_right_x,
+        AlgebraicRootArithmeticOp::Subtract,
         policy,
     );
     let mut evidence = scalar_sign_evidence(vec![left_x_right_y, left_y_right_x, scalar], policy);
@@ -1029,12 +1109,14 @@ fn cross_sign(
         evidence.sign = interval_bilinear_sign(left_x, right_y, left_y, right_x, false, policy);
         if evidence.sign.is_some() {
             evidence.message =
-                Some("cross-product sign certified from rational root enclosures".to_owned());
+                Some("cross-product sign from coordinate root enclosures".to_owned());
         }
     }
     evidence
 }
 
+/// Sign the inner product using represented products or their enclosure. A derivative without
+/// Cartesian roots uses a bilinear expression over its selected source.
 fn dot_sign(
     left: &BezierAlgebraicTangentVector2,
     right: &BezierAlgebraicTangentVector2,
@@ -1052,29 +1134,29 @@ fn dot_sign(
     {
         return interval_scalar_sign_evidence(
             sign,
-            "dot-product sign certified from rational root enclosures",
+            "dot-product sign from coordinate root enclosures",
         );
     }
     let left_x_right_x = multiply(left_x, right_x, policy);
     let left_y_right_y = multiply(left_y, right_y, policy);
-    let scalar = add(
-        left_x_right_x.result_representation.as_ref(),
-        left_x_right_x.exact_result.as_ref(),
-        left_y_right_y.result_representation.as_ref(),
-        left_y_right_y.exact_result.as_ref(),
+    let scalar = combine_products(
+        &left_x_right_x,
+        &left_y_right_y,
+        AlgebraicRootArithmeticOp::Add,
         policy,
     );
     let mut evidence = scalar_sign_evidence(vec![left_x_right_x, left_y_right_y, scalar], policy);
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(left_x, right_x, left_y, right_y, true, policy);
         if evidence.sign.is_some() {
-            evidence.message =
-                Some("dot-product sign certified from rational root enclosures".to_owned());
+            evidence.message = Some("dot-product sign from coordinate root enclosures".to_owned());
         }
     }
     evidence
 }
 
+/// Construct dx² + dy² or retain the source dot product. If represented arithmetic fails to
+/// sign it, try the input enclosures.
 fn norm_squared_sign(
     vector: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
@@ -1084,19 +1166,17 @@ fn norm_squared_sign(
     };
     let dx_squared = multiply(x, x, policy);
     let dy_squared = multiply(y, y, policy);
-    let scalar = add(
-        dx_squared.result_representation.as_ref(),
-        dx_squared.exact_result.as_ref(),
-        dy_squared.result_representation.as_ref(),
-        dy_squared.exact_result.as_ref(),
+    let scalar = combine_products(
+        &dx_squared,
+        &dy_squared,
+        AlgebraicRootArithmeticOp::Add,
         policy,
     );
     let mut evidence = scalar_sign_evidence(vec![dx_squared, dy_squared, scalar], policy);
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(x, x, y, y, true, policy);
         if evidence.sign.is_some() {
-            evidence.message =
-                Some("squared-norm sign certified from rational root enclosures".to_owned());
+            evidence.message = Some("squared-norm sign from coordinate root enclosures".to_owned());
         }
     }
     evidence
@@ -1159,6 +1239,9 @@ pub(crate) fn parallel_speed_ratio_sign(
     }
 }
 
+/// Try a common-parameter product, then a linear form against a pair of validated constant
+/// coordinates. None means neither construction applies. A supported predicate can still be
+/// uncertain.
 fn source_bilinear_sign(
     first: &BezierAlgebraicTangentVector2,
     second: &BezierAlgebraicTangentVector2,
@@ -1195,6 +1278,8 @@ fn source_bilinear_sign(
     Ok(None)
 }
 
+/// Keep the two source vectors with their dot or cross sign. If the source predicate declines,
+/// try evaluating the retained form in one selected field.
 fn source_bilinear_evidence(
     first: &BezierAlgebraicTangentVector2,
     second: &BezierAlgebraicTangentVector2,
@@ -1243,6 +1328,9 @@ fn source_bilinear_evidence(
     evidence
 }
 
+/// Evaluate the callback in a shared selected field. Prefer a nonconstant selected operand,
+/// then an unprojected derivative parameter, then a selected constant. With no field return
+/// None. A field error is recorded in the returned evidence.
 fn selected_scalar_calculation(
     inputs: &[&BezierAlgebraicScalarSignEvidence],
     calculate: impl FnOnce(
@@ -1308,6 +1396,8 @@ fn selected_scalar_calculation(
     })
 }
 
+/// Supply a selected value, embed a represented root, or expand a deferred dot or cross
+/// product. An absent scalar or a failed field operation propagates a field error.
 fn scalar_in_field(
     input: &BezierAlgebraicScalarSignEvidence,
     field: &mut AlgebraicField,
@@ -1333,6 +1423,8 @@ fn scalar_in_field(
     }
 }
 
+/// Return an explicit point only when the saved admission and strict validation of the current
+/// root agree.
 fn strict_exact_witness(root: &AlgebraicRootRepresentation) -> Option<&Real> {
     let value = root.exact_point_witness()?;
     (root.is_valid()
@@ -1345,6 +1437,8 @@ fn strict_exact_witness(root: &AlgebraicRootRepresentation) -> Option<&Real> {
         .then_some(value)
 }
 
+/// Embed a strictly verified witness as a constant. Otherwise evaluate the identity map on the
+/// represented root through the field’s parameter compatibility checks.
 fn represented_scalar_in_field(
     root: &AlgebraicRootRepresentation,
     field: &mut AlgebraicField,
@@ -1357,6 +1451,8 @@ fn represented_scalar_in_field(
     field.rational_function(root, vec![Real::zero(), Real::one()], vec![Real::one()])
 }
 
+/// Embed two verified point witnesses, then try the original rational derivative maps.
+/// Standalone roots use the scalar embedding for each component.
 fn vector_in_field(
     vector: &BezierAlgebraicTangentVector2,
     field: &mut AlgebraicField,
@@ -1382,6 +1478,8 @@ fn vector_in_field(
     ])
 }
 
+/// Record a sign obtained from a product enclosure. No represented scalar or arithmetic history
+/// is required.
 fn interval_scalar_sign_evidence(
     sign: Ordering,
     message: &'static str,
@@ -1394,11 +1492,13 @@ fn interval_scalar_sign_evidence(
     }
 }
 
+/// Try to sign one coordinate from its locally replayed selection bounds under the active
+/// policy.
 fn representation_sign(
     representation: &AlgebraicRootRepresentation,
     policy: &CurveContext,
 ) -> Option<Ordering> {
-    if !representation.is_valid() {
+    if !representation.has_valid_local_evidence() {
         return None;
     }
     interval_sign(
@@ -1408,6 +1508,8 @@ fn representation_sign(
     )
 }
 
+/// Replay all four selected roots and enclose the sum or difference of two products. Endpoint
+/// multiplication uses strict bounds. The final sign test uses the caller’s policy.
 fn interval_bilinear_sign(
     first_left: &AlgebraicRootRepresentation,
     first_right: &AlgebraicRootRepresentation,
@@ -1418,7 +1520,7 @@ fn interval_bilinear_sign(
 ) -> Option<Ordering> {
     if [first_left, first_right, second_left, second_right]
         .iter()
-        .any(|representation| !representation.is_valid())
+        .any(|representation| !representation.has_valid_local_evidence())
     {
         return None;
     }
@@ -1436,6 +1538,8 @@ fn interval_bilinear_sign(
     interval_sign(&interval.lower, &interval.upper, policy)
 }
 
+/// Copy the selected bounds to a closed enclosure for interval arithmetic. An excluded lower
+/// endpoint still bounds every selected value.
 fn representation_interval(representation: &AlgebraicRootRepresentation) -> RealInterval {
     RealInterval {
         lower: representation.interval.lower.clone(),
@@ -1443,6 +1547,8 @@ fn representation_interval(representation: &AlgebraicRootRepresentation) -> Real
     }
 }
 
+/// Compare both ends with zero under the caller’s policy. Decide when the interval lies on one
+/// open side or both ends compare equal to zero.
 fn interval_sign(lower: &Real, upper: &Real, policy: &CurveContext) -> Option<Ordering> {
     let lower_sign = compare_reals(lower, &Real::zero(), policy)?;
     let upper_sign = compare_reals(upper, &Real::zero(), policy)?;
@@ -1457,6 +1563,8 @@ fn interval_sign(lower: &Real, upper: &Real, policy: &CurveContext) -> Option<Or
     }
 }
 
+/// Compare two same-side curvature magnitudes with squared-speed exponent three, preserving the
+/// sign of the side when choosing the traversal order.
 fn compare_algebraic_same_side_curvature_magnitude(
     first_tangent: &BezierAlgebraicTangentVector2,
     first_cross: BezierAlgebraicScalarSignEvidence,
@@ -1475,6 +1583,8 @@ fn compare_algebraic_same_side_curvature_magnitude(
     )
 }
 
+/// Require two positive squared speeds before clearing their powers. Use the difference of
+/// squared magnitudes to order the branches, reversing that order on the negative side.
 fn compare_algebraic_same_side_magnitude(
     first_tangent: &BezierAlgebraicTangentVector2,
     first_cross: BezierAlgebraicScalarSignEvidence,
@@ -1568,6 +1678,8 @@ fn compare_algebraic_same_side_magnitude(
     }
 }
 
+/// Construct c₁² S₂ᵖ − c₂² S₁ᵖ for side witnesses c and squared speeds S. Try selected-field
+/// arithmetic first, then independently represented operands.
 fn same_side_magnitude_difference(
     first_cross: &BezierAlgebraicScalarSignEvidence,
     second_cross: &BezierAlgebraicScalarSignEvidence,
@@ -1636,11 +1748,10 @@ fn same_side_magnitude_difference(
     let first_scaled = multiply_evidence_results(&first_cross_squared, &second_speed_power, policy);
     let second_scaled =
         multiply_evidence_results(&second_cross_squared, &first_speed_power, policy);
-    let difference = subtract(
-        first_scaled.result_representation.as_ref(),
-        first_scaled.exact_result.as_ref(),
-        second_scaled.result_representation.as_ref(),
-        second_scaled.exact_result.as_ref(),
+    let difference = combine_products(
+        &first_scaled,
+        &second_scaled,
+        AlgebraicRootArithmeticOp::Subtract,
         policy,
     );
 
@@ -1661,8 +1772,6 @@ struct AlgebraicPowerEvidence {
     arithmetic: Vec<AlgebraicRootArithmeticReport>,
     /// Selected root for the final product, or the original root for exponent one.
     representation: Option<AlgebraicRootRepresentation>,
-    /// Scalar witness when the last multiplication supplied one.
-    exact: Option<Real>,
 }
 
 /// Multiply successively by the original root and retain each report. Panics for exponent zero.
@@ -1674,24 +1783,19 @@ fn power_representation(
     assert!(power >= 1, "algebraic power must be positive");
     let mut arithmetic = Vec::new();
     let mut representation = Some(value.clone());
-    let mut exact = None;
     for _ in 1..power {
-        let product = binary_from_evidence_values(
+        let product = binary_from_roots(
             representation.as_ref(),
-            exact.as_ref(),
             Some(value),
-            None,
             AlgebraicRootArithmeticOp::Multiply,
             policy,
         );
-        representation = product.result_representation.clone();
-        exact = product.exact_result.clone();
+        representation = computed_root(&product);
         arithmetic.push(product);
     }
     AlgebraicPowerEvidence {
         arithmetic,
         representation,
-        exact,
     }
 }
 
@@ -1701,11 +1805,9 @@ fn multiply_evidence_results(
     right: &AlgebraicPowerEvidence,
     policy: &CurveContext,
 ) -> AlgebraicRootArithmeticReport {
-    binary_from_evidence_values(
-        left.result_representation.as_ref(),
-        left.exact_result.as_ref(),
+    binary_from_roots(
+        computed_root(left).as_ref(),
         right.representation.as_ref(),
-        right.exact.as_ref(),
         AlgebraicRootArithmeticOp::Multiply,
         policy,
     )
@@ -1723,15 +1825,15 @@ pub(crate) fn negate_algebraic_root(
         AlgebraicRootArithmeticOp::Negate,
         policy,
     );
-    if !crate::bezier_algebraic_image::algebraic_arithmetic_succeeded(&evidence.status) {
-        return None;
+    match evidence.status {
+        AlgebraicRootArithmeticStatus::ComputedRepresentation => evidence.result_representation,
+        AlgebraicRootArithmeticStatus::ComputedExactRealWitness
+        | AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => evidence
+            .exact_result
+            .as_ref()
+            .map(AlgebraicRootRepresentation::from_exact_value),
+        _ => None,
     }
-    if let Some(result) = evidence.result_representation {
-        return Some(result);
-    }
-    evidence
-        .exact_result
-        .map(|value| AlgebraicRootRepresentation::from_exact_value(&value))
 }
 
 /// Multiply two selected roots for a tangent invariant and keep the full construction report.
@@ -1748,76 +1850,57 @@ fn multiply(
     )
 }
 
-/// Sum two intermediate tangent products given their represented or witnessed values.
-fn add(
-    left_representation: Option<&AlgebraicRootRepresentation>,
-    left_exact: Option<&Real>,
-    right_representation: Option<&AlgebraicRootRepresentation>,
-    right_exact: Option<&Real>,
+/// Add or subtract two constructed products. Rejected payloads remain in the
+/// original reports retained with the tangent evidence.
+fn combine_products(
+    left: &AlgebraicRootArithmeticReport,
+    right: &AlgebraicRootArithmeticReport,
+    operation: AlgebraicRootArithmeticOp,
     policy: &CurveContext,
 ) -> AlgebraicRootArithmeticReport {
-    binary_from_evidence_values(
-        left_representation,
-        left_exact,
-        right_representation,
-        right_exact,
-        AlgebraicRootArithmeticOp::Add,
+    binary_from_roots(
+        computed_root(left).as_ref(),
+        computed_root(right).as_ref(),
+        operation,
         policy,
     )
 }
 
-/// Form the signed difference of two intermediate products for the tangent comparison.
-fn subtract(
-    left_representation: Option<&AlgebraicRootRepresentation>,
-    left_exact: Option<&Real>,
-    right_representation: Option<&AlgebraicRootRepresentation>,
-    right_exact: Option<&Real>,
+/// Require both operands before asking Hypersolve to construct a binary image.
+fn binary_from_roots(
+    left: Option<&AlgebraicRootRepresentation>,
+    right: Option<&AlgebraicRootRepresentation>,
+    operation: AlgebraicRootArithmeticOp,
     policy: &CurveContext,
 ) -> AlgebraicRootArithmeticReport {
-    binary_from_evidence_values(
-        left_representation,
-        left_exact,
-        right_representation,
-        right_exact,
-        AlgebraicRootArithmeticOp::Subtract,
-        policy,
-    )
-}
-
-/// Prefer the selected root for each operand, then its scalar witness. Report the
-/// first missing operand before asking Hypersolve to construct the requested image.
-fn binary_from_evidence_values(
-    left_representation: Option<&AlgebraicRootRepresentation>,
-    left_exact: Option<&Real>,
-    right_representation: Option<&AlgebraicRootRepresentation>,
-    right_exact: Option<&Real>,
-    op: AlgebraicRootArithmeticOp,
-    policy: &CurveContext,
-) -> AlgebraicRootArithmeticReport {
-    let left = match representation_or_exact(left_representation, left_exact) {
-        Some(value) => value,
-        None => return missing_operand_evidence(op, "left arithmetic operand was absent"),
+    let Some(left) = left else {
+        return missing_operand_evidence(operation, "left arithmetic operand was absent");
     };
-    let right = match representation_or_exact(right_representation, right_exact) {
-        Some(value) => value,
-        None => return missing_operand_evidence(op, "right arithmetic operand was absent"),
+    let Some(right) = right else {
+        return missing_operand_evidence(operation, "right arithmetic operand was absent");
     };
     crate::bezier_algebraic_image::arithmetic_algebraic_representations_with_policy(
-        &left,
-        Some(&right),
-        op,
+        left,
+        Some(right),
+        operation,
         policy,
     )
 }
 
-/// Clone a retained root or embed its fallback scalar witness as a singleton.
-fn representation_or_exact(
-    representation: Option<&AlgebraicRootRepresentation>,
-    exact: Option<&Real>,
-) -> Option<AlgebraicRootRepresentation> {
-    representation
-        .cloned()
-        .or_else(|| exact.map(AlgebraicRootRepresentation::from_exact_value))
+/// Read the payload authorized by the construction status. Wrap a successful
+/// scalar witness as a singleton so later operations can use the same root API.
+fn computed_root(report: &AlgebraicRootArithmeticReport) -> Option<AlgebraicRootRepresentation> {
+    match report.status {
+        AlgebraicRootArithmeticStatus::ComputedRepresentation => {
+            report.result_representation.clone()
+        }
+        AlgebraicRootArithmeticStatus::ComputedExactRealWitness
+        | AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => report
+            .exact_result
+            .as_ref()
+            .map(AlgebraicRootRepresentation::from_exact_value),
+        _ => None,
+    }
 }
 
 /// Record which arithmetic step lacked an operand, with neither result field populated.
@@ -1856,10 +1939,7 @@ fn scalar_sign_evidence(
             sign: None,
         };
     }
-    let scalar = match representation_or_exact(
-        last.result_representation.as_ref(),
-        last.exact_result.as_ref(),
-    ) {
+    let scalar = match computed_root(last) {
         Some(scalar) => scalar,
         None => {
             return BezierAlgebraicScalarSignEvidence {
@@ -1924,6 +2004,8 @@ fn sign_status(evidence: &BezierAlgebraicScalarSignEvidence) -> ScalarSignStatus
     }
 }
 
+/// Record the first-order outcome and the scalar witnesses reached before the comparison
+/// stopped.
 fn order_evidence(
     status: BezierAlgebraicTangentOrderStatus,
     ordering: Option<BezierTangentTurnOrdering2>,
@@ -1942,6 +2024,8 @@ fn order_evidence(
     }
 }
 
+/// Collect the side and normalized difference witnesses reached while comparing higher
+/// derivatives.
 fn same_tangent_evidence(
     status: BezierAlgebraicSameTangentOrderStatus,
     ordering: Option<BezierTangentTurnOrdering2>,
@@ -1961,9 +2045,12 @@ fn same_tangent_evidence(
 }
 
 #[cfg(test)]
+/// Exercise source replay, selected-field normalization and failure propagation in tangent ordering.
 mod exact_real_status_tests {
     use super::*;
 
+    /// Isolate one fixture root from ascending power coefficients on the given parameter
+    /// interval.
     fn selected_parameter(
         coefficients: Vec<Real>,
         lower: Real,
@@ -1983,6 +2070,8 @@ mod exact_real_status_tests {
         )
     }
 
+    /// Construct the Bézier form of (t,t³), optionally rotating by a quarter turn and scaling
+    /// both axes.
     fn cubic_power_curve(rotate: bool, scale: i32) -> crate::CubicBezier2 {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
         let point = |x: Real, y: Real| {
@@ -2002,6 +2091,8 @@ mod exact_real_status_tests {
     }
 
     #[test]
+    /// Compare cubic graph jets at equivalent selected parameters and replay their
+    /// speed-independent curvature and third-derivative signs.
     fn selected_scalar_normalization_removes_speed_and_tangential_acceleration() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let parameter = selected_parameter(
@@ -2149,6 +2240,8 @@ mod exact_real_status_tests {
     }
 
     #[test]
+    /// Multiply a selected constant by a speed in another parameter field and retain the
+    /// positive selected result.
     fn selected_constant_scalars_do_not_impose_a_foreign_parameter() {
         let policy = CurveContext::STRICT;
         let field = AlgebraicField::new(&AlgebraicRootRepresentation::from_exact_value(
@@ -2183,6 +2276,8 @@ mod exact_real_status_tests {
     }
 
     #[test]
+    /// Alter a witness equation and verify that its stored scalar cannot decide a mixed-source
+    /// determinant.
     fn source_scalar_constants_reject_stale_exact_point_evidence() {
         let policy = CurveContext::STRICT;
         let parameter = selected_parameter(
@@ -2207,6 +2302,8 @@ mod exact_real_status_tests {
     }
 
     #[test]
+    /// Compare retained and scaled tangent directions before and after reversal and inspect the
+    /// reusable bilinear evidence.
     fn source_tangent_angles_retain_replay_and_reversal() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let parameter = selected_parameter(
@@ -2326,6 +2423,8 @@ mod exact_real_status_tests {
     }
 
     #[test]
+    /// Check determinant signs under rotation, scaling, parameter refinement, stationary inputs
+    /// and homogeneous weight reversal.
     fn retained_tangent_determinants_use_selected_source_signs() {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2440,6 +2539,8 @@ mod exact_real_status_tests {
     }
 
     #[test]
+    /// Select separate roots of one quartic and exclude a spurious equality in either operand
+    /// order.
     fn tangent_determinants_do_not_merge_distinct_selected_roots() {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2487,7 +2588,82 @@ mod exact_real_status_tests {
         }
     }
 
+    /// The same singleton enclosure can remain unsigned in strict mode and
+    /// compare equal to zero with a recorded terminal under the approximate policy.
     #[test]
+    fn tangent_enclosure_sign_keeps_the_scalar_certainty_receipt() {
+        let zero = crate::test_support::terminally_unresolved_zero();
+        for (policy, expected, certainty) in [
+            (CurveContext::STRICT, None, crate::CurveCertainty::Certified),
+            (
+                CurveContext::APPROXIMATE_512,
+                Some(Ordering::Equal),
+                crate::CurveCertainty::Approximate512Consumed,
+            ),
+        ] {
+            let outcome = crate::policy::resolve_certified_value(&policy, |context| {
+                interval_sign(&zero, &zero, context)
+            });
+            assert_eq!(outcome.value, expected);
+            assert_eq!(outcome.certainty, certainty);
+        }
+    }
+
+    /// A failed projection can retain a scalar for diagnosis. Even a locally
+    /// valid payload cannot supply the left operand of a subsequent product.
+    #[test]
+    fn rejected_intermediate_image_cannot_supply_a_tangent_product() {
+        let two = AlgebraicRootRepresentation::from_exact_value(&Real::from(2));
+        let rejected = AlgebraicRootArithmeticReport {
+            operation: AlgebraicRootArithmeticOp::Multiply,
+            status: AlgebraicRootArithmeticStatus::Undecided,
+            exact_result: None,
+            result_representation: Some(two.clone()),
+            message: Some("image selection was unresolved".to_owned()),
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let square = power_representation(&two, 2, &policy);
+            let product = multiply_evidence_results(&rejected, &square, &policy);
+            assert_eq!(
+                product.status,
+                AlgebraicRootArithmeticStatus::InvalidEvidence
+            );
+            assert!(product.exact_result.is_none() && product.result_representation.is_none());
+        }
+    }
+
+    /// Replay a stale coordinate before either sign-only filtering or the
+    /// interval fallback after a failed product can order the outgoing turns.
+    #[test]
+    fn retained_tangent_order_rejects_stale_coordinate_bounds() {
+        let root = |n| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+        let base = BezierAlgebraicTangentVector2::new(root(1_i32), root(0));
+        let first = BezierAlgebraicTangentVector2::new(root(1), root(1));
+        let mut stale = root(2);
+        stale.interval.distinct_root_count = 0;
+        let second = BezierAlgebraicTangentVector2::new(stale, root(-1));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for retain_scalar in [false, true] {
+                let evidence =
+                    crate::tests::decided(compare_algebraic_tangent_turn_from_base_impl(
+                        &base,
+                        &first,
+                        &second,
+                        &policy,
+                        retain_scalar,
+                        false,
+                    ));
+                assert_eq!(
+                    evidence.status,
+                    BezierAlgebraicTangentOrderStatus::ArithmeticFailed
+                );
+                assert!(evidence.ordering.is_none());
+            }
+        }
+    }
+
+    #[test]
+    /// Consume a successful nonrational witness and retain π as the scalar used for the sign.
     fn scalar_sign_accepts_an_exact_real_arithmetic_result() {
         let evidence = scalar_sign_evidence(
             vec![AlgebraicRootArithmeticReport {

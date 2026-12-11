@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained tangent comparisons with stale evidence (2026-12-10)
+
+A retained Bézier tangent comparison can now report `ArithmeticFailed`
+where stale Cartesian bounds previously supplied an angular order.
+Reconstruct the affected coordinate from its selected source before
+retrying. A failed arithmetic report can retain a candidate root for
+diagnosis. Only a successful construction supplies a scalar for subsequent
+tangent products, sums or differences. A separate interval proof can
+still sign a determinant when its original input selections replay.
+
 ## Ordering retained Bézier coordinates (2026-12-10)
 
 Comparing a projected coordinate to a scalar now returns an uncertain order

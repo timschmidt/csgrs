@@ -47462,6 +47462,69 @@ image tests on WASI Preview 1. Clippy for the Hypercurve library and tests,
 workspace formatting, diff whitespace and the eighteen inventory-tool tests
 passed. The owner waived full workflow checks for this session.
 
+### Retained tangent ordering and its derivative fixtures
+
+Reviewed the authored items and their callers in
+`crates/hypercurve/src/bezier_tangent_order.rs` and all fixtures in
+`crates/hypercurve/src/tangent_order_tests.rs`. Arrangement traversal
+uses the base-relative half-turn and can reverse the candidate order within
+one half for a filled-left face. Higher-order comparisons can report a tie
+when a side witness vanishes. The arrangement checks for equality of both
+curvatures before advancing to third order. The Boolean transverse-crossing
+filter consumes the endpoint determinant separately.
+
+On `b32f25b81`, a represented tangent with a stale root count could order
+two outgoing candidates. Both the initial interval filter and the fallback
+after unsuccessful arithmetic read bounds using the saved validation tag.
+The new regression uses base (1, 0) and candidates (1, 1) and (2, −1),
+then changes the count on the final candidate's x coordinate to zero.
+Under both policies, sign-only and retained-scalar comparison now return
+`ArithmeticFailed` with no ordering (P6, P19). The filters replay local
+evidence for the selections they consume. An interval-only representation
+still depends on the upstream proof of its root count.
+
+A second failing test supplied an undecided multiplication report with a
+locally valid candidate root of 2 in its diagnostic payload. The next
+product previously returned a computed rational witness. Tangent arithmetic
+now reads the payload authorized by the producing report's status before
+using it in a power, product, sum or difference. The original report remains
+available in the construction history. A separate enclosure of admitted
+inputs can still decide a sign. The symbolic zero regression checks the
+strict unresolved sign and approximate terminal receipt separately (P8, P9,
+P35). Enclosure diagnostics now describe the evidence used without claiming
+that its scalar comparisons always completed strictly.
+
+The rational quadratic fixture with unit weights traces y = kx² over
+x = 2t − 1. The updated helper names and Rustdoc identify the vertex at
+t = 1/2 and the two derivatives evaluated there. Existing checks of angular
+order, reflected graphs, parameter speed and higher derivatives remain in
+place.
+
+The default-feature private Rustdoc build and hidden-item JSON build passed
+with warnings denied. All 136 emitted declarations in the tangent-order
+module have prose. The inventory counts 33 derived trait members separately.
+The compiler-expanded test target retained Rustdoc on all
+66 authored functions in that file and all 29 in the sibling fixture.
+Its generated harness registered ten and eleven tests respectively.
+Comparing the sibling's code before and after review
+confirmed that only documentation, two fixture names and a panic message
+changed. Its eleven test bodies retain their original assertions.
+
+All 61 focused Hypercurve tests passed in each of the default and
+dispatch-trace builds. The 36 tangent-related tests passed on WASI
+Preview 1, and the downstream stroke test passed region reconstruction.
+At the next two consumers the default-feature inventory found prose on
+19 of 158 declarations in `bezier_arrangement.rs` and 272 of 433 in
+`curve_region_boolean.rs`. Those counts locate further work and do
+not establish a semantic review of either whole file.
+
+Both parabolic lens workload rows admitted the region and classified
+the interior probe on all 200 iterations. These test-profile runs check
+completion only. Clippy passed for the default and dispatch-trace
+library and test targets with warnings denied. Workspace formatting,
+diff whitespace and the eighteen inventory-tool tests passed. The
+owner waived full workflow checks for the session.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
@@ -47471,7 +47534,12 @@ and direct-witness equality in the arrangement and rational Bézier candidate
 replay consumers. Check the second retained-projection comparison
 in chord linear ordering and the affine coordinate adapter's handling of a
 rejected transformed representation.
-Check how retained tangent arithmetic uses a failed intermediate image.
+Trace resource refusals from selected-field tangent signs through the Boolean
+transverse-crossing filter and arrangement status conversion. Native and
+represented second-order comparisons both return a tie when exactly one
+side witness vanishes. Check continuation against (x, 0) and (x, −x³)
+paired with (x, x²) at the positive x-axis cut. At small positive x the
+straight ray precedes the parabola, while the negative cubic follows it.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

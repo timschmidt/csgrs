@@ -1,3 +1,5 @@
+//! Exact derivative fixtures for angular order, curvature and cubic contact at selected parameters.
+
 use crate::bezier_tangent_order::{
     BezierAlgebraicSameTangentOrderStatus, BezierAlgebraicTangentOrderStatus,
     BezierAlgebraicTangentVector2, BezierTangentTurnOrdering2,
@@ -9,28 +11,35 @@ use crate::{
     Point2, QuadraticBezier2, RationalQuadraticBezier2, Real,
 };
 
+/// Embed an integer fixture coordinate as an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form a rational control coordinate or interval bound. All fixture denominators are
+/// nonzero.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Pair exact Cartesian coordinates for a control point.
 fn p(x: Real, y: Real) -> Point2 {
     Point2::new(x, y)
 }
 
+/// Build an integer control point with exact coordinates.
 fn pi(x: i32, y: i32) -> Point2 {
     p(r(x), r(y))
 }
 
+/// Use strict decisions for constructing the common root and curve fixtures.
 fn policy() -> CurveContext {
     CurveContext::STRICT
 }
 
 use crate::test_support::{decided, decided_ok};
 
+/// Admit ascending power coefficients under the strict construction policy.
 fn polynomial(coefficients: Vec<Real>) -> BezierParameterPolynomial {
     decided(
         BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, &policy())
@@ -38,6 +47,7 @@ fn polynomial(coefficients: Vec<Real>) -> BezierParameterPolynomial {
     )
 }
 
+/// Require a decided parameter interval with the supplied exact bounds.
 fn interval(start: Real, end: Real) -> BezierParameterInterval {
     decided_ok(BezierParameterInterval::try_new_with_policy(
         start,
@@ -46,6 +56,7 @@ fn interval(start: Real, end: Real) -> BezierParameterInterval {
     ))
 }
 
+/// Isolate the positive root of 2t²−1 between 7/10 and 18/25.
 fn sqrt_half_parameter() -> BezierAlgebraicParameter2 {
     decided(
         BezierAlgebraicParameter2::try_isolate_with_policy(
@@ -57,6 +68,7 @@ fn sqrt_half_parameter() -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Isolate the positive root of 4t²−3 between 17/20 and 7/8.
 fn sqrt_three_quarters_parameter() -> BezierAlgebraicParameter2 {
     decided(
         BezierAlgebraicParameter2::try_isolate_with_policy(
@@ -68,6 +80,7 @@ fn sqrt_three_quarters_parameter() -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Select 1/2 as the root of 2t−1 in the interval from 2/5 to 3/5.
 fn algebraic_midpoint_parameter() -> BezierAlgebraicParameter2 {
     decided(
         BezierAlgebraicParameter2::try_isolate_with_policy(
@@ -79,10 +92,13 @@ fn algebraic_midpoint_parameter() -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Retain the quadratic derivative evaluated at the positive square root of 1/2.
 fn tangent_vector(curve: &QuadraticBezier2) -> BezierAlgebraicTangentVector2 {
     tangent_vector_at(curve, &sqrt_half_parameter())
 }
 
+/// Require a decided derivative image at the selected parameter and preserve it for angular
+/// queries.
 fn tangent_vector_at(
     curve: &QuadraticBezier2,
     parameter: &BezierAlgebraicParameter2,
@@ -95,11 +111,13 @@ fn tangent_vector_at(
     BezierAlgebraicTangentVector2::from_image(&tangent)
 }
 
+/// Construct (t, t²/2), whose tangent (1, t) varies with the selected parameter.
 fn rising() -> QuadraticBezier2 {
     QuadraticBezier2::new(pi(0, 0), p(q(1, 2), r(0)), p(r(1), q(1, 2)))
 }
 
-fn rational_endpoint_vectors(
+/// Preserve the first and second derivative images of a rational quadratic at its midpoint.
+fn rational_midpoint_derivatives(
     curve: &RationalQuadraticBezier2,
 ) -> (BezierAlgebraicTangentVector2, BezierAlgebraicTangentVector2) {
     let derivatives = decided(
@@ -108,26 +126,31 @@ fn rational_endpoint_vectors(
             .unwrap(),
     );
     let [first, second] = derivatives.as_slice() else {
-        panic!("rational conic endpoint should retain two derivative images");
+        panic!("the conic midpoint should retain its first two derivative images");
     };
     let tangent = BezierAlgebraicTangentVector2::from_image(first);
     let second_derivative = BezierAlgebraicTangentVector2::from_image(second);
     (tangent, second_derivative)
 }
 
+/// Represent (t, 0) as a quadratic with constant rightward tangent.
 fn horizontal() -> QuadraticBezier2 {
     QuadraticBezier2::new(p(r(0), r(0)), p(q(1, 2), r(0)), p(r(1), r(0)))
 }
 
+/// Represent (0, t) as a quadratic with constant upward tangent.
 fn upward() -> QuadraticBezier2 {
     QuadraticBezier2::new(p(r(0), r(0)), p(r(0), q(1, 2)), p(r(0), r(1)))
 }
 
+/// Represent (0, −t) as a quadratic with constant downward tangent.
 fn downward() -> QuadraticBezier2 {
     QuadraticBezier2::new(p(r(0), r(0)), p(r(0), q(-1, 2)), p(r(0), r(-1)))
 }
 
-fn rational_horizontal_midpoint_inflection(curvature: i32) -> RationalQuadraticBezier2 {
+/// Use unit weights for the graph y = kx² with x = 2t−1. At the midpoint the tangent is
+/// horizontal and the second derivative has vertical component 8k.
+fn parabola_with_midpoint_vertex(curvature: i32) -> RationalQuadraticBezier2 {
     RationalQuadraticBezier2::try_new(
         Point2::new(r(-1), r(curvature)),
         Point2::new(r(0), r(-curvature)),
@@ -140,6 +163,7 @@ fn rational_horizontal_midpoint_inflection(curvature: i32) -> RationalQuadraticB
 }
 
 #[test]
+/// Check upper and lower rays against the positive x-axis and inspect both base determinants.
 fn algebraic_tangent_order_separates_opposite_half_turns() {
     let base = tangent_vector(&horizontal());
     let first = tangent_vector(&upward());
@@ -162,6 +186,8 @@ fn algebraic_tangent_order_separates_opposite_half_turns() {
 }
 
 #[test]
+/// Require a retained negative candidate determinant to order two rays in the upper
+/// half-turn.
 fn algebraic_tangent_order_uses_represented_cross_product_for_same_half() {
     let base = tangent_vector(&horizontal());
     let first = tangent_vector(&QuadraticBezier2::new(pi(0, 0), pi(0, 0), p(q(1, 2), r(1))));
@@ -189,6 +215,7 @@ fn algebraic_tangent_order_uses_represented_cross_product_for_same_half() {
 }
 
 #[test]
+/// Order (√(1/2), 1) against (1, √(3/4)) using their negative determinant.
 fn algebraic_tangent_order_handles_distinct_generators_with_disjoint_enclosures() {
     let base = tangent_vector(&horizontal());
     let curve = rising();
@@ -220,6 +247,7 @@ fn algebraic_tangent_order_handles_distinct_generators_with_disjoint_enclosures(
 }
 
 #[test]
+/// Two identical upward candidates yield a directional tie with no traversal choice.
 fn algebraic_tangent_order_evidence_same_direction_without_guessing() {
     let base = tangent_vector(&horizontal());
     let first = tangent_vector(&upward());
@@ -240,6 +268,7 @@ fn algebraic_tangent_order_evidence_same_direction_without_guessing() {
 }
 
 #[test]
+/// A constant quadratic has no outgoing direction at the selected parameter.
 fn algebraic_tangent_order_rejects_zero_tangent() {
     let base = tangent_vector(&horizontal());
     let zero = tangent_vector(&QuadraticBezier2::new(pi(0, 0), pi(0, 0), pi(0, 0)));
@@ -260,6 +289,7 @@ fn algebraic_tangent_order_rejects_zero_tangent() {
 }
 
 #[test]
+/// Opposite normal acceleration signs order two jets with a common horizontal tangent.
 fn algebraic_same_tangent_order_uses_second_derivative_side_witness() {
     let tangent = tangent_vector(&horizontal());
     let upward_second = BezierAlgebraicTangentVector2::new(
@@ -300,11 +330,12 @@ fn algebraic_same_tangent_order_uses_second_derivative_side_witness() {
 }
 
 #[test]
+/// Compare y = x² and y = −x² at their shared vertex and require both signed side witnesses.
 fn rational_algebraic_same_tangent_order_uses_second_derivative_side_witness() {
-    let upward = rational_horizontal_midpoint_inflection(1);
-    let downward = rational_horizontal_midpoint_inflection(-1);
-    let (upward_tangent, upward_second) = rational_endpoint_vectors(&upward);
-    let (downward_tangent, downward_second) = rational_endpoint_vectors(&downward);
+    let upward = parabola_with_midpoint_vertex(1);
+    let downward = parabola_with_midpoint_vertex(-1);
+    let (upward_tangent, upward_second) = rational_midpoint_derivatives(&upward);
+    let (downward_tangent, downward_second) = rational_midpoint_derivatives(&downward);
 
     let evidence = decided(compare_algebraic_same_tangent_second_order(
         &upward_tangent,
@@ -327,6 +358,7 @@ fn rational_algebraic_same_tangent_order_uses_second_derivative_side_witness() {
 }
 
 #[test]
+/// Identical tangent and acceleration witnesses leave the second-order comparison tied.
 fn algebraic_same_tangent_order_rejects_equal_second_order_evidence() {
     let tangent = tangent_vector(&horizontal());
     let upward_second = BezierAlgebraicTangentVector2::new(
@@ -354,6 +386,7 @@ fn algebraic_same_tangent_order_rejects_equal_second_order_evidence() {
 }
 
 #[test]
+/// Check that zero second derivatives tie, then use opposite signed jerks to order the branches.
 fn algebraic_same_tangent_order_uses_third_derivative_after_zero_curvature() {
     let tangent = tangent_vector(&horizontal());
     let zero_second = BezierAlgebraicTangentVector2::new(
@@ -440,6 +473,8 @@ fn algebraic_same_tangent_order_uses_third_derivative_after_zero_curvature() {
 }
 
 #[test]
+/// Vary both positive parameter speeds on cubic graphs and compare against the order of their
+/// coefficients.
 fn algebraic_third_order_comparison_is_invariant_under_parameter_speed() {
     let vector = |x: i32, y: i32| {
         BezierAlgebraicTangentVector2::new(
@@ -481,6 +516,8 @@ fn algebraic_third_order_comparison_is_invariant_under_parameter_speed() {
 }
 
 #[test]
+/// Reflect and swap second- and third-order jets. Check both the angular order and the first
+/// side witness.
 fn algebraic_same_side_derivative_orders_reverse_under_reflection() {
     let vector = |x: i32, y: i32| {
         BezierAlgebraicTangentVector2::new(
