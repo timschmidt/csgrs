@@ -82,11 +82,21 @@ pub(crate) fn classify_ray_aabb_intersection_from_lower(
     }
 }
 
+/// Intersection of the three closed slab intervals with the forward ray parameter domain.
 enum RayAabbParameterInterval {
+    /// Some slab excludes the ray or the common parameter interval is empty.
     Disjoint,
-    Intersects { upper: Option<Real> },
+    /// The common interval contains at least one nonnegative parameter.
+    Intersects {
+        /// Finite exit parameter, or no upper bound for a stationary ray inside the box.
+        upper: Option<Real>,
+    },
 }
 
+/// Intersect closed slab intervals for an ordered AABB, starting at parameter zero.
+/// A zero direction component requires the origin to lie in that closed slab.
+/// Negative components exchange the near and far faces. The scheduler supplies
+/// rational directions; a refused scalar division returns a parameter-ordering error.
 fn classify_ray_aabb_parameter_interval(
     origin: &[Real; 3],
     direction: &[Real; 3],
@@ -157,6 +167,8 @@ fn classify_ray_aabb_parameter_interval(
     Ok(RayAabbParameterInterval::Intersects { upper })
 }
 
+/// Require a strict ordering and identify the comparison axis on refusal.
+/// Comparisons in ray parameter space use diagnostic axis zero.
 fn compare(left: &Real, right: &Real, axis: usize) -> HypervoxelResult<Ordering> {
     hyperlimit::compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT)
         .value()
@@ -164,13 +176,16 @@ fn compare(left: &Real, right: &Real, axis: usize) -> HypervoxelResult<Ordering>
 }
 
 #[cfg(test)]
+/// Exact slab intersections at and around the lower cutoff used by row scheduling.
 mod tests {
     use super::*;
 
+    /// Embed an integer fixture coordinate or parameter exactly.
     fn r(value: i64) -> Real {
         value.into()
     }
 
+    /// Construct an ordered box from integer corners.
     fn aabb(min: [i64; 3], max: [i64; 3]) -> ExactAabb3 {
         ExactAabb3 {
             min: [r(min[0]), r(min[1]), r(min[2])],
@@ -178,6 +193,7 @@ mod tests {
         }
     }
 
+    /// The last possible intersection is strictly before the retained segment.
     #[test]
     fn lower_window_rejects_aabb_strictly_before_component_row_segment() {
         let origin = [r(0), r(0), r(0)];
@@ -193,6 +209,7 @@ mod tests {
         assert_eq!(relation, RayAabbWindowIntersection::BeforeLower);
     }
 
+    /// Equality at the exit parameter leaves a possible boundary contact.
     #[test]
     fn lower_window_keeps_exact_exit_equality_in_narrow_phase() {
         let origin = [r(0), r(0), r(0)];
@@ -206,5 +223,44 @@ mod tests {
         .unwrap();
 
         assert_eq!(relation, RayAabbWindowIntersection::Intersects);
+    }
+
+    /// Reverse travel enters at the maximum face; a parallel coordinate on a face is admitted.
+    #[test]
+    fn reverse_ray_window_uses_the_far_face_for_exit() {
+        let origin = [r(5), r(1), r(0)];
+        let direction = [r(-2), r(0), r(0)];
+        let bounds = aabb([1, -1, -1], [3, 1, 1]);
+        for (cutoff, expected) in [
+            (2, RayAabbWindowIntersection::Intersects),
+            (3, RayAabbWindowIntersection::BeforeLower),
+        ] {
+            assert_eq!(
+                classify_ray_aabb_intersection_from_lower(&origin, &direction, &bounds, &r(cutoff))
+                    .unwrap(),
+                expected
+            );
+        }
+    }
+
+    /// A stationary point on a corner remains there for all parameters; a parallel miss stays disjoint.
+    #[test]
+    fn stationary_ray_has_no_exit_inside_closed_slabs() {
+        let bounds = aabb([1, 1, 1], [2, 2, 2]);
+        for (y, expected) in [
+            (1, RayAabbWindowIntersection::Intersects),
+            (0, RayAabbWindowIntersection::Disjoint),
+        ] {
+            assert_eq!(
+                classify_ray_aabb_intersection_from_lower(
+                    &[r(1), r(y), r(1)],
+                    &[r(0), r(0), r(0)],
+                    &bounds,
+                    &r(10)
+                )
+                .unwrap(),
+                expected
+            );
+        }
     }
 }

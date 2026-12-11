@@ -47,11 +47,26 @@ impl ExactTriangle3 {
 
     /// Reports whether this triangle is structurally usable for voxelization.
     pub fn report(&self) -> ExactTriangle3Report {
-        self.points_and_report().1
+        let (_, location) = self.points_and_location();
+        let degenerate = matches!(
+            location,
+            PredicateOutcome::Decided {
+                value: Triangle3Location::Degenerate,
+                ..
+            }
+        );
+        let unknown_predicate = matches!(location, PredicateOutcome::Unknown { .. });
+        ExactTriangle3Report {
+            degenerate,
+            unknown_predicate,
+            exact_triangle_ready: !degenerate && !unknown_predicate,
+        }
     }
 
     /// Convert the vertices once and classify the first point on its own triangle under strict policy.
-    pub(crate) fn points_and_report(&self) -> ([hyperlimit::Point3; 3], ExactTriangle3Report) {
+    fn points_and_location(
+        &self,
+    ) -> ([hyperlimit::Point3; 3], PredicateOutcome<Triangle3Location>) {
         let points = self.points();
         let location = classify_point_triangle3(
             &points[0],
@@ -60,19 +75,31 @@ impl ExactTriangle3 {
             &points[0],
             hyperlimit::PredicatePolicy::STRICT,
         );
-        let (degenerate, unknown_predicate) = match location.value() {
-            Some(Triangle3Location::Degenerate) => (true, false),
-            Some(_) => (false, false),
-            None => (false, true),
-        };
-        (
-            points,
-            ExactTriangle3Report {
-                degenerate,
-                unknown_predicate,
-                exact_triangle_ready: !degenerate && !unknown_predicate,
-            },
-        )
+        (points, location)
+    }
+
+    /// Return predicate-ready vertices or the first-point test's source-row diagnostic.
+    pub(crate) fn checked_points(
+        &self,
+        triangle_index: usize,
+    ) -> HypervoxelResult<[hyperlimit::Point3; 3]> {
+        let (points, location) = self.points_and_location();
+        match location {
+            PredicateOutcome::Decided {
+                value: Triangle3Location::Degenerate,
+                ..
+            } => Err(HypervoxelError::InvalidSourceGeometry {
+                reason: "triangle surface mesh contains degenerate triangles",
+            }),
+            PredicateOutcome::Decided { .. } => Ok(points),
+            PredicateOutcome::Unknown { needed, stage } => {
+                Err(HypervoxelError::TrianglePreflightUndecided {
+                    triangle_index,
+                    needed,
+                    stage,
+                })
+            }
+        }
     }
 
     /// Copy exact source coordinates into the predicate kernel in original winding order.
@@ -358,7 +385,7 @@ pub fn voxelize_exact_triangle_surface_mesh(
     material: MaterialRegionId,
     policy: VoxelizationPolicy,
 ) -> HypervoxelResult<(SparseVoxelGrid, VoxelizationReport)> {
-    validate_surface_source_report(&mesh.report())?;
+    validate_surface_source(mesh)?;
     let mut grid = SparseVoxelGrid::new(frame.clone());
     let mut boundary_cells = 0_usize;
     let mut unknown_cells = 0_usize;
@@ -474,8 +501,7 @@ pub fn voxelize_exact_triangle_solid_mesh(
     material: MaterialRegionId,
     policy: VoxelizationPolicy,
 ) -> HypervoxelResult<(SparseVoxelGrid, VoxelizationReport)> {
-    let source_report = mesh.report();
-    validate_surface_source_report(&source_report.surface)?;
+    validate_surface_source(mesh.surface())?;
     mesh.require_closed_replay()?;
 
     let mut grid = SparseVoxelGrid::new(frame.clone());
@@ -607,17 +633,25 @@ fn validate_surface_geometry(
     Ok(())
 }
 
-/// Whole-frame voxelization additionally requires certified triangle preflight.
-fn validate_surface_source_report(
-    source_report: &ExactTriangleSurfaceMeshReport,
-) -> HypervoxelResult<()> {
-    validate_surface_geometry(source_report)?;
-    if source_report.unknown_triangle_count > 0 {
+/// Whole-frame voxelization requires a nonempty source and certified rows.
+/// A proved degeneracy takes precedence over an earlier undecided row.
+fn validate_surface_source(source: &ExactTriangleSurfaceMesh) -> HypervoxelResult<()> {
+    if source.triangles.is_empty() {
         return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "triangle surface mesh has uncertified triangle predicates",
+            reason: "triangle surface mesh has no triangles",
         });
     }
-    Ok(())
+    let mut first_undecided = None;
+    for (index, triangle) in source.triangles.iter().enumerate() {
+        match triangle.checked_points(index) {
+            Ok(_) => {}
+            Err(error @ HypervoxelError::TrianglePreflightUndecided { .. }) => {
+                first_undecided.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    first_undecided.map_or(Ok(()), Err)
 }
 
 /// Result of testing a retained triangle against a closed metric cell.

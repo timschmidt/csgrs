@@ -6,6 +6,7 @@ use hypervoxel::{
     BoundaryPolicy, ExactAabb3, ExactBox, ExactConvexHalfSpaceSet, ExactHalfSpace, GridFrame,
     HypervoxelError, MaterialRegionId, OccupancyState, QuantizationPolicy, QueryRegion,
     SparseVoxelGrid, VoxelAddress, VoxelCell, VoxelPayload, VoxelizationPolicy,
+    classify_cell_against_convex_halfspace_set, classify_cell_against_halfspace,
     exact_voxel_surface_triangle_mesh_from_faces, extract_exposed_faces, greedy_face_patches,
     lossy_obj_from_quad_mesh, lossy_quad_mesh_from_faces, voxel_neighbors6, voxelize_exact_box,
     voxelize_exact_convex_halfspace_set, voxelize_exact_halfspace,
@@ -106,6 +107,91 @@ fn exact_primitives_reject_degenerate_geometry() {
         )
         .is_err()
     );
+}
+
+/// A positive offset cannot turn a zero normal into a valid containing plane.
+#[test]
+fn single_cell_halfspace_rejects_zero_normal() {
+    let source = ExactHalfSpace::new([r(0), r(0), r(0)], r(1));
+    assert_eq!(
+        classify_cell_against_halfspace(VoxelAddress::new(2, [0; 3]).unwrap(), &frame(), &source),
+        Err(HypervoxelError::InvalidSourceGeometry {
+            reason: "half-space normal is zero"
+        })
+    );
+}
+
+/// Check all source planes before taking an outside shortcut on the first one.
+#[test]
+fn single_cell_convex_set_checks_every_plane() {
+    let outside = ExactHalfSpace::new([r(1), r(0), r(0)], r(-1));
+    let invalid = ExactHalfSpace::new([r(0), r(0), r(0)], r(1));
+    for (set, reason) in [
+        (vec![], "convex half-space set has no predicates"),
+        (
+            vec![outside, invalid],
+            "convex half-space set contains a zero normal",
+        ),
+    ] {
+        assert_eq!(
+            classify_cell_against_convex_halfspace_set(
+                VoxelAddress::new(2, [0; 3]).unwrap(),
+                &frame(),
+                &ExactConvexHalfSpaceSet::new(set)
+            ),
+            Err(HypervoxelError::InvalidSourceGeometry { reason })
+        );
+    }
+}
+
+/// Count a proved zero vector separately from an undecided normal.
+#[test]
+fn convex_normal_report_separates_zero_from_unknown() {
+    let solid = ExactConvexHalfSpaceSet::new(vec![ExactHalfSpace::new([r(0), r(0), r(0)], r(1))]);
+    let report = solid.report();
+    assert_eq!(report.zero_normal_halfspaces, 1);
+    assert_eq!(report.unknown_normal_halfspaces, 0);
+}
+
+/// A trig identity can leave the only possible normal component undecided.
+#[test]
+fn unresolved_normal_withholds_occupancy_and_preserves_proved_invalidity() {
+    let zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let uncertain = ExactHalfSpace::new([zero.clone(), r(0), r(0)], r(5));
+    let mixed = ExactHalfSpace::new([zero, r(1), r(0)], r(5));
+    let solid = ExactConvexHalfSpaceSet::new(vec![mixed, uncertain.clone()]);
+    assert_eq!(solid.report().unknown_normal_halfspaces, 1);
+    let frame = GridFrame::unit(0).unwrap();
+    let address = VoxelAddress::root();
+    assert_eq!(
+        classify_cell_against_halfspace(address, &frame, &uncertain).unwrap(),
+        hypervoxel::VoxelHalfSpaceClassification::Unknown
+    );
+    assert_eq!(
+        classify_cell_against_convex_halfspace_set(address, &frame, &solid).unwrap(),
+        hypervoxel::VoxelConvexClassification::Unknown
+    );
+    let material = MaterialRegionId(3);
+    let policy = VoxelizationPolicy::conservative_cover();
+    for (grid, report) in [
+        voxelize_exact_halfspace(frame.clone(), &uncertain, material, policy.clone()).unwrap(),
+        voxelize_exact_convex_halfspace_set(frame.clone(), &solid, material, policy).unwrap(),
+    ] {
+        assert_eq!(
+            grid.get(address).unwrap().occupancy,
+            OccupancyState::Unknown
+        );
+        assert_eq!(report.predicate_certificates.unknown_cells, 1);
+        assert!(!report.exact_topology_ready());
+    }
+    let invalid = ExactHalfSpace::new([r(0), r(0), r(0)], r(1));
+    let solid = ExactConvexHalfSpaceSet::new(vec![uncertain, invalid]);
+    assert!(matches!(
+        classify_cell_against_convex_halfspace_set(address, &frame, &solid),
+        Err(HypervoxelError::InvalidSourceGeometry { .. })
+    ));
 }
 
 /// Count classified cells for a plane and a closed axis-aligned six-plane solid.

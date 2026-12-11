@@ -277,6 +277,7 @@ fn component_and_sweep_accelerators_match_per_cell_classification() {
     assert_eq!(adaptive, expected);
     assert_eq!(consensus, expected);
     assert_eq!(component_schedule.unknown_components, 0);
+    assert_eq!(component_schedule.exterior_components, 1);
     assert!(axis_schedule.exact_axis_sweep_ready);
     assert!(adaptive_schedule.exact_adaptive_axis_sweep_ready);
     assert!(consensus_schedule.exact_consensus_axis_sweep_ready);
@@ -409,5 +410,155 @@ fn empty_and_partly_degenerate_sources_do_not_publish_cell_classifications() {
             classify_cell_against_triangle_solid_mesh(address, &frame, &solid),
             Err(HypervoxelError::InvalidSourceGeometry { reason })
         );
+    }
+}
+
+/// Strict preflight must distinguish an unproved triangle from a proved degenerate row.
+#[test]
+fn unresolved_triangle_preflight_preserves_predicate_failure() {
+    let zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let mut rows = rectangular_box_triangles([0; 3], [2; 3]);
+    let triangle = tri([[r(0), r(0), r(0)], [r(1), r(0), r(0)], [r(0), zero, r(0)]]);
+    assert!(triangle.report().unknown_predicate);
+    rows.push(triangle);
+    let solid = ExactTriangleSolidMesh::new(ExactTriangleSurfaceMesh::new(rows), true);
+    let material = MaterialRegionId(1);
+    let policy = VoxelizationPolicy::conservative_cover();
+    let surface_error =
+        voxelize_exact_triangle_surface_mesh(frame(0), solid.surface(), material, policy.clone())
+            .unwrap_err();
+    assert_eq!(
+        surface_error,
+        voxelize_exact_triangle_solid_mesh(frame(0), &solid, material, policy).unwrap_err()
+    );
+    assert_eq!(surface_error, ExactTriangleSolid::new(solid).unwrap_err());
+    assert_eq!(
+        surface_error,
+        HypervoxelError::TrianglePreflightUndecided {
+            triangle_index: 12,
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        }
+    );
+}
+
+/// Reaching a finite frame face proves exterior only with evidence about the geometry beyond it.
+#[test]
+fn component_schedulers_classify_solids_that_extend_beyond_the_frame() {
+    let frame = frame(2);
+    let material = MaterialRegionId(6);
+    let policy = VoxelizationPolicy::conservative_cover();
+    for max_x in [8, 2] {
+        let surface =
+            ExactTriangleSurfaceMesh::new(rectangular_box_triangles([-2; 3], [max_x, 8, 8]));
+        let solid = ExactTriangleSolid::new(ExactTriangleSolidMesh::new(surface, true)).unwrap();
+        let (grid, report, components) = voxelize_exact_triangle_solid_by_components(
+            frame.clone(),
+            &solid,
+            material,
+            policy.clone(),
+        )
+        .unwrap();
+        let mut outputs = vec![(grid, report, components.exterior_components)];
+        for run in [
+            voxelize_exact_triangle_solid_by_component_consensus,
+            voxelize_exact_triangle_solid_by_local_component_consensus,
+            voxelize_exact_triangle_solid_by_adaptive_local_component_consensus,
+        ] {
+            let (grid, report, schedule) =
+                run(frame.clone(), &solid, material, policy.clone()).unwrap();
+            outputs.push((grid, report, schedule.exterior_components));
+        }
+        for (grid, report, exterior_shortcuts) in outputs {
+            for x in 0..4 {
+                let expected = if max_x == 8 || x == 0 {
+                    OccupancyState::Filled
+                } else if x == 3 {
+                    OccupancyState::Empty
+                } else {
+                    OccupancyState::Boundary
+                };
+                for y in 0..4 {
+                    for z in 0..4 {
+                        let address = VoxelAddress::new(2, [x, y, z]).unwrap();
+                        assert_eq!(
+                            grid.get(address).unwrap().occupancy,
+                            expected,
+                            "box ends at {max_x}, cell {address:?}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(exterior_shortcuts, 0);
+            assert!(report.exact_topology_ready());
+        }
+    }
+}
+
+/// Compare parity schedules to a closed-face and open-interior oracle for two distinct shells.
+#[test]
+fn nested_and_overlapping_shells_preserve_boundary_and_parity() {
+    let frame = frame(3);
+    let material = MaterialRegionId(2);
+    let policy = VoxelizationPolicy::conservative_cover();
+    for shells in [[(0_i64, 8_i64), (2, 6)], [(0, 5), (2, 7)]] {
+        let mut triangles = Vec::new();
+        for (lo, hi) in shells {
+            triangles.extend(rectangular_box_triangles([lo; 3], [hi; 3]));
+        }
+        let mesh = ExactTriangleSolidMesh::new(ExactTriangleSurfaceMesh::new(triangles), true);
+        let (direct, _) =
+            voxelize_exact_triangle_solid_mesh(frame.clone(), &mesh, material, policy.clone())
+                .unwrap();
+        let solid = ExactTriangleSolid::new(mesh).unwrap();
+        let (swept, _, _) = voxelize_exact_triangle_solid_by_axis_sweeps(
+            frame.clone(),
+            &solid,
+            material,
+            policy.clone(),
+        )
+        .unwrap();
+        let (adaptive, _, _) = voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
+            frame.clone(),
+            &solid,
+            material,
+            policy.clone(),
+        )
+        .unwrap();
+        for x in 0_i64..8 {
+            for y in 0_i64..8 {
+                for z in 0_i64..8 {
+                    let coords = [x, y, z];
+                    let mut boundary = false;
+                    let mut inside = false;
+                    for (lo, hi) in shells {
+                        if coords.iter().all(|&n| n + 1 >= lo && n <= hi) {
+                            if coords.iter().any(|&n| n <= lo || n + 1 >= hi) {
+                                boundary = true;
+                            } else {
+                                inside = !inside;
+                            }
+                        }
+                    }
+                    let expected = if boundary {
+                        OccupancyState::Boundary
+                    } else if inside {
+                        OccupancyState::Filled
+                    } else {
+                        OccupancyState::Empty
+                    };
+                    let address = VoxelAddress::new(3, coords.map(|n| n as u64)).unwrap();
+                    for grid in [&direct, &swept, &adaptive] {
+                        assert_eq!(
+                            grid.get(address).unwrap().occupancy,
+                            expected,
+                            "{shells:?} at {coords:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -65,12 +65,15 @@ and verifies the report before using its topology.
 
 <!-- quickstart:start -->
 ```rust
+//! Voxelize a two-millimeter cube on a unit-pitch grid.
+
 use hyperreal::Real;
 use hypervoxel::{
     ExactBox, GridFrame, HypervoxelResult, LengthUnit, MaterialRegionId, VoxelizationPolicy,
     voxelize_exact_box,
 };
 
+/// Check that the half-open cube covers eight finest cells and propagate frame or voxelization failures.
 fn main() -> HypervoxelResult<()> {
     let frame = GridFrame::new(
         [0.into(), 0.into(), 0.into()],
@@ -159,12 +162,15 @@ successful storage conversion proves exact topology by itself.
   `voxelize_exact_convex_halfspace_set` classify analytic inputs.
 - `classify_cell_against_halfspace` and
   `classify_cell_against_convex_halfspace_set` expose the per-cell forms.
+  Both check that each normal defines a plane. A proved zero normal or an
+  empty convex set is invalid, and an unresolved normal yields unknown cells.
 - `ExactTriangle3`, `ExactTriangleSurfaceMesh`, and
   `ExactTriangleSolidMesh` retain triangle input and validation reports.
 - `voxelize_exact_triangle_surface_mesh` and
   `classify_cell_against_triangle_surface_mesh` retain conservative
   surface-contact evidence.
 - `ExactTriangleSolid::new` checks the producer’s closure claim and validates each retained triangle.
+  An undecided preflight reports the source row and strict predicate diagnostic.
   `classify_cell_against_exact_triangle_solid` and
   `voxelize_exact_triangle_solid` provide the general route.
 - Component, local-consensus, axis-sweep, consensus-axis-sweep, and adaptive

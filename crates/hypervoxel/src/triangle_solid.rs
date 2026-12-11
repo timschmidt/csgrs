@@ -36,15 +36,20 @@ use crate::{
 /// Retained triangle facts for exact solid classification.
 #[derive(Clone, Debug, PartialEq)]
 struct ExactTriangleFacet {
+    /// Row in the retained source mesh used for narrow-phase replay.
     source_index: usize,
+    /// Exact coordinate extrema used to reject disjoint cell and ray queries.
     bounds: crate::ExactAabb3,
+    /// Source vertices in winding order for exact ray intersection.
     points: [hyperlimit::Point3; 3],
 }
 
 /// Validated exact triangle solid with retained broad-phase facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactTriangleSolid {
+    /// Immutable source and producer closure claim retained for boundary predicates.
     mesh: ExactTriangleSolidMesh,
+    /// One preflighted facet per source row, in source order.
     triangles: Vec<ExactTriangleFacet>,
 }
 
@@ -64,17 +69,7 @@ impl ExactTriangleSolid {
 
         let mut triangles = Vec::with_capacity(mesh.surface().triangles().len());
         for (source_index, triangle) in mesh.surface().triangles().iter().enumerate() {
-            let (points, report) = triangle.points_and_report();
-            if report.degenerate {
-                return Err(HypervoxelError::InvalidSourceGeometry {
-                    reason: "triangle surface mesh contains degenerate triangles",
-                });
-            }
-            if report.unknown_predicate {
-                return Err(HypervoxelError::InvalidSourceGeometry {
-                    reason: "triangle surface mesh has uncertified triangle predicates",
-                });
-            }
+            let points = triangle.checked_points(source_index)?;
             let bounds = triangle_bounds(triangle)?;
             triangles.push(ExactTriangleFacet {
                 source_index,
@@ -84,6 +79,26 @@ impl ExactTriangleSolid {
         }
 
         Ok(Self { mesh, triangles })
+    }
+
+    /// Prove that every facet lies within the closed frame. Only then does an
+    /// open cell touching a frame face have a boundary-free path to infinity
+    /// along the outward normal. An inconclusive comparison disables the shortcut.
+    fn enclosed_by_frame(&self, frame: &GridFrame) -> HypervoxelResult<bool> {
+        let bounds = VoxelAddress::root().bounds(frame)?;
+        let min = point3(&bounds.min);
+        let max = point3(&bounds.max);
+        Ok(self.triangles.iter().all(|facet| {
+            hyperlimit::ordered_aabb3_contains(
+                &min,
+                &max,
+                &point3(&facet.bounds.min),
+                &point3(&facet.bounds.max),
+                hyperlimit::PredicatePolicy::STRICT,
+            )
+            .value()
+                == Some(true)
+        }))
     }
 
     /// Returns the retained source mesh.
@@ -367,8 +382,8 @@ pub fn voxelize_exact_triangle_solid(
 /// This is an arrangement-style accelerator above the per-cell parity
 /// path. It performs the exact boundary classification for every cell, labels
 /// connected components of cells proven disjoint from the boundary, marks
-/// components touching the grid boundary as exterior, and ray-classifies only
-/// one representative cell for every remaining component. Components use
+/// frame-touching components as exterior when the frame encloses all facets,
+/// and ray-classifies one representative cell for every remaining component. Components use
 /// 6-neighbor digital topology. Boundary predicates and representative parity
 /// queries must be proof-producing; otherwise the whole component is unknown.
 pub fn voxelize_exact_triangle_solid_by_components(
@@ -396,6 +411,7 @@ fn voxelize_exact_triangle_solid_by_components_impl(
 )> {
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
+    let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];
@@ -463,7 +479,7 @@ fn voxelize_exact_triangle_solid_by_components_impl(
                 }
 
                 component_report.components += 1;
-                let classifier = if touches_frame_boundary {
+                let classifier = if touches_frame_boundary && frame_encloses_surface {
                     component_report.exterior_components += 1;
                     component_report.outside_components += 1;
                     VoxelTriangleSolidClassification::Outside
@@ -1025,6 +1041,7 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
 )> {
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
+    let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];
@@ -1160,7 +1177,7 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
                 }
 
                 component_report.components += 1;
-                if touches_frame_boundary {
+                if touches_frame_boundary && frame_encloses_surface {
                     component_report.exterior_components += 1;
                     component_report.exterior_cells += component.len();
                     for coords in component {
@@ -1247,8 +1264,8 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
 ///
 /// Unlike [`voxelize_exact_triangle_solid_by_component_consensus`],
 /// this scheduler labels exact open-cell components before doing row work.
-/// Exterior components are accepted as outside from finite-frame connectivity,
-/// and enclosed components schedule only the `+X`, `+Y`, and `+Z` rows that
+/// If the frame contains all facets, open components touching its faces are
+/// exterior. Remaining components schedule only the `+X`, `+Y`, and `+Z` rows that
 /// actually contain cells from that component. This avoids treating unrelated
 /// frame rows as arrangement evidence while preserving the same exact
 /// acceptance rule: every cell in an enclosed component must have certified
@@ -1269,6 +1286,7 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
 )> {
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
+    let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];
@@ -1337,7 +1355,7 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
                 }
 
                 component_report.components += 1;
-                if touches_frame_boundary {
+                if touches_frame_boundary && frame_encloses_surface {
                     component_report.exterior_components += 1;
                     component_report.exterior_cells += component.len();
                     for coords in component {
@@ -1521,8 +1539,8 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
 ///
 /// This is the adaptive counterpart to
 /// [`voxelize_exact_triangle_solid_by_local_component_consensus`].
-/// It labels exact open-cell components first, accepts exterior components
-/// from finite-frame connectivity, then tries `+X`, `+Y`, and `+Z` row
+/// It labels boundary-disjoint components first, uses frame connectivity when
+/// the frame contains all facets, then tries `+X`, `+Y`, and `+Z` row
 /// arrangements for each enclosed component in order. After each axis, the
 /// component is accepted immediately if every cell has certified row evidence
 /// and all component votes agree; later axes are skipped because they would be
@@ -1544,6 +1562,7 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
 )> {
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
+    let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];
@@ -1612,7 +1631,7 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
                 }
 
                 component_report.components += 1;
-                if touches_frame_boundary {
+                if touches_frame_boundary && frame_encloses_surface {
                     component_report.exterior_components += 1;
                     component_report.exterior_cells += component.len();
                     for coords in component {
@@ -1848,7 +1867,7 @@ pub struct TriangleSolidComponentVoxelizationReport {
     pub boundary_triangle_tests: usize,
     /// Number of connected open-cell components.
     pub components: usize,
-    /// Number of open components touching the frame boundary.
+    /// Open components classified outside by frame contact and certified surface containment.
     pub exterior_components: usize,
     /// Number of non-exterior components classified by representative ray.
     pub ray_classified_components: usize,
@@ -2087,8 +2106,7 @@ pub struct TriangleSolidComponentConsensusVoxelizationReport {
     pub consensus_components: usize,
     /// Open cells materialized through component-level consensus.
     pub consensus_cells: usize,
-    /// Components touching the finite frame boundary and therefore accepted as
-    /// exterior without ray parity.
+    /// Open components touching a frame face when all facets are certified inside the frame.
     pub exterior_components: usize,
     /// Open cells in exterior components.
     pub exterior_cells: usize,

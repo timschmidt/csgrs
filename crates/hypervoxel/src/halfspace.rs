@@ -1,13 +1,11 @@
-//! Exact half-space voxelization fixtures.
+//! Strict classification and voxelization of a closed linear half-space.
 //!
-//! This module complements exact-box classification with a useful
-//! exact geometric predicate: classifying voxel cells against one linear
-//! half-space. It is still not a full `hypermesh` solid voxelizer. The
-//! predicate remains proof-producing and explicit rather than treating
-//! triangle epsilon tests as truth.
+//! For each cell, the plane/AABB predicate finds the extrema of the linear
+//! form over closed bounds. Occupancy lowering may discard or qualify boundary
+//! cells. The predicate counts retain the classification before lowering.
 
 use hyperlimit::{PredicateOutcome, Sign};
-use hyperreal::{Real, RealSign};
+use hyperreal::{Real, ZeroKnowledge};
 
 use crate::{
     BoundaryPolicy, GridFrame, HypervoxelError, HypervoxelResult, MaterialRegionId, OccupancyState,
@@ -42,15 +40,14 @@ pub struct ExactHalfSpaceReport {
     /// Whether this half-space is ready as exact source predicate geometry.
     ///
     /// Readiness requires a certified nonzero normal and no structurally
-    /// unknown normal component. Even if one component is known nonzero, an
-    /// unknown second component still changes the predicate being voxelized.
-    /// The represented object must be explicit before its predicates can
-    /// certify topology.
+    /// unknown normal component. This is a structural inventory. Classification
+    /// can admit a plane as soon as one component is proved nonzero and then
+    /// evaluates the linear form with all its original coefficients.
     pub exact_halfspace_ready: bool,
 }
 
 impl ExactHalfSpace {
-    /// Creates an exact half-space.
+    /// Retain the coefficients and offset. Classification checks whether the normal defines a plane.
     pub fn new(normal: [Real; 3], offset: Real) -> Self {
         Self { normal, offset }
     }
@@ -61,12 +58,12 @@ impl ExactHalfSpace {
         let mut known_zero_normal_axes = Vec::new();
         let mut unknown_normal_axes = Vec::new();
         for (axis, component) in self.normal.iter().enumerate() {
-            match component.structural_facts().sign {
-                Some(RealSign::Positive | RealSign::Negative) => {
+            match component.structural_facts().zero {
+                ZeroKnowledge::NonZero => {
                     known_nonzero_normal_axes.push(axis);
                 }
-                Some(RealSign::Zero) => known_zero_normal_axes.push(axis),
-                None => unknown_normal_axes.push(axis),
+                ZeroKnowledge::Zero => known_zero_normal_axes.push(axis),
+                ZeroKnowledge::Unknown => unknown_normal_axes.push(axis),
             }
         }
         let zero_normal_rejected =
@@ -97,13 +94,29 @@ pub enum VoxelHalfSpaceClassification {
     Unknown,
 }
 
-/// Classifies one cell against an exact half-space.
+/// Classify one cell by the extrema of the linear form over its closed bounds.
+/// A proved zero normal is invalid. An unresolved normal yields an unknown
+/// cell; an undecided extremum comparison returns a scalar-ordering error.
 pub fn classify_cell_against_halfspace(
     address: VoxelAddress,
     frame: &GridFrame,
     halfspace: &ExactHalfSpace,
 ) -> HypervoxelResult<VoxelHalfSpaceClassification> {
+    let admitted = halfspace.admit_normal("half-space normal is zero")?;
+    classify_halfspace_cell(address, frame, halfspace, admitted)
+}
+
+/// After source preflight, check the address and evaluate both extrema under strict policy.
+pub(crate) fn classify_halfspace_cell(
+    address: VoxelAddress,
+    frame: &GridFrame,
+    halfspace: &ExactHalfSpace,
+    admitted: bool,
+) -> HypervoxelResult<VoxelHalfSpaceClassification> {
     let bounds = address.bounds(frame)?;
+    if !admitted {
+        return Ok(VoxelHalfSpaceClassification::Unknown);
+    }
     let report = decide(hyperlimit::classify_plane_aabb3_report(
         &halfspace.predicate_plane(),
         &point3(&bounds.min),
@@ -117,18 +130,16 @@ pub fn classify_cell_against_halfspace(
     })
 }
 
-/// Voxelizes an exact half-space over a finite grid frame.
+/// Scan the finest level of a finite frame. Reject a proved zero normal before
+/// traversal and record undecided cells explicitly. The policy controls how
+/// boundary classifications become stored cells. Work scales with frame volume.
 pub fn voxelize_exact_halfspace(
     frame: GridFrame,
     halfspace: &ExactHalfSpace,
     material: MaterialRegionId,
     policy: VoxelizationPolicy,
 ) -> HypervoxelResult<(SparseVoxelGrid, VoxelizationReport)> {
-    if halfspace.report().zero_normal_rejected {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "half-space normal is zero",
-        });
-    }
+    let admitted = halfspace.admit_normal("half-space normal is zero")?;
 
     let mut grid = SparseVoxelGrid::new(frame.clone());
     let mut boundary_cells = 0;
@@ -144,7 +155,8 @@ pub fn voxelize_exact_halfspace(
         for y in 0..cells_per_axis {
             for x in 0..cells_per_axis {
                 let address = VoxelAddress::new(frame.depth(), [x, y, z])?;
-                let classifier = match classify_cell_against_halfspace(address, &frame, halfspace) {
+                let classifier = match classify_halfspace_cell(address, &frame, halfspace, admitted)
+                {
                     Ok(classifier) => classifier,
                     Err(HypervoxelError::UnknownOrdering { .. })
                     | Err(HypervoxelError::UnknownScalarOrdering { .. }) => {
@@ -237,11 +249,46 @@ pub fn voxelize_exact_halfspace(
 }
 
 impl ExactHalfSpace {
+    /// Prove that the vector defines a plane. Refine only when structural zero
+    /// knowledge leaves every candidate component unresolved or zero.
+    /// A decided nonzero component suffices even if another sign is unknown.
+    pub(crate) fn admit_normal(&self, zero_reason: &'static str) -> HypervoxelResult<bool> {
+        let facts = self
+            .normal
+            .each_ref()
+            .map(|value| value.structural_facts().zero);
+        if facts.contains(&ZeroKnowledge::NonZero) {
+            return Ok(true);
+        }
+        let mut undecided = false;
+        for (component, fact) in self.normal.iter().zip(facts) {
+            if fact == ZeroKnowledge::Unknown {
+                match hyperlimit::classify_real_sign(component, hyperlimit::PredicatePolicy::STRICT)
+                {
+                    PredicateOutcome::Decided {
+                        value: Sign::Zero, ..
+                    } => {}
+                    PredicateOutcome::Decided { .. } => return Ok(true),
+                    PredicateOutcome::Unknown { .. } => undecided = true,
+                }
+            }
+        }
+        if undecided {
+            Ok(false)
+        } else {
+            Err(HypervoxelError::InvalidSourceGeometry {
+                reason: zero_reason,
+            })
+        }
+    }
+
+    /// Express the half-space boundary as normal dot position minus offset equals zero.
     fn predicate_plane(&self) -> hyperlimit::Plane3 {
         hyperlimit::Plane3::new(point3(&self.normal), -self.offset.clone())
     }
 }
 
+/// Project a strictly decided extremum or identify the failed half-space comparison.
 fn decide<T>(outcome: PredicateOutcome<T>) -> HypervoxelResult<T> {
     outcome
         .value()
@@ -250,6 +297,7 @@ fn decide<T>(outcome: PredicateOutcome<T>) -> HypervoxelResult<T> {
         })
 }
 
+/// Copy the three exact coordinates in lattice-axis order into the predicate kernel.
 fn point3(values: &[Real; 3]) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(values[0].clone(), values[1].clone(), values[2].clone())
 }

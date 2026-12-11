@@ -48566,6 +48566,81 @@ multiply covered or overlapping shells. During the snapshot review, check
 whether the text encoder’s debug formatting of optional scalars depends
 on warmed approximation caches.
 
+### Hypervoxel primitive admission, clipped frames and ray scheduling
+
+On `1d77cec10`, direct half-space and convex queries returned inside for a
+zero normal and an empty set. The source report counted a proved zero vector
+in both its zero and unknown totals. In triangle preflight, a sine-addition
+identity left degeneracy undecided under strict policy. Three public mesh
+entry points reported invalid geometry for that row. Component voxelization
+also returned empty cells throughout a frame strictly inside a closed cube.
+These are P6, P9, P11 and P37 witnesses.
+
+- `crates/hypervoxel/src/halfspace.rs` reports structural zero knowledge
+  for each normal component. Plane admission accepts one proved nonzero
+  component, tries strict sign classification when needed, distinguishes a
+  proved zero vector from an unresolved one and runs once per bulk call.
+  The plane/AABB predicate uses both extrema. The grid policy lowers
+  boundary cells after recording their original classification.
+- `crates/hypervoxel/src/solid.rs` checks the complete plane list before
+  an outside shortcut. The structural report counts a zero vector, a
+  possibly zero vector and a known nonzero vector independently of full
+  per-axis readiness. Individual plane tests can prove containment or
+  exclusion. A cell meeting every half-space individually can still miss
+  their common intersection, so the boundary cover is conservative.
+- `crates/hypervoxel/src/ray_schedule.rs` intersects closed slab intervals
+  with nonnegative ray parameters. Parallel axes require the origin inside
+  the slab. An entirely stationary ray inside the box has no finite exit.
+  A finite exit equal to the row cutoff retains the narrow-phase candidate.
+  Reviewed its direct, adaptive and component-local callers. Their seven
+  general directions and three axis directions have integral components.
+  The slab code divides only on a proved nonzero component.
+- In `crates/hypervoxel/src/triangle_mesh.rs`,
+  `crates/hypervoxel/src/triangle_solid.rs` and
+  `crates/hypervoxel/src/error.rs`, traced whole-frame input validation
+  and prepared facet construction back to the same first-point classifier.
+  A new public error retains the source row, requested capability and
+  stopping stage. The direct single-cell surface query can still use other
+  rows to prove contact. Reviewed the four connected-component exterior
+  shortcuts. All now require strict inclusive frame containment of every
+  retained facet AABB. Unproved containment leaves the existing ray or row
+  schedule available. On a boundary-disjoint component touching a containing
+  frame, a path normal to that face reaches the unbounded exterior.
+- `crates/hypervoxel/tests/box_voxelization.rs` checks admission through
+  single-cell and full-frame queries, including uncertainty before an invalid
+  plane. `crates/hypervoxel/tests/triangle_mesh_voxelization.rs` checks
+  the undecided thirteenth triangle and the full population of enclosing and
+  clipped boxes across four component schedules. A separate integer oracle
+  compares 512 cell classifications per schedule per fixture against exact
+  face contact and parity for nested and overlapping cubes with distinct
+  support planes. Coincident sheets and general self-intersections still
+  require a separate multiplicity contract and qualification.
+- `crates/hypervoxel/tests/readme.rs` compares the marked code block with
+  `crates/hypervoxel/examples/exact_box.rs` and checks the release sentence,
+  dependency line and section headings. The executable covers eight unit
+  cells of the half-open cube from one to three millimeters.
+
+Hyperlimit's strict unknown carries a refinement need and a stage. Neither
+field identifies an exhausted work limit. Its sign resolver emits this hint
+after multiple proof attempts decline. Hypervoxel's remaining cell-ordering
+projections and aggregate unknown counts still omit those hints. Exact
+resource diagnosis would require an actual limit receipt from the producing
+layer. The text snapshot follow-up remains open: Hyperreal's derived Debug
+includes its primitive projection cache, and the text encoder uses Debug on
+optional densities and sample bounds. Exercise cache warming before selecting
+a cache-independent representation that preserves opaque definitions.
+
+Validation passed 146 native all-feature Hypervoxel tests including the doctest,
+44 targeted WASI Preview 1 tests, 32 no-default-feature primitive and triangle
+tests and 74 downstream Hypersdf tests. All-target all-feature Clippy, formatting,
+the runnable README example and warning-denied private HTML passed. Checked
+the expanded README harness and private Rustdoc JSON. The half-space, convex,
+ray-slab and error modules have attached prose on all 116 named declarations
+and four authored trait members. Their 27 generated trait members have no
+locally attached prose. The inventory finds 1,499 of 3,059 Rust files without
+an exact ledger reference. Whole-file review of the large triangle scheduler
+remains in progress.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

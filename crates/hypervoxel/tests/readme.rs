@@ -1,6 +1,11 @@
+//! Keep the published quick start, package version and navigation in sync with this crate.
+
+/// Complete package README, including the marked quick-start example.
 const README: &str = include_str!("../README.md");
+/// Standalone executable source compared with the example in the README.
 const QUICKSTART: &str = include_str!("../examples/exact_box.rs");
 
+/// Require the marked Rust block to match the runnable source, ignoring outer whitespace.
 #[test]
 fn readme_quickstart_matches_the_runnable_example() {
     let start = "<!-- quickstart:start -->\n```rust\n";
@@ -16,9 +21,18 @@ fn readme_quickstart_matches_the_runnable_example() {
     assert_eq!(block.trim(), QUICKSTART.trim());
 }
 
+/// Check the declared release, Cargo dependency example and named section headings.
 #[test]
 fn readme_release_metadata_matches_the_manifest() {
-    assert!(README.contains(env!("CARGO_PKG_VERSION")));
+    let version = env!("CARGO_PKG_VERSION");
+    let declaration = format!("This README describes `hypervoxel` version `{version}`.");
+    let dependency = format!("hypervoxel = \"{version}\"");
+    for required in [&declaration, &dependency] {
+        assert!(
+            README.lines().any(|line| line == required),
+            "missing {required}"
+        );
+    }
     for heading in [
         "## Primary types",
         "## Quick start",
@@ -29,6 +43,9 @@ fn readme_release_metadata_matches_the_manifest() {
         "## Acknowledgements and provenance",
         "## License and contributing",
     ] {
-        assert!(README.contains(heading), "missing {heading}");
+        assert!(
+            README.lines().any(|line| line == heading),
+            "missing {heading}"
+        );
     }
 }

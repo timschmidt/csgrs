@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypervoxel source preflight (2026-12-11)
+
+Single-cell half-space and convex-set queries now reject a proved zero normal.
+Convex queries also reject an empty plane list and check every plane before
+returning an outside classification. An unresolved normal yields unknown cells.
+In the convex source report, `unknown_normal_halfspaces` counts vectors for
+which structural evidence establishes neither zero nor nonzero.
+
+Callers matching whole-frame triangle mesh voxelization or prepared-solid
+errors can handle `HypervoxelError::TrianglePreflightUndecided` to obtain
+the source row, Hyperlimit refinement need and escalation stage. Proved
+degeneracy continues to produce `InvalidSourceGeometry`. The row is a
+zero-based index in the submitted mesh. Its optional face ID is independent.
+
+Component schedules now count a frame-touching component as exterior by
+connectivity only after proving the frame encloses every source facet.
+On a clipped frame, the existing ray or row classifiers decide occupancy.
+Reports can therefore show fewer exterior shortcuts and more parity work.
+
 ## Hypervoxel triangle intake and report counts (2026-12-11)
 
 Use `solid.surface()`, `surface.triangles()` and

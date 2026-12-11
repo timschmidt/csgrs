@@ -1,9 +1,12 @@
+//! Voxelize a two-millimeter cube on a unit-pitch grid.
+
 use hyperreal::Real;
 use hypervoxel::{
     ExactBox, GridFrame, HypervoxelResult, LengthUnit, MaterialRegionId, VoxelizationPolicy,
     voxelize_exact_box,
 };
 
+/// Check that the half-open cube covers eight finest cells and propagate frame or voxelization failures.
 fn main() -> HypervoxelResult<()> {
     let frame = GridFrame::new(
         [0.into(), 0.into(), 0.into()],

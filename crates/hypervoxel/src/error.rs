@@ -114,6 +114,15 @@ pub enum HypervoxelError {
         /// Explicit cells supplied to the summary.
         explicit_cells: usize,
     },
+    /// Strict classification of a source triangle stopped before deciding degeneracy.
+    TrianglePreflightUndecided {
+        /// Zero-based row in the submitted triangle list, independent of its optional face ID.
+        triangle_index: usize,
+        /// Capability requested by the underlying predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Last stage reported by the predicate.
+        stage: hyperlimit::Escalation,
+    },
     /// Source geometry failed a structural preflight check.
     InvalidSourceGeometry {
         /// Human-readable validation failure.
@@ -203,6 +212,14 @@ impl fmt::Display for HypervoxelError {
             } => write!(
                 f,
                 "aggregate summary has {explicit_cells} explicit cells for {total_cells} total cells"
+            ),
+            Self::TrianglePreflightUndecided {
+                triangle_index,
+                needed,
+                stage,
+            } => write!(
+                f,
+                "triangle {triangle_index} preflight stopped at {stage:?}, needs {needed:?}"
             ),
             Self::InvalidSourceGeometry { reason } => {
                 write!(f, "invalid exact source geometry: {reason}")

@@ -1,17 +1,15 @@
-//! Exact convex solid fixtures built from half-space predicates.
+//! Closed convex intersections of linear half-spaces on a finite voxel grid.
 //!
-//! This is a deliberately small solid voxelization path: a convex body is the
-//! intersection of exact linear half-spaces. It gives tests and downstream
-//! callers a proof-producing closed-solid fixture. Classification uses exact
-//! predicates over object structure, and any uncertified predicate becomes an
-//! explicit unknown instead of an
-//! epsilon-derived topology decision.
+//! A cell lies inside when every plane includes it and outside when a plane
+//! excludes it. The boundary classification is conservative. Overlap with
+//! each half-space individually does not prove overlap with their intersection.
 
+use crate::halfspace::classify_halfspace_cell;
 use crate::{
     BoundaryPolicy, ExactHalfSpace, GridFrame, HypervoxelError, HypervoxelResult, MaterialRegionId,
     OccupancyState, QuantizationPolicy, SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts,
     VoxelCell, VoxelHalfSpaceClassification, VoxelPayload, VoxelPredicateCertificateReport,
-    VoxelizationPolicy, VoxelizationReport, classify_cell_against_halfspace,
+    VoxelizationPolicy, VoxelizationReport,
 };
 
 /// Convex solid represented as an intersection of exact half-spaces.
@@ -35,9 +33,9 @@ pub struct ExactConvexHalfSpaceSetReport {
     pub empty_predicate_set: bool,
     /// Number of half-spaces whose normal is certified zero.
     pub zero_normal_halfspaces: usize,
-    /// Number of half-spaces whose normal nonzero status is not certified.
+    /// Number with neither a structurally nonzero component nor a proved zero vector.
     pub unknown_normal_halfspaces: usize,
-    /// Whether every predicate is ready for exact solid classification.
+    /// Whether the set is nonempty and every plane meets the structural readiness check.
     pub exact_solid_predicate_ready: bool,
 }
 
@@ -52,19 +50,36 @@ impl ExactConvexHalfSpaceSet {
         !self.halfspaces.is_empty()
     }
 
+    /// Check every normal before an outside cell can short-circuit the intersection.
+    /// Return false if any plane remains undecided and all others are admissible or undecided.
+    fn admit_normals(&self) -> HypervoxelResult<bool> {
+        if self.halfspaces.is_empty() {
+            return Err(HypervoxelError::InvalidSourceGeometry {
+                reason: "convex half-space set has no predicates",
+            });
+        }
+        let mut admitted = true;
+        for halfspace in &self.halfspaces {
+            admitted &= halfspace.admit_normal("convex half-space set contains a zero normal")?;
+        }
+        Ok(admitted)
+    }
+
     /// Reports structural validity of the half-space intersection.
     pub fn report(&self) -> ExactConvexHalfSpaceSetReport {
         let halfspace_count = self.halfspaces.len();
         let empty_predicate_set = halfspace_count == 0;
         let mut zero_normal_halfspaces = 0_usize;
         let mut unknown_normal_halfspaces = 0_usize;
+        let mut exact_solid_predicate_ready = !empty_predicate_set;
         for halfspace in &self.halfspaces {
             let report = halfspace.report();
             zero_normal_halfspaces += usize::from(report.zero_normal_rejected);
-            unknown_normal_halfspaces += usize::from(!report.exact_halfspace_ready);
+            unknown_normal_halfspaces += usize::from(
+                report.known_nonzero_normal_axes.is_empty() && !report.zero_normal_rejected,
+            );
+            exact_solid_predicate_ready &= report.exact_halfspace_ready;
         }
-        let exact_solid_predicate_ready =
-            !empty_predicate_set && zero_normal_halfspaces == 0 && unknown_normal_halfspaces == 0;
         ExactConvexHalfSpaceSetReport {
             halfspace_count,
             empty_predicate_set,
@@ -88,15 +103,28 @@ pub enum VoxelConvexClassification {
     Unknown,
 }
 
-/// Classifies one cell against a convex intersection of exact half-spaces.
+/// Classify one cell after checking every source plane. Empty sets and proved
+/// zero normals return a source error. If a normal may be zero, occupancy is
+/// unknown. Strict comparison failures propagate from individual planes.
 pub fn classify_cell_against_convex_halfspace_set(
     address: VoxelAddress,
     frame: &GridFrame,
     solid: &ExactConvexHalfSpaceSet,
 ) -> HypervoxelResult<VoxelConvexClassification> {
+    let admitted = solid.admit_normals()?;
+    classify_convex_cell(address, frame, solid, admitted)
+}
+
+/// Classify against a preflighted set. Withhold occupancy when a plane may be degenerate.
+fn classify_convex_cell(
+    address: VoxelAddress,
+    frame: &GridFrame,
+    solid: &ExactConvexHalfSpaceSet,
+    admitted: bool,
+) -> HypervoxelResult<VoxelConvexClassification> {
     let mut touched_boundary = false;
     for halfspace in &solid.halfspaces {
-        match classify_cell_against_halfspace(address, frame, halfspace)? {
+        match classify_halfspace_cell(address, frame, halfspace, admitted)? {
             VoxelHalfSpaceClassification::Outside => return Ok(VoxelConvexClassification::Outside),
             VoxelHalfSpaceClassification::Inside => {}
             VoxelHalfSpaceClassification::Boundary => touched_boundary = true,
@@ -110,24 +138,16 @@ pub fn classify_cell_against_convex_halfspace_set(
     })
 }
 
-/// Voxelizes an exact convex half-space set over a finite grid frame.
+/// Check all normals once, then scan the finest level and apply the requested
+/// boundary policy. Predicate counts precede occupancy lowering. The scan can
+/// test every plane for every cell and stores explicit nonempty cells.
 pub fn voxelize_exact_convex_halfspace_set(
     frame: GridFrame,
     solid: &ExactConvexHalfSpaceSet,
     material: MaterialRegionId,
     policy: VoxelizationPolicy,
 ) -> HypervoxelResult<(SparseVoxelGrid, VoxelizationReport)> {
-    let source_report = solid.report();
-    if source_report.empty_predicate_set {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "convex half-space set has no predicates",
-        });
-    }
-    if source_report.zero_normal_halfspaces > 0 {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "convex half-space set contains a zero normal",
-        });
-    }
+    let admitted = solid.admit_normals()?;
 
     let mut grid = SparseVoxelGrid::new(frame.clone());
     let mut boundary_cells = 0;
@@ -143,15 +163,14 @@ pub fn voxelize_exact_convex_halfspace_set(
         for y in 0..cells_per_axis {
             for x in 0..cells_per_axis {
                 let address = VoxelAddress::new(frame.depth(), [x, y, z])?;
-                let classifier =
-                    match classify_cell_against_convex_halfspace_set(address, &frame, solid) {
-                        Ok(classifier) => classifier,
-                        Err(HypervoxelError::UnknownOrdering { .. })
-                        | Err(HypervoxelError::UnknownScalarOrdering { .. }) => {
-                            VoxelConvexClassification::Unknown
-                        }
-                        Err(err) => return Err(err),
-                    };
+                let classifier = match classify_convex_cell(address, &frame, solid, admitted) {
+                    Ok(classifier) => classifier,
+                    Err(HypervoxelError::UnknownOrdering { .. })
+                    | Err(HypervoxelError::UnknownScalarOrdering { .. }) => {
+                        VoxelConvexClassification::Unknown
+                    }
+                    Err(err) => return Err(err),
+                };
                 match classifier {
                     VoxelConvexClassification::Inside => inside_cells += 1,
                     VoxelConvexClassification::Outside => outside_cells += 1,
