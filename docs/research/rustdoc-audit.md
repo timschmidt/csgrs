@@ -48641,6 +48641,83 @@ locally attached prose. The inventory finds 1,499 of 3,059 Rust files without
 an exact ledger reference. Whole-file review of the large triangle scheduler
 remains in progress.
 
+### Hypervoxel scalar snapshots, page identity and row windows
+
+The acceptance domains on `dc3c533bd` were P4 cache scope, P6 source and
+export failures, and P37 documentation of what each reported result establishes.
+
+- `crates/hypervoxel/src/serialize.rs` writes text, ordinary binary and
+  Morton-run fixtures. Reproduced different text for the same density
+  (13/8) and sample records after reading their scalar projections. All
+  three optional fields exposed the live primitive cache; opaque operands
+  could expose node caches as well. Present fields now carry the scalar
+  owner's JSON definition. This can expand shared recipes by value and
+  has no total output budget. Frame displays and the ordinary binary scalar
+  fields are diagnostic. Runs retain cell identity, occupancy and payload
+  by depth and consecutive code. `crates/hypervoxel/tests/snapshots.rs`
+  checks cold/warm bytes, checked intake of two distinct sine definitions
+  against disjoint exact rational intervals, absent fields, escaped labels,
+  little-endian records and a Morton run spanning a coordinate carry.
+- `crates/hypervoxel/src/chunk_storage.rs` builds immutable integer page
+  splits and aggregate evidence. Page probes distinguish page absence from
+  individual cell absence; traversal uses equal-depth six-neighbors.
+  Reviewed the region and AABB filters, unknown-page fallback, sparse
+  component and graph-distance walks and their counters. A standalone page
+  clone has a writable key. Its report formerly approved a wrong key or
+  a frame too shallow for its addresses. Replay now checks both. A check
+  against a supplied frame certifies integer addressability; it does not
+  compare origins or pitches. Regression in `crates/hypervoxel/tests/grid_semantics.rs`.
+- `crates/hypervoxel/src/mesh.rs` emits per-level exposed faces and groups
+  unit faces by side, depth and integer plane. A fabricated address at
+  `u64::MAX` overflowed during greedy projection. A preview reference at
+  `u32::MAX` overflowed in OBJ one-based conversion. The two entry points
+  now reject invalid inputs before publishing output. OBJ validation
+  includes nonfinite coordinates and missing vertex references. Valid
+  patches still collapse duplicate faces; preview vertices remain lossy.
+  Checked the chunk-page adapter, atlas, fuzz and benchmark consumers.
+- `crates/hypervoxel/src/voxelize.rs` owns box preflight, half-open
+  classification and boundary lowering. A disjoint first axis previously
+  authorized an empty grid even though a later extent could be zero.
+  Voxelization now requires all extents proved positive before publishing
+  definite occupancy. `crates/hypervoxel/tests/box_voxelization.rs`
+  pairs that case with a proved inversion, and checks greedy and OBJ errors.
+- `crates/hypervoxel/src/component_row_plan.rs` groups input positions by
+  the two perpendicular coordinates. The planner checks index memberships
+  and retains each minimum sweep coordinate. Connectivity is supplied by
+  the caller. `crates/hypervoxel/src/triangle_row_cache.rs` caches one
+  window per row for one frame, solid and pass. A wider certified window can
+  serve a suffix. Ambiguity at the same bound can be reused; a changed bound
+  can remove its cause. The cache previously returned the wider ambiguity
+  as a hit. The regression exercises reuse, a failed broadening and retry.
+  In `crates/hypervoxel/src/triangle_solid.rs`, a closed tetrahedron gives
+  an actual edge touch followed by a window beyond all its facets. The
+  later window certifies zero crossings and serves a third request. Row
+  parameters retain facet order and are compared individually to the cell
+  center. Traced the row, representative and fallback consumers. A complete
+  review of all scheduler reports, including native-sized cumulative work
+  counters, remains open.
+- `crates/hypervoxel/src/lib.rs` exposes the reviewed carriers and
+  operations through flat re-exports. Hypermesh, Voxelis and interval
+  enclosure APIs are feature gated. The crate's unexported box cell
+  classifier expects preflighted input. `crates/hypervoxel/benches/grid_frame.rs`
+  exercises frame construction, sparse edits, exact box and triangle work,
+  surface consumers and optional Hypermesh intake. Its patch benchmark
+  requires a successful result. Criterion test mode checks execution of
+  its bodies. It supplies no comparative timing measurement.
+
+Validation passed 156 all-feature native Hypervoxel tests including its
+doctest, 74 selected WASI tests, 61 selected no-default-feature tests and
+74 downstream Hypersdf tests. All 14 Criterion bodies ran once in test mode;
+inspected the generated group and main. The grid-address fuzz target replayed
+a fixed tuple. All-target Clippy, formatting and the 18 audit-tool tests
+passed. Private HTML built for native all features and WASI without default
+features. In the private JSON for the eight library files listed in this
+section (including the crate root and triangle scheduler), all 467 named
+declarations have attached prose. All 176 root re-exports resolve to documented
+targets; 120 derived members have no local prose. The inventory finds 1,491
+of 3,060 Rust files without an exact ledger reference. The text snapshot
+cache-dependence item recorded in the preceding batch is resolved.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

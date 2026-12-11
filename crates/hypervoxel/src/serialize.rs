@@ -1,9 +1,9 @@
-//! Deterministic snapshots for semantic grid artifacts.
+//! Diagnostic snapshots of retained grid entries in deterministic order.
 //!
-//! This is not the final compressed storage format. It is a stable diagnostic
-//! and fixture format for exact frame, cell, and aggregate data. A serialized
-//! artifact states which object facts it preserves instead of relying on a byte
-//! prefix.
+//! Text and ordinary binary record the frame, explicit cells and side tables.
+//! Run-length binary records depth and cell runs. None of the formats stores
+//! aggregate certificates. Scalar display strings can coincide for distinct
+//! opaque expressions, so frame displays alone cannot establish model identity.
 
 use std::fmt::Write;
 
@@ -33,7 +33,11 @@ pub struct DeterministicSnapshot {
 }
 
 impl DeterministicSnapshot {
-    /// Creates a deterministic text snapshot from a sparse grid and side tables.
+    /// Write UTF-8 rows in address order, then side-table rows in identifier order.
+    /// Frame coordinates use scalar display text. Present densities and sample
+    /// bounds contain Hyperreal JSON definitions inside `Some(...)`; absent
+    /// fields use `None`. Labels use Rust string escaping. Encoding a retained
+    /// recipe can expand shared subexpressions and has no output-size bound.
     pub fn text_v1(grid: &SparseVoxelGrid, side_tables: &VoxelSideTables) -> Self {
         let mut out = String::new();
         let frame = grid.frame();
@@ -58,20 +62,26 @@ impl DeterministicSnapshot {
             .unwrap();
         }
         for (id, material) in side_tables.materials() {
-            writeln!(
+            write!(
                 &mut out,
-                "material {} label={:?} density={:?}",
-                id.0, material.label, material.density
+                "material {} label={:?} density=",
+                id.0, material.label
             )
             .unwrap();
+            write_optional_real_text(&mut out, material.density.as_ref());
+            out.push('\n');
         }
         for (id, sample) in side_tables.field_samples() {
-            writeln!(
+            write!(
                 &mut out,
-                "field_sample {} label={:?} lower={:?} upper={:?}",
-                id.0, sample.label, sample.lower, sample.upper
+                "field_sample {} label={:?} lower=",
+                id.0, sample.label
             )
             .unwrap();
+            write_optional_real_text(&mut out, sample.lower.as_ref());
+            out.push_str(" upper=");
+            write_optional_real_text(&mut out, sample.upper.as_ref());
+            out.push('\n');
         }
         for (id, state) in side_tables.process_states() {
             writeln!(&mut out, "process_state {} label={:?}", id.0, state.label).unwrap();
@@ -85,7 +95,7 @@ impl DeterministicSnapshot {
 
     /// Creates a deterministic binary snapshot from a sparse grid and side tables.
     ///
-    /// Frame scalars and optional sample bounds use the scalar's display text.
+    /// Frame scalars, material densities and sample bounds use scalar display text.
     /// Reconstructing arbitrary scalar expressions requires their defining data.
     /// Addresses use little-endian coordinates in X, Y, Z order. Side-table
     /// records follow the cells in identifier order.
@@ -149,10 +159,10 @@ impl DeterministicSnapshot {
     /// Creates a deterministic run-length encoded binary snapshot.
     ///
     /// The compression is intentionally simple and semantic: explicit cells are
-    /// sorted by exact `(depth, Morton code)` identity, then adjacent cells with
-    /// identical payloads are emitted as runs. This is not the final SVO-DAG
+    /// sorted by `(depth, Morton code)`, then consecutive codes at one depth with
+    /// identical occupancy and payload are emitted as runs. This is not the final SVO-DAG
     /// storage format, but it gives fixtures a compact deterministic form while
-    /// keeping exact addresses recoverable.
+    /// keeping exact addresses recoverable. Metric frame data and side tables are omitted.
     pub fn run_length_binary_v1(grid: &SparseVoxelGrid) -> Self {
         let mut out = Vec::new();
         out.extend_from_slice(b"HYPERVOXEL-RLE-V1\0");
@@ -228,6 +238,18 @@ fn write_u64(out: &mut Vec<u8>, value: u64) {
 fn write_string(out: &mut Vec<u8>, value: &str) {
     write_u64(out, value.len() as u64);
     out.extend_from_slice(value.as_bytes());
+}
+
+/// Write the optional-field delimiters and the scalar owner's cache-free JSON recipe.
+fn write_optional_real_text(out: &mut String, value: Option<&hyperreal::Real>) {
+    match value {
+        Some(value) => {
+            out.push_str("Some(");
+            out.push_str(&value.to_json());
+            out.push(')');
+        }
+        None => out.push_str("None"),
+    }
 }
 
 /// Write a presence byte and the displayed scalar when present.

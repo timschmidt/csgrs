@@ -1,10 +1,8 @@
-//! Exact axis-aligned box voxelization fixtures.
+//! Voxelization of a positive-volume axis-aligned box over a finite frame.
 //!
-//! This module is intentionally modest: it does not claim to solve general
-//! triangle-mesh voxelization. It provides a proof-carrying
-//! geometry-to-grid path for exact axis-aligned boxes, using certified
-//! comparisons over [`hyperreal::Real`]. Combinatorial classification comes
-//! from proof-producing predicates rather than primitive-float epsilon tests.
+//! Strict scalar comparisons establish source extents and half-open cell
+//! relations. The report counts each predicate outcome before applying the
+//! requested boundary policy to the sparse grid.
 
 use core::cmp::Ordering;
 
@@ -103,6 +101,7 @@ pub enum VoxelBoxClassification {
     Unknown,
 }
 
+/// Require a strict coordinate ordering and retain its axis on an unresolved comparison.
 fn certified_cmp(left: &Real, right: &Real, axis: usize) -> HypervoxelResult<Ordering> {
     match hyperlimit::compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT).value() {
         Some(ordering) => Ok(ordering),
@@ -110,7 +109,7 @@ fn certified_cmp(left: &Real, right: &Real, axis: usize) -> HypervoxelResult<Ord
     }
 }
 
-/// Classifies one cell against an exact axis-aligned box.
+/// Classify a cell after preflight has certified positive source extents.
 ///
 /// Voxel cells are treated as half-open finite volumes
 /// `[min, max) x [min, max) x [min, max)`. This avoids promoting a zero-volume
@@ -120,7 +119,7 @@ fn certified_cmp(left: &Real, right: &Real, axis: usize) -> HypervoxelResult<Ord
 /// produces conservative partial-overlap boundary cells. This is an exact
 /// object-level convention, not an epsilon shift; all comparisons remain
 /// proof-producing.
-pub fn classify_cell_against_box(
+fn classify_cell_against_box(
     address: VoxelAddress,
     frame: &GridFrame,
     exact_box: &ExactBox,
@@ -148,7 +147,10 @@ pub fn classify_cell_against_box(
     }
 }
 
-/// Voxelizes an exact axis-aligned box into a semantic sparse grid.
+/// Scan every finest-level cell. A proved inverted or zero extent is invalid.
+/// When a source extent remains undecided, every stored classification is
+/// unknown. For a valid source, undecided comparisons qualify individual
+/// cells. Time and potential storage grow with the frame's full population.
 pub fn voxelize_exact_box(
     frame: GridFrame,
     exact_box: &ExactBox,
@@ -181,10 +183,16 @@ pub fn voxelize_exact_box(
         for y in 0..cells_per_axis {
             for x in 0..cells_per_axis {
                 let address = VoxelAddress::new(frame.depth(), [x, y, z])?;
-                let classifier = match classify_cell_against_box(address, &frame, exact_box) {
-                    Ok(classifier) => classifier,
-                    Err(HypervoxelError::UnknownOrdering { .. }) => VoxelBoxClassification::Unknown,
-                    Err(err) => return Err(err),
+                let classifier = if source_report.exact_box_ready {
+                    match classify_cell_against_box(address, &frame, exact_box) {
+                        Ok(classifier) => classifier,
+                        Err(HypervoxelError::UnknownOrdering { .. }) => {
+                            VoxelBoxClassification::Unknown
+                        }
+                        Err(err) => return Err(err),
+                    }
+                } else {
+                    VoxelBoxClassification::Unknown
                 };
                 match classifier {
                     VoxelBoxClassification::Inside => inside_cells += 1,

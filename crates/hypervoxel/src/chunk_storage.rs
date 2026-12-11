@@ -46,11 +46,11 @@ pub struct ChunkPagedSparsePageReport {
     pub stored_cells: usize,
     /// Number of stored cells whose depth is the owning frame depth.
     pub finest_depth_cells: usize,
-    /// Number of stored cells at a coarser address depth than the frame.
+    /// Number of stored cells at a depth different from the supplied frame depth.
     pub non_finest_depth_cells: usize,
     /// Whether every local coordinate is inside the page extent.
     pub local_addresses_in_bounds: bool,
-    /// Whether every page/local split recomposes to the original address.
+    /// Whether the current page key and every retained local split recompose to the original address.
     pub exact_local_recompose_ready: bool,
     /// Whether every payload in the page is exact-ready.
     pub exact_payload_replay_ready: bool,
@@ -128,7 +128,7 @@ pub struct ChunkPagedAabbBroadPhaseReport {
     pub candidate_pages: usize,
     /// Pages whose exact page/query relation was undecided.
     pub unknown_pages: usize,
-    /// Exact per-cell broad-phase result after page pruning.
+    /// Cell tests for scanned pages only. Addresses on rejected pages are absent from the per-cell lists.
     pub cells: AabbBroadPhaseQuery,
     /// Whether page-level pruning was fully certified.
     pub exact_page_filter_ready: bool,
@@ -154,7 +154,7 @@ pub struct ChunkPagedConnectedComponentReport {
     pub page_misses: usize,
     /// Number of neighbor checks that crossed an integer page boundary.
     pub cross_page_edges: usize,
-    /// Number of in-page or candidate-page neighbors that were exact empty.
+    /// Distinct newly probed neighbors with no stored cell, including those on missing pages.
     pub empty_neighbors: usize,
     /// Whether any reached cell carries explicit unknown evidence.
     pub has_unknown: bool,
@@ -185,7 +185,7 @@ pub struct ChunkPagedManhattanBandReport {
     pub page_misses: usize,
     /// Number of neighbor checks that crossed an integer page boundary.
     pub cross_page_edges: usize,
-    /// Number of in-page or candidate-page neighbors that were exact empty.
+    /// Distinct newly probed neighbors with no stored cell, including those on missing pages.
     pub empty_neighbors: usize,
     /// Whether any reached cell carries explicit unknown evidence.
     pub has_unknown: bool,
@@ -733,7 +733,9 @@ impl ChunkPagedSparsePage {
         self.cells.is_empty()
     }
 
-    /// Returns exact replay evidence for this page.
+    /// Check integer page replay in the supplied frame's address range. The
+    /// depth limit must admit the page, and its current key must match each
+    /// immutable local split. Metric origins and pitches are outside this claim.
     pub fn report(&self, frame: &GridFrame) -> ChunkPagedSparsePageReport {
         let mut finest_depth_cells = 0_usize;
         let mut non_finest_depth_cells = 0_usize;
@@ -751,7 +753,8 @@ impl ChunkPagedSparsePage {
             }
             if let Some(local) = self.locals.get(address) {
                 local_addresses_in_bounds &= local.local_in_bounds;
-                exact_local_recompose_ready &= local.exact_recompose_ready;
+                exact_local_recompose_ready &=
+                    local.chunk == self.chunk && local.exact_recompose_ready;
             } else {
                 local_addresses_in_bounds = false;
                 exact_local_recompose_ready = false;
@@ -764,6 +767,7 @@ impl ChunkPagedSparsePage {
 
         let aggregate = VoxelAggregateFacts::from_cells(self.cells.values());
         let exact_page_replay_ready = !self.cells.is_empty()
+            && self.chunk.depth <= frame.depth()
             && local_addresses_in_bounds
             && exact_local_recompose_ready
             && exact_payload_replay_ready

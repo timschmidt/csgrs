@@ -27,7 +27,7 @@ default-members = ["voxelis", "voxelis-memory"]
 [dependencies]
 # Cargo uses these paths in the workspace and retains the version requirements
 # in the published manifest.
-hyperreal = { version = "0.14.0", path = "../hyperreal" }
+hyperreal = { version = "0.14.0", path = "../hyperreal", features = ["serde"] }
 hyperlattice = { version = "0.7.0", path = "../hyperlattice" }
 hyperlimit = { version = "0.5.0", path = "../hyperlimit" }
 hypermesh = { version = "0.1.0", path = "../hypermesh", optional = true }

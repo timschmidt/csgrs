@@ -54,12 +54,11 @@ impl ComponentAxisRowCache {
     /// Return a retained row certificate or compute, retain, and return it for
     /// a component row window.
     ///
-    /// The cached row may have been scheduled with an exact lower-bound window:
-    /// only row intersections at or after `min_axis_coord` were retained. Such
-    /// a certificate is replay-valid for a later request only when the retained
-    /// minimum coordinate is less than or equal to the requested minimum. If a
-    /// later component needs an earlier row segment, the scheduler recomputes
-    /// and replaces the retained row with the broader certificate.
+    /// A certified window contains all crossings needed at or beyond its lower bound.
+    /// The cell classifier compares them with its own threshold. A wider window's
+    /// ambiguity can come from a candidate that a narrower window would discard,
+    /// so an ambiguous result is reused only for an identical window. An earlier
+    /// lower bound always requires a new computation.
     ///
     /// Return the row, whether it was reused, and whether this call replaced
     /// a narrower window. A failed computation leaves the previous entry intact.
@@ -72,13 +71,17 @@ impl ComponentAxisRowCache {
     where
         F: FnOnce() -> HypervoxelResult<AxisRowParity>,
     {
-        if let Some(row) = self.rows.get(&key)
-            && row.min_axis_coord <= min_axis_coord
-        {
-            return Ok((row.row.clone(), true, false));
+        let mut broadened = false;
+        if let Some(retained) = self.rows.get(&key) {
+            if retained.min_axis_coord == min_axis_coord
+                || (retained.min_axis_coord < min_axis_coord
+                    && matches!(retained.row, AxisRowParity::Certified { .. }))
+            {
+                return Ok((retained.row.clone(), true, false));
+            }
+            broadened = min_axis_coord < retained.min_axis_coord;
         }
 
-        let broadened = self.rows.contains_key(&key);
         let row = compute()?;
         self.rows.insert(
             key,
@@ -127,5 +130,40 @@ mod tests {
         assert!(!hit);
         assert!(broadened);
         assert_eq!(row, AxisRowParity::Ambiguous);
+    }
+    /// A boundary touch at coordinate five can disappear from the window beginning at seven.
+    #[test]
+    fn an_ambiguous_prefix_does_not_block_a_certified_suffix() {
+        let mut cache = ComponentAxisRowCache::default();
+        let key = ComponentAxisRowKey::new(0, [1, 1]);
+        assert_eq!(
+            cache
+                .get_or_insert_window_with(key, 5, || Ok(AxisRowParity::Ambiguous))
+                .unwrap(),
+            (AxisRowParity::Ambiguous, false, false)
+        );
+        assert_eq!(
+            cache
+                .get_or_insert_window_with(key, 5, || panic!("same window"))
+                .unwrap(),
+            (AxisRowParity::Ambiguous, true, false)
+        );
+        assert_eq!(
+            cache
+                .get_or_insert_window_with(key, 7, || Ok(certified()))
+                .unwrap(),
+            (certified(), false, false)
+        );
+        let failure = crate::HypervoxelError::AddressOverflow;
+        assert_eq!(
+            cache.get_or_insert_window_with(key, 4, || Err(failure.clone())),
+            Err(failure)
+        );
+        assert_eq!(
+            cache
+                .get_or_insert_window_with(key, 8, || panic!("retained certified suffix"))
+                .unwrap(),
+            (certified(), true, false)
+        );
     }
 }

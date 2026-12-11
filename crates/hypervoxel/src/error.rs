@@ -56,6 +56,22 @@ pub enum HypervoxelError {
         /// Zero-based coordinate axis of the failed predicate.
         axis: usize,
     },
+    /// An authored preview vertex cannot be written as finite OBJ coordinates.
+    NonFinitePreviewVertex {
+        /// Position in the submitted vertex list.
+        vertex_index: usize,
+        /// Coordinate within that vertex, in X, Y, Z order.
+        axis: usize,
+    },
+    /// A preview triangle refers outside its submitted vertex list.
+    InvalidPreviewIndex {
+        /// Position in the submitted triangle list.
+        triangle_index: usize,
+        /// Rejected zero-based vertex reference.
+        vertex_index: u32,
+        /// Number of vertices supplied with the mesh.
+        vertex_count: usize,
+    },
     /// A lossy adapter could not represent an exact scalar as a primitive float.
     LossyExportUnavailable {
         /// Name of the scalar or bound whose conversion or comparison failed.
@@ -165,6 +181,18 @@ impl fmt::Display for HypervoxelError {
             Self::UnknownOrdering { axis } => {
                 write!(f, "axis {axis} ordering could not be certified")
             }
+            Self::NonFinitePreviewVertex { vertex_index, axis } => write!(
+                f,
+                "preview vertex {vertex_index} has a nonfinite coordinate on axis {axis}"
+            ),
+            Self::InvalidPreviewIndex {
+                triangle_index,
+                vertex_index,
+                vertex_count,
+            } => write!(
+                f,
+                "preview triangle {triangle_index} references vertex {vertex_index} in a mesh with {vertex_count} vertices"
+            ),
             Self::LossyExportUnavailable { field } => {
                 write!(f, "lossy export could not represent exact field {field}")
             }

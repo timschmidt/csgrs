@@ -758,3 +758,32 @@ fn spatial_aggregate_reports_exact_bounds_and_child_mask() {
     assert!(empty.exact_bounds.is_none());
     assert!(!empty.exact_bounds_ready);
 }
+
+/// A cloned page cannot certify a changed page key or replay into a shallower address space.
+#[test]
+fn page_replay_binds_its_key_and_admitted_depth() {
+    let owning = frame(3);
+    let address = VoxelAddress::new(3, [3, 4, 5]).unwrap();
+    let mut grid = SparseVoxelGrid::new(owning.clone());
+    grid.set(address, VoxelCell::material(MaterialRegionId(4)))
+        .unwrap();
+    let shape = ChunkShape::new(1).unwrap();
+    let paged = ChunkPagedSparseGrid::from_sparse_grid(&grid, shape).unwrap();
+    let key = ChunkAddress::containing(address, shape);
+    let mut page = paged.page(key).unwrap().clone();
+    assert!(page.report(&owning).exact_page_replay_ready);
+    let shallow = page.report(&frame(2));
+    assert!(shallow.exact_local_recompose_ready);
+    assert!(!shallow.exact_page_replay_ready);
+    page.chunk.xyz[0] += 1;
+    let moved = page.report(&owning);
+    assert!(!moved.exact_local_recompose_ready);
+    assert!(!moved.exact_page_replay_ready);
+    assert!(
+        paged
+            .page(key)
+            .unwrap()
+            .report(&owning)
+            .exact_page_replay_ready
+    );
+}

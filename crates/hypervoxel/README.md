@@ -159,7 +159,8 @@ successful storage conversion proves exact topology by itself.
 ### Exact voxelization
 
 - `voxelize_exact_box`, `voxelize_exact_halfspace`, and
-  `voxelize_exact_convex_halfspace_set` classify analytic inputs.
+  `voxelize_exact_convex_halfspace_set` classify analytic inputs. A box with an
+  undecided extent yields unknown cells until its positive volume can be proved.
 - `classify_cell_against_halfspace` and
   `classify_cell_against_convex_halfspace_set` expose the per-cell forms.
   Both check that each normal defines a plane. A proved zero normal or an
@@ -201,23 +202,26 @@ Valid incompatible shapes and absent envelopes retain explicit unknown results.
   distance samples.
 - `extract_exposed_faces`, `greedy_face_patches`, and
   `exact_voxel_surface_triangle_mesh_from_faces` build lattice-aligned surface
-  evidence.
+  evidence. Greedy merging validates the input lattice addresses before projecting their faces.
 - `sparse_exact_surface_triangle_mesh`,
   `chunk_paged_exact_surface_triangle_mesh`, and
   `svo_exact_surface_triangle_mesh` replay the corresponding storage carrier
   into an exact indexed triangle surface.
 - `lossy_quad_mesh_from_faces` and `lossy_obj_from_quad_mesh` are explicit
-  preview/export adapters.
+  preview/export adapters. OBJ export checks coordinate finiteness and triangle references.
 
 ### Storage, replay, and serialization
 
-- `ChunkPagedSparseGrid::{from_sparse_grid, report, get, page, pages, iter}`
-  retains page-level replay evidence. `diff_chunk_paged_sparse_grids` compares
+- `ChunkPagedSparseGrid::{from_sparse_grid, report, get, page, pages}`
+  retains page-level replay evidence. Iterate a page’s cells with `ChunkPagedSparsePage::iter`.
+  `diff_chunk_paged_sparse_grids` compares
   two paged states.
 - `SvoVoxelGrid::{new, from_sparse_grid, to_sparse_grid, get, set, aggregate,
   stats}` provides bottom-up SVO-DAG storage with sparse replay.
 - `DeterministicSnapshot::{text_v1, binary_v1, run_length_binary_v1}` emits
-  stable snapshots with an explicit `SnapshotFormat`.
+  diagnostic snapshots with an explicit `SnapshotFormat`. Text side-table scalars carry
+  Hyperreal JSON definitions. Frame display strings alone can coincide for different
+  opaque expressions. Run-length records contain cell addresses and payloads.
 - `VoxelAggregateFacts::from_cells` and
   `VoxelSpatialAggregateFacts::from_grid` summarize storage conservatively;
   parent facts are not averaged material values.

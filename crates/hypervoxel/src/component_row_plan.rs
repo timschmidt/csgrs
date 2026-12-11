@@ -46,12 +46,12 @@ pub(crate) struct ComponentAxisRowPlanReport {
     pub planned_rows: usize,
     /// Total cell-to-row memberships emitted.
     pub row_cell_memberships: usize,
-    /// Component-local cell indices that appeared in more than one row.
+    /// Repeated positions in the input slice. Equal coordinate values at different positions have distinct indices.
     pub duplicate_memberships: Vec<usize>,
     /// Component-local cell indices that did not appear in any row.
     pub missing_memberships: Vec<usize>,
     /// Rows whose retained minimum coordinate did not equal the minimum over
-    /// their member cells.
+    /// their member cells, checked by looking for a member below the computed minimum.
     pub min_axis_coord_violations: usize,
     /// Whether this plan is usable as exact component-local row schedule
     /// evidence.
@@ -65,6 +65,9 @@ pub(crate) struct ComponentAxisRowPlanReport {
 /// exact lower-window ray/AABB schedule. This function does not inspect
 /// triangles and does not decide parity; it only preserves the integer
 /// component-to-row structure that the arrangement scheduler will consume.
+/// Callers supply axis 0, 1 or 2. Rows are sorted by perpendicular coordinates;
+/// indices within a row retain input order. Membership is audited by index.
+/// Connectivity and uniqueness of the supplied coordinates are caller facts.
 pub(crate) fn plan_component_axis_rows(
     axis: usize,
     component: &[[u64; 3]],
@@ -130,6 +133,7 @@ pub(crate) fn plan_component_axis_rows(
     ComponentAxisRowPlan { axis, rows, report }
 }
 
+/// Select the two non-sweep coordinates in ascending axis order.
 fn perpendicular_axes(axis: usize) -> [usize; 2] {
     match axis {
         0 => [1, 2],
@@ -140,9 +144,11 @@ fn perpendicular_axes(axis: usize) -> [usize; 2] {
 }
 
 #[cfg(test)]
+/// Row order, minimum parameter coordinates and empty-input readiness.
 mod tests {
     use super::*;
 
+    /// Distinct perpendicular coordinates split rows while neighboring sweep cells share a row.
     #[test]
     fn row_plan_groups_component_cells_by_exact_perpendicular_coordinates() {
         let component = vec![[3, 1, 2], [4, 1, 2], [2, 5, 2]];
@@ -163,6 +169,7 @@ mod tests {
         assert!(plan.report.exact_component_row_plan_ready);
     }
 
+    /// An empty input yields no memberships and no ready plan.
     #[test]
     fn row_plan_refuses_empty_component_as_vacuous_schedule_evidence() {
         let plan = plan_component_axis_rows(1, &[]);

@@ -153,12 +153,39 @@ fn convex_normal_report_separates_zero_from_unknown() {
     assert_eq!(report.unknown_normal_halfspaces, 0);
 }
 
+/// Exact sine-addition identity whose zero sign remains unresolved under strict comparison.
+fn unresolved_zero() -> Real {
+    (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin()
+}
+
+/// An outside first axis cannot certify a voxelization when another extent may be zero.
+#[test]
+fn unproved_source_extent_withholds_whole_box_topology() {
+    let mut source = ExactBox::new([r(3), r(0), r(0)], [r(4), unresolved_zero(), r(1)]);
+    assert_eq!(source.report().unknown_axes, vec![1]);
+    let frame = GridFrame::unit(0).unwrap();
+    let policy = VoxelizationPolicy::conservative_cover();
+    let (grid, report) =
+        voxelize_exact_box(frame.clone(), &source, MaterialRegionId(1), policy.clone()).unwrap();
+    assert_eq!(
+        grid.get(VoxelAddress::root()).unwrap().occupancy,
+        OccupancyState::Unknown
+    );
+    assert_eq!(report.predicate_certificates.unknown_cells, 1);
+    assert!(!report.exact_topology_ready());
+    source.max[2] = r(-1);
+    assert!(matches!(
+        voxelize_exact_box(frame, &source, MaterialRegionId(1), policy),
+        Err(HypervoxelError::InvalidSourceGeometry { .. })
+    ));
+}
+
 /// A trig identity can leave the only possible normal component undecided.
 #[test]
 fn unresolved_normal_withholds_occupancy_and_preserves_proved_invalidity() {
-    let zero = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    let zero = unresolved_zero();
     let uncertain = ExactHalfSpace::new([zero.clone(), r(0), r(0)], r(5));
     let mixed = ExactHalfSpace::new([zero, r(1), r(0)], r(5));
     let solid = ExactConvexHalfSpaceSet::new(vec![mixed, uncertain.clone()]);
@@ -321,11 +348,12 @@ fn exposed_faces_feed_direct_lossy_and_exact_mesh_paths() {
     let preview = lossy_quad_mesh_from_faces(&faces).unwrap();
     assert_eq!(preview.vertices.len(), 96);
     assert_eq!(preview.triangles.len(), 48);
-    let obj = lossy_obj_from_quad_mesh(&preview);
+    let obj = lossy_obj_from_quad_mesh(&preview).unwrap();
+    assert!(obj.text.lines().any(|line| line == "f 1 3 2"));
     assert_eq!(obj.vertex_records, preview.vertices.len());
     assert_eq!(obj.face_records, preview.triangles.len());
 
-    let patches = greedy_face_patches(&faces);
+    let patches = greedy_face_patches(&faces).unwrap();
     assert!(patches.len() < faces.len());
 
     let exact = exact_voxel_surface_triangle_mesh_from_faces(&faces).unwrap();
@@ -536,4 +564,49 @@ fn classifier_totals_preserve_every_native_count() {
     assert_eq!(counts.certified_cells(), 3 * usize::MAX as u128);
     assert_eq!(counts.classified_cells(), 4 * usize::MAX as u128);
     assert!(!counts.is_fully_certified());
+}
+
+/// Check source positions for invalid references and every nonfinite floating-point category.
+#[test]
+fn obj_preview_rejects_invalid_input_before_publishing_text() {
+    let mut mesh = hypervoxel::LossyQuadMesh {
+        vertices: vec![[0.0; 3]; 3],
+        triangles: vec![[0, 1, 2], [0, 2, u32::MAX]],
+    };
+    assert_eq!(
+        lossy_obj_from_quad_mesh(&mesh),
+        Err(HypervoxelError::InvalidPreviewIndex {
+            triangle_index: 1,
+            vertex_index: u32::MAX,
+            vertex_count: 3
+        })
+    );
+    mesh.triangles.pop();
+    for value in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+        mesh.vertices[2][1] = value;
+        assert_eq!(
+            lossy_obj_from_quad_mesh(&mesh),
+            Err(HypervoxelError::NonFinitePreviewVertex {
+                vertex_index: 2,
+                axis: 1
+            })
+        );
+    }
+}
+
+/// A fabricated address on a positive face must fail before computing its plane coordinate.
+#[test]
+fn greedy_patches_reject_invalid_address_arithmetic() {
+    let face = hypervoxel::ExactVoxelFace {
+        address: VoxelAddress {
+            depth: 1,
+            xyz: [u64::MAX, 0, 0],
+        },
+        side: hypervoxel::VoxelFaceSide::XPos,
+        cell_bounds: VoxelAddress::root().bounds(&frame()).unwrap(),
+    };
+    assert_eq!(
+        greedy_face_patches(&[face]),
+        Err(HypervoxelError::AddressOverflow)
+    );
 }

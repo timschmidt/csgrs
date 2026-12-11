@@ -5,6 +5,8 @@
 //! Combinatorial boundary faces are exact object facts; primitive-float
 //! vertices are only lossy export views.
 
+use std::fmt::Write;
+
 use crate::{CellBounds, HypervoxelError, OccupancyState, SparseVoxelGrid, VoxelAddress};
 
 /// One side of a voxel cell.
@@ -147,28 +149,36 @@ pub fn lossy_quad_mesh_from_faces(
 
 /// Exports a lossy quad mesh as Wavefront OBJ text.
 ///
-/// OBJ output is an interoperability preview, not exact geometry. Vertices have
-/// already been lowered to `f64` by [`lossy_quad_mesh_from_faces`], so this
-/// function only preserves deterministic ordering and explicit adapter status.
-pub fn lossy_obj_from_quad_mesh(mesh: &LossyQuadMesh) -> LossyObjExport {
-    let mut text = String::new();
-    text.push_str("# hypervoxel lossy obj preview\n");
-    for vertex in &mesh.vertices {
-        text.push_str(&format!("v {} {} {}\n", vertex[0], vertex[1], vertex[2]));
+/// Emit finite vertices and triangles in input order with one-based indices.
+/// A nonfinite vertex or out-of-range index returns its position in the source
+/// mesh. The exporter checks record references; it makes no manifoldness claim.
+pub fn lossy_obj_from_quad_mesh(mesh: &LossyQuadMesh) -> crate::HypervoxelResult<LossyObjExport> {
+    let mut text = String::from("# hypervoxel lossy obj preview\n");
+    for (vertex_index, vertex) in mesh.vertices.iter().enumerate() {
+        if let Some(axis) = vertex.iter().position(|coordinate| !coordinate.is_finite()) {
+            return Err(HypervoxelError::NonFinitePreviewVertex { vertex_index, axis });
+        }
+        writeln!(&mut text, "v {} {} {}", vertex[0], vertex[1], vertex[2]).unwrap();
     }
-    for triangle in &mesh.triangles {
-        text.push_str(&format!(
-            "f {} {} {}\n",
-            triangle[0] + 1,
-            triangle[1] + 1,
-            triangle[2] + 1
-        ));
+    for (triangle_index, triangle) in mesh.triangles.iter().enumerate() {
+        if let Some(&vertex_index) = triangle
+            .iter()
+            .find(|&&index| u64::from(index) >= mesh.vertices.len() as u64)
+        {
+            return Err(HypervoxelError::InvalidPreviewIndex {
+                triangle_index,
+                vertex_index,
+                vertex_count: mesh.vertices.len(),
+            });
+        }
+        let [a, b, c] = triangle.map(|index| u64::from(index) + 1);
+        writeln!(&mut text, "f {a} {b} {c}").unwrap();
     }
-    LossyObjExport {
+    Ok(LossyObjExport {
         text,
         vertex_records: mesh.vertices.len(),
         face_records: mesh.triangles.len(),
-    }
+    })
 }
 
 /// Returns deterministic greedy patches over exact exposed faces.
@@ -176,12 +186,18 @@ pub fn lossy_obj_from_quad_mesh(mesh: &LossyQuadMesh) -> LossyObjExport {
 /// The maximal rectangles are exact combinatorial facts over equal-depth voxel
 /// faces, not a claim that a display mesh is exact source geometry. Any
 /// normals, colors, or primitive-float vertices remain lossy adapter products.
-/// Greedy rectangle merging runs over exact grid-address facts rather than
-/// display coordinates.
-pub fn greedy_face_patches(faces: &[ExactVoxelFace]) -> Vec<GreedyFacePatch> {
+/// Merging uses valid addresses and side labels. It groups by depth and
+/// supporting plane, collapses duplicate unit faces and grows width before
+/// height. Metric corner data does not participate. The greedy partition can
+/// depend on that growth order.
+/// Reject an excessive depth or an out-of-level coordinate before grid arithmetic.
+pub fn greedy_face_patches(
+    faces: &[ExactVoxelFace],
+) -> crate::HypervoxelResult<Vec<GreedyFacePatch>> {
     let mut buckets =
         std::collections::BTreeMap::<(VoxelFaceSide, u8, u64), Vec<(u64, u64)>>::new();
     for face in faces {
+        VoxelAddress::new(face.address.depth, face.address.xyz)?;
         let (plane, u, v) = face_grid_coordinates(face);
         buckets
             .entry((face.side, face.address.depth, plane))
@@ -225,10 +241,13 @@ pub fn greedy_face_patches(faces: &[ExactVoxelFace]) -> Vec<GreedyFacePatch> {
         }
     }
 
-    patches
+    Ok(patches)
 }
 
-/// Extracts exact exposed faces from explicitly stored non-empty sparse cells.
+/// Extract faces of retained cells bordering empty space at their own depth.
+/// Filled, boundary and mixed neighbors at the same level occlude a face.
+/// Unknown or lossy evidence aborts extraction. A mixed-depth grid yields
+/// per-level faces; finer cells do not occlude faces of a coarser cell.
 pub fn extract_exposed_faces(
     grid: &SparseVoxelGrid,
 ) -> crate::HypervoxelResult<Vec<ExactVoxelFace>> {

@@ -187,6 +187,7 @@ pub fn classify_cell_against_exact_triangle_solid(
     })
 }
 
+/// Cull disjoint facet bounds, then run the triangle/cell test until contact is proved. The outside result here means no boundary contact.
 fn classify_cell_boundary_against_exact_triangle_solid(
     bounds: &crate::CellBounds,
     solid: &ExactTriangleSolid,
@@ -399,6 +400,7 @@ pub fn voxelize_exact_triangle_solid_by_components(
     voxelize_exact_triangle_solid_by_components_impl(frame, solid, material, policy)
 }
 
+/// Flood boundary-disjoint cells through six-neighbor adjacency and classify each connected component before policy lowering.
 fn voxelize_exact_triangle_solid_by_components_impl(
     frame: GridFrame,
     solid: &ExactTriangleSolid,
@@ -535,15 +537,14 @@ fn voxelize_exact_triangle_solid_by_components_impl(
 /// scheduler. It still performs the exact triangle/cell boundary pass for
 /// every cell. For cells proven disjoint from the retained boundary, it then
 /// classifies each `(y,z)` row by one exact `+X` ray/triangle sweep and reuses
-/// the sorted exact intersection parameters for all open cell centers on that
+/// the distinct exact intersection parameters for all open cell centers on that
 /// row. If a row ray hits an edge/vertex/coplanar case, the row is not trusted:
 /// every open cell on that row falls back to the existing multi-direction
 /// per-cell parity classifier, and the fallback work is reported.
 ///
 /// The row sweep lifts point-in-polyhedron parity to a report-bearing
-/// arrangement pass. A row decision is exact only when its sorted crossing
-/// sequence is certified; all acceptance comes from exact ray/triangle
-/// predicates.
+/// arrangement pass. For each open cell, the classifier counts proper crossings strictly beyond
+/// its center. Equality at the center declines the row vote.
 pub fn voxelize_exact_triangle_solid_by_axis_sweeps(
     frame: GridFrame,
     solid: &ExactTriangleSolid,
@@ -2198,10 +2199,9 @@ pub struct TriangleSolidComponentConsensusVoxelizationReport {
     pub row_cache_certified_hits: usize,
     /// Cache hits that replayed retained ambiguous arrangement evidence.
     ///
-    /// Ambiguous rows are still exact evidence: they prove that this accelerated
-    /// path refused to cast a row vote because the row hit an edge, vertex, or
-    /// coplanar event. Keeping them separate from certified hits prevents cache
-    /// replay from hiding exact refusals behind aggregate hit counts.
+    /// Each hit reuses a refusal at the same lower bound in this pass. For
+    /// example, an edge touch can block that window but lie entirely before a
+    /// later requested window.
     pub row_cache_ambiguous_hits: usize,
     /// Component-local row certificate lookups that had to run the exact row
     /// scheduler and then retain the result.
@@ -2260,6 +2260,7 @@ pub struct TriangleSolidComponentConsensusVoxelizationReport {
 }
 
 impl TriangleSolidVoxelizationReport {
+    /// Add one cell’s consumed boundary and ray work to the native-sized counters.
     fn accumulate(&mut self, cell: &TriangleSolidCellReport) {
         self.classified_cells += 1;
         self.boundary_aabb_rejections += cell.boundary_aabb_rejections;
@@ -2279,12 +2280,19 @@ impl TriangleSolidVoxelizationReport {
     }
 }
 
+/// Result of testing the retained candidate facets on one oriented row.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum AxisRowParity {
-    Certified { parameters: Vec<Real> },
+    /// Proper crossings sufficient to test cells covered by this window.
+    Certified {
+        /// Distinct exact ray parameters in facet traversal order.
+        parameters: Vec<Real>,
+    },
+    /// A boundary touch, coplanarity or missing proper-hit parameter prevents a row vote.
     Ambiguous,
 }
 
+/// Test the forward sweep ray against facet bounds and collect distinct proper crossings for the fixed-axis report.
 fn classify_axis_row_against_exact_triangle_solid(
     axis: usize,
     row_origin: &[Real; 3],
@@ -2342,6 +2350,7 @@ fn classify_axis_row_against_exact_triangle_solid(
     Ok(AxisRowParity::Certified { parameters })
 }
 
+/// Collect proper crossings for the requested axis and charge each candidate to the adaptive sweep report.
 fn classify_adaptive_axis_row_against_exact_triangle_solid(
     axis: usize,
     row_origin: &[Real; 3],
@@ -2399,6 +2408,7 @@ fn classify_adaptive_axis_row_against_exact_triangle_solid(
     Ok(AxisRowParity::Certified { parameters })
 }
 
+/// Classify a row for per-cell multi-axis consensus, retaining strict crossing parameters or geometric ambiguity.
 fn classify_consensus_axis_row_against_exact_triangle_solid(
     axis: usize,
     row_origin: &[Real; 3],
@@ -2456,6 +2466,7 @@ fn classify_consensus_axis_row_against_exact_triangle_solid(
     Ok(AxisRowParity::Certified { parameters })
 }
 
+/// Test a full forward row for the component vote pass. Charge broad-phase rejections separately from ray/triangle tests.
 fn classify_component_consensus_axis_row_against_exact_triangle_solid(
     axis: usize,
     row_origin: &[Real; 3],
@@ -2513,6 +2524,7 @@ fn classify_component_consensus_axis_row_against_exact_triangle_solid(
     Ok(AxisRowParity::Certified { parameters })
 }
 
+/// Reject facets whose complete slab interval exits before the lower threshold. Test the surviving candidates and count exclusions before narrow-phase work.
 fn classify_component_consensus_axis_row_with_candidate_schedule(
     axis: usize,
     row_origin: &[Real; 3],
@@ -2655,6 +2667,7 @@ fn classify_component_by_retry_ray_consensus(
     Ok(None)
 }
 
+/// Count distinct crossings strictly beyond the center threshold. Equal parameters decline this vote; undecided order returns an error.
 fn classify_axis_sweep_center(
     parameters: &[Real],
     threshold: &Real,
@@ -2681,6 +2694,7 @@ fn classify_axis_sweep_center(
     }))
 }
 
+/// Replay a single open cell with the prepared classifier and record its result and ray work in the fixed-axis sweep.
 fn classify_axis_sweep_fallback_cell(
     coords: [u64; 3],
     frame: &GridFrame,
@@ -2717,6 +2731,7 @@ fn classify_axis_sweep_fallback_cell(
     Ok(())
 }
 
+/// Replay a cell without an adaptive row vote, updating the dense classification and fallback counters.
 fn classify_adaptive_axis_sweep_fallback_cell(
     coords: [u64; 3],
     frame: &GridFrame,
@@ -2753,6 +2768,7 @@ fn classify_adaptive_axis_sweep_fallback_cell(
     Ok(())
 }
 
+/// Resolve a cell without a usable consensus by exact per-cell replay, recording ambiguous and boundary outcomes.
 fn classify_consensus_axis_sweep_fallback_cell(
     coords: [u64; 3],
     frame: &GridFrame,
@@ -2789,6 +2805,7 @@ fn classify_consensus_axis_sweep_fallback_cell(
     Ok(())
 }
 
+/// Write the full per-cell decision and count both certified and ambiguous attempts in the component report.
 fn classify_component_consensus_fallback_cell(
     coords: [u64; 3],
     frame: &GridFrame,
@@ -2830,6 +2847,7 @@ fn classify_component_consensus_fallback_cell(
     Ok(())
 }
 
+/// Choose the other two lattice coordinates in ascending order for a valid sweep axis.
 fn perpendicular_axes(axis: usize) -> [usize; 2] {
     match axis {
         0 => [1, 2],
@@ -2839,6 +2857,7 @@ fn perpendicular_axes(axis: usize) -> [usize; 2] {
     }
 }
 
+/// Construct the exact positive unit direction for one of the three sweep axes.
 fn axis_direction(axis: usize) -> hyperlimit::Point3 {
     match axis {
         0 => hyperlimit::Point3::new(Real::from(1), Real::from(0), Real::from(0)),
@@ -2848,6 +2867,7 @@ fn axis_direction(axis: usize) -> hyperlimit::Point3 {
     }
 }
 
+/// Lower one classification per finest cell in X-fastest order, retaining predicate counts before boundary policy and any inherited mesh evidence.
 fn materialize_triangle_solid_classifiers(
     _source: &ExactTriangleSolid,
     frame: GridFrame,
@@ -2959,11 +2979,13 @@ fn materialize_triangle_solid_classifiers(
     Ok((grid, report))
 }
 
+/// Flatten in-frame coordinates in X-fastest order and reject an index too large for the host.
 fn cell_index(cells_per_axis: u64, coords: [u64; 3]) -> HypervoxelResult<usize> {
     usize::try_from((coords[2] * cells_per_axis + coords[1]) * cells_per_axis + coords[0])
         .map_err(|_| HypervoxelError::AddressOverflow)
 }
 
+/// Enumerate in-frame six-neighbors of a valid finest-level cell, stepping negative then positive on each axis.
 fn component_neighbors(cells_per_axis: u64, coords: [u64; 3]) -> Vec<[u64; 3]> {
     let mut neighbors = Vec::with_capacity(6);
     for axis in 0..3 {
@@ -2981,6 +3003,7 @@ fn component_neighbors(cells_per_axis: u64, coords: [u64; 3]) -> Vec<[u64; 3]> {
     neighbors
 }
 
+/// Try the seven integral directions in order, retaining attempts through the first certified parity decision or an unknown result.
 fn classify_point_against_exact_triangle_solid_by_ray(
     point: &[Real; 3],
     solid: &ExactTriangleSolid,
@@ -3005,6 +3028,7 @@ fn classify_point_against_exact_triangle_solid_by_ray(
     Ok((VoxelTriangleSolidClassification::Unknown, attempts))
 }
 
+/// Count distinct proper forward crossings after slab culling. An edge touch or coplanarity declines this direction.
 fn classify_point_against_exact_triangle_solid_by_single_ray(
     point: &[Real; 3],
     solid: &ExactTriangleSolid,
@@ -3077,6 +3101,59 @@ fn classify_point_against_exact_triangle_solid_by_single_ray(
     Ok((classifier, attempt))
 }
 
+/// Borrow the predicate point and clone its coordinates into slab-axis order.
 fn point_components(point: &hyperlimit::Point3) -> [Real; 3] {
     [point.x.clone(), point.y.clone(), point.z.clone()]
+}
+
+/// Regression for the candidate window passed from a component to the exact ray scheduler.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExactTriangle3, ExactTriangleSurfaceMesh};
+
+    /// The forward ray touches the tetrahedron edge at x=1. Starting the candidate
+    /// window at x=3 excludes all four facet bounds and permits an empty crossing list.
+    #[test]
+    fn cached_boundary_touch_expires_past_the_tetrahedron() {
+        let points = [[1, 0, 0], [1, 2, 0], [1, 0, 2], [2, 0, 0]];
+        let faces = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]].map(|indices| {
+            ExactTriangle3::new(indices.map(|i: usize| points[i].map(Real::from)), None)
+        });
+        let solid = ExactTriangleSolid::new(ExactTriangleSolidMesh::new(
+            ExactTriangleSurfaceMesh::new(faces.into()),
+            true,
+        ))
+        .unwrap();
+        let mut cache = ComponentAxisRowCache::default();
+        let mut report = TriangleSolidComponentConsensusVoxelizationReport::default();
+        let key = ComponentAxisRowKey::new(0, [1, 1]);
+        let mut row = |min: u64| {
+            cache.get_or_insert_window_with(key, min, || {
+                classify_component_consensus_axis_row_with_candidate_schedule(
+                    0,
+                    &[0.into(), 1.into(), 1.into()],
+                    &Real::from(min),
+                    &solid,
+                    &mut report,
+                )
+            })
+        };
+        assert_eq!(row(0).unwrap(), (AxisRowParity::Ambiguous, false, false));
+        assert_eq!(
+            row(3).unwrap(),
+            (
+                AxisRowParity::Certified { parameters: vec![] },
+                false,
+                false
+            )
+        );
+        assert_eq!(
+            row(4).unwrap(),
+            (AxisRowParity::Certified { parameters: vec![] }, true, false)
+        );
+        assert_eq!(report.row_boundary_touches, 1);
+        assert_eq!(report.row_candidate_scheduled_rows, 2);
+        assert!(report.row_window_aabb_rejections > 0);
+    }
 }

@@ -781,7 +781,11 @@ fn surface(atlas: &mut Atlas) {
             kind,
             &occupancy_depths(kind),
             |d, rng| extract_exposed_faces(&occupancy(kind, d as u8, rng)).expect("faces"),
-            |faces| greedy_face_patches(faces).len(),
+            |faces| {
+                greedy_face_patches(faces)
+                    .expect("valid exposed faces")
+                    .len()
+            },
         );
     }
 

@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypervoxel snapshots, face consumers and replay (2026-12-11)
+
+Regenerate TextV1 fixtures containing a material density or a field bound.
+A present optional scalar now uses `Some(<Hyperreal JSON definition>)`;
+`None` still denotes absence. Hypervoxel enables Hyperreal's Serde feature
+to encode retained scalar recipes without live caches. Use `Real::from_json`
+on the inner definition for checked scalar intake. Frame coordinate strings
+and BinaryV1 scalar fields remain diagnostic displays.
+
+Propagate the `HypervoxelResult` from `greedy_face_patches` and
+`lossy_obj_from_quad_mesh`. Greedy patch construction rejects invalid
+lattice addresses. OBJ export identifies a nonfinite vertex and coordinate
+axis or a triangle reference beyond the vertex list. Valid input keeps
+the same patches, face winding and OBJ numbering.
+
+A box whose positive extent is undecided publishes unknown cells even if an
+earlier axis alone excludes the frame. Chunk-page replay readiness checks
+both the current page key and the supplied depth limit. A component-local
+row cache rechecks an ambiguous window when its lower bound changes.
+Diagnostic cache hits and candidate counts may differ on those requests.
+
 ## Hypervoxel source preflight (2026-12-11)
 
 Single-cell half-space and convex-set queries now reject a proved zero normal.

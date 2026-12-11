@@ -1,3 +1,5 @@
+//! Criterion workloads for exact voxel frames, storage, classification, surface handoff and queries.
+
 use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
 use hyperreal::{Rational, Real};
 use hypervoxel::{
@@ -8,10 +10,12 @@ use hypervoxel::{
     voxelize_exact_triangle_solid,
 };
 
+/// Embed a small signed fixture integer exactly.
 fn r(n: i32) -> Real {
     n.into()
 }
 
+/// Build a unitless cube of one-eighth-pitch cells at the requested valid depth.
 fn frame(depth: u8) -> GridFrame {
     GridFrame::new(
         [r(0), r(0), r(0)],
@@ -26,6 +30,7 @@ fn frame(depth: u8) -> GridFrame {
     .unwrap()
 }
 
+/// Store up to 64 finest-level cells along a modular integer path with four material IDs.
 fn populated_sparse_grid(depth: u8) -> SparseVoxelGrid {
     let mut grid = SparseVoxelGrid::new(frame(depth));
     let cells = 1_u64 << depth;
@@ -39,6 +44,7 @@ fn populated_sparse_grid(depth: u8) -> SparseVoxelGrid {
     grid
 }
 
+/// Attach the closure claim to the four outward-oriented faces of the unit coordinate tetrahedron.
 fn exact_tetrahedron_solid() -> ExactTriangleSolidMesh {
     let point = |x, y, z| [r(x), r(y), r(z)];
     let vertices = [
@@ -53,6 +59,7 @@ fn exact_tetrahedron_solid() -> ExactTriangleSolidMesh {
     ExactTriangleSolidMesh::new(ExactTriangleSurfaceMesh::new(triangles), true)
 }
 
+/// Measure frame admission with a translated origin and three distinct dyadic pitches.
 fn bench_grid_frame_construction(c: &mut Criterion) {
     let origin = [r(-3), r(5), r(7)];
     let pitch = [
@@ -73,6 +80,7 @@ fn bench_grid_frame_construction(c: &mut Criterion) {
     });
 }
 
+/// Measure reconstruction of the exact metric corners of a fixed depth-eight cell.
 fn bench_cell_bounds(c: &mut Criterion) {
     let frame = frame(8);
     let address = VoxelAddress::new(8, [173, 91, 207]).unwrap();
@@ -81,6 +89,7 @@ fn bench_cell_bounds(c: &mut Criterion) {
     });
 }
 
+/// Time insertion and deletion of one material cell in a freshly prepared sparse grid.
 fn bench_sparse_edits(c: &mut Criterion) {
     let frame = frame(8);
     let address = VoxelAddress::new(8, [73, 91, 107]).unwrap();
@@ -98,6 +107,7 @@ fn bench_sparse_edits(c: &mut Criterion) {
     });
 }
 
+/// Measure the complete depth-six frame scan and materialization of the aligned box cover.
 fn bench_exact_box_voxelization(c: &mut Criterion) {
     let frame = frame(6);
     let solid = ExactBox::new([r(2), r(2), r(2)], [r(6), r(6), r(6)]);
@@ -114,6 +124,7 @@ fn bench_exact_box_voxelization(c: &mut Criterion) {
     });
 }
 
+/// Measure sparse-to-DAG and DAG-to-sparse conversion separately on the same retained cells.
 fn bench_svo_compaction_and_expansion(c: &mut Criterion) {
     let sparse = populated_sparse_grid(8);
     c.bench_function("sparse_to_svo", |b| {
@@ -126,6 +137,7 @@ fn bench_svo_compaction_and_expansion(c: &mut Criterion) {
     });
 }
 
+/// Measure exposed-face extraction, then time each lattice or preview consumer on prepared faces.
 fn bench_surface_paths(c: &mut Criterion) {
     let frame = GridFrame::unit(5).unwrap();
     let solid = ExactBox::new([r(4), r(4), r(4)], [r(20), r(20), r(20)]);
@@ -143,7 +155,7 @@ fn bench_surface_paths(c: &mut Criterion) {
 
     let faces = extract_exposed_faces(&grid).unwrap();
     c.bench_function("greedy_face_patches", |b| {
-        b.iter(|| greedy_face_patches(black_box(&faces)))
+        b.iter(|| greedy_face_patches(black_box(&faces)).unwrap())
     });
     c.bench_function("exact_surface_triangle_mesh", |b| {
         b.iter(|| exact_voxel_surface_triangle_mesh_from_faces(black_box(&faces)).unwrap())
@@ -153,6 +165,7 @@ fn bench_surface_paths(c: &mut Criterion) {
     });
 }
 
+/// Aggregate the stored entries in an inclusive depth-eight integer region.
 fn bench_grid_queries(c: &mut Criterion) {
     let grid = populated_sparse_grid(8);
     let region = QueryRegion {
@@ -165,6 +178,7 @@ fn bench_grid_queries(c: &mut Criterion) {
     });
 }
 
+/// Measure tetrahedron preparation and the separate voxelization of its prepared facets.
 fn bench_triangle_solid(c: &mut Criterion) {
     let solid = exact_tetrahedron_solid();
     c.bench_function("triangle_solid_construction", |b| {
@@ -186,6 +200,7 @@ fn bench_triangle_solid(c: &mut Criterion) {
     });
 }
 
+/// With the adapter enabled, measure strict Hypermesh intake on a two-unit tetrahedron.
 fn bench_hypermesh_exact_adapter(c: &mut Criterion) {
     #[cfg(feature = "hypermesh-adapter")]
     {

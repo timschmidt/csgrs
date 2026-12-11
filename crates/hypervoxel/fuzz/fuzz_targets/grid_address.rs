@@ -60,7 +60,7 @@ fuzz_target!(|data: (u8, u64, u64, u64)| {
     let faces = extract_exposed_faces(&sparse).unwrap();
     assert_eq!(faces.len(), 6);
     assert_eq!(extract_chunk_paged_exposed_faces(&paged).unwrap(), faces);
-    assert!(!greedy_face_patches(&faces).is_empty());
+    assert!(!greedy_face_patches(&faces).unwrap().is_empty());
     assert_eq!(
         lossy_quad_mesh_from_faces(&faces).unwrap().triangles.len(),
         12

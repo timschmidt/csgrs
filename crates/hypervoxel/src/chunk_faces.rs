@@ -55,7 +55,7 @@ pub fn chunk_paged_greedy_face_patches(
     grid: &ChunkPagedSparseGrid,
 ) -> HypervoxelResult<Vec<GreedyFacePatch>> {
     let faces = extract_chunk_paged_exposed_faces(grid)?;
-    Ok(greedy_face_patches(&faces))
+    greedy_face_patches(&faces)
 }
 
 /// Emit the negative face before the positive face on each axis.
