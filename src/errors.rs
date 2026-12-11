@@ -459,9 +459,10 @@ impl ValidationError {
             Self::Expression { source, .. } => source.kind(),
             Self::Mesh(error) | Self::Gpu(hypermesh::GpuMeshError::BufferStorage(error)) => {
                 match error {
-                    hypermesh::HypermeshError::TriangulationScalar(problem) => {
-                        scalar_error_kind(*problem)
-                    },
+                    hypermesh::HypermeshError::TriangulationScalar(problem)
+                    | hypermesh::HypermeshError::SectionEdgeScalar {
+                        source: problem, ..
+                    } => scalar_error_kind(*problem),
                     hypermesh::HypermeshError::PredicateUndecided { .. }
                     | hypermesh::HypermeshError::ConvexHullPredicate { .. }
                     | hypermesh::HypermeshError::UnknownClassification => {

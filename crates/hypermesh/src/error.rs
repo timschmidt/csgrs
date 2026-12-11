@@ -92,6 +92,13 @@ pub enum HypermeshError {
         /// Scalar failure propagated by the projected triangulation.
         hyperreal::Problem,
     ),
+    /// Scalar construction of a transverse section edge's parameter failed.
+    SectionEdgeScalar {
+        /// Source position indices in the parameter's increasing-index order.
+        vertices: [usize; 2],
+        /// Arithmetic failure from constructing the reciprocal height difference.
+        source: hyperreal::Problem,
+    },
     /// A triangle or polygon references a vertex index outside the input slice.
     VertexIndexOutOfBounds {
         /// Requested vertex index.
@@ -266,6 +273,12 @@ impl fmt::Display for HypermeshError {
             Self::TriangulationScalar(problem) => {
                 write!(f, "triangulation coordinate construction failed: {problem}")
             }
+            Self::SectionEdgeScalar { vertices, source } => {
+                write!(
+                    f,
+                    "section edge {vertices:?} parameter construction failed: {source}"
+                )
+            }
             Self::VertexIndexOutOfBounds {
                 index,
                 vertex_count,
@@ -384,7 +397,10 @@ impl Error for HypermeshError {
     /// Return the originating scalar or reservation failure when supplied.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::TriangulationScalar(problem) => Some(problem),
+            Self::TriangulationScalar(problem)
+            | Self::SectionEdgeScalar {
+                source: problem, ..
+            } => Some(problem),
             Self::ReservationFailed { source, .. } => Some(source),
             _ => None,
         }

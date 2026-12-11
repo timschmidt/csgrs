@@ -59,6 +59,10 @@ test = true
 name = "export_cgal_exact_off"
 test = true
 
+[[example]]
+name = "trace_cache_probe"
+test = true
+
 [[bench]]
 name = "end_to_end"
 harness = false

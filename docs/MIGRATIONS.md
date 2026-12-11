@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Transverse section interpolation and storage (2026-12-11)
+
+Exhaustive matches on `HypermeshError` must handle `SectionEdgeScalar`.
+It identifies the source position indices and exposes the underlying
+`hyperreal::Problem` through `Error::source`. The modeling layer applies
+the scalar problem's usual category. A vertex sign that remains unknown
+under the selected policy still produces `PredicateUndecided`.
+
+When a common height translation obscures a transverse edge's denominator,
+the slice can use the previously classified opposite heights to construct
+the parameter relative to the plane. Endpoint order and affine parameter
+direction remain tied to the source indices. Refusal of a section table
+reservation yields a native storage error before publication. Retrying
+with the original mesh and height is supported.
+
 ## Mesh point storage and branched horizontal sections (2026-12-11)
 
 A refused addressable allocation during point interning now yields

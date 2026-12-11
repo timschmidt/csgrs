@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Horizontal section storage and translated crossings (11 December 2026)
+
+Retain fallible growth for section tables and the plane-relative reciprocal
+fallback. A triangle straddling π by e·2⁻¹⁵³⁶ now completes under both
+policies with a certified exact midpoint. A one-third crossing also
+survives conversion to a directed planar wire.
+
+Compared the x86_64 release build with `47d259899` on 64 disjoint
+square contours, with and without an attached open edge per square. Each
+observation materialized 20 sections and checked every directed segment,
+source triangle, exact endpoint, cycle, wire and local certainty. Seven
+alternating observations per revision were pinned to one core. Reported
+times include those checks. Fresh allocations, resizes and peak live bytes
+above the prepared-input baseline matched across revisions and policies.
+Both workloads returned to their starting requested byte count.
+
+| Workload | Policy | Parent median (ms) | Updated median (ms) | Fresh allocations | Resizes | Peak additional bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Squares | STRICT | 19.873 | 19.730 | 47,640 | 1,600 | 267,596 |
+| Squares | APPROXIMATE_512 | 19.846 | 19.700 | 47,640 | 1,600 | 267,596 |
+| Squares with wires | STRICT | 26.183 | 25.924 | 60,460 | 3,020 | 427,596 |
+| Squares with wires | APPROXIMATE_512 | 26.216 | 25.958 | 60,460 | 3,020 | 427,596 |
+
+These runs measure on-plane edges. The translated crossing has a separate
+completion regression. Recheck both shapes at the next coordinated release.
+
 ### Mesh point retry and branched sections (11 December 2026)
 
 Retain the point-index rollback and fallible closure tables for retry after

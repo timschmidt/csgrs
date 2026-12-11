@@ -11,6 +11,18 @@ thread_local! {
 /// Run an operation with one allocation refusal. A missing layout matches
 /// any request. Verify that the injection actually occurred before returning.
 pub(crate) fn refuse<T>(layout: Option<Layout>, skip: usize, run: impl FnOnce() -> T) -> T {
+    let (result, consumed) = try_refuse(layout, skip, run);
+    assert!(consumed, "selected allocation never occurred");
+    result
+}
+
+/// Refuse one matching request if the operation reaches it. Return whether
+/// the refusal occurred so tests can enumerate a complete allocation sequence.
+pub(crate) fn try_refuse<T>(
+    layout: Option<Layout>,
+    skip: usize,
+    run: impl FnOnce() -> T,
+) -> (T, bool) {
     /// Disarm a pending request if the supplied operation unwinds.
     struct Reset;
     impl Drop for Reset {
@@ -25,8 +37,7 @@ pub(crate) fn refuse<T>(layout: Option<Layout>, skip: usize, run: impl FnOnce() 
     let result = run();
     let consumed = REQUEST.get().is_none();
     drop(reset);
-    assert!(consumed, "selected allocation never occurred");
-    result
+    (result, consumed)
 }
 
 /// Consume the armed request before returning null, so error handling can allocate.

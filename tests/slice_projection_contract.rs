@@ -566,3 +566,29 @@ fn an_open_branch_retains_the_closed_square_and_the_single_wire() {
         }
     }
 }
+
+/// A symbolic translation and a tiny height difference still give an exact
+/// section wire. The cut is one third of the way along a length-three XY edge.
+#[test]
+fn translated_thin_triangle_slices_to_the_exact_wire() {
+    let height = Real::pi();
+    let step = Real::e() * Real::from(2).powi_i64(-1536).unwrap();
+    let mesh = triangle(vec![
+        Point3::new(0.into(), 0.into(), &height - &step),
+        Point3::new(3.into(), 0.into(), &height + &step * Real::from(2)),
+        Point3::new(0.into(), 1.into(), height.clone()),
+    ]);
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let result = solid::slice_z_with_context(&mesh, height.clone(), context).unwrap();
+        assert_eq!(result.certainty, GeometryCertainty::Certified);
+        let (region, wires, paths) = result.value;
+        assert!(region.is_empty() && paths.is_empty());
+        assert_eq!(wires.len(), 1);
+        assert_eq!(wires[0].segments().len(), 1);
+        let wire = &wires[0].segments()[0];
+        for (point, xy) in [(wire.start(), [0, 1]), (wire.end(), [1, 0])] {
+            assert_eq!(point.x().exact_rational_normal_form(), Some(xy[0].into()));
+            assert_eq!(point.y().exact_rational_normal_form(), Some(xy[1].into()));
+        }
+    }
+}

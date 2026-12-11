@@ -51906,6 +51906,55 @@ The release heap and section measurements are in the
 [tradeoff ledger](feature-tradeoffs.md). The inventory has 1,234 of 3,161
 tracked Rust paths without an explicit ledger reference.
 
+### Translated section edges, storage refusal and the cache probe (11 December 2026)
+
+Followed the signed heights in `crates/hypermesh/src/section.rs` from
+classification through edge parameter construction and directed assembly
+(P6, P8, P20, P35). At `47d259899` the heights π ± e·2⁻¹⁵³⁶ had exact
+opposite signs relative to π, but the unshifted denominator was undecided
+under STRICT and terminal zero under APPROXIMATE_512. Both slices failed.
+The direct reciprocal remains the first path. On an unresolved sign or
+zero-check failure, the classified heights supply a nonzero plane-relative
+span. The native regression checks both index directions, midpoint,
+parameter, source indices, wire and certified receipt.
+`tests/slice_projection_contract.rs` verifies an asymmetric one-third
+crossing through the planar modeling consumer. Scalar construction errors
+now carry the source edge and original problem in
+`crates/hypermesh/src/error.rs`. Checked modeling categories in
+`src/errors.rs` and source chains in `tests/scalar_certificate_failures.rs`.
+
+A refused 144-byte outgoing-list allocation had aborted a six-vertex walk.
+The permanent regression uses `crates/hypermesh/src/test_allocation.rs`
+to refuse every allocation in a cycle with an attached wire and a
+disconnected edge, then checks the exact directed partition on retry.
+Section-owned tables now reserve before growth, including copied chain
+suffixes. `tests/storage_failures.rs` refuses a coplanar list resize and
+the endpoint table, then checks all original ordinals and directed
+multiplicity. Nested scalar allocations have their own resource behavior.
+See the [release measurements](feature-tradeoffs.md) for completed
+closed and branched section workloads.
+
+Reviewed all of `crates/hypermesh/examples/trace_cache_probe.rs`, its
+two translated radius-three octahedra, mesh reuse across calls, policy,
+receipt and printed triangle sum. Previously a negative repetition count
+printed zero and the loop discarded the receipt before counting. The
+probe now accepts nonnegative usize counts, checks certification and
+accumulates into u128. The registered example tests reject a negative
+count and an approximate receipt. The default 256 unions printed 11,264,
+two printed 88 and zero printed 0. The probe measures the repeated Boolean workload for an external
+profiler. Its count alone does not certify boundary equivalence.
+
+The 257 all-feature Hypermesh library tests, 31 Boolean, policy and
+composition tests, two example tests and 50 downstream tests passed.
+Formatting, focused Clippy and private Rustdoc passed. Private Rustdoc
+JSON attached prose to all five named entries from the probe entry file.
+Checked the two compiler-generated test registrations separately.
+Node WASI Preview 1 ran 49 matching kernel tests, 26 single-threaded
+slice tests and 11 storage tests from the repository sources using
+temporary manifests. The thread-spawning cache case passed natively.
+The inventory has 1,233 of 3,161 tracked Rust paths without an explicit
+ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51965,8 +52014,6 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Follow section storage through segment construction, coplanar faces and
-chain assembly. Trace reciprocal failures at section edge interpolation.
 Review face uniqueness storage in geometric manifold validation.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.

@@ -600,3 +600,78 @@ fn polygon_soup_reservations_keep_the_stage_and_retry() {
         }
     }
 }
+
+/// Refuse a coplanar face-list resize and the known-length endpoint table.
+/// Native retry preserves every input face ordinal or repeated directed edge.
+#[test]
+fn section_table_failures_preserve_faces_and_segments_on_retry() {
+    use hypermesh::{
+        HypermeshError, MeshCertainty, MeshContext, Point3, PredicatePolicy, Real, Triangle,
+        TriangleMesh,
+    };
+    let context = MeshContext::new(PredicatePolicy::STRICT);
+    let z = Real::zero();
+    for (height, count, layout, skip, table) in [
+        (
+            0,
+            128,
+            std::alloc::Layout::array::<usize>(128).unwrap(),
+            0,
+            "coplanar section triangles",
+        ),
+        (
+            1,
+            37,
+            std::alloc::Layout::array::<[usize; 2]>(37).unwrap(),
+            1, // The point interner reserves its equally sized fingerprint links first.
+            "section endpoint indices",
+        ),
+    ] {
+        let mesh = TriangleMesh::new(
+            vec![
+                Point3::origin(),
+                Point3::new(1.into(), 0.into(), 0.into()),
+                Point3::new(0.into(), 1.into(), height.into()),
+            ],
+            vec![Triangle::new(0, 1, 2); count],
+        );
+        let error = refuse(Some(layout), skip, || mesh.slice_z(&context, &z)).unwrap_err();
+        assert!(
+            matches!(error, HypermeshError::ReservationFailed { operation, .. } if operation == table),
+            "{error:?}"
+        );
+        let error = ValidationError::from(error);
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        use std::error::Error;
+        assert!(
+            error
+                .source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+        let retry = mesh.slice_z(&context, &z).unwrap();
+        assert_eq!(retry.certainty, MeshCertainty::Certified);
+        let section = retry.value;
+        assert!(section.above.is_empty() && section.below.is_empty());
+        if height == 0 {
+            assert!(section.coplanar_triangles.into_iter().eq(0..count));
+            assert!(section.wires.is_empty() && section.segments.is_empty());
+        } else {
+            assert!(section.coplanar_triangles.is_empty());
+            assert!(
+                section
+                    .segments
+                    .iter()
+                    .map(|segment| segment.triangle)
+                    .eq(0..count)
+            );
+            assert_eq!(section.wires.len(), count);
+            for (i, wire) in section.wires.iter().enumerate() {
+                assert!(!wire.closed);
+                assert_eq!(wire.segments, [count - 1 - i]);
+            }
+        }
+    }
+}

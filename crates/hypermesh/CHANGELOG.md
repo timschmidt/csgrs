@@ -2,6 +2,10 @@
 
 ## [0.1.0] - Unreleased
 
+- Reuse opposite signed heights to construct an exact transverse section when
+  direct subtraction cannot establish the edge denominator. Scalar construction
+  failures retain the edge indices and cause. Section tables report refused
+  reservations. See the [migration](../../docs/MIGRATIONS.md#transverse-section-interpolation-and-storage-2026-12-11).
 - Preserve closed horizontal sections when a walk encounters an attached open
   branch. The unused segments remain available as wires.
 - Keep point indices consistent across allocation failure and retry. Preserve

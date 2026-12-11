@@ -78,12 +78,19 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
             native.source().unwrap().downcast_ref::<CurveError>(),
             Some(&curve)
         );
+        let section = hypermesh::HypermeshError::SectionEdgeScalar {
+            vertices: [2, 7],
+            source: problem,
+        };
+        let section_error = ValidationError::from(section.clone());
+        assert_eq!(section_error.source().unwrap().downcast_ref(), Some(&section));
         for wrapper in [
             error,
             ValidationError::from(curve),
             ValidationError::from(problem),
             ValidationError::from(hypertri::Error::Scalar(problem)),
             ValidationError::from(hypermesh::HypermeshError::TriangulationScalar(problem)),
+            section_error,
             ValidationError::from(hypercurve::MarchingSquaresError::Scalar(problem)),
             ValidationError::from(hypercurve::MarchingSquaresError::Region(exact)),
         ] {

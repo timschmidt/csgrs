@@ -5,8 +5,10 @@ use std::collections::HashMap;
 use hyperlattice::{Point3, Real};
 
 use crate::context::DecisionContext;
+use crate::error::{reserve_more, reserved};
 use crate::point_interner::PointInterner;
 use crate::predicate::classify_real;
+use crate::storage_hash::reserve_entries;
 use crate::{
     Classification, HypermeshError, HypermeshResult, MeshContext, MeshOutcome, TriangleMesh,
 };
@@ -31,7 +33,9 @@ pub enum SectionPointSource {
 /// Exact endpoint together with the construction that produced it.
 #[derive(Clone, Debug)]
 pub struct SectionPoint3 {
-    /// Exact position; its Z coordinate is the requested section height.
+    /// Cartesian section position with the requested Z coordinate. A source
+    /// vertex supplies its original X and Y. Its own Z can differ if the
+    /// selected policy classified its signed height as approximately zero.
     pub position: Point3,
     /// Source vertex or edge parameter.
     pub source: SectionPointSource,
@@ -130,6 +134,11 @@ impl TriangleMesh {
     /// At an attached open branch, extract directed cycles before returning the
     /// remaining wires. On-plane edges belong to their one-sided limit. Invalid
     /// indices and unresolved predicates fail before publishing a section.
+    /// When direct subtraction obscures the extent of a transverse edge, its
+    /// opposite signed heights justify a plane-relative reciprocal. Scalar
+    /// construction errors retain the source edge and underlying problem.
+    /// Required segment, topology and source-index tables report refused growth.
+    /// Scalar construction and cloning can allocate separately.
     pub fn slice_z(
         &self,
         context: &MeshContext,
@@ -145,6 +154,7 @@ impl TriangleMesh {
             let [a, b, c] = points.map(|p| classify_real(&decisions, &(&p.z - z)));
             let signs = [a?, b?, c?];
             if signs.iter().all(|side| *side == Classification::On) {
+                reserve_more(&mut coplanar_triangles, 1, "coplanar section triangles")?;
                 coplanar_triangles.push(triangle_index);
                 continue;
             }
@@ -188,14 +198,8 @@ impl TriangleMesh {
                             point.clone()
                         } else {
                             let [first, second] = edge.map(|i| &self.positions[i]);
-                            let denominator = &second.z - &first.z;
-                            let reciprocal =
-                                hyperlimit::reciprocal_real(&denominator, decisions.policy())
-                                    .map_err(|_| HypermeshError::PredicateUndecided {
-                                        predicate: "section edge reciprocal",
-                                    })?;
-                            let parameter = (z - &first.z)
-                                * decisions.decide(reciprocal, "section edge reciprocal")?;
+                            let parameter =
+                                crossing_parameter(&decisions, edge, &first.z, &second.z, z)?;
                             let mut position = first.lerp(second, &parameter);
                             // Incidence is known by construction; retain that exact coordinate.
                             position.z = z.clone();
@@ -206,6 +210,7 @@ impl TriangleMesh {
                                     parameter,
                                 },
                             };
+                            reserve_entries(&mut crossings, 1, "section edge crossings")?;
                             crossings.insert(edge, point.clone());
                             point
                         };
@@ -224,6 +229,7 @@ impl TriangleMesh {
                 // No positive-length intersection (disjoint or one vertex contact).
                 continue;
             };
+            reserve_more(&mut segments, 1, "section segments")?;
             segments.push(SectionSegment3 {
                 endpoints,
                 triangle: triangle_index,
@@ -236,7 +242,7 @@ impl TriangleMesh {
         let mut interner = PointInterner::<()>::try_with_capacity(segments.len(), false, false)?;
         let mut identities = HashMap::new();
         let mut positions = Vec::new();
-        let mut edges = Vec::with_capacity(segments.len());
+        let mut edges = reserved(segments.len(), "section endpoint indices")?;
         for segment in &segments {
             let [a, b] = segment.endpoints.each_ref().map(|point| {
                 let identity = point.identity();
@@ -245,30 +251,28 @@ impl TriangleMesh {
                 }
                 let index =
                     interner.intern_cloned(&decisions, &mut positions, &point.position, None)?;
+                reserve_entries(&mut identities, 1, "section point identities")?;
                 identities.insert(identity, index);
                 Ok::<_, HypermeshError>(index)
             });
             edges.push([a?, b?]);
         }
-        let above = chains(&edges, positions.len(), |i| {
+        let mut above = chains(&edges, positions.len(), |i| {
             segments[i].side != SectionSide::Below
-        })
-        .into_iter()
-        .filter(|chain| chain.closed)
-        .collect::<Vec<_>>();
-        let below = chains(&edges, positions.len(), |i| {
+        })?;
+        above.retain(|chain| chain.closed);
+        let mut below = chains(&edges, positions.len(), |i| {
             segments[i].side != SectionSide::Above
-        })
-        .into_iter()
-        .filter(|chain| chain.closed)
-        .collect::<Vec<_>>();
-        let mut filled = vec![false; segments.len()];
+        })?;
+        below.retain(|chain| chain.closed);
+        let mut filled = reserved(segments.len(), "filled section segments")?;
+        filled.resize(segments.len(), false);
         for chain in above.iter().chain(&below) {
             for &segment in &chain.segments {
                 filled[segment] = true;
             }
         }
-        let wires = chains(&edges, positions.len(), |i| !filled[i]);
+        let wires = chains(&edges, positions.len(), |i| !filled[i])?;
         Ok(decisions.finish(MeshSectionZ {
             segments,
             above,
@@ -277,6 +281,33 @@ impl TriangleMesh {
             coplanar_triangles,
         }))
     }
+}
+
+/// Return the affine parameter from the first vertex to the second. The caller
+/// has classified their heights on opposite sides of the slicing plane. Keep a
+/// successful direct reciprocal and its receipt. If its sign is unresolved or
+/// the scalar zero check declines the inverse, the opposite heights establish
+/// a nonzero sum of like-signed displacements in plane-relative coordinates.
+fn crossing_parameter(
+    decisions: &DecisionContext,
+    vertices: [usize; 2],
+    first: &Real,
+    second: &Real,
+    plane: &Real,
+) -> HypermeshResult<Real> {
+    let error = |source| HypermeshError::SectionEdgeScalar { vertices, source };
+    let direct = match hyperlimit::reciprocal_real(&(second - first), decisions.policy()) {
+        Ok(outcome) => decisions.probe(outcome),
+        Err(hyperreal::Problem::DivideByZero | hyperreal::Problem::UnknownZero) => None,
+        Err(source) => return Err(error(source)),
+    };
+    if let Some(reciprocal) = direct {
+        return Ok((plane - first) * reciprocal);
+    }
+    // Subtract the plane in the same operand order used for classification.
+    let from_first = -(first - plane);
+    let span = (second - plane) + &from_first;
+    Ok(from_first * span.inverse_ref_assuming_nonzero().map_err(error)?)
 }
 
 /// Partition selected directed edges with distinct endpoints into simple
@@ -290,10 +321,12 @@ fn chains(
     edges: &[[usize; 2]],
     points: usize,
     selected: impl Fn(usize) -> bool,
-) -> Vec<SectionChain3> {
-    let mut outgoing = vec![Vec::new(); points];
+) -> HypermeshResult<Vec<SectionChain3>> {
+    let mut outgoing = reserved(points, "section outgoing lists")?;
+    outgoing.resize_with(points, Vec::new);
     for (i, &[a, b]) in edges.iter().enumerate() {
         if a != b && selected(i) {
+            reserve_more(&mut outgoing[a], 1, "section outgoing edges")?;
             outgoing[a].push(i);
         }
     }
@@ -302,24 +335,31 @@ fn chains(
         if outgoing[start].is_empty() {
             continue;
         }
-        let mut vertices = vec![start];
+        let mut vertices = reserved(1, "section walk vertices")?;
+        vertices.push(start);
         let mut path = Vec::new();
-        let mut visits = HashMap::from([(start, 0)]);
+        let mut visits = HashMap::new();
+        reserve_entries(&mut visits, 1, "section walk visits")?;
+        visits.insert(start, 0);
         let mut current = start;
         loop {
             while let Some(segment) = outgoing[current].pop() {
                 let next = edges[segment][1];
+                reserve_more(&mut path, 1, "section walk edges")?;
                 path.push(segment);
                 if let Some(&at) = visits.get(&next) {
+                    reserve_more(&mut chains, 1, "section chains")?;
                     chains.push(SectionChain3 {
-                        segments: path.split_off(at),
+                        segments: take_suffix(&mut path, at)?,
                         closed: true,
                     });
                     for vertex in vertices.drain(at + 1..) {
                         visits.remove(&vertex);
                     }
                 } else {
+                    reserve_entries(&mut visits, 1, "section walk visits")?;
                     visits.insert(next, vertices.len());
+                    reserve_more(&mut vertices, 1, "section walk vertices")?;
                     vertices.push(next);
                 }
                 current = next;
@@ -328,6 +368,7 @@ fn chains(
             // the prefix. Release only the suffix beyond that branch.
             let Some(at) = vertices.iter().rposition(|&v| !outgoing[v].is_empty()) else {
                 if !path.is_empty() {
+                    reserve_more(&mut chains, 1, "section chains")?;
                     chains.push(SectionChain3 {
                         segments: path,
                         closed: false,
@@ -335,8 +376,9 @@ fn chains(
                 }
                 break;
             };
+            reserve_more(&mut chains, 1, "section chains")?;
             chains.push(SectionChain3 {
-                segments: path.split_off(at),
+                segments: take_suffix(&mut path, at)?,
                 closed: false,
             });
             for vertex in vertices.drain(at + 1..) {
@@ -345,7 +387,15 @@ fn chains(
             current = vertices[at];
         }
     }
-    chains
+    Ok(chains)
+}
+
+/// Detach an exhausted trail or closed cycle in traversal order. Reserve the
+/// exact suffix length before shortening the active walk.
+fn take_suffix(path: &mut Vec<usize>, at: usize) -> HypermeshResult<Vec<usize>> {
+    let mut suffix = reserved(path.len() - at, "section chain segments")?;
+    suffix.extend(path.drain(at..));
+    Ok(suffix)
 }
 
 /// Directed section topology, source parameters and one-sided incidence regressions.
@@ -353,6 +403,41 @@ fn chains(
 mod tests {
     use super::*;
     use crate::{MeshCertainty, PredicatePolicy, Triangle};
+
+    /// Refuse each allocation of a walk with a directed cycle, an attached
+    /// wire and a disconnected edge. Retry with the same edge IDs until all
+    /// allocations succeed and check the resulting directed partition.
+    #[test]
+    fn chain_storage_refusals_leave_input_retryable() {
+        let edges = [[0, 1], [1, 2], [2, 0], [1, 3], [4, 5]];
+        for skip in 0.. {
+            let (result, refused) =
+                crate::test_allocation::try_refuse(None, skip, || chains(&edges, 6, |_| true));
+            if refused {
+                assert!(matches!(
+                    result,
+                    Err(HypermeshError::ReservationFailed { .. })
+                ));
+            } else {
+                let chains = result.unwrap();
+                assert_eq!(chains.len(), 3);
+                assert_eq!(
+                    (chains[0].closed, chains[0].segments.as_slice()),
+                    (false, &[3][..])
+                );
+                assert_eq!(
+                    (chains[1].closed, chains[1].segments.as_slice()),
+                    (true, &[0, 1, 2][..])
+                );
+                assert_eq!(
+                    (chains[2].closed, chains[2].segments.as_slice()),
+                    (false, &[4][..])
+                );
+                assert!(skip > 0);
+                break;
+            }
+        }
+    }
 
     /// Enumerate every subgraph of the four-vertex complete digraph and
     /// every submultigraph selected from two copies of each three-vertex arc.
@@ -373,7 +458,7 @@ mod tests {
                 let selected = |i: usize| mask & (1usize << i) != 0;
                 let mut seen = vec![false; edges.len()];
                 let mut reaches = [[false; 4]; 4];
-                for chain in chains(&edges, points, selected) {
+                for chain in chains(&edges, points, selected).unwrap() {
                     let start = edges[chain.segments[0]][0];
                     let mut current = start;
                     for i in chain.segments {
@@ -450,6 +535,67 @@ mod tests {
                 mesh.positions[vertices[0]].lerp(&mesh.positions[vertices[1]], parameter),
                 endpoint.position
             );
+        }
+    }
+
+    /// Intersect an edge straddling pi at signed heights ±e·2^-1536. The
+    /// unshifted height difference loses the common origin in its scalar form.
+    /// Verify the affine parameter from the lower-index endpoint in both orders.
+    #[test]
+    fn translated_tiny_crossing_preserves_exact_parameter_and_wire() {
+        let height = Real::pi();
+        let step = Real::e() * Real::from(2).powi_i64(-1536).unwrap();
+        for sign in [1, -1] {
+            let dz = &step * Real::from(sign);
+            let mesh = TriangleMesh::new(
+                vec![
+                    Point3::new(0.into(), 0.into(), &height - &dz),
+                    Point3::new(2.into(), 0.into(), &height + &dz),
+                    Point3::new(0.into(), 1.into(), height.clone()),
+                ],
+                vec![Triangle::new(0, 1, 2)],
+            );
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let result = mesh.slice_z(&MeshContext::new(policy), &height).unwrap();
+                assert_eq!(result.certainty, MeshCertainty::Certified);
+                let section = result.value;
+                assert!(section.above.is_empty() && section.below.is_empty());
+                assert!(section.coplanar_triangles.is_empty());
+                assert_eq!(section.wires.len(), 1);
+                assert!(!section.wires[0].closed);
+                assert_eq!(section.wires[0].segments, [0]);
+                assert_eq!(section.segments.len(), 1);
+                let segment = &section.segments[0];
+                assert_eq!(segment.side, SectionSide::Both);
+                let i = usize::from(sign > 0);
+                let midpoint = &segment.endpoints[i];
+                assert_eq!(
+                    midpoint.position.x.exact_rational_normal_form(),
+                    Some(1.into())
+                );
+                assert_eq!(
+                    midpoint.position.y.exact_rational_normal_form(),
+                    Some(0.into())
+                );
+                assert_eq!(midpoint.position.z, height);
+                let SectionPointSource::Edge {
+                    vertices,
+                    parameter,
+                } = &midpoint.source
+                else {
+                    panic!("missing transverse edge source");
+                };
+                assert_eq!(vertices, &[0, 1]);
+                assert_eq!(
+                    parameter.exact_rational_normal_form(),
+                    Some(hyperreal::Rational::fraction(1, 2).unwrap())
+                );
+                assert_eq!(segment.endpoints[1 - i].position, mesh.positions[2]);
+                assert!(matches!(
+                    segment.endpoints[1 - i].source,
+                    SectionPointSource::Vertex(2)
+                ));
+            }
         }
     }
 
