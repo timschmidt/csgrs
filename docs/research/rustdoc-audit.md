@@ -51271,15 +51271,83 @@ carrying that authored selection through subsequent clips.
 The inventory now finds 1,266 of 3,156 tracked Rust paths without an
 explicit ledger reference. A mention may cover only part of a file.
 
+## Straight-through corner reconstruction, clipping and winding review (2026-12-11)
+
+At `ffb94547c`, the diagonal corner (2,1) on the ordered planar boundary
+(0,0), (3,0), (2,1), (1,2) gave `PointAtInfinity` on reconstruction.
+A separate repeated-cut fixture produced three corners where four were
+required. The public triangle constructor also accepted three collinear
+vertices. A fallible indexed access panicked on an empty cycle. Regression
+tests reproduced each failure before the respective fix.
+
+Hypermesh owns the P6, P8, P18, P19 and P22 boundary contract. In a
+noncollapsed four-point convex cycle, two consecutive collinear triples
+imply a repeated middle edge endpoint or a wholly collinear cycle.
+Construction can therefore try the second triple when the leading one has
+a vanishing turn. The cycle keeps its original start. One flat turn can
+select an interior point on an existing side. Another flat turn, collapse
+or a conflicting strict turn rejects the input. All checks share the
+caller's decision context.
+
+Reviewed the plane storage, checked turns, selected endpoint, equality and
+reversal paths in `crates/hypermesh/src/polygon.rs`, the diagnostic in
+`crates/hypermesh/src/error.rs`, and the split edges and box cuts in
+`crates/hypermesh/src/clip.rs`. During a split, a surviving interval of a
+source edge supplies the output index for its beginning or its end. This
+also carries a point on the cutting plane to both incident closed pieces,
+including across the end of the output cycle. The polygon's plane storage
+owns this selection independently of its temporary vertex and bounds caches.
+The prevalidated triangle arrangement still starts from source triangles.
+
+Reviewed all of `crates/hypermesh/tests/polygon_subdivision.rs`. The tests
+exercise both traversal directions and all cyclic starts, three successive
+cuts, boundary membership, reversed fragments, out-of-range indices and a
+qualified degeneracy decision. An authored √2 corner survives box clipping
+and becomes the exact contact point under both operand orders. Two cuts
+within 2⁻⁸⁰ of an authored corner preserve distinct endpoints. A separate
+strict oracle checks all 6,561 ordered quadruples on a tilted 3×3 grid.
+It computes the hull area from the areas of the possible triangles and
+four-point tours and checks the exact endpoints of every admitted cycle.
+`crates/hypermesh/tests/intersection_corpus.rs` adds transverse slicing,
+point contact and a segment spanning both halves of a subdivided side.
+`tests/bounds_failures.rs` checks the new native reason through the modeling
+error conversion.
+
+Reviewed `crates/hypermesh/benches/end_to_end.rs` and
+`crates/hypermesh/benches/common/mod.rs` in full. The timed geometry
+calls previously extracted values even when their messages claimed
+certification. Each now checks its receipt. The new workload materializes
+the selected point after a split. Reviewed the rational mesh fixtures,
+indexed midpoint sharing, borrowed and native Boolean views, multi-root
+evaluation, hull inputs and GPU layout conversions. The documented group
+and main follow the locked Criterion expansion. Private Rustdoc JSON
+records all 17 authored benchmark and fixture functions with prose.
+
+Reviewed `crates/hypermesh/src/winding.rs` in full, including the Boolean
+node fields and operand semantics, checked two-pass transitions, ray
+parameter and barycentric signs, isolated candidate receipts, cancellation
+and the bounded (1,t,t²) direction schedule. A degenerate ray can indicate
+a parallel direction or a boundary hit. It causes a new direction to be
+tried. The separate polygon input error describes a rejected authored face.
+
+Native validation passed 292 Hypermesh tests and 67 downstream modeling
+tests. WASI passed the 19 polygon/BVH tests and eight subdivision tests.
+All 38 Criterion workload smoke cases completed. Focused Clippy, private
+Rustdoc, Rustdoc JSON, compiler-expanded subdivision test registrations and
+formatting were checked. The [feature ledger](feature-tradeoffs.md#hypermesh-straight-through-boundary-selections-11-december-2026)
+records completed workloads and allocation measurements.
+
+The inventory finds 1,263 of 3,157 tracked Rust paths without an explicit
+ledger reference. A reference can describe a partial review.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.
 Trace duplicate support names past canonicalization of equal endpoint pairs
 when three or more source faces contribute coincident constraints.
-Carry straight-through authored corners through plane-based reconstruction and
-clipping. Cover cyclic starts with the first three points collinear and
-distinguish an entirely collapsed source from a redundant boundary corner.
+Trace clip working-buffer reservations and propagation of sign uncertainty
+when a different consecutive support triple can certify an authored boundary.
 Continue the resource classification audit at arrangement arena identity
 links, non-vector tables and overlay working buffers.
 Check how triangulation errors carry lower-level refinement reasons. Continue

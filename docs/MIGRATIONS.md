@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh straight-through polygon corners (2026-12-11)
+
+An ordered convex quad may have one authored point between two other
+corners on a straight side. `convex_quad` keeps all four positions and
+edge indices even when the first three input points lie on that side.
+`vertex(i)` returns the selected endpoint at homogeneous weight one when
+its adjacent planes alone cannot locate it. Its surviving images retain
+that selection through reversal, clipping and clipping to a box. Other
+corners keep the existing signed-cofactor representation.
+
+Collapsed triangles and quads now return `InvalidPolygon` with reason
+`PolygonInputError::Degenerate` and the accumulated certainty. Exhaustive
+matches on the reason need the new variant. Backtracking can also violate
+the convex winding check. A fallible `vertex_point` request outside the
+cycle returns `VertexIndexOutOfBounds`, including for an empty polygon.
+The raw `vertex` accessor still requires an in-range edge index.
+
 ## Hypermesh authored quadrilateral validation (2026-12-11)
 
 Supply four coplanar corners in convex cyclic order to `convex_quad`. The

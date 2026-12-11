@@ -1,18 +1,24 @@
+//! Exact mesh and coordinate fixtures shared by the benchmark targets.
+
 use hypermesh::{Point3, Real, Triangle, TriangleMesh};
 use std::collections::BTreeMap;
 
+/// Lift an integer exactly.
 pub fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form an exact ratio. A zero denominator violates the fixture precondition.
 pub fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).expect("benchmark denominator is nonzero")
 }
 
+/// Store the three supplied exact coordinates in xyz order.
 pub fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Index two outward-facing triangles on each face of the eight-corner cube.
 fn cube_triangles() -> Vec<Triangle> {
     vec![
         Triangle::new(4, 5, 6),
@@ -30,6 +36,7 @@ fn cube_triangles() -> Vec<Triangle> {
     ]
 }
 
+/// Build a cube centered at the supplied position with positive half extent.
 pub fn cube(center: [Real; 3], half_extent: Real) -> TriangleMesh {
     let min = [
         &center[0] - &half_extent,
@@ -56,6 +63,7 @@ pub fn cube(center: [Real; 3], half_extent: Real) -> TriangleMesh {
     )
 }
 
+/// Place six vertices at the positive radius along both directions of the three axes.
 pub fn octahedron(center: [Real; 3], radius: Real) -> TriangleMesh {
     let [cx, cy, cz] = center;
     TriangleMesh::new(
@@ -80,6 +88,7 @@ pub fn octahedron(center: [Real; 3], radius: Real) -> TriangleMesh {
     )
 }
 
+/// Return overlapping side-two cubes displaced by one half along each axis.
 pub fn cube_pair() -> [TriangleMesh; 2] {
     [
         cube([r(0), r(0), r(0)], r(1)),
@@ -87,6 +96,7 @@ pub fn cube_pair() -> [TriangleMesh; 2] {
     ]
 }
 
+/// Split each input triangle into four per level, sharing the exact midpoint of each indexed edge.
 pub fn subdivide_triangles(mut mesh: TriangleMesh, levels: usize) -> TriangleMesh {
     for _ in 0..levels {
         let mut positions = mesh.positions.to_vec();
@@ -125,6 +135,7 @@ pub fn subdivide_triangles(mut mesh: TriangleMesh, levels: usize) -> TriangleMes
     mesh
 }
 
+/// Refine both overlapping cubes by the requested number of midpoint subdivisions.
 pub fn subdivided_cube_pair(levels: usize) -> [TriangleMesh; 2] {
     let [left, right] = cube_pair();
     [
@@ -133,6 +144,7 @@ pub fn subdivided_cube_pair(levels: usize) -> [TriangleMesh; 2] {
     ]
 }
 
+/// Return concentric cubes of side lengths four and two, outer first.
 pub fn nested_cube_pair() -> [TriangleMesh; 2] {
     [
         cube([r(0), r(0), r(0)], r(2)),
@@ -140,6 +152,7 @@ pub fn nested_cube_pair() -> [TriangleMesh; 2] {
     ]
 }
 
+/// Return two radius-three octahedra whose centers differ by (1,1,1).
 pub fn octahedron_pair() -> [TriangleMesh; 2] {
     [
         octahedron([r(0), r(0), r(0)], r(3)),
@@ -147,6 +160,7 @@ pub fn octahedron_pair() -> [TriangleMesh; 2] {
     ]
 }
 
+/// Place five disjoint side-two tools along the x axis inside a side-sixteen cube.
 pub fn nested_tool_cubes() -> Vec<TriangleMesh> {
     let mut meshes = Vec::with_capacity(6);
     meshes.push(cube([r(0), r(0), r(0)], r(8)));

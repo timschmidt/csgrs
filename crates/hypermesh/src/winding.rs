@@ -45,24 +45,45 @@ pub enum BooleanExpression {
     /// Constant true.
     True,
     /// Whether one operand's winding number is nonzero.
-    Operand(u32),
+    Operand(
+        /// Index in the ordered input mesh slice.
+        u32,
+    ),
     /// Logical negation of an earlier node.
-    Not(u32),
+    Not(
+        /// Index of the earlier node to negate.
+        u32,
+    ),
     /// Logical conjunction of two earlier nodes.
-    And([u32; 2]),
+    And(
+        /// Earlier nodes whose values must both be true.
+        [u32; 2],
+    ),
     /// Logical disjunction of two earlier nodes.
-    Or([u32; 2]),
+    Or(
+        /// Earlier nodes of which at least one must be true.
+        [u32; 2],
+    ),
     /// Logical exclusive-or of two earlier nodes.
-    Xor([u32; 2]),
+    Xor(
+        /// Earlier nodes whose values must differ.
+        [u32; 2],
+    ),
     /// One built-in variadic operation over all operands.
-    Operation(BooleanOp),
+    Operation(
+        /// Built-in operation evaluated over every input winding.
+        BooleanOp,
+    ),
 }
 
 /// Boolean result program evaluated from one shared surface arrangement.
 #[derive(Clone, Copy, Debug)]
 pub enum BooleanProgram<'a> {
     /// Request one built-in variadic operation.
-    Operation(BooleanOp),
+    Operation(
+        /// Built-in truth function for the single output.
+        BooleanOp,
+    ),
     /// Request arbitrary DAG roots in the supplied order.
     Expressions {
         /// Topologically ordered truth nodes.
@@ -73,7 +94,9 @@ pub enum BooleanProgram<'a> {
 }
 
 impl BooleanOp {
-    /// Returns whether a winding vector lies inside this Boolean result.
+    /// Evaluate each nonzero winding as membership in its operand. Empty
+    /// input gives vacuous truth for intersection and false for the other
+    /// operations. This truth function performs no mesh validation.
     #[inline]
     pub fn contains(self, winding: &[i32]) -> bool {
         match self {
@@ -90,7 +113,10 @@ impl BooleanOp {
     }
 }
 
-/// Classifies a polygon output transition.
+/// Compare Boolean membership on the two sides of a face. Return +1 for
+/// material only on the back, −1 for material only on the front, and zero
+/// when the two truth values agree. Callers supply matching operand order
+/// and dimensions. Each slice is evaluated independently.
 pub fn classify_polygon_output(w_front: &[i32], w_back: &[i32], operation: BooleanOp) -> i8 {
     let front_in = operation.contains(w_front);
     let back_in = operation.contains(w_back);
@@ -104,7 +130,9 @@ pub fn classify_polygon_output(w_front: &[i32], w_back: &[i32], operation: Boole
     }
 }
 
-/// Propagates a winding vector across one crossing.
+/// Add `sign_direction * delta_w[i]` to each input component. A crossing
+/// conventionally uses +1 or −1. Dimension mismatch and either signed
+/// arithmetic overflow produce typed errors.
 pub fn propagate_wnv(
     w_x: &[i32],
     sign_direction: i32,
@@ -113,12 +141,14 @@ pub fn propagate_wnv(
     apply_transition(w_x, sign_direction, delta_w)
 }
 
+/// Copy the starting winding and apply one checked transition to that copy.
 fn apply_transition(w: &[i32], sign: i32, delta_w: &[i32]) -> HypermeshResult<WindingNumberVector> {
     let mut result = w.to_vec();
     apply_transition_in_place(&mut result, sign, delta_w)?;
     Ok(result)
 }
 
+/// Verify every product and sum before storing the first updated component.
 pub(crate) fn apply_transition_in_place(
     winding: &mut [i32],
     sign: i32,
@@ -149,13 +179,27 @@ pub(crate) fn apply_transition_in_place(
     Ok(())
 }
 
+/// Result of testing a candidate winding ray against one oriented triangle.
 pub(crate) enum RayFacetRelation {
+    /// The supporting line misses the triangle or its interior hit lies behind the origin.
     Miss,
+    /// The determinant vanished or the line hit a boundary feature. Winding retries another ray.
     Degenerate,
-    Ahead { frontward: bool },
-    Origin { frontward: bool },
+    /// The ray crosses the relative interior at a positive ray parameter.
+    Ahead {
+        /// True when the ray points along the normal, contributing +1 to the winding sum.
+        frontward: bool,
+    },
+    /// The relative-interior hit occurs at the ray origin.
+    Origin {
+        /// True when the ray points from the back of the face to the front.
+        frontward: bool,
+    },
 }
 
+/// Decide a candidate ray's contribution from determinant, barycentric and
+/// parameter signs under the active policy. An unresolved required sign
+/// propagates to the caller, which can try a fresh direction.
 pub(crate) fn ray_triangle_relation(
     decisions: &DecisionContext,
     triangle: [&Point3; 3],
@@ -296,10 +340,12 @@ pub(crate) fn mesh_winding_number_decision(
     }
 }
 
+/// Regression tests for dimension checks and atomic signed arithmetic.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A missing operand component reports both widths.
     #[test]
     fn propagate_wnv_rejects_dimension_mismatch() {
         assert_eq!(
@@ -311,6 +357,7 @@ mod tests {
         );
     }
 
+    /// Reject overflowing addition and signed multiplication independently.
     #[test]
     fn propagate_wnv_reports_checked_overflow() {
         assert_eq!(
@@ -323,6 +370,7 @@ mod tests {
         );
     }
 
+    /// An overflow in the second component preserves the entire original row.
     #[test]
     fn in_place_transition_reports_checked_overflow_without_wrapping() {
         let mut winding = [7, i32::MAX];
@@ -333,6 +381,7 @@ mod tests {
         assert_eq!(winding, [7, i32::MAX]);
     }
 
+    /// Reverse the sign of each component before adding it to the source winding.
     #[test]
     fn propagate_wnv_applies_full_transition() {
         assert_eq!(propagate_wnv(&[1, 0], -1, &[1, -2]).unwrap(), vec![0, 2]);

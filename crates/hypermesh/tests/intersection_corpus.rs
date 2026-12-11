@@ -50,6 +50,24 @@ struct Case {
 /// Transverse and coplanar contacts, including disjoint supports and containment.
 const CASES: &[Case] = &[
     Case {
+        id: "subdivided_side_transverse_slice",
+        left: &[[0, 0, 0], [2, 0, 0], [4, 0, 0], [0, 4, 0]],
+        right: &[[2, -1, -1], [2, 3, -1], [2, 3, 1], [2, -1, 1]],
+        expected: Expected::NonCoplanarSegment([[2, 0, 0], [2, 2, 0]]),
+    },
+    Case {
+        id: "subdivided_side_point_contact",
+        left: &[[0, 0, 0], [2, 0, 0], [4, 0, 0], [0, 4, 0]],
+        right: &[[2, 0, 0], [1, -1, 0], [3, -1, 0]],
+        expected: Expected::CoplanarPoint([2, 0, 0]),
+    },
+    Case {
+        id: "contact_across_subdivided_side",
+        left: &[[0, 0, 0], [2, 0, 0], [4, 0, 0], [0, 4, 0]],
+        right: &[[1, 0, 0], [1, -1, 0], [3, -1, 0], [3, 0, 0]],
+        expected: Expected::CoplanarSegment([[1, 0, 0], [3, 0, 0]]),
+    },
+    Case {
         id: "parallel_support_disjoint",
         left: &[[0, 0, 0], [2, 0, 0], [0, 2, 0]],
         right: &[[0, 0, 1], [2, 0, 1], [0, 2, 1]],

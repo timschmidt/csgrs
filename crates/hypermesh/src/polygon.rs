@@ -942,24 +942,70 @@ impl ApproxBounds {
     }
 }
 
+/// Self-contained oriented half-spaces of an authored or clipped polygon.
 #[derive(Clone, Debug)]
 struct OwnedPolygonPlanes {
+    /// Common supporting plane with orientation consistent with boundary traversal.
     support: Plane,
+    /// Cyclic edge supports whose nonpositive half-spaces contain the polygon.
     edges: Vec<Plane>,
 }
 
+/// A quad can select one additional boundary vertex on a straight side.
+/// A half-space cut can retain this vertex, but cannot create another one.
+#[derive(Clone, Debug)]
+struct SubdividedBoundary {
+    /// Oriented support and cyclic edge planes of the current piece.
+    planes: OwnedPolygonPlanes,
+    /// Edge starting at the selected vertex in this cycle.
+    outgoing: usize,
+    /// Exact affine point originally supplied by the author.
+    point: Point3,
+}
+
+/// Source-backed or independently owned half-spaces and required corner selection.
 #[derive(Clone, Debug)]
 enum PolygonPlanes {
-    Owned(Arc<OwnedPolygonPlanes>),
+    /// All corners are determined by their incident supports.
+    Owned(
+        /// Shared allocation holding the complete plane cycle.
+        Arc<OwnedPolygonPlanes>,
+    ),
+    /// One corner has an explicit affine selection on the boundary.
+    Subdivided(
+        /// Shared plane cycle and the source selection it requires.
+        Arc<SubdividedBoundary>,
+    ),
+    /// Lazily materialized planes of a validated input triangle.
     SourceTriangle {
+        /// Shared plane tables for the source mesh.
         owner: Arc<RetainedSourcePlanes>,
+        /// Row for this source face.
         face: u32,
     },
 }
 
 impl PolygonPlanes {
+    /// Store a cycle without any independent affine corner selection.
     fn owned(support: Plane, edges: Vec<Plane>) -> Self {
         Self::Owned(Arc::new(OwnedPolygonPlanes { support, edges }))
+    }
+
+    /// Retain the selected corner on cycles that need it. A one-past-end
+    /// outgoing index produced while walking a clip wraps to the first edge.
+    fn with_selection(support: Plane, edges: Vec<Plane>, corner: Option<(usize, &Point3)>) -> Self {
+        match corner {
+            Some((outgoing, point)) => {
+                debug_assert!(!edges.is_empty() && outgoing <= edges.len());
+                let outgoing = if outgoing == edges.len() { 0 } else { outgoing };
+                Self::Subdivided(Arc::new(SubdividedBoundary {
+                    planes: OwnedPolygonPlanes { support, edges },
+                    outgoing,
+                    point: point.clone(),
+                }))
+            }
+            None => Self::owned(support, edges),
+        }
     }
 }
 
@@ -989,6 +1035,7 @@ impl PartialEq for ConvexPolygon {
     fn eq(&self, other: &Self) -> bool {
         self.support_plane() == other.support_plane()
             && self.edge_planes() == other.edge_planes()
+            && self.selected_corner() == other.selected_corner()
             && self.mesh_index == other.mesh_index
             && self.polygon_index == other.polygon_index
             && self.delta_w == other.delta_w
@@ -1012,6 +1059,7 @@ impl ConvexPolygon {
     pub fn support_plane(&self) -> &Plane {
         match &self.planes {
             PolygonPlanes::Owned(planes) => &planes.support,
+            PolygonPlanes::Subdivided(boundary) => &boundary.planes.support,
             PolygonPlanes::SourceTriangle { owner, face } => owner.support(*face as usize, || {
                 self.retained_source_triangle_points()
                     .expect("an unmaterialized source plane retains its checked source vertices")
@@ -1028,14 +1076,14 @@ impl ConvexPolygon {
             PolygonPlanes::SourceTriangle { owner, face } => {
                 owner.crease_supports(*face as usize, edge)
             }
-            PolygonPlanes::Owned(_) => None,
+            PolygonPlanes::Owned(_) | PolygonPlanes::Subdivided(_) => None,
         }
     }
 
     pub(crate) fn support_plane_has_lossless_primitive_storage(&self) -> bool {
         match &self.planes {
             PolygonPlanes::SourceTriangle { owner, .. } => owner.has_lossless_primitive_storage(),
-            PolygonPlanes::Owned(_) => false,
+            PolygonPlanes::Owned(_) | PolygonPlanes::Subdivided(_) => false,
         }
     }
 
@@ -1045,6 +1093,7 @@ impl ConvexPolygon {
     pub fn edge_planes(&self) -> &[Plane] {
         match &self.planes {
             PolygonPlanes::Owned(planes) => planes.edges.as_slice(),
+            PolygonPlanes::Subdivided(boundary) => &boundary.planes.edges,
             PolygonPlanes::SourceTriangle { owner, face } => owner.edges(*face as usize, || {
                 self.retained_source_triangle_points().expect(
                     "an unmaterialized source edge cycle retains its checked source vertices",
@@ -1062,22 +1111,36 @@ impl ConvexPolygon {
     pub(crate) fn source_plane_materialization_counts(&self) -> Option<(bool, usize, usize)> {
         match &self.planes {
             PolygonPlanes::SourceTriangle { owner, .. } => Some(owner.materialization_counts()),
-            PolygonPlanes::Owned(_) => None,
+            PolygonPlanes::Owned(_) | PolygonPlanes::Subdivided(_) => None,
         }
     }
 
-    fn replace_planes(&mut self, support: Plane, edges: Vec<Plane>) {
-        self.planes = PolygonPlanes::owned(support, edges);
+    /// Outgoing edge and exact authored point of a surviving boundary subdivision.
+    pub(crate) fn selected_corner(&self) -> Option<(usize, &Point3)> {
+        match &self.planes {
+            PolygonPlanes::Subdivided(boundary) => Some((boundary.outgoing, &boundary.point)),
+            _ => None,
+        }
     }
 
-    /// Install a new boundary cycle and release every vertex, identity and box
-    /// selected for the old edges. The support plane is preserved.
-    pub(crate) fn replace_edge_planes(&mut self, edges: Vec<Plane>) {
-        self.replace_planes(self.support_plane().clone(), edges);
+    /// Install a newly clipped cycle with the surviving authored selection.
+    /// Cached vertices, bounds and identities belong to the previous cycle.
+    pub(crate) fn replace_clipped_edges(
+        &mut self,
+        edges: Vec<Plane>,
+        corner: Option<(usize, &Point3)>,
+    ) {
+        self.planes = PolygonPlanes::with_selection(self.support_plane().clone(), edges, corner);
         self.clear_known_vertices();
         self.known_identities = None;
     }
 
+    /// Replace the old cycle with supports that uniquely select every corner.
+    pub(crate) fn replace_edge_planes(&mut self, edges: Vec<Plane>) {
+        self.replace_clipped_edges(edges, None);
+    }
+
+    /// Publish an empty boundary on this support and release old corner evidence.
     pub(crate) fn clear_edge_planes(&mut self) {
         self.replace_edge_planes(Vec::new());
     }
@@ -1196,20 +1259,33 @@ impl ConvexPolygon {
     /// Intersect the support and edge planes `i` and `i+1` cyclically to
     /// obtain the end of edge `i`. The weight is the signed determinant of
     /// their three normals. A strictly convex corner in consistent traversal
-    /// has positive weight. Dependent planes can give an all-zero tuple.
+    /// has positive weight. An explicitly selected straight-through corner
+    /// and its retained images use the authored affine point at unit weight.
     ///
     /// # Panics
     ///
     /// Panics when `i` is outside the edge cycle, including an empty polygon.
     pub fn vertex(&self, i: usize) -> HomogeneousPoint3 {
-        let n = self.vertex_count();
         let support = self.support_plane();
         let edges = self.edge_planes();
-        intersect_three_planes(support, &edges[i], &edges[(i + 1) % n])
+        let edge = &edges[i];
+        let next = (i + 1) % edges.len();
+        if let Some((outgoing, point)) = self.selected_corner()
+            && next == outgoing
+        {
+            return HomogeneousPoint3::new(
+                point.x.clone(),
+                point.y.clone(),
+                point.z.clone(),
+                Real::one(),
+            );
+        }
+        intersect_three_planes(support, edge, &edges[next])
     }
 
-    /// Materializes the endpoint of edge `i` from the support and the next
-    /// edge plane under the caller’s policy. The index must be below the vertex count.
+    /// Return the exact selected endpoint of edge `i` or reconstruct it from
+    /// the incident planes under the caller’s policy. An index outside the
+    /// cycle returns [`HypermeshError::VertexIndexOutOfBounds`].
     pub fn vertex_point(
         &self,
         context: &MeshContext,
@@ -1220,18 +1296,31 @@ impl ConvexPolygon {
         Ok(decisions.finish(point))
     }
 
+    /// Recover an exact authored selection directly. For a plane-determined
+    /// point, divide its cofactors and retain known axis-plane coordinates.
     pub(crate) fn vertex_point_decision(
         &self,
         decisions: &DecisionContext,
         i: usize,
     ) -> HypermeshResult<Point3> {
-        let mut point = affine_projective_point_decision(decisions, &self.vertex(i))?;
+        let count = self.vertex_count();
+        if i >= count {
+            return Err(HypermeshError::VertexIndexOutOfBounds {
+                index: i,
+                vertex_count: count,
+            });
+        }
+        let next = (i + 1) % count;
+        if let Some((outgoing, point)) = self.selected_corner()
+            && next == outgoing
+        {
+            return Ok(point.clone());
+        }
+        let support = self.support_plane();
         let edges = self.edge_planes();
-        for plane in [
-            self.support_plane(),
-            &edges[i],
-            &edges[(i + 1) % self.vertex_count()],
-        ] {
+        let intersection = intersect_three_planes(support, &edges[i], &edges[next]);
+        let mut point = affine_projective_point_decision(decisions, &intersection)?;
+        for plane in [support, &edges[i], &edges[next]] {
             retain_exact_axis_plane_coordinate(&mut point, plane);
         }
         Ok(point)
@@ -1265,7 +1354,8 @@ impl ConvexPolygon {
     pub fn inverted(&self) -> Self {
         let mut result = self.clone();
         let mut edges = self.edge_planes().to_vec();
-        if self.known_vertices.is_some() || self.known_identities.is_some() {
+        let reverse_vertices = self.known_vertices.is_some() || self.known_identities.is_some();
+        if reverse_vertices {
             // Reversing the source vertices keeps the closing edge in the last slot.
             if let Some((_, open)) = edges.split_last_mut() {
                 open.reverse();
@@ -1273,7 +1363,17 @@ impl ConvexPolygon {
         } else {
             edges.reverse();
         }
-        result.replace_planes(self.support_plane().inverted(), edges);
+        let corner = self.selected_corner().map(|(outgoing, point)| {
+            let reversed = if reverse_vertices {
+                edges.len() - 1 - outgoing
+            } else {
+                // The incoming edge becomes outgoing when all edge planes reverse.
+                (edges.len() - outgoing) % edges.len()
+            };
+            (reversed, point)
+        });
+        result.planes =
+            PolygonPlanes::with_selection(self.support_plane().inverted(), edges, corner);
         result.known_vertices = self
             .known_vertices
             .as_ref()
@@ -1374,9 +1474,8 @@ impl ConvexPolygon {
 /// Construct the oriented face and retain its three exact positions and labels.
 /// Supply noncollinear points for a finite plane-defined triangle. The
 /// constructor checks the opposite vertex against each oriented edge plane
-/// and propagates predicate failures. A zero edge expression alone does
-/// not reject collinearity. [`Plane::points_are_nondegenerate`] checks that
-/// precondition under an explicit policy.
+/// and propagates predicate failures. A turn classified as zero rejects
+/// the triangle with [`PolygonInputError::Degenerate`].
 pub fn convex_triangle(
     context: &MeshContext,
     p0: &Point3,
@@ -1412,9 +1511,9 @@ pub(crate) fn convex_triangle_decision(
 ) -> HypermeshResult<ConvexPolygon> {
     let support = Plane::from_points(p0, p1, p2);
     let edges = Vec::from([
-        edge_plane(decisions, p0, p1, p2, &support, normalize_wide_dyadic)?,
-        edge_plane(decisions, p1, p2, p0, &support, normalize_wide_dyadic)?,
-        edge_plane(decisions, p2, p0, p1, &support, normalize_wide_dyadic)?,
+        triangle_edge_plane(decisions, p0, p1, p2, &support, normalize_wide_dyadic)?,
+        triangle_edge_plane(decisions, p1, p2, p0, &support, normalize_wide_dyadic)?,
+        triangle_edge_plane(decisions, p2, p0, p1, &support, normalize_wide_dyadic)?,
     ]);
     ConvexPolygon::from_triangle_planes(
         decisions,
@@ -1499,8 +1598,10 @@ impl ConvexPolygon {
 }
 
 /// Construct a quad from four corners supplied in convex boundary order.
-/// The first three corners must define a plane. The fourth is tested against
-/// that support. A noncoplanar vertex or inconsistent turn returns
+/// Three consecutive noncollinear corners define the common support. One
+/// straight-through corner is retained at its authored position, including
+/// when it belongs to the initial triple. Collapsed cycles, noncoplanar
+/// vertices and inconsistent turns return
 /// [`HypermeshError::InvalidPolygon`]. Required undecided signs return a
 /// predicate error. Policy-qualified signs contribute to the receipt.
 pub fn convex_quad(
@@ -1528,34 +1629,77 @@ pub fn convex_quad(
 /// vertices and bounds using the same decision context as the edge planes.
 pub(crate) fn convex_quad_decision(
     decisions: &DecisionContext,
-    [p0, p1, p2, p3]: [&Point3; 4],
+    points: [&Point3; 4],
     mesh_index: isize,
     polygon_index: isize,
     normalize_wide_dyadic: bool,
 ) -> HypermeshResult<ConvexPolygon> {
-    let support = Plane::from_points(p0, p1, p2);
-    if crate::predicate::classify_point_decision(decisions, p3, &support)? != Classification::On {
-        return Err(HypermeshError::InvalidPolygon {
-            reason: PolygonInputError::NonCoplanar,
-            certainty: decisions.certainty(),
-        });
-    }
-    let edges = Vec::from([
-        edge_plane(decisions, p0, p1, p2, &support, normalize_wide_dyadic)?,
-        edge_plane(decisions, p1, p2, p3, &support, normalize_wide_dyadic)?,
-        edge_plane(decisions, p2, p3, p0, &support, normalize_wide_dyadic)?,
-        edge_plane(decisions, p3, p0, p1, &support, normalize_wide_dyadic)?,
-    ]);
-
-    let (vertices, bounds) = RetainedVertexCycle::owned(decisions, [p0, p1, p2, p3])?;
+    let planes = quad_boundary(decisions, points, normalize_wide_dyadic)?;
+    let (vertices, bounds) = RetainedVertexCycle::owned(decisions, points)?;
     Ok(ConvexPolygon {
-        planes: PolygonPlanes::owned(support, edges),
+        planes,
         mesh_index,
         polygon_index,
         delta_w: Vec::new(),
         approx_bounds: Some(bounds),
         known_vertices: Some(vertices),
         known_identities: None,
+    })
+}
+
+/// Choose an oriented support from a noncollinear consecutive triple.
+/// If both leading triples collapse, all points are collinear or the
+/// middle edge is zero. A valid four-edge face has at most one flat turn.
+fn quad_boundary(
+    decisions: &DecisionContext,
+    points: [&Point3; 4],
+    normalize_wide_dyadic: bool,
+) -> HypermeshResult<PolygonPlanes> {
+    for start in 0..2 {
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| points[(start + i) % 4]);
+        let support = Plane::from_points(a, b, c);
+        if crate::predicate::classify_point_decision(decisions, d, &support)? != Classification::On
+        {
+            return Err(HypermeshError::InvalidPolygon {
+                reason: PolygonInputError::NonCoplanar,
+                certainty: decisions.certainty(),
+            });
+        }
+        let (first, turn) = checked_edge_turn(decisions, a, b, c, &support, normalize_wide_dyadic)?;
+        if turn == Classification::On {
+            continue;
+        }
+        let mut corner = None;
+        let mut edges = Vec::with_capacity(4);
+        edges.push(first);
+        for offset in 1..4 {
+            let i = (start + offset) % 4;
+            let j = (i + 1) % 4;
+            let (edge, turn) = checked_edge_turn(
+                decisions,
+                points[i],
+                points[j],
+                points[(j + 1) % 4],
+                &support,
+                normalize_wide_dyadic,
+            )?;
+            if turn == Classification::On {
+                if corner.is_some() {
+                    return Err(HypermeshError::InvalidPolygon {
+                        reason: PolygonInputError::Degenerate,
+                        certainty: decisions.certainty(),
+                    });
+                }
+                corner = Some((j, points[j]));
+            }
+            edges.push(edge);
+        }
+        edges.rotate_right(start);
+        return Ok(PolygonPlanes::with_selection(support, edges, corner));
+    }
+    Err(HypermeshError::InvalidPolygon {
+        reason: PolygonInputError::Degenerate,
+        certainty: decisions.certainty(),
     })
 }
 
@@ -1589,10 +1733,8 @@ fn source_triangle_edge_planes(
     ]
 }
 
-/// Construct the oriented edge support and check its next corner. Its
-/// expression there is minus the signed turn dotted with the support normal.
-/// A positive value contradicts convex traversal in this orientation.
-pub(crate) fn edge_plane(
+/// Require a nonzero turn for an authored triangle edge.
+fn triangle_edge_plane(
     decisions: &DecisionContext,
     a: &Point3,
     b: &Point3,
@@ -1600,16 +1742,36 @@ pub(crate) fn edge_plane(
     support: &Plane,
     normalize_wide_dyadic: bool,
 ) -> HypermeshResult<Plane> {
+    let (plane, turn) =
+        checked_edge_turn(decisions, a, b, opposite, support, normalize_wide_dyadic)?;
+    if turn == Classification::On {
+        return Err(HypermeshError::InvalidPolygon {
+            reason: PolygonInputError::Degenerate,
+            certainty: decisions.certainty(),
+        });
+    }
+    Ok(plane)
+}
+
+/// Construct the edge plane and classify the turn at b. Its expression
+/// at the next corner is minus the signed turn dotted with the support normal.
+fn checked_edge_turn(
+    decisions: &DecisionContext,
+    a: &Point3,
+    b: &Point3,
+    opposite: &Point3,
+    support: &Plane,
+    normalize_wide_dyadic: bool,
+) -> HypermeshResult<(Plane, Classification)> {
     let plane = oriented_edge_plane(a, b, support, normalize_wide_dyadic);
-    if crate::predicate::classify_point_decision(decisions, opposite, &plane)?
-        == Classification::Positive
-    {
+    let turn = crate::predicate::classify_point_decision(decisions, opposite, &plane)?;
+    if turn == Classification::Positive {
         return Err(HypermeshError::InvalidPolygon {
             reason: PolygonInputError::NonConvex,
             certainty: decisions.certainty(),
         });
     }
-    Ok(plane)
+    Ok((plane, turn))
 }
 
 /// Construct an edge plane through the two endpoints with normal
@@ -1879,7 +2041,8 @@ mod tests {
                     Classification::Negative
                 );
                 assert_eq!(
-                    edge_plane(&decisions, first, second, opposite, &planes[0], false).unwrap(),
+                    triangle_edge_plane(&decisions, first, second, opposite, &planes[0], false)
+                        .unwrap(),
                     planes[edge + 1]
                 );
             }

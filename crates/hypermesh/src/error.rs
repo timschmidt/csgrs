@@ -76,6 +76,8 @@ pub(crate) fn reserved<T>(count: usize, operation: &'static str) -> HypermeshRes
 /// Decided geometric violation in an authored planar polygon.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PolygonInputError {
+    /// The vertices collapse a face or repeat a corner of its boundary.
+    Degenerate,
     /// A supplied corner lies outside the supporting plane.
     NonCoplanar,
     /// Successive turns disagree with the orientation of the supporting plane.
@@ -277,6 +279,7 @@ impl fmt::Display for HypermeshError {
             ),
             Self::InvalidPolygon { reason, certainty } => {
                 let message = match reason {
+                    PolygonInputError::Degenerate => "polygon boundary is degenerate",
                     PolygonInputError::NonCoplanar => "polygon vertices are not coplanar",
                     PolygonInputError::NonConvex => "polygon boundary is not convex",
                 };

@@ -328,6 +328,7 @@ fn invalid_quad_retains_its_native_diagnostic() {
     let context = csgrs::GeometryContext::STRICT.mesh_context();
     let p = |x: i64, y: i64, z: i64| Point3::new(x.into(), y.into(), z.into());
     for (fourth, reason) in [
+        (p(4, 4, 0), PolygonInputError::Degenerate),
         (p(0, 4, 1), PolygonInputError::NonCoplanar),
         (p(3, 1, 0), PolygonInputError::NonConvex),
     ] {

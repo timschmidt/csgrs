@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh straight-through boundary selections (11 December 2026)
+
+At `ffb94547c`, the two incident edge lines of a straight-through corner
+on a valid convex quad did not determine its position. Keep the authored
+point and its outgoing edge together with the supporting planes. The usual
+owned plane cycle and compact source triangle retain their previous storage.
+A quad has at most one such selection. Each cut can copy it to a closed
+fragment when a source interval retains that endpoint.
+
+Compared native release builds on x86_64 Linux with rustc 1.100.0. The
+strict fixture constructs a square on z=x+2y with xy corners (0,0), (4,0),
+(4,4), (0,4), splits it at x=1, and materializes the four vertices of the
+right fragment. The subdivision fixture replaces (4,4) with a point (2,0)
+between (0,0) and (4,0) in boundary order. Each process checked all expected
+corners before timing. Each iteration checked construction, clipping and
+materialization receipts. Fifteen pairs of alternating runs on one pinned
+CPU measured 1,024 completed operations per case under the system allocator.
+
+| Fixture | Median [range], ns/operation | Allocation/reallocation calls | Requested bytes | Peak live bytes above baseline | Retained vertex result | After drop |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Parent square | 19,956 [19,821–20,465] | 55 | 11,100 | 6,888 | 576 | 0 |
+| Revised square | 20,259 [20,089–20,969] | 55 | 11,100 | 6,888 | 576 | 0 |
+| Revised subdivided triangle | 18,177 [18,041–19,074] | 39 | 9,740 | 6,360 | 576 | 0 |
+
+Allocation counters ran in separate builds over the same completed operation.
+The square median rose 303 ns. Its measured allocation counts and bytes
+matched. The subdivided case has different geometry, and the parent failed
+the endpoint contract. Its revised timing records completion on this fixture.
+Revisit larger polygon cycles and symbolic clipping separately.
+
 ### Hypermesh authored quad validation (11 December 2026)
 
 Retain the fourth-corner incidence check and reject inconsistent turns.

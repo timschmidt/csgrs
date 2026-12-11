@@ -75,8 +75,10 @@ pub(crate) fn split_segment(
 
 /// Classifies the projective vertices of a convex edge cycle against a plane.
 /// A wholly coplanar polygon goes to the left output. A split invalidates
-/// the source vertex and bounds caches on both fragments. Required undecided
-/// signs are errors and successful classifications share one certainty receipt.
+/// the source vertex and bounds caches on both fragments. An authored
+/// subdivision point remains attached to each surviving incident interval.
+/// Required undecided signs are errors. Successful classifications share one
+/// operation-local certainty receipt.
 pub fn clip_polygon(
     context: &MeshContext,
     poly: &ConvexPolygon,
@@ -132,16 +134,41 @@ pub(crate) fn clip_polygon_decision(
     let q_inv = split_plane.inverted();
     let mut left_edges = Vec::with_capacity(n + 2);
     let mut right_edges = Vec::with_capacity(n + 2);
+    let corner = poly.selected_corner();
+    let mut left_corner = None;
+    let mut right_corner = None;
 
     for index in 0..n {
         let next = (index + 1) % n;
         let segment = &poly.edge_planes()[next];
         let (negative, positive) = split_segment(classifications[index], classifications[next]);
-        for (piece, edges, closing_plane) in [
-            (negative, &mut left_edges, split_plane),
-            (positive, &mut right_edges, &q_inv),
+        for (piece, edges, closing_plane, outside, retained) in [
+            (
+                negative,
+                &mut left_edges,
+                split_plane,
+                Classification::Positive,
+                &mut left_corner,
+            ),
+            (
+                positive,
+                &mut right_edges,
+                &q_inv,
+                Classification::Negative,
+                &mut right_corner,
+            ),
         ] {
             if piece.keeps_source() {
+                // A retained source interval transports either endpoint that
+                // lies in this closed half-space. The edge after its end can
+                // be the closing cut or the first edge across the cyclic seam.
+                if let Some((outgoing, point)) = corner {
+                    if next == outgoing && classifications[index] != outside {
+                        *retained = Some((edges.len(), point));
+                    } else if (next + 1) % n == outgoing && classifications[next] != outside {
+                        *retained = Some((edges.len() + 1, point));
+                    }
+                }
                 edges.push(segment.clone());
             }
             if piece.adds_cut() {
@@ -151,9 +178,9 @@ pub(crate) fn clip_polygon_decision(
     }
 
     let mut left = poly.clone();
-    left.replace_edge_planes(left_edges);
+    left.replace_clipped_edges(left_edges, left_corner);
     let mut right = poly.clone();
-    right.replace_edge_planes(right_edges);
+    right.replace_clipped_edges(right_edges, right_corner);
 
     Ok(ClipResult {
         left,
