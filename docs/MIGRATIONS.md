@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis chunk ownership and VTM replay (2026-12-11)
+
+Use `VoxModel::read_payload` to merge a complete VTM payload into an existing
+model. It returns an I/O result. Incoming chunk positions replace their old
+roots and unrelated chunks keep theirs. The existing `deserialize` and file
+import functions still panic on failure. The reader checks child references,
+depth, octant occupancy, stored material averages and unique chunk positions
+before installing roots. It rejects trailing payload bytes. A full node pool
+or saturated reference count leaves existing chunk roots available for retry.
+
+Snapshots include only patterns reachable from the model's chunks. The
+writer orders chunks by their stored positions and panics before appending
+if two placements coincide. Valid older snapshots with unused patterns still
+load. Pattern numbers depend on live slot order, so compare replayed geometry
+when testing equivalence across independently allocated stores.
+
+Local model dimensions are exclusive. Adding or replaying a nonnegative
+chunk expands them to include that site when its upper corner fits in
+`i32`. Negative sites and coordinates equal to `i32::MAX` can still be
+stored by signed key. Dense constructors and resize reject negative axes
+and unrepresentable capacity.
+
+Release any guard on the model's shared interner before calling
+`VoxModel::clear` or `resize`. Both now release the model's root references.
+For the vector-backed `VoxWorld`, call `release_chunks` with the owning
+interner before resizing or discarding a populated vector. If chunks use
+different stores, clear each with its own store first. Store-free `clear`
+and `resize` panic when a populated chunk would lose its root.
+
 ## Voxelis VTM integers and triangle input (2026-12-11)
 
 VTM pattern identifiers must fit in 32 bits. The native integer helper

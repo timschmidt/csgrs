@@ -37,6 +37,27 @@ const fn next_pattern_key(key: u64) -> u64 {
     key.wrapping_add(0x9E37_79B9_7F4A_7C15)
 }
 
+/// A failed acquisition leaves the caller's existing references in place.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum InternError {
+    /// The node is absent and the fixed slot pool cannot accommodate it.
+    PoolFull,
+    /// The live node already owns the maximum representable reference count.
+    ReferenceOverflow,
+}
+
+impl std::fmt::Display for InternError {
+    /// Distinguish the fixed node budget from saturation of an individual count.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::PoolFull => "Out of memory",
+            Self::ReferenceOverflow => "voxel node reference count exceeds u32",
+        })
+    }
+}
+
+impl std::error::Error for InternError {}
+
 /// Memory-budgeted owner of deduplicated voxel DAG nodes.
 pub struct VoxInterner<T> {
     patterns: [PatternsHashmap; 2],
@@ -237,6 +258,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 
     #[inline(always)]
+    /// Read the live reference count for a handle from this store.
     pub fn get_ref(&self, block_id: &BlockId) -> u32 {
         debug_assert!(
             self.is_valid_block_id(block_id),
@@ -249,32 +271,13 @@ impl<T: VoxelTrait> VoxInterner<T> {
         *self.ref_counts.get(block_id.index())
     }
 
+    /// Acquire one reference to a live node. Saturation panics before mutation.
     #[inline(always)]
     pub fn inc_ref(&mut self, block_id: &BlockId) {
-        debug_assert!(
-            self.is_valid_block_id(block_id),
-            "Invalid block id: {block_id:?}"
-        );
-
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::inc_ref");
-
-        *self.ref_counts.get_mut(block_id.index()) += 1;
-
-        #[cfg(feature = "memory_stats")]
-        {
-            if block_id.is_branch() {
-                self.stats.max_branch_ref_count = self
-                    .stats
-                    .max_branch_ref_count
-                    .max(*self.ref_counts.get(block_id.index()) as usize);
-            } else {
-                self.stats.max_leaf_ref_count = self
-                    .stats
-                    .max_leaf_ref_count
-                    .max(*self.ref_counts.get(block_id.index()) as usize);
-            }
-        }
+        self.retain(block_id, 1)
+            .expect("voxel node reference count exceeds u32");
     }
 
     pub fn dec_ref(&mut self, block_id: &BlockId) -> bool {
@@ -366,19 +369,29 @@ impl<T: VoxelTrait> VoxInterner<T> {
         }
     }
 
+    /// Acquire several references at once. Overflow panics before mutation.
     pub fn inc_ref_by(&mut self, block_id: &BlockId, count: u32) {
+        #[cfg(feature = "tracy")]
+        let _span = tracy_client::span!("VoxInterner::inc_ref_by");
+
         #[cfg(feature = "debug_trace_ref_counts")]
         println!("Incrementing ref count for block: {block_id:?} by {count}");
 
+        self.retain(block_id, count)
+            .expect("voxel node reference count exceeds u32");
+    }
+
+    /// Acquire the requested references only if their addition fits this node.
+    pub(crate) fn retain(&mut self, block_id: &BlockId, count: u32) -> Result<(), InternError> {
         debug_assert!(
             self.is_valid_block_id(block_id),
             "Invalid block id: {block_id:?}"
         );
 
-        #[cfg(feature = "tracy")]
-        let _span = tracy_client::span!("VoxInterner::inc_ref_by");
-
-        *self.ref_counts.get_mut(block_id.index()) += count;
+        let refs = self.ref_counts.get_mut(block_id.index());
+        *refs = refs
+            .checked_add(count)
+            .ok_or(InternError::ReferenceOverflow)?;
 
         #[cfg(feature = "memory_stats")]
         {
@@ -394,8 +407,12 @@ impl<T: VoxelTrait> VoxInterner<T> {
                     .max(*self.ref_counts.get(block_id.index()) as usize);
             }
         }
+        Ok(())
     }
 
+    /// Release a batch of owned references, recycling the slot on its last
+    /// reference. The caller accounts for outgoing edges separately when
+    /// releasing a branch this way. A decrement above the live count panics.
     pub fn dec_ref_by(&mut self, block_id: &BlockId, count: u32) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::dec_ref_by");
@@ -407,12 +424,12 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
         let ref_count = self.ref_counts.get_mut(block_index);
 
-        debug_assert!(
-            ((*ref_count as i64) + count as i64) >= 0,
-            "Ref count should be greater or equal than zero, id: {block_id:?}"
-        );
-
-        *ref_count -= count;
+        if count == 0 {
+            return;
+        }
+        *ref_count = ref_count
+            .checked_sub(count)
+            .expect("insufficient voxel node references");
 
         if *ref_count == 0 {
             self.remove_pattern(*block_id);
@@ -605,8 +622,16 @@ impl<T: VoxelTrait> VoxInterner<T> {
         println!("  Node recycled");
     }
 
+    /// Acquire one owned reference to a nondefault leaf. A full pool can still
+    /// satisfy a cache hit. Creating a new leaf in a full pool panics.
     #[inline(always)]
     pub fn get_or_create_leaf(&mut self, value: T) -> BlockId {
+        self.intern_leaf(value)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Acquire a leaf or report a full pool or saturated live reference count.
+    pub(crate) fn intern_leaf(&mut self, value: T) -> Result<BlockId, InternError> {
         debug_assert_ne!(value, T::default(), "Leaf value should not be default");
 
         #[cfg(feature = "tracy")]
@@ -616,8 +641,13 @@ impl<T: VoxelTrait> VoxInterner<T> {
         self.get_or_create_leaf_with_fingerprint(value, fingerprint)
     }
 
+    /// Compare candidate leaf values within a fingerprint probe sequence.
     #[inline(always)]
-    fn get_or_create_leaf_with_fingerprint(&mut self, value: T, fingerprint: u64) -> BlockId {
+    fn get_or_create_leaf_with_fingerprint(
+        &mut self,
+        value: T,
+        fingerprint: u64,
+    ) -> Result<BlockId, InternError> {
         let mut pattern_key = fingerprint;
         loop {
             match self.patterns[PATTERNS_TYPE_LEAF].entry(pattern_key) {
@@ -632,7 +662,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                         );
                     }
                     if self.values.get(existing_id.index()) == &value {
-                        self.inc_ref(&existing_id);
+                        self.retain(&existing_id, 1)?;
 
                         #[cfg(feature = "debug_trace_ref_counts")]
                         println!(
@@ -646,7 +676,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                             self.stats.leaf_cache_hits += 1;
                         }
 
-                        return existing_id;
+                        return Ok(existing_id);
                     }
 
                     pattern_key = next_pattern_key(pattern_key);
@@ -655,7 +685,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                     if pattern_key != fingerprint {
                         self.has_pattern_collisions[PATTERNS_TYPE_LEAF] = true;
                     }
-                    let index = get_next_index_macro!(self);
+                    let index = get_next_index_macro!(self, return Err(InternError::PoolFull));
 
                     let generation = *self.generations.get(index);
 
@@ -688,7 +718,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                         self.stats.leaf_cache_misses += 1;
                     }
 
-                    return block_id;
+                    return Ok(block_id);
                 }
             }
         }
@@ -704,10 +734,23 @@ impl<T: VoxelTrait> VoxInterner<T> {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::get_or_create_branch");
 
+        self.intern_branch(children, types, mask)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Transfer the supplied nonempty child references on success. The caller
+    /// retains all of them on pool exhaustion or reference count saturation.
+    pub(crate) fn intern_branch(
+        &mut self,
+        children: Children,
+        types: u8,
+        mask: u8,
+    ) -> Result<BlockId, InternError> {
         let fingerprint = compute_branch_hash_for_children(&children, types, mask);
         self.get_or_create_branch_with_fingerprint(children, types, mask, fingerprint)
     }
 
+    /// Compare oriented octant slots and masks within a fingerprint probe sequence.
     #[inline(always)]
     fn get_or_create_branch_with_fingerprint(
         &mut self,
@@ -715,7 +758,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         types: u8,
         mask: u8,
         fingerprint: u64,
-    ) -> BlockId {
+    ) -> Result<BlockId, InternError> {
         let mut pattern_key = fingerprint;
         loop {
             match self.patterns[PATTERNS_TYPE_BRANCH].entry(pattern_key) {
@@ -734,12 +777,11 @@ impl<T: VoxelTrait> VoxInterner<T> {
                             "get_or_create_branch: children: {children:?} fingerprint = {fingerprint:X} pattern_key = {pattern_key:X} existing_id = {existing_id:?}"
                         );
 
+                        self.retain(&existing_id, 1)?;
                         self.dec_child_refs(&children);
 
                         #[cfg(debug_assertions)]
                         self.ensure_valid_children(&children);
-
-                        self.inc_ref(&existing_id);
 
                         #[cfg(feature = "memory_stats")]
                         {
@@ -747,7 +789,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                             self.stats.branch_cache_hits += 1;
                         }
 
-                        return existing_id;
+                        return Ok(existing_id);
                     }
 
                     pattern_key = next_pattern_key(pattern_key);
@@ -756,7 +798,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                     if pattern_key != fingerprint {
                         self.has_pattern_collisions[PATTERNS_TYPE_BRANCH] = true;
                     }
-                    let index = get_next_index_macro!(self);
+                    let index = get_next_index_macro!(self, return Err(InternError::PoolFull));
 
                     let generation = *self.generations.get(index);
 
@@ -796,7 +838,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                         self.stats.branch_cache_misses += 1;
                     }
 
-                    return block_id;
+                    return Ok(block_id);
                 }
             }
         }
@@ -1196,13 +1238,19 @@ mod tests {
         let mut interner = VoxInterner::<i32>::with_memory_budget(4096);
         let fingerprint = 0x1234_5678_9ABC_DEF0;
 
-        let first = interner.get_or_create_leaf_with_fingerprint(11, fingerprint);
-        let second = interner.get_or_create_leaf_with_fingerprint(22, fingerprint);
+        let first = interner
+            .get_or_create_leaf_with_fingerprint(11, fingerprint)
+            .unwrap();
+        let second = interner
+            .get_or_create_leaf_with_fingerprint(22, fingerprint)
+            .unwrap();
         assert_ne!(first, second);
         assert_eq!(*interner.get_value(&first), 11);
         assert_eq!(*interner.get_value(&second), 22);
         assert_eq!(
-            interner.get_or_create_leaf_with_fingerprint(11, fingerprint),
+            interner
+                .get_or_create_leaf_with_fingerprint(11, fingerprint)
+                .unwrap(),
             first
         );
 
@@ -1223,30 +1271,36 @@ mod tests {
         second_children[0] = second_leaf;
         let fingerprint = interner.empty_branch_hash;
 
-        let first = interner.get_or_create_branch_with_fingerprint(
-            first_children,
-            0b0000_0001,
-            0b0000_0001,
-            fingerprint,
-        );
-        let second = interner.get_or_create_branch_with_fingerprint(
-            second_children,
-            0b0000_0001,
-            0b0000_0001,
-            fingerprint,
-        );
+        let first = interner
+            .get_or_create_branch_with_fingerprint(
+                first_children,
+                0b0000_0001,
+                0b0000_0001,
+                fingerprint,
+            )
+            .unwrap();
+        let second = interner
+            .get_or_create_branch_with_fingerprint(
+                second_children,
+                0b0000_0001,
+                0b0000_0001,
+                fingerprint,
+            )
+            .unwrap();
         assert_ne!(first, BlockId::EMPTY);
         assert_ne!(second, BlockId::EMPTY);
         assert_ne!(first, second);
 
         interner.inc_ref(&first_leaf);
         assert_eq!(
-            interner.get_or_create_branch_with_fingerprint(
-                first_children,
-                0b0000_0001,
-                0b0000_0001,
-                fingerprint,
-            ),
+            interner
+                .get_or_create_branch_with_fingerprint(
+                    first_children,
+                    0b0000_0001,
+                    0b0000_0001,
+                    fingerprint,
+                )
+                .unwrap(),
             first
         );
         assert!(!interner.dec_ref(&first));

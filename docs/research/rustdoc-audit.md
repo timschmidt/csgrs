@@ -48994,6 +48994,64 @@ root ownership during clear/resize and the distinction between a maximum
 chunk coordinate and an exclusive dimension. The file-level checksum and
 well-formed round trip establish only the checked payload cases.
 
+### Voxelis model replay and chunk ownership (11 December 2026)
+
+Reviewed P6 and P35 at the boundary between a file-local VTM graph and a
+live shared voxel interner. On `e76f8c9e5` clearing two shared chunk roots
+left their count at three with one external owner. Replay into an occupied
+store expected file slot one to be the next live slot. A truncated chunk
+record left a leaf installed. The old snapshot also included material owned
+only by an outside handle. A populated vector world could discard a chunk
+without releasing its root, and a negative dimension with a zero axis
+could be accepted.
+
+- `crates/hypervoxel/voxelis/src/world/voxmodel.rs` and
+  `crates/hypervoxel/voxelis/src/world/payload.rs` own sparse placement,
+  snapshot selection, validation and installation. Traced every record from
+  the independent forward-reference fixture through branch height, material
+  reduction, canonical node lookup and acquisition of chunk roots. Checked
+  root and edge rollback when the node pool fills or a reference count reaches
+  its limit. A valid unused legacy pattern spends no destination node slot.
+  The node budget excludes parser tables, chunk maps and staged roots.
+- `crates/hypervoxel/voxelis/src/world/mod.rs` and
+  `crates/hypervoxel/voxelis/src/world/voxworld.rs` share checked dense
+  volume calculation with the model. An empty vector can have a reserved
+  grid. Clearing populated entries requires their owning store. Reviewed
+  the changed root installation and chunk writer in
+  `crates/hypervoxel/voxelis/src/world/voxchunk.rs` against the earlier
+  whole-file review.
+- `crates/hypervoxel/voxelis/src/interner/macros.rs` selects a recycled or
+  fresh slot or reports exhaustion. In
+  `crates/hypervoxel/voxelis/src/interner/mod.rs` reviewed the changed
+  retain, bulk release, leaf and branch interning paths and their collision
+  fixtures. Direct mutation of public chunk containers and raw interner
+  handles still requires caller-managed lifetimes. The low-level slot
+  deserialization APIs, their accounting and live-handle validation remain
+  open for review.
+- `crates/hypervoxel/voxelis/tests/model.rs` and
+  `crates/hypervoxel/voxelis/tests/world.rs` exercise the public paths.
+  Checked every cell in the 4-by-4-by-4 fixture, exclusive dimensions,
+  invalid resize with an existing root, shared and external references,
+  duplicate placements, a moved chunk, replay over an occupied store,
+  insufficient slots, saturated references and successful retry.
+  Duplicate stored placements previously let the writer produce a payload
+  its checked reader rejected.
+
+Private HTML built with warnings denied for minimal and all-feature Voxelis.
+In all-feature private JSON the five world files and the allocation macro
+have prose on all 59 named declarations, three re-exports and 31 authored
+trait implementation members, including the zero-capacity world default. Public field mutation, custom material implementations and host
+heap exhaustion remain outside the checked replay guarantees.
+
+Passed 155 native Voxelis tests with VTM and memory statistics and 82 with
+default features disabled. The 15 model and world regressions passed with
+all features and in an optimized VTM build. All-target all-feature Voxelis
+Clippy, workspace and Voxelis formatting, the voxelizer and CLI consumer
+suites and the five legacy-adapter tests passed. A triangle taken through
+both CLIs produced eight unit cube corners and two outward triangles on
+each face. The Rustdoc audit-tool suites passed 18 tests. The updated
+inventory lists 1,455 of 3,067 Rust paths without exact ledger references.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

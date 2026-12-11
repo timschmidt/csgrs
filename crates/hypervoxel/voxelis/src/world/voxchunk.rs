@@ -1,10 +1,10 @@
 //! A positioned voxel tree, its local editing surface and chunk-level mesh extraction.
 
 #[cfg(feature = "vtm")]
-use std::io::{BufReader, Read, Write};
+use std::io::Write;
 
 #[cfg(feature = "vtm")]
-use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
+use byteorder::{BigEndian, WriteBytesExt};
 #[cfg(feature = "vtm")]
 use rustc_hash::FxHashMap;
 
@@ -12,10 +12,7 @@ use glam::{IVec3, UVec3, Vec3};
 use wide::f32x8;
 
 #[cfg(feature = "vtm")]
-use crate::io::{
-    consts::VTC_MAGIC,
-    varint::{decode_varint_u32_from_reader, encode_varint_u32},
-};
+use crate::io::{consts::VTC_MAGIC, varint::encode_varint_u32};
 
 use crate::{
     spatial::{
@@ -61,6 +58,12 @@ impl<T: VoxelTrait> VoxChunk<T> {
     /// Move the chunk on the placement grid, preserving tree-local edits and its dirty flag.
     pub fn set_position(&mut self, x: i32, y: i32, z: i32) {
         self.position = IVec3::new(x, y, z);
+    }
+
+    /// Retain a borrowed live root during validated model replay.
+    #[cfg(feature = "vtm")]
+    pub(super) fn install_root(&mut self, store: &mut VoxInterner<T>, root: BlockId) {
+        self.data.set_root_id(store, root);
     }
 
     /// Borrow the current interner handle by value without adding a reference.
@@ -452,12 +455,10 @@ impl<T: VoxelTrait> VoxOpsMesh<T> for VoxChunk<T> {
 pub fn serialize_chunk<T: VoxelTrait>(
     chunk: &VoxChunk<T>,
     id_map: &FxHashMap<u32, u32>,
-    data: &mut Vec<u8>,
+    writer: &mut impl Write,
 ) {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("serialize_chunk");
-
-    let mut writer = std::io::BufWriter::new(data);
 
     writer.write_all(&VTC_MAGIC).unwrap();
 
@@ -472,40 +473,4 @@ pub fn serialize_chunk<T: VoxelTrait>(
     let new_id_bytes = encode_varint_u32(new_id);
 
     writer.write_all(&new_id_bytes).unwrap();
-}
-
-/// Read one chunk record from the stream, resolving its root in the supplied branch table first
-/// and then the leaf table. The caller supplies live handles, depth and world size. Truncation,
-/// a wrong marker or an unresolved root panics.
-#[cfg(feature = "vtm")]
-pub fn deserialize_chunk<T: VoxelTrait>(
-    interner: &mut VoxInterner<T>,
-    leaf_patterns: &FxHashMap<u32, (BlockId, T)>,
-    patterns: &FxHashMap<u32, (BlockId, [u32; 8], T)>,
-    reader: &mut BufReader<&[u8]>,
-    chunk_size: f32,
-    max_depth: MaxDepth,
-) -> VoxChunk<T> {
-    #[cfg(feature = "tracy")]
-    let _span = tracy_client::span!("deserialize_chunk");
-
-    let mut magic = [0; VTC_MAGIC.len()];
-    reader.read_exact(&mut magic).unwrap();
-    assert_eq!(magic, VTC_MAGIC);
-
-    let x = reader.read_i32::<BigEndian>().unwrap();
-    let y = reader.read_i32::<BigEndian>().unwrap();
-    let z = reader.read_i32::<BigEndian>().unwrap();
-
-    let mut chunk = VoxChunk::with_position(chunk_size, max_depth, x, y, z);
-
-    let root_id = decode_varint_u32_from_reader(reader).unwrap();
-    if let Some((block_id, _, _)) = patterns.get(&root_id) {
-        chunk.data.set_root_id(interner, *block_id);
-    } else {
-        let (block_id, _) = leaf_patterns.get(&root_id).unwrap();
-        chunk.data.set_root_id(interner, *block_id);
-    }
-
-    chunk
 }
