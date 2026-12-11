@@ -3,7 +3,13 @@
 //! Bernstein control points and B-spline blossoms supply coefficients for exact
 //! polynomial elimination. Rational curves retain their homogeneous numerators
 //! and weight so downstream consumers can check denominator guards and replay
-//! selected contacts against the original curve.
+//! selected contacts against the original curve. A Bézier net uses its authored
+//! parameter on `[0, 1]`. Knot-span reports also carry the original knot endpoints
+//! so callers can map the normalized parameter back to the spline. In contrast,
+//! [`bspline_span_basis_power_basis`] expands in the original knot coordinate.
+//!
+//! Degree limits control admission. Knot precision limits individual sign
+//! decisions. Neither limit bounds total coefficient growth or allocation.
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
@@ -51,7 +57,8 @@ pub struct HomogeneousCurveControlPoint2 {
 }
 
 impl HomogeneousCurveControlPoint2 {
-    /// Construct an exact homogeneous 2D control point.
+    /// Store the supplied numerators and weight verbatim. A zero weight is valid
+    /// homogeneous input and supplies no affine point by division.
     pub const fn new(x_numerator: Real, y_numerator: Real, weight: Real) -> Self {
         Self {
             x_numerator,
@@ -62,7 +69,8 @@ impl HomogeneousCurveControlPoint2 {
 }
 
 impl RationalCurveControlPoint2 {
-    /// Construct an exact weighted control point.
+    /// Store the affine coordinates and weight separately. Homogeneous substitution
+    /// multiplies each coordinate by this weight, which may be zero or negative.
     pub const fn new(x: Real, y: Real, weight: Real) -> Self {
         Self { x, y, weight }
     }
@@ -85,7 +93,9 @@ pub struct RationalParametricCurve2 {
 }
 
 impl RationalParametricCurve2 {
-    /// Construct a homogeneous rational parametric curve in power basis.
+    /// Store all three ascending-power sequences as supplied, including trailing
+    /// zeros. This constructor accepts empty sequences and does no reduction or
+    /// denominator validation. Keep the original parameter domain for replay.
     pub const fn new(x_numerator: Vec<Real>, y_numerator: Vec<Real>, weight: Vec<Real>) -> Self {
         Self {
             x_numerator,
@@ -195,7 +205,7 @@ pub enum BsplineKnotSpanSubstitutionStatus {
     EmptyInput,
     /// The requested degree is zero or exceeds the configured bounded package.
     InvalidDegree,
-    /// Knot vector length does not match `control_count + degree + 1`.
+    /// The required knot count `control_count + degree + 1` overflows or differs from the supplied length.
     InvalidKnotVectorLength,
     /// Knot vector order could not be certified as nondecreasing.
     UndecidedKnotOrder,
@@ -207,7 +217,7 @@ pub enum BsplineKnotSpanSubstitutionStatus {
     ZeroLengthSpan,
     /// A de Boor/blossom denominator was certified zero.
     DivisionByZero,
-    /// Exact division failed while applying de Boor/blossom weights.
+    /// A blossom denominator sign remained undecided or exact knot division failed.
     DivisionFailed,
 }
 
@@ -222,7 +232,8 @@ pub struct BsplineKnotSpanSubstitutionReport {
     pub span_index: usize,
     /// Certified nonzero knot span domain when available.
     pub span_domain: Option<(Real, Real)>,
-    /// Bezier control points over the normalized span parameter.
+    /// Completed Bézier controls in normalized parameter order. A blossom failure
+    /// retains the prefix computed before that failure.
     pub bezier_control_points: Vec<PolynomialCurvePoint2>,
     /// Exact normalized-span power-basis curve when construction succeeds.
     pub power_basis: Option<PolynomialParametricCurve2>,
@@ -239,7 +250,8 @@ pub struct NurbsKnotSpanSubstitutionReport {
     pub span_index: usize,
     /// Certified nonzero knot span domain when available.
     pub span_domain: Option<(Real, Real)>,
-    /// Homogeneous Bezier controls over the normalized span parameter.
+    /// Completed homogeneous controls in normalized parameter order. Polynomial
+    /// validation failures leave this empty. A later blossom failure retains its prefix.
     pub homogeneous_bezier_control_points: Vec<HomogeneousCurveControlPoint2>,
     /// Exact normalized-span homogeneous power-basis curve when construction succeeds.
     pub homogeneous_power_basis: Option<RationalParametricCurve2>,
@@ -249,7 +261,9 @@ pub struct NurbsKnotSpanSubstitutionReport {
 ///
 /// For degree `n`, the coefficient of `t^k` is
 /// `sum_{i=0..k} P_i * binom(n, i) * binom(n-i, k-i) * (-1)^(k-i)`.
-/// This is just the exact expansion of `P_i * B_i^n(t)`, not a sampled fit.
+/// A singleton therefore gives a constant curve. An empty net has no degree.
+/// Above the configured maximum the report retains the net and its degree
+/// without expanding it. Both expansion paths preserve trailing zero coefficients.
 pub fn substitute_bezier_power_basis(
     control_points: &[PolynomialCurvePoint2],
     config: BezierPowerBasisSubstitutionConfig,
@@ -319,7 +333,20 @@ pub fn substitute_bezier_power_basis(
 /// `sum_i w_i P_i B_i^n(t) / sum_i w_i B_i^n(t)`. This function expands the
 /// three Bernstein polynomials `w_i*x_i`, `w_i*y_i`, and `w_i` into power
 /// basis and returns a [`RationalParametricCurve2`] without ever dividing by
-/// the weight. Consumers must check the weight on the selected domain.
+/// the weight. Consumers must check the weight on the selected domain, including
+/// common numerator and denominator zeros. For example, opposite weights on
+/// two copies of the same point leave the midpoint excluded:
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::{RationalCurveControlPoint2, substitute_rational_bezier_power_basis};
+///
+/// let control = |w: i64| RationalCurveControlPoint2::new(Real::from(3), Real::from(0), Real::from(w));
+/// let report = substitute_rational_bezier_power_basis(&[control(1), control(-1)], Default::default());
+/// let curve = report.homogeneous_power_basis.unwrap();
+/// assert_eq!(curve.x_numerator, vec![Real::from(3), Real::from(-6)]);
+/// assert_eq!(curve.weight, vec![Real::from(1), Real::from(-2)]);
+/// ```
 pub fn substitute_rational_bezier_power_basis(
     control_points: &[RationalCurveControlPoint2],
     config: BezierPowerBasisSubstitutionConfig,
@@ -377,7 +404,10 @@ pub fn substitute_rational_bezier_power_basis(
 /// `s = (t - knots[span_index]) / (knots[span_index + 1] - knots[span_index])`.
 /// Control extraction evaluates the B-spline blossom at
 /// `a^(p-j), b^j`, where `a` and `b` are the span endpoints and `p` is the
-/// degree. Knot ordering, span length and exact division have distinct failure statuses.
+/// degree. Require `0 < p <= config.max_degree`, a nondecreasing vector
+/// of `control_count + p + 1` knots, and `p <= span_index < control_count`.
+/// The active span must have positive length. A failed blossom can retain
+/// its domain and already extracted controls. Only success publishes coefficients.
 pub fn substitute_bspline_knot_span_power_basis(
     control_points: &[PolynomialCurvePoint2],
     knots: &[Real],
@@ -557,7 +587,9 @@ pub fn substitute_bspline_knot_span_power_basis(
 /// the same blossom/de Boor span extraction used by
 /// [`substitute_bspline_knot_span_power_basis`]. The returned curve is a
 /// [`RationalParametricCurve2`] over the normalized local span parameter.
-/// Its weight retains the denominator guard for replay on that domain.
+/// Its weight retains the denominator guard for replay on that domain. Polynomial
+/// span validation runs on the weighted numerators first. Successful homogeneous
+/// extraction evaluates all three coordinates and leaves weight zeros intact.
 pub fn substitute_nurbs_knot_span_power_basis(
     control_points: &[RationalCurveControlPoint2],
     knots: &[Real],

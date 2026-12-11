@@ -45,7 +45,19 @@ fn smoke_mode_keeps_previous_measurements() {
     let catalog = path.join("benchmarks.md");
     let old = "<!-- BEGIN smoke -->\n| measured row | 466.96 ns |  \n<!-- END smoke -->\n";
     fs::write(&catalog, old).unwrap();
-    bench_docs::write_benchmark_docs(&path, "smoke", "timing group", &[]);
+    bench_docs::write_benchmark_docs(
+        &path,
+        "smoke",
+        "timing group",
+        &[bench_docs::BenchGroupDoc {
+            name: "group",
+            description: "group",
+            benches: &[bench_docs::BenchDoc {
+                name: "row",
+                description: "row",
+            }],
+        }],
+    );
     let result = fs::read_to_string(&catalog).unwrap();
     fs::remove_dir_all(&path).unwrap();
     assert_eq!(result, old);

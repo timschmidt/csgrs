@@ -29,6 +29,8 @@ The Hyperreal score is the arithmetic mean of the fastest of five wall-clock pro
 
 <!-- END promoted_slow_offender_score -->
 
+Historical tables headed “95% CI” used a fixed label. Their confidence level requires verification against the original Criterion estimates. Historical “not run” cells also include missing or unreadable data.
+
 <!-- BEGIN numerical_micro -->
 ## `numerical_micro`
 

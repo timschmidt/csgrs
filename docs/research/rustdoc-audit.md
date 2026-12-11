@@ -49625,13 +49625,69 @@ targets, all affected benchmark Clippy targets and formatting passed. The
 file inventory found 1,428 of 3,142 Rust paths without an exact ledger
 reference. References include partial and historical review.
 
+## Hyperreal catalogue publication and Hypersolve curve substitution (2026-12-11)
+
+On `473b3f455` a per-binary report printed an 11 ns mean and an 8–12 ns
+“95% CI” from malformed text with a null mean and numbers in another object.
+A missing closing marker deleted the handwritten tail. Invalid UTF-8 caused
+the same writer to replace the report with a new document. P35 and P37
+apply to the reporting layer and the evidence it publishes.
+
+`crates/perf-atlas/src/benchmark_report/criterion/binary.rs` now reads the
+expected result path for each authored row. It shares scoped JSON statistics
+with `crates/perf-atlas/src/benchmark_report/criterion.rs` and standalone
+marker validation and publication with `crates/perf-atlas/src/benchmark_report.rs`.
+The mean must exist and be nonnegative. Missing files get a distinct row,
+unusable bounds get a dash, and a percentage requires a stored level.
+The two catalogues keep their respective display precision and relative
+target-directory resolution. A new per-binary file now takes the same crate
+heading as the complete report. The historical Hyperreal tables retain their
+measurements and now explain the original labels.
+
+Three file-to-file tests cover malformed JSON, null and quoted values, wrong
+object scope, negative and overflowing means, missing and reversed bounds,
+a 90% interval, invalid UTF-8, unpaired and duplicate markers, CRLF,
+handwritten surrounding bytes and idempotence. All 23 native Perf Atlas
+library tests with benchmark reporting enabled passed. The three new tests
+also passed on WASI Preview 1 using a writable preopen. Native publication
+stages the updated file. WASI validates before writing an existing file in
+place. Concurrent independent section edits still require coordination.
+The callback in `crates/hyperreal/benches/support/bench_docs.rs` was also
+exercised in a scratch report with the actual command-line guard, both modes
+and a repeated successful update. The three report example tests passed.
+
+Reviewed `crates/hypersolve/src/curve_substitution.rs` through its four
+generated linear fixtures, including the normalized blossom parameter, native
+and high-degree coefficient expansions, status precedence, and partial
+control nets. Read the shared scalar basis and downstream resultant admission
+to distinguish polynomial construction from an affine contact. The new
+doctest keeps both numerator and weight for two coincident controls with
+opposite weights. Its original parameter midpoint has zero weight. All 14
+filtered all-feature library tests passed, including degree-48 homogeneous
+projection and overflow of the required knot count. The doctest passed.
+`crates/hypersolve/benches/taylor_model_orders.rs` matches the SHA-256 of its
+earlier whole-file review and nineteen-case preflight.
+
+All-feature private library HTML and JSON built with warnings denied.
+Perf Atlas's three selected report sources have 67 of 79 named items with
+locally attached prose, seven documented re-export targets and five derived
+members. The Hypersolve substitution source has 82 of 123, two documented
+re-export targets and 39 derived members. Rustdoc omits test-harness functions
+from these inventories. Cargo's direct benchmark Rustdoc invocation lacked
+development externs. Rendering the borrowed-ops target with Cargo's actual
+test-profile compiler inputs succeeded for private HTML and JSON. The
+adapter's two external type re-exports render their target documentation.
+Clippy with warnings denied passed for the six affected Hyperreal timing
+targets, the report example and the Perf Atlas library and tests. Formatting
+and all 18 audit-tool tests passed, as did the three Hyperreal metadata tests.
+The file inventory found 1,426 of 3,143 tracked Rust paths without an exact
+ledger reference. A reference can also indicate a partial or historical review.
+
 ## Next work
 
-Check the remaining per-binary catalog parser and publication failures:
-malformed estimate JSON, invalid UTF-8 in existing reports, and incomplete
-section markers. Trace the score history duration parser's nonfinite inputs.
-Continue the Hypersolve Taylor order benchmark and curve-substitution
-library review.
+Trace the score history duration parser's nonfinite inputs and integer range
+in both the retained-fuzz and Hyperreal benchmark consumers. Continue the
+remaining Hypersolve source and fixture reviews against the exact-path inventory.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

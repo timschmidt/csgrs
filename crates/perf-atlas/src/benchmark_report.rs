@@ -1,6 +1,7 @@
 //! Publish generated benchmark snapshots and update sections of hand-edited reports.
 
 mod criterion;
+pub use criterion::binary::{BenchDoc, BenchGroupDoc, write_binary_report};
 pub use criterion::{BenchSuite, ReportSummary, read_bench_suites, write_report};
 
 use std::fs::{File, OpenOptions, Permissions};
@@ -15,18 +16,26 @@ pub const END: &str = "<!-- END COMPLETE BENCHMARK REPORT -->";
 
 /// Independently replaceable parts of the same benchmark catalog.
 #[derive(Clone, Copy)]
-pub(crate) enum Section {
+pub(crate) enum Section<'a> {
     /// Criterion inventory appended after existing authored content.
     Catalog,
     /// Retained-case score prepended before existing authored content.
     Promoted,
+    /// Catalogue of explicitly described rows for one benchmark executable.
+    Binary {
+        /// Standalone opening comment naming this executable.
+        begin: &'a str,
+        /// Matching closing comment.
+        end: &'a str,
+    },
 }
 
-impl Section {
+impl Section<'_> {
     /// Locate the unique pair of marker lines. The byte range ends before the
     /// closing line's terminator so the caller retains the surrounding line endings.
     pub(crate) fn range(self, text: &str) -> io::Result<Option<Range<usize>>> {
         let (begin, end) = match self {
+            Self::Binary { begin, end } => (begin, end),
             Self::Catalog => (BEGIN, END),
             Self::Promoted => (
                 crate::retained_fuzz::SCORE_SECTION_BEGIN,
@@ -98,7 +107,7 @@ impl Section {
     /// file permissions are copied. Invalid input and read/write errors propagate.
     /// A temporary file in the destination directory keeps the preceding report
     /// readable until replacement. Concurrent regenerations of an existing report
-    /// publish whole snapshots. WASI updates existing promoted scores in place:
+    /// publish whole snapshots. WASI updates existing promoted scores and per-binary sections in place:
     /// Preview 1 cannot copy the existing permissions to a replacement. Editing
     /// other sections concurrently requires coordination.
     pub(crate) fn write(self, path: &Path, crate_title: &str, section: &str) -> io::Result<()> {
@@ -120,7 +129,7 @@ impl Section {
             return Ok(());
         }
         #[cfg(target_os = "wasi")]
-        if matches!(self, Self::Promoted) && permissions.is_some() {
+        if matches!(self, Self::Promoted | Self::Binary { .. }) && permissions.is_some() {
             // Preserve the existing inode and its host mode. WASI cannot chmod
             // a staged file, and its permission view cannot verify matching modes.
             return std::fs::write(destination, updated);

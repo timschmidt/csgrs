@@ -1,4 +1,6 @@
 //! Read stored Criterion estimates, catalog explicitly declared benchmarks, and render Markdown.
+pub(super) mod binary;
+
 use super::{BEGIN, END};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,16 +34,39 @@ struct Row {
     value_str: String,
     /// Formatted count and unit, or a dash when unavailable.
     throughput: String,
-    /// Nonnegative mean point estimate in nanoseconds.
-    mean_ns: f64,
-    /// Stored nonnegative, ordered confidence bounds on the mean, when both are available.
-    mean_interval: Option<(f64, f64)>,
-    /// Confidence level recorded alongside the bounds, as a fraction from zero to one.
-    confidence_level: Option<f64>,
+    /// Mean and available uncertainty from the same stored statistic.
+    mean: MeanEstimate,
     /// Recorded nonnegative median, when supplied.
     median_ns: Option<f64>,
     /// Optional relative change in the mean from the sibling baseline comparison.
     change_mean: Option<f64>,
+}
+
+/// Timing and optional confidence evidence from the mean object in Criterion JSON.
+#[derive(Debug)]
+struct MeanEstimate {
+    /// Nonnegative mean point estimate in nanoseconds.
+    nanos: f64,
+    /// Stored nonnegative, ordered confidence bounds on the mean, when both are available.
+    bounds: Option<(f64, f64)>,
+    /// Confidence level recorded alongside the bounds, as a fraction from zero to one.
+    confidence_level: Option<f64>,
+}
+
+impl MeanEstimate {
+    /// Display both recorded endpoints using the caller’s precision and include a known
+    /// confidence level. A missing or invalid pair renders as a dash.
+    fn interval_text(&self, format_duration: fn(f64) -> String) -> String {
+        self.bounds.map_or_else(
+            || "-".to_owned(),
+            |(lo, hi)| {
+                let level = self
+                    .confidence_level
+                    .map_or_else(String::new, |v| format!(" ({}%)", v * 100.0));
+                format!("{} - {}{level}", format_duration(lo), format_duration(hi))
+            },
+        )
+    }
 }
 
 /// An explicitly declared Cargo benchmark and its source-based report classification.
@@ -64,7 +89,7 @@ pub fn write_report(
     timing_command: &str,
     extra_rows: &str,
 ) -> io::Result<ReportSummary> {
-    let rows = collect_rows(&criterion_dir(root))?;
+    let rows = collect_rows(&criterion_dir(root, Path::new("")))?;
     let suites = read_bench_suites(root)?;
     let (section, comparisons) = render_section(&rows, &suites, timing_command, extra_rows);
     let path = root.join("benchmarks.md");
@@ -79,14 +104,15 @@ pub fn write_report(
 
 /// Look for CRITERION_HOME, then Criterion’s directory under CARGO_TARGET_DIR. With neither
 /// override, search executable ancestors for stored results and fall back to the crate’s target.
-fn criterion_dir(root: &Path) -> PathBuf {
+/// Resolve a relative target override against the caller’s historical base directory.
+fn criterion_dir(root: &Path, relative_target_base: &Path) -> PathBuf {
     // CRITERION_HOME is where Criterion itself writes when it is set; the
     // repository bench-report script gives each crate its own.
     if let Some(home) = std::env::var_os("CRITERION_HOME") {
         return PathBuf::from(home);
     }
     match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(path) => PathBuf::from(path).join("criterion"),
+        Some(path) => relative_target_base.join(path).join("criterion"),
         // Bench binaries run from <target>/<profile>/deps, and Criterion writes
         // to <target>/criterion: the workspace target in a monorepo, not
         // necessarily this crate's own.
@@ -159,18 +185,9 @@ fn read_row(new_dir: &Path) -> io::Result<Option<Row>> {
     let Some(full_id) = string_field(&benchmark, "full_id") else {
         return Ok(None);
     };
-    let Some(mean_ns) = point_estimate(&estimates, "mean").filter(|n| *n >= 0.0) else {
+    let Some(mean) = mean_estimate(&estimates) else {
         return Ok(None);
     };
-    let interval = estimates.pointer("/mean/confidence_interval");
-    let mean_interval = interval.and_then(|bounds| {
-        let lower = bounds.get("lower_bound")?.as_f64()?;
-        let upper = bounds.get("upper_bound")?.as_f64()?;
-        (0.0 <= lower && lower <= upper).then_some((lower, upper))
-    });
-    let confidence_level = interval
-        .and_then(|bounds| bounds.get("confidence_level")?.as_f64())
-        .filter(|level| (0.0..=1.0).contains(level));
     let change_mean = match new_dir.parent() {
         Some(parent) => read_json(&parent.join("change/estimates.json"))?
             .and_then(|value| point_estimate(&value, "mean")),
@@ -184,11 +201,28 @@ fn read_row(new_dir: &Path) -> io::Result<Option<Row>> {
         throughput: format_throughput(benchmark.get("throughput")),
         median_ns: point_estimate(&estimates, "median").filter(|n| *n >= 0.0),
         full_id,
-        mean_ns,
-        mean_interval,
-        confidence_level,
+        mean,
         change_mean,
     }))
+}
+
+/// Select the nonnegative mean and optional ordered bounds from its own JSON object.
+fn mean_estimate(estimates: &Value) -> Option<MeanEstimate> {
+    let nanos = point_estimate(estimates, "mean").filter(|n| *n >= 0.0)?;
+    let interval = estimates.pointer("/mean/confidence_interval");
+    let bounds = interval.and_then(|bounds| {
+        let lower = bounds.get("lower_bound")?.as_f64()?;
+        let upper = bounds.get("upper_bound")?.as_f64()?;
+        (0.0 <= lower && lower <= upper).then_some((lower, upper))
+    });
+    let confidence_level = interval
+        .and_then(|bounds| bounds.get("confidence_level")?.as_f64())
+        .filter(|level| (0.0..=1.0).contains(level));
+    Some(MeanEstimate {
+        nanos,
+        bounds,
+        confidence_level,
+    })
 }
 
 /// Read UTF-8 JSON, returning None for an absent path and an I/O error for unreadable or invalid data.
@@ -348,7 +382,7 @@ fn render_section(
         for ((group, input), compared_rows) in &comparisons {
             let fastest = compared_rows
                 .iter()
-                .map(|row| row.mean_ns)
+                .map(|row| row.mean.nanos)
                 .fold(f64::INFINITY, f64::min);
             for row in compared_rows {
                 out.push_str(&format!(
@@ -356,9 +390,9 @@ fn render_section(
                     markdown(group),
                     markdown(if input.is_empty() { "-" } else { input }),
                     markdown(&row.function_id),
-                    format_duration(row.mean_ns),
+                    format_duration(row.mean.nanos),
                     if fastest > 0.0 {
-                        format!("{:.2}x", row.mean_ns / fastest)
+                        format!("{:.2}x", row.mean.nanos / fastest)
                     } else {
                         "-".to_owned()
                     },
@@ -379,16 +413,8 @@ fn render_section(
             out.push_str(&format!(
                 "| `{}` | {} | {} | {} | {} | {} |\n",
                 markdown(&row.full_id),
-                format_duration(row.mean_ns),
-                row.mean_interval.map_or_else(
-                    || "-".to_owned(),
-                    |(lo, hi)| {
-                        let level = row
-                            .confidence_level
-                            .map_or_else(String::new, |v| format!(" ({}%)", v * 100.0));
-                        format!("{} - {}{level}", format_duration(lo), format_duration(hi))
-                    }
-                ),
+                format_duration(row.mean.nanos),
+                row.mean.interval_text(format_duration),
                 row.median_ns
                     .map_or_else(|| "-".to_owned(), format_duration),
                 format_change(row.change_mean),
@@ -422,8 +448,9 @@ fn comparison_groups(rows: &[Row]) -> BTreeMap<(String, String), Vec<&Row>> {
     });
     for group_rows in candidates.values_mut() {
         group_rows.sort_by(|left, right| {
-            left.mean_ns
-                .total_cmp(&right.mean_ns)
+            left.mean
+                .nanos
+                .total_cmp(&right.mean.nanos)
                 .then_with(|| left.function_id.cmp(&right.function_id))
         });
     }
