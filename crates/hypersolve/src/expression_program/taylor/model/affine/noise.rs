@@ -42,15 +42,20 @@ impl TaylorNoiseColumn {
 ///
 /// Selection uses descending certified variation bounds, with original canonical
 /// term order breaking ties. `maximum_noise` limits retained nonconstant columns,
-/// not the original source or residual count. Zero retains only the constants
-/// and full residual boxes. Queries combine exact weights before projecting the
+/// independently of the original source and residual count. At zero capacity
+/// every nonconstant monomial contributes to the omitted-term boxes. Queries
+/// can still cancel repeated uses of an original residual by combining its
+/// exact weights. Queries also combine exact weights before projecting the
 /// selected columns, and intersect with the independently projected source image.
 /// No intermediate box is adopted as a replacement exact source.
 ///
 /// Replay the Taylor definition, request, remainder selection, affine map and noise capacity.
 /// This private proof is not deserialized. The fixed original domain cannot be
-/// extrapolated. Construction uses O(T*K) bounded selection work and O(T+K+N+D)
-/// structural scratch for T terms, K retained columns, N outputs and D inputs.
+/// extrapolated. For T candidate terms and capacity K, ranking takes at most
+/// O(T*K) comparisons and index moves. Computing the rankings first encloses
+/// each centered monomial and its contribution to each of N output rows, even
+/// when K is zero. Omitted terms also require a second pass over their rows.
+/// The outer structural arrays take O(T+K+N+D) slots for D inputs.
 /// Graph/native budgets cover loops, entries, comparisons and interval arithmetic;
 /// inherited exact-Real payload/refinement, heap-byte and in-scalar cancellation
 /// exclusions remain. Shared source storage is retained, not counted as a copy.

@@ -246,6 +246,19 @@ fn operands_bind_by_symbol_and_must_cover_the_receiving_domain() {
         base.clone().join(narrow.clone(), &mut g(), &mut a()),
         Err(E::Taylor(TaylorError::OutsideDomain { slot: 0 }))
     ));
+    // A constant output still carries its declared two-dimensional domain.
+    // The failing symbol is first in the receiving model and second in the operand.
+    let constant = model(
+        &[Expr::int(5)],
+        &[8, 7],
+        vec![d(0, 0, 0); 2],
+        vec![d(-1, 1, 0), d(-1, 1, -2)],
+        1,
+    );
+    assert!(matches!(
+        base.clone().join(constant, &mut g(), &mut a()),
+        Err(E::Taylor(TaylorError::OutsideDomain { slot: 1 }))
+    ));
     // Two units bind the operand's single symbol against the two receiver slots.
     // Expansion requires more work, so only the wider operand reaches that limit.
     let binding_only = || ExpressionBudget::new(100_000, 2);

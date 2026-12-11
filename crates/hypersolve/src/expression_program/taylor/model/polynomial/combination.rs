@@ -81,8 +81,10 @@ impl TaylorModel {
     ///
     /// Each operand parameter must be one of this model's parameters, matched by
     /// symbol, and this model's domain for it must lie inside the operand's
-    /// domain. Parameters the operand does not use are unconstrained. The
-    /// operand polynomial is re-expanded exactly about this center through the
+    /// domain, even for a declared symbol absent from every output expression.
+    /// Receiving parameters absent from the operand's binding list add no
+    /// containment checks. A domain error identifies the operand's slot.
+    /// The operand polynomial is re-expanded exactly about this center through the
     /// existing truncation/cross-remainder engine, then its complete residual
     /// is added. No derivatives are regenerated. Later maps can then add,
     /// subtract or multiply rows of both models. Replay both original
