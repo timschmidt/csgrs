@@ -98,11 +98,11 @@ finite region projections, and curve-to-solid operations.
   Nonnegative zero-size planar primitives also succeed as canonical empty
   regions; an empty or malformed polygon ring fails. Resolution and companion
   dimensions are validated before a zero-size shortcut.
-- Unavailable storage or unaddressable storage dimensions report
-  `RESOURCE_UNAVAILABLE` (11), separately from a reached configured allowance
-  (`RESOURCE_EXHAUSTED`, 6).
-  Neither failure publishes a partial model; a larger-budget or later retry
-  remains possible where its native cause permits it.
+- Native diagnostics for unavailable curve storage and failed collinear
+  membership reservations report `RESOURCE_UNAVAILABLE` (11).
+  `RESOURCE_EXHAUSTED` (6) includes count overflows, configured limits,
+  cancellation and some other allocation failures. A failed construction
+  leaves the output slot untouched.
 - Mesh transforms retain native failure categories. A projective image that
   reaches or crosses infinity reports `UNBOUNDED` (9). Invalid transforms and
   undecided predicates remain distinct failures, and publish no model handle.

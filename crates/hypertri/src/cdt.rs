@@ -399,7 +399,9 @@ pub fn constrained_triangulation_convex_hull(
 /// [`constrained_triangulation_convex_hull`]. The facts' certainty joins the
 /// outcome's when a fact is used, and facts that consumed the approximate
 /// terminal are ignored under `STRICT`. A fact that names an absent point is
-/// invalid input.
+/// invalid input. Binding a nonempty fact set first reserves an operation-local
+/// membership index under either policy. A failed reservation returns
+/// [`Error::ReservationFailed`]; the caller may retry with the same facts.
 pub fn constrained_triangulation_convex_hull_with_collinear_facts(
     context: &TriangulationContext,
     points: &[ExactPoint],

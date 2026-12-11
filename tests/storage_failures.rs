@@ -1,8 +1,10 @@
-//! Mapping of finite-projection failures and Earcut counter exhaustion into the public error vocabulary.
-//! No allocator or resource limit is exercised; this tests category/source transport.
+//! Modeling categories and cause chains for projection and triangulation failures.
+//! One-shot allocation refusals exercise both collinear membership reservations.
 
 use csgrs::errors::{ValidationError, ValidationErrorKind};
 use hypercurve::{CurveError, UncertaintyReason};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 
 #[test]
 /// Distinguishes unavailable storage, exhausted budget, undecided predicate and
@@ -40,12 +42,107 @@ fn unavailable_storage_is_distinct_from_limits_invalid_input_and_undecided_predi
 
 /// Preserve the counter limit and its resource category at the modeling boundary.
 #[test]
-fn earcut_counter_exhaustion_retains_its_native_cause() {
-    let cause = hypertri::Error::EarcutCounterOverflow;
-    let error = ValidationError::from(cause.clone());
-    assert_eq!(error.kind(), ValidationErrorKind::ResourceExhausted);
-    assert_eq!(
-        std::error::Error::source(&error).and_then(|source| source.downcast_ref()),
-        Some(&cause),
-    );
+fn triangulation_count_limits_retain_their_native_causes() {
+    for cause in [
+        hypertri::Error::EarcutCounterOverflow,
+        hypertri::Error::CollinearLineCountOverflow,
+    ] {
+        let error = ValidationError::from(cause.clone());
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceExhausted);
+        assert_eq!(
+            std::error::Error::source(&error).and_then(|source| source.downcast_ref()),
+            Some(&cause),
+        );
+    }
+}
+
+thread_local! {
+    /// Refuse one allocation on the calling test thread while a checked reservation runs.
+    static REFUSE_NEXT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// System allocator with a single thread-local refusal for the collinear fact fixture.
+struct FactAllocator;
+
+/// Limit the injected failure to this integration test executable.
+#[global_allocator]
+static ALLOCATOR: FactAllocator = FactAllocator;
+
+// SAFETY: A refused request returns null. All successful allocations and
+// deallocations use System with the caller's original layout.
+unsafe impl GlobalAlloc for FactAllocator {
+    /// Consume the armed refusal or delegate the request to the system allocator.
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if REFUSE_NEXT
+            .try_with(|armed| armed.replace(false))
+            .unwrap_or(false)
+        {
+            std::ptr::null_mut()
+        } else {
+            unsafe { System.alloc(layout) }
+        }
+    }
+
+    /// Release a successful allocation through the same system allocator.
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+/// Refuse the membership append and the operation-local copy independently.
+/// Retry both with the same facts and verify the exact constrained triangles.
+#[test]
+fn collinear_reservations_preserve_the_cause_and_retry() {
+    use hypertri::cdt::CollinearPointFacts;
+    use hypertri::cdt::constrained_triangulation_convex_hull_with_collinear_facts as triangulate;
+    use hypertri::{
+        Constraint, Point2, PredicatePolicy, TriangulationCertainty, TriangulationContext,
+    };
+
+    let points =
+        [(0, 0), (1, 0), (2, 0), (1, 1)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    let constraints = [[0, 1], [1, 2]].map(|[a, b]| Constraint::new(a, b));
+    let context = TriangulationContext::new(PredicatePolicy::STRICT);
+    let mut facts = CollinearPointFacts::new(TriangulationCertainty::Certified);
+    REFUSE_NEXT.set(true);
+    let append = facts.push_line(&[0, 1, 2]).unwrap_err();
+    assert!(facts.is_empty());
+    facts.push_line(&[0, 1, 2]).unwrap();
+    REFUSE_NEXT.set(true);
+    let copy = triangulate(&context, &points, &constraints, &facts).unwrap_err();
+    for (error, stage) in [
+        (append, "append collinear memberships"),
+        (copy, "index collinear memberships"),
+    ] {
+        let hypertri::Error::ReservationFailed {
+            operation,
+            ref source,
+        } = error
+        else {
+            panic!("unexpected reservation error: {error}");
+        };
+        assert_eq!(operation, stage);
+        let mesh = hypermesh::HypermeshError::ReservationFailed {
+            operation,
+            source: source.clone(),
+        };
+        for wrapper in [ValidationError::from(error), ValidationError::from(mesh)] {
+            assert_eq!(wrapper.kind(), ValidationErrorKind::ResourceUnavailable);
+            assert!(
+                std::error::Error::source(&wrapper)
+                    .unwrap()
+                    .source()
+                    .unwrap()
+                    .is::<std::collections::TryReserveError>()
+            );
+        }
+    }
+    let outcome = triangulate(&context, &points, &constraints, &facts).unwrap();
+    assert_eq!(outcome.certainty, TriangulationCertainty::Certified);
+    let mut triangles = outcome.value;
+    for triangle in &mut triangles {
+        triangle.sort_unstable();
+    }
+    triangles.sort_unstable();
+    assert_eq!(triangles, [[0, 1, 3], [1, 2, 3]]);
 }

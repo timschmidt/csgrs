@@ -50809,12 +50809,75 @@ crate itself. This inventory excludes the generated harness. Of 3,150 tracked
 Rust paths, 1,292 still lack an exact ledger reference. The N-dimensional
 error match received a scoped review only.
 
+## Collinear fact storage and constrained triangulation fixtures (2026-12-11)
+
+At `9d959c307`, a one-shot allocation refusal in
+`tests/storage_failures.rs` exercised the membership append and the
+operation-local copy independently through the public Hypertri APIs. Valid
+input received the modeling category `InvalidInput`. A separate probe at
+the existing seeded line limit also returned an invalid-input error. Both
+classifications violated P6. The rollback and geometry witnesses remain in
+`crates/hypertri/src/collinear.rs`.
+
+Hypertri now distinguishes an unrepresentable line count, an unavailable
+reservation and an out-of-range source point. A nonempty set needs its
+operation-local copy even when its certainty prevents a strict predicate
+from consuming the facts. Both reservation errors retain the construction
+stage and the standard library cause. The public retry reuses the accepted
+facts and checks both triangles of a right triangle whose base contains an
+authored midpoint. The count-limit regression exercises the last successful
+line, two refusals and the retained index under both policies (P6, P9, P35).
+
+Reviewed the face collinearity tables and the triangulation error conversion
+in `crates/hypermesh/src/surface_arrangement.rs`. Reservations for the line
+sets, named-line map, sorted point IDs and local index scratch now carry the
+reservation cause. The conversion tests exercise both resource categories.
+The operation owns this temporary state and drops it on failure. The native
+modeling tests inject refusals at the two Hypertri reservations. The C status
+test and header assertions check the mappings to 6 and 11.
+
+Reviewed the complete authored sources of three integration targets:
+
+- `crates/hypertri/tests/corefinement_cells.rs` checks a projected common
+  cell against fixed triangle IDs and integer face areas. The separate
+  vertex-order sweep orders the three admissible tilings by their undirected
+  edge sets over all 120 permutations and three coordinate maps.
+- `crates/hypertri/tests/api_surface_coverage.rs` exercises polygon records,
+  runtime selection, constrained topology validation, binary64 rejection,
+  arbitrary-dimensional reports, and valid and refused flips. Its empty and
+  square fixtures inspect specific return values and errors.
+- `crates/hypertri/tests/fuzz_properties.rs` exercises constrained edges,
+  cycles, split vertices, Earcut accounting, point order and reversible
+  rectangle flips. The crossing-diagonals property now also checks the
+  constructed vertex against the exact rational midpoint on both axes.
+  The two random-cloud constraint tests explicitly require a certified
+  construction receipt under both policies. The midpoint comparison uses
+  strict scalar equality.
+
+Private Rustdoc JSON contained prose for all 13 named declarations in each
+of the API and common-cell fixtures, including the crate root and the face
+fields. These inventories used copies with test markers removed. Compiler
+expansion preserved the authored descriptions on all ten generated property
+functions. Private documentation built with warnings denied for Hypertri
+(with and without its optional features), Hypermesh, csgrs and csgrs-ffi.
+Focused Clippy checks passed for Hypertri, Hypermesh and the modeling
+storage test, as did workspace formatting and the 18 audit-script tests. On
+wasm32-wasip1 the four collinearity tests and all nine API and common-cell
+tests passed. Native checks covered 249 Hypertri tests and doctests, both
+feature configurations of the property suite, 46 surface-arrangement
+tests, both the five-box and original 26-box Boolean cases, the three
+modeling storage cases, and the C ABI status mapping. No performance
+measurement was made. Of 3,150 tracked Rust paths, 1,289 still lack an
+exact ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.
-Check how triangulation errors carry lower-level refinement reasons and how
-collinearity storage/count limits propagate to callers as resource failures.
+Check how triangulation errors carry lower-level refinement reasons. Follow
+the remaining Hypermesh reservation sites outside the face collinearity tables,
+including the shared exact-size reservation helper and the projected face
+buffers, where capacity errors can still discard a reservation cause.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

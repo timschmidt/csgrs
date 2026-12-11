@@ -46,9 +46,9 @@ impl CollinearPointFacts {
     /// points. Indices are checked against the point slice when triangulation starts.
     /// The caller is responsible for proving that the indexed points are collinear.
     ///
-    /// Returns an input error if membership storage cannot be reserved or adding
-    /// the line would exceed `u32::MAX` recorded lines. Previously recorded facts
-    /// remain usable after either error.
+    /// Returns [`Error::ReservationFailed`] if storage for the incoming indices
+    /// cannot be reserved before deduplication, or [`Error::CollinearLineCountOverflow`]
+    /// if another line would exceed the 32-bit count. Both leave accepted facts usable.
     pub fn push_line(&mut self, points: &[usize]) -> Result<()> {
         if points.len() < 3 {
             return Ok(());
@@ -57,8 +57,9 @@ impl CollinearPointFacts {
         let start = self.memberships.len();
         self.memberships
             .try_reserve(points.len())
-            .map_err(|_| Error::InvalidInput {
-                reason: "collinear point facts exceed available memory",
+            .map_err(|source| Error::ReservationFailed {
+                operation: "append collinear memberships",
+                source,
             })?;
         self.memberships
             .extend(points.iter().map(|&point| (point, line)));
@@ -77,9 +78,7 @@ impl CollinearPointFacts {
         }
         let Some(next) = line.checked_add(1) else {
             self.memberships.truncate(start);
-            return Err(Error::InvalidInput {
-                reason: "too many collinear point facts",
-            });
+            return Err(Error::CollinearLineCountOverflow);
         };
         self.lines = next;
         Ok(())
@@ -124,8 +123,9 @@ impl CollinearIndex {
         let mut memberships = Vec::new();
         memberships
             .try_reserve_exact(facts.memberships.len())
-            .map_err(|_| Error::InvalidInput {
-                reason: "collinear point facts exceed available memory",
+            .map_err(|source| Error::ReservationFailed {
+                operation: "index collinear memberships",
+                source,
             })?;
         memberships.extend_from_slice(&facts.memberships);
         if memberships.iter().any(|&(point, _)| point >= points.len()) {
@@ -278,12 +278,10 @@ mod tests {
         let accepted = facts.clone();
         facts.push_line(&[3, 4, 4]).unwrap();
         for line in [[3, 4, 5], [6, 7, 8]] {
-            assert!(matches!(
+            assert_eq!(
                 facts.push_line(&line),
-                Err(Error::InvalidInput {
-                    reason: "too many collinear point facts"
-                })
-            ));
+                Err(Error::CollinearLineCountOverflow)
+            );
         }
         let index = CollinearIndex::new(&points, &facts).unwrap();
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

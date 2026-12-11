@@ -89,7 +89,7 @@ pub enum CsgrsStatus {
     ValidationFailed = 4,
     /// A required native decision could not be certified by the selected policy.
     PredicateUndecided = 5,
-    /// A native operation reported exhaustion of a configured allowance.
+    /// A native operation reported a count or resource limit, cancellation, or a storage failure mapped to exhaustion.
     ResourceExhausted = 6,
     /// The native path does not support the requested representation or operation.
     Unsupported = 7,
@@ -99,7 +99,7 @@ pub enum CsgrsStatus {
     Unbounded = 9,
     /// The bounds query completed on empty geometry; no AABB was written.
     NoBounds = 10,
-    /// Storage was unavailable without reaching a configured work limit.
+    /// The native diagnostic specifically identifies unavailable storage.
     ResourceUnavailable = 11,
     /// The action unwound and was caught; aborts and memory unsafety are not caught.
     Panic = 255,

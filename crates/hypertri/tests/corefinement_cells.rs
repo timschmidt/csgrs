@@ -10,6 +10,7 @@ use hypertri::{
 };
 use std::collections::BTreeSet;
 
+/// Projected integer coordinates keyed by original mesh vertex ID.
 const POINTS: &[(usize, [i64; 2])] = &[
     (9, [60, 0]),
     (15, [60, 60]),
@@ -35,12 +36,17 @@ const POINTS: &[(usize, [i64; 2])] = &[
     (83, [90, 90]),
 ];
 
+/// A projected source face with planarized constraints and an independent area oracle.
 struct Face {
+    /// Sorted source IDs in the order passed to the local triangulator.
     ids: &'static [usize],
+    /// Required undirected edges between source IDs, converted to local indices at intake.
     constraints: &'static [[usize; 2]],
+    /// Twice the positive area of all the cells of this face in projected units.
     double_area: i128,
 }
 
+/// Three source faces that share the same five-site cell and differ outside it.
 fn faces() -> [Face; 3] {
     [
         Face {
@@ -116,15 +122,19 @@ fn faces() -> [Face; 3] {
     ]
 }
 
+/// Look up a projected point by its fixture ID. A missing ID invalidates the fixture.
 fn coordinates(index: usize) -> [i64; 2] {
     POINTS.iter().find(|(id, _)| *id == index).unwrap().1
 }
 
+/// Compute the signed determinant in wide integer arithmetic using the source IDs.
 fn twice_area(triangle: [usize; 3]) -> i128 {
     let [a, b, c] = triangle.map(|index| coordinates(index).map(i128::from));
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
+/// Check the complete face area and the three expected common-cell triangles for
+/// each face under three constraint orders and both predicate policies.
 #[test]
 fn common_cells_retain_one_triangulation_despite_surrounding_constraints() {
     let cell = [23, 25, 32, 54, 74];
@@ -201,6 +211,7 @@ fn common_cells_retain_one_triangulation_despite_surrounding_constraints() {
     }
 }
 
+/// Advance five distinct vertex labels lexicographically. The last ordering ends the sweep.
 fn next_order(order: &mut [usize; 5]) -> bool {
     let Some(pivot) = (0..4).rev().find(|&index| order[index] < order[index + 1]) else {
         return false;
@@ -214,6 +225,7 @@ fn next_order(order: &mut [usize; 5]) -> bool {
     true
 }
 
+/// Canonical undirected edges used to order the candidate tilings by their vertex IDs.
 fn edges(triangles: &[[usize; 3]]) -> BTreeSet<[usize; 2]> {
     triangles
         .iter()
@@ -225,6 +237,8 @@ fn edges(triangles: &[[usize; 3]]) -> BTreeSet<[usize; 2]> {
         .collect()
 }
 
+/// Compare against the least edge set of all three nondegenerate tilings across
+/// 120 vertex orders, three coordinate maps and both policies.
 #[test]
 fn greedy_cell_matches_the_exhaustive_oracle_under_vertex_orders_and_affine_maps() {
     let original = [[120, 60], [120, 30], [90, 30], [120, 40], [102, 48]];

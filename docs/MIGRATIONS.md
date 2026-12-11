@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Collinear point fact storage (2026-12-11)
+
+Handle `hypertri::Error::CollinearLineCountOverflow` when a new line of
+three or more distinct indices would exceed the 32-bit line count. Adding
+the last representable record succeeds. A refused line leaves the previously
+accepted memberships usable. Hypermesh reports its existing `CapacityOverflow`
+for the count limit. The modeling category is `ResourceExhausted`.
+
+Handle `ReservationFailed { operation, source }` in exhaustive matches on
+the Hypertri and Hypermesh errors. Appending memberships, building the
+triangulation index and reserving Hypermesh's face collinearity tables can
+return this error. The operation identifies the failed step and `source()`
+exposes the original `TryReserveError`. The modeling category is
+`ResourceUnavailable` and the C binding status is 11. An absent point
+index still violates the triangulation input contract.
+
 ## Earcut diagnostics and checked simple rings (2026-12-11)
 
 The six cumulative ear-test and containment fields in `EarcutDiagnostics`

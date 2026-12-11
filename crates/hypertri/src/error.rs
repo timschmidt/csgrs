@@ -28,6 +28,15 @@ pub enum Error {
     NoEarFound,
     /// Ear clipping would exceed the representable 64-bit cumulative work count.
     EarcutCounterOverflow,
+    /// Adding another line of three or more distinct indices would exceed the 32-bit line count.
+    CollinearLineCountOverflow,
+    /// A collection could not reserve its backing storage.
+    ReservationFailed {
+        /// Construction that requested the storage.
+        operation: &'static str,
+        /// Reservation failure reported by the collection, including size or allocator refusal.
+        source: std::collections::TryReserveError,
+    },
     /// A compiled algorithm is unavailable or a construction needs an unsupported recovery step.
     UnsupportedFeature {
         /// Feature that is not available in the current build or policy.
@@ -36,7 +45,7 @@ pub enum Error {
 }
 
 impl fmt::Display for Error {
-    /// Include the failed predicate, input condition or unavailable feature in the message.
+    /// Describe the failed input, decision, construction or resource request.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Scalar(problem) => write!(f, "coordinate construction failed: {problem}"),
@@ -45,6 +54,10 @@ impl fmt::Display for Error {
             }
             Self::InvalidInput { reason } => write!(f, "invalid input: {reason}"),
             Self::EarcutCounterOverflow => write!(f, "earcut diagnostic count exceeds u64"),
+            Self::ReservationFailed { operation, source } => {
+                write!(f, "{operation} could not reserve storage: {source}")
+            }
+            Self::CollinearLineCountOverflow => write!(f, "collinear line count exceeds u32"),
             Self::NoEarFound => write!(f, "no valid polygon ear could be found"),
             Self::UnsupportedFeature { feature } => write!(f, "unsupported feature: {feature}"),
         }
@@ -52,10 +65,11 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {
-    /// Expose the original scalar failure for a failed coordinate construction.
+    /// Expose the original scalar or collection reservation failure when available.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar(problem) => Some(problem),
+            Self::ReservationFailed { source, .. } => Some(source),
             _ => None,
         }
     }

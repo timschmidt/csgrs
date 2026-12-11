@@ -309,7 +309,8 @@ pub enum ValidationErrorKind {
     /// exhaustion of configured work budgets. Inspect the native payload to
     /// distinguish these cases; this category alone is not a budget receipt.
     ResourceExhausted,
-    /// A curve uncertainty reason explicitly reports unavailable storage.
+    /// The curve kernel reported unavailable storage or a mesh or triangulation
+    /// collection could not reserve the requested backing storage.
     ///
     /// Other allocation failures currently map to [`Self::ResourceExhausted`];
     /// this category is not an exhaustive classification of allocation failure.
@@ -374,10 +375,14 @@ const fn scalar_error_kind(problem: hyperreal::Problem) -> ValidationErrorKind {
 }
 
 /// Preserve Hypertri's distinction between invalid rings, undecided predicates,
-/// unsupported triangulations and failure to find an ear.
+/// unsupported triangulations, count limits, reservation failures and failure to find an ear.
 const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKind {
     match source {
-        hypertri::Error::EarcutCounterOverflow => ValidationErrorKind::ResourceExhausted,
+        hypertri::Error::EarcutCounterOverflow
+        | hypertri::Error::CollinearLineCountOverflow => {
+            ValidationErrorKind::ResourceExhausted
+        },
+        hypertri::Error::ReservationFailed { .. } => ValidationErrorKind::ResourceUnavailable,
         hypertri::Error::Scalar(problem) => scalar_error_kind(*problem),
         hypertri::Error::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
         hypertri::Error::InvalidInput { .. } => ValidationErrorKind::InvalidInput,
@@ -588,6 +593,9 @@ impl ValidationError {
                 | hypermesh::HypermeshError::ConvexHullPredicate { .. }
                 | hypermesh::HypermeshError::UnknownClassification => {
                     ValidationErrorKind::Undecided
+                },
+                hypermesh::HypermeshError::ReservationFailed { .. } => {
+                    ValidationErrorKind::ResourceUnavailable
                 },
                 hypermesh::HypermeshError::CapacityOverflow { .. }
                 | hypermesh::HypermeshError::ResourceLimitExceeded { .. }

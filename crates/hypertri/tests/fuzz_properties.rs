@@ -1,17 +1,24 @@
+//! Property tests for integer polygon clipping, constrained triangulation and
+//! rational rectangle flips. Point-cloud cases discard duplicate inputs. The
+//! constrained fan and two-edge cases also require a noncollinear triple.
+
 #![cfg(all(feature = "earcut", feature = "cdt"))]
 
-#[cfg(feature = "nd")]
-use hypertri::Rational;
-use hypertri::{Constraint, ExactPoint, Point2, PredicatePolicy, Real, TriangulationContext};
+use hypertri::{
+    Constraint, ExactPoint, Point2, PredicatePolicy, Rational, Real, TriangulationContext,
+};
 use proptest::prelude::*;
 
+/// Permit the 512-bit terminal for generated triangulation inputs.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Lift bounded generator integers to exact planar coordinates.
 fn p(x: i32, y: i32) -> ExactPoint {
     Point2::new(Real::from(x), Real::from(y))
 }
 
 #[cfg(feature = "nd")]
+/// Construct two rational coordinates with the positive denominators supplied by the generator.
 fn rational_point_d(xn: i64, xd: u64, yn: i64, yd: u64) -> hypertri::PointD {
     hypertri::PointD::new(vec![
         Real::from(Rational::fraction(xn, xd).unwrap()),
@@ -20,6 +27,7 @@ fn rational_point_d(xn: i64, xd: u64, yn: i64, yd: u64) -> hypertri::PointD {
 }
 
 #[cfg(feature = "nd")]
+/// Compare simplex incidence independently of local winding and cell storage order.
 fn canonical_cells(complex: &hypertri::DelaunayComplex) -> Vec<Vec<usize>> {
     let mut cells = complex
         .cells()
@@ -34,6 +42,7 @@ fn canonical_cells(complex: &hypertri::DelaunayComplex) -> Vec<Vec<usize>> {
     cells
 }
 
+/// Select oriented sides of the three-site fixture using the low three mask bits.
 fn selected_triangle_edges(mask: u8) -> Vec<Constraint> {
     let mut constraints = Vec::new();
     if mask & 0b001 != 0 {
@@ -48,6 +57,7 @@ fn selected_triangle_edges(mask: u8) -> Vec<Constraint> {
     constraints
 }
 
+/// Find an edge in either orientation in the recovered constraint list.
 fn has_undirected_edge(edges: &[Constraint], expected: Constraint) -> bool {
     edges.iter().any(|edge| {
         (edge.from == expected.from && edge.to == expected.to)
@@ -55,6 +65,7 @@ fn has_undirected_edge(edges: &[Constraint], expected: Constraint) -> bool {
     })
 }
 
+/// Require certified construction and successful topology and free-edge Delaunay validation under both policies.
 fn assert_certified_convex_hull_cdt(points: &[ExactPoint], constraints: &[Constraint]) {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let context = TriangulationContext::new(policy);
@@ -80,6 +91,7 @@ proptest! {
     })]
 
     #[test]
+    /// Check spatial insertion keeps the distinct input sites in order and emits valid indices.
     fn fuzz_spatial_delaunay_remains_exact_and_index_preserving(
         coordinates in prop::collection::vec((-30i32..30, -30i32..30), 5..20),
     ) {
@@ -108,6 +120,7 @@ proptest! {
     }
 
     #[test]
+    /// Recover two distinct undirected constraints selected from each noncollinear point cloud.
     fn fuzz_cdt_recovers_two_finite_constraints(
         coordinates in prop::collection::vec((-100i32..100, -100i32..100), 5..16),
         selectors in prop::collection::vec((any::<u16>(), any::<u16>()), 2..3),
@@ -160,6 +173,7 @@ proptest! {
     }
 
     #[test]
+    /// Recover three constraints from one anchor to different sites on the cloud.
     fn fuzz_cdt_recovers_three_edge_fans(
         coordinates in prop::collection::vec((-100i32..100, -100i32..100), 5..16),
         anchor_selector in any::<u16>(),
@@ -198,6 +212,7 @@ proptest! {
     }
 
     #[test]
+    /// Clip a six-site orthogonal L and check candidate accounting, input edge facts and triangle indices.
     fn fuzz_exact_earcut_l_shapes_keep_index_topology(
         x in -100i32..100,
         y in -100i32..100,
@@ -253,6 +268,7 @@ proptest! {
     }
 
     #[test]
+    /// Check every selected side of an integer right triangle is retained as a mesh edge.
     fn fuzz_cdt_accepts_constraints_that_are_already_delaunay_edges(
         x in -100i32..100,
         y in -100i32..100,
@@ -290,6 +306,7 @@ proptest! {
     }
 
     #[test]
+    /// Require the prescribed rectangle diagonal through both constrained entry points.
     fn fuzz_cdt_recovers_opposite_rectangle_diagonal_by_flips(
         x in -100i32..100,
         y in -100i32..100,
@@ -341,6 +358,7 @@ proptest! {
     }
 
     #[test]
+    /// Check an interior point splits its authored side into both expected protected edges.
     fn fuzz_cdt_splits_constraint_through_existing_vertex(
         x in -100i32..100,
         y in -100i32..100,
@@ -382,6 +400,7 @@ proptest! {
     }
 
     #[test]
+    /// Intersect the two rectangle diagonals and check their shared midpoint and four protected edges.
     fn fuzz_cdt_splits_crossing_constraints_at_inserted_vertex(
         x in -100i32..100,
         y in -100i32..100,
@@ -407,6 +426,12 @@ proptest! {
             .unwrap();
         prop_assert_eq!(triangulation.constraints(), constraints.as_slice());
         prop_assert_eq!(triangulation.points().len(), 5);
+        let midpoint = &triangulation.points()[4];
+        for (coordinate, origin, span) in [(&midpoint.x, x, width), (&midpoint.y, y, height)] {
+            let expected = Rational::fraction(i64::from(2 * origin + span), 2).unwrap();
+            let order = hyperlimit::compare_reals(coordinate, &Real::from(expected), PredicatePolicy::STRICT);
+            prop_assert_eq!(order.value(), Some(std::cmp::Ordering::Equal));
+        }
         prop_assert_eq!(
             triangulation.constraint_edges(),
             &[
@@ -427,6 +452,7 @@ proptest! {
     }
 
     #[test]
+    /// Preserve all eight edges of disjoint rectangle cycles in the convex-hull triangulation.
     fn fuzz_cdt_recovers_separated_closed_cycles_as_general_pslg(
         x in -100i32..100,
         y in -100i32..100,
@@ -497,6 +523,7 @@ proptest! {
 
     #[test]
     #[cfg(feature = "nd")]
+    /// Exchange both diagonals of a rational rectangle in sequence and recover the original cell sets.
     fn fuzz_nd_bistellar_flip_round_trips_on_cospherical_rectangles(
         x in -50i32..50,
         y in -50i32..50,

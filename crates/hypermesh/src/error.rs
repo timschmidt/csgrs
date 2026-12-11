@@ -69,6 +69,13 @@ pub enum HypermeshError {
         /// Operation whose output size overflowed.
         operation: &'static str,
     },
+    /// A collection could not reserve its backing storage.
+    ReservationFailed {
+        /// Construction that requested the storage.
+        operation: &'static str,
+        /// Reservation failure reported by the collection, including size or allocator refusal.
+        source: std::collections::TryReserveError,
+    },
     /// A caller-selected collection limit was reached before completion.
     ResourceLimitExceeded {
         /// Counted resource; this does not imply a heap-byte or time bound.
@@ -170,6 +177,7 @@ pub enum HypermeshError {
 }
 
 impl fmt::Display for HypermeshError {
+    /// Describe the failed mesh operation, including the native cause when supplied.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TriangulationScalar(problem) => {
@@ -201,6 +209,9 @@ impl fmt::Display for HypermeshError {
                 f,
                 "Boolean output {output} contains the exterior cell and cannot become a finite triangle solid"
             ),
+            Self::ReservationFailed { operation, source } => {
+                write!(f, "{operation} could not reserve storage: {source}")
+            }
             Self::CapacityOverflow { operation } => {
                 write!(f, "{operation} output size exceeds addressable capacity")
             }
@@ -275,10 +286,11 @@ impl fmt::Display for HypermeshError {
 }
 
 impl Error for HypermeshError {
-    /// Return the originating scalar error for a failed triangulation coordinate.
+    /// Return the originating scalar or reservation failure when supplied.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::TriangulationScalar(problem) => Some(problem),
+            Self::ReservationFailed { source, .. } => Some(source),
             _ => None,
         }
     }

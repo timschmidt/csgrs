@@ -4409,18 +4409,22 @@ fn planar_point_segment_location(
 /// whose line has no name has its own.
 #[derive(Default)]
 struct FaceCollinearSets {
+    /// Map a known supporting line to the set shared by its constraints.
     named: Vec<(ArrangementLine, usize)>,
+    /// Sorted distinct source point IDs for each named or anonymous line.
     sets: Vec<Vec<u32>>,
 }
 
 impl FaceCollinearSets {
+    /// Reuse a named line or start a fresh set and insert the two endpoints.
     fn open(
         &mut self,
         line: Option<ArrangementLine>,
         endpoints: [u32; 2],
     ) -> HypermeshResult<usize> {
-        let overflow = || HypermeshError::CapacityOverflow {
+        let reservation_failed = |source| HypermeshError::ReservationFailed {
             operation: "face collinear point sets",
+            source,
         };
         let existing = line.and_then(|line| {
             self.named
@@ -4431,11 +4435,11 @@ impl FaceCollinearSets {
         let set = match existing {
             Some(set) => set,
             None => {
-                self.sets.try_reserve(1).map_err(|_| overflow())?;
+                self.sets.try_reserve(1).map_err(reservation_failed)?;
                 self.sets.push(Vec::new());
                 let set = self.sets.len() - 1;
                 if let Some(line) = line {
-                    self.named.try_reserve(1).map_err(|_| overflow())?;
+                    self.named.try_reserve(1).map_err(reservation_failed)?;
                     self.named.push((line, set));
                 }
                 set
@@ -4447,13 +4451,15 @@ impl FaceCollinearSets {
         Ok(set)
     }
 
+    /// Insert the source ID in sorted order, reserving only for a new membership.
     fn insert(&mut self, set: usize, point: u32) -> HypermeshResult<()> {
         let points = &mut self.sets[set];
         if let Err(index) = points.binary_search(&point) {
             points
                 .try_reserve(1)
-                .map_err(|_| HypermeshError::CapacityOverflow {
+                .map_err(|source| HypermeshError::ReservationFailed {
                     operation: "face collinear point sets",
+                    source,
                 })?;
             points.insert(index, point);
         }
@@ -4479,8 +4485,9 @@ impl FaceCollinearSets {
             indices.clear();
             indices
                 .try_reserve(set.len())
-                .map_err(|_| HypermeshError::CapacityOverflow {
+                .map_err(|source| HypermeshError::ReservationFailed {
                     operation: "face collinear point facts",
+                    source,
                 })?;
             for point in set {
                 indices.push(point_ids.binary_search(point).map_err(|_| {
@@ -4654,10 +4661,17 @@ fn lift_planar_point(
     })
 }
 
-/// Carry an unresolved predicate name or scalar construction cause across the planar
-/// triangulation boundary. Topology and availability errors supply arrangement diagnostics.
+/// Carry predicate names, scalar causes, count limits and reservation causes
+/// across the planar triangulation boundary. Input and topology errors supply
+/// the arrangement diagnostic.
 pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError {
     match error {
+        hypertri::Error::ReservationFailed { operation, source } => {
+            HypermeshError::ReservationFailed { operation, source }
+        }
+        hypertri::Error::CollinearLineCountOverflow => HypermeshError::CapacityOverflow {
+            operation: "collinear line count",
+        },
         hypertri::Error::EarcutCounterOverflow => HypermeshError::CapacityOverflow {
             operation: "earcut diagnostic count",
         },
@@ -5176,6 +5190,26 @@ mod tests {
     use crate::intersection::pairwise_intersections_by_polygon;
     use crate::test_support::approximate_convex_triangle;
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// Preserve the failed membership reservation and distinguish the line-count limit.
+    #[test]
+    fn collinear_fact_resource_failures_reach_surface_arrangement() {
+        let operation = "index collinear memberships";
+        let source = Vec::<usize>::new().try_reserve(usize::MAX).unwrap_err();
+        assert_eq!(
+            map_triangulation_error(hypertri::Error::ReservationFailed {
+                operation,
+                source: source.clone()
+            }),
+            HypermeshError::ReservationFailed { operation, source }
+        );
+        assert_eq!(
+            map_triangulation_error(hypertri::Error::CollinearLineCountOverflow),
+            HypermeshError::CapacityOverflow {
+                operation: "collinear line count"
+            }
+        );
+    }
 
     /// Report the exhausted Earcut counter as a capacity limit during arrangement.
     #[test]

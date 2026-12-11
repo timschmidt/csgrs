@@ -1,3 +1,7 @@
+//! Feature-combination tests for public polygon, constrained and arbitrary-dimensional
+//! triangulation APIs. The fixed examples exercise record access, error transport,
+//! validator reports and selected construction paths under explicit predicate policies.
+
 #![cfg(all(
     feature = "earcut",
     feature = "cdt",
@@ -17,22 +21,28 @@ use hypertri::{
     VertexD, VertexHandle,
 };
 
+/// Require decisions without using the approximate terminal.
 const STRICT: TriangulationContext = TriangulationContext::new(PredicatePolicy::STRICT);
+/// Allow the 512-bit terminal for runtime selection and binary64 intake tests.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Lift a planar integer pair to exact coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Lift an integer slice to an exact point of the same dimension.
 fn pd(values: &[i64]) -> PointD {
     PointD::new(values.iter().copied().map(Real::from).collect())
 }
 
+/// Return four counterclockwise vertices of the side-four square.
 fn square() -> Vec<Point2> {
     vec![p(0, 0), p(4, 0), p(4, 4), p(0, 4)]
 }
 
 #[test]
+/// Check error messages, sign reversal, ring ranges and polygon input facts and ownership.
 fn public_error_polygon_and_value_surfaces_are_executable() {
     assert_eq!(
         Error::PredicateUndecided { predicate: "probe" }.to_string(),
@@ -118,6 +128,7 @@ fn public_error_polygon_and_value_surfaces_are_executable() {
 }
 
 #[test]
+/// Exercise algorithm and quality choices on a square, empty input and a degenerate closed ring.
 fn runtime_selection_executes_borrowed_explicit_and_degenerate_paths() {
     let vertices = square();
     for options in [
@@ -171,6 +182,7 @@ fn runtime_selection_executes_borrowed_explicit_and_degenerate_paths() {
 }
 
 #[test]
+/// Round-trip the constrained square and its protected edges, then reject malformed meshes and constraints.
 fn cdt_records_and_validator_rejection_surfaces_are_covered() {
     let points = square();
     let triangles = vec![[0, 1, 2], [0, 2, 3]];
@@ -262,6 +274,7 @@ fn cdt_records_and_validator_rejection_surfaces_are_covered() {
 }
 
 #[test]
+/// Exercise nonfinite floating-point intake and invalid indices and self-edges at the constrained boundary.
 fn f64_boundary_validates_constraint_contracts_for_every_entrypoint() {
     let points = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
     assert!(hypertri::f64::delaunay(&APPROX, &[[f64::NAN, 0.0]]).is_err());
@@ -281,6 +294,8 @@ fn f64_boundary_validates_constraint_contracts_for_every_entrypoint() {
 }
 
 #[test]
+/// Build one finite triangle and inspect its combinatorial, manifold and geometric reports,
+/// including the boundary refusal and malformed cell and handle cases.
 fn nd_public_value_tds_and_report_surfaces_are_executable() {
     assert_eq!(VertexHandle::new(7).index(), 7);
     assert_eq!(CellHandle::new(5).index(), 5);
@@ -439,6 +454,8 @@ fn nd_public_value_tds_and_report_surfaces_are_executable() {
 }
 
 #[test]
+/// Reject malformed complexes and flip requests. Compare a legal cocircular flip with the
+/// Delaunay-blocking replacement on a noncircular quadrilateral.
 fn nd_complex_invalid_records_and_flip_reports_cover_contracts() {
     assert!(hypertri::nd::delaunay_complex(&STRICT, &[]).is_err());
     assert!(hypertri::nd::delaunay_complex(&STRICT, &[PointD::new(vec![])]).is_err());
@@ -565,6 +582,7 @@ fn nd_complex_invalid_records_and_flip_reports_cover_contracts() {
 }
 
 #[test]
+/// Check that an exact rational imported as a real still exposes its stored fraction.
 fn exact_rational_constructor_still_accepts_nontrivial_storage() {
     let expected = Rational::fraction(7, 13).unwrap();
     let value = Real::from(expected.clone());

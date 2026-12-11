@@ -61,7 +61,7 @@ typedef enum csgrs_status_t {
   CSGRS_STATUS_VALIDATION_FAILED = 4,
   /** A required native decision could not be certified. */
   CSGRS_STATUS_PREDICATE_UNDECIDED = 5,
-  /** A native operation reached a configured allowance. */
+  /** A native count or resource limit, cancellation, or a storage failure mapped to exhaustion. */
   CSGRS_STATUS_RESOURCE_EXHAUSTED = 6,
   /** The native path does not support the requested representation/operation. */
   CSGRS_STATUS_UNSUPPORTED = 7,
@@ -71,7 +71,7 @@ typedef enum csgrs_status_t {
   CSGRS_STATUS_UNBOUNDED = 9,
   /** Completed empty bounds query; the output AABB is untouched. */
   CSGRS_STATUS_NO_BOUNDS = 10,
-  /** Storage is unavailable without reaching a configured work allowance. */
+  /** The native diagnostic specifically identifies unavailable storage. */
   CSGRS_STATUS_RESOURCE_UNAVAILABLE = 11,
   /** An unwinding action panic was caught; this is not memory-safety recovery. */
   CSGRS_STATUS_PANIC = 255,
