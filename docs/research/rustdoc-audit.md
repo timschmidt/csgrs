@@ -50412,7 +50412,67 @@ with no separate attached prose. The two generated property tests retain their
 fixture descriptions in the test harness expansion. The file inventory now
 has 1,314 of 3,149 Rust paths without an exact ledger reference.
 
+### Hypertri allocation windows and scalar coverage (2026-12-11)
+
+Read `crates/hypertri/examples/allocation_profile.rs`, its release launcher
+`crates/hypertri/scripts/allocation_profile.sh`, the composite Criterion
+workload in `crates/hypertri/benches/representations.rs`, the integration
+fixtures in `crates/hypertri/tests/real_representations.rs`, and the four
+configurations in `crates/hypertri/scripts/representation_coverage.sh`.
+The benchmark times five complete calls together. The allocator reports each
+operation separately, including destruction of the result. The scalar is an
+input translation, so coordinates constructed from it can have different
+representations. Both use the terminal-permitting policy. The allocation report counts
+qualified measured calls. The composite timing row aggregates five outcomes
+without separate receipts.
+
+At `6c321b475`, releasing a 96-byte block allocated before the window and
+then requesting 64 bytes reported +64 instead of −32. The old live balance
+clamped the free at zero. The allocator now records signed deltas and the
+greatest rise above the initial balance. The test drives real allocation,
+deallocation and resize hooks on an independent instance. After growing the
+64-byte block to 192, shrinking it to 24 and freeing it, it checks the peak
+of 96, the final −96 balance and the full 280 bytes of request traffic. The
+example test is registered for the ordinary feature-enabled test suite.
+The hooks use 64-bit counters. Interpreting a row requires a nonoverlapping
+window and quiescent workers at its boundaries. Requested sizes do not
+measure resident pages or internal storage used by the system allocator.
+
+The profiler, benchmark and integration tests now consume Hyperreal’s
+existing shared recipes. Read `crates/hypertri/fuzz/fuzz_targets/hyperreal_representations.rs`
+and moved its finite corpus to those same recipes. Its 22 original translations
+keep their order and kind checks. The fuzzer also tests sine, cosine, an
+identity residual and a recursive scalar recipe with one to eight operations.
+A seed rotates the y translation and sets the dimensions of the planar and
+tetrahedral fixtures. The Serde test checks each produced wire tag and
+matches the decoder’s entire variant list to the recipe list. The earlier
+substring checks could pass with an extra decoder variant. The policy
+fixture now requires the actual undecided error for strict Earcut and the
+terminal receipt for the successful qualified result.
+
+The release run completed all 110 combinations at eight measured calls per
+row. All 880 measured calls returned certified outcomes. The largest peak
+above a starting balance was 38,162 requested bytes. Eighteen rows ended
+above their starting balance, with a maximum net increase of 4,536 bytes.
+A separate regression supplies a qualified warm-up and mixed measured
+receipts to verify the nonzero terminal count independently of these inputs.
+
+All 236 Hypertri all-feature tests and doctests passed, along with the four
+cache configurations, the runtime configuration without an executor, 22
+Criterion smoke cases and two fixed-input fuzz replays. Clippy passed on
+the affected native and fuzz targets. Private Rustdoc built for the example
+and fuzz target. Private JSON for the benchmark, example and integration
+test contained attached prose on 6, 35 and 15 named records in their
+respective source files. The test inventory used copies retaining test
+functions as ordinary items so Rustdoc could emit them. The fuzz source
+contained 20 documented named records and two generated members without
+separate prose (derived `clone` and `fmt`). Across the repository, 1,310 of
+3,149 Rust paths still lack an exact ledger reference.
+
 ## Next work
+
+Check the Hyperlimit and Hyperlattice allocation profilers for the same
+clamping when a measured window releases storage allocated before it began.
 
 Check other validation paths for nonadjacent intersections and coincident
 sites in manually assembled triangulations. Trace the rational coordinate

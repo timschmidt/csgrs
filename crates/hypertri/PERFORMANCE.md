@@ -61,9 +61,18 @@ ranged from 29.05 µs for the exact-rational `One` class to 5.63 ms for
 `TanPi`; the slowest classes identify symbolic reduction work for investigation
 without weakening predicate policy.
 
-`examples/allocation_profile.rs` warms fixtures before measurement and records
-allocations, allocated bytes, reallocations, peak live bytes, and end-of-epoch
-live deltas for 22 classes by five operations. In an eight-iteration run,
+`examples/allocation_profile.rs` runs each fixture once before counting.
+Each row gives allocation, deallocation and reallocation calls per operation.
+Requested byte traffic includes the full replacement size on resize. Peak and
+end live deltas cover the whole row, relative to its starting balance. Freeing
+a block from before the row reduces that balance. The end reading includes
+destruction of the final result and may also reflect changes to shared caches.
+The terminal-call count excludes the warm-up and counts one for each measured
+result carrying `Approximate512Consumed`.
+
+A historical eight-iteration run used a counter that clamped negative live
+balances to zero. Its traffic measurements used the same full-size convention.
+In that run,
 crossing CDT ranged from 12,349 bytes/op for `One` to 1,537,097 bytes/op for
 `TanPi`; the largest per-row counting-allocator peak was 43,152 bytes. An
 independent one-pass Valgrind Massif profile peaked at 169,744 total heap bytes.

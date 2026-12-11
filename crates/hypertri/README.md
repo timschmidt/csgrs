@@ -303,9 +303,12 @@ scripts/coverage.sh
 ```
 
 The fuzz corpus covers the same finite classes plus variable-depth opaque
-expression DAGs. Allocation profiling excludes fixture construction and
-first-use cache materialization, then reports allocations, bytes, and peak live
-bytes for five topology operations per certificate class:
+expression DAGs. The allocation profiler measures five operations per scalar
+recipe. Each row begins after fixture setup and one warm-up and includes
+dropping every measured result. The live-byte columns give peak growth and signed
+net change in requested heap bytes relative to the start of that row. Later
+cache activity contributes to both figures. The terminal-call count records how
+many measured results consumed approximate evidence.
 
 ```sh
 cargo check --manifest-path fuzz/Cargo.toml --bins

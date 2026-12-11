@@ -2,23 +2,37 @@
 
 #![no_main]
 
-use hyperreal::{Rational, Real, StructuralKind};
+/// Shared finite translations with their expected public structural categories.
+#[path = "../../../hyperreal/tests/support/representations.rs"]
+mod representations;
+use representations::fraction as rational;
+
+use hyperreal::{Real, StructuralKind};
 use hypertri::{
     Constraint, Point2, PointD, PolygonInput, PredicatePolicy, TriangulationContext,
     TriangulationOptions,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Use the terminal-permitting policy for both construction and topology validation.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// The first seven input bytes. Missing positions default to zero.
 #[derive(Clone, Copy, Debug)]
 struct Input {
+    /// Sets the rectangle width from 3 through 31.
     width: u8,
+    /// Sets the rectangle height from 3 through 31.
     height: u8,
+    /// Selects a strictly interior integer x offset.
     interior_x: u8,
+    /// Selects a strictly interior integer y offset.
     interior_y: u8,
+    /// Rotates the y translation relative to the x translation in the combined corpus.
     representation_stride: u8,
+    /// Selects between one and eight steps in the recursive scalar recipe.
     graph_depth: u8,
+    /// Selects the first operation in the cyclic six-operation graph sequence.
     graph_opcode: u8,
 }
 
@@ -57,12 +71,14 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
+/// Clip the translated rectangle and check two complete triangles in the original index space.
 fn exercise_earcut(tx: &Real, ty: &Real, width: i64, height: i64) {
     let vertices = rectangle(tx, ty, width, height);
     let outcome = hypertri::earcut(&APPROX, &vertices, &[]).expect("translated rectangle earcut");
     assert_triangle_indices(&outcome.value, vertices.len(), 2);
 }
 
+/// Require four triangles on a rectangle with one interior site in both insertion schedules, then validate each result.
 fn exercise_delaunay(
     tx: &Real,
     ty: &Real,
@@ -91,6 +107,7 @@ fn exercise_delaunay(
     }
 }
 
+/// Cross the rectangle diagonals and require a fifth site, four protected subsegments and legal unprotected edges.
 fn exercise_crossing_constraint_cdt(tx: &Real, ty: &Real, width: i64, height: i64) {
     let points = vec![
         point(tx, ty, 0, 0),
@@ -112,6 +129,7 @@ fn exercise_crossing_constraint_cdt(tx: &Real, ty: &Real, width: i64, height: i6
         .expect("valid translated constrained Delaunay edges");
 }
 
+/// Validate a 3D Delaunay complex on the four translated tetrahedron vertices and their barycenter.
 fn exercise_nd_delaunay(tx: &Real, ty: &Real, width: i64, height: i64) {
     let tz = tx + ty;
     let point_d = |x, y, z| {
@@ -143,6 +161,7 @@ fn exercise_nd_delaunay(tx: &Real, ty: &Real, width: i64, height: i64) {
         .expect("valid translated exact N-D topology");
 }
 
+/// Check the two triangles selected by default runtime dispatch for a hole-free rectangle.
 fn exercise_runtime_selection(tx: &Real, ty: &Real, width: i64, height: i64) {
     let input = PolygonInput::new(rectangle(tx, ty, width, height), Vec::new());
     let outcome = hypertri::triangulate_polygon(&APPROX, &input, TriangulationOptions::default())
@@ -150,6 +169,7 @@ fn exercise_runtime_selection(tx: &Real, ty: &Real, width: i64, height: i64) {
     assert_triangle_indices(&outcome.value, input.vertices().len(), 2);
 }
 
+/// Construct counterclockwise corners at positive integer width and height from the translated origin.
 fn rectangle(tx: &Real, ty: &Real, width: i64, height: i64) -> Vec<Point2> {
     vec![
         point(tx, ty, 0, 0),
@@ -159,14 +179,12 @@ fn rectangle(tx: &Real, ty: &Real, width: i64, height: i64) -> Vec<Point2> {
     ]
 }
 
+/// Add integer coordinates to independent exact scalar translations.
 fn point(tx: &Real, ty: &Real, x: i64, y: i64) -> Point2 {
     Point2::new(tx + Real::from(x), ty + Real::from(y))
 }
 
-fn rational(numerator: i64, denominator: u64) -> Real {
-    Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
-}
-
+/// Check the flat triple count, source index bounds and three distinct indices per face.
 fn assert_triangle_indices(indices: &[usize], vertex_count: usize, expected_triangles: usize) {
     assert_eq!(indices.len(), expected_triangles * 3);
     for triangle in indices.as_chunks::<3>().0 {
@@ -177,77 +195,25 @@ fn assert_triangle_indices(indices: &[usize], vertex_count: usize, expected_tria
     }
 }
 
+/// Rebuild and validate all 22 finite recipes in the same order as the timing and allocation fixtures.
 fn representative_values() -> Vec<Real> {
-    let pi = Real::pi();
-    let e = Real::e();
-    let pi_squared = &pi * &pi;
-    let sqrt_two = Real::from(2).sqrt().expect("positive radicand");
-    let ln_two = Real::from(2).ln().expect("positive logarithm input");
-    let ln_three = Real::from(3).ln().expect("positive logarithm input");
-    let values = vec![
-        rational(3, 2),
-        pi.clone(),
-        pi_squared.clone(),
-        pi.clone().inverse().expect("pi is nonzero"),
-        &pi * &e,
-        (&e / &pi).expect("pi is nonzero"),
-        &pi * &sqrt_two,
-        &pi_squared * &e,
-        &pi - Real::from(3),
-        &(&pi_squared * &e) * &sqrt_two,
-        sqrt_two,
-        Real::from(2).exp().expect("finite exponential"),
-        ln_three.clone(),
-        (Real::from(2) * &e).ln().expect("positive logarithm input"),
-        &ln_two * &ln_three,
-        Real::from(2).log10().expect("positive logarithm input"),
-        Real::from(3).log2().expect("positive logarithm input"),
-        rational(1, 7)
-            .exp10()
-            .expect("finite rational base-ten power"),
-        rational(1, 7)
-            .exp2()
-            .expect("finite rational base-two power"),
-        rational(1, 5).sin_pi(),
-        rational(1, 5)
-            .tan_pi()
-            .expect("one fifth of a turn is not a tangent pole"),
-        Real::one().sin(),
-    ];
-    assert_eq!(values.len(), 22, "update the private Real class corpus");
-    assert_eq!(
-        values
-            .iter()
-            .map(|value| value.detailed_facts().symbolic.kind)
-            .collect::<Vec<_>>(),
-        vec![
-            StructuralKind::ExactRational,
-            StructuralKind::PiLike,
-            StructuralKind::PiLike,
-            StructuralKind::PiLike,
-            StructuralKind::ExpLike,
-            StructuralKind::ExpLike,
-            StructuralKind::SqrtLike,
-            StructuralKind::ProductConstant,
-            StructuralKind::ProductConstant,
-            StructuralKind::ProductConstant,
-            StructuralKind::SqrtLike,
-            StructuralKind::ExpLike,
-            StructuralKind::LogLike,
-            StructuralKind::LogLike,
-            StructuralKind::LogLike,
-            StructuralKind::LogLike,
-            StructuralKind::LogLike,
-            StructuralKind::ExpLike,
-            StructuralKind::ExpLike,
-            StructuralKind::TrigExact,
-            StructuralKind::TrigExact,
-            StructuralKind::ComputableOpaque,
-        ]
-    );
-    values
+    let cases = representations::optimized_certificate_representatives();
+    assert_eq!(cases.len(), 22, "update the private Real class corpus");
+    cases
+        .into_iter()
+        .map(|case| {
+            assert_eq!(
+                case.value.detailed_facts().symbolic.kind,
+                case.public_kind,
+                "{}",
+                case.certificate
+            );
+            case.value
+        })
+        .collect()
 }
 
+/// Return sine, cosine, their Pythagorean identity residual and a bounded-depth recursive expression. The opaque tag describes storage, including for the exact zero residual.
 fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();

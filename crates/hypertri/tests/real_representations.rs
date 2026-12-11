@@ -1,158 +1,27 @@
-//! Exhaustive Hyperreal representation coverage at Hypertri's public boundary.
+//! Exercise Hypertri with translations from Hyperreal’s finite certificate inventory.
 //!
 //! Hyperreal exposes eight public structural kinds, but its optimized scalar
 //! representation currently has 22 finite certificate classes. These tests
 //! retain one constructor for every class and deliberately fail when that
 //! inventory changes without a corresponding triangulation fixture.
 
+/// Construct an opaque identity that reaches the policy terminal.
 #[path = "../src/test_uncertainty.rs"]
 mod test_uncertainty;
 
-use hyperreal::{Rational, Real, StructuralKind};
+use hyperreal::{Real, StructuralKind};
+/// Hyperreal's canonical positive scalar recipes and expected structural categories.
+#[path = "../../hyperreal/tests/support/representations.rs"]
+mod representations;
 use hypertri::{Point2, PredicatePolicy, TriangulationContext};
+use representations::optimized_certificate_representatives as representation_cases;
 
+/// Require certified decisions for the opaque-boundary control.
 const STRICT: TriangulationContext = TriangulationContext::new(PredicatePolicy::STRICT);
+/// Permit terminal decisions for representation and topology fixtures.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
-#[derive(Clone)]
-struct RepresentationCase {
-    certificate: &'static str,
-    public_kind: StructuralKind,
-    value: Real,
-}
-
-fn fraction(numerator: i64, denominator: u64) -> Real {
-    Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
-}
-
-fn representation_cases() -> Vec<RepresentationCase> {
-    let pi = Real::pi();
-    let e = Real::e();
-    let pi_squared = &pi * &pi;
-    let sqrt_two = Real::from(2).sqrt().expect("positive radicand");
-    let ln_two = Real::from(2).ln().expect("positive logarithm input");
-    let ln_three = Real::from(3).ln().expect("positive logarithm input");
-
-    vec![
-        RepresentationCase {
-            certificate: "One",
-            public_kind: StructuralKind::ExactRational,
-            value: fraction(3, 2),
-        },
-        RepresentationCase {
-            certificate: "Pi",
-            public_kind: StructuralKind::PiLike,
-            value: pi.clone(),
-        },
-        RepresentationCase {
-            certificate: "PiPow",
-            public_kind: StructuralKind::PiLike,
-            value: pi_squared.clone(),
-        },
-        RepresentationCase {
-            certificate: "PiInv",
-            public_kind: StructuralKind::PiLike,
-            value: pi.clone().inverse().expect("pi is nonzero"),
-        },
-        RepresentationCase {
-            certificate: "PiExp",
-            public_kind: StructuralKind::ExpLike,
-            value: &pi * &e,
-        },
-        RepresentationCase {
-            certificate: "PiInvExp",
-            public_kind: StructuralKind::ExpLike,
-            value: (&e / &pi).expect("pi is nonzero"),
-        },
-        RepresentationCase {
-            certificate: "PiSqrt",
-            public_kind: StructuralKind::SqrtLike,
-            value: &pi * &sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "ConstProduct",
-            public_kind: StructuralKind::ProductConstant,
-            value: &pi_squared * &e,
-        },
-        RepresentationCase {
-            certificate: "ConstOffset",
-            public_kind: StructuralKind::ProductConstant,
-            value: &pi - Real::from(3),
-        },
-        RepresentationCase {
-            certificate: "ConstProductSqrt",
-            public_kind: StructuralKind::ProductConstant,
-            value: &(&pi_squared * &e) * &sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "Sqrt",
-            public_kind: StructuralKind::SqrtLike,
-            value: sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "Exp",
-            public_kind: StructuralKind::ExpLike,
-            value: Real::from(2).exp().expect("finite exponential"),
-        },
-        RepresentationCase {
-            certificate: "Ln",
-            public_kind: StructuralKind::LogLike,
-            value: ln_three.clone(),
-        },
-        RepresentationCase {
-            certificate: "LnAffine",
-            public_kind: StructuralKind::LogLike,
-            value: (Real::from(2) * &e).ln().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "LnProduct",
-            public_kind: StructuralKind::LogLike,
-            value: &ln_two * &ln_three,
-        },
-        RepresentationCase {
-            certificate: "Log10",
-            public_kind: StructuralKind::LogLike,
-            value: Real::from(2).log10().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "Log2",
-            public_kind: StructuralKind::LogLike,
-            value: Real::from(3).log2().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "Pow10",
-            public_kind: StructuralKind::ExpLike,
-            value: fraction(1, 7)
-                .exp10()
-                .expect("finite rational base-ten power"),
-        },
-        RepresentationCase {
-            certificate: "Pow2",
-            public_kind: StructuralKind::ExpLike,
-            value: fraction(1, 7)
-                .exp2()
-                .expect("finite rational base-two power"),
-        },
-        RepresentationCase {
-            certificate: "SinPi",
-            public_kind: StructuralKind::TrigExact,
-            value: fraction(1, 5).sin_pi(),
-        },
-        RepresentationCase {
-            certificate: "TanPi",
-            public_kind: StructuralKind::TrigExact,
-            value: fraction(1, 5)
-                .tan_pi()
-                .expect("one fifth of a turn is not a tangent pole"),
-        },
-        RepresentationCase {
-            certificate: "Irrational",
-            public_kind: StructuralKind::ComputableOpaque,
-            value: Real::one().sin(),
-        },
-    ]
-}
-
+/// Index all public categories in the coverage bitmap, requiring an explicit slot for every variant.
 fn structural_kind_index(kind: StructuralKind) -> usize {
     match kind {
         StructuralKind::ExactRational => 0,
@@ -167,11 +36,13 @@ fn structural_kind_index(kind: StructuralKind) -> usize {
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt", feature = "runtime-select"))]
+/// Preserve independent symbolic translations of an integer planar site.
 fn translated_point(tx: &Real, ty: &Real, x: i64, y: i64) -> Point2 {
     Point2::new(tx + Real::from(x), ty + Real::from(y))
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt", feature = "runtime-select"))]
+/// Build the four vertices of a side-four square in counterclockwise order.
 fn translated_square(tx: &Real, ty: &Real) -> Vec<Point2> {
     vec![
         translated_point(tx, ty, 0, 0),
@@ -182,6 +53,7 @@ fn translated_square(tx: &Real, ty: &Real) -> Vec<Point2> {
 }
 
 #[cfg(any(feature = "earcut", all(feature = "runtime-select", feature = "cdt")))]
+/// Check triangle count, source index bounds and distinct indices within each triple.
 fn assert_triangle_indices(indices: &[usize], vertex_count: usize, expected_triangles: usize) {
     assert_eq!(indices.len(), expected_triangles * 3);
     for triangle in indices.as_chunks::<3>().0 {
@@ -193,6 +65,7 @@ fn assert_triangle_indices(indices: &[usize], vertex_count: usize, expected_tria
 }
 
 #[test]
+/// Require 22 scalar recipes and exercise each expected public structural category.
 fn finite_real_certificate_inventory_is_current() {
     let cases = representation_cases();
     assert_eq!(
@@ -216,6 +89,7 @@ fn finite_real_certificate_inventory_is_current() {
 
 #[cfg(feature = "earcut")]
 #[test]
+/// Check Earcut indices and emitted-triangle counts for the square at each scalar translation.
 fn every_real_certificate_crosses_earcut_and_diagnostics() {
     for case in representation_cases() {
         let vertices = translated_square(&case.value, &case.value);
@@ -233,6 +107,7 @@ fn every_real_certificate_crosses_earcut_and_diagnostics() {
 
 #[cfg(feature = "cdt")]
 #[test]
+/// Validate ordinary and spatial triangulations, protected hull diagonals and a crossing with an inserted site.
 fn every_real_certificate_crosses_delaunay_and_cdt_surfaces() {
     use hypertri::Constraint;
 
@@ -305,6 +180,7 @@ fn every_real_certificate_crosses_delaunay_and_cdt_surfaces() {
 
 #[cfg(feature = "nd")]
 #[test]
+/// Construct and validate a three-dimensional complex for five translated sites per recipe.
 fn every_real_certificate_crosses_nd_delaunay_and_validation() {
     use hypertri::PointD;
 
@@ -338,6 +214,7 @@ fn every_real_certificate_crosses_nd_delaunay_and_validation() {
 
 #[cfg(all(feature = "runtime-select", any(feature = "earcut", feature = "cdt")))]
 #[test]
+/// Compare plain and reported runtime triangles, retained input facts and malformed hole admission.
 fn every_real_certificate_crosses_runtime_selection() {
     use hypertri::{PolygonInput, TriangulationOptions};
 
@@ -372,6 +249,7 @@ fn every_real_certificate_crosses_runtime_selection() {
     not(any(feature = "earcut", feature = "cdt"))
 ))]
 #[test]
+/// Check the unsupported-algorithm error from all three runtime forms when neither executor is built.
 fn every_real_certificate_reaches_runtime_selection_without_an_executor() {
     use hypertri::{Error, PolygonInput, TriangulationOptions};
 
@@ -415,6 +293,7 @@ fn every_real_certificate_reaches_runtime_selection_without_an_executor() {
 
 #[cfg(all(feature = "earcut", feature = "cdt"))]
 #[test]
+/// Exercise independent x and y translations in all 484 combinations through Earcut and Delaunay.
 fn every_ordered_pair_of_real_certificates_crosses_planar_topology() {
     let cases = representation_cases();
     let mut exercised = 0;
@@ -447,8 +326,10 @@ fn every_ordered_pair_of_real_certificates_crosses_planar_topology() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Check each exact wire tag, the restored public kind, and the entire decoder tag inventory.
 fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
-    for case in representation_cases() {
+    let cases = representation_cases();
+    for case in &cases {
         let json: serde_json::Value =
             serde_json::from_str(&case.value.to_json()).expect("valid serialized Real");
         let class = json
@@ -476,45 +357,28 @@ fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
         );
     }
 
-    let error = serde_json::from_value::<Real>(serde_json::json!({
-        "rational": Rational::one(),
-        "class": "__hypertri_real_class_probe__",
-        "computable": null
-    }))
-    .expect_err("an unknown private Real class must be rejected")
-    .to_string();
-    for expected in [
-        "One",
-        "Pi",
-        "PiPow",
-        "PiInv",
-        "PiExp",
-        "PiInvExp",
-        "PiSqrt",
-        "ConstProduct",
-        "ConstOffset",
-        "ConstProductSqrt",
-        "Sqrt",
-        "Exp",
-        "Ln",
-        "LnAffine",
-        "LnProduct",
-        "Log10",
-        "Log2",
-        "Pow10",
-        "Pow2",
-        "SinPi",
-        "TanPi",
-        "Irrational",
-    ] {
-        assert!(
-            error.contains(expected),
-            "serde inventory omitted {expected}: {error}"
-        );
-    }
+    // An unrecognized tag makes Serde report the complete list, including new
+    // classes that have no fixture yet. Compare whole names in either order.
+    let mut probe: serde_json::Value = serde_json::from_str(&Real::one().to_json()).unwrap();
+    probe["class"] = "__hypertri_real_class_probe__".into();
+    let error = serde_json::from_value::<Real>(probe)
+        .unwrap_err()
+        .to_string();
+    let (_, inventory) = error
+        .split_once("expected one of ")
+        .expect("Serde class inventory");
+    let mut reported: Vec<_> = inventory.split(", ").collect();
+    let mut expected: Vec<_> = cases
+        .iter()
+        .map(|case| format!("`{}`", case.certificate))
+        .collect();
+    reported.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(reported, expected, "private Real class inventory drifted");
 }
 
 #[test]
+/// Require the qualified closure comparison for a repeated symbolic endpoint.
 fn unresolved_opaque_terminal_form_still_crosses_policy_boundary() {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -533,12 +397,16 @@ fn unresolved_opaque_terminal_form_still_crosses_policy_boundary() {
 
     #[cfg(feature = "earcut")]
     {
-        assert!(hypertri::earcut(&STRICT, &vertices, &[]).is_err());
-        assert_triangle_indices(
-            &hypertri::earcut(&APPROX, &vertices, &[]).unwrap().value,
-            vertices.len(),
-            2,
+        assert!(matches!(
+            hypertri::earcut(&STRICT, &vertices, &[]),
+            Err(hypertri::Error::PredicateUndecided { .. })
+        ));
+        let outcome = hypertri::earcut(&APPROX, &vertices, &[]).unwrap();
+        assert_eq!(
+            outcome.certainty,
+            hypertri::TriangulationCertainty::Approximate512Consumed
         );
+        assert_triangle_indices(&outcome.value, vertices.len(), 2);
     }
 
     #[cfg(not(feature = "earcut"))]

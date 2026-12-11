@@ -96,6 +96,7 @@ required-features = ["all-algorithms", "runtime-select"]
 
 [[example]]
 name = "allocation_profile"
+test = true
 required-features = ["all-algorithms", "runtime-select"]
 
 [[example]]
