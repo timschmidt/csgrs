@@ -5,9 +5,9 @@ mod exact_sign_cache_tests {
     use std::sync::Barrier;
 
     #[test]
-    /// Across the metadata corpus, publish Unknown after a certificate and preserve every field.
-    /// The full corpus has 90 cases total: three signs, three bound states, two presence
-    /// flags and five demand hints. This checks field preservation, not value evaluation.
+    /// Try both unresolved publications after a certificate and preserve every field.
+    /// Three signs, three bound states, two presence flags and five demand hints
+    /// give 90 metadata states. Each is checked after both Unknown and Invalid.
     fn unresolved_publications_preserve_certified_signs_and_other_facts() {
         for sign in [Sign::Minus, Sign::NoSign, Sign::Plus] {
             let certified = ExactSignCache::Valid(sign);
@@ -28,10 +28,12 @@ mod exact_sign_cache_tests {
                 for inverse in [false, true] {
                     for demand in [i16::MIN, -512, 0, 512, i16::MAX] {
                         let facts = AtomicFacts::new(bound, certified, inverse, demand);
-                        assert_eq!(facts.replace_exact_sign(ExactSignCache::Unknown), certified);
-                        assert_eq!(facts.snapshot(), (bound, certified));
-                        assert_eq!(facts.linear_demand(), demand);
-                        assert_eq!(facts.contains_inverse_trig_or_pi(), Some(inverse));
+                        for unresolved in [ExactSignCache::Unknown, ExactSignCache::Invalid] {
+                            assert_eq!(facts.replace_exact_sign(unresolved), certified);
+                            assert_eq!(facts.snapshot(), (bound, certified));
+                            assert_eq!(facts.linear_demand(), demand);
+                            assert_eq!(facts.contains_inverse_trig_or_pi(), Some(inverse));
+                        }
                     }
                 }
             }

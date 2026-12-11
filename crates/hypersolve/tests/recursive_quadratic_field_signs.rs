@@ -394,6 +394,74 @@ fn hidden_zero_extension_values_sign_their_nonzero_neighbours() {
     }
 }
 
+/// Nonvanishing does not authorize a sign after a work refusal. The retained
+/// tuple and a caller-supplied isolator must both remain usable on retry.
+#[test]
+fn nonzero_certificates_preserve_refinement_denial() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+    };
+    let refused = Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    for supplied in [false, true] {
+        let field = cube_field(&[real(1)], &[real(1)]);
+        let sources = [cube_root_two()];
+        let c = cube(&field);
+        let query = |value: &RecursiveQuadraticValue| {
+            if supplied {
+                value.sign_with_nonzero_certificate_over_source_box(&sources)
+            } else {
+                value.sign_with_nonzero_certificate()
+            }
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(query(&c).unwrap(), refused);
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+
+        // The original isolator (1, 2) already proves c positive. Only the
+        // retained path requests bisections before inspecting its first enclosure.
+        let cold = with_budget(WorkBudget::ZERO, || {
+            let result = query(&c).unwrap();
+            if !supplied {
+                assert_eq!(result, refused);
+            }
+            result
+        });
+        if supplied {
+            assert_eq!(
+                cold.result.unwrap(),
+                Classification::Decided(RealSign::Positive)
+            );
+        } else {
+            assert_eq!(cold.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        }
+
+        // 2 < (63/50)³, so the selected difference is strictly negative.
+        let value = c
+            .subtract(&field.constant(fraction(63, 50)).unwrap())
+            .unwrap();
+        let denied = with_budget(
+            WorkBudget {
+                refinements: 1,
+                promotions: 0,
+            },
+            || {
+                assert_eq!(query(&value).unwrap(), refused);
+            },
+        );
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(denied.usage.refinements, 1);
+        assert_sign(query(&value), RealSign::Negative);
+        let token = CancellationToken::new();
+        token.cancel();
+        let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert_eq!(query(&value).unwrap(), refused);
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    }
+}
+
 /// Compare c with 63/50 using independent nonvanishing, including fallback after invalid source status.
 #[test]
 fn nonzero_certificates_refine_until_separation() {
@@ -728,6 +796,44 @@ fn projected_zero_fallback_declines_a_nonzero_norm_and_decides_a_hidden_zero() {
     let zero = int_value(&quadratic_base(2, 8), [0, 2, -1, 0]);
     assert_sign(
         zero.sign_with_projected_zero_fallback(&policy),
+        RealSign::Zero,
+    );
+}
+
+/// Cancelling during either component of −c + √(c²) stops the sheet replay
+/// even if the callback returns a sign. A fresh scope can reuse the zero norm.
+#[test]
+fn projected_zero_replay_observes_component_cancellation() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let policy = TestContext::strict();
+    let (_, zero) = hidden_extension_zero();
+    let sources = [cube_root_two()];
+    for stop in 1..=2 {
+        let token = CancellationToken::new();
+        let mut calls = 0;
+        let outcome = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let sign = zero
+                .sign_at_projected_zero(&sources, &policy, &mut |value| {
+                    let proved = value.sign(&policy)?;
+                    calls += 1;
+                    if calls == stop {
+                        token.cancel();
+                    }
+                    Ok(proved)
+                })
+                .unwrap();
+            assert_eq!(
+                sign,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(calls, stop);
+        assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
+    }
+    assert_sign(
+        zero.sign_at_projected_zero(&sources, &policy, &mut |v| v.sign(&policy)),
         RealSign::Zero,
     );
 }

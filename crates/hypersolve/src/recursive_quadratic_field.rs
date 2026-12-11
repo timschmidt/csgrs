@@ -24,10 +24,30 @@ use crate::*;
 mod polynomial;
 /// Projective ratios over retained tower values and their denominator predicates.
 mod projective_scalar;
-pub use polynomial::{
-    compose_bivariate_homogeneous_polynomial, evaluate_bivariate_homogeneous_polynomial,
-};
+/// Substitute three polynomial coordinates in one selected field, retaining homogeneous factors.
+pub use polynomial::compose_bivariate_homogeneous_polynomial;
+/// Evaluate a homogeneous equation at three coordinates in the same selected field.
+pub use polynomial::evaluate_bivariate_homogeneous_polynomial;
+/// A field quotient whose use as a curve parameter requires a certified positive denominator.
 pub use projective_scalar::RecursiveQuadraticProjectiveScalar;
+
+/// Observe scoped exhaustion before invoking a proof and before using its result.
+fn with_sign_work<T, E>(
+    prove: impl FnOnce() -> Result<Classification<T>, E>,
+) -> Result<Classification<T>, E> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    let result = prove();
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    result
+}
 
 /// One exact coefficient field retained by recursively composed line/circle
 /// contacts.  The base is the existing dense selected-root/two-speed-radical
@@ -359,7 +379,9 @@ impl RecursiveQuadraticField {
 
     /// Builds a transient tower containing both fields. Shared ancestors are
     /// retained by identity; each divergent generator of `other` is appended
-    /// with its radicand embedded in the accumulating target field.
+    /// with its radicand embedded in the accumulating target field. A different
+    /// base handle gives decided absence. Generator comparison preserves resource
+    /// refusals and only reuses an existing generator after exact equality.
     #[track_caller]
     #[allow(clippy::type_complexity)]
     pub fn joined_with<C: SelectedAlgebraContext>(
@@ -430,17 +452,7 @@ impl RecursiveQuadraticField {
                 }
                 // An approximate equality may answer a terminal predicate, but
                 // cannot identify generators in a reusable exact field.
-                let sign = match policy.strict_predicate_pass(|| difference.sign(policy))? {
-                    Classification::Decided(sign) => sign,
-                    Classification::Uncertain(_) => {
-                        crate::decided!(
-                            policy.strict_predicate_pass(|| {
-                                difference.sign_with_projected_zero_fallback(policy)
-                            })?,
-                            Ok
-                        )
-                    }
-                };
+                let sign = crate::decided!(difference.generator_difference_sign(policy)?, Ok);
                 if sign == RealSign::Zero {
                     embeddings.push(RecursiveQuadraticExtensionEmbedding { source, target });
                     continue 'source_extensions;
@@ -1906,37 +1918,29 @@ impl RecursiveQuadraticValue {
     /// Given independent proof of nonvanishing, double the source refinement count
     /// from 64 until an interval certifies the sign. Coefficient precision is capped
     /// at the representable bit count. An unavailable enclosure or step-count
-    /// overflow gives `Unsupported`.
+    /// overflow gives `Unsupported`. A refused work charge or observed cancellation
+    /// terminates refinement with `BudgetExhausted`.
     pub fn sign_with_nonzero_certificate(
         &self,
     ) -> Result<Classification<RealSign>, FieldInvariantError> {
-        let mut refinement_steps = 64_usize;
-        loop {
-            let coefficient_bits = refinement_steps.min(i32::MAX as usize) as i32;
-            let Some(interval) =
-                self.interval_with_coefficient_precision(refinement_steps, Some(-coefficient_bits))
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            if let Some(sign) = dense_strict_interval_sign(&interval) {
-                return Ok(Classification::Decided(sign));
-            }
-            refinement_steps = match refinement_steps.checked_mul(2) {
-                Some(next) => next,
-                None => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-            };
-        }
+        let (base, _) = self.field().base_and_extension_path();
+        self.refine_nonzero_sign(64, false, |steps| base.source_box(steps))
     }
 
     /// Given independently established nonvanishing, refine the supplied source
     /// selections until the interval separates. A rank mismatch or unverified
     /// root falls back to the retained tuple. Step-count overflow gives `Unsupported`.
+    /// A refused charge or cancellation terminates the query with `BudgetExhausted`,
+    /// including when the last available box could separate the value.
     pub fn sign_with_nonzero_certificate_over_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
     ) -> Result<Classification<RealSign>, FieldInvariantError> {
+        if crate::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
         if !self.accepts_source_box(sources) {
             return self.sign_with_nonzero_certificate();
         }
@@ -1944,30 +1948,48 @@ impl RecursiveQuadraticValue {
             .iter()
             .map(RepresentedRootRefinement::new)
             .collect::<Vec<_>>();
-        let mut refinement_steps = 0_usize;
-        loop {
-            let refined = refinements
+        self.refine_nonzero_sign(0, true, |steps| {
+            refinements
                 .iter_mut()
-                .map(|refinement| refinement.refine_to(refinement_steps).clone())
-                .collect::<Vec<_>>();
-            let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
-            if let Some(sign) = self
-                .interval_on_admitted_sources(&refined, Some(-coefficient_bits), true)
-                .as_ref()
-                .and_then(dense_strict_interval_sign)
-            {
+                .map(|root| root.refine_to(steps).clone())
+                .collect()
+        })
+    }
+
+    /// Separate an independently certified nonzero value on successively finer boxes.
+    /// A supplied isolator can become usable after further refinement and admits full
+    /// scalar witnesses. A missing enclosure on the retained path ends that query.
+    fn refine_nonzero_sign(
+        &self,
+        mut steps: usize,
+        supplied_box: bool,
+        mut source_box: impl FnMut(usize) -> Vec<AlgebraicRootRepresentation>,
+    ) -> Result<Classification<RealSign>, FieldInvariantError> {
+        while crate::work_budget::exhaustion().is_none() {
+            let sources = source_box(steps);
+            if crate::work_budget::exhaustion().is_some() {
+                break;
+            }
+            let bits = steps.max(64).min(i32::MAX as usize) as i32;
+            let interval = self.interval_on_admitted_sources(&sources, Some(-bits), supplied_box);
+            let sign = interval.as_ref().and_then(dense_strict_interval_sign);
+            if crate::work_budget::exhaustion().is_some() {
+                break;
+            }
+            if let Some(sign) = sign {
                 return Ok(Classification::Decided(sign));
             }
-            refinement_steps = match refinement_steps {
-                0 => 2,
-                steps => match steps.checked_mul(2) {
-                    Some(next) => next,
-                    None => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    }
-                },
+            if interval.is_none() && !supplied_box {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            }
+            let Some(next) = steps.max(1).checked_mul(2) else {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
+            steps = next;
         }
+        Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ))
     }
 
     /// Decide the sign using stored and interval facts, exact scalar witnesses and
@@ -2121,30 +2143,50 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Decide generator equality in strict passes so only exact identities enter the
+    /// shared tower. A non-resource uncertainty permits the separate zero-norm proof.
+    fn generator_difference_sign<C: SelectedAlgebraContext>(
+        &self,
+        policy: &C,
+    ) -> Result<Classification<RealSign>, C::Error> {
+        match with_sign_work(|| policy.strict_predicate_pass(|| self.sign(policy)))? {
+            Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+                policy.strict_predicate_pass(|| self.sign_with_projected_zero_fallback(policy))
+            }
+            terminal => Ok(terminal),
+        }
+    }
+
     /// Completes an equality predicate after ordinary recursive signing could
     /// not distinguish overlapping intervals. The projected norm is used
     /// only as a zero certificate; authored-sheet selection is replayed down
     /// the retained positive-root tower, so a zero on an unrelated conjugate
-    /// cannot authorize equality.
+    /// cannot authorize equality. A resource refusal from a component ends sheet replay.
     #[track_caller]
     pub fn sign_with_projected_zero_fallback<C: SelectedAlgebraContext>(
         &self,
         policy: &C,
     ) -> Result<Classification<RealSign>, C::Error> {
-        let Some((base, projection)) =
-            recursive_quadratic_polynomial_projection(vec![self.clone()])
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(output_axis) = projection.dimensions().len().checked_sub(1) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(projection) = projection.remove_certified_independent_axis(
-            output_axis,
-            crate::PredicatePolicy::MAX_REFINEMENT_PRECISION,
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (base, projection) = crate::decided!(
+            with_sign_work(|| -> Result<_, C::Error> {
+                let Some((base, projection)) =
+                    recursive_quadratic_polynomial_projection(vec![self.clone()])
+                else {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                };
+                let Some(output_axis) = projection.dimensions().len().checked_sub(1) else {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                };
+                let Some(projection) = projection.remove_certified_independent_axis(
+                    output_axis,
+                    crate::PredicatePolicy::MAX_REFINEMENT_PRECISION,
+                ) else {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                };
+                Ok(Classification::Decided((base, projection)))
+            })?,
+            Ok
+        );
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
             let caller = std::panic::Location::caller();
@@ -2156,7 +2198,7 @@ impl RecursiveQuadraticValue {
                 policy.permits_approximate_512(),
             );
         }
-        match dense_polynomial_tuple_sign(&projection, &base.sources, policy)? {
+        match with_sign_work(|| dense_polynomial_tuple_sign(&projection, &base.sources, policy))? {
             Classification::Decided(RealSign::Zero) => {}
             Classification::Decided(RealSign::Negative | RealSign::Positive) => {
                 return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
@@ -2167,8 +2209,10 @@ impl RecursiveQuadraticValue {
         }
         let mut component_sign =
             |component: &RecursiveQuadraticValue| match component.sign(policy)? {
-                decided @ Classification::Decided(_) => Ok(decided),
-                Classification::Uncertain(_) => component.sign_with_projected_zero_fallback(policy),
+                Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+                    component.sign_with_projected_zero_fallback(policy)
+                }
+                terminal => Ok(terminal),
             };
         self.sign_at_admitted_projected_zero(&base.sources, policy, &mut component_sign)
     }
@@ -2179,7 +2223,8 @@ impl RecursiveQuadraticValue {
     /// conjugate sheet: component signs decide whether that zero belongs to
     /// the authored sheet, while the same certificate descends through the
     /// magnitude. A supplied tuple whose equality cannot be certified gives
-    /// `Unsupported` before any component query. Sheet replay reuses the norm proof.
+    /// `Unsupported` before any component query. Sheet replay reuses the norm proof
+    /// and checks for cancellation or a refused charge after each component callback.
     pub fn sign_at_projected_zero<C: SelectedAlgebraContext>(
         &self,
         sources: &[AlgebraicRootRepresentation],
@@ -2188,10 +2233,12 @@ impl RecursiveQuadraticValue {
             &RecursiveQuadraticValue,
         ) -> Result<Classification<RealSign>, C::Error>,
     ) -> Result<Classification<RealSign>, C::Error> {
-        if !self.accepts_source_box(sources) {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
-        self.sign_at_admitted_projected_zero(sources, policy, component_sign)
+        with_sign_work(|| {
+            if !self.accepts_source_box(sources) {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            }
+            self.sign_at_admitted_projected_zero(sources, policy, component_sign)
+        })
     }
 
     /// Replay the zero norm down the tower on the already checked source tuple.
@@ -2203,7 +2250,7 @@ impl RecursiveQuadraticValue {
             &RecursiveQuadraticValue,
         ) -> Result<Classification<RealSign>, C::Error>,
     ) -> Result<Classification<RealSign>, C::Error> {
-        match self.data.as_ref() {
+        with_sign_work(|| match self.data.as_ref() {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
             } => dense_two_positive_square_root_sum_sign_at_projected_zero(
@@ -2219,8 +2266,9 @@ impl RecursiveQuadraticValue {
                 radical,
                 ..
             } => {
-                let retained_sign = crate::decided!(component_sign(retained)?, Ok);
-                let radical_sign = crate::decided!(component_sign(radical)?, Ok);
+                let retained_sign =
+                    crate::decided!(with_sign_work(|| component_sign(retained))?, Ok);
+                let radical_sign = crate::decided!(with_sign_work(|| component_sign(radical))?, Ok);
                 match (retained_sign, radical_sign) {
                     (RealSign::Zero, sign) | (sign, RealSign::Zero) => {
                         return Ok(Classification::Decided(sign));
@@ -2259,7 +2307,7 @@ impl RecursiveQuadraticValue {
                     Classification::Uncertain(reason) => Classification::Uncertain(reason),
                 })
             }
-        }
+        })
     }
 }
 
@@ -2625,17 +2673,7 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
                 continue;
             };
             // Generator identity must remain exact under either query policy.
-            let sign = match policy.strict_predicate_pass(|| difference.sign(policy))? {
-                Classification::Decided(sign) => sign,
-                Classification::Uncertain(_) => {
-                    crate::decided!(
-                        policy.strict_predicate_pass(|| {
-                            difference.sign_with_projected_zero_fallback(policy)
-                        })?,
-                        Ok
-                    )
-                }
-            };
+            let sign = crate::decided!(difference.generator_difference_sign(policy)?, Ok);
             if sign == RealSign::Zero {
                 embedding
                     .extensions

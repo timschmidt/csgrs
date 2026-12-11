@@ -1200,15 +1200,15 @@ fn radical_sign_components_keep_resource_refusals_on_either_term() {
     );
 }
 
-/// The enclosure proves 5 + (α³ − 2)t positive for α and t in (1,2).
-/// Trimming its leading coefficient for inversion consults the base authority.
-/// A storage refusal there must survive the optional Bézout reduction.
-#[test]
-fn selected_quotient_preserves_a_refused_coefficient_inverse() {
+/// Retain α³ − 2 over a reducible degree-five source. Its zero sign depends
+/// on the selected real root and can reach the one-root authority.
+fn reducible_cubic_root_coefficient() -> (
+    recursive_quadratic_field::RecursiveQuadraticField,
+    recursive_quadratic_field::RecursiveQuadraticValue,
+) {
     use hypersolve::recursive_quadratic_field::{
         RecursiveQuadraticField, recursive_quadratic_rational_value,
     };
-    use hypersolve::selected_polynomial_field::SelectedPolynomialField;
     // The real root of (x³ − 2)(x² + 1) satisfies x³ − 2 = 0.
     let source = root(&[-2, 0, -2, 1, 0, 1], int(1), int(2));
     let native = RecursiveQuadraticField::base(vec![source], c(1), c(1)).unwrap();
@@ -1217,6 +1217,88 @@ fn selected_quotient_preserves_a_refused_coefficient_inverse() {
         on_axis(1, 0, ints(&[-2, 0, 0, 1])),
     )
     .unwrap();
+    (native, leading)
+}
+
+/// For h = α³ − 2 the norm of h − h√1 vanishes identically even before
+/// evaluating h. Replaying the authored sheet must respect a refused sign
+/// of h, including when a second projection could independently prove zero.
+#[test]
+fn projected_zero_components_preserve_the_first_refusal() {
+    let (field, h) = reducible_cubic_root_coefficient();
+    let extension = field.extension(field.constant(int(1)).unwrap()).unwrap();
+    let value = extension
+        .element(h.clone(), h.scale(&int(-1)).unwrap())
+        .unwrap();
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        let policy = Context::new(Mode::Strict, Authority::Refuse(reason), false);
+        let result = value.sign_with_projected_zero_fallback(&policy).unwrap();
+        assert_eq!(result, Classification::Uncertain(reason));
+        assert_eq!(policy.authority_calls.get(), 1);
+    }
+    assert_eq!(
+        value
+            .sign_with_projected_zero_fallback(&Context::strict())
+            .unwrap(),
+        Classification::Decided(RealSign::Zero)
+    );
+}
+
+/// Compare √1 with √(1 + α³ − 2) when the source authority refuses the
+/// selected coefficient. Both kinds of join must stop before norm replay.
+#[test]
+fn generator_joins_preserve_a_refused_radicand_sign() {
+    for foreign in [false, true] {
+        let (target, h) = reducible_cubic_root_coefficient();
+        let source = if foreign {
+            reducible_cubic_root_coefficient().0
+        } else {
+            target.clone()
+        };
+        let existing = target
+            .extension(target.constant(int(1)).unwrap().add(&h).unwrap())
+            .unwrap();
+        let generator = source.extension(source.constant(int(1)).unwrap()).unwrap();
+        let join = |policy: &Context| {
+            if foreign {
+                recursive_quadratic_field::recursive_embed_foreign_field(
+                    &generator,
+                    target.base_and_extension_path().0,
+                    vec![0],
+                    existing.clone(),
+                    policy,
+                )
+                .unwrap()
+                .map(|result| result.unwrap().0.same_field(&existing))
+            } else {
+                existing
+                    .joined_with(&generator, policy)
+                    .unwrap()
+                    .map(|result| result.unwrap().0.same_field(&existing))
+            }
+        };
+        for reason in [
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            let policy = Context::new(Mode::Strict, Authority::Refuse(reason), false);
+            assert_eq!(join(&policy), Classification::Uncertain(reason));
+            assert_eq!(policy.authority_calls.get(), 1);
+        }
+        assert_eq!(join(&Context::strict()), Classification::Decided(true));
+    }
+}
+
+/// The enclosure proves 5 + (α³ − 2)t positive for α and t in (1,2).
+/// Trimming its leading coefficient for inversion consults the base authority.
+/// A storage refusal there must survive the optional Bézout reduction.
+#[test]
+fn selected_quotient_preserves_a_refused_coefficient_inverse() {
+    use hypersolve::selected_polynomial_field::SelectedPolynomialField;
+    let (native, leading) = reducible_cubic_root_coefficient();
     let parent = SelectedPolynomialField::from_recursive(native);
     let relation = [-2, 0, 0, 1].map(|i| parent.constant(int(i)).unwrap());
     let Classification::Decided(extension) = parent

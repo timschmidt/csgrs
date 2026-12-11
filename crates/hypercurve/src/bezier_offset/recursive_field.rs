@@ -2467,6 +2467,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         Ok(Classification::Decided(Some(true)))
     }
 
+    /// Embed the isolated target parameter and select the positive speed for this
+    /// incidence. A nonzero homogeneous weight and positive squared speed are
+    /// required. Either zero rejects the candidate, and a negative square is a
+    /// topology error. A constant exact unit speed reuses the embedded field.
     pub(super) fn candidate_evaluation(
         &self,
         target_parameter: &BezierParameter2,
@@ -2486,6 +2490,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         )
     }
 
+    /// Evaluate the rational term plus the radical coefficient times the selected
+    /// positive speed, then query its field sign under the supplied policy.
+    /// Failure to assemble the expression gives a topology error.
     pub(super) fn expression_sign(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -2502,6 +2509,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             .sign(policy)
     }
 
+    /// Given an independently certified zero norm, select the sign on the authored
+    /// sheet using the source and candidate isolators from the same certificate.
+    /// An incompatible source-box layout or missing field expression is a topology error.
     pub(super) fn certified_expression_replay_sign(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -2525,6 +2535,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         value.sign_at_projected_zero(&sources, policy, &mut component_sign)
     }
 
+    /// Project the component norm onto the ordered source axes followed by the
+    /// target parameter. Return a polynomial only if its base matches the
+    /// candidate embedding and its extra output axis is certifiably independent.
     pub(super) fn certified_component_projection(
         &self,
         value: &RecursiveQuadraticValue,
@@ -2549,6 +2562,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         .then_some(projection)
     }
 
+    /// Try the candidate box and progressively refined enclosures first. A
+    /// disjoint projected zero set certifies nonvanishing and permits further
+    /// refinement until separation or work refusal. A root somewhere in the
+    /// box leaves the selected value to the ordinary field sign predicate.
     pub(super) fn certified_component_sign(
         &self,
         value: &RecursiveQuadraticValue,
@@ -2603,6 +2620,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         }
     }
 
+    /// Evaluate the polynomial at the embedded target parameter, lift into its
+    /// speed field and query the policy-governed sign. A failed field
+    /// evaluation or lift is reported as a topology error.
     pub(super) fn polynomial_sign(
         &self,
         polynomial: &[RecursiveQuadraticValue],
@@ -5552,6 +5572,8 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
 }
 
 impl BezierRecursiveQuadraticParallelEvaluation2 {
+    /// Evaluate the ordered coefficients at the target root and lift the result
+    /// into the field that owns its positive speed. Either step can return absence.
     pub(super) fn polynomial_value(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -5560,6 +5582,8 @@ impl BezierRecursiveQuadraticParallelEvaluation2 {
             .lift(&self.embedding.polynomial_value(coefficients)?)
     }
 
+    /// Combine the evaluated rational and radical coefficients as R + Q·speed.
+    /// Return absence if evaluation or arithmetic in the speed field fails.
     pub(super) fn expression_value(
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
@@ -5569,6 +5593,9 @@ impl BezierRecursiveQuadraticParallelEvaluation2 {
         rational.add(&radical.multiply(&self.speed)?)
     }
 
+    /// Place the certificate’s source isolators and selected candidate on their
+    /// mapped axes, retaining other target-base selections. Rank or index
+    /// mismatch returns absence. The caller owns the selection proof.
     pub(super) fn source_box(
         &self,
         certificate: &BezierDenseSelectedCandidateBox2,

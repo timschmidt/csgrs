@@ -48106,6 +48106,84 @@ The tracked inventory read 4,655 files and 76 manifests. Of 3,058 Rust
 sources, 1,562 still lack an exact ledger reference. Source and configuration
 review across the repository remains open.
 
+### Refusal and retry during recursive quadratic sign proofs
+
+Reviewed the sign, projection and generator-comparison paths in
+`crates/hypersolve/src/recursive_quadratic_field.rs` against the P6 failure
+and P20 computational closure contracts. The nonzero-certificate entry points
+require an independent proof that the selected value is nonzero. The retained path
+starts at 64 source refinements. The supplied-box path first tries its original
+isolators and can succeed without charging any refinement. Both now stop at
+a denied charge or observed cancellation before publishing a sign or requesting
+a finer enclosure. The work scope retains the cause of refusal.
+
+In `crates/hypersolve/tests/recursive_quadratic_field_signs.rs`, a denied
+scope previously returned a positive sign for the real cube root of two.
+The regression distinguishes an intact zero-unit budget from an already
+denied scope. A one-unit attempt at signing ∛2 − 63/50 exhausts refinement.
+The fresh retry must give a negative sign because 63³ > 2 × 50³. Another
+regression cancels during each component callback for −c + √(c²), with c
+positive. The original replay reached a field-invariant error after
+cancellation. The corrected replay stops at that callback, retains the
+cancellation receipt and proves zero on retry.
+
+The reducible source in `crates/hypersolve/tests/represented_root_signs.rs`
+selects α in (1, 2) from (x³ − 2)(x² + 1). Write h = α³ − 2. The norm of
+h − h√1 vanishes identically, while the authored-sheet proof queries h.
+The old path invoked the authority twice after its first refusal. The
+regressions require exactly one call on either storage or budget refusal
+and prove zero with a fresh authority. They also join √1 and √(1 + h)
+over shared and independently allocated bases. A successful retry must
+reuse the target field.
+
+Documented nine private candidate-evaluation and replay methods in
+`crates/hypercurve/src/bezier_offset/recursive_field.rs`. The source box
+preserves the axis mapping from the joint certificate. A disjoint projected
+zero set licenses nonzero refinement. A projected root somewhere in the box
+leaves the component's sign at the selected parameter to the field authority.
+
+Reviewed five complete Hyperreal test sources and their owning operations.
+
+- `crates/hyperreal/src/computable/approximation/precision_tests.rs`
+  checks the leading-bit exponent against widened arithmetic for signed
+  samples at nine bit widths and checks the overflow panic for both signs.
+- `crates/hyperreal/src/computable/node/precision_boundary_tests.rs`
+  checks integer approximation against floor division with an independent
+  tie rule. Its symbolic oracle tracks powers of π and two through offset,
+  square and inverse, including reloaded offset nodes under Serde.
+- `crates/hyperreal/src/computable/node/exact_sign_cache_tests.rs`
+  checks the packed sign update against independent metadata lanes. Barriers
+  force a stale unresolved writer to publish after certification, and a
+  shared √2 − 1 fixture exercises the sign consumers without populating the
+  numeric cache.
+  The metadata corpus now tries both unresolved publications after each of
+  the 90 certified states. Either publication must leave every lane intact.
+- `crates/hyperreal/src/computable/node/cache_rescale_tests.rs` exercises
+  nearest rounding with halfway ties toward positive infinity, including
+  precision gaps spanning the signed 32-bit range. Eight concurrent writers
+  publish samples of 3/2 and check that the finest sample survives.
+- `crates/hyperreal/src/computable/approximation/exp_tail_tests.rs`
+  tests the negative-tail shortcut at both precision endpoints and uses
+  directed MPFR exponential bounds for 315 dyadic requests near the cutoff.
+  Returning a zero sample at a coarse precision preserves the strictly
+  positive value of the exponential.
+
+The private all-feature compiler inventory found attached prose on 133 of 141
+named items in the solver module. The other eight are derived trait members.
+The curve module has attached prose on 127 of 159 named items, including
+all nine methods above. Its remaining 32 methods require semantic review and
+documentation. Both expanded solver test harnesses register their two new
+regressions and retain the descriptions on the test functions.
+
+Focused validation passed 113 native Hypersolve tests, 16 downstream
+Hypercurve chord tests, 17 Hyperreal tests and both 33-test solver suites
+on WASI Preview 1. Private all-feature Rustdoc for Hypersolve and Hypercurve
+and the three affected crates' library/test Clippy checks passed with
+warnings denied. Workspace formatting and all 18 audit-tool tests passed.
+The inventory read 4,655 tracked paths, including 3,058 Rust files. Of
+those Rust files, 1,557 still lack an exact ledger reference. The owner's
+session waiver applies to the full workflow matrix.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -48146,7 +48224,7 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Check the recursive quadratic projected-zero component fallback and the unbounded nonzero-certificate refinement loops against work refusal and retry. Follow other consumers
+observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
