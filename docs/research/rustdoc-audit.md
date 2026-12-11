@@ -51099,13 +51099,79 @@ tests and fuzz binary. Formatting and both audit-script suites passed.
 The file inventory finds 1,275 of 3,154 tracked Rust paths without an
 exact ledger reference.
 
+## Hypermesh one-sided coplanar contact and edge reversal (2026-12-11)
+
+Reviewed the complete clipping cycle and fixtures in
+`crates/hypermesh/src/surface_arrangement/overlay.rs` and
+`crates/hypermesh/src/surface_arrangement/overlay/tests.rs`. Traced their
+consumers through point interning, source-edge scheduling and projected-face
+triangulation in `crates/hypermesh/src/surface_arrangement.rs`. Checked the
+edge, point and identity order in `crates/hypermesh/src/polygon.rs` and the
+policy receipts on the affine and homogeneous classification paths in
+`crates/hypermesh/src/predicate.rs`. These last two reviews cover the named
+paths. P15, P17 and P19 require the retained boundary to identify its sources
+and support the next subdivision. P8 and P9 govern the decisions used.
+
+At `f9ebc640f` the overlay of a contained triangle touching the interior of
+another triangle’s edge produced the right three corners and lost that edge’s
+membership at the touching corner. The new regression carries the point to a
+third face and checks its exact constrained edges and resulting triangles.
+When a whole interval is coincident, a later cut can change its endpoints.
+The overlay retains both line names and uses the transverse neighboring line
+to identify a surviving corner. An isolated touch uses an off-plane neighbor
+as its transverse witness. Two clipping edges that meet at a retained tip
+also identify its original source vertex.
+
+Tests exercise both operand orders, reversal, coincident triangles at each
+cyclic start, and a positive dyadic gap after a common square-root translation.
+A strict undecided contact remains undecided after a qualifying approximate
+operation. The separate public reversal regression failed on the original
+plane cycle: the endpoint of reversed edge zero materialized at the wrong
+retained source vertex. `crates/hypermesh/tests/polygon_bvh.rs` checks
+projective and affine indexing on both triangle and quad cycles.
+
+Reviewed every fixture in `crates/hypermesh/tests/predicate_policy.rs`, from
+terminal point classification through dihedral normal rejection. The homogeneous
+classifier decides the sign of the supplied four-term form. Its sign can reverse
+under a negative representative scale. The enclosing mesh receipt qualifies
+classifications consumed by the clipping and membership operations.
+
+Reviewed `crates/hypermesh/fuzz/fuzz_targets/boolean_box_oracle.rs` and its
+box, closure and determinant helpers. Its oracle formerly called production
+Boolean truth, compared unsigned volume and inspected just one root of a
+shared program. It now computes cell membership independently and checks
+signed volume for every requested root plus the certified operation receipt.
+A temporary mutation reversed the union triangles of the face-tangent input
+with intersection selected. The old oracle accepted it and the new oracle
+rejected the union’s orientation. All three permanent seeds and 36
+operation/view combinations replayed on the unmodified output.
+
+The native all-feature run passed 232 Hypermesh library tests and 61 tests
+across Boolean, intersection corpus, output reduction, polygon BVH, predicate
+policy, repeated operation and symbolic normal targets. The downstream mesh
+context, adapter failure and strict Boolean workflow suites passed 56 tests.
+A standalone WASI test manifest ran all six private overlay fixtures and
+15 public polygon BVH tests with dispatch tracing. Private library Rustdoc
+records 25 documented authored items in the overlay module and one derived
+Default method. The test sources were reviewed directly. Cargo’s direct
+integration-test Rustdoc invocation omitted the Hypermesh extern. Isolated
+binary manifests built private fixture documentation with explicit dependencies;
+those Rustdoc inventories omit the test functions. Focused Clippy, private fuzz
+Rustdoc, formatting and the audit scripts cover the changed targets. The
+[resource measurements](feature-tradeoffs.md#hypermesh-one-sided-coplanar-contacts-11-december-2026)
+record the additional traffic on x-only offsets.
+
+The inventory finds 1,272 of 3,156 tracked Rust paths without an explicit
+ledger reference. The two extracted overlay files are included in the count.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.
-Continue checking source-edge membership when an overlay lies entirely on
-one side of a clip and only touches its support. Trace retained overlapping
-edge correspondences when multiple faces supply coincident supports.
+Trace duplicate support names past canonicalization of equal endpoint pairs
+when three or more source faces contribute coincident constraints.
+Check polygon membership with negative, zero and undecided homogeneous
+weights and the sign convention at projective clipping consumers.
 Continue the resource classification audit at arrangement arena identity
 links, non-vector tables and overlay working buffers.
 Check how triangulation errors carry lower-level refinement reasons. Continue

@@ -15,8 +15,9 @@ The Boolean suite is split by purpose:
   identities, round-trip materialization, and the absence of degenerate or
   exact duplicate triangles (including independently indexed duplicates).
 - `boolean_box_oracle` checks one through four boxes against an independent
-  exact cell-decomposition volume oracle. It exercises raw and retained-native
-  views plus single-operation and shared multi-expression programs.
+  integer-cell volume oracle. It checks the signed volume of every requested
+  boundary and requires certified completion for raw and retained-native
+  views, including all four roots of the shared program.
 - `boolean_input_validation` mutates valid closed meshes into empty,
   out-of-range, degenerate, open, and non-PWN inputs and requires the public
   APIs to return the documented error.

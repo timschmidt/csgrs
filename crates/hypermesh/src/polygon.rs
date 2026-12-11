@@ -1180,7 +1180,8 @@ impl ConvexPolygon {
         intersect_three_planes(support, &edges[i], &edges[(i + 1) % n])
     }
 
-    /// Computes an affine vertex.
+    /// Materializes the endpoint of edge `i` from the support and the next
+    /// edge plane under the caller’s policy. The index must be below the vertex count.
     pub fn vertex_point(
         &self,
         context: &MeshContext,
@@ -1231,12 +1232,20 @@ impl ConvexPolygon {
     ///
     /// Edge planes retain their interior-facing halfspaces: polygon interior
     /// remains on every edge's non-positive side after orientation reversal.
+    /// With retained vertices or identities, edge i joins reversed vertices i
+    /// and i+1 (cyclically). A plane-only cycle reverses its plane list.
     pub fn inverted(&self) -> Self {
         let mut result = self.clone();
-        result.replace_planes(
-            self.support_plane().inverted(),
-            self.edge_planes().iter().rev().cloned().collect(),
-        );
+        let mut edges = self.edge_planes().to_vec();
+        if self.known_vertices.is_some() || self.known_identities.is_some() {
+            // Reversing the source vertices keeps the closing edge in the last slot.
+            if let Some((_, open)) = edges.split_last_mut() {
+                open.reverse();
+            }
+        } else {
+            edges.reverse();
+        }
+        result.replace_planes(self.support_plane().inverted(), edges);
         result.known_vertices = self
             .known_vertices
             .as_ref()

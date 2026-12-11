@@ -1,3 +1,6 @@
+//! Compare strict decisions and terminal receipts at native mesh entry points.
+//! The fixtures cover plane signs, bounds, contacts, transforms and edit failures.
+
 #[path = "../src/test_uncertainty.rs"]
 mod test_uncertainty;
 
@@ -10,9 +13,12 @@ use hypermesh::{
     intersect_polygons,
 };
 
+/// Require an exact decision for every consumed predicate.
 const STRICT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
+/// Allow the 512-bit terminal and inspect its use in the returned receipt.
 const APPROXIMATE: MeshContext = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Return equal scalar values whose difference has no admitted strict zero proof.
 fn terminal_equality() -> (Real, Real) {
     let left = Real::e().sin();
     let sine = Real::e().sin();
@@ -24,6 +30,7 @@ fn terminal_equality() -> (Real, Real) {
 }
 
 #[test]
+/// The unresolved affine sign yields On only with a qualified receipt.
 fn point_classification_reports_terminal_policy_consumption() {
     let (left, right) = terminal_equality();
     let plane = Plane::axis_aligned(0, left);
@@ -40,6 +47,7 @@ fn point_classification_reports_terminal_policy_consumption() {
 }
 
 #[test]
+/// Membership preserves the terminal comparison at the closed lower endpoint.
 fn multi_comparison_geometry_aggregates_terminal_certainty() {
     let (left, right) = terminal_equality();
     let bounds = Aabb::new(
@@ -59,6 +67,7 @@ fn multi_comparison_geometry_aggregates_terminal_certainty() {
 }
 
 #[test]
+/// Two triangles meet at one unresolved-equality point under the terminal policy.
 fn pairwise_contact_classification_obeys_terminal_equality_policy() {
     let (left, right) = terminal_equality();
     let zero = Real::zero();
@@ -99,6 +108,7 @@ fn pairwise_contact_classification_obeys_terminal_equality_policy() {
 }
 
 #[test]
+/// An integer point on an axial plane has a certified zero under both policies.
 fn exact_rational_work_stays_certified_under_both_policies() {
     let plane = Plane::axis_aligned(0, Real::from(2));
     let point = Point3::new(Real::from(2), Real::from(3), Real::from(5));
@@ -111,6 +121,7 @@ fn exact_rational_work_stays_certified_under_both_policies() {
 }
 
 #[test]
+/// Position extrema on an unreferenced vertex pair consume their ordering decision.
 fn native_bounds_do_not_bypass_the_selected_policy() {
     let (left, right) = terminal_equality();
     let mesh = TriangleMesh::new(
@@ -132,6 +143,7 @@ fn native_bounds_do_not_bypass_the_selected_policy() {
 }
 
 #[test]
+/// An unresolved zero normal refuses strict reflection and the terminal rejects the plane.
 fn reflection_normal_domain_obeys_the_selected_policy() {
     let (left, right) = terminal_equality();
     let plane = Plane::from_coefficients(left - right, Real::zero(), Real::zero(), Real::zero());
@@ -147,6 +159,7 @@ fn reflection_normal_domain_obeys_the_selected_policy() {
 }
 
 #[test]
+/// The sign of the homogeneous output weight controls rejection before affine conversion.
 fn projective_transform_finiteness_obeys_the_selected_policy() {
     let (left, right) = terminal_equality();
     let delta = left - right;
@@ -182,6 +195,7 @@ fn projective_transform_finiteness_obeys_the_selected_policy() {
 }
 
 #[test]
+/// Each topology or edit entry point retains the index and size of a malformed triangle.
 fn native_edit_operations_reject_invalid_indices() {
     let mesh = TriangleMesh::new(vec![Point3::origin()], vec![Triangle::new(0, 1, 0)]);
     let expected = HypermeshError::VertexIndexOutOfBounds {
@@ -212,6 +226,7 @@ fn native_edit_operations_reject_invalid_indices() {
 }
 
 #[test]
+/// A triangle with a mathematically zero normal cannot supply a dihedral angle.
 fn dihedral_normal_domain_obeys_the_selected_policy() {
     let (left, right) = terminal_equality();
     let mesh = TriangleMesh::new(

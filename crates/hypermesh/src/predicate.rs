@@ -308,12 +308,13 @@ impl<'plane> PointPlanePredicate<'plane> {
     }
 }
 
-/// Certified point-vs-plane classification.
+/// Sign selected for an oriented plane expression. The enclosing mesh receipt
+/// records whether the policy consumed its approximate terminal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Classification {
     /// Point is on the negative side of the plane.
     Negative,
-    /// Point lies exactly on the plane.
+    /// The expression was classified as zero under the active policy.
     On,
     /// Point is on the positive side of the plane.
     Positive,
@@ -444,7 +445,10 @@ fn classify_point_with_optional_rational_query_decision(
     PointPlanePredicate::new(decisions, plane).classify(decisions, point, rational_filter_query)
 }
 
-/// Classifies a homogeneous point against a plane.
+/// Decide the sign of `a*x + b*y + c*z + d*w` for the supplied representative.
+/// For finite points this agrees with affine sidedness when w is positive.
+/// Negating all four coordinates reverses a nonzero sign. The outcome carries
+/// the certainty of the comparison, and an unresolved sign returns an error.
 pub fn classify_projective_point(
     context: &MeshContext,
     point: &HomogeneousPoint3,
@@ -455,6 +459,8 @@ pub fn classify_projective_point(
     Ok(decisions.finish(classification))
 }
 
+/// Try the exact rational four-term form, then classify the retained expression
+/// in the enclosing receipt. Neither path divides by or validates the weight.
 pub(crate) fn classify_projective_point_decision(
     decisions: &DecisionContext,
     point: &HomogeneousPoint3,

@@ -464,3 +464,28 @@ fn empty_tree_preserves_query_order_certainty() {
         MeshCertainty::Approximate512Consumed
     );
 }
+
+/// The projective vertex at i is the end of authored edge i in both traversals.
+#[test]
+fn reversing_authored_cycles_preserves_edge_endpoint_indexing() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        let pt = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+        let points = [pt(-3, -1), pt(2, -1), pt(2, 4), pt(-3, 4)];
+        let quad = convex_quad(
+            &context, &points[0], &points[1], &points[2], &points[3], 0, 0,
+        )
+        .unwrap()
+        .value;
+        for polygon in [triangle(2.into()), quad] {
+            for cycle in [&polygon, &polygon.inverted()] {
+                let ordered = cycle.vertices(&context).unwrap().value;
+                for i in 0..ordered.len() {
+                    let end = cycle.vertex_point(&context, i).unwrap();
+                    assert_eq!(end.value, ordered[(i + 1) % ordered.len()]);
+                    assert_eq!(end.certainty, MeshCertainty::Certified);
+                }
+            }
+        }
+    }
+}

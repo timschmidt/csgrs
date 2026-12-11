@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh one-sided coplanar contacts (11 December 2026)
+
+Keep the source names of isolated contacts and coincident intervals through
+later cuts. At `f9ebc640f` a contained triangle touching the interior of an
+outer edge could leave its adjacent face without the subdivision point.
+The new fixtures check the adjacent triangles and constraints, both source
+names of a shared tip, and a strict symbolic gap after a shared translation.
+
+On x86_64 Linux with rustc 1.100.0, compared the release Hypermesh atlas
+against `f9ebc640f` with the workspace lock and release profile. All 34
+`near-coincident faces` rows completed with matching output shapes. The 17
+three-axis cube offsets matched in allocation count, reallocations and total
+requested bytes. Each x-only offset, with four coplanar face pairs, used 20
+additional allocations, one additional reallocation and 4,616 additional
+requested bytes over the lifetime of the union. Peak and retained heap,
+cleanup residue and page-measured stack matched in all rows. These are quick
+resource samples for the strict rational fixture. Revisit allocation traffic
+on larger coplanar grids. They establish no cost bound for symbolic inputs.
+
 ### Hypermesh polygon bounds and clipping (11 December 2026)
 
 Keep source-relative polygon extrema and their selection receipt. The

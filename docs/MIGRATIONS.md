@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh reversed polygon edges and coplanar contacts (2026-12-11)
+
+For an authored polygon with reversed traversal, `inverted().edge_planes()[i]`
+now supports the segment from reversed vertex i to its successor. The
+projective vertex returned by `vertex(i)` is that segment’s endpoint.
+Code that compensated for the old cyclic shift should use the same index for
+the edge plane and its source identity.
+
+Coplanar Booleans propagate a retained corner to neighboring source triangles
+when a clip touches that corner or shares a boundary interval. A neighboring
+triangle can therefore gain a subdivision point even when the clipped face
+keeps its original shape.
+
 ## Hypermesh box query inputs (2026-12-11)
 
 Supply componentwise ordered minima and maxima to polygon hierarchy queries,

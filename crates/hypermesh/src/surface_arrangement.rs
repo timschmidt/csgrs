@@ -4,6 +4,9 @@
 //! `hyperreal::Real` geometry through one operation-wide predicate policy and
 //! materializes one or many results from a shared exact arrangement.
 
+mod overlay;
+use overlay::coplanar_overlay;
+
 use crate::winding::{RayFacetRelation, ray_triangle_relation_with_origin_plane};
 
 use std::cmp::Ordering;
@@ -27,10 +30,7 @@ use crate::polygon::{
     ApproxBounds, ConstructionEdgeIdentity, ConstructionPlaneIdentity, ConstructionVertexIdentity,
     ConvexPolygon,
 };
-use crate::predicate::{
-    classify_point_decision, classify_projective_point_decision, classify_real,
-    exact_rational_points_contradict,
-};
+use crate::predicate::{classify_point_decision, classify_real, exact_rational_points_contradict};
 use crate::storage_hash::StorageHashMap;
 use crate::surface_reduction::{
     OutputFacet, RetainedPlaneClasses, SourcePlaneClasses, reduce_output_facets,
@@ -256,6 +256,8 @@ impl ArrangementPointArena {
         self.structural.get(identity).copied()
     }
 
+    /// Schedule an interior contact on each source edge named by this construction.
+    /// Authored vertices already occur in their incident triangles.
     fn retain_overlay_source_edge_memberships(
         &mut self,
         identity: &ArrangementPointIdentity,
@@ -3185,7 +3187,6 @@ fn append_intersection_constraints(
                         decisions,
                         face,
                         &polygons[face],
-                        other,
                         polygons
                             .get(other)
                             .ok_or(HypermeshError::SurfaceArrangementFailed {
@@ -3219,6 +3220,8 @@ fn append_intersection_constraints(
     Ok(())
 }
 
+/// Subdivide every incident source face at the overlay points on its edges.
+/// Boundary endpoints are already present. Duplicate memberships schedule one contact.
 fn propagate_retained_source_edge_points(
     polygons: &[ConvexPolygon],
     arena: &mut ArrangementPointArena,
@@ -3378,296 +3381,8 @@ fn boundary_line_for_segment(
     })
 }
 
-/// One corner of a positive-area coplanar intersection.
-#[derive(Clone)]
-struct OverlayVertex {
-    /// Cartesian intersection of the current incident supports.
-    point: Point3,
-    /// Construction name from those two supports.
-    identity: ArrangementPointIdentity,
-    /// Source or split line traversed from this corner to its successor.
-    outgoing: ConstructionEdgeIdentity,
-}
-
-/// Prior corner constructions indexed by their outgoing plane, in ascending
-/// edge order. Ordinary crossings need no extra storage.
-#[derive(Default)]
-struct RetainedClipCorners(
-    /// Outgoing plane index and an identity established before that plane was inserted.
-    Vec<(usize, ArrangementPointIdentity)>,
-);
-
-impl RetainedClipCorners {
-    /// All names transported from earlier cuts for this outgoing edge.
-    fn for_edge(&self, edge: usize) -> impl Iterator<Item = &ArrangementPointIdentity> + Clone {
-        let start = self.0.partition_point(|(i, _)| *i < edge);
-        self.0[start..]
-            .iter()
-            .take_while(move |(i, _)| *i == edge)
-            .map(|(_, id)| id)
-    }
-
-    /// Append a prior name while emitting the next plane of the new cycle.
-    fn push(&mut self, edge: usize, identity: ArrangementPointIdentity) -> HypermeshResult<()> {
-        crate::error::reserve_more(&mut self.0, 1, "coplanar overlay retained corners")?;
-        self.0.push((edge, identity));
-        Ok(())
-    }
-}
-
-/// Overlay cycle with both the current incident lines and the earlier
-/// constructions of corners that acquired a new incident line during a cut.
-struct CoplanarOverlay {
-    /// One vertex per retained positive-length boundary interval.
-    vertices: Vec<OverlayVertex>,
-    /// Aliases keyed by the outgoing edge in the final plane cycle.
-    corners: RetainedClipCorners,
-}
-
-impl CoplanarOverlay {
-    /// Intern one vertex, bind every transported construction name to its
-    /// arena index, and retain the corresponding source-edge memberships.
-    fn insert_vertex(
-        &self,
-        decisions: &DecisionContext,
-        arena: &mut ArrangementPointArena,
-        index: usize,
-    ) -> HypermeshResult<u32> {
-        let vertex = &self.vertices[index];
-        let next = (index + 1) % self.vertices.len();
-        let prior = self.corners.for_edge(next);
-        let anchor = prior
-            .clone()
-            .find(|id| arena.retained_point(id).is_some())
-            .unwrap_or(&vertex.identity);
-        let point = arena.insert(decisions, anchor.clone(), vertex.point.clone())?;
-        for id in std::iter::once(&vertex.identity).chain(prior) {
-            if id != anchor {
-                arena.bind_corner_identity(id, point)?;
-            }
-            arena.retain_overlay_source_edge_memberships(id, point)?;
-        }
-        Ok(point)
-    }
-}
-
-/// Convex clip cycle with a construction identity for each edge plane.
-struct IdentifiedPolygon {
-    /// Plane-bounded geometry in the same cyclic order as the edge identities.
-    polygon: ConvexPolygon,
-    /// Each plane supports the segment ending at its projective vertex.
-    plane_edges: Vec<ConstructionEdgeIdentity>,
-    /// Old corner identities keyed by outgoing plane index, in ascending order.
-    /// Only corners retained across a cut through that vertex need this storage.
-    retained_starts: RetainedClipCorners,
-}
-
-impl IdentifiedPolygon {
-    /// Align the source edge identities with the projective boundary cycle.
-    fn from_source(polygon: &ConvexPolygon) -> HypermeshResult<Self> {
-        let outgoing =
-            polygon
-                .known_edge_identities()
-                .ok_or(HypermeshError::SurfaceArrangementFailed {
-                    reason: "coplanar overlap face has no edge identities",
-                })?;
-        let edge_planes = polygon.edge_planes();
-        if edge_planes.len() != outgoing.len() || edge_planes.len() < 3 {
-            return Err(HypermeshError::SurfaceArrangementFailed {
-                reason: "coplanar overlap edge planes and identities are not aligned",
-            });
-        }
-        let mut plane_edges = Vec::new();
-        plane_edges.try_reserve_exact(outgoing.len()).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay edge identities",
-            }
-        })?;
-        for plane in 0..outgoing.len() {
-            // ConvexPolygon stores source edge i and its half-space plane at
-            // the same index. Its projective vertex i is the intersection of
-            // planes i and i + 1, so retaining that direct alignment is what
-            // lets a clipped vertex recover the correct construction recipe.
-            plane_edges.push(outgoing.get(plane).ok_or(
-                HypermeshError::SurfaceArrangementFailed {
-                    reason: "coplanar overlap edge identity is absent",
-                },
-            )?);
-        }
-        let mut polygon = polygon.clone();
-        // Retained source vertices follow the source cycle, whereas the
-        // projective representation names vertex i by edge planes i and i+1.
-        // A clip clears the retained cycle; clear it up front as well so a
-        // no-op (coincident/contained) overlay uses exactly the same indexing.
-        polygon.clear_known_vertices();
-        polygon.known_identities = None;
-        Ok(Self {
-            polygon,
-            plane_edges,
-            retained_starts: RetainedClipCorners::default(),
-        })
-    }
-
-    /// Trim to the negative half-space while retaining the identities of
-    /// old corners that acquire a different incident support.
-    fn clip_negative(
-        mut self,
-        decisions: &DecisionContext,
-        plane: &Plane,
-        plane_edge: ConstructionEdgeIdentity,
-        support: ConstructionPlaneIdentity,
-    ) -> HypermeshResult<Option<Self>> {
-        let count = self.polygon.vertex_count();
-        let mut classifications = Vec::new();
-        classifications
-            .try_reserve_exact(count)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay classifications",
-            })?;
-        let mut has_negative = false;
-        let mut has_positive = false;
-        for vertex in 0..count {
-            let classification =
-                classify_projective_point_decision(decisions, &self.polygon.vertex(vertex), plane)?;
-            has_negative |= classification == Classification::Negative;
-            has_positive |= classification == Classification::Positive;
-            classifications.push(classification);
-        }
-        if !has_positive {
-            return Ok(Some(self));
-        }
-        if !has_negative {
-            return Ok(None);
-        }
-
-        let mut edges = Vec::new();
-        let mut identities = Vec::new();
-        edges
-            .try_reserve(count + 1)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay edge planes",
-            })?;
-        identities
-            .try_reserve(count + 1)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay edge identities",
-            })?;
-        let polygon_edges = self.polygon.edge_planes();
-        let mut starts = RetainedClipCorners::default();
-        for index in 0..count {
-            let next = (index + 1) % count;
-            let start = classifications[index];
-            let (piece, _) = crate::clip::split_segment(start, classifications[next]);
-            if !piece.keeps_source() && !piece.adds_cut() {
-                continue;
-            }
-
-            if start.is_non_positive() {
-                for id in self.retained_starts.for_edge(next) {
-                    starts.push(edges.len(), id.clone())?;
-                }
-                if start == Classification::On {
-                    let id = intersect_arrangement_lines(
-                        &self.plane_edges[index],
-                        &self.plane_edges[next],
-                        support,
-                    )?;
-                    if !self.retained_starts.for_edge(next).any(|old| old == &id) {
-                        starts.push(edges.len(), id)?;
-                    }
-                }
-            }
-            if piece.keeps_source() {
-                edges.push(polygon_edges[next].clone());
-                identities.push(self.plane_edges[next].clone());
-            }
-            if piece.adds_cut() {
-                edges.push(plane.clone());
-                identities.push(plane_edge.clone());
-            }
-        }
-        if edges.len() < 3 || edges.len() != identities.len() {
-            return Ok(None);
-        }
-        self.polygon.replace_edge_planes(edges);
-
-        self.plane_edges = identities;
-        self.retained_starts = starts;
-        Ok(Some(self))
-    }
-}
-
-/// Clip a positive-area face overlap and transport its boundary construction identities.
-fn coplanar_overlay(
-    decisions: &DecisionContext,
-    left_face: usize,
-    left: &ConvexPolygon,
-    _right_face: usize,
-    right: &ConvexPolygon,
-) -> HypermeshResult<CoplanarOverlay> {
-    let right_edges =
-        right
-            .known_edge_identities()
-            .ok_or(HypermeshError::SurfaceArrangementFailed {
-                reason: "coplanar overlap face has no edge identities",
-            })?;
-    let right_planes = right.edge_planes();
-    if right_planes.len() != right_edges.len() {
-        return Err(HypermeshError::SurfaceArrangementFailed {
-            reason: "coplanar overlap clip planes and identities are not aligned",
-        });
-    }
-    let support =
-        pairwise_support_identity(left_face)?.ok_or(HypermeshError::SurfaceArrangementFailed {
-            reason: "coplanar overlap face has no support identity",
-        })?;
-    let mut overlap = IdentifiedPolygon::from_source(left)?;
-    for (edge, right_plane) in right_planes.iter().enumerate() {
-        overlap = overlap
-            .clip_negative(
-                decisions,
-                right_plane,
-                right_edges
-                    .get(edge)
-                    .ok_or(HypermeshError::SurfaceArrangementFailed {
-                        reason: "coplanar overlap clip identity is absent",
-                    })?,
-                support,
-            )?
-            .ok_or(HypermeshError::SurfaceArrangementFailed {
-                reason: "positive-area overlap clipped to an empty region",
-            })?;
-    }
-    let points = overlap.polygon.vertices_decision(decisions)?;
-    if points.len() < 3 || points.len() != overlap.plane_edges.len() {
-        return Err(HypermeshError::SurfaceArrangementFailed {
-            reason: "positive-area overlap has no planar boundary cycle",
-        });
-    }
-    let mut result = Vec::new();
-    result
-        .try_reserve_exact(points.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "coplanar overlay vertices",
-        })?;
-    for (index, point) in points.into_iter().enumerate() {
-        let next = (index + 1) % overlap.plane_edges.len();
-        result.push(OverlayVertex {
-            point,
-            identity: intersect_arrangement_lines(
-                &overlap.plane_edges[index],
-                &overlap.plane_edges[next],
-                support,
-            )?,
-            outgoing: overlap.plane_edges[next].clone(),
-        });
-    }
-    Ok(CoplanarOverlay {
-        vertices: result,
-        corners: overlap.retained_starts,
-    })
-}
-
+/// Name the unique point at which two transverse arrangement lines meet.
+/// Prefer the common source vertex or plane construction when the supports supply one.
 fn intersect_arrangement_lines(
     first: &ConstructionEdgeIdentity,
     second: &ConstructionEdgeIdentity,
@@ -5324,7 +5039,8 @@ mod tests {
         }
     }
 
-    fn p(x: i64, y: i64, z: i64) -> Point3 {
+    /// Embed an integer triple exactly for arrangement and overlay fixtures.
+    pub(super) fn p(x: i64, y: i64, z: i64) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
@@ -5334,7 +5050,8 @@ mod tests {
         crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
     }
 
-    fn triangle(
+    /// Give a triangular fixture its operation-local mesh and vertex indices.
+    pub(super) fn triangle(
         points: [Point3; 3],
         mesh: usize,
         face: usize,
@@ -5351,57 +5068,6 @@ mod tests {
             .set_source_triangle_edge_identities(mesh, vertices)
             .unwrap();
         polygon
-    }
-
-    /// A clip through an authored corner must retain one copy, its source
-    /// vertex identity and the correct outgoing support on each interval.
-    #[test]
-    fn coplanar_clip_through_corner_preserves_incidence() {
-        let strict = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
-        let decisions = DecisionContext::new(&strict);
-        let left = triangle([p(0, 2, 0), p(-2, -1, 0), p(2, -1, 0)], 0, 0, [0, 1, 2]);
-        let right = triangle([p(0, -8, 0), p(0, 8, 0), p(-8, 0, 0)], 1, 0, [3, 4, 5]);
-        for (a, b) in [(&left, &right), (&right, &left)] {
-            let result = coplanar_overlay(&decisions, 0, a, 1, b).unwrap();
-            let overlay = &result.vertices;
-            assert_eq!(overlay.len(), 3);
-            for expected in [p(0, 2, 0), p(-2, -1, 0), p(0, -1, 0)] {
-                assert_eq!(overlay.iter().filter(|v| v.point == expected).count(), 1);
-            }
-            for (i, start) in overlay.iter().enumerate() {
-                let end = &overlay[(i + 1) % 3].point;
-                let expected = if start.point.x == Real::zero() && end.x == Real::zero() {
-                    ConstructionEdgeIdentity::Source {
-                        mesh: 1,
-                        endpoints: [3, 4],
-                    }
-                } else if start.point.y == Real::from(-1) && end.y == Real::from(-1) {
-                    ConstructionEdgeIdentity::Source {
-                        mesh: 0,
-                        endpoints: [1, 2],
-                    }
-                } else {
-                    ConstructionEdgeIdentity::Source {
-                        mesh: 0,
-                        endpoints: [0, 1],
-                    }
-                };
-                assert_eq!(start.outgoing, expected);
-            }
-            let corner = overlay.iter().position(|v| v.point == p(0, 2, 0)).unwrap();
-            let mut arena = ArrangementPointArena::with_capacity(3).unwrap();
-            let point = result
-                .insert_vertex(&decisions, &mut arena, corner)
-                .unwrap();
-            assert!(arena.source_edge_points.contains(&(1, [3, 4], point)));
-            if std::ptr::eq(a, &left) {
-                assert!(arena.identities(point).any(|id| *id
-                    == ArrangementPointIdentity::Construction(
-                        ConstructionVertexIdentity::Source { mesh: 0, vertex: 0 }
-                    )));
-            }
-        }
-        assert_eq!(decisions.certainty(), MeshCertainty::Certified);
     }
 
     #[test]
