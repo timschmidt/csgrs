@@ -3,15 +3,20 @@ use hyperbrep::*;
 use hyperbrep_io::step::*;
 use std::{error::Error, path::Path};
 
+/// Place an integer cutter corner in model coordinates.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Require a strict proof of equality for an imported measure.
 fn equal(a: &Real, b: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(a, b, STRICT_PREDICATES).value(),
         Some(std::cmp::Ordering::Equal)
     );
 }
+/// Write one advanced STEP body, reimport it and verify its volume, total face area and
+/// deterministic native archive replay. Save the checked STEP text and return the replayed
+/// solid for further cuts.
 fn save(
     directory: &Path,
     name: &str,
@@ -29,20 +34,20 @@ fn save(
         &StepWriteOptions::new(&file_name, "2026-10-16T00:00:00"),
         &context,
     )
-    .result
-    .map_err(|e| format!("solver budget: {e:?}"))??;
+    .result??;
     let file = StepFile::read(output.text().as_bytes(), &StepReadOptions::default())?;
     let imported = file
         .import_representation(output.representation(), &ImportLimits::default(), &context)
-        .result
-        .map_err(|e| format!("solver budget: {e:?}"))??;
-    let model = imported.bodies()[0].model();
-    equal(&model.solids().next().unwrap().volume()?, volume);
+        .result??;
+    let [body] = imported.bodies() else {
+        return Err("expected one imported torus body".into());
+    };
+    let model = body.model();
+    equal(&body.solid().volume()?, volume);
     equal(
-        &model
-            .faces()
-            .map(|f| f.area().unwrap())
-            .fold(Real::zero(), |a, b| a + b),
+        &model.faces().try_fold(Real::zero(), |total, face| {
+            face.area().map(|area| total + area)
+        })?,
         area,
     );
     let json = model.to_json()?;
@@ -60,6 +65,9 @@ fn save(
     Ok(BodySet::from_solid(replay.solids().next().unwrap()))
 }
 
+/// Create the output directory and exercise seven whole, scaled, cut and recut ring-torus
+/// cases. File and geometry failures propagate to the process. A failed fixture assertion stops
+/// the example.
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = std::env::args_os()
         .nth(1)

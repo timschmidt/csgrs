@@ -5,6 +5,11 @@ It owns bounded Part 21 syntax, source-entity accounting, exact unit conversion
 and selected representation mapping. [HyperBRep](../hyperbrep/README.md) owns
 geometry and topology; Hyperreal owns exact scalar arithmetic.
 
+Import and export diagnostics expose their native causes through
+`std::error::Error::source`. For example, a STEP reader error can carry
+a Part 21 error with its input offset or a geometry error with its scalar
+cause. The outer diagnostic retains the entity or selected body location.
+
 ## Architecture and scope
 
 ```text

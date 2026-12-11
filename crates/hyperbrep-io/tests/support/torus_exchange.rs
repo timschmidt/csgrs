@@ -1,21 +1,28 @@
 //! Exact torus exchange and further modeling, shared by native/WASM consumers.
 use hyperbrep::*;
 use hyperbrep_io::step::*;
+/// Single-body STEP export, reimport and independent strict scalar comparisons.
 #[allow(dead_code)]
 #[path = "analytic_export.rs"]
 pub mod analytic;
+/// Native sector fixtures, seam cutters and validated archive replay.
 #[allow(dead_code)]
 #[path = "../../../hyperbrep/tests/support/sectors.rs"]
 pub mod sectors;
+/// Expose the shared strict equality assertion and exact ratio constructor.
 pub use analytic::{equal, ratio};
+/// Share seam fixtures with other exchange workloads.
 pub use sectors::seam;
 
+/// Compute a wrapping FNV-1a hash of the emitted bytes for repeatability checks.
 fn receipt(text: &str) -> u64 {
     text.bytes().fold(0xcbf29ce484222325, |a, b| {
         (a ^ u64::from(b)).wrapping_mul(0x100000001b3)
     })
 }
 
+/// Check single-solid measures, the supplied point locations and opposite use directions for
+/// every edge.
 pub fn verify(model: &Model, volume: &Real, area: &Real, samples: &[(Point3, SolidPointLocation)]) {
     let solids = model.solids().collect::<Vec<_>>();
     assert_eq!(solids.len(), 1);
@@ -41,6 +48,8 @@ pub fn verify(model: &Model, volume: &Real, area: &Real, samples: &[(Point3, Sol
     }
 }
 
+/// Check STEP import, native archive replay and a midpoint edge split against the same
+/// expectations. Return the unsplit replay and emitted text.
 pub fn round_trip(
     solid: SolidRef<'_>,
     options: &StepWriteOptions<'_>,
@@ -70,6 +79,8 @@ pub fn round_trip(
     )
 }
 
+/// Exchange the complete ring in three frames and two output units. Check close boundary probes
+/// and empty-set Boolean identities.
 pub fn whole() -> u64 {
     use SolidPointLocation::{Boundary as B, Inside as I, Outside as O};
     let source = builder::torus(3.into(), 1.into()).unwrap();
@@ -132,7 +143,10 @@ pub fn whole() -> u64 {
     hash
 }
 
+/// Exchange axial and longitudinal halves separately. Check the retained side and seam, recut
+/// the intersection, then join both operand orders.
 pub fn halves_and_reconstruction() -> u64 {
+    use SolidPointLocation::{Boundary, Inside, Outside};
     let mut hash = 0_u64;
     let options = StepWriteOptions::new("halves.step", "2026-10-16T00:00:00");
     for kind in 0..2 {
@@ -145,15 +159,21 @@ pub fn halves_and_reconstruction() -> u64 {
                 boolean::intersection(&source, &cutter)
             }
             .unwrap();
-            let (half, text) =
-                round_trip(half.bodies().next().unwrap(), &options, &volume, &area, &[]);
+            let samples = seam::samples(kind, difference);
+            let (half, text) = round_trip(
+                half.bodies().next().unwrap(),
+                &options,
+                &volume,
+                &area,
+                &samples,
+            );
             if !difference {
                 assert!(boolean::difference(&half, &cutter).unwrap().is_empty());
                 verify(
                     boolean::intersection(&half, &cutter).unwrap().model(),
                     &volume,
                     &area,
-                    &[],
+                    &samples,
                 );
             }
             imported.push(half);
@@ -173,7 +193,14 @@ pub fn halves_and_reconstruction() -> u64 {
                 &options,
                 &full_volume,
                 &full_area,
-                &[],
+                &[
+                    (seam::point(5, 0, 1), Inside),
+                    (seam::point(-5, 0, -1), Inside),
+                    (seam::point(0, 5, 0), Inside),
+                    (seam::point(5, 0, 0), Inside),
+                    (seam::point(7, 0, 0), Boundary),
+                    (Point3::origin(), Outside),
+                ],
             );
             hash = hash.wrapping_mul(0x100000001b3) ^ receipt(&text);
         }
@@ -181,6 +208,8 @@ pub fn halves_and_reconstruction() -> u64 {
     hash
 }
 
+/// Check the z ≥ 3 portion of the radius-(10,5) torus against the integrated annular volume,
+/// capped area and near-plane locations. Split four times before exchanging the original band.
 pub fn rational_band() -> u64 {
     use SolidPointLocation::{Boundary as B, Inside as I, Outside as O};
     let source = builder::torus(10.into(), 5.into()).unwrap();

@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Torus point derivatives and STEP error sources (2026-12-11)
+
+Hypersdf now classifies the torus polynomial gradient as `ExactSymbolic`.
+Callers can obtain its unnormalized world-space derivative after strict
+radius admission, including a zero vector on the center circle of a
+zero-radius tube. Use the normal report to decide whether a direction exists.
+
+Generic Rust error handlers can now walk the native cause of a Part 21
+numeric error, a STEP import failure wrapping syntax, numeric, geometry,
+build or validation errors, or a STEP export failure wrapping numeric or
+geometry errors. The existing typed fields retain their source locations.
+
 ## Hypersdf derivatives in world coordinates (2026-12-11)
 
 `Sdf::gradient_point` and its batch form now apply the chain rule to affine

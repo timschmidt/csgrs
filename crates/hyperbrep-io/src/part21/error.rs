@@ -1,3 +1,5 @@
+//! Part 21 syntax and resource errors with their byte positions.
+
 use std::fmt;
 
 /// Resource counted before extending a parser or writer collection.
@@ -31,7 +33,10 @@ pub enum Resource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     /// The input violates the supported Part 21 grammar.
-    Syntax(&'static str),
+    Syntax(
+        /// Grammar expectation at the reported byte offset.
+        &'static str,
+    ),
     /// Input is not UTF-8. ASCII and escaped Unicode are accepted.
     InvalidUtf8,
     /// A caller-selected inclusive allowance was exceeded.
@@ -44,11 +49,20 @@ pub enum ErrorKind {
         observed: usize,
     },
     /// Two instances define the same numeric identifier.
-    DuplicateEntity(u64),
+    DuplicateEntity(
+        /// STEP instance number with more than one definition.
+        u64,
+    ),
     /// A recognized form has no implementation in this syntax subset.
-    Unsupported(&'static str),
+    Unsupported(
+        /// Recognized source construct outside the parser subset.
+        &'static str,
+    ),
     /// Exact scalar conversion failed in Hyperreal.
-    Numeric(hyperreal::Problem),
+    Numeric(
+        /// Native scalar conversion error exposed through the standard error chain.
+        hyperreal::Problem,
+    ),
     /// A fallible collection reservation failed.
     Allocation,
 }
@@ -63,17 +77,33 @@ pub struct Error {
 }
 
 impl Error {
+    /// Attach a failure category to its input or output position.
     pub(super) fn new(offset: usize, kind: ErrorKind) -> Self {
         Self { offset, kind }
     }
 }
 impl fmt::Display for Error {
+    /// Print the byte position and typed error details.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Part 21 error at byte {}: {:?}", self.offset, self.kind)
     }
 }
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    /// Borrow the stored lower-layer cause, if this diagnostic wraps one.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.kind {
+            ErrorKind::Numeric(problem) => Some(problem),
+            ErrorKind::Syntax(_)
+            | ErrorKind::InvalidUtf8
+            | ErrorKind::Limit { .. }
+            | ErrorKind::DuplicateEntity(_)
+            | ErrorKind::Unsupported(_)
+            | ErrorKind::Allocation => None,
+        }
+    }
+}
 
+/// Reject an observed count above the inclusive allowance at the supplied offset.
 pub(super) fn check(
     resource: Resource,
     observed: usize,
@@ -94,6 +124,8 @@ pub(super) fn check(
     }
 }
 
+/// Reserve space before appending one value and attribute a reservation failure to the supplied
+/// position.
 pub(super) fn push<T>(values: &mut Vec<T>, value: T, offset: usize) -> Result<(), Error> {
     values
         .try_reserve(1)

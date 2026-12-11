@@ -189,6 +189,11 @@ fn bench_point_classification(c: &mut Criterion) {
             Vector3([r(0), r(1), r(0)]),
         ),
         (
+            "hypersdf torus point gradient",
+            &torus,
+            Vector3([r(252), r(336), r(1420)]),
+        ),
+        (
             "hypersdf positive square root gradient",
             &sqrt_expr,
             Vector3([r(1), r(0), r(0)]),

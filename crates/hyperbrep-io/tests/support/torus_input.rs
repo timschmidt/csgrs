@@ -8,14 +8,22 @@ use torus::analytic::{
     equal, ratio,
 };
 
+/// Authored U and V pcurves attached to two known edges of the exported radius-(3,1) torus.
 struct Fixture {
+    /// Complete Part 21 exchange text including both source maps.
     text: String,
+    /// Representation selected for every import of this fixture.
     representation: u64,
+    /// Toroidal surface entity used for radius mutations and error attribution.
     surface: u64,
+    /// Outer-equator EDGE_CURVE whose sense is reversed in traversal tests.
     latitude: u64,
+    /// Zero-longitude EDGE_CURVE used to check the independent V mapping.
     meridian: u64,
 }
 
+/// Export a ring torus and replace two edge geometries with spatial curves carrying
+/// independently authored affine pcurves.
 fn fixture() -> Fixture {
     let body = builder::torus(3.into(), 1.into()).unwrap();
     let options = StepWriteOptions::new("source-maps.step", "2026-10-16T00:00:00");
@@ -81,6 +89,8 @@ fn fixture() -> Fixture {
     }
 }
 
+/// Parse the fixture and import the selected representation under strict predicates. Return
+/// typed mapping failures to the caller.
 fn import(text: &str, representation: u64) -> Result<ImportedRepresentation, Error> {
     read(text)
         .import_representation(
@@ -92,6 +102,8 @@ fn import(text: &str, representation: u64) -> Result<ImportedRepresentation, Err
         .unwrap()
 }
 
+/// At five fractions along each edge, compare its spatial point with the authored U or V
+/// equation under the declared units. Check native measures and archive replay.
 fn maps(body: &ImportedBody, length: &Real, angle: &Real) {
     for (source, latitude) in [(10001, true), (10011, false)] {
         let edge = body
@@ -144,6 +156,8 @@ fn maps(body: &ImportedBody, length: &Real, angle: &Real) {
     torus::seam::reload(body.model());
 }
 
+/// Cross length and angle units, master representations and edge senses. Check source maps and
+/// the interpreted entity inventory after each import.
 pub fn source_maps() {
     let fixture = fixture();
     for (length_prefix, length) in [("$", Real::one()), (".MILLI.", ratio(1, 1000))] {
@@ -179,6 +193,8 @@ pub fn source_maps() {
     }
 }
 
+/// Exercise invalid and unsupported radii, displaced angular coordinates, malformed seams and
+/// missing units. Reimport the original source and verify both maps.
 pub fn failures_and_recovery() {
     let fixture = fixture();
     for (major, minor) in [("0.", "1."), ("-1.", "1."), ("3.", "0."), ("3.", "-1.")] {
@@ -197,6 +213,11 @@ pub fn failures_and_recovery() {
             "{error:?}"
         );
         assert_eq!(error.entity, Some(fixture.surface));
+        assert!(matches!(
+            std::error::Error::source(&error)
+                .and_then(|cause| cause.downcast_ref::<GeometryError>()),
+            Some(GeometryError::InvalidTorusRadii)
+        ));
     }
     for (major, minor) in [("1.", "1."), ("0.5", "1.")] {
         let text = argument(
@@ -317,29 +338,43 @@ pub fn failures_and_recovery() {
     );
 }
 
+/// Exhaust each import allowance independently and retry the original file. These analytic
+/// edges can also complete with zero solver refinements and promotions.
 pub fn admission() {
     let fixture = fixture();
     let file = read(&fixture.text);
-    for limits in [
-        ImportLimits {
-            edge_uses: 0,
-            ..ImportLimits::default()
-        },
-        ImportLimits {
-            scalars: 0,
-            ..ImportLimits::default()
-        },
-        ImportLimits {
-            entity_visits: 0,
-            ..ImportLimits::default()
-        },
+    for (resource, limits) in [
+        (
+            Resource::EdgeUses,
+            ImportLimits {
+                edge_uses: 0,
+                ..ImportLimits::default()
+            },
+        ),
+        (
+            Resource::Scalars,
+            ImportLimits {
+                scalars: 0,
+                ..ImportLimits::default()
+            },
+        ),
+        (
+            Resource::EntityVisits,
+            ImportLimits {
+                entity_visits: 0,
+                ..ImportLimits::default()
+            },
+        ),
     ] {
         let error = file
             .import_representation(fixture.representation, &limits, &analytic::context())
             .result
             .unwrap()
             .unwrap_err();
-        assert!(matches!(error.kind, ErrorKind::Limit { .. }));
+        assert!(
+            matches!(error.kind, ErrorKind::Limit { resource: actual, limit: 0, observed } if actual == resource && observed > 0),
+            "{error:?}"
+        );
     }
     let empty_budget = OperationContext::strict(WorkBudget {
         refinements: 0,

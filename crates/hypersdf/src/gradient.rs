@@ -19,7 +19,9 @@ use crate::policy::{
     compare_reals_for_construction as compare_reals, compare_reals_for_final_decision,
     in_valid_domain,
 };
-use crate::primitive::{SdfPrimitive, half_width_domain, plane_value, radius_squared_domain};
+use crate::primitive::{
+    SdfPrimitive, half_width_domain, plane_value, radius_squared_domain, torus_domain,
+};
 use crate::status::{
     SdfEvidenceStatus, SdfGradientStatus, SdfNormalStatus, merge_certainty,
     merge_outcome_provenance, merge_stage,
@@ -278,11 +280,32 @@ fn gradient_primitive_point(primitive: &SdfPrimitive, point: &Point3) -> Predica
                 &two * &(&point.z - &center.z),
             ]))
         }),
+        SdfPrimitive::Torus {
+            axis,
+            center,
+            major_radius_squared,
+            minor_radius_squared,
+        } => in_valid_domain(
+            torus_domain(major_radius_squared, minor_radius_squared),
+            || {
+                let delta = point - center;
+                let q = delta.norm_squared() + major_radius_squared - minor_radius_squared;
+                // Differentiate q² − 4R²ρ². Only the transverse components
+                // receive a contribution from the squared radial distance ρ².
+                let axial = Real::from(4) * &q;
+                let radial = &axial - Real::from(8) * major_radius_squared;
+                let scales = match axis {
+                    SdfCoordinate::X => [&axial, &radial, &radial],
+                    SdfCoordinate::Y => [&radial, &axial, &radial],
+                    SdfCoordinate::Z => [&radial, &radial, &axial],
+                };
+                decided(Vector3(core::array::from_fn(|i| scales[i] * &delta.0[i])))
+            },
+        ),
         SdfPrimitive::Aabb { .. }
         | SdfPrimitive::RoundedAabb { .. }
         | SdfPrimitive::Cylinder { .. }
-        | SdfPrimitive::Capsule { .. }
-        | SdfPrimitive::Torus { .. } => unsupported(),
+        | SdfPrimitive::Capsule { .. } => unsupported(),
         SdfPrimitive::Slab { plane, half_width } => {
             in_valid_domain(half_width_domain(half_width), || {
                 let value = plane_value(plane, point);

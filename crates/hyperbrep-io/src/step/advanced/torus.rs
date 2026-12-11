@@ -2,14 +2,20 @@
 use super::*;
 use hyperbrep::Surface;
 
+/// Native ring-torus chart data used to map spatial boundary circles into U and V.
 #[derive(Clone)]
 pub(super) struct Torus {
+    /// Unit normal of the major-circle plane, oriented by the decoded frame.
     axis: Vector3,
+    /// Full major circle whose parameter selects a meridian.
     major: Curve3,
+    /// Tube radius in model units, used to locate latitude and meridian parameters.
     minor_radius: Real,
 }
 
 impl Torus {
+    /// Build the surface and chart from the decoded frame and scaled radii. Positive horn and
+    /// spindle radii have an unsupported chart. Native validation diagnoses invalid radii.
     pub(super) fn new(
         frame: &Plane,
         major_radius: Real,
@@ -51,6 +57,9 @@ impl Torus {
         ))
     }
 
+    /// Locate the starting longitude and latitude of a circular spatial edge. Advance one
+    /// coordinate by its signed sweep, continuing the preceding UV lift when supplied. The
+    /// native face builder checks the whole edge image.
     pub(super) fn boundary_segment(
         &self,
         frame: &Plane,
@@ -130,6 +139,7 @@ impl Torus {
     }
 }
 
+/// Build a native circular arc over one exact turn and attach the STEP site to a geometry error.
 fn full_circle(
     center: Point3,
     x: Vector3,
@@ -142,6 +152,9 @@ fn full_circle(
 }
 
 impl Builder {
+    /// Walk directed edge uses in vertex order. Shift each UV axis by at most one exact turn to
+    /// fit the closed chart. Return an unsupported-subdivision diagnostic if the shifted
+    /// extrema still exceed its bounds.
     pub(super) fn torus_loop(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,

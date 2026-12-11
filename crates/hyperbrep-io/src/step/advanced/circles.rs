@@ -2,10 +2,14 @@
 use super::*;
 use hyperbrep::CurveParameterLocation;
 
+/// Circular edge data retained for constructing oriented surface pcurves.
 #[derive(Clone)]
 pub(super) struct CircleEdge {
+    /// Decoded circle center in model length units.
     pub center: Point3,
+    /// Cross product of the source placement axes, before any edge reversal.
     pub normal: Vector3,
+    /// Exact radius after conversion to model length units.
     pub radius: Real,
     /// Physical angular traversal in the source frame, including edge same_sense.
     pub sweep: Real,
@@ -28,6 +32,8 @@ pub(super) fn circle_parameter(curve: &Curve3, point: &Point3, site: Site) -> Re
         .ok_or_else(|| site.error(ErrorKind::Geometry(GeometryError::UnrepresentableParameter)))
 }
 
+/// Lift the endpoints into radians in the source frame. A closed edge traverses one full turn
+/// in the selected sense. Distinct vertex IDs at equal parameters are invalid here.
 pub(super) fn directed_parameters(
     full: &Curve3,
     first: &Point3,
@@ -60,12 +66,15 @@ pub(super) fn directed_parameters(
 }
 
 impl Builder {
+    /// Return the declared radians per source angle unit or a mapping error at this entity.
     pub(super) fn angular_scale(&self, site: Site) -> Result<&Real, Error> {
         self.angle_scale
             .as_ref()
             .ok_or_else(|| site.error(ErrorKind::Expected("plane-angle unit for angular mapping")))
     }
 
+    /// Construct the native arc with an increasing domain, reverse traversal if required, and
+    /// retain directed source endpoints in the declared angle unit.
     pub(super) fn circular_edge(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,

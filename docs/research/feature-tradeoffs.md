@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native torus point gradients (11 December 2026)
+
+Retain the Hypersdf quartic derivative. The native point query at `54c5c1ca7`
+returned Unsupported for an admitted regular torus and for the degenerate
+center circle. The Z-axis benchmark fixes squared radii (25,4) and point
+(3,4,5). Each iteration constructs the report and checks certification and
+all three derivative components (252,336,1420). Optimized Criterion sampled
+1.0612–1.0618 µs with 20 samples, a one-second measurement window and
+250 ms warm-up during concurrent builds. This is the cost of the newly
+completed query. Allocation and linked-size deltas were unmeasured.
+Revisit alongside the remaining piecewise primitive derivatives.
+
 ### Hypersdf affine and unary point derivatives (11 December 2026)
 
 Retain exact gradient transport through a stored inverse frame and the four

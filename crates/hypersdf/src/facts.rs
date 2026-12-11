@@ -325,17 +325,17 @@ fn gradient_status_expr(expr: &SdfExpr) -> SdfGradientStatus {
     }
 }
 
-/// Distinguish plane and sphere polynomial derivatives from piecewise-family scheduling labels.
+/// Distinguish plane, sphere and torus polynomial derivatives from piecewise-family scheduling
+/// labels.
 fn gradient_status_primitive(primitive: &SdfPrimitive) -> SdfGradientStatus {
     match primitive {
-        SdfPrimitive::Plane { .. } | SdfPrimitive::Sphere { .. } => {
+        SdfPrimitive::Plane { .. } | SdfPrimitive::Sphere { .. } | SdfPrimitive::Torus { .. } => {
             SdfGradientStatus::ExactSymbolic
         }
         SdfPrimitive::Aabb { .. }
         | SdfPrimitive::RoundedAabb { .. }
         | SdfPrimitive::Cylinder { .. }
         | SdfPrimitive::Capsule { .. }
-        | SdfPrimitive::Torus { .. }
         | SdfPrimitive::Slab { .. } => SdfGradientStatus::PiecewiseExact,
     }
 }

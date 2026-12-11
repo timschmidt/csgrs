@@ -52218,6 +52218,85 @@ path. Across the repository 1,206 of 3,163 Rust paths still lack an explicit
 reference. Path counts measure indexing, while the entries above record
 the configurations and behavior actually examined.
 
+### Torus differentials, STEP charts and exchange diagnostics (11 December 2026)
+
+On `54c5c1ca7`, two native point tests reported Unsupported for admitted
+torus fields (P6, P9, P18). For displacement d and q = d·d + R² − r²,
+the derivative multiplier is 4q along the axis and 4q − 8R² transversely.
+The implemented rule consumes the strict two-radius domain check before
+constructing the vector. Tests cover all axis permutations at a translated
+center, the spindle polynomial, certified stationarity on the zero-radius
+tube, invalid dimensions and an unresolved minor radius. The public normal
+query and the previously compiled quartic Jacobian supply downstream checks.
+
+Reviewed `crates/hyperbrep-io/src/step/advanced/circles.rs` for exact seam
+lifts, closed full turns, reversed traversal and source angle units. In
+`crates/hyperbrep-io/src/step/advanced/torus.rs` the native BREP chart
+requires a ring torus. It distinguishes positive horn or spindle radii from
+invalid radii. Latitude and meridian edge uses continue the previous UV
+endpoint. The loop checks vertex identity and can shift each coordinate by
+one turn into the native chart. A loop still spanning a chart boundary
+needs subdivision. The native builder checks complete edge images.
+
+Reviewed `crates/hyperbrep-io/tests/torus_export.rs` and
+`crates/hyperbrep-io/tests/support/torus_input.rs` for the two independently
+authored affine angular maps, directed edge senses, input units, false
+decimal periods, mismatched images and zero import allowances. Each resource
+test now requires its own charged unit, limit and positive requested count.
+In `crates/hyperbrep/tests/support/seam_cuts.rs`, checked the torus and
+frustum fixtures, rational perturbations on both sides of the cut,
+scaled measures, native replay, shared-edge subdivision and trace provenance.
+`crates/hyperbrep/tests/seam_cuts.rs` registers the three original cases,
+54 transformed operations and both provenance checks.
+
+Reviewed `crates/hyperbrep-io/tests/support/torus_exchange.rs` and
+`crates/hyperbrep-io/benches/torus_exchange.rs`. The complementary halves
+have equal measures. Exchange now checks the native fixture's sidedness
+probes on reimport, archive replay, edge splitting and recutting. Both
+union orders restore interior membership on the former cut and preserve
+the center hole. The benchmark times complete workflows after one warm-up.
+Its allocator counts requested sizes before forwarding each request,
+including the new size on reallocation. In
+`crates/hyperbrep-io/examples/torus_step.rs`, the seven output cases check
+measures and deterministic archive replay before writing their STEP files.
+The example also retains solver errors through fallible export and import.
+
+Reviewed the structured failure and storage paths in
+`crates/hyperbrep-io/src/part21/error.rs`,
+`crates/hyperbrep-io/src/step/error.rs` and
+`crates/hyperbrep-io/src/step/write/error.rs`. On the parent revision, a
+public STEP parse failure and nested numeric failures had typed fields
+but returned no standard error source. The regressions in
+`crates/hyperbrep-io/tests/error_sources.rs` check the parse location,
+native scalar cause across multiple wrappers and terminal exchange errors.
+The torus import fixture also checks the native invalid-radii cause.
+
+Private Rustdoc JSON initially showed 19 tuple payloads without attached
+field descriptions. All 19 now carry their own documentation. In the
+Part 21, STEP reader and STEP writer error modules respectively, 36 of
+45, 44 of 49 and 41 of 48 named entries have prose. The remaining entries
+are generated trait methods. The circle and torus chart modules have prose
+on all 11 and nine authored named entries, respectively.
+
+All 233 all-feature Hypersdf library and integration cases passed. The
+native STEP syntax, mapping, circle, write-limit, torus and error-source
+targets passed 41 tests. Node WASI Preview 1 passed all 21 cases across
+the interval-evidence, torus exchange and error-source targets. All six
+optimized native seam tests and the seven-case file example passed. The
+three release exchange workloads completed with their checked receipts.
+The complementary-half workload took 2.16 seconds for one measured iteration
+and requested 697,124,011 bytes cumulatively. That total measures allocator
+requests over all included operations. See the [gradient cost record](feature-tradeoffs.md).
+
+Private JSON from the benchmark and example sources included prose on all
+13 named benchmark entries, seven torus exchange fixture entries, 15 seam
+fixture entries and five example entries. Checked the generated native test
+registrations. Focused Clippy, formatting, private library Rustdoc, all four
+HyperBRep IO doctests and both inventory test suites passed.
+
+The repository inventory now includes 3,164 tracked Rust files, with
+1,194 still lacking an explicit reference in this ledger.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52277,9 +52356,8 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Review face uniqueness storage in geometric manifold validation. Follow the remaining primitive point derivatives, including the torus
-polynomial and the box, cylinder and capsule branches, through their structural
-labels and normal consumers.
+Review face uniqueness storage in geometric manifold validation. Follow the remaining box, rounded-box, cylinder and capsule point
+derivatives through their branch rules and normal consumers.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

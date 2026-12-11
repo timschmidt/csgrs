@@ -160,6 +160,12 @@ fn native_squares_taylor_and_later_composition_preserve_complete_source() {
             Real::from(448)
         ]
     );
+    let gradient = torus.source().gradient_point(&point(3, 0, 4));
+    assert!(gradient.is_certified());
+    assert_eq!(
+        gradient.gradient,
+        Some(Vector3([240.into(), 0.into(), 448.into()]))
+    );
     let model = torus
         .taylor_cell(
             TaylorRequest {

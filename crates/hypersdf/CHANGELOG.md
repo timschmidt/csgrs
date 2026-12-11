@@ -4,6 +4,10 @@
 
 Initial release.
 
+- Torus point gradients and normals use the exact derivative of the retained
+  quartic in all three axis frames. The sign checks for both squared radii
+  also govern differentiation.
+
 - Point gradients apply the affine chain rule in world coordinates and
   differentiate sine, cosine, positive square roots and tangent off its
   poles. Dual contouring recognizes affine images of linear fields when

@@ -4,16 +4,20 @@ use hyperbrep::{
     builder,
 };
 use std::cmp::Ordering;
+/// Native closed-cylinder fixture used to check coincidence along an unsplit circular edge.
 #[allow(dead_code)]
 #[path = "closed_cylinder.rs"]
 pub mod closed_cylinder;
 
+/// Construct an exact rational fixture value. The caller supplies a nonzero denominator.
 pub fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Place a native point at exact integer coordinates.
 pub fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Require strict equality and identify the assertion caller when a proof fails.
 #[track_caller]
 pub fn equal(a: &Real, b: &Real) {
     assert_eq!(
@@ -22,6 +26,8 @@ pub fn equal(a: &Real, b: &Real) {
         "actual={a:?}, expected={b:?}"
     );
 }
+/// Build an axial torus cut for kind zero, a longitudinal torus cut for one, or a longitudinal
+/// frustum cut for two. Return the half-solid measures.
 pub fn fixture(kind: usize) -> (BodySet, BodySet, Real, Real) {
     let source = if kind == 2 {
         builder::cone_frustum(5.into(), 2.into(), 6.into()).unwrap()
@@ -51,9 +57,12 @@ pub fn fixture(kind: usize) -> (BodySet, BodySet, Real, Real) {
     };
     (source, cutter, volume, area)
 }
+/// Round-trip the native model through bounded JSON decoding and validation.
 pub fn reload(model: &Model) -> Model {
     reload_with_context(model, "standalone replay")
 }
+/// Require deterministic JSON after validated replay and identify the originating operation on
+/// failure.
 fn reload_with_context(model: &Model, context: &str) -> Model {
     let json = model.to_json().unwrap();
     let loaded = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -63,6 +72,8 @@ fn reload_with_context(model: &Model, context: &str) -> Model {
     assert_eq!(loaded.to_json().unwrap(), json);
     loaded
 }
+/// Compare solid volume and summed face area under strict predicates and check paired,
+/// oppositely directed uses at every edge.
 fn measures(model: &Model, volume: &Real, area: &Real, context: &str) {
     equal(&model.solids().next().unwrap().volume().unwrap(), volume);
     let actual_area = model
@@ -80,6 +91,8 @@ fn measures(model: &Model, volume: &Real, area: &Real, context: &str) {
         assert_ne!(uses[0].direction(), uses[1].direction());
     }
 }
+/// Rotate by the rational 3–4–5 frame, optionally reflect the first basis axis, scale uniformly
+/// and add the fixed translation.
 pub fn similarity(scale: &Real, reflected: bool) -> Matrix4 {
     let sign = if reflected { -Real::one() } else { Real::one() };
     // A cyclic permutation moves the old axial seam onto a world coordinate
@@ -103,7 +116,9 @@ pub fn similarity(scale: &Real, reflected: bool) -> Matrix4 {
         1.into(),
     ])
 }
-fn samples(kind: usize, difference: bool) -> Vec<(Point3, SolidPointLocation)> {
+/// Return independently classified points for the retained half of each fixture. Probes
+/// straddle the cut and the curved exterior by exact rational displacements.
+pub(crate) fn samples(kind: usize, difference: bool) -> Vec<(Point3, SolidPointLocation)> {
     use SolidPointLocation::{Boundary, Inside, Outside};
     let sign = if difference {
         -Real::one()
@@ -181,6 +196,8 @@ fn samples(kind: usize, difference: bool) -> Vec<(Point3, SolidPointLocation)> {
         _ => unreachable!(),
     }
 }
+/// Check intersection in both operand orders and directed difference. Replay each result, split
+/// an edge, then reflect and rescale it. Hash the first replay for repeatability.
 pub fn check_case(kind: usize, map: &Matrix4, scale: &Real) -> u64 {
     let (source, cutter, volume, area) = fixture(kind);
     let source = source.transformed(map).unwrap();
@@ -255,9 +272,11 @@ pub fn check_case(kind: usize, map: &Matrix4, scale: &Real) -> u64 {
     }
     receipt
 }
+/// Exercise all three operations for one fixture in its original frame.
 pub fn original(kind: usize) -> u64 {
     check_case(kind, &Matrix4::identity(), &Real::one())
 }
+/// Count the three tested operations for every fixture, scale and reflection choice.
 pub fn transforms() -> usize {
     let mut count = 0;
     for scale in [
@@ -275,6 +294,8 @@ pub fn transforms() -> usize {
     count
 }
 
+/// Verify the 16 axial-cut boundary traces, their source revisions and endpoint correspondence
+/// across the recorded overlap ranges.
 pub fn boundary_provenance() -> usize {
     let (source, cutter, _, _) = fixture(0);
     let graph = boolean::intersection_graph(
@@ -331,6 +352,8 @@ pub fn boundary_provenance() -> usize {
     boundaries
 }
 
+/// Check both closed-cylinder traversals. Partitioning on the existing latitude retains the
+/// model bytes and the closed edge in its overlap record.
 pub fn closed_boundary_provenance() -> usize {
     for reversed in [false, true] {
         let model = closed_cylinder::build(Real::zero(), 0, reversed).unwrap();

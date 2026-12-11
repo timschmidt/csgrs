@@ -1,3 +1,5 @@
+//! Source locations, import failures and fallible collection accounting for STEP decoding.
+
 use std::fmt;
 
 /// Resource units charged by typed STEP decoding and geometry mapping.
@@ -21,17 +23,35 @@ pub enum Resource {
 #[derive(Debug)]
 pub enum ErrorKind {
     /// Invalid Part 21 syntax or numeric admission.
-    Syntax(crate::part21::Error),
+    Syntax(
+        /// Original Part 21 diagnostic with its own byte offset.
+        crate::part21::Error,
+    ),
     /// Missing entity definition.
-    MissingEntity(u64),
+    MissingEntity(
+        /// Referenced instance number absent from the input.
+        u64,
+    ),
     /// An attribute/component does not have the required type or arity.
-    Expected(&'static str),
+    Expected(
+        /// Required schema component or attribute description.
+        &'static str,
+    ),
     /// A schema or geometric invariant is violated.
-    Invalid(&'static str),
+    Invalid(
+        /// Violated mapping or geometric invariant.
+        &'static str,
+    ),
     /// A construct is retained in the source but cannot be mapped yet.
-    Unsupported(&'static str),
+    Unsupported(
+        /// Recognized construct for which mapping is unavailable.
+        &'static str,
+    ),
     /// A conversion-based unit depends on itself.
-    UnitCycle(u64),
+    UnitCycle(
+        /// Unit entity revisited on its active conversion path.
+        u64,
+    ),
     /// A caller-selected allowance was exceeded.
     Limit {
         /// Charged resource.
@@ -44,13 +64,25 @@ pub enum ErrorKind {
     /// A fallible collection reservation failed.
     Allocation,
     /// Exact scalar or vector arithmetic failed.
-    Numeric(hyperreal::Problem),
+    Numeric(
+        /// Native arithmetic failure during decoding or conversion.
+        hyperreal::Problem,
+    ),
     /// A native geometric construction failed.
-    Geometry(hyperbrep::GeometryError),
+    Geometry(
+        /// Native geometry failure while constructing or checking the selected shape.
+        hyperbrep::GeometryError,
+    ),
     /// A native topology construction failed.
-    Build(hyperbrep::BuildError),
+    Build(
+        /// Topology construction failure at the mapped source site.
+        hyperbrep::BuildError,
+    ),
     /// Complete native model validation failed.
-    Validation(hyperbrep::ValidationReport),
+    Validation(
+        /// Complete report of blockers from native model validation.
+        hyperbrep::ValidationReport,
+    ),
 }
 
 /// A source-addressable STEP error.
@@ -64,6 +96,7 @@ pub struct Error {
     pub kind: ErrorKind,
 }
 impl Error {
+    /// Associate a mapping failure with its entity and byte offset.
     pub(super) fn at(entity: Option<u64>, offset: usize, kind: ErrorKind) -> Self {
         Self {
             entity,
@@ -73,6 +106,7 @@ impl Error {
     }
 }
 impl fmt::Display for Error {
+    /// Display the optional entity ID, byte offset and typed failure details.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -81,8 +115,28 @@ impl fmt::Display for Error {
         )
     }
 }
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    /// Borrow the stored lower-layer cause, if this diagnostic wraps one.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.kind {
+            ErrorKind::Syntax(error) => Some(error),
+            ErrorKind::Numeric(problem) => Some(problem),
+            ErrorKind::Geometry(error) => Some(error),
+            ErrorKind::Build(error) => Some(error),
+            ErrorKind::Validation(report) => Some(report),
+            ErrorKind::MissingEntity(_)
+            | ErrorKind::Expected(_)
+            | ErrorKind::Invalid(_)
+            | ErrorKind::Unsupported(_)
+            | ErrorKind::UnitCycle(_)
+            | ErrorKind::Limit { .. }
+            | ErrorKind::Allocation => None,
+        }
+    }
+}
 
+/// Charge a cumulative count only when its exact sum fits the inclusive limit. On overflow
+/// report a saturated request and leave the original count intact.
 pub(super) fn charge(
     total: &mut usize,
     count: usize,
@@ -100,12 +154,16 @@ pub(super) fn charge(
     *total = observed;
     Ok(())
 }
+/// Reserve room for one item before appending. Map a failed reservation to the STEP allocation
+/// error.
 pub(super) fn push<T>(items: &mut Vec<T>, item: T) -> Result<(), ErrorKind> {
     items.try_reserve(1).map_err(|_| ErrorKind::Allocation)?;
     items.push(item);
     Ok(())
 }
 
+/// Reserve capacity before inserting the value. Return whether the set gained a member. The
+/// reservation can fail even for an existing value.
 pub(super) fn insert<T: Eq + std::hash::Hash>(
     set: &mut std::collections::HashSet<T>,
     value: T,

@@ -237,7 +237,11 @@ impl SdfExpr {
         ))
     }
 
-    /// Construct an axis-aligned torus from squared radii.
+    /// Retain the quartic torus field about the given axis through `center`.
+    /// Evaluation and differentiation require a strictly positive squared
+    /// major radius and a nonnegative squared minor radius. The gradient
+    /// differentiates the polynomial even where its zero set is singular.
+    /// A zero gradient supplies no normal direction.
     pub fn torus(
         axis: SdfCoordinate,
         center: hyperlimit::Point3,

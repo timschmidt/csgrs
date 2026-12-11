@@ -429,3 +429,90 @@ fn nested_unary_scalar_guards_keep_their_refinement_request() {
     assert_eq!(field.normal_point(&point).evidence, expected);
     assert_eq!(field.classify_point(&point).evidence, expected);
 }
+
+/// At displacement (1,−2,3) from the center, the quartic has axial
+/// derivative 68 times the axial displacement and radial derivatives
+/// 36 times each transverse displacement. The gradient keeps its magnitude.
+#[test]
+fn torus_gradient_and_normal_follow_the_selected_axis() {
+    use hypersdf::SdfCoordinate::{X, Y, Z};
+    let center = Point3::new(7.into(), 5.into(), (-4).into());
+    let point = Point3::new(8.into(), 3.into(), (-1).into());
+    for (axis, expected) in [
+        (X, [68, -72, 108]),
+        (Y, [36, -136, 108]),
+        (Z, [36, -72, 204]),
+    ] {
+        let field = Sdf::new(SdfExpr::torus(axis, center.clone(), 4.into(), 1.into()));
+        let gradient = field.gradient_point(&point);
+        let normal = field.normal_point(&point);
+        assert!(gradient.is_certified(), "{gradient:?}");
+        assert_eq!(
+            gradient.gradient,
+            Some(hyperlattice::Vector3(expected.map(Real::from)))
+        );
+        assert!(normal.is_certified_direction());
+        assert_eq!(normal.normal, gradient.gradient);
+        assert_eq!(
+            gradient.gradient_status,
+            hypersdf::SdfGradientStatus::ExactSymbolic
+        );
+    }
+}
+
+/// The degenerate tube has a stationary zero on its center circle. A
+/// spindle still differentiates the authored quartic through its inner sheet.
+#[test]
+fn torus_gradient_respects_radius_domain_and_singular_points() {
+    use hypersdf::SdfCoordinate::Z;
+    let field = |major, minor| Sdf::new(SdfExpr::torus(Z, Point3::origin(), major, minor));
+    let circle = field(4.into(), 0.into());
+    let point = x(2.into());
+    assert_eq!(circle.evaluate_point(&point).unwrap(), Real::zero());
+    let gradient = circle.gradient_point(&point);
+    assert!(gradient.is_certified(), "{gradient:?}");
+    assert_eq!(
+        gradient.gradient,
+        Some(hyperlattice::Vector3([0.into(), 0.into(), 0.into()]))
+    );
+    assert_eq!(
+        circle.normal_point(&point).normal_status,
+        hypersdf::SdfNormalStatus::ZeroGradient
+    );
+    let spindle = field(4.into(), 9.into());
+    assert_eq!(
+        spindle.gradient_point(&x(1.into())).gradient,
+        Some(hyperlattice::Vector3([(-48).into(), 0.into(), 0.into()]))
+    );
+    for (major, minor, needed) in [
+        (
+            Real::zero(),
+            Real::one(),
+            hyperlimit::RefinementNeed::Unsupported,
+        ),
+        (
+            Real::one(),
+            Real::from(-1),
+            hyperlimit::RefinementNeed::Unsupported,
+        ),
+        (
+            Real::one(),
+            uncertainty::terminal_zero(Real::zero()),
+            hyperlimit::RefinementNeed::RealRefinement,
+        ),
+    ] {
+        let field = field(major, minor);
+        let gradient = field.gradient_point(&point);
+        let normal = field.normal_point(&point);
+        assert!(gradient.gradient.is_none());
+        assert!(normal.normal.is_none());
+        assert_eq!(
+            gradient.evidence,
+            SdfEvidenceStatus::Unknown {
+                needed,
+                stage: Escalation::Undecided
+            }
+        );
+        assert_eq!(normal.evidence, gradient.evidence);
+    }
+}
