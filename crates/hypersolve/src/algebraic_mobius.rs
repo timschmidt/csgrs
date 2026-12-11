@@ -18,8 +18,8 @@ use hyperreal::{Rational, Real};
 use crate::algebraic::trim_polynomial;
 use crate::algebraic::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
-    algebraic_root_interval_endpoints_are_roots, canonical_linear_value_representation,
-    refine_reversed_algebraic_root_ownership, transform_input_failure,
+    canonical_linear_value_representation, refine_reversed_algebraic_root_ownership,
+    reversing_interval_requires_refinement, transform_input_failure,
     validate_algebraic_root_representation,
 };
 use crate::root_isolation::{
@@ -51,7 +51,8 @@ pub enum AlgebraicRootMobiusTransformStatus {
 /// Report for `beta = (a * alpha + b) / (c * alpha + d)`.
 ///
 /// Coefficients are exact [`Real`] values and are named by their algebraic
-/// role. For a source root of `P(x)` with degree `n`, the resulting polynomial
+/// role. An explicit point can supply a linear equation for its image. For
+/// an interval image of a source root of `P(x)` with degree `n`, the polynomial
 /// is
 ///
 /// `Q(y) = (a - c*y)^n * P((d*y - b) / (a - c*y))`.
@@ -87,6 +88,8 @@ pub struct AlgebraicRootMobiusTransformReport {
 /// until one pole-free branch remains. The source must carry a valid isolation
 /// count. Strict local payload validation checks its stored claim and any
 /// point witness. An unwitnessed interval requires a count from the isolator.
+/// With a negative determinant, a point maps directly and a proper interval
+/// may require refinement before exchanging endpoint ownership.
 /// Decisions use the certified part of `policy`, including on a warm cache.
 pub fn transform_algebraic_root_mobius(
     root: &AlgebraicRootRepresentation,
@@ -183,7 +186,7 @@ pub fn transform_algebraic_root_mobius(
     }
 
     if determinant_order == Ordering::Less {
-        match algebraic_root_interval_endpoints_are_roots(root, policy) {
+        match reversing_interval_requires_refinement(root, policy) {
             Some(true) => {
                 return transform_mobius_after_ownership_refinement(
                     root,

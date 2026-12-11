@@ -25,23 +25,25 @@ use hypersolve::{
     AlgebraicFiberPolynomialImageProjectionStatus, AlgebraicFiberProjectionStatus,
     AlgebraicFiberRationalReductionStatus, AlgebraicFiberRootCountStatus,
     AlgebraicFiberRootIsolationConfig, AlgebraicFiberRootIsolationStatus,
+    AlgebraicRootAffineTransformReport, AlgebraicRootAffineTransformStatus,
     AlgebraicRootArithmeticOp, AlgebraicRootArithmeticStatus, AlgebraicRootComparisonReport,
-    AlgebraicRootComparisonStatus, AlgebraicRootRationalMap,
+    AlgebraicRootComparisonStatus, AlgebraicRootMobiusTransformReport,
+    AlgebraicRootMobiusTransformStatus, AlgebraicRootRationalMap,
     AlgebraicRootRefinementComparisonConfig, AlgebraicRootRepresentation,
-    AlgebraicRootValidationReport, AlgebraicRootValidationStatus, BatchPredicateScheduleConfig,
-    BivariatePolynomial, BsplineKnotSpanSubstitutionConfig, Constraint,
-    CurveIntersectionResultantConfig, CurveResultantParameter, DenseTensorPolynomial,
-    DraggedParameterWeight, EqualitySubstitution, Expr, IntervalBoxCertificationPackage,
-    IsolatedRootInterval, IsolatedRootRefinementStatus, PolynomialCurvePoint2,
-    PolynomialParametricCurve2, Problem, ProposalEngineKind, ProposalEnginePrecision,
-    ProposalEngineReport, RationalCurveControlPoint2, RationalParametricCurve2,
-    RootIsolationConfig, SolverBlock, SolverConfig, SolverPoint2, SolverState, SparseLinearSystem,
-    SparseResidualTerm, SymbolId, TrivariatePolynomial, TrivariatePolynomialAxis,
-    UnivariateResultantPairInput, VariableBall, analyze_exact_affine_rank,
-    analyze_sparse_bareiss_elimination_pattern, apply_equality_substitution_classes,
-    arithmetic_algebraic_root_representations, audit_active_set, audit_sketch_unit_tolerances,
-    certify_affine_krawczyk_box, certify_candidate, certify_candidate_batch,
-    certify_candidate_domains, certify_direct_univariate_quadratic_roots,
+    AlgebraicRootSquareRootReport, AlgebraicRootSquareRootStatus, AlgebraicRootValidationReport,
+    AlgebraicRootValidationStatus, BatchPredicateScheduleConfig, BivariatePolynomial,
+    BsplineKnotSpanSubstitutionConfig, Constraint, CurveIntersectionResultantConfig,
+    CurveResultantParameter, DenseTensorPolynomial, DraggedParameterWeight, EqualitySubstitution,
+    Expr, IntervalBoxCertificationPackage, IsolatedRootInterval, IsolatedRootRefinementStatus,
+    PolynomialCurvePoint2, PolynomialParametricCurve2, Problem, ProposalEngineKind,
+    ProposalEnginePrecision, ProposalEngineReport, RationalCurveControlPoint2,
+    RationalParametricCurve2, RootIsolationConfig, SolverBlock, SolverConfig, SolverPoint2,
+    SolverState, SparseLinearSystem, SparseResidualTerm, SymbolId, TrivariatePolynomial,
+    TrivariatePolynomialAxis, UnivariateResultantPairInput, VariableBall,
+    analyze_exact_affine_rank, analyze_sparse_bareiss_elimination_pattern,
+    apply_equality_substitution_classes, arithmetic_algebraic_root_representations,
+    audit_active_set, audit_sketch_unit_tolerances, certify_affine_krawczyk_box, certify_candidate,
+    certify_candidate_batch, certify_candidate_domains, certify_direct_univariate_quadratic_roots,
     certify_interval_box_candidate, certify_multivariate_quadratic_interval_candidate,
     certify_multivariate_quadratic_krawczyk_box, certify_quadratic_interval_candidate,
     certify_sketch_construction, certify_univariate_quadratic_alpha,
@@ -132,6 +134,53 @@ fn assert_root_order(
 ) {
     assert_eq!(report.status, status);
     assert_eq!(report.ordering, order);
+}
+
+/// Time an invertible affine map and require the completed root image.
+fn checked_affine_image(
+    source: &AlgebraicRootRepresentation,
+    scale: Real,
+    offset: Real,
+    policy: hyperlimit::PredicatePolicy,
+) -> AlgebraicRootAffineTransformReport {
+    let report = transform_algebraic_root_affine(source, scale, offset, policy);
+    assert_eq!(
+        report.status,
+        AlgebraicRootAffineTransformStatus::Transformed
+    );
+    assert!(report.representation.is_some());
+    report
+}
+
+/// Require the selected finite image of (ax + b)/(cx + d), including in
+/// the workloads that need source refinement to certify the branch.
+fn checked_mobius_image(
+    source: &AlgebraicRootRepresentation,
+    a: Real,
+    b: Real,
+    c: Real,
+    d: Real,
+    policy: hyperlimit::PredicatePolicy,
+) -> AlgebraicRootMobiusTransformReport {
+    let report = transform_algebraic_root_mobius(source, a, b, c, d, policy);
+    assert_eq!(
+        report.status,
+        AlgebraicRootMobiusTransformStatus::Transformed
+    );
+    assert!(report.representation.is_some());
+    report
+}
+
+/// Require a completed signed image. A failed validation can also retain a
+/// representation, so the presence of a payload alone cannot admit a timing.
+fn checked_square_root_image(
+    source: &AlgebraicRootRepresentation,
+    branch: i8,
+) -> AlgebraicRootSquareRootReport {
+    let report = square_root_algebraic_root_representation(source, branch);
+    assert_eq!(report.status, AlgebraicRootSquareRootStatus::Transformed);
+    assert!(report.representation.is_some());
+    report
 }
 
 /// Embed an integer coefficient into the exact rational scalar domain.
@@ -6557,15 +6606,22 @@ fn certification(c: &mut Criterion) {
             })
         },
     );
-    c.bench_function("represented_root_sign/isolating_interval", |b| {
-        b.iter(|| represented_root_sign(&sqrt_two, hyperlimit::PredicatePolicy::STRICT))
-    });
-    c.bench_function("represented_root_sign/exact_rational_point", |b| {
-        b.iter(|| represented_root_sign(&rational_two, hyperlimit::PredicatePolicy::STRICT))
-    });
-    c.bench_function("represented_root_sign/exact_real_point", |b| {
-        b.iter(|| represented_root_sign(&exact_sqrt_two_point, hyperlimit::PredicatePolicy::STRICT))
-    });
+    for (name, selection) in [
+        ("represented_root_sign/isolating_interval", &sqrt_two),
+        ("represented_root_sign/exact_rational_point", &rational_two),
+        (
+            "represented_root_sign/exact_real_point",
+            &exact_sqrt_two_point,
+        ),
+    ] {
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                let sign = represented_root_sign(selection, hyperlimit::PredicatePolicy::STRICT);
+                assert_eq!(sign, Some(Ordering::Greater));
+                sign
+            })
+        });
+    }
     c.bench_function("arithmetic_algebraic_root_representations", |b| {
         b.iter(|| {
             arithmetic_algebraic_root_representations(
@@ -6843,7 +6899,7 @@ fn certification(c: &mut Criterion) {
     );
     c.bench_function("transform_algebraic_root_affine", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &sqrt_two,
                 r(2),
                 r(3),
@@ -6853,7 +6909,7 @@ fn certification(c: &mut Criterion) {
     });
     c.bench_function("transform_algebraic_root_affine/translation", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &sqrt_two,
                 Real::one(),
                 r(3),
@@ -6863,7 +6919,7 @@ fn certification(c: &mut Criterion) {
     });
     c.bench_function("transform_algebraic_root_affine/scaling", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &sqrt_two,
                 r(2),
                 Real::zero(),
@@ -6873,7 +6929,7 @@ fn certification(c: &mut Criterion) {
     });
     c.bench_function("transform_algebraic_root_affine/negative_scaling", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &sqrt_two,
                 r(-2),
                 Real::zero(),
@@ -6889,7 +6945,7 @@ fn certification(c: &mut Criterion) {
         "transform_algebraic_root_affine/negative_scaling_endpoint_refinement",
         |b| {
             b.iter(|| {
-                transform_algebraic_root_affine(
+                checked_affine_image(
                     &endpoint_root_source,
                     r(-1),
                     Real::zero(),
@@ -6900,7 +6956,7 @@ fn certification(c: &mut Criterion) {
     );
     c.bench_function("transform_algebraic_root_affine/exact_witness", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &rational_three,
                 r(2),
                 r(3),
@@ -6914,7 +6970,7 @@ fn certification(c: &mut Criterion) {
     };
     c.bench_function("transform_algebraic_root_affine/exact_real_source", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &exact_real_affine_source,
                 r(2),
                 r(3),
@@ -6931,7 +6987,7 @@ fn certification(c: &mut Criterion) {
     };
     c.bench_function("transform_algebraic_root_affine/degree_16", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &degree_sixteen_affine_source,
                 r(2),
                 r(3),
@@ -6947,7 +7003,7 @@ fn certification(c: &mut Criterion) {
     };
     c.bench_function("transform_algebraic_root_affine/degree_16_dense", |b| {
         b.iter(|| {
-            transform_algebraic_root_affine(
+            checked_affine_image(
                 &dense_degree_sixteen_affine_source,
                 r(2),
                 r(3),
@@ -6957,7 +7013,7 @@ fn certification(c: &mut Criterion) {
     });
     c.bench_function("transform_algebraic_root_mobius", |b| {
         b.iter(|| {
-            transform_algebraic_root_mobius(
+            checked_mobius_image(
                 &sqrt_two,
                 r(1),
                 r(1),
@@ -6971,7 +7027,7 @@ fn certification(c: &mut Criterion) {
         "transform_algebraic_root_mobius/constant_denominator",
         |b| {
             b.iter(|| {
-                transform_algebraic_root_mobius(
+                checked_mobius_image(
                     &sqrt_two,
                     r(2),
                     r(3),
@@ -6984,7 +7040,7 @@ fn certification(c: &mut Criterion) {
     );
     c.bench_function("transform_algebraic_root_mobius/reciprocal", |b| {
         b.iter(|| {
-            transform_algebraic_root_mobius(
+            checked_mobius_image(
                 &sqrt_two,
                 Real::zero(),
                 Real::one(),
@@ -6998,7 +7054,7 @@ fn certification(c: &mut Criterion) {
         "transform_algebraic_root_mobius/reversed_endpoint_refinement",
         |b| {
             b.iter(|| {
-                transform_algebraic_root_mobius(
+                checked_mobius_image(
                     &endpoint_root_source,
                     r(-1),
                     Real::zero(),
@@ -7013,7 +7069,7 @@ fn certification(c: &mut Criterion) {
         "transform_algebraic_root_mobius/excluded_endpoint_pole_refinement",
         |b| {
             b.iter(|| {
-                transform_algebraic_root_mobius(
+                checked_mobius_image(
                     &sqrt_two,
                     Real::zero(),
                     Real::one(),
@@ -7026,7 +7082,7 @@ fn certification(c: &mut Criterion) {
     );
     c.bench_function("transform_algebraic_root_mobius/exact_witness", |b| {
         b.iter(|| {
-            transform_algebraic_root_mobius(
+            checked_mobius_image(
                 &rational_three,
                 r(2),
                 r(1),
@@ -7042,7 +7098,7 @@ fn certification(c: &mut Criterion) {
     };
     c.bench_function("transform_algebraic_root_mobius/exact_real_source", |b| {
         b.iter(|| {
-            transform_algebraic_root_mobius(
+            checked_mobius_image(
                 &exact_real_mobius_source,
                 r(1),
                 r(1),
@@ -7400,13 +7456,9 @@ fn certification(c: &mut Criterion) {
             )
         })
     });
-    assert!(
-        square_root_algebraic_root_representation(&sqrt_two, 1)
-            .representation
-            .is_some()
-    );
+    checked_square_root_image(&sqrt_two, 1);
     c.bench_function("square_root_algebraic_root", |b| {
-        b.iter(|| square_root_algebraic_root_representation(&sqrt_two, 1))
+        b.iter(|| checked_square_root_image(&sqrt_two, 1))
     });
     let repeated_exact_two = AlgebraicRootRepresentation {
         constraint_index: 3,
@@ -7419,13 +7471,9 @@ fn certification(c: &mut Criterion) {
         },
         ..sqrt_two.clone()
     };
-    assert!(
-        square_root_algebraic_root_representation(&repeated_exact_two, 1)
-            .representation
-            .is_some()
-    );
+    checked_square_root_image(&repeated_exact_two, 1);
     c.bench_function("square_root_algebraic_root/repeated_exact_witness", |b| {
-        b.iter(|| square_root_algebraic_root_representation(&repeated_exact_two, 1))
+        b.iter(|| checked_square_root_image(&repeated_exact_two, 1))
     });
     let repeated_exact_four = AlgebraicRootRepresentation {
         constraint_index: 4,
@@ -7438,14 +7486,16 @@ fn certification(c: &mut Criterion) {
         },
         ..sqrt_two.clone()
     };
-    assert!(
-        square_root_algebraic_root_representation(&repeated_exact_four, -1)
-            .representation
-            .is_some()
-    );
+    checked_square_root_image(&repeated_exact_four, -1);
     c.bench_function(
         "square_root_algebraic_root/repeated_rational_square_witness",
-        |b| b.iter(|| square_root_algebraic_root_representation(&repeated_exact_four, -1)),
+        |b| b.iter(|| checked_square_root_image(&repeated_exact_four, -1)),
+    );
+    let mut selected_four = repeated_exact_four.clone();
+    selected_four.interval.exact_root = None;
+    c.bench_function(
+        "square_root_algebraic_root/repeated_unwitnessed_point",
+        |b| b.iter(|| checked_square_root_image(&selected_four, -1)),
     );
     let close_unit = benchmark_dyadic(200);
     let close_first = r(2) - close_unit.clone();
@@ -7465,13 +7515,9 @@ fn certification(c: &mut Criterion) {
         },
         ..sqrt_two.clone()
     };
-    assert!(
-        square_root_algebraic_root_representation(&close_neighbor_source, 1)
-            .representation
-            .is_some()
-    );
+    checked_square_root_image(&close_neighbor_source, 1);
     c.bench_function("square_root_algebraic_root/adaptive_neighbor", |b| {
-        b.iter(|| square_root_algebraic_root_representation(&close_neighbor_source, 1))
+        b.iter(|| checked_square_root_image(&close_neighbor_source, 1))
     });
     let mut tight_sqrt_two = sqrt_two.clone();
     tight_sqrt_two.interval.lower =

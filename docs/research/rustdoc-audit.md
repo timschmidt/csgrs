@@ -47303,10 +47303,67 @@ inspection copy retaining the five exact-value tests had prose on all six
 declarations. Workspace formatting, diff whitespace and all eighteen
 inventory-tool tests passed.
 
+### Signs and decreasing images of selected roots
+
+On `1c9e3547e`, the roots of x² − 16 provided a simple ownership
+counterexample (P6, P18, P19). A closed interval [4, 4] selects the
+positive root with or without a stored witness. With the witness omitted,
+1 − x and 1/x returned `Undecided`, and the negative square root returned
+`UndecidedSign`. Each construction tried to bisect a point to resolve
+endpoint ownership. Reflection also failed for a point whose endpoints
+were written π + e and e + π.
+
+The three transforms now use the same Hypersolve ownership decision.
+A pair of root-free endpoints can be reversed directly. If an endpoint
+vanishes or its residual is unresolved, certified coincident bounds still
+transport the point. A proper interval with a boundary root keeps the
+existing ownership refinement. Local admission and the Möbius pole checks
+precede this decision. Stored source identifiers travel with the image.
+
+Both regression tests in `tests/exact_value_root.rs` failed against the
+preceding source. They check −3, 1/4 and −2 against each image polynomial
+and compare the represented result with an independently constructed
+point. They also reflect the differently written symbolic endpoints twice,
+checking both bounds at each step under strict and approximate policies.
+
+The public sign docs now describe the inexpensive witness, bound and
+constant-term decisions. An unwitnessed interval straddling zero with a
+nonzero constant term can leave this query undecided. Square-root
+construction has its own strict Sturm split for that case. The affine,
+Möbius and square-root docs distinguish point images, endpoint refinement
+and rejected image evidence.
+
+Replayed the three original sign calls and all sixteen affine and Möbius
+benchmark calls under each policy. All 38 report or sign values and their
+arithmetic dispatch snapshots, including rational counters, matched the
+preceding revision. The three signs were positive. Each of the sixteen
+maps returned a completed representation. The benchmarks now require
+those results at each iteration. The four historical square-root rows
+also check the transform status, since a rejected image can carry a
+diagnostic representation. A fifth row exercises the negative square
+root of an unwitnessed point selected from (x − 4)⁶. The benchmark catalog
+records these checks beside the historical tables.
+
+All 425 certification rows passed test mode. The 24 sign, affine, Möbius
+and signed square-root rows completed short optimized measurements.
+These checks support the named workloads. No speed comparison was made.
+The 700 Hypersolve library tests with dispatch tracing, 115 native
+integration tests and 15 downstream Hypercurve tests passed. All seven
+exact-value tests passed on WASI Preview 1.
+
+Clippy and private Rustdoc passed with warnings denied. The hidden-item
+inventory found prose on 235 declarations in `algebraic.rs`, 48 in
+`algebraic_mobius.rs` and 26 in `algebraic_sqrt.rs`, plus the explicit
+trait member in `algebraic.rs`. It counted 80 compiler-derived members
+separately. The benchmark and support modules had prose on 126 declarations
+and one named re-export. The inspection copy retaining all seven exact-value
+tests had prose on eight declarations. Workspace formatting, diff whitespace
+and all eighteen inventory-tool tests passed.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
-represented-root sign workloads. Reconcile
+represented-root arithmetic workloads. Reconcile
 their expected success or refusal with the actual reports before admitting
 measurements.
 The generated residual and smoke harness source reviews are recorded above.

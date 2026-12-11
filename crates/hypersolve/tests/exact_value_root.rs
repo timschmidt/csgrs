@@ -1,4 +1,4 @@
-//! Point selections from exact scalars, including both conjugates of a rational quadratic.
+//! Exact point selection, replay, comparison and transport through decreasing maps.
 
 use hyperreal::{Real, ZeroKnowledge};
 use hypersolve::{
@@ -182,6 +182,111 @@ fn difference_comparison_replays_a_singleton_against_another_equation() {
             assert_eq!(report.refinement.comparison.ordering, Some(Ordering::Equal));
             assert_eq!(report.refinement.refinement_rounds, 0);
             assert!(report.difference.is_none());
+        }
+    }
+}
+
+/// A decreasing affine map, reciprocal and negative square root all preserve
+/// the closed point at four when its optional witness is absent.
+#[test]
+fn decreasing_maps_preserve_an_unwitnessed_point() {
+    use hypersolve::{
+        AlgebraicRootAffineTransformStatus, AlgebraicRootMobiusTransformStatus,
+        AlgebraicRootSquareRootStatus, square_root_algebraic_root_representation,
+        transform_algebraic_root_affine, transform_algebraic_root_mobius,
+    };
+    let mut source = AlgebraicRootRepresentation::from_exact_value(&Real::from(4));
+    source.interval.exact_root = None;
+    source.polynomial_coefficients = [-16, 0, 1].map(Real::from).to_vec();
+    source.constraint_index = 17;
+    source.interval_index = 1;
+    assert!(source.has_valid_local_evidence());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let affine = transform_algebraic_root_affine(&source, (-1).into(), 1.into(), policy);
+        let reciprocal = transform_algebraic_root_mobius(
+            &source,
+            0.into(),
+            1.into(),
+            1.into(),
+            0.into(),
+            policy,
+        );
+        let radical = square_root_algebraic_root_representation(&source, -1);
+        assert_eq!(
+            (affine.status, reciprocal.status, radical.status),
+            (
+                AlgebraicRootAffineTransformStatus::Transformed,
+                AlgebraicRootMobiusTransformStatus::Transformed,
+                AlgebraicRootSquareRootStatus::Transformed,
+            )
+        );
+        for (image, expected) in [
+            (affine.representation.unwrap(), Real::from(-3)),
+            (
+                reciprocal.representation.unwrap(),
+                (Real::one() / Real::from(4)).unwrap(),
+            ),
+            (radical.representation.unwrap(), Real::from(-2)),
+        ] {
+            assert_eq!(
+                (image.constraint_index, image.symbol, image.interval_index),
+                (
+                    source.constraint_index,
+                    source.symbol,
+                    source.interval_index
+                )
+            );
+            assert!(image.has_valid_local_evidence());
+            let point = AlgebraicRootRepresentation::from_exact_value(&expected);
+            let comparison = compare_algebraic_root_representations_by_difference(
+                &image,
+                &point,
+                AlgebraicRootRefinementComparisonConfig {
+                    policy,
+                    max_refinement_rounds: 0,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(comparison.comparison.ordering, Some(Ordering::Equal));
+            assert_eq!(
+                hyperlimit::compare_reals(
+                    &Real::eval_poly(&image.polynomial_coefficients, &expected),
+                    &Real::zero(),
+                    policy.certified_only()
+                )
+                .value(),
+                Some(Ordering::Equal)
+            );
+        }
+    }
+}
+
+/// Reflect a point twice when the two endpoint expressions commute but have
+/// different structure. The resulting interval must still select π + e.
+#[test]
+fn reflecting_commuted_endpoints_twice_preserves_the_point() {
+    use hypersolve::{AlgebraicRootAffineTransformStatus, transform_algebraic_root_affine};
+    let value = Real::pi() + Real::e();
+    let mut source = AlgebraicRootRepresentation::from_exact_value(&value);
+    source.interval.upper = Real::e() + Real::pi();
+    source.interval.exact_root = None;
+    assert_ne!(source.interval.lower, source.interval.upper);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut selection = source.clone();
+        for expected in [-&value, value.clone()] {
+            let image = transform_algebraic_root_affine(&selection, (-1).into(), 0.into(), policy);
+            assert_eq!(
+                image.status,
+                AlgebraicRootAffineTransformStatus::Transformed
+            );
+            selection = image.representation.unwrap();
+            assert!(selection.has_valid_local_evidence());
+            for bound in [&selection.interval.lower, &selection.interval.upper] {
+                assert_eq!(
+                    hyperlimit::compare_reals(bound, &expected, PredicatePolicy::STRICT).value(),
+                    Some(Ordering::Equal)
+                );
+            }
         }
     }
 }

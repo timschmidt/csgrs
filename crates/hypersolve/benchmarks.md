@@ -94,6 +94,22 @@ All fifteen current comparison workloads check the expected order or
 refusal. The singleton refinement row also checks that only the
 positive-width operand receives a refinement report.
 
+## Signs and decreasing root transforms
+
+All three `represented_root_sign` rows select positive roots. One reads the
+isolator (1, 2] for √2. The other two carry explicit witnesses for 2 and √2.
+Each timed call now requires a certified positive result.
+
+The nine affine and seven Möbius rows also require a completed image,
+including when a decreasing map must refine an endpoint or the denominator
+has a pole at the excluded lower endpoint.
+
+The historical square-root rows checked for a stored representation before
+timing. A failed validation can also carry a representation for inspection.
+The current rows require `Transformed` and an image on every measured call.
+The added `repeated_unwitnessed_point` row selects 4 from (x − 4)⁶ using
+coincident bounds and constructs its negative square root.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

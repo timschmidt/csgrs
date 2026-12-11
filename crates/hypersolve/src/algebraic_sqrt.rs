@@ -13,8 +13,8 @@ use hyperreal::Real;
 
 use crate::algebraic::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
-    algebraic_root_interval_endpoints_are_roots, canonical_linear_value_representation,
-    refine_reversed_algebraic_root_ownership, represented_root_sign_admitted,
+    canonical_linear_value_representation, refine_reversed_algebraic_root_ownership,
+    represented_root_sign_admitted, reversing_interval_requires_refinement,
     transform_input_failure, validate_algebraic_root_representation,
 };
 use crate::root_isolation::{IsolatedRootInterval, UnivariateSturmSequence};
@@ -35,7 +35,8 @@ pub enum AlgebraicRootSquareRootStatus {
     NegativeRadicand,
     /// Branch zero was requested for a certified nonzero radicand.
     NonzeroZeroBranch,
-    /// Exact sign classification did not decide.
+    /// The radicand sign, endpoint ownership or signed image bounds could
+    /// not be certified. The report message identifies the failed step.
     UndecidedSign,
     /// The coefficient array for the squared-argument polynomial could not be sized or reserved.
     StorageUnavailable,
@@ -65,8 +66,10 @@ pub struct AlgebraicRootSquareRootReport {
 /// to the exact zero root. Nonzero branch zero is rejected rather than used as
 /// approximate construction evidence. Every construction predicate is
 /// evaluated under `STRICT`; approximate equality is a terminal decision
-/// policy and never selects a square-root image. If a singleton crosses zero and its
-/// sign is unresolved from the bounds, a strict Sturm count separates its two halves.
+/// policy and never selects a square-root image. If a one-root interval straddles
+/// zero, a strict Sturm count can select the negative or positive half.
+/// For a negative branch, coincident source bounds map to one point. A
+/// positive-width interval may need refinement to exclude a foreign endpoint.
 pub fn square_root_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
     branch: i8,
@@ -129,7 +132,7 @@ pub fn square_root_algebraic_root_representation(
     // upper endpoint root with an excluded lower endpoint root. Resolve that
     // ownership in the source before transporting its singleton certificate.
     if branch < 0 && root.exact_point_witness().is_none() {
-        match algebraic_root_interval_endpoints_are_roots(root, PredicatePolicy::STRICT) {
+        match reversing_interval_requires_refinement(root, PredicatePolicy::STRICT) {
             Some(false) => {}
             Some(true) => {
                 if let Ok(refined) =
@@ -260,7 +263,10 @@ fn compose_polynomial_at_square<'a>(
     Ok(composed)
 }
 
-/// Maps an interval whose selected root was already proved positive.
+/// Map a positive source to the requested signed sheet. A stored witness
+/// gives either an exact rational square root or a padded dyadic enclosure.
+/// An interval-only input needs nonnegative source bounds and, for reflection,
+/// resolved endpoint ownership. Scalar construction can fail.
 fn signed_sqrt_interval_for_positive_source(
     source: &IsolatedRootInterval,
     branch: i8,

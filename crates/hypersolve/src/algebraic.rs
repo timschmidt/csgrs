@@ -205,10 +205,9 @@ pub enum AlgebraicRootAffineTransformStatus {
 
 /// Report for `beta = scale * alpha + offset`.
 ///
-/// This is the first constructed represented-value operation for
-/// non-rational algebraic roots. It is deliberately limited to invertible
-/// affine transforms, where the defining polynomial can be changed exactly by
-/// substitution and interval reflection without a full algebraic-number field.
+/// A nonzero scale transports the selected root and its source identifiers.
+/// An explicit point can be evaluated directly. Otherwise the image carries
+/// a transformed polynomial and ordered bounds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootAffineTransformReport {
     /// Final transform status.
@@ -217,7 +216,8 @@ pub struct AlgebraicRootAffineTransformReport {
     pub scale: Real,
     /// Exact offset supplied by the caller.
     pub offset: Real,
-    /// Resulting represented root when construction succeeds.
+    /// The exact image on success, or the rejected payload on
+    /// [`AlgebraicRootAffineTransformStatus::InvalidTransformedEvidence`].
     pub representation: Option<AlgebraicRootRepresentation>,
     /// Compact diagnostic reason.
     pub message: Option<String>,
@@ -2281,10 +2281,8 @@ pub(super) fn transform_input_failure<S>(
 /// all coefficients exact and preserves the isolating interval by transforming
 /// endpoints, rather than sampling a midpoint. Positive-width isolators own
 /// `(lower, upper]`; a decreasing transform therefore boundedly refines any
-/// source endpoint roots before reversing the bounds. The operation follows
-/// the exact-object boundary from the exact-geometric-computation model:
-/// construction returns retained algebraic evidence, and later callers still
-/// use comparison/evaluation reports for certified decisions. If strict source replay
+/// source endpoint roots before reversing a proper interval. Coincident
+/// bounds transport the selected point directly. If strict source replay
 /// cannot decide, the transform returns [`AlgebraicRootAffineTransformStatus::Undecided`].
 pub fn transform_algebraic_root_affine(
     root: &AlgebraicRootRepresentation,
@@ -2325,15 +2323,7 @@ pub fn transform_algebraic_root_affine(
         );
     }
     if root.exact_point_witness().is_none() && scale_sign == Ordering::Less {
-        let endpoints_are_roots = if integer_polynomial_modularly_excludes_endpoint_roots(
-            &root.polynomial_coefficients,
-            [&root.interval.lower, &root.interval.upper],
-        ) {
-            Some(false)
-        } else {
-            algebraic_root_interval_endpoints_are_roots_slow(root, policy)
-        };
-        match endpoints_are_roots {
+        match reversing_interval_requires_refinement(root, policy) {
             Some(true) => {
                 return transform_affine_after_ownership_refinement(root, scale, offset, policy);
             }
@@ -2438,6 +2428,23 @@ pub(crate) fn algebraic_root_interval_endpoints_are_roots(
         return Some(false);
     }
     algebraic_root_interval_endpoints_are_roots_slow(root, policy)
+}
+
+/// Decide whether reversing the bounds of an admitted selection could exchange
+/// an owned root and an excluded endpoint. Root-free endpoints are safe at any
+/// width. A point owns its value in either direction, even when only its bounds
+/// record the selection. An unresolved endpoint test can still block reversal
+/// of a positive-width interval.
+pub(crate) fn reversing_interval_requires_refinement(
+    root: &AlgebraicRootRepresentation,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    let endpoint_root = algebraic_root_interval_endpoints_are_roots(root, policy);
+    if endpoint_root == Some(false) || root.admitted_point_value().is_some() {
+        Some(false)
+    } else {
+        endpoint_root
+    }
 }
 
 #[cold]
@@ -4017,16 +4024,17 @@ fn apply_refined_interval(
     root.is_valid()
 }
 
-/// Certifies the sign of one represented algebraic root from its exact
-/// witness, isolating interval, and defining polynomial.
+/// Compare the selected root with zero, replaying local evidence under
+/// [`PredicatePolicy::STRICT`] and using only certified sign decisions.
+/// An interval-only selection requires an upstream proof of one distinct root.
 ///
-/// Cached-valid input is replayed under [`PredicatePolicy::STRICT`] before the
-/// certified stages of the requested policy are used for the sign decision. Rational witnesses,
-/// endpoints, and constant terms stay in their rational payloads.
+/// A stored witness supplies its own sign. Otherwise a proper interval owns
+/// `(lower, upper]`, so a zero lower bound excludes zero. When the interval
+/// owns zero, the constant coefficient determines whether zero is the selected
+/// root. If the interval straddles zero and that coefficient is nonzero,
+/// this query leaves the sign open. It performs no isolation or bisection.
 ///
-/// A unit isolator touching zero is resolved from its `(lower, upper]`
-/// ownership and constant coefficient, so callers do not need arbitrary
-/// refinement merely to prove a strict sign or the selected zero root.
+/// Returns `None` for invalid local evidence or an unresolved decision.
 pub fn represented_root_sign(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
