@@ -47158,11 +47158,60 @@ The locked browser release build, workspace and standalone formatting,
 diff whitespace and all 18 inventory-tool tests passed. Browser interaction
 and Trunk packaging were outside this run.
 
+### Hypersolve univariate refinement reports and timing fixtures
+
+Replayed the nine refinement calls from the certification callback at
+`6615d2c3a` (P8, P37, P39). For x² − 2 and (x² − 2)² on (1, 2],
+four bisections returned (22/16, 23/16] for the same distinct root.
+The linear, quadratic and wide-interval witnesses for 2 all returned a
+point at step zero. An unwitnessed upper endpoint 2 was also accepted.
+The lower endpoint 1 of x² − 1 on (1, 2] was excluded, yielding
+`NonUnitIsolation` with no replacement interval. The already-satisfied
+width target returned the original bracket at step zero.
+
+The supposed four-step exact-real workload solved x − √2 directly.
+It now runs as `exact_real_linear_direct_root`. The new
+`exact_real_quadratic_steps_4` refines x² − √2 on the same interval.
+All ten workloads check status and accepted bisections inside the measured
+call. In a disposable benchmark, replacing the quadratic by the linear
+control failed the status check. Reducing the rational quadratic's allowance
+to three failed the step check. The benchmark catalog identifies the old
+rows. Both generated sections are byte-identical to the preceding revision.
+
+The public Rustdoc distinguishes whole-line isolation's rational coefficient
+requirement from refinement of an admitted interval with exact-real
+coefficients. The whole-line entry point returned `UnsupportedCoefficient`
+for x² − √2. Its rational equation x⁴ − 2 exercises initial separation with
+zero and four optional steps and no width target. A second regression
+checks the algebraic quadratic's (19/16, 20/16] bracket against the known
+fourth root, then reuses it to obtain (38/32, 39/32]. Both policies exercise
+both tests. The step allowance bounds optional bisections per singleton,
+while separation and arithmetic can require additional work.
+
+Private Rustdoc with hidden items reported prose on all 248 declarations
+and two explicit trait members in `src/root_isolation.rs`. Its 69 derived
+members have no separate prose. The certification source had prose on all
+103 native benchmark declarations. A private inspection copy retaining the
+root-isolation tests had prose on all 301 declarations and both explicit
+trait members in that file. These counts describe the emitted items.
+This review covers the documented refinement entry points, their control
+flow and the ten timing fixtures.
+
+All 700 Hypersolve library tests with dispatch tracing, 85 represented-root
+and predicate-evidence integration tests, and 420 Criterion rows passed
+native test mode. The two new fixtures also passed on WASI Preview 1.
+All ten refinement rows ran through optimized Criterion measurement with
+report publication disabled. Clippy and private Rustdoc ran with warnings
+denied. Workspace formatting, diff whitespace and all 18 inventory-tool
+tests passed. This run establishes the reported outcomes and step counts.
+It supplies no before-and-after speed comparison.
+
 ## Next work
 
-Continue the certification callback at the remaining fiber, resultant and
-root timing bodies. Reconcile their expected success or refusal with the
-actual reports before admitting measurements.
+Continue the certification callback at the remaining fiber, resultant, open
+interval root-presence and represented-root comparison workloads. Reconcile
+their expected success or refusal with the actual reports before admitting
+measurements.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

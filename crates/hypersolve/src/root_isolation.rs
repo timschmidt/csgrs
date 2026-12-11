@@ -62,14 +62,17 @@ pub enum RootIsolationStatus {
     Undecided,
 }
 
-/// One exact isolating interval for a distinct real root.
+/// Exact bounds and optional point evidence for a distinct real root.
+/// When constructing this record directly, pass it with the defining polynomial
+/// to [interval refinement](refine_isolated_univariate_polynomial_interval) to validate the claim.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsolatedRootInterval {
-    /// Lower exact endpoint, excluded by positive-width partitioned proofs.
+    /// Lower endpoint. Unwitnessed partition intervals exclude it. Explicit
+    /// witness validation includes it when checking containment and uniqueness.
     pub lower: Real,
     /// Upper exact endpoint, included by positive-width partitioned proofs.
     pub upper: Real,
-    /// Exact root value when subdivision or independent exact evidence found it.
+    /// Exact selected value, which may be nonrational even for a point interval.
     pub exact_root: Option<Real>,
     /// Number of distinct roots certified in the interval.
     pub distinct_root_count: usize,
@@ -321,23 +324,22 @@ pub struct UnivariateRootIsolationReport {
     pub message: Option<String>,
 }
 
-/// Bounded refinement controls for univariate root isolation.
+/// Controls for optional bisection after a univariate interval owns one distinct root.
 ///
-/// These controls do not introduce a tolerance acceptance rule. They only tell
-/// the exact Sturm isolator how far to subdivide intervals that already have a
-/// certified distinct-root count. Acceptance still belongs to exact candidate
-/// replay or to a future algebraic-number package, preserving the exact
-/// construction/proof boundary.
+/// Root separation, verification of the polynomial and admission of the interval
+/// can require work before optional bisection begins. A successful bracket can
+/// still exceed the requested width when the step allowance runs out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RootIsolationConfig {
     /// Exact comparison/refinement policy used by `hyperlimit`.
     pub policy: PredicatePolicy,
-    /// Optional exact maximum width for non-point isolating intervals. A
-    /// negative target is unreachable, so `max_refinement_steps` remains the
-    /// hard termination bound.
+    /// Stop optional bisection once the width is at most this value. With
+    /// `None`, initial isolation skips optional splits, while explicit
+    /// [interval refinement](refine_isolated_univariate_polynomial_interval)
+    /// uses its step allowance. A negative target is unreachable.
     pub max_interval_width: Option<Real>,
-    /// Maximum additional bisection steps once an interval has one certified
-    /// root. This bounds work for clustered roots.
+    /// Maximum optional bisections per one-root interval. Initial isolation
+    /// may still need to separate clustered roots or clear a root at a boundary.
     pub max_refinement_steps: usize,
 }
 
@@ -357,28 +359,27 @@ impl Default for RootIsolationConfig {
 pub enum IsolatedRootRefinementStatus {
     /// The interval was validated and optionally refined while preserving one root.
     Refined,
-    /// An exact root witness was strictly replayed against the polynomial.
+    /// The result is a witnessed singleton. Its value may come from a supplied
+    /// witness, direct linear solution, an owned endpoint or a bisection midpoint.
     ExactRoot,
     /// The coefficient vector is empty or constant.
     InvalidPolynomial,
-    /// The interval endpoints are not ordered.
+    /// The endpoints are reversed, a collapsed interval lacks a witness, or
+    /// the supplied witness lies outside the closed bounds.
     InvalidInterval,
     /// The supplied interval did not certify exactly one distinct root.
     NonUnitIsolation,
-    /// Exact comparisons, polynomial division, or Sturm counts did not decide.
+    /// Required arithmetic or a predicate did not decide, or an active work
+    /// budget declined further refinement. The diagnostic identifies the failure site.
     Undecided,
 }
 
 /// Refinement report for one isolated algebraic root interval.
 ///
-/// The input interval is treated as exact evidence, not as a floating estimate.
-/// A degree/sign certificate handles complete linear and quadratic cases;
-/// otherwise the implementation recomputes the square-free Sturm count on the
-/// partition-owned `(lower, upper]` interval. It then bisects only into the
-/// subinterval that still contains the unique simple root. An explicit exact
-/// witness owns its point and is checked against both stored bounds. This
-/// follows Sturm's theorem, the Collins-Loos isolation model, and the
-/// exact-object refinement boundary.
+/// Both successful statuses retain the input interval and a validated replacement.
+/// A bracket owns one distinct root of the source polynomial, including a root
+/// of higher multiplicity. A point also carries its exact value. On failure
+/// the report keeps the original interval and the number of accepted steps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsolatedRootRefinementReport {
     /// Final refinement status.
@@ -618,10 +619,11 @@ pub struct BernsteinSubdivisionReport {
 
 /// Isolate distinct real roots for active univariate equality residuals.
 ///
-/// The first implementation accepts exact-rational univariate polynomial rows
-/// collected from the source expression tree. It deliberately rejects
-/// non-equality, multivariate, transcendental, and non-exact-rational rows
-/// instead of hiding them behind primitive floating-point estimates.
+/// Returns one report per active equality in source order. Other rows are skipped.
+/// Whole-line isolation of a nonconstant polynomial requires exact-rational
+/// coefficients. Unsupported expressions and coefficient domains receive a
+/// status in their row's report. To refine a known interval for an exact-real
+/// coefficient polynomial, use [interval refinement](refine_isolated_univariate_polynomial_interval).
 pub fn isolate_univariate_polynomial_roots(
     analysis: &ProblemAnalysis<'_>,
     policy: PredicatePolicy,
@@ -849,16 +851,19 @@ pub fn isolate_univariate_polynomial_expr_with_config(
 
 /// Refine one exact isolating interval for a univariate polynomial.
 ///
-/// This is the low-level refinement hook for represented algebraic numbers.
-/// It does not approximate a root. It validates an exact coefficient-field
-/// polynomial, uses degree and endpoint signs when those already prove a
-/// unique root, and otherwise removes repeated factors with a polynomial gcd
-/// and verifies the supplied partition-owned `(lower, upper]` interval with a
-/// Sturm count. It then repeatedly bisects the proved one-root interval. Any
-/// supplied exact witness is checked for closed containment, vanishing, and
-/// interval uniqueness before it is accepted.
-/// The algorithm uses Sturm's theorem and the standard real-root isolation
-/// model; exact refinement remains the design rule used here.
+/// Supply ascending coefficients of a nonconstant polynomial and an interval
+/// claiming one distinct root. An unwitnessed interval owns `(lower, upper]`.
+/// With an explicit witness, both ends are included when checking containment
+/// and uniqueness. A collapsed interval requires a witness.
+///
+/// Decisions use the certified-only form of the requested policy. A linear
+/// solve can return an exact point immediately, including a nonrational one.
+/// Opposite nonzero endpoint signs suffice to prove uniqueness for a quadratic.
+/// Otherwise a Sturm count verifies ownership, and its terminal GCD supplies
+/// the square-free quotient when repeated factors would obscure a sign change.
+/// Bisection keeps the child containing the root and stops at an exact midpoint,
+/// the width target or the step cap. Check the returned status and endpoints
+/// before relying on a point value or a particular width.
 pub fn refine_isolated_univariate_polynomial_interval(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
@@ -5236,6 +5241,90 @@ mod tests {
                 .and_then(|interval| interval.exact_root),
             Some(real(2).sqrt().expect("positive exact square root")),
         );
+    }
+
+    /// Initial isolation separates both real roots of x⁴ − 2 with no width
+    /// target, regardless of the optional step allowance.
+    #[test]
+    fn whole_line_isolation_without_width_skips_optional_bisection() {
+        let mut problem = Problem::default();
+        let x = problem.add_variable("x", Real::zero());
+        problem.add_constraint(Constraint::equality(
+            "fourth roots of two",
+            Expr::symbol(x.into(), "x").powi(4) - Expr::int(2),
+        ));
+        let analysis = problem.analyze();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let initial = isolate_univariate_polynomial_roots(&analysis, policy);
+            assert_eq!(initial.len(), 1);
+            assert_eq!(initial[0].status, RootIsolationStatus::Isolated);
+            assert_eq!(initial[0].intervals.len(), 2);
+            for (interval, lower_sign) in initial[0]
+                .intervals
+                .iter()
+                .zip([Ordering::Greater, Ordering::Less])
+            {
+                assert_eq!(interval.distinct_root_count, 1);
+                for (bound, expected) in [
+                    (&interval.lower, lower_sign),
+                    (&interval.upper, lower_sign.reverse()),
+                ] {
+                    let fourth_power = bound.clone().powi_i64(4).unwrap();
+                    assert_eq!(
+                        compare_reals(&fourth_power, &real(2), policy).value(),
+                        Some(expected)
+                    );
+                }
+            }
+            assert_eq!(
+                isolate_univariate_polynomial_roots_with_config(
+                    &analysis,
+                    RootIsolationConfig {
+                        policy,
+                        max_interval_width: None,
+                        max_refinement_steps: 4
+                    },
+                ),
+                initial
+            );
+        }
+    }
+
+    /// Four bisections for x² − √2 select (19/16, 20/16], since
+    /// 19⁴ < 2·16⁴ < 20⁴. Reuse that bracket in a fifth bisection.
+    #[test]
+    fn algebraic_quadratic_refinement_preserves_the_positive_fourth_root() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let polynomial = [-real(2).sqrt().unwrap(), Real::zero(), Real::one()];
+
+            let mut interval = IsolatedRootInterval {
+                lower: Real::one(),
+                upper: real(2),
+                exact_root: None,
+                distinct_root_count: 1,
+            };
+            for (steps, lower, upper, denominator) in [(4, 19, 20, 16), (1, 38, 39, 32)] {
+                let report = refine_isolated_univariate_polynomial_interval(
+                    &polynomial,
+                    &interval,
+                    RootIsolationConfig {
+                        max_refinement_steps: steps,
+                        max_interval_width: None,
+                        policy,
+                    },
+                );
+                assert_eq!(report.status, IsolatedRootRefinementStatus::Refined);
+                assert_eq!(report.original_interval, interval);
+                assert_eq!(report.refinement_steps, steps);
+                interval = report
+                    .refined_interval
+                    .expect("a certified fourth-root bracket");
+                assert_eq!(interval.lower, (real(lower) / real(denominator)).unwrap());
+                assert_eq!(interval.upper, (real(upper) / real(denominator)).unwrap());
+                assert_eq!(interval.distinct_root_count, 1);
+                assert!(interval.exact_root.is_none());
+            }
+        }
     }
 
     /// Check positive and negative variation bounds separately from the multiplicity at zero.

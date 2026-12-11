@@ -57,6 +57,20 @@ method and approximate replay receipt respectively. The four rows include
 their report checks in the measured operation. The delayed-pivot row builds
 a fresh matrix outside each measured call.
 
+## Root refinement workloads
+
+In the historical table below, `exact_real_coefficients_steps_4` used
+x − √2 on (1, 2]. Replaying that input on `6615d2c3a` returned the exact
+point √2 with zero bisections. The same input now runs as
+`exact_real_linear_direct_root`. The new `exact_real_quadratic_steps_4`
+uses x² − √2 and returns (19/16, 20/16] after four bisections.
+
+The historical `lower_endpoint_root` uses x² − 1 on (1, 2]. The only
+candidate is the excluded point 1, so the row now runs as
+`excluded_lower_endpoint` and requires `NonUnitIsolation`. All ten
+refinement workloads check both the report status and the accepted step
+count inside the measured call. The archived timings predate these checks.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

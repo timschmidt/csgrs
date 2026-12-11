@@ -29,15 +29,16 @@ use hypersolve::{
     BatchPredicateScheduleConfig, BivariatePolynomial, BsplineKnotSpanSubstitutionConfig,
     Constraint, CurveIntersectionResultantConfig, CurveResultantParameter, DenseTensorPolynomial,
     DraggedParameterWeight, EqualitySubstitution, Expr, IntervalBoxCertificationPackage,
-    IsolatedRootInterval, PolynomialCurvePoint2, PolynomialParametricCurve2, Problem,
-    ProposalEngineKind, ProposalEnginePrecision, ProposalEngineReport, RationalCurveControlPoint2,
-    RationalParametricCurve2, RootIsolationConfig, SolverBlock, SolverConfig, SolverPoint2,
-    SolverState, SparseLinearSystem, SparseResidualTerm, SymbolId, TrivariatePolynomial,
-    TrivariatePolynomialAxis, UnivariateResultantPairInput, VariableBall,
-    analyze_exact_affine_rank, analyze_sparse_bareiss_elimination_pattern,
-    apply_equality_substitution_classes, arithmetic_algebraic_root_representations,
-    audit_active_set, audit_sketch_unit_tolerances, certify_affine_krawczyk_box, certify_candidate,
-    certify_candidate_batch, certify_candidate_domains, certify_direct_univariate_quadratic_roots,
+    IsolatedRootInterval, IsolatedRootRefinementStatus, PolynomialCurvePoint2,
+    PolynomialParametricCurve2, Problem, ProposalEngineKind, ProposalEnginePrecision,
+    ProposalEngineReport, RationalCurveControlPoint2, RationalParametricCurve2,
+    RootIsolationConfig, SolverBlock, SolverConfig, SolverPoint2, SolverState, SparseLinearSystem,
+    SparseResidualTerm, SymbolId, TrivariatePolynomial, TrivariatePolynomialAxis,
+    UnivariateResultantPairInput, VariableBall, analyze_exact_affine_rank,
+    analyze_sparse_bareiss_elimination_pattern, apply_equality_substitution_classes,
+    arithmetic_algebraic_root_representations, audit_active_set, audit_sketch_unit_tolerances,
+    certify_affine_krawczyk_box, certify_candidate, certify_candidate_batch,
+    certify_candidate_domains, certify_direct_univariate_quadratic_roots,
     certify_interval_box_candidate, certify_multivariate_quadratic_interval_candidate,
     certify_multivariate_quadratic_krawczyk_box, certify_quadratic_interval_candidate,
     certify_sketch_construction, certify_univariate_quadratic_alpha,
@@ -89,6 +90,34 @@ use hypersolve::{
     transform_algebraic_root_rational_image, transform_algebraic_root_rational_images,
     transform_algebraic_roots_binary,
 };
+
+/// Time one invocation and require the advertised outcome and number of accepted bisections.
+/// The step cap can also produce a direct point, a validated bracket, or an ownership rejection.
+fn bench_root_refinement(
+    c: &mut Criterion,
+    name: &str,
+    polynomial: &[Real],
+    interval: &IsolatedRootInterval,
+    config: RootIsolationConfig,
+    expected_status: IsolatedRootRefinementStatus,
+    expected_steps: usize,
+) {
+    c.bench_function(
+        &format!("refine_isolated_univariate_polynomial_interval/{name}"),
+        |b| {
+            b.iter(|| {
+                let report = refine_isolated_univariate_polynomial_interval(
+                    polynomial,
+                    interval,
+                    config.clone(),
+                );
+                assert_eq!(report.status, expected_status);
+                assert_eq!(report.refinement_steps, expected_steps);
+                report
+            })
+        },
+    );
+}
 
 /// Embed an integer coefficient into the exact rational scalar domain.
 fn r(value: i64) -> Real {
@@ -5801,30 +5830,24 @@ fn certification(c: &mut Criterion) {
         max_refinement_steps: 4,
     };
     let quadratic = [r(-2), Real::zero(), Real::one()];
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/quadratic_steps_4",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &quadratic,
-                    &refinement_interval,
-                    four_step_refinement.clone(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "quadratic_steps_4",
+        &quadratic,
+        &refinement_interval,
+        four_step_refinement.clone(),
+        IsolatedRootRefinementStatus::Refined,
+        4,
     );
     let repeated_quadratic = [r(4), Real::zero(), r(-4), Real::zero(), Real::one()];
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/repeated_quadratic_steps_4",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &repeated_quadratic,
-                    &refinement_interval,
-                    four_step_refinement.clone(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "repeated_quadratic_steps_4",
+        &repeated_quadratic,
+        &refinement_interval,
+        four_step_refinement.clone(),
+        IsolatedRootRefinementStatus::Refined,
+        4,
     );
     let exact_linear_polynomial = [r(-2), Real::one()];
     let exact_witness_interval = IsolatedRootInterval {
@@ -5833,30 +5856,24 @@ fn certification(c: &mut Criterion) {
         exact_root: Some(r(2)),
         distinct_root_count: 1,
     };
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/exact_linear_witness",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &exact_linear_polynomial,
-                    &exact_witness_interval,
-                    RootIsolationConfig::default(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "exact_linear_witness",
+        &exact_linear_polynomial,
+        &exact_witness_interval,
+        RootIsolationConfig::default(),
+        IsolatedRootRefinementStatus::ExactRoot,
+        0,
     );
     let exact_quadratic_polynomial = [r(-4), Real::zero(), Real::one()];
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/exact_quadratic_witness",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &exact_quadratic_polynomial,
-                    &exact_witness_interval,
-                    RootIsolationConfig::default(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "exact_quadratic_witness",
+        &exact_quadratic_polynomial,
+        &exact_witness_interval,
+        RootIsolationConfig::default(),
+        IsolatedRootRefinementStatus::ExactRoot,
+        0,
     );
     let wide_exact_witness_interval = IsolatedRootInterval {
         lower: r(1),
@@ -5864,71 +5881,70 @@ fn certification(c: &mut Criterion) {
         exact_root: Some(r(2)),
         distinct_root_count: 1,
     };
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/wide_exact_quadratic_witness",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &exact_quadratic_polynomial,
-                    &wide_exact_witness_interval,
-                    RootIsolationConfig::default(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "wide_exact_quadratic_witness",
+        &exact_quadratic_polynomial,
+        &wide_exact_witness_interval,
+        RootIsolationConfig::default(),
+        IsolatedRootRefinementStatus::ExactRoot,
+        0,
     );
     let lower_endpoint_quadratic = [r(-1), Real::zero(), Real::one()];
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/lower_endpoint_root",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &lower_endpoint_quadratic,
-                    &refinement_interval,
-                    RootIsolationConfig::default(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "excluded_lower_endpoint",
+        &lower_endpoint_quadratic,
+        &refinement_interval,
+        RootIsolationConfig::default(),
+        IsolatedRootRefinementStatus::NonUnitIsolation,
+        0,
     );
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/upper_endpoint_root",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &exact_quadratic_polynomial,
-                    &refinement_interval,
-                    RootIsolationConfig::default(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "upper_endpoint_root",
+        &exact_quadratic_polynomial,
+        &refinement_interval,
+        RootIsolationConfig::default(),
+        IsolatedRootRefinementStatus::ExactRoot,
+        0,
     );
     let exact_real_polynomial = [-exact_sqrt_two_coefficient.clone(), Real::one()];
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/exact_real_coefficients_steps_4",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &exact_real_polynomial,
-                    &refinement_interval,
-                    four_step_refinement.clone(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "exact_real_linear_direct_root",
+        &exact_real_polynomial,
+        &refinement_interval,
+        four_step_refinement.clone(),
+        IsolatedRootRefinementStatus::ExactRoot,
+        0,
+    );
+    let algebraic_quadratic = [
+        -exact_sqrt_two_coefficient.clone(),
+        Real::zero(),
+        Real::one(),
+    ];
+    bench_root_refinement(
+        c,
+        "exact_real_quadratic_steps_4",
+        &algebraic_quadratic,
+        &refinement_interval,
+        four_step_refinement.clone(),
+        IsolatedRootRefinementStatus::Refined,
+        4,
     );
     let width_satisfied_refinement = RootIsolationConfig {
         max_interval_width: Some(Real::one()),
         ..four_step_refinement.clone()
     };
-    c.bench_function(
-        "refine_isolated_univariate_polynomial_interval/width_already_satisfied",
-        |b| {
-            b.iter(|| {
-                refine_isolated_univariate_polynomial_interval(
-                    &quadratic,
-                    &refinement_interval,
-                    width_satisfied_refinement.clone(),
-                )
-            })
-        },
+    bench_root_refinement(
+        c,
+        "width_already_satisfied",
+        &quadratic,
+        &refinement_interval,
+        width_satisfied_refinement,
+        IsolatedRootRefinementStatus::Refined,
+        0,
     );
     let root_presence_lower = Real::zero();
     let root_presence_upper = Real::one();
