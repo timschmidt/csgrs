@@ -331,11 +331,6 @@ pub fn signed_volume_numerator(vertices: &[Point3], result: &BooleanMeshResult) 
     volume
 }
 
-/// Return the absolute value of the determinant sum after signed cancellation.
-pub fn volume_numerator(vertices: &[Point3], result: &BooleanMeshResult) -> Real {
-    signed_volume_numerator(vertices, result).abs()
-}
-
 /// Assert batch validity, unit source orientation signs, absence of boundary
 /// edges and unique nondegenerate triangles in each result. The final mesh
 /// check uses the campaign policy and discards the successful receipt.

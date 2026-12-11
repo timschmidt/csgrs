@@ -1,7 +1,7 @@
 //! Compare oriented polygonal boundaries in the common translation frame of
 //! two axis-aligned boxes. Each coordinate must have an exact rational proof.
 
-use std::collections::HashMap;
+use crate::planar_edges::PlanarEdges;
 
 use hypermesh::{BooleanMeshResult, BooleanOp, Point3, Real};
 use hyperreal::Rational;
@@ -21,38 +21,14 @@ pub(super) fn local_vertices(vertices: &[Point3], base: &Real) -> Option<Vec<[Ra
         .collect()
 }
 
-/// Endpoint changes of directed edge multiplicity on each line in a face
-/// plane. The key holds the normal axis, full point and projected slope.
-/// The point fixes the plane and line intercept. `None` denotes a vertical line.
+/// Oriented edges grouped by the axis normal to each box face.
 #[derive(Default)]
 struct EdgeChanges {
-    /// Net change at each endpoint. Rational equality and hashing use the
-    /// canonical value, independently of any cached arithmetic facts.
-    counts: HashMap<(usize, [Rational; 3], Option<Rational>), i64>,
+    /// Parallel planes use one projection. Full endpoints distinguish their offsets.
+    planes: [PlanarEdges; 3],
 }
 
 impl EdgeChanges {
-    /// Record a weighted directed segment. Interior endpoints cancel when a
-    /// segment is subdivided, including for reversed or overlapping segments.
-    fn add_edge(&mut self, axis: usize, a: &[Rational; 3], b: &[Rational; 3], weight: i64) {
-        let u = (axis + 1) % 3;
-        let v = (axis + 2) % 3;
-        let slope = if a[u] == b[u] {
-            None
-        } else {
-            Some(
-                (&b[v] - &a[v])
-                    .checked_div(&(&b[u] - &a[u]))
-                    .expect("nonvertical projected edge"),
-            )
-        };
-        *self
-            .counts
-            .entry((axis, a.clone(), slope.clone()))
-            .or_default() += weight;
-        *self.counts.entry((axis, b.clone(), slope)).or_default() -= weight;
-    }
-
     /// Add the six outward rectangular faces directly from box bounds. Empty
     /// intersections and lower-dimensional contacts have no regularized faces.
     fn add_box(&mut self, low: [i64; 3], high: [i64; 3], weight: i64) {
@@ -77,7 +53,7 @@ impl EdgeChanges {
                     p.map(Rational::new)
                 });
                 for i in 0..4 {
-                    self.add_edge(axis, &corners[i], &corners[(i + 1) % 4], sign);
+                    self.planes[axis].add_edge(axis, &corners[i], &corners[(i + 1) % 4], sign);
                 }
             }
         }
@@ -104,7 +80,7 @@ pub(super) fn matches(
             return false;
         };
         for (start, end) in [(a, b), (b, c), (c, a)] {
-            changes.add_edge(axis, start, end, 1);
+            changes.planes[axis].add_edge(axis, start, end, 1);
         }
     }
     let (left, right, intersection) = match op {
@@ -121,5 +97,5 @@ pub(super) fn matches(
         high.map(|n| n.min(3)),
         -intersection,
     );
-    changes.counts.values().all(|&n| n == 0)
+    changes.planes.iter().all(PlanarEdges::is_balanced)
 }

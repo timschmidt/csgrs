@@ -1,3 +1,8 @@
+//! Public Boolean regressions for exact boundary selection, policy receipts
+//! and replay of retained surfaces. Box-cell tests constrain every boundary
+//! plane before checking membership in each open unit cell.
+
+/// Shared exact-zero controls for terminal-policy tests.
 #[path = "../src/test_uncertainty.rs"]
 mod test_uncertainty;
 
@@ -10,16 +15,20 @@ use hypermesh::{
     TriangleMesh,
 };
 
+/// Embed a fixture integer as an exact scalar.
 fn r(value: i32) -> Real {
     Real::from(value)
 }
 
+/// Check the admitted sine-squared plus cosine-squared identity, then use a
+/// separate trigonometric zero that the current strict comparison cannot decide.
 fn terminally_unresolved_zero() -> Real {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
     test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
 }
 
+/// Emit two outward triangles per face in the vertex order used by `exact_box`.
 fn standard_box_triangles() -> Vec<Triangle> {
     vec![
         Triangle::new(4, 5, 6),
@@ -37,6 +46,8 @@ fn standard_box_triangles() -> Vec<Triangle> {
     ]
 }
 
+/// Form an indexed cuboid from exact low and high coordinates. The caller
+/// supplies strictly ordered endpoints on every axis.
 fn exact_box(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
     TriangleMesh::new(
         vec![
@@ -53,10 +64,13 @@ fn exact_box(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
     )
 }
 
+/// Construct an exact cuboid from integer corners with positive extents.
 fn integer_box(min: [i32; 3], max: [i32; 3]) -> TriangleMesh {
     exact_box(min.map(r), max.map(r))
 }
 
+/// Connect six axial tips around an integer center. Radii are positive and
+/// all center-plus-or-minus-radius coordinates must fit in i32.
 fn integer_octahedron(center: [i32; 3], radius: [i32; 3]) -> TriangleMesh {
     let [x, y, z] = center;
     TriangleMesh::new(
@@ -81,6 +95,8 @@ fn integer_octahedron(center: [i32; 3], radius: [i32; 3]) -> TriangleMesh {
     )
 }
 
+/// Build the outward faces of the positive axial simplex at the given origin.
+/// The three origin-plus-extent coordinates must fit in i32.
 fn integer_tetrahedron(origin: [i32; 3], extent: [i32; 3]) -> TriangleMesh {
     let [x, y, z] = origin;
     TriangleMesh::new(
@@ -99,6 +115,7 @@ fn integer_tetrahedron(origin: [i32; 3], extent: [i32; 3]) -> TriangleMesh {
     )
 }
 
+/// Rotate a nonempty triangle table while preserving each face’s vertex cycle.
 fn with_rotated_triangle_order(mesh: TriangleMesh, amount: usize) -> TriangleMesh {
     let mut triangles = mesh.triangles.to_vec();
     let count = triangles.len();
@@ -106,6 +123,7 @@ fn with_rotated_triangle_order(mesh: TriangleMesh, amount: usize) -> TriangleMes
     TriangleMesh::new(mesh.positions.to_vec(), triangles)
 }
 
+/// Advance each oriented triangle cycle by one vertex, preserving its image and winding.
 fn with_cycled_triangle_vertices(mesh: TriangleMesh) -> TriangleMesh {
     TriangleMesh::new(
         mesh.positions.to_vec(),
@@ -116,6 +134,8 @@ fn with_cycled_triangle_vertices(mesh: TriangleMesh) -> TriangleMesh {
     )
 }
 
+/// Copy several shells into one operand, rebasing triangle indices without
+/// merging coincident positions or resolving overlaps.
 fn combine_meshes(meshes: &[TriangleMesh]) -> TriangleMesh {
     let position_count = meshes.iter().map(|mesh| mesh.positions.len()).sum();
     let triangle_count = meshes.iter().map(|mesh| mesh.triangles.len()).sum();
@@ -131,6 +151,8 @@ fn combine_meshes(meshes: &[TriangleMesh]) -> TriangleMesh {
     TriangleMesh::new(positions, triangles)
 }
 
+/// Pass native mesh views to the public Boolean entry point in supplied order
+/// and return its operation-local certainty or typed error.
 fn run(
     context: &MeshContext,
     meshes: &[&TriangleMesh],
@@ -140,6 +162,8 @@ fn run(
     hypermesh::boolean(context, &views, program)
 }
 
+/// Sum the signed tetrahedral determinants of this result’s oriented triangles.
+/// Indices address the shared vertices. A bounded outward boundary yields six times its volume.
 fn signed_six_volume(vertices: &[Point3], result: &BooleanMeshResult) -> Real {
     let mut volume = Real::zero();
     for &[a, b, c] in &result.triangles {
@@ -153,7 +177,9 @@ fn signed_six_volume(vertices: &[Point3], result: &BooleanMeshResult) -> Real {
     volume
 }
 
-fn assert_certified_boundary(batch: &BooleanMeshBatch, result: &BooleanMeshResult) {
+/// Check compact index bounds, distinct IDs per triangle, paired directed edge
+/// counts and source orientation signs. Callers check numerical certainty separately.
+fn assert_balanced_boundary_indices(batch: &BooleanMeshBatch, result: &BooleanMeshResult) {
     assert_eq!(result.triangles.len(), result.sources.len());
     let mut directed = BTreeMap::<[u32; 2], [usize; 2]>::new();
     for triangle in &result.triangles {
@@ -187,6 +213,8 @@ fn assert_certified_boundary(batch: &BooleanMeshBatch, result: &BooleanMeshResul
     );
 }
 
+/// Check all four bounded roots for two cubes sharing one unit of volume.
+/// Both policies must certify the independent signed-volume expectations.
 #[test]
 fn overlapping_boxes_materialize_every_operation_under_both_policies() {
     let left = integer_box([0, 0, 0], [2, 2, 2]);
@@ -210,7 +238,7 @@ fn overlapping_boxes_materialize_every_operation_under_both_policies() {
             assert_eq!(outcome.value.results.len(), 1);
             let result = &outcome.value.results[0];
             assert!(!result.exterior_inside);
-            assert_certified_boundary(&outcome.value, result);
+            assert_balanced_boundary_indices(&outcome.value, result);
             assert_eq!(
                 signed_six_volume(&outcome.value.vertices, result),
                 r(volume)
@@ -219,8 +247,10 @@ fn overlapping_boxes_materialize_every_operation_under_both_policies() {
     }
 }
 
+/// Check each built-in root and require every shared vertex to be referenced
+/// by at least one triangle across the four output rows.
 #[test]
-fn one_program_reuses_the_arrangement_for_all_builtin_results() {
+fn four_builtin_results_share_one_compact_vertex_arena() {
     let left = integer_box([0, 0, 0], [2, 2, 2]);
     let right = integer_box([1, 1, 1], [3, 3, 3]);
     let nodes = [
@@ -243,7 +273,7 @@ fn one_program_reuses_the_arrangement_for_all_builtin_results() {
     assert_eq!(outcome.certainty, MeshCertainty::Certified);
     assert_eq!(outcome.value.results.len(), 4);
     for (result, expected) in outcome.value.results.iter().zip([90, 6, 42, 84]) {
-        assert_certified_boundary(&outcome.value, result);
+        assert_balanced_boundary_indices(&outcome.value, result);
         assert_eq!(
             signed_six_volume(&outcome.value.vertices, result),
             r(expected)
@@ -258,6 +288,48 @@ fn one_program_reuses_the_arrangement_for_all_builtin_results() {
     assert!(globally_used.into_iter().all(|used| used));
 }
 
+/// A cold four-root program must visit the same candidate polygon pairs as
+/// one built-in operation on fresh copies of the overlapping cubes.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn additional_roots_share_pairwise_intersections() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let nodes = [
+        BooleanOp::Union,
+        BooleanOp::Intersection,
+        BooleanOp::Difference,
+        BooleanOp::SymmetricDifference,
+    ]
+    .map(BooleanExpression::Operation);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let counts = [
+            BooleanProgram::Operation(BooleanOp::Union),
+            BooleanProgram::Expressions {
+                nodes: &nodes,
+                roots: &[0, 1, 2, 3],
+            },
+        ]
+        .map(|program| {
+            let left = integer_box([0; 3], [2; 3]);
+            let right = integer_box([1; 3], [3; 3]);
+            reset();
+            let outcome = with_recording(|| {
+                run(&MeshContext::new(policy), &[&left, &right], program).unwrap()
+            });
+            assert_eq!(outcome.certainty, MeshCertainty::Certified);
+            let trace = take_trace();
+            assert_eq!(
+                trace.path_count("hypermesh", "boolean", "surface-arranged"),
+                1
+            );
+            trace.path_count("hypermesh", "pairwise-intersection", "bvh-candidate")
+        });
+        assert_eq!(counts, [132, 132]);
+    }
+}
+
+/// Resolve both operand differences and the complement of their union.
+/// Check the signed volumes and require materialization to name the unbounded root.
 #[test]
 fn arbitrary_truth_dag_handles_reverse_difference_and_unbounded_complement() {
     let left = integer_box([0, 0, 0], [2, 2, 2]);
@@ -306,6 +378,8 @@ fn arbitrary_truth_dag_handles_reverse_difference_and_unbounded_complement() {
     );
 }
 
+/// Exercise strict unary union and four binary operations on contained,
+/// disjoint and face-touching boxes, checking signed volumes and edge counts.
 #[test]
 fn unary_disjoint_containment_and_contact_paths_are_total() {
     let outer = integer_box([0, 0, 0], [4, 4, 4]);
@@ -346,7 +420,7 @@ fn unary_disjoint_containment_and_contact_paths_are_total() {
             )
             .unwrap();
             let result = &outcome.value.results[0];
-            assert_certified_boundary(&outcome.value, result);
+            assert_balanced_boundary_indices(&outcome.value, result);
             assert_eq!(
                 signed_six_volume(&outcome.value.vertices, result),
                 r(volume)
@@ -355,8 +429,10 @@ fn unary_disjoint_containment_and_contact_paths_are_total() {
     }
 }
 
+/// Check rejection of absent operands, invalid node or root references, and
+/// empty or open meshes. Error priority depends on whether an operand is present.
 #[test]
-fn public_boolean_reports_every_program_and_input_rejection() {
+fn public_boolean_rejects_invalid_programs_and_meshes_in_order() {
     let context = MeshContext::new(PredicatePolicy::STRICT);
     let valid = integer_box([0, 0, 0], [1, 1, 1]);
     assert_eq!(
@@ -409,6 +485,18 @@ fn public_boolean_reports_every_program_and_input_rejection() {
     ));
 
     let empty = TriangleMesh::new(Vec::new(), Vec::new());
+    let invalid = BooleanProgram::Expressions {
+        nodes: &[],
+        roots: &[0],
+    };
+    assert_eq!(
+        run(&context, &[], invalid).unwrap_err(),
+        HypermeshError::EmptyInput,
+    );
+    assert!(matches!(
+        run(&context, &[&empty], invalid),
+        Err(HypermeshError::InvalidBooleanProgram { .. })
+    ));
     assert_eq!(
         run(
             &context,
@@ -440,6 +528,8 @@ fn public_boolean_reports_every_program_and_input_rejection() {
     );
 }
 
+/// Join boxes across a symbolically equal face. Strict must decline the
+/// required predicate and the 512-bit terminal must report its use.
 #[test]
 fn boolean_terminal_equality_obeys_strict_and_approximate_512() {
     let left_boundary = Real::e().sin();
@@ -471,9 +561,12 @@ fn boolean_terminal_equality_obeys_strict_and_approximate_512() {
     )
     .unwrap();
     assert_eq!(outcome.certainty, MeshCertainty::Approximate512Consumed);
-    assert_certified_boundary(&outcome.value, &outcome.value.results[0]);
+    assert_balanced_boundary_indices(&outcome.value, &outcome.value.results[0]);
 }
 
+/// Use a near-coincident cut to produce qualified geometry. Replaying the
+/// retained mesh and rebuilt rows under strict policy must expose the unresolved
+/// decision, and using the retained result under approximate policy must qualify the union.
 #[test]
 fn approximate_results_do_not_certify_their_structure_for_later_operations() {
     // A slot through a block, with its front face 2^-600 behind the block's
@@ -525,6 +618,8 @@ fn approximate_results_do_not_certify_their_structure_for_later_operations() {
     );
 }
 
+/// Check both operand orders against the signed volume derived by
+/// inclusion-exclusion for two overlapping boxes and an octahedron.
 #[test]
 fn same_operand_coplanar_shell_overlap_is_order_invariant() {
     let first = with_rotated_triangle_order(integer_box([-5, -4, -3], [-3, -1, -1]), 4);
@@ -554,8 +649,8 @@ fn same_operand_coplanar_shell_overlap_is_order_invariant() {
 
         assert_eq!(forward.certainty, MeshCertainty::Certified);
         assert_eq!(reverse.certainty, MeshCertainty::Certified);
-        assert_certified_boundary(&forward.value, &forward.value.results[0]);
-        assert_certified_boundary(&reverse.value, &reverse.value.results[0]);
+        assert_balanced_boundary_indices(&forward.value, &forward.value.results[0]);
+        assert_balanced_boundary_indices(&reverse.value, &reverse.value.results[0]);
         assert_eq!(
             signed_six_volume(&forward.value.vertices, &forward.value.results[0]),
             expected_signed_six_volume,
@@ -567,6 +662,8 @@ fn same_operand_coplanar_shell_overlap_is_order_invariant() {
     }
 }
 
+/// Build the 26 overlapping boxes in the original cavity regression, skipping
+/// the central box in a three-by-three-by-three placement grid.
 fn batch_box_cells() -> Vec<([i32; 3], [i32; 3])> {
     let mut cells = Vec::new();
     for (x, a) in [(0, 2), (1, 3), (3, 2)] {
@@ -581,6 +678,7 @@ fn batch_box_cells() -> Vec<([i32; 3], [i32; 3])> {
     cells
 }
 
+/// Borrow x, y or z for an axis index in 0..3.
 fn point_axis(point: &Point3, axis: usize) -> &Real {
     match axis {
         0 => &point.x,
@@ -590,13 +688,17 @@ fn point_axis(point: &Point3, axis: usize) -> &Real {
     }
 }
 
+/// Check the selected union, sibling empty rows, signed volume and exact bounds.
+/// All faces must lie in integer grid planes, so the 125 half-integer cell
+/// centers determine the occupied open cells within the verified bounds.
+/// Return the materialized mesh for further Boolean operations.
 fn assert_batch_box_union(
     context: &MeshContext,
     batch: BooleanMeshBatch,
     cells: &[([i32; 3], [i32; 3])],
     volume: i32,
 ) -> TriangleMesh {
-    assert_certified_boundary(&batch, &batch.results[0]);
+    assert_balanced_boundary_indices(&batch, &batch.results[0]);
     assert_eq!(
         signed_six_volume(&batch.vertices, &batch.results[0]),
         r(6 * volume)
@@ -653,6 +755,9 @@ fn assert_batch_box_union(
     mesh
 }
 
+/// Exercise selected cavity boxes in original, permuted and reversed-winding
+/// order as either separate inputs or one concatenated operand. Reuse the
+/// original separate-input result for intersection and self-difference.
 fn check_batch_box_common_cells(indices: &[usize], volume: i32) {
     let context = MeshContext::new(PredicatePolicy::STRICT);
     let all_cells = batch_box_cells();
@@ -738,18 +843,22 @@ fn check_batch_box_common_cells(indices: &[usize], volume: i32) {
     }
 }
 
+/// Retain the five-box reproducer with independent volume 46.
 #[test]
 fn batch_box_common_cells_complete_the_minimized_five_box_union() {
     // Independently, horizontal areas are 14, 16 and 8 over heights 1, 1 and 2.
     check_batch_box_common_cells(&[12, 17, 20, 21, 24], 46);
 }
 
+/// Retain the original 26-box union enclosing a unit cavity of missing material.
 #[test]
 fn batch_box_common_cells_complete_the_original_twenty_six_box_cavity() {
     // [0,5]^3 minus the open unit cavity (2,3)^3, with regularized boundaries.
     check_batch_box_common_cells(&(0..26).collect::<Vec<_>>(), 124);
 }
 
+/// A disjoint octahedron intersects neither overlapping box shell, even after
+/// subdivision. Both operand orders and policies must certify an empty result.
 #[test]
 fn subdivided_same_operand_overlap_has_empty_disjoint_intersection() {
     let first = with_rotated_triangle_order(integer_box([-5, -4, -3], [-3, -1, -1]), 4)
@@ -781,6 +890,8 @@ fn subdivided_same_operand_overlap_has_empty_disjoint_intersection() {
     }
 }
 
+/// Cut a box and tetrahedron that share a corner. Preserve the four expected
+/// volumes across shell order, rotated face cycles, operand order and policy.
 #[test]
 fn corner_coincident_same_operand_shells_have_consistent_surface_cells() {
     let box_shell = integer_box([3, 4, 5], [7, 6, 6]);
@@ -828,7 +939,7 @@ fn corner_coincident_same_operand_shells_have_consistent_surface_cells() {
                             )
                         });
                     assert_eq!(outcome.certainty, MeshCertainty::Certified);
-                    assert_certified_boundary(&outcome.value, &outcome.value.results[0]);
+                    assert_balanced_boundary_indices(&outcome.value, &outcome.value.results[0]);
                     assert_eq!(
                         signed_six_volume(&outcome.value.vertices, &outcome.value.results[0]),
                         expected_signed_six_volume,
@@ -839,6 +950,8 @@ fn corner_coincident_same_operand_shells_have_consistent_surface_cells() {
     }
 }
 
+/// A unit box lies in the adjoining shell of a subdivided stack. Check the
+/// zero reverse difference and the other volumes across order and policy changes.
 #[test]
 fn subdivided_face_coincident_shell_stack_has_consistent_surface_cells() {
     let wide = integer_box([-4, -5, -5], [0, -1, -4])
@@ -875,7 +988,7 @@ fn subdivided_face_coincident_shell_stack_has_consistent_surface_cells() {
                             )
                         });
                     assert_eq!(outcome.certainty, MeshCertainty::Certified);
-                    assert_certified_boundary(&outcome.value, &outcome.value.results[0]);
+                    assert_balanced_boundary_indices(&outcome.value, &outcome.value.results[0]);
                     assert_eq!(
                         signed_six_volume(&outcome.value.vertices, &outcome.value.results[0]),
                         expected_signed_six_volume,
@@ -906,6 +1019,8 @@ fn square_prism(transform: impl Fn([i32; 3]) -> Point3) -> TriangleMesh {
     TriangleMesh::new(positions, triangles)
 }
 
+/// Rotate an exact prism by 1/10000 degree. Strict difference, union and
+/// intersection must complete with balanced indices and certified volume orderings.
 #[test]
 fn construction_incidences_decide_a_near_coincident_rotated_prism() {
     // The prism minus itself rotated by 1/10000 degree about y. A side face of
@@ -941,7 +1056,7 @@ fn construction_incidences_decide_a_near_coincident_rotated_prism() {
         .unwrap_or_else(|error| panic!("{operation:?}: {error:?}"));
         assert_eq!(outcome.certainty, MeshCertainty::Certified, "{operation:?}");
         let result = &outcome.value.results[0];
-        assert_certified_boundary(&outcome.value, result);
+        assert_balanced_boundary_indices(&outcome.value, result);
         let volume = signed_six_volume(&outcome.value.vertices, result);
         let ordering = |value: &Real| {
             hyperlimit::compare_reals(value, &full, PredicatePolicy::STRICT)

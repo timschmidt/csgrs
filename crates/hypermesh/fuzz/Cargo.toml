@@ -36,7 +36,7 @@ doc = false
 [[bin]]
 name = "boolean_pipeline"
 path = "fuzz_targets/boolean_pipeline.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]

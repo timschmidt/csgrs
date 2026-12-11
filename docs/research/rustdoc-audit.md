@@ -51682,6 +51682,66 @@ test, the nested translated-tetrahedron helper and the generated replay
 columns. The source inventory has 1,245 of 3,159 tracked Rust paths without
 an explicit ledger reference.
 
+## Hypermesh variadic Boolean comparisons and shared-root work
+
+Reviewed `crates/hypermesh/fuzz/fuzz_targets/boolean_pipeline.rs` in full.
+At `c9f3d70e7` its absolute-volume comparison accepted a translated
+tetrahedron of equal volume, a globally reversed tetrahedron and the
+unbounded universe in place of the empty set. Each case failed its new
+regression against the parent comparison. The corrected predicate checks
+the exterior cell and signed face multiplicities independently of triangle
+order and coplanar subdivision. The rational fixture requires certified
+Boolean receipts. The clipped simplex regression compares the intersection
+of a tetrahedron and a box against a separately authored, subdivided
+tetrahedron, then exercises materialization and unary union.
+
+Reviewed `crates/hypermesh/fuzz/fuzz_targets/support/rational_boundary.rs`
+and `crates/hypermesh/fuzz/fuzz_targets/support/planar_edges.rs` throughout.
+A rational triangle’s first nonzero normal component fixes an injective
+coordinate projection. Dividing by that component gives opposite windings
+the same plane-direction key. The full endpoint distinguishes the offsets of
+parallel planes. Finite directed intervals determine each line’s net edge
+multiplicity, which determines the oriented face chain on each plane.
+The translated-box oracle still constructs expected faces independently from
+box bounds. Replayed its four-root program at all 5,104 effective placements
+after sharing its edge accumulator with the variadic target.
+
+The variadic fixture compares all four roots with their corresponding single
+operations and checks the complement of the union, including its reversed
+orientation. Comparisons between paths verify consistency. Correctness
+against independently supplied geometry is exercised by the clipped simplex
+and translated-box fixtures. The materialization path checks construction
+evidence, ordered indices, position sharing for nonempty outputs, and
+canonical empty buffers. It feeds each nonempty result into a subsequent
+Boolean. Release libFuzzer passed 576 fixed inputs covering nine modes, four
+operation selectors, two or three meshes and eight geometry recipes. These
+are not an exhaustive enumeration of the 48-byte generator. The five
+ordinary pipeline tests passed natively and on WASI Preview 1. On the same
+36 fixed input files in seven alternating single-core release runs, the old
+harness took a median 101 ms (100–116 ms) and the strengthened harness
+137 ms (136–152 ms), including startup.
+
+Reviewed `crates/hypermesh/tests/boolean.rs` through its fixture builders,
+policy changes, original and minimized cavity cases and near-coincident
+rotated prism. The renamed boundary-index helper checks index validity,
+opposed edge counts and source orientation signs. A separate test now
+measures arrangement work under both policies. The cold overlapping-cube
+fixture recorded 132 candidate polygon pairs and one completed surface
+arrangement both for one root and for four. With two simultaneous input
+defects, an empty operand list reports `EmptyInput`, while an invalid
+program with a present but empty mesh reports `InvalidBooleanProgram`.
+The default integration target passed 14 tests and the all-feature target
+passed 15. These include the original 26-box cavity.
+
+Reviewed both feature definitions in `crates/hypermesh/src/trace.rs` and
+the generated fuzz decoder, typed callback and test descriptors. Private
+Rustdoc builds passed for the owning library and affected fuzz binaries.
+The pipeline target’s private JSON has attached prose for all 16 authored
+named entries across the target and its two boundary modules. Both
+compiler-derived `default` methods have no attached prose. Focused Clippy,
+formatting and the scope and field inventory tests passed. The inventory
+now has 1,242 of 3,161 tracked Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51741,7 +51801,8 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Review the remaining volume comparisons in the variadic Boolean pipeline.
+Review the mesh-and-hull fuzz target’s success and failure contracts on its
+full-dimensional integer point clouds and malformed triangle soups.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

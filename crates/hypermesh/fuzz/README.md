@@ -12,8 +12,13 @@ The Boolean suite is split by purpose:
   succeed through the canonical `boolean` entry point. It checks every
   operation, shared multi-expression programs, retained-native versus raw
   views, closure, winding evidence, operand-order invariance, duplicate-input
-  identities, round-trip materialization, and the absence of degenerate or
-  exact duplicate triangles (including independently indexed duplicates).
+  identities, and the absence of degenerate or exact duplicate triangles.
+  Rational inputs must complete with certified receipts. For comparisons
+  between calls, it checks exterior membership and the exact oriented
+  boundary on each supporting plane, allowing different triangulations.
+  It compares all four shared roots to separate operations and the unbounded
+  complement to the reversed union boundary. Materialized nonempty roots are
+  reused in a unary union. Empty roots must materialize with no positions.
 - `boolean_box_oracle` checks one through four boxes against an independent
   integer-cell volume oracle. It checks the signed volume of every requested
   boundary and requires certified completion for raw and retained-native
@@ -91,10 +96,10 @@ edge-contact, vertex-contact, and face-tangent containment Boolean fixtures and
 exercise the shared four-operation program. The transform seed
 `boolean_transformations/max_api_selector` checks the distinct-path comparison
 at selector byte 255. From the crate directory, run the fast regressions for
-both targets, or replay all 45,936 distinct translated-box calls in release mode.
+the pipeline, transform and translated-box targets, or replay all 45,936 distinct translated-box calls in release mode.
 
 ```sh
-cargo test --manifest-path fuzz/Cargo.toml --bin boolean_transformations --bin boolean_hyperreal_representations
+cargo test --manifest-path fuzz/Cargo.toml --bin boolean_pipeline --bin boolean_transformations --bin boolean_hyperreal_representations
 cargo test --release --manifest-path fuzz/Cargo.toml --bin boolean_hyperreal_representations -- --ignored
 ```
 

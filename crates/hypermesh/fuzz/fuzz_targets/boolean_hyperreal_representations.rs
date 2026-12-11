@@ -2,6 +2,9 @@
 //! indicators. The shared translation ranges over all eight structural kinds.
 #![cfg_attr(not(test), no_main)]
 
+#[path = "support/planar_edges.rs"]
+mod planar_edges;
+
 /// Shared scalar representatives, byte decoder and mesh checks.
 mod support;
 #[path = "support/translated_box_boundary.rs"]
