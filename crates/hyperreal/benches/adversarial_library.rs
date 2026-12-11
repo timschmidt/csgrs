@@ -3,7 +3,7 @@
 //! The raw probe keeps the fastest of five wall-clock calls, including result drop,
 //! without checking mathematical values or unwrapping generic results. Construction,
 //! approximation, conversion and declined/error outcomes are different workloads.
-//! History retains maxima of these minima after lossy text interchange; scores are
+//! History retains maxima of these minima with nanosecond precision for new timings; scores are
 //! not correctness certificates or matched-output performance comparisons.
 //!
 //! Report paths use the process working directory. History and promotion writes are unlocked and
@@ -19,7 +19,7 @@
 use criterion::{Criterion, black_box};
 use hyperreal::{Computable, Rational, Real};
 use num::bigint::{BigInt, BigUint};
-use perf_atlas::retained_fuzz::PromotedScore;
+use perf_atlas::retained_fuzz::{PromotedScore, format_duration, parse_duration_nanos};
 use std::fs;
 use std::hint;
 use std::ops::Neg;
@@ -828,42 +828,6 @@ fn collect_all_cases() -> Vec<TimedCase<'static>> {
     cases
 }
 
-/// Format integer nanoseconds as ns or three-decimal us/ms/s at decimal thresholds.
-///
-/// Below 1,000, print the integer exactly. Larger values convert to f64 and round
-/// text, so persisted durations can lose nanosecond precision or large-integer bits.
-/// This is report formatting, not exact statistical interchange.
-fn format_duration(nanos: u128) -> String {
-    if nanos < 1_000 {
-        format!("{nanos} ns")
-    } else if nanos < 1_000_000 {
-        format!("{:.3} us", nanos as f64 / 1_000.0)
-    } else if nanos < 1_000_000_000 {
-        format!("{:.3} ms", nanos as f64 / 1_000_000.0)
-    } else {
-        format!("{:.3} s", nanos as f64 / 1_000_000_000.0)
-    }
-}
-
-/// Read a float and one ns/us/ms/s unit, ignoring any further whitespace tokens.
-///
-/// Multiply, round and cast to u128. Negative values and NaN become zero; positive
-/// overflow/infinity saturate at u128::MAX. Missing/unparseable fields or unknown
-/// units return None. No finiteness, sign, provenance or trailing-text check is made.
-fn parse_duration_nanos(value: &str) -> Option<u128> {
-    let mut parts = value.split_whitespace();
-    let number = parts.next()?.parse::<f64>().ok()?;
-    let unit = parts.next()?;
-    let multiplier = match unit {
-        "ns" => 1.0,
-        "us" => 1_000.0,
-        "ms" => 1_000_000.0,
-        "s" => 1_000_000_000.0,
-        _ => return None,
-    };
-    Some((number * multiplier).round() as u128)
-}
-
 /// Return text between the first two backticks, or None if either delimiter is absent; no escaping is decoded.
 fn extract_tick_value(value: &str) -> Option<&str> {
     let start = value.find('`')? + 1;
@@ -895,8 +859,8 @@ fn crate_benchmarks_path() -> PathBuf {
 /// Extract rows from a Markdown history table, borrowing its family and operation labels.
 ///
 /// Split lines on literal pipes, reject any line containing --- or Rank (even in
-/// input text), and parse duration plus
-/// backtick fields. Embedded pipes are not escaped by the writer and can make its
+/// input text), then read decimal durations and backtick fields. A malformed
+/// duration or rounded nanosecond count outside u128 excludes the row. Embedded pipes are not escaped by the writer and can make its
 /// own rows unreadable. Generated labels without a space are skipped. No family or
 /// operation validation is performed. Imported labels expire with the report
 /// buffer. The parser visits every row before retention limits apply.
@@ -940,7 +904,7 @@ fn read_existing_cases(report: &str) -> Vec<TimedCase<'_>> {
 /// For each equal key keep the maximum duration, then stably sort descending and
 /// retain at most 1,000 rows. Equal-duration ordering follows the preceding key
 /// sort. These are maxima of parsed history and fresh probe minima, not a full
-/// worst-ever record: prior truncation, failed parsing and rounded text can lose
+/// worst-ever record: prior truncation, failed parsing and legacy rounded text can lose
 /// observations. The returned rows can borrow labels from the history buffer.
 fn merge_historical_cases<'a>(report: &'a str, current: &[TimedCase<'a>]) -> Vec<TimedCase<'a>> {
     let mut merged = read_existing_cases(report);
@@ -1276,7 +1240,7 @@ fn update_benchmarks_score(score: PromotedScore, timed: &[TimedCase]) {
 ///
 /// Replace input backticks with apostrophes, but do not escape embedded pipes or
 /// validate label/timing meaning. The simple history reader can therefore discard
-/// rows emitted here. Rank is positional and duration text can lose precision.
+/// rows emitted here. Rank is positional. Duration cells preserve integer nanoseconds.
 fn write_case_table(out: &mut String, cases: &[TimedCase]) {
     out.push_str("| Rank | Worst Time | Family | Operation | Input |\n");
     out.push_str("| ---: | ---: | --- | --- | --- |\n");

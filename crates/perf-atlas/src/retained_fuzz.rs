@@ -9,6 +9,9 @@
 //! Generated report terminology does not establish exact completion, replay fidelity,
 //! statistical significance, or equivalent workloads across runs.
 
+mod duration;
+pub use duration::{format_duration, parse_duration_nanos};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hint::black_box;
@@ -268,22 +271,6 @@ fn sort_worst_first(cases: &mut [TimedCase]) {
     });
 }
 
-/// Display integer nanoseconds with ns/us/ms/s cutoffs and three decimals for scaled units.
-///
-/// Scaled output converts to f64 and can lose precision; it is not exact persistence
-/// of arbitrary u128 values when later parsed from the human-readable history.
-fn format_duration(nanos: u128) -> String {
-    if nanos < 1_000 {
-        format!("{nanos} ns")
-    } else if nanos < 1_000_000 {
-        format!("{:.3} us", nanos as f64 / 1_000.0)
-    } else if nanos < 1_000_000_000 {
-        format!("{:.3} ms", nanos as f64 / 1_000_000.0)
-    } else {
-        format!("{:.3} s", nanos as f64 / 1_000_000_000.0)
-    }
-}
-
 /// Format a signed nanosecond difference, using unsigned_abs for negative i128 values.
 fn format_signed_duration(nanos: i128) -> String {
     if nanos < 0 {
@@ -291,24 +278,6 @@ fn format_signed_duration(nanos: i128) -> String {
     } else {
         format_duration(nanos as u128)
     }
-}
-
-/// Parse the first numeric/unit whitespace tokens and round their scaled f64 value to u128.
-///
-/// Accepts ns/us/ms/s and ignores trailing tokens. Missing/unparseable tokens or an
-/// unknown unit return None. No nonnegative/finite/range check occurs: float-to-u128
-/// casting can clamp values, and rounding can lose the original integer duration.
-fn parse_duration_nanos(value: &str) -> Option<u128> {
-    let mut parts = value.split_whitespace();
-    let number = parts.next()?.parse::<f64>().ok()?;
-    let multiplier = match parts.next()? {
-        "ns" => 1.0,
-        "us" => 1_000.0,
-        "ms" => 1_000_000.0,
-        "s" => 1_000_000_000.0,
-        _ => return None,
-    };
-    Some((number * multiplier).round() as u128)
 }
 
 /// Extract the first backtick-delimited substring without interpreting escapes or Markdown.
@@ -327,7 +296,7 @@ fn parse_seed(input: &str) -> Option<u64> {
 ///
 /// Read failure returns an empty list. Only pipe-prefixed lines without --- or Rank
 /// are considered; malformed columns are skipped. Family and rank are ignored,
-/// targets are not validated, and duration parsing may round/clamp. No deduplication
+/// target names are unchecked, and decimal durations round once to nanoseconds. No deduplication
 /// occurs until merging, and the input file is read in full without a size bound.
 fn read_existing_cases(report_path: &Path) -> Vec<TimedCase> {
     let Ok(report) = fs::read_to_string(report_path) else {
@@ -524,7 +493,7 @@ fn write_promoted_cases(config: Config, path: &Path, cases: &[TimedCase]) {
 /// Consumes supplied order and counts without enforcing the stated retention policy.
 /// The fixed family label is cargo-fuzz, but generated seeds need not be libFuzzer
 /// corpus bytes. Zero-sample targets are printed as not sampled. Replaces backticks
-/// in target labels, not arbitrary Markdown; duration formatting can lose precision.
+/// in target labels. Duration cells preserve the full integer nanosecond count.
 /// Write errors log only, and the update is not atomic.
 fn write_report(
     config: Config,
@@ -795,6 +764,57 @@ mod tests {
                 std::io::ErrorKind::InvalidData
             );
         }
+    }
+
+    /// Malformed timings must not win a history merge. Distinct integer nanoseconds
+    /// survive writing the ranked report and reading it as the next run's input.
+    #[test]
+    fn history_ranks_only_representable_durations_and_preserves_close_times() {
+        let directory = test_directory();
+        let path = directory.path().join(REPORT_NAME);
+        let mut history = String::new();
+        for (seed, time) in [
+            (1, "1.000000001 s"),
+            (2, "1.000000002 s"),
+            (3, "+2.5e-3 us"),
+            (4, "NaN ns"),
+            (5, "-2 ms"),
+            (6, "inf s"),
+            (7, "3 ns junk"),
+            (8, "1e100 s"),
+            (9, "340282366920938463463374607431768211454 ns"),
+            (10, "340282366920938463463374607431768211455 ns"),
+        ] {
+            history.push_str(&format!(
+                "| 1 | {time} | `cargo-fuzz` | `probe` | `seed[{seed}]` |\n"
+            ));
+        }
+        fs::write(&path, history).unwrap();
+        let ranked = merge_historical_cases(&path, &[]);
+        assert_eq!(
+            ranked.iter().map(|c| (c.seed, c.nanos)).collect::<Vec<_>>(),
+            [
+                (10, u128::MAX),
+                (9, u128::MAX - 1),
+                (2, 1_000_000_002),
+                (1, 1_000_000_001),
+                (3, 3)
+            ]
+        );
+        write_report(
+            Config {
+                crate_title: "Test",
+                command: "bench",
+                skip_env: "",
+                case_count_env: "",
+            },
+            &path,
+            &["probe".into()],
+            &[],
+            &ranked,
+            &[],
+        );
+        assert_eq!(merge_historical_cases(&path, &[]), ranked);
     }
 
     /// The mean of two nearby maximum durations fits even when their sum exceeds u128.
