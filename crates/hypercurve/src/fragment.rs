@@ -37,6 +37,7 @@ pub struct ContourFragment {
 /// Ordered fragments from a split contour.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContourFragmentSet {
+    /// Retained pieces in caller-supplied or source traversal order.
     fragments: Vec<ContourFragment>,
 }
 
@@ -46,6 +47,7 @@ impl ContourFragmentSet {
         Self::new_with_policy(fragments, &CurveContext::STRICT)
     }
 
+    /// Check unit ranges, forward ordering, duplicates and within-segment separation.
     fn new_with_policy(
         fragments: Vec<ContourFragment>,
         policy: &CurveContext,
@@ -54,7 +56,9 @@ impl ContourFragmentSet {
         Ok(Self { fragments })
     }
 
-    /// Builds fragments from point-bearing contour split markers.
+    /// Build fragments in source traversal order. Replay raw or foreign marker
+    /// positions on the supplied charts. A refuted incidence is invalid and
+    /// an unresolved comparison or incompatible preview scope blocks the split.
     pub fn from_split_markers(
         contour: &Contour2,
         markers: &ContourSplitMarkers,
@@ -77,15 +81,7 @@ impl ContourFragmentSet {
         markers: &ContourSplitMarkers,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        if contour.len() != markers.segment_count() {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
-        if !markers.source_incidence_certified() {
-            match validate_split_markers_against_contour(contour, markers, policy)? {
-                Classification::Decided(()) => {}
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            }
-        }
+        decided!(markers.validate_on(contour, policy)?, Ok);
 
         let fragment_capacity = markers
             .segments()
@@ -125,7 +121,7 @@ impl ContourFragmentSet {
         // forward, disjoint source ranges. Re-running the generic fragment-set
         // validator here discards that ordering provenance and asks exact-real
         // arithmetic to rediscover equal shared marker parameters.
-        Ok(Classification::Decided(Self { fragments }))
+        Ok(crate::policy::decided_after_work(Self { fragments }))
     }
 
     /// Returns fragments in contour traversal order.
@@ -149,6 +145,7 @@ impl ContourFragmentSet {
     }
 }
 
+/// Admit caller-supplied fragments with certified forward, pairwise disjoint range interiors.
 fn validate_contour_fragments(
     fragments: &[ContourFragment],
     policy: &CurveContext,
@@ -173,6 +170,7 @@ fn validate_contour_fragments(
     Ok(())
 }
 
+/// Require a positive traversal interval with both bounds in the closed unit domain.
 fn validate_contour_fragment_source_range(
     fragment: &ContourFragment,
     policy: &CurveContext,
@@ -203,6 +201,7 @@ fn validate_contour_fragment_source_range(
     }
 }
 
+/// Permit shared endpoints and reject overlapping interiors on a common source segment.
 fn validate_contour_fragment_source_ranges_disjoint(
     left: &ContourFragment,
     right: &ContourFragment,
@@ -246,30 +245,31 @@ fn validate_contour_fragment_source_ranges_disjoint(
     Ok(())
 }
 
-fn validate_split_markers_against_contour(
+/// Replay each unverified marker against the corresponding affine line or
+/// directed angular arc chart. A foreign index or refuted point is invalid.
+pub(crate) fn validate_marker_incidence<'a>(
     contour: &Contour2,
-    markers: &ContourSplitMarkers,
+    markers: impl IntoIterator<Item = &'a SegmentSplitMarker>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<()>> {
-    for (segment_index, source_segment) in contour.segments().iter().enumerate() {
-        let Some(segment_markers) = markers.markers_for_segment(segment_index) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        for marker in segment_markers {
-            if marker.segment_index != segment_index {
-                return Err(CurveError::Topology(
+    for marker in markers {
+        let segment = contour
+            .segments()
+            .get(marker.segment_index)
+            .ok_or_else(|| {
+                CurveError::Topology(
                     "contour split marker references a different source segment".into(),
-                ));
-            }
-            match split_marker_matches_source_segment(source_segment, marker, policy)? {
-                Classification::Decided(()) => {}
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            }
-        }
+                )
+            })?;
+        decided!(
+            split_marker_matches_source_segment(segment, marker, policy)?,
+            Ok
+        );
     }
     Ok(Classification::Decided(()))
 }
 
+/// Check affine evaluation for a line or radial and angular incidence for an arc.
 fn split_marker_matches_source_segment(
     source_segment: &Segment2,
     marker: &SegmentSplitMarker,
@@ -294,6 +294,7 @@ fn split_marker_matches_source_segment(
     }
 }
 
+/// Test exact coincidence and, in edge preview, allow the configured coordinate-scaled distance.
 fn point_distance_is_zero(
     distance_squared: &Real,
     left: &crate::Point2,
@@ -323,6 +324,7 @@ fn point_distance_is_zero(
     is_zero(distance_squared, policy)
 }
 
+/// Return the largest absolute Cartesian coordinate when both preview conversions are finite.
 fn point_coordinate_scale(point: &crate::Point2) -> Option<f64> {
     let x = point.x().to_f64_lossy()?;
     let y = point.y().to_f64_lossy()?;
@@ -333,6 +335,7 @@ fn point_coordinate_scale(point: &crate::Point2) -> Option<f64> {
     }
 }
 
+/// Check the supporting circle, directed sweep and normalized angular parameter in that order.
 fn split_marker_matches_source_arc(
     source_arc: &CircularArc2,
     marker: &SegmentSplitMarker,
@@ -366,6 +369,14 @@ fn split_marker_matches_source_arc(
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     }
 
+    // Inverting the seam of a full circle returns its first visit. The last
+    // visit is also valid on the complete directed chart.
+    if compare_reals(&marker.param, &Real::one(), policy) == Some(Ordering::Equal)
+        && crate::segment::points_equal(&marker.point, source_arc.end(), policy) == Some(true)
+    {
+        return Ok(Classification::Decided(()));
+    }
+
     let expected_param = decided!(
         source_arc.sweep_fraction_for_incident_point(&marker.point, policy)?,
         Ok
@@ -382,68 +393,39 @@ fn split_marker_matches_source_arc(
     }
 }
 
+/// Split one operand in its traversal order, binding each selected event to the supplied contour.
 pub(crate) fn split_contour_at_intersections(
     contour: &Contour2,
     intersections: &crate::ContourIntersectionSet,
     operand: crate::ContourOperand,
     policy: &CurveContext,
 ) -> CurveResult<Classification<ContourFragmentSet>> {
-    validate_contour_intersection_evidence_against_contour(contour, intersections, &[operand])?;
-
     let markers = decided!(
-        ContourSplitMarkers::from_intersections_with_policy(
-            contour,
-            intersections,
-            operand,
-            policy,
-        ),
+        ContourSplitMarkers::from_event_operands(contour, intersections, &[operand], policy)?,
         Ok
     );
-
     ContourFragmentSet::from_split_markers_with_policy(contour, &markers, policy)
 }
 
+/// Split both participating segments of each self-event on their common source contour.
 pub(crate) fn split_contour_at_self_intersections(
     contour: &Contour2,
     intersections: &crate::ContourIntersectionSet,
     policy: &CurveContext,
 ) -> CurveResult<Classification<ContourFragmentSet>> {
-    validate_contour_intersection_evidence_against_contour(
-        contour,
-        intersections,
-        &[crate::ContourOperand::First, crate::ContourOperand::Second],
-    )?;
-
     let markers = decided!(
-        ContourSplitMarkers::from_self_intersections_with_policy(contour, intersections, policy,),
+        ContourSplitMarkers::from_event_operands(
+            contour,
+            intersections,
+            &[crate::ContourOperand::First, crate::ContourOperand::Second],
+            policy
+        )?,
         Ok
     );
-
     ContourFragmentSet::from_split_markers_with_policy(contour, &markers, policy)
 }
 
-fn validate_contour_intersection_evidence_against_contour(
-    contour: &Contour2,
-    intersections: &crate::ContourIntersectionSet,
-    operands: &[crate::ContourOperand],
-) -> CurveResult<()> {
-    for event in intersections.events() {
-        for operand in operands {
-            let Some(segment_index) = event.segment_index(*operand) else {
-                return Err(CurveError::Topology(
-                    "contour intersection event must carry segment index evidence".into(),
-                ));
-            };
-            if segment_index >= contour.len() {
-                return Err(CurveError::Topology(
-                    "contour intersection event references segment outside supplied contour".into(),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
+/// Emit pieces between successive validated markers and retain the original segment for a complete chart.
 fn append_segment_fragments(
     fragments: &mut Vec<ContourFragment>,
     source_segment: &Segment2,
@@ -472,7 +454,20 @@ fn append_segment_fragments(
         if !ordered_line_markers_are_distinct {
             let distance = start.point.distance_squared(&end.point);
             match is_zero(&distance, policy) {
-                Some(true) => continue,
+                Some(true) => {
+                    let Segment2::Arc(arc) = source_segment else {
+                        continue;
+                    };
+                    if !unsplit_source_segment {
+                        continue;
+                    }
+                    // Coincident ends enclose the full turn on a nonzero circle.
+                    match is_zero(arc.radius_squared_ref(), policy) {
+                        Some(false) => {}
+                        Some(true) => return Err(CurveError::ZeroRadiusArc),
+                        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                    }
+                }
                 Some(false) => {}
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
@@ -501,6 +496,7 @@ fn append_segment_fragments(
     Ok(Classification::Decided(()))
 }
 
+/// Reuse a complete source or restrict its line support or circular sweep to two adjacent markers.
 fn build_fragment_segment(
     source_segment: &Segment2,
     start: &SegmentSplitMarker,
@@ -540,6 +536,7 @@ fn build_fragment_segment(
     }
 }
 
+/// Test a squared-radius residual, allowing a radius-scaled finite tolerance during edge preview.
 fn radius_delta_is_zero(
     delta: &Real,
     radius_squared: &Real,
@@ -568,6 +565,7 @@ fn radius_delta_is_zero(
     is_zero(delta, policy)
 }
 
+/// Check the storage and directed support proofs retained across line subdivision.
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -575,6 +573,7 @@ mod tests {
     use super::*;
     use crate::LineSeg2;
 
+    /// Enforce the published pointer-width-specific size caps on native segment storage.
     #[test]
     fn native_segment_storage_remains_compact() {
         #[cfg(target_pointer_width = "64")]
@@ -586,14 +585,17 @@ mod tests {
         }
     }
 
+    /// Construct a point on the horizontal fixture axis.
     fn point(x: i32) -> Point2 {
         Point2::new(Real::from(x), Real::zero())
     }
 
+    /// Construct a rational local parameter with a nonzero denominator.
     fn fraction(numerator: i32, denominator: i32) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     }
 
+    /// Compare disjoint intervals on the common line of two nonadjacent fragments.
     #[test]
     fn sibling_line_fragments_share_retained_source_support() {
         let source = Segment2::Line(LineSeg2::try_new(point(0), point(6)).unwrap());
@@ -621,6 +623,7 @@ mod tests {
         );
     }
 
+    /// Require repeated support queries to share a proof and a reversed line to use its own orientation.
     #[test]
     fn source_line_reuses_support_and_reversal_drops_the_oriented_cache() {
         let source = LineSeg2::try_new(point(0), point(6)).unwrap();
@@ -646,6 +649,7 @@ mod tests {
         );
     }
 
+    /// Check endpoint interval separation after reversing a fragment of a vertical line.
     #[test]
     fn retained_support_interval_orders_vertical_reversed_fragments_from_endpoints() {
         let vertical_point = |y| Point2::new(Real::zero(), Real::from(y));

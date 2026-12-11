@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Replaying contour splits (2026-12-10)
+
+Keep the `ContourIntersectionSet` when passing native crossings to a split.
+The set retains the source charts and policy qualification. On an independently
+constructed contour, each selected record must match its segment kind and its
+point at the stated local parameter. Raw marker bins also require geometric
+replay. An off-source point yields a topology error under strict evaluation.
+Reuse preview results within the original absolute and relative tolerances.
+An incompatible policy returns a typed blocker.
+
+A failed split merge restores the previous markers or parameter bins, so a
+retry can start from the same object. Subdividing a full circular arc with
+endpoint markers alone now returns the original directed arc over `[0, 1]`.
+
 ## Contour overlap event admission (2026-12-10)
 
 `ContourIntersectionSet::new` now returns `CurveError::Topology` when

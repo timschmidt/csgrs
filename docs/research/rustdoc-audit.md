@@ -47867,7 +47867,7 @@ sources and 76 Cargo manifests. Of those Rust paths, 1,571 lack an exact
 path reference in this ledger. A path reference locates evidence and gives
 no measure of how many declarations or configurations have been reviewed.
 
-### Open contour split-marker findings
+### Contour split-marker findings reproduced at ec1973f6b
 
 A public probe on the rectangle [0, 4] × [0, 4] supplied a line crossing
 at parameter 1/2 and point (2, 1) on its bottom edge. Splitting returned
@@ -47885,12 +47885,60 @@ A third probe merged one genuine crossing followed by an `Ordering`
 uncertainty into eight endpoint markers. The pair merge returned the
 blocker with nine markers and the self merge returned it with ten.
 
+### Contour split admission, replay and full circles
+
+Reviewed each authored item in `crates/hypercurve/src/split.rs`,
+`crates/hypercurve/src/fragment.rs` and
+`crates/hypercurve/tests/hypercurve_split.rs`. Traced source identity through
+immutable contour construction and clone in `crates/hypercurve/src/contour.rs`
+and the native pair and self collectors in `crates/hypercurve/src/events.rs`.
+The relevant contracts are typed failure (P6), preservation of the selected
+image (P18), evidence replay (P19) and publication after completed work (P20).
+
+All three preceding defects now have public regression tests. Pair and self
+merges record insertion indices and undo new entries in reverse on failure.
+The same rule applies to parameter-only merges. The cancellation witness
+checks the inner result, stored bins and successful retry. Native marker
+proofs are bound to the immutable segment sequence. Independently authored
+sources replay incidence. Foreign event imports check primitive kinds for
+each selected operand. Mixed merges retain the native proof and separately
+check added points. The public cases also exercise preview tolerance changes.
+A library test injects a consumed terminal into the collection scope and
+checks the approximate receipt through nonempty and empty event sets.
+
+The full-circle witness found a fourth failure. Keeping only the unit-range
+endpoints of an oriented circle produced zero fragments. On a nonzero circle
+the coincident endpoints bound a whole turn. Subdivision now retains that arc,
+and the terminal marker can replay at the second visit to the seam. The test
+covers both traversal directions, raw and native bins, and the two semicircles
+separated by the opposite point.
+
+Private Rustdoc built with warnings denied on the native SVG and dispatch-trace
+configuration. In the two library modules above, 89 of 107 named local
+items have attached Rustdoc. The other 18 are derived trait methods for clone,
+debug formatting, equality and default construction. The inventory also
+reported 29 anonymous records. Inspected the rendered marker constructors,
+merge journal, incidence replay, fragment publication and raw event extraction.
+The native compiler expansion retains Rustdoc on all 21 authored split-fixture
+functions and registers all 13 tests.
+
+All 13 split and 14 event tests passed on native and WASI Preview 1. The
+native run also passed all 15 reconstruction tests, the reversed-line
+orientation oracle, 14 deterministic and six randomized fragment cases, four fragment
+library tests, the terminal-replay test, the PCB containment regression and all
+six deterministic contour-slice tests in the separate UI manifest. The separate
+512-case arc-heavy stress run remains unverified under the session waiver.
+Warning-denied library and test Clippy, workspace formatting and all 18 audit
+tool tests passed. The tracked inventory read 4,655 files, 3,058 Rust sources
+and 76 manifests. At this revision 1,569 Rust paths still lack an exact ledger
+reference. Repository-wide declaration and configuration review remains open.
+
 ## Next work
 
-Repair source binding for contour event and marker replay, including the
-three probes above. Preserve incidence proofs from native collectors and
-their policy scope. Check failed merge publication through both point-bearing
-markers and the parameter-only split map.
+Review the cusp-semicircle offset fragment module separately. Its private
+Rustdoc inventory in this configuration identifies 28 undocumented functions,
+including chart endpoint selection, chord setbacks and winding. The two contour
+modules reviewed above do not cover those selected offset branches.
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each

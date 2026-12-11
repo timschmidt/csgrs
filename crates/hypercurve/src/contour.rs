@@ -3,7 +3,7 @@
 use std::{
     cmp::Ordering,
     sync::{
-        Arc, OnceLock,
+        Arc, OnceLock, Weak,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
 };
@@ -58,6 +58,23 @@ pub struct Contour2 {
     signed_x_first_moment_cache: Arc<OnceLock<CurveResult<Option<Real>>>>,
     /// Lossless dyadic line bounds when the complete boundary admits that filter.
     exact_dyadic_line_aabbs_cache: Arc<OnceLock<Option<Arc<ExactDyadicLineAabbs>>>>,
+}
+
+/// Identity of one immutable directed segment sequence and its clones. The weak
+/// handle uses the contour's per-construction area-cache allocation. It keeps
+/// the identity distinct after the contour is dropped without retaining geometry.
+#[derive(Clone, Debug)]
+pub(crate) struct ContourSource(
+    /// Weak key shared by clones of one immutable segment sequence.
+    Weak<OnceLock<CurveResult<Option<Real>>>>,
+);
+
+impl ContourSource {
+    /// Shared allocation certifies identical source charts. Other contours
+    /// require geometric replay even when their segment counts agree.
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
 }
 
 /// Compact line bounds whose binary64 coordinates are lossless exact dyadics.
@@ -275,6 +292,11 @@ impl Contour2 {
         }
         segments.push(vertices[vertices.len() - 1].segment_to(&vertices[0])?);
         Self::try_new_with_fill_rule(segments, fill_rule)
+    }
+
+    /// Bind incidence to the ordered segments of this contour or an immutable clone.
+    pub(crate) fn source_identity(&self) -> ContourSource {
+        ContourSource(Arc::downgrade(&self.signed_area_cache))
     }
 
     /// Returns the underlying closed curve string.

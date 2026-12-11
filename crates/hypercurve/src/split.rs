@@ -13,6 +13,8 @@ use hyperreal::Real;
 use crate::classify::{
     compare_reals, compare_reals_for_split_ordering, in_closed_unit_interval, is_zero,
 };
+use crate::contour::ContourSource;
+use crate::events::ContourEventPolicy;
 use crate::{
     Classification, Contour2, ContourIntersection, ContourIntersectionSet, ContourOperand,
     CurveContext, CurveError, CurveResult, Point2, UncertaintyReason,
@@ -39,19 +41,39 @@ pub struct SegmentSplitMarker {
 }
 
 /// Point-bearing split markers grouped by source contour segment.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ContourSplitMarkers {
+    /// Ordered marker sequences indexed by directed source segment.
     segment_markers: Vec<Vec<SegmentSplitMarker>>,
-    source_incidence_certified: bool,
+    /// Original source for the endpoints and every native insertion certified on the same chart.
+    source: Option<ContourSource>,
+    /// Inserted points still needing replay on that source. Raw bins without a
+    /// source are checked in full and do not need a second copy of any marker.
+    pending: Vec<SegmentSplitMarker>,
+    /// Qualification of the collected events and marker ordering.
+    policy: ContourEventPolicy,
+}
+
+impl PartialEq for ContourSplitMarkers {
+    /// Compare marker bins and availability of incidence evidence, independently of allocation identity.
+    fn eq(&self, other: &Self) -> bool {
+        self.segment_markers == other.segment_markers
+            && self.source.is_some() == other.source.is_some()
+            && self.pending == other.pending
+            && self.policy == other.policy
+    }
 }
 
 impl ContourSplitMarkers {
-    /// Constructs split markers from already-normalized per-segment markers.
+    /// Check segment indices and strictly ordered unit parameters including both
+    /// endpoints. Fragment construction checks point incidence on its supplied contour.
     pub fn new(segment_markers: Vec<Vec<SegmentSplitMarker>>) -> CurveResult<Self> {
         validate_split_markers(&segment_markers)?;
         Ok(Self {
             segment_markers,
-            source_incidence_certified: false,
+            source: None,
+            pending: Vec::new(),
+            policy: ContourEventPolicy::default(),
         })
     }
 
@@ -75,39 +97,32 @@ impl ContourSplitMarkers {
 
         Self {
             segment_markers,
-            source_incidence_certified: true,
+            source: Some(contour.source_identity()),
+            pending: Vec::new(),
+            policy: ContourEventPolicy::default(),
         }
     }
 
-    /// Builds split markers from one contour-pair event set.
+    /// Bind the selected operand to this contour. Native events can reuse their
+    /// source proof. Other events must agree with the indexed primitive and its
+    /// local chart before the resulting markers can certify a split.
     pub fn from_intersections(
         contour: &Contour2,
         intersections: &ContourIntersectionSet,
         operand: ContourOperand,
     ) -> crate::ExactCurveResult<Self> {
-        crate::ExactCurveError::decided(
-            crate::CurveOperation2::Arrangement,
-            Self::from_intersections_with_policy(
-                contour,
-                intersections,
-                operand,
-                &crate::policy::principal_context(),
-            ),
+        Self::from_event_operands(
+            contour,
+            intersections,
+            &[operand],
+            &crate::policy::principal_context(),
         )
-    }
-
-    /// [`Self::from_intersections`] under an explicit predicate policy.
-    pub(crate) fn from_intersections_with_policy(
-        contour: &Contour2,
-        intersections: &ContourIntersectionSet,
-        operand: ContourOperand,
-        policy: &CurveContext,
-    ) -> Classification<Self> {
-        let mut markers = Self::with_contour_endpoints(contour);
-        match markers.merge_intersections_with_policy(intersections, operand, policy) {
-            Classification::Decided(()) => Classification::Decided(markers),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        }
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Arrangement, cause)
+        })
+        .and_then(|value| {
+            crate::ExactCurveError::decided(crate::CurveOperation2::Arrangement, value)
+        })
     }
 
     /// Builds split markers from self-intersection events on one contour.
@@ -119,27 +134,57 @@ impl ContourSplitMarkers {
         contour: &Contour2,
         intersections: &ContourIntersectionSet,
     ) -> crate::ExactCurveResult<Self> {
-        crate::ExactCurveError::decided(
-            crate::CurveOperation2::Arrangement,
-            Self::from_self_intersections_with_policy(
-                contour,
-                intersections,
-                &crate::policy::principal_context(),
-            ),
+        Self::from_event_operands(
+            contour,
+            intersections,
+            &[ContourOperand::First, ContourOperand::Second],
+            &crate::policy::principal_context(),
         )
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Arrangement, cause)
+        })
+        .and_then(|value| {
+            crate::ExactCurveError::decided(crate::CurveOperation2::Arrangement, value)
+        })
     }
 
-    /// [`Self::from_self_intersections`] under an explicit predicate policy.
-    pub(crate) fn from_self_intersections_with_policy(
+    /// Bind each supplied event operand to the indexed primitive and validate
+    /// new points before returning a reusable source proof. Native events from
+    /// the same contour already carry that incidence.
+    pub(crate) fn from_event_operands(
         contour: &Contour2,
-        intersections: &ContourIntersectionSet,
+        events: &ContourIntersectionSet,
+        operands: &[ContourOperand],
         policy: &CurveContext,
-    ) -> Classification<Self> {
+    ) -> CurveResult<Classification<Self>> {
         let mut markers = Self::with_contour_endpoints(contour);
-        match markers.merge_self_intersections_with_policy(intersections, policy) {
-            Classification::Decided(()) => Classification::Decided(markers),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
+        if !markers.shares_event_source(events, operands) {
+            for event in events.events() {
+                for &operand in operands {
+                    let segment = event
+                        .segment_index(operand)
+                        .and_then(|index| contour.segments().get(index))
+                        .ok_or_else(|| {
+                            CurveError::Topology(
+                                "contour intersection references a segment outside the contour"
+                                    .into(),
+                            )
+                        })?;
+                    if event.segment_kind(operand) != segment.kind() {
+                        return Err(CurveError::Topology(
+                            "contour intersection event references a different segment kind".into(),
+                        ));
+                    }
+                }
+            }
         }
+        decided!(markers.merge_operands(events, operands, policy), Ok);
+        decided!(markers.validate_on(contour, policy)?, Ok);
+        markers.pending = Vec::new();
+        markers.policy = ContourEventPolicy::retained(policy);
+        Ok(crate::policy::classification_after_work(
+            Classification::Decided(markers),
+        ))
     }
 
     /// Returns all segment marker bins.
@@ -164,11 +209,57 @@ impl ContourSplitMarkers {
         self.segment_markers.is_empty()
     }
 
-    pub(crate) const fn source_incidence_certified(&self) -> bool {
-        self.source_incidence_certified
+    /// Require every selected operand's chart to belong to this marker source.
+    fn shares_event_source(
+        &self,
+        events: &ContourIntersectionSet,
+        operands: &[ContourOperand],
+    ) -> bool {
+        let (Some(source), Some(sources)) = (&self.source, &events.sources) else {
+            return false;
+        };
+        operands.iter().all(|operand| {
+            source.same_source(
+                &sources[match operand {
+                    ContourOperand::First => 0,
+                    ContourOperand::Second => 1,
+                }],
+            )
+        })
     }
 
-    /// Merges another contour-pair event set into this marker set.
+    /// Replay the inherited policy and check incidence on the supplied charts.
+    /// Only pending points need replay on the original source. Foreign contours
+    /// and raw bins require every point and local parameter to match.
+    pub(crate) fn validate_on(
+        &self,
+        contour: &Contour2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<()>> {
+        if let Err(reason) = self.policy.replay(policy) {
+            return Ok(Classification::Uncertain(reason));
+        }
+        if contour.len() != self.segment_count() {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        }
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|s| s.same_source(&contour.source_identity()))
+        {
+            crate::fragment::validate_marker_incidence(contour, &self.pending, policy)
+        } else {
+            crate::fragment::validate_marker_incidence(
+                contour,
+                self.segment_markers.iter().flatten(),
+                policy,
+            )
+        }
+    }
+
+    /// Merge one operand in event order. A failure leaves the prior bins intact.
+    /// Points added without a matching native source proof are checked when
+    /// fragments are constructed on a supplied contour.
     pub fn merge_intersections(
         &mut self,
         intersections: &ContourIntersectionSet,
@@ -191,17 +282,11 @@ impl ContourSplitMarkers {
         operand: ContourOperand,
         policy: &CurveContext,
     ) -> Classification<()> {
-        for event in intersections.events() {
-            match self.merge_event(event, operand, policy) {
-                Ok(()) => {}
-                Err(reason) => return Classification::Uncertain(reason),
-            }
-        }
-
-        Classification::Decided(())
+        self.merge_operands(intersections, &[operand], policy)
     }
 
-    /// Merges self-intersection events into this marker set.
+    /// Merge both visits of each self-intersection. A failure on either visit
+    /// rolls back all additions from this call.
     pub fn merge_self_intersections(
         &mut self,
         intersections: &ContourIntersectionSet,
@@ -221,17 +306,58 @@ impl ContourSplitMarkers {
         intersections: &ContourIntersectionSet,
         policy: &CurveContext,
     ) -> Classification<()> {
-        for event in intersections.events() {
-            match self.merge_event(event, ContourOperand::First, policy) {
-                Ok(()) => {}
-                Err(reason) => return Classification::Uncertain(reason),
-            }
-            match self.merge_event(event, ContourOperand::Second, policy) {
-                Ok(()) => {}
-                Err(reason) => return Classification::Uncertain(reason),
-            }
-        }
+        self.merge_operands(
+            intersections,
+            &[ContourOperand::First, ContourOperand::Second],
+            policy,
+        )
+    }
 
+    /// Insert in event and operand order. A failed comparison, unresolved
+    /// event or work refusal rolls back all insertions from this request.
+    fn merge_operands(
+        &mut self,
+        events: &ContourIntersectionSet,
+        operands: &[ContourOperand],
+        policy: &CurveContext,
+    ) -> Classification<()> {
+        if let Err(reason) = self.policy.replay(policy) {
+            return Classification::Uncertain(reason);
+        }
+        let needs_replay = self.source.is_some() && !self.shares_event_source(events, operands);
+        let mut pending = Vec::new();
+        let mut edits = SplitEdits::new(&mut self.segment_markers);
+        let result = visit_splits(
+            events,
+            operands,
+            policy,
+            |segment_index, param, point, interior| {
+                let marker = SegmentSplitMarker {
+                    segment_index,
+                    param: param.clone(),
+                    point: point.clone(),
+                };
+                edits
+                    .insert(segment_index, marker, |markers, marker| {
+                        let range = if interior {
+                            1..markers.len() - 1
+                        } else {
+                            0..markers.len()
+                        };
+                        marker_insertion_index(markers, marker, policy, range)
+                    })
+                    .map(|inserted| {
+                        if needs_replay && let Some(marker) = inserted {
+                            pending.push(marker.clone());
+                        }
+                    })
+            },
+        );
+        if let Err(reason) = edits.finish(result) {
+            return Classification::Uncertain(reason);
+        }
+        self.pending.extend(pending);
+        self.policy = ContourEventPolicy::retained(policy);
         Classification::Decided(())
     }
 
@@ -245,82 +371,6 @@ impl ContourSplitMarkers {
         }
         split_markers
     }
-
-    fn merge_event(
-        &mut self,
-        event: &ContourIntersection,
-        operand: ContourOperand,
-        policy: &CurveContext,
-    ) -> Result<(), UncertaintyReason> {
-        match event {
-            ContourIntersection::Point(point) => {
-                let (segment_index, param) = match operand {
-                    ContourOperand::First => (point.a_segment_index, point.a_param.clone()),
-                    ContourOperand::Second => (point.b_segment_index, point.b_param.clone()),
-                };
-                self.insert_marker(
-                    SegmentSplitMarker {
-                        segment_index,
-                        param,
-                        point: point.point.clone(),
-                    },
-                    policy,
-                    point.kind != crate::IntersectionKind::Endpoint,
-                )
-            }
-            ContourIntersection::Overlap(overlap) => {
-                let (segment_index, start_param, end_param) = match operand {
-                    ContourOperand::First => (
-                        overlap.a_segment_index,
-                        overlap.a_range.start().clone(),
-                        overlap.a_range.end().clone(),
-                    ),
-                    ContourOperand::Second => (
-                        overlap.b_segment_index,
-                        overlap.b_range.start().clone(),
-                        overlap.b_range.end().clone(),
-                    ),
-                };
-                self.insert_marker(
-                    SegmentSplitMarker {
-                        segment_index,
-                        param: start_param,
-                        point: overlap.segment.start().clone(),
-                    },
-                    policy,
-                    false,
-                )?;
-                self.insert_marker(
-                    SegmentSplitMarker {
-                        segment_index,
-                        param: end_param,
-                        point: overlap.segment.end().clone(),
-                    },
-                    policy,
-                    false,
-                )
-            }
-            ContourIntersection::Uncertain(uncertain) => Err(uncertain.reason),
-        }
-    }
-
-    fn insert_marker(
-        &mut self,
-        marker: SegmentSplitMarker,
-        policy: &CurveContext,
-        strictly_interior: bool,
-    ) -> Result<(), UncertaintyReason> {
-        let Some(markers) = self.segment_markers.get_mut(marker.segment_index) else {
-            return Err(UncertaintyReason::Unsupported);
-        };
-
-        let range = if strictly_interior {
-            1..markers.len() - 1
-        } else {
-            0..markers.len()
-        };
-        insert_unique_sorted_marker(markers, marker, policy, range)
-    }
 }
 
 /// Per-segment split parameters for a contour.
@@ -329,14 +379,20 @@ impl ContourSplitMarkers {
 /// build intervals directly after event parameters are merged in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContourSplitMap {
+    /// Ascending local parameters in each segment's chart.
     segment_splits: Vec<Vec<Real>>,
+    /// Required policy for subsequent event merges.
+    policy: ContourEventPolicy,
 }
 
 impl ContourSplitMap {
     /// Constructs a split map from already-normalized per-segment parameters.
     pub fn new(segment_splits: Vec<Vec<Real>>) -> CurveResult<Self> {
         validate_split_params(&segment_splits)?;
-        Ok(Self { segment_splits })
+        Ok(Self {
+            segment_splits,
+            policy: ContourEventPolicy::default(),
+        })
     }
 
     /// Constructs a split map containing only segment endpoints.
@@ -345,7 +401,10 @@ impl ContourSplitMap {
         for _ in 0..segment_count {
             segment_splits.push(vec![Real::zero(), Real::one()]);
         }
-        Self { segment_splits }
+        Self {
+            segment_splits,
+            policy: ContourEventPolicy::default(),
+        }
     }
 
     /// Builds a split map from one contour-pair event set.
@@ -401,7 +460,8 @@ impl ContourSplitMap {
         self.segment_splits.is_empty()
     }
 
-    /// Merges another contour-pair event set into this split map.
+    /// Insert one operand's parameters in sorted order. A blocked comparison,
+    /// unknown event, invalid index or work refusal rolls back the whole merge.
     pub fn merge_intersections(
         &mut self,
         intersections: &ContourIntersectionSet,
@@ -424,14 +484,24 @@ impl ContourSplitMap {
         operand: ContourOperand,
         policy: &CurveContext,
     ) -> Classification<()> {
-        for event in intersections.events() {
-            match self.merge_event(event, operand, policy) {
-                Ok(()) => {}
-                Err(reason) => return Classification::Uncertain(reason),
-            }
+        if let Err(reason) = self.policy.replay(policy) {
+            return Classification::Uncertain(reason);
         }
-
-        Classification::Decided(())
+        let mut edits = SplitEdits::new(&mut self.segment_splits);
+        let result = visit_splits(intersections, &[operand], policy, |index, param, _, _| {
+            edits
+                .insert(index, param.clone(), |params, param| {
+                    param_insertion_index(params, param, policy)
+                })
+                .map(|_| ())
+        });
+        match edits.finish(result) {
+            Ok(_) => {
+                self.policy = ContourEventPolicy::retained(policy);
+                Classification::Decided(())
+            }
+            Err(reason) => Classification::Uncertain(reason),
+        }
     }
 
     /// Returns all split points flattened in segment order.
@@ -447,110 +517,150 @@ impl ContourSplitMap {
         }
         split_points
     }
+}
 
-    fn merge_event(
-        &mut self,
-        event: &ContourIntersection,
-        operand: ContourOperand,
-        policy: &CurveContext,
-    ) -> Result<(), UncertaintyReason> {
-        match event {
-            ContourIntersection::Point(point) => {
-                let (segment_index, param) = match operand {
-                    ContourOperand::First => (point.a_segment_index, point.a_param.clone()),
-                    ContourOperand::Second => (point.b_segment_index, point.b_param.clone()),
-                };
-                self.insert_param(segment_index, param, policy)
+/// Visit each point or both directed overlap endpoints on the requested operands.
+/// Only point events classified as interior can skip the first and last marker.
+fn visit_splits(
+    events: &ContourIntersectionSet,
+    operands: &[ContourOperand],
+    policy: &CurveContext,
+    mut visit: impl FnMut(usize, &Real, &Point2, bool) -> Result<(), UncertaintyReason>,
+) -> Result<(), UncertaintyReason> {
+    events.policy.replay(policy)?;
+    for event in events.events() {
+        for operand in operands {
+            match event {
+                ContourIntersection::Point(point) => {
+                    let (index, param) = match operand {
+                        ContourOperand::First => (point.a_segment_index, &point.a_param),
+                        ContourOperand::Second => (point.b_segment_index, &point.b_param),
+                    };
+                    visit(
+                        index,
+                        param,
+                        &point.point,
+                        point.kind != crate::IntersectionKind::Endpoint,
+                    )?;
+                }
+                ContourIntersection::Overlap(overlap) => {
+                    let (index, range) = match operand {
+                        ContourOperand::First => (overlap.a_segment_index, &overlap.a_range),
+                        ContourOperand::Second => (overlap.b_segment_index, &overlap.b_range),
+                    };
+                    visit(index, range.start(), overlap.segment.start(), false)?;
+                    visit(index, range.end(), overlap.segment.end(), false)?;
+                }
+                ContourIntersection::Uncertain(event) => return Err(event.reason),
             }
-            ContourIntersection::Overlap(overlap) => {
-                let (segment_index, start, end) = match operand {
-                    ContourOperand::First => (
-                        overlap.a_segment_index,
-                        overlap.a_range.start().clone(),
-                        overlap.a_range.end().clone(),
-                    ),
-                    ContourOperand::Second => (
-                        overlap.b_segment_index,
-                        overlap.b_range.start().clone(),
-                        overlap.b_range.end().clone(),
-                    ),
-                };
-                self.insert_param(segment_index, start, policy)?;
-                self.insert_param(segment_index, end, policy)
-            }
-            ContourIntersection::Uncertain(uncertain) => Err(uncertain.reason),
+        }
+    }
+    Ok(())
+}
+
+/// Records only new bin entries. Reverse removal restores earlier insertion
+/// indices even when a later entry sorted ahead of them in the same bin.
+struct SplitEdits<'a, T> {
+    /// Exclusive access prevents readers observing a partially merged batch.
+    bins: &'a mut [Vec<T>],
+    /// Segment and insertion index of each new entry, in execution order.
+    inserted: Vec<(usize, usize)>,
+}
+
+impl<'a, T> SplitEdits<'a, T> {
+    /// Begin a merge without copying existing bins.
+    fn new(bins: &'a mut [Vec<T>]) -> Self {
+        Self {
+            bins,
+            inserted: Vec::new(),
         }
     }
 
-    fn insert_param(
+    /// Use the caller's ordering and duplicate rules, recording an index only
+    /// when a new entry is inserted. An unknown segment declines the merge.
+    fn insert(
         &mut self,
-        segment_index: usize,
-        param: Real,
-        policy: &CurveContext,
-    ) -> Result<(), UncertaintyReason> {
-        let Some(params) = self.segment_splits.get_mut(segment_index) else {
-            return Err(UncertaintyReason::Unsupported);
-        };
+        segment: usize,
+        value: T,
+        locate: impl FnOnce(&[T], &T) -> Result<Option<usize>, UncertaintyReason>,
+    ) -> Result<Option<&T>, UncertaintyReason> {
+        let bin = self
+            .bins
+            .get_mut(segment)
+            .ok_or(UncertaintyReason::Unsupported)?;
+        if let Some(index) = locate(bin, &value)? {
+            bin.insert(index, value);
+            self.inserted.push((segment, index));
+            return Ok(Some(&bin[index]));
+        }
+        Ok(None)
+    }
 
-        insert_unique_sorted(params, param, policy)
+    /// Publish a completed merge after observing the current work scope.
+    fn finish(mut self, result: Result<(), UncertaintyReason>) -> Result<(), UncertaintyReason> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
+        result?;
+        self.inserted.clear();
+        Ok(())
     }
 }
 
-fn insert_unique_sorted(
-    params: &mut Vec<Real>,
-    param: Real,
+impl<T> Drop for SplitEdits<'_, T> {
+    /// Undo the uncommitted suffix on ordinary failure or unwinding.
+    fn drop(&mut self) {
+        for (segment, index) in self.inserted.drain(..).rev() {
+            self.bins[segment].remove(index);
+        }
+    }
+}
+
+/// Find a sorted insertion position or recognize an existing parameter.
+fn param_insertion_index(
+    params: &[Real],
+    param: &Real,
     policy: &CurveContext,
-) -> Result<(), UncertaintyReason> {
-    for index in 0..params.len() {
-        match compare_reals_for_split_ordering(&param, &params[index], policy) {
-            Some(Ordering::Equal) => return Ok(()),
-            Some(Ordering::Less) => {
-                params.insert(index, param);
-                return Ok(());
-            }
+) -> Result<Option<usize>, UncertaintyReason> {
+    for (index, existing) in params.iter().enumerate() {
+        match compare_reals_for_split_ordering(param, existing, policy) {
+            Some(Ordering::Equal) => return Ok(None),
+            Some(Ordering::Less) => return Ok(Some(index)),
             Some(Ordering::Greater) => {}
             None => return Err(UncertaintyReason::Ordering),
         }
     }
-
-    params.push(param);
-    Ok(())
+    Ok(Some(params.len()))
 }
 
-fn insert_unique_sorted_marker(
-    markers: &mut Vec<SegmentSplitMarker>,
-    marker: SegmentSplitMarker,
+/// Find the marker's sorted position in its eligible range. Equal parameters
+/// require coincident points before the existing marker may stand for both.
+fn marker_insertion_index(
+    markers: &[SegmentSplitMarker],
+    marker: &SegmentSplitMarker,
     policy: &CurveContext,
     range: std::ops::Range<usize>,
-) -> Result<(), UncertaintyReason> {
-    let insert_at_end = range.end;
+) -> Result<Option<usize>, UncertaintyReason> {
+    let end = range.end;
     for index in range {
         match compare_reals_for_split_ordering(&marker.param, &markers[index].param, policy) {
             Some(Ordering::Equal) => {
                 let distance = marker.point.distance_squared(&markers[index].point);
-                // Equal parameters must also be the same geometric marker. Two
-                // different points at one parameter would represent a broken
-                // split graph, the kind of degeneracy polygon-clipping style
-                // traversal cannot resolve by local ordering alone.
                 return match is_zero(&distance, policy) {
-                    Some(true) => Ok(()),
+                    Some(true) => Ok(None),
                     Some(false) => Err(UncertaintyReason::Unsupported),
                     None => Err(UncertaintyReason::RealSign),
                 };
             }
-            Some(Ordering::Less) => {
-                markers.insert(index, marker);
-                return Ok(());
-            }
+            Some(Ordering::Less) => return Ok(Some(index)),
             Some(Ordering::Greater) => {}
             None => return Err(UncertaintyReason::Ordering),
         }
     }
-
-    markers.insert(insert_at_end, marker);
-    Ok(())
+    Ok(Some(end))
 }
 
+/// Require at least one segment and validate the full ordered chart of each bin.
 fn validate_split_params(segment_splits: &[Vec<Real>]) -> CurveResult<()> {
     if segment_splits.is_empty() {
         return Err(CurveError::Topology(
@@ -563,6 +673,7 @@ fn validate_split_params(segment_splits: &[Vec<Real>]) -> CurveResult<()> {
     Ok(())
 }
 
+/// Require at least one bin and verify its markers carry that segment index.
 fn validate_split_markers(segment_markers: &[Vec<SegmentSplitMarker>]) -> CurveResult<()> {
     if segment_markers.is_empty() {
         return Err(CurveError::Topology(
@@ -575,6 +686,7 @@ fn validate_split_markers(segment_markers: &[Vec<SegmentSplitMarker>]) -> CurveR
     Ok(())
 }
 
+/// Check bin ownership before validating its ordered parameters under STRICT.
 fn validate_split_marker_sequence(
     segment_index: usize,
     markers: &[SegmentSplitMarker],
@@ -590,6 +702,8 @@ fn validate_split_marker_sequence(
     validate_split_param_sequence(markers.iter().map(|marker| &marker.param))
 }
 
+/// Require the exact endpoints zero and one, decided membership in the closed
+/// unit interval and strict increase across each consecutive pair.
 fn validate_split_param_sequence<'a>(
     params: impl IntoIterator<Item = &'a Real>,
 ) -> CurveResult<()> {

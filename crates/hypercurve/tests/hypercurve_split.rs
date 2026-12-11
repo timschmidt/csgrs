@@ -238,3 +238,295 @@ fn split_points_flatten_in_segment_order() {
         assert_eq!((point.segment_index, &point.param), (segment, &parameter));
     }
 }
+
+/// An unresolved suffix rolls back every earlier insertion on either operand.
+/// A later successful merge must still sort and retain the original crossings.
+#[test]
+fn split_merges_publish_only_completed_event_sets() {
+    use hypercurve::{
+        ContourIntersection, ContourIntersectionSet, ContourUncertainIntersection, SegmentKind,
+        UncertaintyReason,
+    };
+    let a = rectangle(0, 0, 4, 4);
+    let b = rectangle(2, -1, 3, 1);
+    let events = a.intersect_contour(&b).unwrap();
+    let mut mixed = events.events().to_vec();
+    mixed.push(ContourIntersection::Uncertain(
+        ContourUncertainIntersection {
+            a_segment_index: 0,
+            b_segment_index: 1,
+            a_segment_kind: SegmentKind::Line,
+            b_segment_kind: SegmentKind::Line,
+            reason: UncertaintyReason::Ordering,
+        },
+    ));
+    let mixed = ContourIntersectionSet::new(mixed).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut markers = ContourSplitMarkers::with_contour_endpoints(&a);
+        let original = markers.clone();
+        for operand in [ContourOperand::First, ContourOperand::Second] {
+            assert_eq!(
+                support::under_classified(&policy, || markers.merge_intersections(&mixed, operand)),
+                Classification::Uncertain(UncertaintyReason::Ordering)
+            );
+            assert_eq!(markers, original);
+            let mut map = ContourSplitMap::with_segment_count(a.len());
+            let initial = map.clone();
+            assert_eq!(
+                support::under_classified(&policy, || map.merge_intersections(&mixed, operand)),
+                Classification::Uncertain(UncertaintyReason::Ordering)
+            );
+            assert_eq!(map, initial);
+            map.merge_intersections(&events, operand).unwrap();
+            assert_eq!(map.split_points().len(), 10);
+        }
+        assert_eq!(
+            support::under_classified(&policy, || markers.merge_self_intersections(&mixed)),
+            Classification::Uncertain(UncertaintyReason::Ordering)
+        );
+        assert_eq!(markers, original);
+        markers
+            .merge_intersections(&events, ContourOperand::First)
+            .unwrap();
+        let bottom = markers.markers_for_segment(0).unwrap();
+        assert_eq!(bottom.len(), 4);
+        assert_eq!((&bottom[1].point, &bottom[2].point), (&p(2, 0), &p(3, 0)));
+    }
+}
+
+/// A native marker at (2,0) is incident on the original rectangle and its clone.
+/// An independently authored equal rectangle can replay it. A vertical translation
+/// preserves the segment count but moves the corresponding source line to y = 2.
+#[test]
+fn fragment_replay_checks_the_source_of_events_and_markers() {
+    use hypercurve::{ContourFragmentSet, ExactCurveError};
+    let a = rectangle(0, 0, 4, 4);
+    let cutter = rectangle(2, -1, 3, 1);
+    let events = a.intersect_contour(&cutter).unwrap();
+    let markers =
+        ContourSplitMarkers::from_intersections(&a, &events, ContourOperand::First).unwrap();
+    for same in [a.clone(), rectangle(0, 0, 4, 4)] {
+        let fragments = ContourFragmentSet::from_split_markers(&same, &markers).unwrap();
+        assert_eq!(fragments.len(), 6);
+        assert_eq!(fragments.fragments()[0].segment.end(), &p(2, 0));
+    }
+    let shifted = rectangle(0, 2, 4, 6);
+    for result in [
+        shifted.split_at_intersections(&events, ContourOperand::First),
+        ContourFragmentSet::from_split_markers(&shifted, &markers),
+    ] {
+        assert!(
+            matches!(
+                result,
+                Err(ExactCurveError::Invalid {
+                    cause: CurveError::Topology(_),
+                    ..
+                })
+            ),
+            "source replay must reject the off-line split"
+        );
+    }
+}
+
+/// An externally assembled point record can have admissible chart coordinates
+/// while its point misses the source at that parameter.
+#[test]
+fn supplied_crossing_cannot_certify_its_own_source_incidence() {
+    use hypercurve::{
+        ContourIntersection, ContourIntersectionSet, ContourPointIntersection, ExactCurveError,
+        IntersectionKind, SegmentKind,
+    };
+    let a = rectangle(0, 0, 4, 4);
+    for (point, valid) in [(p(2, 0), true), (p(2, 1), false)] {
+        let event = ContourIntersection::Point(ContourPointIntersection {
+            a_segment_index: 0,
+            b_segment_index: 1,
+            a_segment_kind: SegmentKind::Line,
+            b_segment_kind: SegmentKind::Line,
+            point,
+            a_param: q(1, 2),
+            b_param: q(1, 2),
+            kind: IntersectionKind::Crossing,
+        });
+        let records = ContourIntersectionSet::new(vec![event]).unwrap();
+        let result = a.split_at_intersections(&records, ContourOperand::First);
+        let native = a.intersect_contour(&rectangle(1, -1, 3, 1)).unwrap();
+        let mut mixed =
+            ContourSplitMarkers::from_intersections(&a, &native, ContourOperand::First).unwrap();
+        mixed
+            .merge_intersections(&records, ContourOperand::First)
+            .unwrap();
+        let mixed_result = hypercurve::ContourFragmentSet::from_split_markers(&a, &mixed);
+        if valid {
+            assert_eq!(mixed_result.unwrap().len(), 7);
+            let fragments = result.unwrap();
+            assert_eq!(fragments.len(), 5);
+            assert_eq!(fragments.fragments()[0].segment.end(), &p(2, 0));
+        } else {
+            assert!(matches!(
+                mixed_result,
+                Err(ExactCurveError::Invalid {
+                    cause: CurveError::Topology(_),
+                    ..
+                })
+            ));
+            assert!(matches!(
+                result,
+                Err(ExactCurveError::Invalid {
+                    cause: CurveError::Topology(_),
+                    ..
+                })
+            ));
+        }
+    }
+}
+
+/// The record's two operands have independent indices and primitive kinds.
+/// An incident point and an admissible parameter do not prove its claimed family.
+#[test]
+fn contour_bound_marker_construction_checks_both_operand_kinds() {
+    use hypercurve::{
+        ContourIntersection, ContourIntersectionSet, ContourPointIntersection, ExactCurveError,
+        IntersectionKind, SegmentKind,
+    };
+    let a = rectangle(0, 0, 4, 4);
+    let record = ContourIntersection::Point(ContourPointIntersection {
+        a_segment_index: 0,
+        b_segment_index: 0,
+        a_segment_kind: SegmentKind::Line,
+        b_segment_kind: SegmentKind::Arc,
+        point: p(2, 0),
+        a_param: q(1, 2),
+        b_param: q(1, 2),
+        kind: IntersectionKind::Crossing,
+    });
+    let events = ContourIntersectionSet::new(vec![record]).unwrap();
+    assert_eq!(
+        ContourSplitMarkers::from_intersections(&a, &events, ContourOperand::First)
+            .unwrap()
+            .split_markers()
+            .len(),
+        9
+    );
+    for result in [
+        ContourSplitMarkers::from_intersections(&a, &events, ContourOperand::Second),
+        ContourSplitMarkers::from_self_intersections(&a, &events),
+    ] {
+        assert!(matches!(
+            result,
+            Err(ExactCurveError::Invalid {
+                cause: CurveError::Topology(_),
+                ..
+            })
+        ));
+    }
+}
+
+/// An interrupted batch cannot publish even exact insertions into already
+/// populated bins. Replaying the same crossings in a fresh budget succeeds.
+#[test]
+fn split_merges_preserve_state_on_cancellation() {
+    use hypercurve::{
+        CancellationToken, ExactCurveError, UncertaintyReason, WorkBudget, WorkKind,
+        evaluate_with_cancellable_budget,
+    };
+    let a = rectangle(0, 0, 4, 4);
+    let events = a.intersect_contour(&rectangle(1, -1, 3, 1)).unwrap();
+    let mut markers = ContourSplitMarkers::with_contour_endpoints(&a);
+    let mut map = ContourSplitMap::with_segment_count(a.len());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let cancel = CancellationToken::new();
+        let limited = evaluate_with_cancellable_budget(
+            policy,
+            WorkBudget::UNLIMITED,
+            &cancel,
+            || {
+                cancel.cancel();
+                for result in [
+                    hypercurve::ContourFragmentSet::from_split_markers(&a, &markers).map(|_| ()),
+                    markers.merge_intersections(&events, ContourOperand::First),
+                    map.merge_intersections(&events, ContourOperand::First),
+                ] {
+                    assert!(
+                        matches!(result,Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::BudgetExhausted)
+                    );
+                }
+            },
+        );
+        assert_eq!(limited.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(markers.split_markers().len(), 8);
+        assert_eq!(map.split_points().len(), 8);
+    }
+    map.merge_intersections(&events, ContourOperand::First)
+        .unwrap();
+    markers
+        .merge_intersections(&events, ContourOperand::First)
+        .unwrap();
+    assert_eq!(markers.split_markers().len(), 10);
+    assert_eq!(map.split_points().len(), 10);
+}
+
+/// Native preview evidence is reusable under its original tolerances. A
+/// strict operation or a different preview threshold cannot claim those hits.
+#[test]
+fn split_evidence_replays_only_in_its_preview_scope() {
+    use hypercurve::{ContourFragmentSet, CurvePreviewOptions, ExactCurveError, UncertaintyReason};
+    let a = rectangle(0, 0, 4, 4);
+    let b = rectangle(2, -1, 3, 1);
+    let preview = CurvePreviewOptions::try_strict(1e-6, 0.0).unwrap();
+    let other = CurvePreviewOptions::try_strict(1e-9, 0.0).unwrap();
+    let events = preview.evaluate(|| a.intersect_contour(&b)).unwrap();
+    let markers = preview
+        .evaluate(|| ContourSplitMarkers::from_intersections(&a, &events, ContourOperand::First))
+        .unwrap();
+    let sorted = || events.sorted_events_for_segment(ContourOperand::First, 0);
+    assert_eq!(preview.evaluate(sorted).unwrap().len(), 2);
+    assert!(
+        matches!(other.evaluate(sorted), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+    );
+    let split = || ContourFragmentSet::from_split_markers(&a, &markers);
+    assert_eq!(preview.evaluate(split).unwrap().len(), 6);
+    for result in [
+        split(),
+        other.evaluate(split),
+        a.split_at_intersections(&events, ContourOperand::First),
+    ] {
+        assert!(
+            matches!(result,Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::Unsupported)
+        );
+    }
+}
+
+/// A whole oriented circle retains its image and both visits to the seam when
+/// its endpoints are replayed, including after rebuilding the marker bins.
+#[test]
+fn unsplit_full_circle_survives_marker_replay() {
+    use hypercurve::{CircularArc2, ContourFragmentSet, ParamRange, Segment2};
+    for clockwise in [false, true] {
+        let arc = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), clockwise).unwrap();
+        let circle = Contour2::try_new(vec![Segment2::Arc(arc)]).unwrap();
+        let native = ContourSplitMarkers::with_contour_endpoints(&circle);
+        let raw = ContourSplitMarkers::new(native.segments().to_vec()).unwrap();
+        let mut bins = raw.segments().to_vec();
+        bins[0].insert(
+            1,
+            SegmentSplitMarker {
+                segment_index: 0,
+                param: q(1, 2),
+                point: p(-1, 0),
+            },
+        );
+        let halves = ContourSplitMarkers::new(bins).unwrap();
+        let pieces = ContourFragmentSet::from_split_markers(&circle, &halves).unwrap();
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(pieces.fragments()[0].segment.end(), &p(-1, 0));
+        assert_eq!(pieces.fragments()[1].segment.end(), &p(1, 0));
+        for markers in [native, raw] {
+            let result = ContourFragmentSet::from_split_markers(&circle, &markers).unwrap();
+            assert_eq!(result.len(), 1);
+            let fragment = &result.fragments()[0];
+            assert_eq!(fragment.segment, circle.segments()[0]);
+            assert_eq!(fragment.source_range, ParamRange::new(s(0), s(1)));
+        }
+    }
+}

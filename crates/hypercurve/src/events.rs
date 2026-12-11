@@ -35,11 +35,62 @@ pub enum ContourOperand {
     Second,
 }
 
+/// Predicate qualification of collected events and split decisions. Exact
+/// evidence can be consumed under either policy. Preview evidence also
+/// requires the original absolute and relative thresholds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ContourEventPolicy {
+    /// Whether the construction used the terminal 512-bit predicate.
+    approximate: bool,
+    /// Thresholds active during lossy edge-preview construction.
+    preview: Option<crate::policy::PreviewTolerance>,
+}
+
+impl ContourEventPolicy {
+    /// Capture the observation after the last predicate contributing to the result.
+    pub(crate) fn retained(policy: &CurveContext) -> Self {
+        Self {
+            approximate: policy.retained_object_policy().selects_approximate_512(),
+            preview: if policy.is_edge_preview() {
+                crate::policy::preview_tolerance()
+            } else {
+                None
+            },
+        }
+    }
+
+    /// Require compatible preview evidence and record any inherited approximate decision.
+    pub(crate) fn replay(self, policy: &CurveContext) -> Result<(), UncertaintyReason> {
+        if self.preview.is_some()
+            && (!policy.is_edge_preview() || self.preview != crate::policy::preview_tolerance())
+        {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        if self.approximate
+            && !policy.consume_certainty(crate::CurveCertainty::Approximate512Consumed)
+        {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        Ok(())
+    }
+}
+
 /// A normalized set of contour-pair topology events.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct ContourIntersectionSet {
     /// Records in collector or caller-supplied order. Per-segment sorting borrows these records.
     events: Vec<ContourIntersection>,
+    /// Native collectors know which ordered segment sequence owns each chart.
+    pub(crate) sources: Option<[crate::contour::ContourSource; 2]>,
+    /// Qualification required to consume these events in another geometric decision.
+    pub(crate) policy: ContourEventPolicy,
+}
+
+impl PartialEq for ContourIntersectionSet {
+    /// Compare the ordered event records independently of the collector's reusable proofs.
+    fn eq(&self, other: &Self) -> bool {
+        self.events == other.events
+    }
 }
 
 impl ContourIntersectionSet {
@@ -49,14 +100,26 @@ impl ContourIntersectionSet {
     /// Source segment indices and incidence require the original contours.
     pub fn new(events: Vec<ContourIntersection>) -> CurveResult<Self> {
         validate_contour_intersection_events(&events, &CurveContext::STRICT)?;
-        Ok(Self { events })
+        Ok(Self {
+            events,
+            ..Self::default()
+        })
     }
 
     /// Finish a collector whose segment kernels already supplied normalized records.
-    fn from_normalized_events(events: Vec<ContourIntersection>) -> Self {
+    fn from_normalized_events(
+        events: Vec<ContourIntersection>,
+        first: &Contour2,
+        second: &Contour2,
+        policy: &CurveContext,
+    ) -> Self {
         // Module-private collectors normalize each relation as it is appended;
         // public or forged event vectors still go through `new` above.
-        Self { events }
+        Self {
+            events,
+            sources: Some([first.source_identity(), second.source_identity()]),
+            policy: ContourEventPolicy::retained(policy),
+        }
     }
 
     /// Borrow the events in collection order, or the input order for [`Self::new`].
@@ -64,7 +127,9 @@ impl ContourIntersectionSet {
         &self.events
     }
 
-    /// Consumes the set and returns its events.
+    /// Consume the set and return its records in order. The vector omits source
+    /// identity and policy qualification. Rebuilding a set from these records
+    /// requires fresh incidence checks when it is used to split a contour.
     pub fn into_events(self) -> Vec<ContourIntersection> {
         self.events
     }
@@ -128,6 +193,9 @@ impl ContourIntersectionSet {
         segment_index: usize,
         policy: &CurveContext,
     ) -> Classification<Vec<&'a ContourIntersection>> {
+        if let Err(reason) = self.policy.replay(policy) {
+            return Classification::Uncertain(reason);
+        }
         let mut sorted: Vec<(&ContourIntersection, Real)> = Vec::new();
 
         for event in self.events() {
@@ -475,7 +543,12 @@ fn intersect_contours_with_unreserved_exact_dyadic_line_aabbs(
     policy: &CurveContext,
 ) -> CurveResult<ContourIntersectionSet> {
     if a_boxes.contour.is_disjoint(b_boxes.contour) {
-        return Ok(ContourIntersectionSet::default());
+        return Ok(ContourIntersectionSet::from_normalized_events(
+            Vec::new(),
+            a,
+            b,
+            policy,
+        ));
     }
     debug_assert_eq!(a_boxes.segments.len(), a.len());
     debug_assert_eq!(b_boxes.segments.len(), b.len());
@@ -512,7 +585,9 @@ fn intersect_contours_with_unreserved_exact_dyadic_line_aabbs(
             )?;
         }
     }
-    Ok(ContourIntersectionSet::from_normalized_events(events))
+    Ok(ContourIntersectionSet::from_normalized_events(
+        events, a, b, policy,
+    ))
 }
 
 fn intersect_contours_with_retained_line_candidates(
@@ -523,7 +598,12 @@ fn intersect_contours_with_retained_line_candidates(
     policy: &CurveContext,
 ) -> CurveResult<ContourIntersectionSet> {
     if a_boxes.contour.is_disjoint(b_boxes.contour) {
-        return Ok(ContourIntersectionSet::default());
+        return Ok(ContourIntersectionSet::from_normalized_events(
+            Vec::new(),
+            a,
+            b,
+            policy,
+        ));
     }
     debug_assert_eq!(a_boxes.segments.len(), a.len());
     debug_assert_eq!(b_boxes.segments.len(), b.len());
@@ -633,7 +713,9 @@ fn intersect_contours_with_retained_line_candidates(
             kind,
         }));
     }
-    Ok(ContourIntersectionSet::from_normalized_events(events))
+    Ok(ContourIntersectionSet::from_normalized_events(
+        events, a, b, policy,
+    ))
 }
 
 pub(crate) fn intersect_contour_self(
@@ -662,7 +744,12 @@ pub(crate) fn intersect_contours_with_cached_aabbs(
     if let (Some(a_box), Some(b_box)) = (a_box, b_box)
         && aabbs_decided_disjoint(a_box, b_box, policy)
     {
-        return Ok(ContourIntersectionSet::default());
+        return Ok(ContourIntersectionSet::from_normalized_events(
+            Vec::new(),
+            a,
+            b,
+            policy,
+        ));
     }
 
     let mut events = Vec::new();
@@ -718,7 +805,9 @@ pub(crate) fn intersect_contours_with_cached_aabbs(
         }
     }
 
-    Ok(ContourIntersectionSet::from_normalized_events(events))
+    Ok(ContourIntersectionSet::from_normalized_events(
+        events, a, b, policy,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1306,7 +1395,9 @@ pub(crate) fn intersect_contour_self_with_cached_aabbs(
         }
     }
 
-    Ok(ContourIntersectionSet::from_normalized_events(events))
+    Ok(ContourIntersectionSet::from_normalized_events(
+        events, contour, contour, policy,
+    ))
 }
 
 fn append_segment_relation_events(
@@ -1678,6 +1769,40 @@ fn insertion_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal consumed while collecting events qualifies every later replay,
+    /// including a disjoint pair whose event list is empty.
+    #[test]
+    fn event_and_marker_replay_preserves_terminal_qualification() {
+        use crate::{ContourFragmentSet, ContourSplitMarkers, CurveCertainty, PredicatePolicy};
+        let source = rectangle(0, 0, 4, 4);
+        for cutter in [rectangle(1, -1, 3, 1), rectangle(10, 10, 12, 12)] {
+            let events = crate::evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+                crate::policy::principal_context().observe_approximate_512();
+                source.intersect_contour(&cutter).unwrap()
+            });
+            assert_eq!(events.certainty(), CurveCertainty::Approximate512Consumed);
+            let events = events.into_unverified();
+            let markers =
+                || ContourSplitMarkers::from_intersections(&source, &events, ContourOperand::First);
+            assert!(
+                matches!(markers(), Err(crate::ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+            );
+            let markers = crate::evaluate_under(PredicatePolicy::APPROXIMATE_512, markers);
+            assert_eq!(markers.certainty(), CurveCertainty::Approximate512Consumed);
+            let markers = markers.into_unverified().unwrap();
+            let fragments = || ContourFragmentSet::from_split_markers(&source, &markers);
+            assert!(
+                matches!(fragments(), Err(crate::ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
+            );
+            let replay = crate::evaluate_under(PredicatePolicy::APPROXIMATE_512, fragments);
+            assert_eq!(replay.certainty(), CurveCertainty::Approximate512Consumed);
+            assert_eq!(
+                replay.into_unverified().unwrap().len(),
+                source.len() + events.len()
+            );
+        }
+    }
 
     #[test]
     fn unresolved_connectivity_is_not_relabelled_as_a_non_match() {
