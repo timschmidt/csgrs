@@ -48037,6 +48037,75 @@ Workspace formatting and all 18 audit-tool tests passed under the focused-check
 waiver. The inventory read all 4,655 tracked paths. Of 3,058 Rust paths, 1,565 still lack an exact
 ledger reference. Repository-wide semantic and configuration review remains open.
 
+### Work refusals in selected-fiber determinants and selected-field division
+
+On `4ba33b8fb`, a zero-refinement budget stopped the rational-unit pivot in
+a three-row matrix over u² = α, with α the positive root of α² = 2. The pivot
+compared two off-diagonal coefficients. The division-free determinant could
+skip that comparison and returned one after the denial. The public
+`subresultant_in_algebraic_fiber` reproduced the same failure with the
+four-row Sylvester matrix for z² + pz and z² + qz. Both polynomials have the
+root z = 0. The outer budget recorded a denied refinement while the function
+returned the zero resultant. The coefficient q uses a sine addition identity
+to exercise a strict comparison that needs more than structural equality.
+
+Under P6 and P20 the determinant now propagates a refused pivot, and the
+public operation checks its shared scope before returning the polynomial.
+The regressions in `crates/hypersolve/src/algebraic_fiber/subresultant.rs`
+check the inner error, enclosing receipt and exact retry, including one on
+the same coefficient field. An ordinary pivot decline can still use
+Berkowitz elimination. The work-budget documentation distinguishes these
+base refinements from the unmetered matrix arithmetic.
+
+Reviewed `crates/hypersolve/src/selected_polynomial_field/inverse.rs` from
+strict trimming through monic division, Bézout rescaling and multiplication
+by the original denominator. In
+`crates/hypersolve/src/selected_polynomial_field/witness.rs`, a represented
+linear or quadratic candidate must be inside the open selector and satisfy
+the original equation in the parent. Selection retains those coefficients
+even when arithmetic can use a linear relation.
+
+The division fixture in `crates/hypersolve/tests/represented_root_signs.rs`
+uses the real root α of (x³ − 2)(x² + 1) and the divisor 5 + (α³ − 2)t,
+where t³ = 2 and 1 < t < 2. Its enclosure proves positivity. The optional
+inverse subsequently asks the base authority whether its leading coefficient
+vanishes. With an injected storage refusal the old path returned a local
+quotient. After fixing that caller, the sign dispatcher still requested the
+refused proof twice. In the corrected path each strict division receives the
+first refusal, including an explicit budget refusal from the authority. The
+strict prepass also stops an approximate caller before it can request the same
+proof. The fresh retry verifies both 5 times the inverse and multiplication
+by the original divisor. Parent-image and generator recognition use the same
+rule for declining an optional representation.
+
+Reviewed `crates/hypersolve/src/predicates.rs` against its scalar-sign and
+solver consumers. The structural backend reads the existing sign fact and
+reports its source. Policy-driven signs return their own certainty outcomes.
+The all-feature private inventory counted 15 of 23 named items with attached
+prose in this module. The remaining eight are derived methods. It found
+attached prose on all four named items in the inverse module, all three in
+witness recognition and all 39 in the join module. The three solver modules
+that re-export the affected authorities had 13 named re-exports without
+separate prose. Each target has its own attached documentation.
+The expanded all-feature test harness retains prose on all nine functions in
+the subresultant fixture and registers all six tests.
+
+The native traced run passed 12 Hypersolve library tests, 111 integration
+tests for interval evidence, recursive signs, selected fields, normalization
+and joins, and 29 downstream Hypercurve tests for fiber signs and budget
+handling. The five scalar-representation integration tests and the two
+affected doctests also passed. WASI Preview 1 passed all six subresultant
+tests, all 12 interval-evidence cases and the selected quotient regression.
+Both targets exercised the independent one-fifth check. Private all-feature
+Rustdoc and library/test Clippy for Hypersolve and Hypercurve passed with
+warnings denied. Inspected the rendered selection, division, subresultant and
+predicate labels. Workspace formatting and all 18 audit-tool tests passed
+under the owner's focused-check waiver.
+
+The tracked inventory read 4,655 files and 76 manifests. Of 3,058 Rust
+sources, 1,562 still lack an exact ledger reference. Source and configuration
+review across the repository remains open.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -48077,7 +48146,7 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace work refusal from the rational-unit determinant shortcut into the division-free fallback over a retained fiber. Follow other consumers
+observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Check the recursive quadratic projected-zero component fallback and the unbounded nonzero-certificate refinement loops against work refusal and retry. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 

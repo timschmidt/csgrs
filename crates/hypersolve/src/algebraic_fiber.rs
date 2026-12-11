@@ -3227,12 +3227,17 @@ fn local_polynomial_matrix_scalar_unit_elimination(
 /// Determinant over a commutative polynomial or source quotient ring.
 /// Manifest rational units reduce source-quotient matrices first. Otherwise,
 /// division-free Berkowitz arithmetic needs no inverse in the quotient ring.
+/// A failed pivot proof can use that fallback while the work scope remains
+/// live. A denied refinement or cancellation stops the determinant.
 fn local_polynomial_matrix_determinant(
     entries: &[LocalImagePolynomial],
     dimension: usize,
     modulus: Option<&[LocalFieldElement]>,
     field: &mut LocalAlgebraicField,
 ) -> Result<LocalImagePolynomial, LocalFieldError> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Err(LocalFieldError::BudgetExhausted);
+    }
     if entries.len()
         != dimension
             .checked_mul(dimension)
@@ -3240,12 +3245,17 @@ fn local_polynomial_matrix_determinant(
     {
         return Err(LocalFieldError::Undecided);
     }
-    if dimension > 2
-        && modulus.is_some()
-        && let Ok(Some(determinant)) =
-            local_polynomial_matrix_scalar_unit_elimination(entries, dimension, modulus, field)
-    {
-        return Ok(determinant);
+    if dimension > 2 && modulus.is_some() {
+        let pivot =
+            local_polynomial_matrix_scalar_unit_elimination(entries, dimension, modulus, field);
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(LocalFieldError::BudgetExhausted);
+        }
+        match pivot {
+            Ok(Some(determinant)) => return Ok(determinant),
+            Err(LocalFieldError::BudgetExhausted) => return Err(LocalFieldError::BudgetExhausted),
+            Ok(None) | Err(_) => {}
+        }
     }
     let mut determinant = match dimension {
         0 => local_image_polynomial_one(field)?,

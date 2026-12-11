@@ -30,6 +30,11 @@ pub enum AlgebraicFiberSubresultantError {
 /// fiber coordinate is inverted. One common nonzero scale clears base-field
 /// denominators across all returned coefficients, preserving the polynomial's
 /// roots and its specialized GCD meaning. All evidence is replayed strictly.
+/// A denied base refinement or cancellation returns
+/// [`AlgebraicFiberSubresultantError::BudgetExhausted`] before exporting any
+/// coefficients. An ordinary undecided pivot can still use a division-free
+/// determinant. Matrix dimensions and coefficient growth can dominate the
+/// work even when the operation needs no base refinement.
 ///
 /// Coefficients in the returned vector are in ascending powers of `z`.
 /// At positive maximal order the result is the reduced lower-degree input
@@ -169,9 +174,11 @@ pub fn subresultant_in_algebraic_fiber(
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Some(coefficients))
     };
-    construct(&mut field)
-        .map_err(field_error)?
-        .ok_or(Error::InvalidPolynomial)
+    let result = construct(&mut field);
+    if crate::work_budget::exhaustion().is_some() {
+        return Err(Error::BudgetExhausted);
+    }
+    result.map_err(field_error)?.ok_or(Error::InvalidPolynomial)
 }
 
 /// Check signs, zero divisors and common scaling in the selected coefficient ring.
@@ -254,6 +261,95 @@ mod tests {
                 assert!(local_polynomial_is_zero(&difference, &mut field).unwrap());
             }
         }
+    }
+
+    /// Equivalent coefficients αu and (√2 + r)u over the positive root of
+    /// α² = 2. The sine addition residual r vanishes, but equating the two
+    /// representations requires more than a structural zero test.
+    fn equivalent_fiber_coefficients() -> [BivariatePolynomial; 2] {
+        let residual = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin();
+        [
+            coefficient(&[&[0], &[0, 1]]),
+            BivariatePolynomial::new(vec![vec![
+                Real::zero(),
+                Real::from(2).sqrt().unwrap() + residual,
+            ]]),
+        ]
+    }
+
+    /// The unit pivot compares two off-diagonal coefficients that never enter
+    /// the determinant. An ordinary decline permits the division-free proof of
+    /// one, while a denied source refinement must reach the caller.
+    #[test]
+    fn fiber_unit_pivot_preserves_a_denied_refinement() {
+        use crate::work_budget::{WorkBudget, WorkKind, with_budget};
+        let root = retained_root();
+        let mut field = LocalAlgebraicField::new(&root, PredicatePolicy::STRICT).unwrap();
+        let mut convert = |p: &BivariatePolynomial| {
+            local_fiber_polynomial(p, CurveResultantParameter::First, &mut field).unwrap()
+        };
+        let fiber = convert(&coefficient(&[&[0, 0, 1], &[-1]]));
+        let zero = convert(&coefficient(&[&[0]]));
+        let one = convert(&coefficient(&[&[1]]));
+        let [p, q] = equivalent_fiber_coefficients().map(|c| convert(&c));
+        // [[1, 0, p], [1, 1, q], [0, 0, 1]] has determinant one for every p and q.
+        let entries = [
+            one.clone(),
+            zero.clone(),
+            p,
+            one.clone(),
+            one.clone(),
+            q,
+            zero.clone(),
+            zero,
+            one,
+        ];
+        let denied = with_budget(WorkBudget::ZERO, || {
+            let actual = local_polynomial_matrix_determinant(&entries, 3, Some(&fiber), &mut field);
+            assert_eq!(
+                crate::work_budget::exhaustion().map(|e| e.kind()),
+                Some(WorkKind::RootRefinement)
+            );
+            assert_eq!(actual.unwrap_err(), LocalFieldError::BudgetExhausted);
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let result =
+            local_polynomial_matrix_determinant(&entries, 3, Some(&fiber), &mut field).unwrap();
+        assert_eq!(
+            local_fiber_to_bivariate(result, CurveResultantParameter::First),
+            Some(coefficient(&[&[1]]))
+        );
+    }
+
+    /// Two monic quadratics with zero constant term have a common root at z=0.
+    /// A denied coefficient query in their Sylvester matrix still stops the
+    /// subresultant operation before it exports any polynomial.
+    #[test]
+    fn fiber_subresultant_returns_a_denial_from_its_unit_pivot() {
+        use crate::work_budget::{WorkBudget, WorkKind, with_budget};
+        let base = retained_root();
+        let unit = coefficient(&[&[1]]);
+        let zero = coefficient(&[&[0]]);
+        let [p, q] = equivalent_fiber_coefficients();
+        let first = [zero.clone(), p, unit.clone()];
+        let second = [zero.clone(), q, unit];
+        let fiber = coefficient(&[&[0, 0, 1], &[-1]]);
+        let resultant = || subresultant_in_algebraic_fiber(&first, &second, 0, &fiber, &base);
+        let denied = with_budget(WorkBudget::ZERO, || {
+            let result = resultant();
+            assert_eq!(
+                crate::work_budget::exhaustion().map(|e| e.kind()),
+                Some(WorkKind::RootRefinement)
+            );
+            assert_eq!(
+                result,
+                Err(AlgebraicFiberSubresultantError::BudgetExhausted)
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(resultant(), Ok(vec![zero]));
     }
 
     /// Compute the determinant of uI on both sheets of u² = u.

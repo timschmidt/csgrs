@@ -1972,7 +1972,8 @@ impl RecursiveQuadraticValue {
 
     /// Decide the sign using stored and interval facts, exact scalar witnesses and
     /// the recursive radical predicates. The supplied policy governs bounded passes,
-    /// uncertainty and any approximate scalar terminal.
+    /// uncertainty and any approximate scalar terminal. A resource refusal
+    /// from the strict pass or single-source authority terminates the query.
     #[track_caller]
     pub fn sign<C: SelectedAlgebraContext>(
         &self,
@@ -1983,9 +1984,9 @@ impl RecursiveQuadraticValue {
         // algebraic replay before permitting approximation of this predicate;
         // an intermediate compact witness must not preempt its certificate.
         if policy.permits_approximate_512() {
-            match self.sign(&policy.strict_counterpart())? {
-                decided @ Classification::Decided(_) => return Ok(decided),
-                Classification::Uncertain(_) => {}
+            let strict = self.sign(&policy.strict_counterpart())?;
+            if strict.is_decided() || strict.is_resource_failure() {
+                return Ok(strict);
             }
         }
         if self.is_coefficientwise_stored_zero() {
@@ -2046,15 +2047,17 @@ impl RecursiveQuadraticValue {
             field, expression, ..
         } = self.data.as_ref()
             && field.sources.len() == 1
-            && let decided @ Classification::Decided(_) = dense_two_positive_square_root_sum_sign(
+        {
+            let sign = dense_two_positive_square_root_sum_sign(
                 expression,
                 &field.first_speed_squared,
                 &field.second_speed_squared,
                 &field.source_box(0),
                 policy,
-            )?
-        {
-            return Ok(decided);
+            )?;
+            if sign.is_decided() || sign.is_resource_failure() {
+                return Ok(sign);
+            }
         }
         if policy.has_bounded_exact_predicate_budget() {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));

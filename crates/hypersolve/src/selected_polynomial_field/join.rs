@@ -209,15 +209,8 @@ impl SelectedPolynomialField {
                     )? == Ordering::Equal)
                         .then_some(image))
                 };
-            match attempt() {
-                Ok(Some(image)) => return Ok(Some(image)),
-                Ok(None)
-                | Err(SelectedPolynomialError::Arithmetic(
-                    SelectedPolynomialArithmeticError::ConstructionUnavailable,
-                )) => {}
-                Err(SelectedPolynomialError::Uncertain(reason))
-                    if reason != UncertaintyReason::BudgetExhausted => {}
-                Err(error) => return Err(error),
+            if let Some(image) = optional_representation(attempt())? {
+                return Ok(Some(image));
             }
             candidate = parent;
         }

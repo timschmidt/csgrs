@@ -245,6 +245,23 @@ fn finish<T, E>(result: Result<T, SelectedPolynomialError<E>>) -> ExactResult<T,
     }
 }
 
+/// Let a failed optional representation yield to another exact construction.
+/// Propagate explicit work and storage refusals, context errors and invalid
+/// selections. Missing construction support or ordinary uncertainty can decline.
+fn optional_representation<T, E>(
+    result: Result<Option<T>, SelectedPolynomialError<E>>,
+) -> Result<Option<T>, SelectedPolynomialError<E>> {
+    match result {
+        Err(SelectedPolynomialError::Arithmetic(
+            SelectedPolynomialArithmeticError::ConstructionUnavailable,
+        )) => Ok(None),
+        Err(SelectedPolynomialError::Uncertain(reason)) if !reason.is_resource_failure() => {
+            Ok(None)
+        }
+        result => result,
+    }
+}
+
 /// Map absent native arithmetic to a construction error without inferring budget exhaustion.
 fn unavailable<T>(value: Option<T>) -> ArithmeticResult<T> {
     value.ok_or(SelectedPolynomialArithmeticError::ConstructionUnavailable)
@@ -396,6 +413,10 @@ impl SelectedPolynomialField {
     /// relations remain valid. No caller-supplied root count is trusted. Zero
     /// equations, no root, multiple roots and invalid selectors are distinct
     /// errors. Unavailable decisions and reached work limits remain uncertain.
+    /// A new extension charges one promotion before counting roots. If a
+    /// represented linear or quadratic root replays in the parent field,
+    /// arithmetic can use a linear relation. [`Self::defining_polynomial`]
+    /// still returns the original lifted coefficients.
     pub fn select<C: SelectedAlgebraContext>(
         &self,
         coefficients: Vec<SelectedPolynomialValue>,
@@ -715,7 +736,13 @@ impl SelectedPolynomialValue {
         }
     }
 
-    /// Divides only after proving the denominator nonzero at its selected root.
+    /// Divide after aligning the operands and proving the divisor's sign on
+    /// its selected root. A zero divisor there returns
+    /// [`SelectedPolynomialError::ZeroDenominator`]. If a factor vanishes
+    /// only at a different root of the defining polynomial, the quotient can
+    /// still be represented locally with a denominator proved positive.
+    /// A global Bézout inverse, when available, keeps subsequent products in
+    /// reduced polynomial coordinates.
     pub fn divide<C: SelectedAlgebraContext>(
         &self,
         other: &Self,
@@ -739,15 +766,8 @@ impl SelectedPolynomialValue {
         };
         // A global inverse can keep the selected quotient compact. Nonunits
         // elsewhere retain their original local quotient and denominator proof.
-        match inverse::reciprocal(self, policy) {
-            Ok(Some(value)) => return Ok(value),
-            Ok(None)
-            | Err(SelectedPolynomialError::Arithmetic(
-                SelectedPolynomialArithmeticError::ConstructionUnavailable,
-            )) => {}
-            Err(SelectedPolynomialError::Uncertain(reason))
-                if reason != UncertaintyReason::BudgetExhausted => {}
-            Err(error) => return Err(error),
+        if let Some(value) = optional_representation(inverse::reciprocal(self, policy))? {
+            return Ok(value);
         }
         Ok(match &self.0.coordinates {
             Coordinates::Recursive(scalar) => self.field().recursive_value(

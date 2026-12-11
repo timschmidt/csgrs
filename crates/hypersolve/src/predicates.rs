@@ -1,8 +1,17 @@
 //! Structural sign classification for solver clients that can proceed with an unknown sign.
+//!
+//! [`StructuralPredicateBackend`] reads the sign already present in a scalar's
+//! structural facts. Its [`PredicateReport`] describes that observation.
+//! For a policy-driven sign query with a certainty outcome, see
+//! [`classify_real_sign_predicate`](crate::classify_real_sign_predicate).
 
 use hyperreal::Real;
 
-/// Outcome vocabulary for predicate backends. The structural sign backend reports boundary, satisfied, violated or unknown.
+/// Labels a backend can assign to a query. The crate root re-exports this
+/// enum as [`crate::Classification`]. A structural sign query uses four of
+/// its labels. Inside and outside are available to membership backends.
+/// Exact operations that return a value or a typed reason use
+/// [`crate::classification::Classification`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Classification {
     /// A backend has classified membership in the interior of its set.
@@ -24,7 +33,8 @@ pub enum Classification {
 pub struct PredicateReport {
     /// Outcome returned by the selected backend.
     pub classification: Classification,
-    /// Human-readable explanation supplied by that backend.
+    /// Human-readable explanation supplied by that backend. The structural
+    /// backend identifies its source even when the sign remains unknown.
     pub reason: String,
 }
 

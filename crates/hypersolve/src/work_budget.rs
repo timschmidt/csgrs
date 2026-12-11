@@ -41,6 +41,12 @@
 //! comprehensively instrumented. Those paths need additional work
 //! before any whole-operation completion or time bound can be claimed.
 //!
+//! A [subresultant over a selected fiber](crate::subresultant_in_algebraic_fiber)
+//! can require base-root refinements inside a rational-unit determinant pivot.
+//! A denied refinement stops the operation before another determinant algorithm
+//! can publish coefficients. Forming its minors and doing arithmetic in the
+//! quotient ring have no per-entry charge.
+//!
 //! A new selected polynomial extension charges one promotion unit before its
 //! singleton root count and local monic normalization. Reusing an admitted
 //! field or performing its arithmetic charges no extension unit. The count

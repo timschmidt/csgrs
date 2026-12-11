@@ -30,7 +30,10 @@ pub(super) fn represented(value: &SelectedPolynomialValue) -> Option<Real> {
 }
 
 /// Seek a native linear or quadratic root strictly inside the open selector, then replay the original equation in the parent field.
-/// Missing or undecided optional evidence declines compression. A resource denial or hard field error propagates.
+/// A candidate must satisfy the original lifted coefficients before it can
+/// replace the working monic relation. Missing witnesses or ordinary predicate
+/// uncertainty leave that relation intact. A work or storage refusal from
+/// equation replay propagates to the selector.
 pub(super) fn parent_image<C: SelectedAlgebraContext>(
     parent: &SelectedPolynomialField,
     defining: &[SelectedPolynomialValue],
@@ -83,16 +86,5 @@ pub(super) fn parent_image<C: SelectedAlgebraContext>(
                 .transpose()?,
         )
     };
-    match attempt() {
-        Ok(image) => Ok(image),
-        Err(SelectedPolynomialError::Arithmetic(
-            SelectedPolynomialArithmeticError::ConstructionUnavailable,
-        )) => Ok(None),
-        Err(SelectedPolynomialError::Uncertain(reason))
-            if reason != UncertaintyReason::BudgetExhausted =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
+    optional_representation(attempt())
 }

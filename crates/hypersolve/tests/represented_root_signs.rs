@@ -1199,3 +1199,73 @@ fn radical_sign_components_keep_resource_refusals_on_either_term() {
         plus
     );
 }
+
+/// The enclosure proves 5 + (α³ − 2)t positive for α and t in (1,2).
+/// Trimming its leading coefficient for inversion consults the base authority.
+/// A storage refusal there must survive the optional Bézout reduction.
+#[test]
+fn selected_quotient_preserves_a_refused_coefficient_inverse() {
+    use hypersolve::recursive_quadratic_field::{
+        RecursiveQuadraticField, recursive_quadratic_rational_value,
+    };
+    use hypersolve::selected_polynomial_field::SelectedPolynomialField;
+    // The real root of (x³ − 2)(x² + 1) satisfies x³ − 2 = 0.
+    let source = root(&[-2, 0, -2, 1, 0, 1], int(1), int(2));
+    let native = RecursiveQuadraticField::base(vec![source], c(1), c(1)).unwrap();
+    let leading = recursive_quadratic_rational_value(
+        &native.base_and_extension_path().0,
+        on_axis(1, 0, ints(&[-2, 0, 0, 1])),
+    )
+    .unwrap();
+    let parent = SelectedPolynomialField::from_recursive(native);
+    let relation = [-2, 0, 0, 1].map(|i| parent.constant(int(i)).unwrap());
+    let Classification::Decided(extension) = parent
+        .select(relation.to_vec(), int(1), int(2), &Context::strict())
+        .unwrap()
+    else {
+        panic!("one cube root of two in (1,2)");
+    };
+    let selected_leading = extension.import_recursive(&leading).unwrap();
+    let one = extension.constant(int(1)).unwrap();
+    let divisor = extension
+        .generator()
+        .unwrap()
+        .multiply(&selected_leading)
+        .unwrap()
+        .add(&extension.constant(int(5)).unwrap())
+        .unwrap();
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        let approximate = Context::new(Mode::Approximate, Authority::Refuse(reason), false);
+        assert_eq!(
+            leading.sign(&approximate).unwrap(),
+            Classification::Uncertain(reason)
+        );
+        // The strict counterpart refused. The approximate context has its own counter.
+        assert_eq!(approximate.authority_calls.get(), 0);
+        assert_eq!(approximate.policy.observed.get(), 0);
+        let policy = Context::new(Mode::Strict, Authority::Refuse(reason), false);
+        let inverse = one.divide(&divisor, &policy).unwrap();
+        assert_eq!(policy.authority_calls.get(), 1);
+        assert!(
+            matches!(inverse, Classification::Uncertain(r) if r == reason),
+            "{inverse:?}"
+        );
+    }
+    let Classification::Decided(inverse) = one.divide(&divisor, &Context::strict()).unwrap() else {
+        panic!("the inverse exists on the selected sheet");
+    };
+    // α³ = 2, so even before multiplying by the original divisor the inverse is 1/5.
+    let scaled = inverse.scale(&int(5)).unwrap().subtract(&one).unwrap();
+    assert_eq!(
+        scaled.sign(&Context::strict()).unwrap(),
+        Classification::Decided(RealSign::Zero)
+    );
+    let check = inverse.multiply(&divisor).unwrap().subtract(&one).unwrap();
+    assert_eq!(
+        check.sign(&Context::strict()).unwrap(),
+        Classification::Decided(RealSign::Zero)
+    );
+}

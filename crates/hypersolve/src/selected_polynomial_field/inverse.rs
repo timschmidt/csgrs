@@ -45,7 +45,10 @@ fn monic_div_rem(
 
 /// Use an extended Euclidean computation against the defining polynomial to invert an extension value globally.
 /// A shared factor can prevent global inversion even when the value is nonzero on its selected root.
-/// In that case the caller can retain the local quotient. Arithmetic and strict sign failures propagate.
+/// In that case the caller can retain the local quotient. The Euclidean rows
+/// carry their Bézout coefficients through each monic rescaling. A constant
+/// remainder yields an inverse of the numerator, which is multiplied by the
+/// original denominator. Arithmetic and strict sign failures propagate.
 pub(super) fn reciprocal<C: SelectedAlgebraContext>(
     value: &SelectedPolynomialValue,
     policy: &C,
