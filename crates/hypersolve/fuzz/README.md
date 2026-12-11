@@ -35,19 +35,29 @@ end-of-epoch live-byte accounting across every finite certificate class.
 
 ## Retained performance offenders
 
-Run `cargo bench --bench retained_fuzz --features interval-lattice` to replay
-every target registered in `fuzz/Cargo.toml`. The vertical-component, Jacobian,
-projected segment-length ratio and projected point-pair distance-difference
-targets run their fuzz assertions on deterministic seed bytes. Older sketch
-adapters share distance fixtures. Through revision `2e9bcd95d`, both of
-these projected metric labels timed the same point-pair distance fixture.
-Historical times for those labels therefore describe a different workload.
+Run `cargo bench --bench retained_fuzz --features interval-lattice` to
+measure the assertions used by every binary in `fuzz/Cargo.toml`. Each seed
+produces 32 bytes. Typed integer inputs use libFuzzer's little-endian
+`Arbitrary` decoder. The locked array decoder reads all elements, then
+replaces the last one from the remaining bytes. Slice targets consume their declared prefix and any
+optional trailing selectors. The vertical-component and Jacobian workloads
+retain their original ten-byte prefixes. An unregistered name or missing
+callback stops the run before any timings are published.
+
+Historical timings depend on the revision. Through `affa9b5df`, many sketch
+labels measured a shared distance fixture. Algebraic and solver labels used
+separate benchmark inputs. The projected segment ratio and projected
+point-pair difference began using their fuzz assertions in `affa9b5df`.
+The new 20,000-case baseline starts with empty timing history. The old
+leaderboard and promoted seeds remain available at revision `affa9b5df`.
+Use measurements from the same callback when comparing costs.
+
 `cargo test --bench retained_fuzz --features interval-lattice` exercises one
 seed per target without updating the reports. The refresh merges each target/seed
 pair's worst-ever timing into `slow_performers.txt`, rotates the worst eligible
-offender into the 100-case `promoted_slow_offenders.txt` lexicase set, emits a
-dedicated Criterion row for every promoted case, and writes the suite's score,
-delta, and delta derivative into `benchmarks.md`.
+offender into the set of up to 100 cases in `promoted_slow_offenders.txt`, emits a
+dedicated Criterion row for every promoted case, and writes the mean of the fastest of five wall-clock probes per case,
+its delta, and the change in delta into `benchmarks.md`.
 
 ## Interval Krawczyk certificates
 

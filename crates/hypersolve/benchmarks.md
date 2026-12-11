@@ -1,33 +1,41 @@
 <!-- BEGIN promoted_slow_offender_score -->
 ## `promoted_slow_offender_score`
 
-Recorded wall-clock lexicase score for Hypersolve’s retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.
+The Hypersolve score is the arithmetic mean of the fastest of five wall-clock probes per promoted case, rounded down to whole nanoseconds. Delta compares the current mean with the previous baseline. The promoted cases can change between refreshes.
 
-<!-- promoted_slow_score_nanos: 111387 -->
-<!-- promoted_slow_previous_score_nanos: 28867 -->
-<!-- promoted_slow_score_delta_nanos: 82520 -->
+<!-- promoted_slow_score_nanos: 6874239 -->
+<!-- promoted_slow_previous_score_nanos: 6874239 -->
+<!-- promoted_slow_score_delta_nanos: 0 -->
 
 | Metric | Value |
 | --- | ---: |
 | Cases scored | 100 |
-| Average score | 111.387 us |
-| Delta | 82.520 us |
-| Delta derivative | 83.237 us |
+| Average score | 6.874 ms |
+| Delta | 0 ns |
+| Change in delta | 0 ns |
 
 | Rank | Current Time | Fuzz target | Input |
 | ---: | ---: | --- | --- |
-| 1 | 3.449 ms | `bivariate_vertical_components` | `seed[106]` |
-| 2 | 132.852 us | `failed_constraint_minimal_removals` | `seed[14]` |
-| 3 | 130.348 us | `sketch_projected_arc_cubic_curve_tangent` | `seed[50]` |
-| 4 | 120.855 us | `sketch_projected_arc_cubic_curve_tangent` | `seed[21]` |
-| 5 | 119.389 us | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[7]` |
-| 6 | 118.846 us | `sketch_projected_arc_cubic_curve_tangent` | `seed[22]` |
-| 7 | 116.015 us | `sketch_projected_arc_cubic_curve_second_order_contact` | `seed[20]` |
-| 8 | 114.888 us | `sketch_projected_point_on_cubic_curve` | `seed[17]` |
-| 9 | 114.195 us | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[22]` |
-| 10 | 113.666 us | `sketch_projected_cubic_line_tangent` | `seed[22]` |
+| 1 | 6.939 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[185]` |
+| 2 | 6.914 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[271]` |
+| 3 | 6.904 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[245]` |
+| 4 | 6.902 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[188]` |
+| 5 | 6.902 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[191]` |
+| 6 | 6.899 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[209]` |
+| 7 | 6.899 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[113]` |
+| 8 | 6.898 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[212]` |
+| 9 | 6.898 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[119]` |
+| 10 | 6.898 ms | `sketch_projected_cubic_curve_cubic_curve_g2` | `seed[210]` |
 
 <!-- END promoted_slow_offender_score -->
+
+The retained-fuzz score above starts a new baseline on 11 December 2026.
+Each of 69 labels now runs the assertions of its corresponding fuzz binary.
+The 20,000-case refresh started with empty timing history. The Criterion
+tables below are historical and include measurements of the earlier benchmark
+adapters. The previous leaderboard and promoted seeds are available in
+revision `affa9b5df`.
+
 
 
 

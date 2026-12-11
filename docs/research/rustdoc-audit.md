@@ -49315,11 +49315,178 @@ items had attached prose. The derived `Metric::clone` renders the inherited
 `Clone` documentation. Rustdoc omits the test functions from this inventory.
 Of 3,073 tracked Rust files, 1,432 still lack an exact ledger reference.
 
+## Hypersolve retained-fuzz workloads and score publication (2026-12-11)
+
+On `affa9b5df` the benchmark accepted the invented name
+`sketch_unregistered` and completed a distance calculation. Real labels
+for arc contact, cubic continuity and other constraints could enter the
+same branch. The algebraic, linear and curve adapters also built their own
+examples. This affected the identity of measured work under P35–P38.
+
+`crates/hypersolve/benches/retained_fuzz.rs` now compares the callback
+registry with `crates/hypersolve/fuzz/Cargo.toml` before sampling.
+`crates/hypersolve/fuzz/fuzz_targets/support/mod.rs` resolves names exactly.
+The reproducible packet has 32 bytes. Fixed-prefix targets require their
+full input before entering the assertion body. Three targets retain
+optional trailing bytes: both quarter-circle selectors and the independent
+height displacement for the second projected segment. Typed integer arrays
+use the same `Arbitrary::arbitrary_take_rest` decoder as libFuzzer. The
+two historical ten-byte adapters retain that width. Checked the development
+dependency in `crates/hypersolve/Cargo.toml`, its edge in `Cargo.lock` and
+the decoder version in `crates/hypersolve/fuzz/Cargo.lock`.
+
+Reconciled the earlier target reviews with the sources below. For each of
+the 64 extractions, compared the entire formatted assertion body and helpers
+with the parent source after normalizing the entry signature, prefix guard,
+optional-tail access and shared-module import. All matched, including 573
+explicit assertion sites. Five previously shared targets kept their entry
+and workload files. This check establishes preservation of the old assertions.
+For example, a root-image fixture that inspects the witness only on successful
+construction still has that qualification. The 22-representation check now
+runs its finite inventory and generated graph instead of one scalar identity.
+Cubic G2 checks the selected contact rows, while C2 checks the parametric jets.
+
+| LibFuzzer entry | Assertion source shared with the benchmark | Input to the assertion body |
+| --- | --- | --- |
+| `crates/hypersolve/fuzz/fuzz_targets/active_set_quadratic_regeneration.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/active_set_quadratic_regeneration.rs` | 2 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/algebraic_binary.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_binary.rs` | 3 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/algebraic_difference_comparison.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_difference_comparison.rs` | 2 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/algebraic_mobius.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_mobius.rs` | 5 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/algebraic_polynomial_image.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_polynomial_image.rs` | 4 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/algebraic_rational_image.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_rational_image.rs` | 5 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/bivariate_vertical_components.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/vertical_components.rs` | At least five bytes, ten retained |
+| `crates/hypersolve/fuzz/fuzz_targets/curve_resultant.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/curve_resultant.rs` | 2 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/curve_substitution.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/curve_substitution.rs` | 4 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/dense_bareiss_multi_rhs.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/dense_bareiss_multi_rhs.rs` | Seven signed bytes with zero defaults |
+| `crates/hypersolve/fuzz/fuzz_targets/failed_constraint_minimal_removals.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/failed_constraint_minimal_removals.rs` | 4 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/hyperreal_representations.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/hyperreal_representations.rs` | Five selector bytes with zero defaults |
+| `crates/hypersolve/fuzz/fuzz_targets/jacobian_matrix.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/jacobian_matrix.rs` | First ten bytes, missing values default to zero |
+| `crates/hypersolve/fuzz/fuzz_targets/modified_newton_bounded_quadratic_seed.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_quadratic_seed.rs` | 3 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/modified_newton_bounded_substitution_seed.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_substitution_seed.rs` | 4 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_arc_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_arc_tangent.rs` | 10 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_second_order.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_cubic_second_order.rs` | 10 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_cubic_tangent.rs` | 10 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_line_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_line_tangent.rs` | 10 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_circle_circle_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_circle_circle_tangent.rs` | 12 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_concentric.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_concentric.rs` | 10 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_c2.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_cubic_c2.rs` | 4 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_g2.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_cubic_g2.rs` | 4 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_cubic_tangent.rs` | 6 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_line_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_line_tangent.rs` | 6 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_failed_constraints.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_failed_constraints.rs` | 5 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_line_arc_length.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_line_arc_length.rs` | 6 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_line_arc_sweep_length.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_line_arc_sweep_length.rs` | 6 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_oriented_angle.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_oriented_angle.rs` | 8 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_point_line_incidence.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_point_line_incidence.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_point_on_arc.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_point_on_arc.rs` | 6-byte prefix and remaining bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_point_on_cubic.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_point_on_cubic.rs` | 5 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_second_order_contact.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_arc_cubic_curve_second_order_contact.rs` | 24 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_arc_cubic_curve_tangent.rs` | 24 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_line_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_arc_line_tangent.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_c2.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_curve_cubic_curve_c2.rs` | 30 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_g2.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/projected_cubic_g2.rs` | At least 30 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_curve_cubic_curve_tangent.rs` | 30 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_line_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_curve_line_tangent.rs` | 26 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_line_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_line_tangent.rs` | 22 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_distance.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_distance.rs` | 10 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_distance_range.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_distance_range.rs` | 12 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_length.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_length.rs` | 18-byte prefix and remaining bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_distance_point_line_distance.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_point_distance_point_line_distance.rs` | 14 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_line_distances.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_point_line_distances.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_point_distances.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_point_point_distances.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_difference.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_length_difference.rs` | 14 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_point_line_distance.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_length_point_line_distance.rs` | 14 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_ratio.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_length_ratio.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_arc_sweep_length.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_arc_sweep_length.rs` | 8 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_circle_tangent.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_circle_tangent.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_length_range.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_length_range.rs` | 14 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_orientation.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_orientation.rs` | 18 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_radius_equality.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_radius_equality.rs` | 12 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_symmetry.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_symmetry.rs` | 18 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_oriented_angle.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_oriented_angle.rs` | 8 signed 16-bit integers |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_concentric.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_concentric.rs` | 12 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_distance_difference.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_distance_difference.rs` | 14 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_distance_ratio.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_distance_ratio.rs` | 19 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_distance.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_line_distance.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_distance_range.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_line_distance_range.rs` | 16 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_radius_equality.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_line_radius_equality.rs` | 14 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_arc.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_arc.rs` | 14-byte prefix and remaining bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_circle.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_circle.rs` | 14 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_cubic.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_cubic.rs` | 18 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_cubic_curve.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_cubic_curve.rs` | 24 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_radius_equality.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_radius_equality.rs` | 12 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_workplane_symmetry.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sketch_workplane_symmetry.rs` | 11 bytes |
+| `crates/hypersolve/fuzz/fuzz_targets/sparse_pattern_preserving_bareiss.rs` | `crates/hypersolve/fuzz/fuzz_targets/support/sparse_pattern_preserving_bareiss.rs` | 6 signed 16-bit integers |
+
+`crates/hypersolve/tests/retained_fuzz_registry.rs` checks exact agreement
+with Cargo, rejects the unknown sketch label and fixes the portable bytes of
+promoted seed seven. The locked integer-array decoder replaces its final
+element with a value decoded after the initial array. The standalone
+libFuzzer debug output confirmed the exact signed values and the complete
+raw byte slice for the same packet. The registry tests pin both observations
+and passed on native and 32-bit WASI.
+Native domain and Jacobian integration tests passed alongside the retained
+benchmark smoke run. All 69 standalone binaries passed 2,330 fixed packet
+replays spanning seeds 0–19 for every target and the previous history and
+promotion lists. Another 411 inputs exercised packet boundaries, including
+short inputs and the optional suffixes. A short-input return establishes
+only the decoder behavior. A coverage-guided AddressSanitizer run seeded
+with the 100 new G2 promotions completed 1,000 runs without a crash.
+libFuzzer reported 2,871 covered edges and 4,850 features at completion.
+
+`crates/perf-atlas/src/retained_fuzz.rs` owns the shared score. A two-case
+fixture with durations near the maximum `u128` reproduced an understated
+mean after sum saturation. A stored minimum signed delta reproduced an
+overflow when subtracting successive deltas. The mean now carries the
+combined remainders when the sum would overflow. An unrepresentable change
+in delta leaves the score available and produces an explicit display value.
+The score report describes the arithmetic mean of wall-clock minima. The
+number of eligible promotions can be less than 100. Regression tests
+cover both arithmetic boundaries and the published score and set description.
+All 16 reporting-feature Perf Atlas tests passed, including the two-case
+history refresh. The full-width mean test also passed on 32-bit WASI. The
+retained benchmark entry points for Hyperlattice, Hyperlimit, Hypertri and
+Hypersolve passed.
+
+Rebuilt the Hypersolve leaderboard in an isolated checkout of the pending
+source with empty history. The release benchmark sampled all 69 labels over
+20,000 cases (289 or 290 per label), five probes per case.
+`crates/hypersolve/slow_performers.txt` records the slowest 1,000.
+`crates/hypersolve/promoted_slow_offenders.txt` contains 100 distinct
+target/seed pairs drawn from that history. All were projected cubic G2
+inputs on this host. The first fresh mean of the 100 re-probed promotions
+was 6,874,239 ns with initial delta zero. `crates/hypersolve/benchmarks.md`
+includes that score and identifies its historical Criterion tables. The
+Criterion filter skipped confidence-interval measurements. The old
+leaderboard and seeds remain accessible through `affa9b5df`; comparisons
+between the two workload series cannot establish a solver speed change.
+`crates/hypersolve/fuzz/README.md` describes both series.
+
+Reviewed `crates/hypersolve/examples/write_benchmarks_md.rs` and the
+publication callback in `crates/hypersolve/benches/support/benchmark_report.rs`.
+In the isolated checkout the standalone executable regenerated the catalog
+with zero stored timing rows and twelve registered suites. An invalid
+results directory returned an I/O error and left the report byte-identical.
+The two example tests passed.
+
+All 69 standalone targets built private Rustdoc HTML with warnings denied.
+Private JSON for the benchmark included 230 named items and the registry
+integration harness included 213. All authored items in those inventories
+had attached prose. Both inventories list generated `Input::clone` and
+`Input::fmt` without locally attached prose; the rendered methods show their
+trait documentation. Cargo built the tests and libFuzzer entry points that
+ordinary Rustdoc omits. The catalog example documented all 12 named items.
+The retained scoring module had local prose for 59 of 65 items. Its six
+derived methods inherit trait documentation for cloning, formatting or equality.
+Formatting, the focused Clippy checks and all 18 audit-tool tests passed.
+Of 3,139 tracked Rust paths, 1,431 still lack an exact ledger reference.
+A path reference records scope and requires separate semantic review.
+
 ## Next work
 
-Trace the remaining shared sketch benchmark labels to the corresponding
-libFuzzer callbacks before using their promotion histories to qualify
-operation-specific costs.
+Check the separate Hyperreal adversarial score implementation against the
+wide-mean and signed-history boundaries. Continue the Hypersolve Taylor
+order benchmark and curve-substitution library review.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

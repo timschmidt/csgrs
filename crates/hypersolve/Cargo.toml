@@ -27,6 +27,8 @@ num = { version = "0.4.3", features = ["num-bigint"] }
 serde = { version = "1.0", features = ["derive"], optional = true }
 hyperinterval = { version = "0.1.0", path = "../hyperinterval", default-features = false, optional = true }
 [dev-dependencies]
+# Decode retained packets with the typed-input contract used by libfuzzer-sys.
+arbitrary = "1.4"
 # Test-only interval migration candidates; production remains gated by cost.
 hyperinterval = { version = "0.1.0", path = "../hyperinterval", default-features = false, features = ["rational"] }
 # Fresh-process selected-field replay exercises validated exact scalar interchange.
