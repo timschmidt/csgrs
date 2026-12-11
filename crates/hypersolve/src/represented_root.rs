@@ -320,6 +320,8 @@ pub(crate) fn represented_tensor_coordinate_refined(
 /// elimination. Any remaining selected roots retain their exact isolators as
 /// tensor axes. All supplied selections must replay local evidence, including
 /// terms with zero coefficients. Malformed evidence returns unsupported.
+/// A single-root image with unresolved transformed bounds returns predicate
+/// uncertainty. A stopped isolation attempt returns budget exhaustion.
 pub fn represented_affine_coordinate(
     terms: &[(&AlgebraicRootRepresentation, &Real)],
     offset: &Real,
@@ -365,6 +367,9 @@ pub fn represented_affine_coordinate(
             ),
             AlgebraicRootAffineTransformStatus::Undecided => {
                 Classification::Uncertain(UncertaintyReason::Predicate)
+            }
+            AlgebraicRootAffineTransformStatus::BudgetExhausted => {
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
             }
             AlgebraicRootAffineTransformStatus::InvalidEvidence
             | AlgebraicRootAffineTransformStatus::ZeroScale

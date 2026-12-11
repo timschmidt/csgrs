@@ -125,6 +125,192 @@ fn affine_orientation_requires_certified_scale_evidence() {
     }
 }
 
+/// Select the positive quadratic root between √(1/2 ± 2⁻²⁰⁴⁸).
+/// The second quadratic optionally adds a distinct root just outside those bounds.
+fn tightly_selected_quadratic(neighbor: bool) -> AlgebraicRootRepresentation {
+    let half = represented_roots::q(1, 2);
+    let epsilon = Real::from(2).powi_i64(-2048).unwrap();
+    let coefficients = if neighbor {
+        let next = &half + &epsilon * Real::from(2);
+        vec![
+            &half * &next,
+            Real::zero(),
+            -(&half + next),
+            Real::zero(),
+            Real::one(),
+        ]
+    } else {
+        vec![-&half, Real::zero(), Real::one()]
+    };
+    let mut source = represented_roots::unchecked_root(
+        coefficients,
+        (&half - &epsilon).sqrt().unwrap(),
+        (&half + &epsilon).sqrt().unwrap(),
+    );
+    source.constraint_index = 3;
+    source.interval_index = 2;
+    source.symbol = hypersolve::SymbolId(7);
+    assert!(source.has_valid_local_evidence());
+    source
+}
+
+/// Deny the new isolation attempt, then admit exactly one unit and retry the
+/// same source. Directly ordered affine bounds require no new isolation.
+#[test]
+fn affine_enclosure_retries_after_a_refinement_denial() {
+    use hypersolve::classification::{Classification, UncertaintyReason};
+    use hypersolve::work_budget::{self, CancellationToken, WorkBudget, WorkKind};
+    let source = tightly_selected_quadratic(false);
+    let one = Real::one();
+    let offset = Real::pi();
+    let select = || hypersolve::represented_affine_coordinate(&[(&source, &one)], &offset);
+    let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+        assert_eq!(
+            select(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        let image = transform_algebraic_root_affine(
+            &source,
+            one.clone(),
+            offset.clone(),
+            PredicatePolicy::STRICT,
+        );
+        assert_eq!(
+            image.status,
+            AlgebraicRootAffineTransformStatus::BudgetExhausted
+        );
+        assert!(image.representation.is_none());
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let retry = work_budget::with_budget(
+        WorkBudget {
+            refinements: 1,
+            promotions: 0,
+        },
+        select,
+    );
+    assert_eq!(retry.usage.refinements, 1);
+    assert!(retry.result.unwrap().is_decided());
+    let token = CancellationToken::new();
+    let cancelled = work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        let image = transform_algebraic_root_affine(
+            &source,
+            one.clone(),
+            offset.clone(),
+            PredicatePolicy::STRICT,
+        );
+        assert_eq!(
+            image.status,
+            AlgebraicRootAffineTransformStatus::BudgetExhausted
+        );
+        assert!(image.representation.is_none());
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let easy = work_budget::with_budget(WorkBudget::ZERO, || {
+        transform_algebraic_root_affine(
+            &represented_roots::sqrt2(),
+            one,
+            offset,
+            PredicatePolicy::STRICT,
+        )
+    });
+    assert_eq!(easy.usage.refinements, 0);
+    assert_eq!(
+        easy.result.unwrap().status,
+        AlgebraicRootAffineTransformStatus::Transformed
+    );
+}
+
+/// A translated simple root can be selected by its defining polynomial on
+/// independently ordered bounds. Check the branch, coefficients and provenance.
+#[test]
+fn affine_image_recovers_a_separated_translated_root() {
+    let source = tightly_selected_quadratic(false);
+    let half = represented_roots::q(1, 2);
+    for (scale, offset) in [
+        (1, Real::pi()),
+        (1, Real::from(3).sqrt().unwrap()),
+        (-1, Real::pi()),
+    ] {
+        let expected = &offset + Real::from(scale) * half.clone().sqrt().unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let image =
+                transform_algebraic_root_affine(&source, Real::from(scale), offset.clone(), policy);
+            assert_eq!(
+                image.status,
+                AlgebraicRootAffineTransformStatus::Transformed
+            );
+            let image = image.representation.unwrap();
+            assert!(image.has_valid_local_evidence());
+            assert_eq!(image.symbol, source.symbol);
+            assert_eq!(image.interval_index, source.interval_index);
+            assert_eq!(image.constraint_index, source.constraint_index);
+            assert_eq!(image.polynomial_coefficients.len(), 3);
+            for (actual, expected) in image.polynomial_coefficients.iter().zip([
+                &offset * &offset - &half,
+                Real::from(-2) * &offset,
+                Real::one(),
+            ]) {
+                represented_roots::assert_equal(actual, &expected);
+            }
+            if scale > 0 {
+                represented_roots::assert_strictly_between(
+                    &image.interval.lower,
+                    &offset,
+                    &expected,
+                );
+            } else {
+                represented_roots::assert_strictly_between(
+                    &image.interval.upper,
+                    &expected,
+                    &offset,
+                );
+            }
+            represented_roots::assert_strictly_between(
+                &expected,
+                &image.interval.lower,
+                &image.interval.upper,
+            );
+        }
+    }
+}
+
+/// An enclosure containing both nearby roots cannot justify selecting either.
+/// Preserve the original undecided payload through direct and arithmetic reports.
+#[test]
+fn affine_image_keeps_unresolved_translated_neighbors_distinct() {
+    use hypersolve::classification::{Classification, UncertaintyReason};
+    use hypersolve::{AlgebraicRootValidationStatus, represented_affine_coordinate};
+    let source = tightly_selected_quadratic(true);
+    let offset = Real::pi();
+    let scalar = AlgebraicRootRepresentation::from_exact_value(&offset);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let image = transform_algebraic_root_affine(&source, Real::one(), offset.clone(), policy);
+        assert_eq!(image.status, AlgebraicRootAffineTransformStatus::Undecided);
+        let diagnostic = image.representation.unwrap();
+        assert_eq!(
+            diagnostic.validation.status,
+            AlgebraicRootValidationStatus::Undecided
+        );
+        for (left, right) in [(&source, &scalar), (&scalar, &source)] {
+            let sum = arithmetic_algebraic_root_representations(
+                left,
+                Some(right),
+                AlgebraicRootArithmeticOp::Add,
+                policy,
+            );
+            assert_eq!(sum.status, AlgebraicRootArithmeticStatus::Undecided);
+            assert!(sum.exact_result.is_none());
+            assert_eq!(sum.result_representation.as_ref(), Some(&diagnostic));
+        }
+    }
+    assert_eq!(
+        represented_affine_coordinate(&[(&source, &Real::one())], &offset),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+}
+
 /// Empty and all-real reports have no point witnesses. Reuse must bind their
 /// verdict to the current active equality, even when the row index survives an edit.
 #[test]

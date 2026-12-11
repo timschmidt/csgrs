@@ -3211,6 +3211,7 @@ impl BezierAlgebraicChord2 {
     /// numerators over the same selected parameter and denominator. A chord-pair
     /// point transports its joint construction. Other retained families here need
     /// a similarity, with a cache also required for a chord-parallel point.
+    /// An exhausted projection returns the resource failure before rebuilding the map.
     pub(super) fn affine_transformed_endpoint(
         endpoint: &CurvePoint2,
         m00: &Real,
@@ -3239,6 +3240,11 @@ impl BezierAlgebraicChord2 {
                     && let Some(image) = point.axis_affine_image(m00, tx, m11, ty)
                 {
                     return Ok(Classification::Decided(CurvePoint2::from(image)));
+                }
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted,
+                    ));
                 }
                 let parameter = decided!(algebraic_chord_image_parameter(point, policy)?, Ok);
                 let [x, y, denominator] = decided!(

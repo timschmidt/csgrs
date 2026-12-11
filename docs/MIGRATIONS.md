@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Affine images of tightly isolated roots (2026-12-10)
+
+Hypersolve can now return a validated affine image with dyadic isolating bounds
+when exact comparisons on the mapped bounds are undecided. The new bounds
+enclose the mapped interval. Strict polynomial replay establishes which root
+they select. Callers comparing serialized selectors can therefore see different
+bounds for the same geometric point.
+
+If that proof is inconclusive, the affine report returns `Undecided` and
+retains the original candidate for inspection. Arithmetic reports preserve that
+distinction. Exhaustive matches on `AlgebraicRootAffineTransformStatus` must
+handle the new `BudgetExhausted` variant. The additional isolation attempt costs
+one refinement unit. An exhausted or cancelled scope suppresses the result.
+
 ## Affine transforms of selected chord endpoints (2026-12-10)
 
 A diagonal affine map can keep a projected Bézier coordinate when Hypersolve

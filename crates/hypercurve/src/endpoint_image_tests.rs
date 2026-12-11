@@ -391,18 +391,25 @@ fn translated_chord_replays_source_when_coordinate_isolation_declines() {
     use hypersolve::{AlgebraicRootAffineTransformStatus, transform_algebraic_root_affine};
     use num::{BigInt, BigUint};
 
-    for (bits, offset) in [
-        (1200, Real::pi()),
-        (1200, r(3).sqrt().unwrap()),
-        (2048, r(3).sqrt().unwrap()),
+    for (bits, offset, neighbor) in [
+        (1200, Real::pi(), false),
+        (1200, r(3).sqrt().unwrap(), false),
+        (2048, r(3).sqrt().unwrap(), false),
+        (2048, Real::pi(), true),
     ] {
         let epsilon = Real::new(
             hyperreal::Rational::from_bigint_fraction(BigInt::from(1), BigUint::from(1_u8) << bits)
                 .unwrap(),
         );
         let half = q(1, 2);
+        let coefficients = if neighbor {
+            let next = &half + &epsilon * r(2);
+            vec![&half * &next, r(0), -(&half + next), r(0), r(1)]
+        } else {
+            vec![-&half, r(0), r(1)]
+        };
         let parameter = isolate(
-            polynomial(vec![-&half, r(0), r(1)]),
+            polynomial(coefficients),
             interval(
                 (&half - &epsilon).sqrt().unwrap(),
                 (&half + &epsilon).sqrt().unwrap(),
@@ -419,6 +426,7 @@ fn translated_chord_replays_source_when_coordinate_isolation_declines() {
                 policy.predicate_policy(),
             );
             let projected = report.status == AlgebraicRootAffineTransformStatus::Transformed;
+            assert_eq!(projected, !neighbor);
             let source = image.parameter().clone();
             let endpoint = CurvePoint2::from(image);
             let chord = decided_ok(BezierAlgebraicChord2::try_new(
@@ -429,6 +437,19 @@ fn translated_chord_replays_source_when_coordinate_isolation_declines() {
             let translate = |chord: &BezierAlgebraicChord2, dx| {
                 decided_ok(chord.transform_affine(&r(1), &r(0), &r(0), &r(1), &dx, &r(0), &policy))
             };
+            if neighbor {
+                use hypersolve::work_budget::{self, WorkBudget, WorkKind};
+                let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+                    let result = chord
+                        .transform_affine(&r(1), &r(0), &r(0), &r(1), &offset, &r(0), &policy)
+                        .unwrap();
+                    assert!(matches!(
+                        result,
+                        Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+                    ));
+                });
+                assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            }
             let moved = translate(&chord, offset.clone());
             let CurvePointData2::Algebraic(image) = &moved.end().0 else {
                 panic!("expected a retained algebraic endpoint");

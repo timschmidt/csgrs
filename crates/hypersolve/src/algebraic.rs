@@ -200,10 +200,12 @@ pub enum AlgebraicRootAffineTransformStatus {
     /// The scale was exactly zero, so the image is not an invertible algebraic
     /// coordinate transform.
     ZeroScale,
-    /// The transformed polynomial or interval could not be validated exactly.
+    /// A structural or incidence check refuted the transformed payload.
     InvalidTransformedEvidence,
-    /// Exact comparisons or coefficient arithmetic did not decide.
+    /// Source replay, coefficient construction or a required image predicate remained unresolved.
     Undecided,
+    /// The enclosing work scope denied refinement or stopped publication.
+    BudgetExhausted,
 }
 
 /// Report for `beta = scale * alpha + offset`.
@@ -219,8 +221,8 @@ pub struct AlgebraicRootAffineTransformReport {
     pub scale: Real,
     /// Exact offset supplied by the caller.
     pub offset: Real,
-    /// The exact image on success, or the rejected payload on
-    /// [`AlgebraicRootAffineTransformStatus::InvalidTransformedEvidence`].
+    /// The exact image on success. If final validation refuted the payload or
+    /// stayed undecided, the candidate and its validation report are retained for diagnosis.
     pub representation: Option<AlgebraicRootRepresentation>,
     /// Compact diagnostic reason.
     pub message: Option<String>,
@@ -2251,6 +2253,13 @@ fn affine_transform_arithmetic_report(
             transform.representation,
             transform.message,
         ),
+        AlgebraicRootAffineTransformStatus::BudgetExhausted => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::BudgetExhausted,
+            None,
+            None,
+            transform.message,
+        ),
     }
 }
 
@@ -2284,8 +2293,12 @@ pub(super) fn transform_input_failure<S>(
 /// endpoints, rather than sampling a midpoint. Positive-width isolators own
 /// `(lower, upper]`; a decreasing transform therefore boundedly refines any
 /// source endpoint roots before reversing a proper interval. Coincident
-/// bounds transport the selected point directly. If strict source replay
-/// cannot decide, the transform returns [`AlgebraicRootAffineTransformStatus::Undecided`].
+/// bounds transport the selected point directly. If the mapped payload cannot
+/// be certified, one outward dyadic enclosure can supply independently ordered
+/// bounds when strict polynomial replay isolates a unique root there. An
+/// inconclusive source or image proof returns [`AlgebraicRootAffineTransformStatus::Undecided`].
+/// The alternative enclosure costs one root-refinement unit in an active work
+/// scope. A resource refusal or observed cancellation suppresses the output.
 pub fn transform_algebraic_root_affine(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2621,7 +2634,9 @@ fn exact_rational_affine_image(
     )
 }
 
-/// Validate the transformed polynomial and isolator together and retain failed evidence for diagnosis.
+/// Validate the mapped isolator first. If a predicate stays undecided, try
+/// a closed enclosure containing the entire image interval. Uniqueness there
+/// selects the same root, including when a mapped endpoint is itself a root.
 fn finish_affine_transform(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2639,6 +2654,24 @@ fn finish_affine_transform(
         validation: AlgebraicRootValidationReport::valid(),
     };
     representation.validation = validate_algebraic_root_representation(&representation, policy);
+    if representation.validation.status == AlgebraicRootValidationStatus::Undecided {
+        if let Some(selected) = isolate_enclosed_affine_image(&representation) {
+            return algebraic_affine_transform_report(
+                AlgebraicRootAffineTransformStatus::Transformed,
+                scale,
+                offset,
+                Some(selected),
+                None,
+            );
+        }
+        return algebraic_affine_transform_report(
+            AlgebraicRootAffineTransformStatus::Undecided,
+            scale,
+            offset,
+            Some(representation),
+            Some("could not certify the transformed algebraic-root evidence".to_owned()),
+        );
+    }
     if !representation.is_valid() {
         return algebraic_affine_transform_report(
             AlgebraicRootAffineTransformStatus::InvalidTransformedEvidence,
@@ -2655,6 +2688,27 @@ fn finish_affine_transform(
         Some(representation),
         None,
     )
+}
+
+/// Try one outward enclosure at binary precision −64. The univariate selector
+/// requires incidence on a singleton or strict monotonicity and a root bracket
+/// on the entire closed box. A nearby second root precludes that certificate.
+/// The precision controls the grid and does not bound total polynomial work.
+fn isolate_enclosed_affine_image(
+    image: &AlgebraicRootRepresentation,
+) -> Option<AlgebraicRootRepresentation> {
+    crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).ok()?;
+    let [lower, _] = image.interval.lower.certified_dyadic_interval(-64)?;
+    let [_, upper] = image.interval.upper.certified_dyadic_interval(-64)?;
+    match crate::represented_univariate_coordinate(
+        &image.polynomial_coefficients,
+        &Real::new(lower),
+        &Real::new(upper),
+        image,
+    ) {
+        crate::classification::Classification::Decided(selected) => Some(selected),
+        crate::classification::Classification::Uncertain(_) => None,
+    }
 }
 
 /// Evaluate an exact [`Real`]-coefficient polynomial at a represented
@@ -4168,14 +4222,20 @@ fn algebraic_arithmetic_report(
     }
 }
 
-/// Record the supplied affine map alongside its optional resulting representation and validation status.
+/// Record the supplied map and its optional image. A stopped work scope
+/// takes precedence over both successful geometry and diagnostic payloads.
 fn algebraic_affine_transform_report(
-    status: AlgebraicRootAffineTransformStatus,
+    mut status: AlgebraicRootAffineTransformStatus,
     scale: Real,
     offset: Real,
-    representation: Option<AlgebraicRootRepresentation>,
-    message: Option<String>,
+    mut representation: Option<AlgebraicRootRepresentation>,
+    mut message: Option<String>,
 ) -> AlgebraicRootAffineTransformReport {
+    if let Some(error) = crate::work_budget::exhaustion() {
+        status = AlgebraicRootAffineTransformStatus::BudgetExhausted;
+        representation = None;
+        message = Some(error.to_string());
+    }
     AlgebraicRootAffineTransformReport {
         status,
         scale,

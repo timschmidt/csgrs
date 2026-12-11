@@ -47686,17 +47686,65 @@ passed with warnings denied for the Hypercurve library and tests with SVG and
 dispatch tracing, and for the split benchmark. Full workspace checks were
 waived for this session.
 
+### Selecting affine images when mapped bounds cannot be ordered
+
+Reviewed the affine image status, report, construction, final validation and
+arithmetic conversion in Hypersolve. Traced single-root coordinate selection
+and the projected and joint-map paths through a Hypercurve chord. Reviewed
+the authored `crates/hypersolve/tests/algebraic_value_evidence.rs` file in full.
+Its other cases exercise Horner evaluation, poles, retained root censuses,
+closed image targets, approximation receipts and quotient domains. The
+expanded harness registered all 15 tests and carried prose for all 16
+functions authored in this file. The included support modules have their own
+review scope.
+
+On `3373d837b`, the strict validator could order the bounds √(1/2 ± ε)
+for ε = 2⁻²⁰⁴⁸, then lose that proof after translation. The affine
+report classified its own undecided validation as `InvalidTransformedEvidence`.
+Both the isolated quadratic and the nearby-root quartic regressions reproduced
+this status. The quartic multiplies t²−1/2 by t²−(1/2+2ε), so its second
+positive root lies strictly outside the input interval.
+
+The mapped bounds still get the first validation attempt. On an undecided
+result the solver tries a closed outward enclosure on the 2⁻⁶⁴ grid.
+The original selected value lies inside it. The existing univariate selector
+checks monotonicity and brackets the root on a proper interval, or checks
+incidence at a singleton. A successful replay preserves the source indices.
+The quadratic tests check the translated polynomial coefficients and the
+isolation of the intended branch against π ± √(1/2) and √3 + √(1/2).
+The quartic enclosure contains both nearby roots. Its unresolved diagnostic
+survives both orders of arithmetic addition, and the coordinate API returns
+predicate uncertainty. The chord can retain its joint map and survive the
+inverse translation.
+
+The new isolation attempt costs one refinement unit. A zero-unit refusal and
+a cancelled scope prevent publication, and a fresh one-unit scope completes
+the separated case. Directly ordered bounds complete with zero units. These
+counts describe isolation attempts. Coefficient size, elapsed time and peak
+memory have no bound derived from the grid precision or unit count.
+
+The native Hypersolve targets `algebraic_value_evidence`, `exact_value_root`,
+`fiber_interval_evidence` and `represented_roots` passed 112 tests. Its
+`--lib affine` selection passed 30. All 15 value-evidence cases passed on
+`wasm32-wasip1`. Hypercurve's five endpoint-image tests and all 11 SVG chord
+replay tests passed with SVG and dispatch tracing, including the fresh-process
+inverse translation. Warning-denied private Rustdoc built both libraries with
+those features. The generated HTML includes the private enclosure proof, the
+affine status and the report's diagnostic contract. Clippy passed with
+warnings denied for the Hypersolve library and value-evidence target and for
+Hypercurve's SVG and dispatch-trace tests. Workspace formatting and all 18
+Rustdoc tooling tests passed. The session's full-check waiver applies.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each
-expected success or refusal against the report before timing it. Check the second
-retained-projection comparison in chord linear ordering. Hypersolve reports
-`InvalidTransformedEvidence` when strict ordering of the transformed bounds
-is undecided; the retained diagnostic identifies the undecided predicate.
-Check how the affine and arithmetic reports distinguish this from invalid
-evidence, and whether an independently replayable transformed isolator can
-complete the tight-radical case.
+expected success or refusal against the report before timing it. In
+`algebraic_chord_points_linear_order`, check when the second comparison of
+retained projections can gain a proof after the 32–512-step interval loop,
+including changes to cached evidence and the policy receipt. Trace final
+validation of Möbius images for the same distinction between refuted and
+undecided output evidence.
 Trace endpoint comparisons that have a shared source selection but lack
 independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
