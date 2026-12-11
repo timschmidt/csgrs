@@ -1021,7 +1021,7 @@ fn retained_endpoint_side_data(
     };
     if scope == RetainedEndpointScope::Connectivity {
         return source_curve
-            .point_at_with_policy(parameter, policy)
+            .point_at_affine_with_policy(parameter, policy)
             .map(|point| {
                 Some(RetainedEndpointSideData {
                     point: Some(RetainedEndpointKey::Exact(Box::new(point))),
@@ -1032,63 +1032,35 @@ fn retained_endpoint_side_data(
                 })
             });
     }
-    retained_exact_source_endpoint_side_data(source_curve, parameter, true, policy).map(Some)
-}
-
-/// Evaluate the outgoing jet on the restriction from the exact parameter to one. At the source
-/// end use the reversed span and transport odd derivatives back.
-fn retained_exact_source_endpoint_side_data(
-    source_curve: &BezierSubcurve2,
-    parameter: &Real,
-    include_higher_derivatives: bool,
-    policy: &CurveContext,
-) -> Classification<RetainedEndpointSideData> {
-    let at_source_end = match compare_reals(parameter, &Real::one(), policy) {
-        Some(ordering) => ordering == std::cmp::Ordering::Equal,
-        None => return Classification::Uncertain(UncertaintyReason::Ordering),
+    // Work in the source parameter. A restriction from this cut to the unit
+    // endpoint would introduce a different speed and require regularity at an
+    // unrelated parameter, possibly across a pole.
+    let Ok(curve) = crate::RationalBezier2::try_from_subcurve(source_curve) else {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
-    let (data, restore_source_orientation) = if at_source_end {
-        match source_curve
-            .reversed()
-            .endpoint_data_with_higher_derivatives(policy, include_higher_derivatives)
-        {
-            Classification::Decided(data) => (data, true),
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
-    } else {
-        let subcurve = match source_curve.subcurve_between_exact(parameter, &Real::one(), policy) {
-            Ok(Classification::Decided(subcurve)) => subcurve,
-            Ok(Classification::Uncertain(reason)) => {
-                return Classification::Uncertain(reason);
-            }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Boundary),
-        };
-        match subcurve.endpoint_data_with_higher_derivatives(policy, include_higher_derivatives) {
-            Classification::Decided(data) => (data, false),
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
-    };
-    let side = RetainedEndpointSideData {
-        point: Some(RetainedEndpointKey::Exact(Box::new(data.start))),
-        tangent: Some(RetainedTangentVector::Native(Box::new(data.start_tangent))),
-        second_derivative: data
-            .start_second_derivative
-            .map(Box::new)
-            .map(RetainedTangentVector::Native),
-        third_derivative: data
-            .start_third_derivative
-            .map(Box::new)
-            .map(RetainedTangentVector::Native),
-        derivative_source: None,
-    };
-    if restore_source_orientation {
-        match reversed_retained_endpoint_side(side, policy) {
-            Some(side) => Classification::Decided(side),
-            None => Classification::Uncertain(UncertaintyReason::Boundary),
-        }
-    } else {
-        Classification::Decided(side)
+    let values = decided!(curve.support_derivative_values_at(parameter, 3, policy));
+    let vector = |(dx, dy)| TangentVector { dx, dy };
+    let [point, tangent, acceleration, jerk] =
+        values.try_into().expect("position and three derivatives");
+    let tangent = vector(tangent);
+    if !tangent.is_nonzero(policy) {
+        return Classification::Uncertain(UncertaintyReason::RealSign);
     }
+    // Keep authored endpoint coordinates and their shared identity when the cut
+    // names one directly. The jet has already certified the local denominator.
+    let point = match parameter.exact_rational_ref() {
+        Some(t) if t.is_zero() => source_curve.start().clone(),
+        Some(t) if t.is_one() => source_curve.end().clone(),
+        _ => Point2::new(point.0, point.1),
+    };
+    let native = |v| Some(RetainedTangentVector::Native(Box::new(v)));
+    Classification::Decided(Some(RetainedEndpointSideData {
+        point: Some(RetainedEndpointKey::Exact(Box::new(point))),
+        tangent: native(tangent),
+        second_derivative: native(vector(acceleration)),
+        third_derivative: native(vector(jerk)),
+        derivative_source: None,
+    }))
 }
 
 /// Unpack position, velocity, acceleration, jerk and deferred source. A missing side supplies
@@ -1245,6 +1217,9 @@ fn retained_tangent_adjacency(
     }
     Classification::Decided((outgoing, predecessors))
 }
+
+#[cfg(test)]
+mod endpoint_jet_tests;
 
 #[cfg(test)]
 /// Exercise retained connectivity, derivative demand, topology provenance and traversal order.

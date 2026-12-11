@@ -435,10 +435,7 @@ impl CurveSupport2 {
                     },
                 )
             }
-            Self::Bezier(BezierSubcurve2::Rational(curve)) => {
-                Ok(curve.point_at_affine_classified(parameter, policy))
-            }
-            Self::Bezier(curve) => Ok(curve.point_at_with_policy(parameter, policy)),
+            Self::Bezier(curve) => Ok(curve.point_at_affine_with_policy(parameter, policy)),
             Self::Parallel(parallel) => parallel.point_at_with_policy(parameter, policy),
             Self::Line(chord) => match chord.exact_line() {
                 Some(line) => Ok(Classification::Decided(line.point_at(parameter.clone()))),

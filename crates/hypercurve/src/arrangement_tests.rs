@@ -1,3 +1,5 @@
+//! Fragment traversal fixtures for exact endpoints, selected roots, competing tangents
+//! and contact-order evidence. The assertions inspect the ordered graph indices.
 use crate::{
     BezierAlgebraicEndpointImage2, BezierAlgebraicParameter2, BezierArrangementGraph2,
     BezierLineContact, BezierLineContactKind, BezierMonotoneSpan, BezierParameter2,
@@ -7,37 +9,45 @@ use crate::{
 };
 use proptest::prelude::*;
 
+/// Embed a signed integer as an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form an exact rational fixture with a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Build a point with two integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Use strict predicates for fixtures that require definite topology.
 fn policy() -> CurveContext {
     CurveContext::STRICT
 }
 
 use crate::test_support::{decided, decided_ok};
 
+/// Require the topology error variant when a fixture violates its ordering contract.
 fn assert_topology_error<T>(result: Result<T, CurveError>) {
     assert!(matches!(result, Err(CurveError::Topology(_))));
 }
 
+/// Keep the supplied fragment order when constructing a graph for traversal.
 fn graph(fragments: Vec<crate::BezierArrangementFragment2>) -> BezierArrangementGraph2 {
     BezierArrangementGraph2::from_certified_fragments(fragments)
 }
 
+/// Descending endpoints cannot certify an increasing monotone interval.
 #[test]
 fn monotone_span_rejects_reversed_parameter_evidence() {
     assert_topology_error(BezierMonotoneSpan::new(r(1), r(0)));
 }
 
+/// Store negative and greater-than-one cut values unchanged on tangent contact records.
 #[test]
 fn contact_parameters_follow_their_carrier_domains() {
     for value in [r(-1), r(2)] {
@@ -48,6 +58,7 @@ fn contact_parameters_follow_their_carrier_domains() {
     }
 }
 
+/// Select the root of 2t − 1 between 2/5 and 3/5 for endpoint-image fixtures.
 fn algebraic_midpoint_parameter() -> BezierAlgebraicParameter2 {
     let polynomial = decided(
         BezierParameterPolynomial::try_new_power_basis_with_policy(vec![r(-1), r(2)], &policy())
@@ -64,10 +75,13 @@ fn algebraic_midpoint_parameter() -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Build the segment from −v to v as a quadratic with midpoint at the origin and
+/// velocity 2v.
 fn through_origin_with_midpoint_tangent(dx: i32, dy: i32) -> QuadraticBezier2 {
     QuadraticBezier2::new(p(-dx, -dy), p(0, 0), p(dx, dy))
 }
 
+/// Parameterize y = curvature · x² with x = 2t − 1 and vertex at t = 1/2.
 fn through_origin_with_horizontal_midpoint_tangent(curvature: i32) -> QuadraticBezier2 {
     QuadraticBezier2::new(
         Point2::new(r(-1), r(curvature)),
@@ -76,6 +90,8 @@ fn through_origin_with_horizontal_midpoint_tangent(curvature: i32) -> QuadraticB
     )
 }
 
+/// Parameterize y = third_y · x³ with x = t − 1/2. The normal acceleration vanishes at
+/// the midpoint.
 fn through_origin_with_horizontal_midpoint_tangent_and_third_order(third_y: i32) -> CubicBezier2 {
     CubicBezier2::new(
         Point2::new(q(-1, 2), q(-third_y, 8)),
@@ -85,6 +101,7 @@ fn through_origin_with_horizontal_midpoint_tangent_and_third_order(third_y: i32)
     )
 }
 
+/// Place the midpoint parabola in a rational quadratic carrier with three unit weights.
 fn rational_through_origin_with_horizontal_midpoint_tangent(
     curvature: i32,
 ) -> RationalQuadraticBezier2 {
@@ -99,6 +116,7 @@ fn rational_through_origin_with_horizontal_midpoint_tangent(
     .unwrap()
 }
 
+/// Construct the selected point and derivative image for a polynomial quadratic cut.
 fn algebraic_endpoint_image(
     curve: &QuadraticBezier2,
     parameter: &BezierAlgebraicParameter2,
@@ -110,6 +128,7 @@ fn algebraic_endpoint_image(
     ))
 }
 
+/// Retain the cubic source and its selected parameter for a shared branch vertex.
 fn algebraic_cubic_endpoint_image(
     curve: &CubicBezier2,
     parameter: &BezierAlgebraicParameter2,
@@ -121,6 +140,7 @@ fn algebraic_cubic_endpoint_image(
     ))
 }
 
+/// Build an endpoint image for a selected parameter of a rational quadratic.
 fn algebraic_rational_endpoint_image(
     curve: &RationalQuadraticBezier2,
     parameter: &BezierAlgebraicParameter2,
@@ -132,6 +152,7 @@ fn algebraic_rational_endpoint_image(
     ))
 }
 
+/// Choose the outgoing quadratic whose initial velocity continues the incoming diagonal.
 #[test]
 fn tangent_ordered_traversal_resolves_simple_branch_vertex() {
     let first = BezierSplitFragment2::Materialized {
@@ -161,6 +182,7 @@ fn tangent_ordered_traversal_resolves_simple_branch_vertex() {
     assert_eq!(traversal.chains()[1].fragment_indices(), &[1]);
 }
 
+/// Order two upper-half-plane branches by their separation at matching x coordinates.
 #[test]
 fn tangent_ordered_traversal_uses_second_order_for_equal_outgoing_tangents() {
     let first = BezierSplitFragment2::Materialized {
@@ -199,6 +221,7 @@ fn tangent_ordered_traversal_uses_second_order_for_equal_outgoing_tangents() {
     assert_eq!(retained_traversal.chains()[1].fragment_indices(), &[2]);
 }
 
+/// Order y = x² + x³ before y = x² + 2x³ for small positive x under both policies.
 #[test]
 fn tangent_ordered_traversal_resolves_equal_nonzero_curvature() {
     let curve = |k: i32| {
@@ -244,6 +267,7 @@ fn tangent_ordered_traversal_resolves_equal_nonzero_curvature() {
     }
 }
 
+/// Duplicated polynomial branches leave the successor unresolved.
 #[test]
 fn tangent_ordered_traversal_rejects_equal_second_order_outgoing_tangents() {
     let first = BezierSplitFragment2::Materialized {
@@ -273,6 +297,7 @@ fn tangent_ordered_traversal_rejects_equal_second_order_outgoing_tangents() {
     );
 }
 
+/// Select the upward branch from two weighted quadratics with the same starting tangent.
 #[test]
 fn tangent_ordered_traversal_uses_rational_second_order_for_equal_outgoing_tangents() {
     let first = BezierSplitFragment2::Materialized {
@@ -312,6 +337,7 @@ fn tangent_ordered_traversal_uses_rational_second_order_for_equal_outgoing_tange
     assert_eq!(retained_traversal.chains()[1].fragment_indices(), &[2]);
 }
 
+/// Duplicated weighted quadratics must preserve boundary uncertainty.
 #[test]
 fn tangent_ordered_traversal_rejects_equal_rational_second_order_successors() {
     let first = BezierSplitFragment2::Materialized {
@@ -345,6 +371,8 @@ fn tangent_ordered_traversal_rejects_equal_rational_second_order_successors() {
     );
 }
 
+/// Distinguish an upward cubic departure from a downward one when both accelerations
+/// vanish.
 #[test]
 fn tangent_ordered_traversal_uses_third_order_for_cubic_same_tangent_inflections() {
     let first = BezierSplitFragment2::Materialized {
@@ -379,6 +407,7 @@ fn tangent_ordered_traversal_uses_third_order_for_cubic_same_tangent_inflections
     assert_eq!(retained_traversal.chains()[1].fragment_indices(), &[2]);
 }
 
+/// Two copies of the same cubic remain indistinguishable after the jerk comparison.
 #[test]
 fn tangent_ordered_traversal_rejects_equal_third_order_cubic_successors() {
     let first = BezierSplitFragment2::Materialized {
@@ -408,6 +437,8 @@ fn tangent_ordered_traversal_rejects_equal_third_order_cubic_successors() {
     );
 }
 
+/// Join at the selected midpoint and prefer the upward vertical branch from a horizontal
+/// base.
 #[test]
 fn retained_tangent_order_traverses_algebraic_branch_vertex() {
     let parameter = algebraic_midpoint_parameter();
@@ -452,6 +483,8 @@ fn retained_tangent_order_traverses_algebraic_branch_vertex() {
     assert_eq!(traversal.chains()[1].fragment_indices(), &[2]);
 }
 
+/// Reverse two midpoint-ended pieces and check the resulting outgoing directions at the
+/// shared vertex.
 #[test]
 fn retained_tangent_order_transforms_reversed_algebraic_endpoints_and_tangents() {
     let parameter = algebraic_midpoint_parameter();
@@ -499,6 +532,7 @@ fn retained_tangent_order_transforms_reversed_algebraic_endpoints_and_tangents()
     assert_eq!(traversal.chains()[1].fragment_indices(), &[2]);
 }
 
+/// Identical branches from a selected midpoint must leave the successor uncertain.
 #[test]
 fn retained_tangent_order_rejects_equal_algebraic_successors() {
     let parameter = algebraic_midpoint_parameter();
@@ -542,6 +576,8 @@ fn retained_tangent_order_rejects_equal_algebraic_successors() {
     );
 }
 
+/// Opposite parabola curvatures separate selected midpoint branches with a shared
+/// horizontal tangent.
 #[test]
 fn retained_tangent_order_uses_algebraic_second_order_for_equal_successors() {
     let parameter = algebraic_midpoint_parameter();
@@ -585,6 +621,7 @@ fn retained_tangent_order_uses_algebraic_second_order_for_equal_successors() {
     assert_eq!(traversal.chains()[1].fragment_indices(), &[2]);
 }
 
+/// Repeat the selected-midpoint curvature decision using rational quadratic sources.
 #[test]
 fn retained_tangent_order_uses_rational_algebraic_second_order_for_equal_successors() {
     let parameter = algebraic_midpoint_parameter();
@@ -631,6 +668,8 @@ fn retained_tangent_order_uses_rational_algebraic_second_order_for_equal_success
     assert_eq!(traversal.chains()[1].fragment_indices(), &[2]);
 }
 
+/// At selected cubic inflections the jerks choose the upward branch from a horizontal
+/// base.
 #[test]
 fn retained_tangent_order_uses_algebraic_third_order_for_cubic_same_tangent_inflections() {
     let parameter = algebraic_midpoint_parameter();
@@ -675,6 +714,8 @@ fn retained_tangent_order_uses_algebraic_third_order_for_cubic_same_tangent_infl
 }
 
 proptest! {
+    /// Vary the middle-control heights of two adjoining quadratics and require one open
+    /// walk in source order.
     #[test]
     fn open_quadratic_chain_stays_one_nonclosed_chain(
         middle_y in -16_i32..=16,
@@ -703,9 +744,13 @@ proptest! {
     }
 }
 
+/// Check the order of two equal-curvature graphs at matched x for three storage families
+/// and for materialized and selected cuts.
 #[test]
 fn native_quadratic_ordering_agrees_with_rational_carriers() {
     use crate::BezierArrangementFragment2;
+    /// Build the requested quadratic family at a native start or a shifted midpoint,
+    /// preserving the graph used to predict traversal.
     fn source(family: usize, second: bool, shifted: bool) -> BezierSubcurve2 {
         let [a, b, c] = if shifted {
             [
@@ -733,6 +778,7 @@ fn native_quadratic_ordering_agrees_with_rational_carriers() {
             }
         }
     }
+    /// Wrap a full unit chart with its source index as a materialized arrangement edge.
     fn materialized(index: usize, curve: BezierSubcurve2) -> BezierArrangementFragment2 {
         BezierArrangementFragment2::new(
             index,
@@ -744,6 +790,7 @@ fn native_quadratic_ordering_agrees_with_rational_carriers() {
             },
         )
     }
+    /// Build the horizontal incoming edge ending at the origin.
     fn incoming() -> BezierArrangementFragment2 {
         materialized(
             0,
@@ -755,6 +802,7 @@ fn native_quadratic_ordering_agrees_with_rational_carriers() {
         )
     }
 
+    /// Require the lower of the two outgoing graphs to follow the incoming edge.
     fn check(value: Classification<crate::BezierArrangementTraversal2>) {
         let traversal = decided(value);
         assert_eq!(traversal.chains()[0].fragment_indices(), [0, 2]);
@@ -822,6 +870,8 @@ fn native_quadratic_ordering_agrees_with_rational_carriers() {
     }
 }
 
+/// Mix a native cut with a selected midpoint and verify curvature and higher-contact
+/// choices after swapping candidates.
 #[test]
 fn mixed_native_and_selected_endpoints_share_tangent_ordering() {
     use crate::BezierArrangementFragment2;
@@ -830,6 +880,8 @@ fn mixed_native_and_selected_endpoints_share_tangent_ordering() {
     // (u+u^2,u^2) lies below (t,t^2) at matched x by 2*u^3+u^4.
     // These independent graph orders survive mixing endpoint carriers,
     // swapping candidate positions and choosing either selected branch.
+    /// Build the requested quadratic family at a native start or a shifted midpoint,
+    /// preserving the graph used to predict traversal.
     fn source(family: usize, second: bool, shifted: bool, order: usize) -> BezierSubcurve2 {
         let second_x = second && order == 3;
         let scale = Real::from(if second && order == 2 { 2 } else { 1 });
@@ -862,6 +914,7 @@ fn mixed_native_and_selected_endpoints_share_tangent_ordering() {
             }
         }
     }
+    /// Wrap a full unit chart with its source index as a materialized arrangement edge.
     fn materialized(index: usize, curve: BezierSubcurve2) -> BezierArrangementFragment2 {
         BezierArrangementFragment2::new(
             index,
@@ -873,6 +926,7 @@ fn mixed_native_and_selected_endpoints_share_tangent_ordering() {
             },
         )
     }
+    /// Build the horizontal incoming edge ending at the origin.
     fn incoming() -> BezierArrangementFragment2 {
         materialized(
             0,
@@ -951,9 +1005,13 @@ fn mixed_native_and_selected_endpoints_share_tangent_ordering() {
     }
 }
 
+/// Compare a selected slope strictly between zero and one with the diagonal in both
+/// traversal directions.
 #[test]
 fn retained_source_tangents_order_without_coordinate_projection() {
     use crate::{BezierAlgebraicTangentVector2, BezierArrangementFragment2, HomogeneousControl2};
+    /// Construct a materialized quadratic with linear traversal between its two
+    /// endpoints.
     fn line(index: usize, start: Point2, end: Point2) -> BezierArrangementFragment2 {
         let two = Real::from(2);
         let mid = Point2::new(
@@ -1077,9 +1135,13 @@ fn retained_source_tangents_order_without_coordinate_projection() {
     }
 }
 
+/// Order two source-defined tangents using their x² graph separation, including
+/// reflection, parameter scaling and swapped candidates.
 #[test]
 fn retained_source_curvature_orders_without_scalar_projection() {
     use crate::{BezierAlgebraicTangentVector2, BezierArrangementFragment2, HomogeneousControl2};
+    /// Compute a small binomial coefficient for constructing the degree-six Bernstein
+    /// fixture.
     fn choose(n: i32, k: i32) -> i32 {
         if n < k {
             return 0;
@@ -1217,6 +1279,8 @@ fn retained_source_curvature_orders_without_scalar_projection() {
     }
 }
 
+/// Check that a join at x = π survives the rational endpoint index among fourteen
+/// disconnected rational fragments.
 #[test]
 fn exact_endpoint_buckets_retain_symbolic_matches() {
     let symbolic = Real::pi();
@@ -1267,6 +1331,8 @@ fn exact_endpoint_buckets_retain_symbolic_matches() {
     assert_eq!(tangent_ordered.chains()[0].fragment_indices(), &[0, 1]);
 }
 
+/// Bisect both quadratics of a lens and recover a closed walk visiting all four pieces
+/// in order.
 #[test]
 fn exact_split_fragments_traverse_as_one_closed_bezier_chain() {
     let upper = QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0));

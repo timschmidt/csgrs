@@ -49966,6 +49966,56 @@ on all 13 test functions. Workspace formatting, focused Clippy with warnings
 denied and all 18 documentation tooling tests passed. The index inventory
 found 1,392 of 3,144 tracked Rust paths still lack an exact ledger reference.
 
+## Hypercurve derivatives at retained scalar cuts (2026-12-11)
+
+On `9c818a12e`, the arrangement could not traverse the regular interval
+[0, 1/2] of C(t) = (2t − t², 0). It returned a real-sign blocker.
+Endpoint setup had restricted the source from the cut to t = 1 and tested
+both ends of that auxiliary interval. Only the unused end was stationary.
+The same setup used a unit-domain restriction for exterior scalar cuts.
+
+The partial review of `crates/hypercurve/src/bezier_arrangement.rs` traced
+scalar-cut endpoint construction, reversal and successor selection. For a
+finite cut the arrangement now evaluates position, velocity, acceleration
+and jerk in the source parameter. Regularity depends on the velocity at
+that cut. Reversal negates the odd derivatives. Connectivity alone requests
+only the point. `crates/hypercurve/src/rational_bezier_general.rs` supplies the
+quotient recurrence and checks the homogeneous denominator at the selected
+parameter. The public derivative query still requires a unit-chart parameter.
+The finite-support point evaluation in `crates/hypercurve/src/bezier_split.rs`
+also serves `crates/hypercurve/src/curve_support.rs`.
+
+| Whole-file review | Evidence and limits |
+| --- | --- |
+| `crates/hypercurve/src/bezier_arrangement/endpoint_jet_tests.rs` | Stationarity outside and at a cut, finite exterior intervals, a rational pole, exact quotient derivatives and reversal. A cubic branch consumes the recovered endpoint data in both immediate and deferred traversal. |
+| `crates/hypercurve/src/arrangement_tests.rs` | Ordered fragment indices for native and selected endpoints, shared-field tangent and curvature evidence, reflected and reparameterized sources, unresolved coincident successors, generated open chains and a split closed lens. |
+| `crates/hypercurve/src/derivative_demand_tests.rs` | Termwise rational monomial oracles and quotient derivatives through order 128, endpoint evaluation, checked result sizes and exact zero tails. |
+| `crates/hypercurve/benches/bezier_evaluation.rs` | Exact Bézier point workloads and power-basis workloads at rational and radical parameters. The polynomial loop checks overlap with a separately constructed enclosure for each evaluation. |
+
+Reviewed the associated non-Rust evidence file,
+`crates/hypercurve/benchmarks/checkpoints/2026-09-04-authoritative-polynomial-evaluation.json`.
+Its 20 quieter samples reproduce all 15 per-workload baseline and candidate
+medians, both drivers’ median user times and peak RSS, and the combined CPU
+ranges. The recorded speed ratios and allocated-section deltas reconcile
+with their inputs. Its qualification counts and source hashes describe
+historical builds. The current evaluation benchmark completed its two point
+workloads and all four polynomial enclosure workloads.
+
+All 134 selected arrangement, derivative, tangent-order and Boolean successor
+unit tests passed. With dispatch tracing enabled, 63 selected tests passed,
+including the forward and reversed downstream Boolean-boundary offset cases.
+The final scalar-cut and arrangement rerun passed all 26 tests, and all 40
+public curved-region Boolean and tangent-relation tests passed. Workspace
+formatting, focused Clippy and all 18 documentation tooling checks passed.
+Warning-denied private library HTML and JSON built. Private docs built with
+the test-profile dependencies as well. Rustdoc inventories found local prose
+on all 15 emitted arrangement-fixture items, all three derivative-demand
+items, the endpoint-jet test module and all five benchmark items. Compiler
+expansion retained descriptions for all 29 test functions in the three
+reviewed test sources, including the generated open-chain property.
+The index contains 3,145 Rust paths, of which 1,389 still lack an exact ledger
+reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -49990,6 +50040,11 @@ represented second-order comparisons both return a tie when exactly one
 side witness vanishes. Check continuation against (x, 0) and (x, −x³)
 paired with (x, x²) at the positive x-axis cut. At small positive x the
 straight ray precedes the parabola, while the negative cubic follows it.
+The scalar-cut jet fix supplies local derivatives for this comparison. A
+zero normal acceleration alone cannot distinguish those examples. A zero
+normal jerk also occurs on (x, −x⁴), so a straight-ray conclusion needs
+source evidence. Check departures relative to the incoming ray and both
+half-turn boundaries in the filled-left traversal convention.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

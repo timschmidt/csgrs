@@ -1,3 +1,6 @@
+//! Time point evaluation at three rational parameters and polynomial evaluation with
+//! rational, symbolic and nested-radical data. Each polynomial iteration checks
+//! overlap with an enclosure formed independently from the sum of its monomials.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -8,18 +11,23 @@ use hypercurve::{
     QuadraticBezier2, Real,
 };
 
+/// Embed an integer coefficient or coordinate exactly.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a rational parameter from two integers with nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).expect("nonzero denominator")
 }
 
+/// Build an exact integer control point.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Cycle through the three interior cuts for quadratic and cubic timing. Then time
+/// each power polynomial together with its enclosure and overlap check.
 fn main() {
     let quadratic = QuadraticBezier2::new(p(-3, 2), p(5, 11), p(13, -7));
     let cubic = CubicBezier2::new(p(-3, 2), p(2, 13), p(9, -8), p(15, 4));

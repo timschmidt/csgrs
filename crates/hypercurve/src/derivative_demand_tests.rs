@@ -1,6 +1,9 @@
+//! Independent rational oracles for simultaneous power-basis and quotient derivatives,
+//! including endpoint specializations, zero tails and unrepresentable output sizes.
 use super::*;
 use num::{BigInt, BigRational, One, Zero};
 
+/// Lift a normalized arbitrary-precision fraction into the exact scalar carrier.
 fn real(q: BigRational) -> Real {
     Real::from(
         HyperRational::from_bigint_fraction(q.numer().clone(), q.denom().to_biguint().unwrap())
@@ -8,6 +11,7 @@ fn real(q: BigRational) -> Real {
     )
 }
 
+/// Evaluate the requested derivative term by term using integer falling factorials.
 fn monomial_derivative(coefficients: &[BigRational], t: &BigRational, order: usize) -> BigRational {
     coefficients
         .iter()
@@ -19,6 +23,8 @@ fn monomial_derivative(coefficients: &[BigRational], t: &BigRational, order: usi
         })
 }
 
+/// Compare dense and sparse power polynomials with their termwise derivatives at four
+/// rational arguments, including symbolic scalar factors and orders above the degree.
 #[test]
 fn derivative_demand_exact_monomial_oracles() {
     let scales = [
@@ -84,6 +90,8 @@ fn derivative_demand_exact_monomial_oracles() {
     }
 }
 
+/// Check the quotient (t, 1)/(1 + t) against signed factorial formulas through order
+/// 128. Verify the public derivative list and the specialized endpoint evaluator.
 #[test]
 fn derivative_demand_preserves_all_rational_quotient_orders() {
     for scale in [Real::one(), Real::pi(), Real::from(2).sqrt().unwrap()] {
@@ -145,6 +153,8 @@ fn derivative_demand_preserves_all_rational_quotient_orders() {
     }
 }
 
+/// An unrepresentable result length must fail even on constant inputs. Representable
+/// endpoint jets of an empty or constant polynomial have exactly zero derivative tails.
 #[test]
 fn derivative_demand_checked_capacity_and_exact_zero_tails() {
     for coefficients in [

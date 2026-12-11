@@ -1694,6 +1694,19 @@ impl BezierSubcurve2 {
         }
     }
 
+    /// Evaluate a retained support at an admitted finite affine parameter.
+    /// The general rational chart checks the local weight even outside [0, 1].
+    pub(crate) fn point_at_affine_with_policy(
+        &self,
+        parameter: &Real,
+        policy: &CurveContext,
+    ) -> Classification<Point2> {
+        match self {
+            Self::Rational(curve) => curve.point_at_affine_classified(parameter, policy),
+            _ => self.point_at_with_policy(parameter, policy),
+        }
+    }
+
     /// Splits one certified ordered finite source range, preserving algebraic
     /// endpoint images and materializing represented intervals when possible.
     pub(crate) fn split_at_parameters_refined(

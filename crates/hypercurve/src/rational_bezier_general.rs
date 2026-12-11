@@ -2059,12 +2059,14 @@ impl RationalBezier2 {
         Classification::Decided(CurveDerivative2::new(dx, dy))
     }
 
-    /// Evaluates exact affine derivatives through `max_order` at one parameter.
+    /// Evaluates exact affine derivatives through `max_order` on the closed unit interval.
     ///
     /// The returned vector stores orders `1..=max_order`. Homogeneous
     /// numerator and denominator derivatives are evaluated together from the
     /// retained power basis, then the quotient recurrence computes every
-    /// affine order from the preceding values. Rational derivatives are not
+    /// affine order from the preceding values. A parameter outside the chart or
+    /// an unresolved domain test yields an ordering blocker. A vanishing denominator
+    /// yields a boundary blocker. Rational derivatives are not
     /// truncated at the Bezier degree: a nonconstant denominator can produce
     /// nonzero derivatives of arbitrarily high order.
     pub fn derivatives_at(
@@ -3106,6 +3108,21 @@ impl RationalBezier2 {
         max_order: usize,
         policy: &CurveContext,
     ) -> Classification<Vec<(Real, Real)>> {
+        if in_closed_unit_interval(parameter, policy) != Some(true) {
+            return Classification::Uncertain(UncertaintyReason::Ordering);
+        }
+        self.support_derivative_values_at(parameter, max_order, policy)
+    }
+
+    /// Evaluate position and derivatives in the original affine parameter at a
+    /// selected finite cut. The caller owns domain admission. A zero denominator
+    /// blocks projection even when a common numerator factor vanishes there.
+    pub(crate) fn support_derivative_values_at(
+        &self,
+        parameter: &Real,
+        max_order: usize,
+        policy: &CurveContext,
+    ) -> Classification<Vec<(Real, Real)>> {
         self.affine_derivative_values_at_with_endpoint(parameter, max_order, None, policy)
     }
 
@@ -3118,9 +3135,6 @@ impl RationalBezier2 {
         endpoint: Option<bool>,
         policy: &CurveContext,
     ) -> Classification<Vec<(Real, Real)>> {
-        if in_closed_unit_interval(parameter, policy) != Some(true) {
-            return Classification::Uncertain(UncertaintyReason::Ordering);
-        }
         let Ok(power_basis) = self.homogeneous_power_basis() else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
