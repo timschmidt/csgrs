@@ -2,25 +2,7 @@
 
 use super::*;
 
-/// Add an element count and require its inline bytes to fit the Vec isize bound.
-///
-/// Checked addition and multiplication distinguish overflow from a valid length;
-/// failures retain the caller's operation label. This neither reserves memory
-/// nor accounts for allocations owned by individual elements or later buffers.
-fn add_capacity<T>(
-    total: usize,
-    additional: usize,
-    operation: &'static str,
-) -> HypermeshResult<usize> {
-    total
-        .checked_add(additional)
-        .filter(|length| {
-            length
-                .checked_mul(std::mem::size_of::<T>())
-                .is_some_and(|bytes| bytes <= isize::MAX as usize)
-        })
-        .ok_or(HypermeshError::CapacityOverflow { operation })
-}
+use crate::error::add_capacity;
 
 impl TriangleMesh {
     /// Concatenates complete position and triangle buffers in input order.
@@ -31,10 +13,10 @@ impl TriangleMesh {
     /// Existing closed-PWN facts are transferred only when every nonempty
     /// input has one for its current buffers, preserving the weakest certainty.
     ///
-    /// Count/byte overflow and vector reservation failure return
-    /// [`HypermeshError::CapacityOverflow`]. These checks are not total-work or
-    /// heap-byte limits; scalar clones and shared-buffer conversion can still
-    /// allocate through their existing infallible allocation paths.
+    /// Count and inline byte overflow return [`HypermeshError::CapacityOverflow`].
+    /// If either addressable buffer cannot be reserved, [`HypermeshError::ReservationFailed`]
+    /// identifies it. Scalar clones and shared-buffer conversion can still allocate
+    /// infallibly. The operation has no total-work or heap-byte limit.
     pub fn try_concatenate(meshes: &[Self]) -> HypermeshResult<Self> {
         let mut position_count = 0;
         let mut triangle_count = 0;
@@ -65,18 +47,8 @@ impl TriangleMesh {
                 _ => None,
             };
         }
-        let mut positions = Vec::new();
-        positions.try_reserve_exact(position_count).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "mesh concatenation position reservation",
-            }
-        })?;
-        let mut triangles = Vec::new();
-        triangles.try_reserve_exact(triangle_count).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "mesh concatenation triangle reservation",
-            }
-        })?;
+        let mut positions = reserved(position_count, "mesh concatenation position reservation")?;
+        let mut triangles = reserved(triangle_count, "mesh concatenation triangle reservation")?;
         for mesh in meshes {
             let base = positions.len();
             positions.extend(mesh.positions.iter().cloned());

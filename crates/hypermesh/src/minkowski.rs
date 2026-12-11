@@ -12,7 +12,7 @@ use hyperlattice::HomogeneousLine3;
 
 use crate::context::DecisionContext;
 use crate::convex_hull::convex_hull_impl;
-use crate::error::reserved;
+use crate::error::{reserve_more, reserved};
 use crate::geometry::affine_projective_point_decision;
 use crate::mesh::certify_compact_convex_mesh;
 use crate::predicate::classify_point_decision;
@@ -90,7 +90,10 @@ pub fn minkowski_sum(
 /// Computes a solid sum with explicit collection limits and cancellation.
 ///
 /// Limits fail with [`HypermeshError::ResourceLimitExceeded`]; cancellation
-/// returns [`HypermeshError::OperationCancelled`]. No partial mesh is published.
+/// returns [`HypermeshError::OperationCancelled`]. An unrepresentable pair
+/// count or vector size returns [`HypermeshError::CapacityOverflow`]. If an
+/// addressable pair buffer cannot be reserved, [`HypermeshError::ReservationFailed`]
+/// retains the storage error. No partial mesh is published.
 /// See [`MinkowskiOptions`] for the units and remaining unbounded primitive work.
 pub fn minkowski_sum_with_options(
     context: &MeshContext,
@@ -288,11 +291,7 @@ fn convex_cells(
                     operation: "Minkowski decomposition cells",
                 })?;
             check_limit("Minkowski decomposition cells", count, options.max_cells)?;
-            cells
-                .try_reserve(1)
-                .map_err(|_| HypermeshError::CapacityOverflow {
-                    operation: "Minkowski decomposition cells",
-                })?;
+            reserve_more(&mut cells, 1, "Minkowski decomposition cells")?;
             let [left, right] = split_cell(decisions, &cells[index], &sides, &plane)?;
             cells[index] = left;
             cells.push(right);
@@ -425,11 +424,7 @@ fn split_cell(
                     affine_projective_point_decision(decisions, &line.intersect_plane(plane))?;
                 let ids = [points[0].len(), points[1].len()];
                 for side in 0..2 {
-                    points[side]
-                        .try_reserve(1)
-                        .map_err(|_| HypermeshError::CapacityOverflow {
-                            operation: "Minkowski split vertices",
-                        })?;
+                    reserve_more(&mut points[side], 1, "Minkowski split vertices")?;
                     points[side].push(point.clone());
                     caps[side].push(ids[side]);
                 }

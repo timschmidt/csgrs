@@ -13,7 +13,7 @@ use hyperreal::Rational;
 
 use crate::bvh::{ExactBvh, ExactBvhQueryHierarchy};
 use crate::context::{DecisionContext, MeshCertainty};
-use crate::error::{HypermeshError, HypermeshResult};
+use crate::error::{HypermeshError, HypermeshResult, reserve_exact, reserve_more, reserved};
 use crate::geometry::{Classification, Plane, axis_mut, axis_ref, compare_real_decision};
 use crate::intersection::{
     PairwiseIntersectionEventIds, PairwiseIntersectionGraph, pairwise_support_identity,
@@ -45,45 +45,46 @@ enum ArrangementPointIdentity {
 }
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+/// Projected-face constraint before splitting at its incident arrangement points.
 struct RawConstraint {
+    /// Source point IDs in canonical endpoint order when scheduled for subdivision.
     endpoints: [u32; 2],
+    /// Construction identity of the supporting line.
     line: ConstructionEdgeIdentity,
 }
 
-// Compiling the full retained Hyperlimit line evidence costs more than a small
-// query set. Once every authored line is already known to face this many point
-// queries, retaining its exact filters wins and pairwise crossing queries add
-// further reuse.
+/// Minimum number of projected points beyond a line's endpoints that triggers
+/// preparation of reusable Hyperlimit orientation queries for this face.
 const RETAINED_LINE_ORIENTATION_QUERY_THRESHOLD: usize = 16;
 
+/// Cached orientation of one authored segment during face subdivision.
 struct RetainedProjectedLine {
-    // Valid through crossing discovery; merging newly constructed points may
-    // reorder `projected`, while the owned orientation remains reusable.
+    /// Endpoint positions in the projection order used during crossing discovery.
     endpoint_indices: [usize; 2],
+    /// Owned orientation evidence that stays usable when projected points are reordered.
     orientation: hyperlimit::Line2Orientation,
 }
 
+/// Parallel tables for classifying projected sites against the authored lines.
 struct RetainedProjectedSchedule {
+    /// One orientation per constraint in canonical order.
     lines: Vec<RetainedProjectedLine>,
+    /// One query per projected site, refreshed after merging crossing sites.
     point_queries: Vec<hyperlimit::Line2OrientationQuery>,
 }
 
+/// Keep the least construction identity among constraints with the same endpoint pair.
 fn canonicalize_constraint_lines(constraints: &mut Vec<RawConstraint>) {
-    // Derived order is endpoints then line, so deduplication retains the
-    // canonical minimum construction identity for each exact segment.
     constraints.sort_unstable();
     constraints.dedup_by_key(|constraint| constraint.endpoints);
 }
 
+/// Insert an undirected endpoint pair in sorted order once. A refused extension retains the existing edges.
 fn insert_sorted_edge(edges: &mut Vec<[u32; 2]>, edge: [u32; 2]) -> HypermeshResult<()> {
     let Err(index) = edges.binary_search(&edge) else {
         return Ok(());
     };
-    edges
-        .try_reserve(1)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face split constraint schedule",
-        })?;
+    reserve_more(edges, 1, "face split constraint schedule")?;
     edges.insert(index, edge);
     Ok(())
 }
@@ -3640,19 +3641,29 @@ fn intersect_arrangement_lines(
     Ok(ArrangementPointIdentity::CoplanarEdges(edges))
 }
 
+/// Completed subdivision of one source face in global arrangement point IDs.
 struct FaceResult {
+    /// Output triangles in the original source-face winding.
     triangles: Vec<[u32; 3]>,
     #[cfg(test)]
+    /// Protected endpoint pairs used by the subdivision fixture.
     constraints: Vec<[u32; 2]>,
     #[cfg(test)]
+    /// Source contact IDs retained for checking the fixture.
     contacts: Vec<u32>,
 }
 
+/// One arena point and its exact two-coordinate projection on the chosen face chart.
 struct ProjectedFacePoint {
+    /// Position in the arrangement arena.
     id: u32,
+    /// Coordinates on the two retained Cartesian axes.
     point: hypertri::ExactPoint,
 }
 
+/// Subdivide a source triangle along its authored constraints and contacts. The changed-face path
+/// resolves projected crossings, protects the split segments, and restores the source winding
+/// after constrained triangulation. Temporary point and edge schedules are operation-local.
 fn corefine_face(
     decisions: &DecisionContext,
     face: usize,
@@ -3694,12 +3705,7 @@ fn corefine_face(
             operation: "face authored constraint schedule",
         },
     )?;
-    let mut authored = Vec::new();
-    authored.try_reserve_exact(authored_capacity).map_err(|_| {
-        HypermeshError::CapacityOverflow {
-            operation: "face authored constraint schedule",
-        }
-    })?;
+    let mut authored = reserved(authored_capacity, "face authored constraint schedule")?;
     for edge in 0..boundary.len() {
         authored.push(RawConstraint {
             endpoints: sorted_edge([boundary[edge], boundary[(edge + 1) % boundary.len()]]),
@@ -3731,11 +3737,11 @@ fn corefine_face(
     });
     let mut authored_lines = Vec::new();
     if let Some(incidence) = incidence {
-        authored_lines
-            .try_reserve_exact(authored.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "face authored constraint lines",
-            })?;
+        reserve_exact(
+            &mut authored_lines,
+            authored.len(),
+            "face authored constraint lines",
+        )?;
         authored_lines.extend(
             authored
                 .iter()
@@ -3755,12 +3761,7 @@ fn corefine_face(
         .ok_or(HypermeshError::CapacityOverflow {
             operation: "face arrangement point schedule",
         })?;
-    let mut point_ids = Vec::new();
-    point_ids
-        .try_reserve_exact(point_capacity)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face arrangement point schedule",
-        })?;
+    let mut point_ids = reserved(point_capacity, "face arrangement point schedule")?;
     point_ids.extend(boundary.iter().copied());
     point_ids.extend(work.contacts.iter().copied());
     for constraint in &authored {
@@ -3775,12 +3776,7 @@ fn corefine_face(
         projection_axes(projection_axis).ok_or(HypermeshError::SurfaceArrangementFailed {
             reason: "source face projection axis is invalid",
         })?;
-    let mut projected = Vec::new();
-    projected
-        .try_reserve_exact(point_ids.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face projected point schedule",
-        })?;
+    let mut projected = reserved(point_ids.len(), "face projected point schedule")?;
     for &point in &point_ids {
         let materialized =
             arena
@@ -3839,12 +3835,7 @@ fn corefine_face(
     let retained_line_query_floor = projected.len().saturating_sub(2);
     let mut retained_schedule =
         if retained_line_query_floor >= RETAINED_LINE_ORIENTATION_QUERY_THRESHOLD {
-            let mut lines = Vec::new();
-            lines.try_reserve_exact(authored.len()).map_err(|_| {
-                HypermeshError::CapacityOverflow {
-                    operation: "face retained line orientation schedule",
-                }
-            })?;
+            let mut lines = reserved(authored.len(), "face retained line orientation schedule")?;
             for constraint in &authored {
                 let endpoint_indices = projected_segment_indices(&projected, constraint.endpoints)?;
                 let segment = projected_segment_at(&projected, endpoint_indices)?;
@@ -3956,11 +3947,7 @@ fn corefine_face(
                 .binary_search_by_key(&point_id, |projected| projected.id)
                 .is_err()
             {
-                crossing_points
-                    .try_reserve(1)
-                    .map_err(|_| HypermeshError::CapacityOverflow {
-                        operation: "face crossing point schedule",
-                    })?;
+                reserve_more(&mut crossing_points, 1, "face crossing point schedule")?;
                 crossing_points.push(ProjectedFacePoint {
                     id: point_id,
                     point: project_point(&arena.points[point_id as usize], axes),
@@ -3968,11 +3955,11 @@ fn corefine_face(
             }
         }
     }
-    projected
-        .try_reserve(crossing_points.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face projected point schedule",
-        })?;
+    reserve_more(
+        &mut projected,
+        crossing_points.len(),
+        "face projected point schedule",
+    )?;
     projected.extend(crossing_points);
     projected.sort_unstable_by_key(|projected| projected.id);
     projected.dedup_by_key(|projected| projected.id);
@@ -3982,18 +3969,8 @@ fn corefine_face(
 
     // Line identities have served crossing construction by this point. CDT
     // consumes only the unique canonical endpoint pairs, kept sorted here.
-    let mut split_edges = Vec::new();
-    split_edges.try_reserve_exact(authored.len()).map_err(|_| {
-        HypermeshError::CapacityOverflow {
-            operation: "face split constraint schedule",
-        }
-    })?;
-    let mut on_segment = Vec::new();
-    on_segment.try_reserve_exact(projected.len()).map_err(|_| {
-        HypermeshError::CapacityOverflow {
-            operation: "face constraint point schedule",
-        }
-    })?;
+    let mut split_edges = reserved(authored.len(), "face split constraint schedule")?;
+    let mut on_segment = reserved(projected.len(), "face constraint point schedule")?;
     // Points on each authored line, decided or known by construction, for the
     // triangulation: constraints on one named line share one set.
     let mut collinear = FaceCollinearSets::default();
@@ -4077,27 +4054,17 @@ fn corefine_face(
     }
 
     point_ids.clear();
-    point_ids
-        .try_reserve_exact(projected.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face triangulation point IDs",
-        })?;
-    let mut points = Vec::new();
-    points
-        .try_reserve_exact(projected.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face triangulation points",
-        })?;
+    reserve_exact(
+        &mut point_ids,
+        projected.len(),
+        "face triangulation point IDs",
+    )?;
+    let mut points = reserved(projected.len(), "face triangulation points")?;
     for projected_point in projected {
         point_ids.push(projected_point.id);
         points.push(projected_point.point);
     }
-    let mut constraints = Vec::new();
-    constraints
-        .try_reserve_exact(split_edges.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face triangulation constraints",
-        })?;
+    let mut constraints = reserved(split_edges.len(), "face triangulation constraints")?;
     for edge in &split_edges {
         let from = point_ids.binary_search(&edge[0]).map_err(|_| {
             HypermeshError::SurfaceArrangementFailed {
@@ -4127,12 +4094,7 @@ fn corefine_face(
         }
     });
     let source_positive = source_projection_is_positive(decisions, &point_ids, &points, boundary)?;
-    let mut triangles = Vec::new();
-    triangles
-        .try_reserve_exact(outcome.value.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface arrangement face triangles",
-        })?;
+    let mut triangles = reserved(outcome.value.len(), "surface arrangement face triangles")?;
     for triangle in &outcome.value {
         let mut triangle = triangle.map(|vertex| point_ids[vertex]);
         // Hypertri's checked topology entry point returns only strictly
@@ -4158,12 +4120,14 @@ fn corefine_face(
     })
 }
 
+/// Fan a convex boundary from its first vertex in cyclic order. Fewer than three sites yield no triangle.
 fn triangulate_convex_boundary(boundary: &[u32]) -> Vec<[u32; 3]> {
     (1..boundary.len().saturating_sub(1))
         .map(|index| [boundary[0], boundary[index], boundary[index + 1]])
         .collect()
 }
 
+/// Find the first nonzero projected boundary turn and return its sign. An entirely flat fan is invalid.
 fn source_projection_is_positive(
     decisions: &DecisionContext,
     point_ids: &[u32],
@@ -4187,6 +4151,7 @@ fn source_projection_is_positive(
     })
 }
 
+/// Look up a boundary ID in sorted IDs and the parallel coordinate slice.
 fn triangulation_point<'point>(
     point_ids: &[u32],
     points: &'point [hypertri::ExactPoint],
@@ -4201,6 +4166,7 @@ fn triangulation_point<'point>(
         })
 }
 
+/// Find an arena ID in the sorted projected face table or return an arrangement error.
 fn projected_face_point(
     points: &[ProjectedFacePoint],
     id: u32,
@@ -4214,6 +4180,7 @@ fn projected_face_point(
         })
 }
 
+/// Resolve both source endpoint IDs to coordinates in the current sorted projection.
 fn projected_segment(
     points: &[ProjectedFacePoint],
     endpoints: [u32; 2],
@@ -4221,6 +4188,7 @@ fn projected_segment(
     projected_segment_at(points, projected_segment_indices(points, endpoints)?)
 }
 
+/// Find both positions of a constraint in the sorted projection before the crossing pass.
 fn projected_segment_indices(
     points: &[ProjectedFacePoint],
     endpoints: [u32; 2],
@@ -4235,6 +4203,7 @@ fn projected_segment_indices(
     Ok([point(endpoints[0])?, point(endpoints[1])?])
 }
 
+/// Borrow the two projected coordinates at previously resolved table indices.
 fn projected_segment_at(
     points: &[ProjectedFacePoint],
     indices: [usize; 2],
@@ -4249,22 +4218,24 @@ fn projected_segment_at(
     Ok([point(indices[0])?, point(indices[1])?])
 }
 
+/// Rebuild the per-point orientation inputs in current projection order after sorting or insertion.
 fn refresh_line_orientation_queries(
     points: &[ProjectedFacePoint],
     queries: &mut Vec<hyperlimit::Line2OrientationQuery>,
 ) -> HypermeshResult<()> {
     queries.clear();
-    queries
-        .try_reserve_exact(points.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "face retained point orientation schedule",
-        })?;
+    reserve_exact(
+        queries,
+        points.len(),
+        "face retained point orientation schedule",
+    )?;
     for point in points {
         queries.push(hyperlimit::line2_orientation_query(&point.point));
     }
     Ok(())
 }
 
+/// Borrow orientation inputs for both previously located endpoints, checking their table bounds.
 fn projected_line_queries_at(
     queries: &[hyperlimit::Line2OrientationQuery],
     indices: [usize; 2],

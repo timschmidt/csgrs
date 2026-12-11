@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh working-buffer reservations (2026-12-11)
+
+When handling mesh concatenation, surface compaction, Minkowski sums and
+projected face triangulation, match `ReservationFailed { operation, source }`
+for a refused vector with a representable requested length and inline byte
+size. The modeling category is `ResourceUnavailable`. Count and byte-size
+overflow still report `CapacityOverflow`, and an exceeded Minkowski option
+still reports `ResourceLimitExceeded`. A later retry can reuse the inputs.
+
 ## Collinear point fact storage (2026-12-11)
 
 Handle `hypertri::Error::CollinearLineCountOverflow` when a new line of

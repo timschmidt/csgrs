@@ -6,12 +6,70 @@ use std::fmt;
 /// Result alias used by fallible hypermesh APIs.
 pub type HypermeshResult<T> = Result<T, HypermeshError>;
 
-/// Reserve space for a counted operation before constructing any of its rows.
+/// Add an element count and require its inline bytes to fit the Vec isize bound.
+///
+/// Checked addition and multiplication distinguish overflow from a valid length;
+/// failures retain the caller's operation label. This neither reserves memory
+/// nor accounts for allocations owned by individual elements or later buffers.
+pub(crate) fn add_capacity<T>(
+    total: usize,
+    additional: usize,
+    operation: &'static str,
+) -> HypermeshResult<usize> {
+    total
+        .checked_add(additional)
+        .filter(|length| {
+            length
+                .checked_mul(std::mem::size_of::<T>())
+                .is_some_and(|bytes| bytes <= isize::MAX as usize)
+        })
+        .ok_or(HypermeshError::CapacityOverflow { operation })
+}
+
+/// Recover the native distinction after a vector refuses to grow. An impossible
+/// requested length or inline byte size has a count error; an addressable
+/// request retains the collection's original reservation diagnostic.
+#[cold]
+fn reservation_error<T>(
+    values: &[T],
+    additional: usize,
+    operation: &'static str,
+    source: std::collections::TryReserveError,
+) -> HypermeshError {
+    match add_capacity::<T>(values.len(), additional, operation) {
+        Err(error) => error,
+        Ok(_) => HypermeshError::ReservationFailed { operation, source },
+    }
+}
+
+/// Request amortized growth for additional rows, preserving the existing contents on refusal.
+pub(crate) fn reserve_more<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    operation: &'static str,
+) -> HypermeshResult<()> {
+    values
+        .try_reserve(additional)
+        .map_err(|source| reservation_error(values, additional, operation, source))
+}
+
+/// Request room for additional rows without asking for speculative growth.
+/// A refused allocation leaves the vector and its initialized rows usable.
+pub(crate) fn reserve_exact<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    operation: &'static str,
+) -> HypermeshResult<()> {
+    values
+        .try_reserve_exact(additional)
+        .map_err(|source| reservation_error(values, additional, operation, source))
+}
+
+/// Start an empty vector with room for the counted rows. Nested allocations
+/// owned by individual rows are outside this reservation.
 pub(crate) fn reserved<T>(count: usize, operation: &'static str) -> HypermeshResult<Vec<T>> {
     let mut values = Vec::new();
-    values
-        .try_reserve_exact(count)
-        .map_err(|_| HypermeshError::CapacityOverflow { operation })?;
+    reserve_exact(&mut values, count, operation)?;
     Ok(values)
 }
 
@@ -293,5 +351,33 @@ impl Error for HypermeshError {
             Self::ReservationFailed { source, .. } => Some(source),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+/// Addressable element counts, inline byte limits and retry behavior for mesh buffers.
+mod tests {
+    use super::*;
+
+    /// Count and byte overflow in either growth mode must preserve initialized rows.
+    /// Zero-sized rows require only a representable count.
+    #[test]
+    fn checked_growth_preserves_rows_and_distinguishes_zero_sized_elements() {
+        for grow in [reserve_more::<u32>, reserve_exact::<u32>] {
+            let mut values = vec![37];
+            for additional in [usize::MAX, isize::MAX as usize / size_of::<u32>()] {
+                assert_eq!(
+                    grow(&mut values, additional, "test rows"),
+                    Err(HypermeshError::CapacityOverflow {
+                        operation: "test rows"
+                    })
+                );
+                assert_eq!(values, [37]);
+            }
+            grow(&mut values, 1, "test rows").unwrap();
+            values.push(5);
+            assert_eq!(values, [37, 5]);
+        }
+        assert!(reserved::<()>(usize::MAX, "empty rows").unwrap().is_empty());
     }
 }

@@ -50870,14 +50870,69 @@ modeling storage cases, and the C ABI status mapping. No performance
 measurement was made. Of 3,150 tracked Rust paths, 1,289 still lack an
 exact ledger reference.
 
+## Hypermesh vector reservations and projected face buffers (2026-12-11)
+
+At `684f8e8db`, refusing a representable buffer in the public tetrahedron
+fixture yielded `CapacityOverflow`. The regression in `tests/storage_failures.rs`
+refuses the first buffer in convex certification, the stored-point Minkowski hull
+and mesh concatenation. It checks the operation, modeling category, original
+reservation cause and successful retry on the same geometry (P6, P35).
+
+Reviewed `crates/hypermesh/src/error.rs`, `crates/hypermesh/src/minkowski.rs`
+and `crates/hypermesh/tests/minkowski.rs`. The existing inline-byte check
+from `crates/hypermesh/src/mesh/concatenation.rs` classifies refused exact
+and amortized vector growth by required element count and byte size. A
+representable request retains its collection error. Overflow of a Cartesian
+product precedes the point limit and vertex reservation. Zero-sized elements
+need only a representable count. On wasm32, a square pair count that fits in
+`usize` still exceeds the signed byte bound for the vertex buffer. The test
+reaches this limit with modest operand slices.
+
+Traced surface compaction, projected crossings, protected segments, point
+queries and triangle publication in `crates/hypermesh/src/mesh.rs` and
+`crates/hypermesh/src/surface_arrangement.rs`. Reviewed the split-cell
+buffers and the use of source winding and inherited construction evidence
+after Boolean accumulation. The checked reservations leave other allocations
+in scalar arithmetic, hull construction and mesh publication outside their
+contract. No work or memory bound was measured.
+
+Reviewed the 512-bit value-only wrappers in
+`crates/hypermesh/tests/common/mod.rs`. No tracked integration target
+imports this module. An isolated build exposed an unused import that the
+ordinary test suite missed. These wrappers discard successful receipts.
+In a separate executable using the public `ExactPointBvh`, build on a
+single point at x=1, change its x coordinate in place to −1, then query the
+positive side of x=0 with the same slice under strict policy. The callback
+received index 0 with a certified receipt. The length guard accepts the
+mutated slice and the positive root box bypasses point classification.
+This separate correctness finding remains open.
+
+All-feature private Rustdoc JSON attributes 73 named records to the error
+module and 21 to the Minkowski module. All authored records in these counts
+have attached prose. The five records without their own prose are derived
+formatting, clone and equality methods. Native checks passed for 222
+Hypermesh library tests, 33 Boolean, Minkowski and output-reduction tests,
+and 13 modeling Minkowski and storage tests, including the full example.
+The workspace WASI test build stopped in the development dependency
+`wait-timeout`. An isolated manifest compiled the same error and Minkowski
+test sources against the workspace libraries and ran all six tests on
+wasm32-wasip1. Both private documentation builds, the focused Clippy targets,
+workspace formatting and 18 audit-script tests passed. The inventory finds
+1,285 of 3,150 tracked Rust paths still lacking an exact ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.
-Check how triangulation errors carry lower-level refinement reasons. Follow
-the remaining Hypermesh reservation sites outside the face collinearity tables,
-including the shared exact-size reservation helper and the projected face
-buffers, where capacity errors can still discard a reservation cause.
+Fix stale spatial bounds in the public point BVH. On the strict half-space
+fixture recorded above, rebuilding or reclassifying is required after point
+coordinates change. Exercise reversed signs, both oriented-plane queries,
+unchanged data, allocation reuse and policy changes after a qualified build.
+Trace the corresponding build receipts and source binding for polygon queries.
+Check how triangulation errors carry lower-level refinement reasons. Continue
+the reservation audit at the arena, point interner, pairwise intersection,
+surface reduction and Boolean output buffers. Some sites still discard the
+native reservation failure.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

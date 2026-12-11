@@ -206,3 +206,20 @@ fn invalid_sum_boundaries_identify_the_failing_operand() {
         }
     }
 }
+
+/// On wasm32 a modest pair of point buffers can have an addressable pair
+/// count whose Point3 array exceeds Vec's signed byte limit.
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn addressable_pair_count_can_still_exceed_the_vertex_buffer_byte_limit() {
+    let context = MeshContext::new(PredicatePolicy::STRICT);
+    let side = 1 + ((isize::MAX as usize) / size_of::<Point3>()).isqrt();
+    let points = vec![Point3::origin(); side];
+    assert!(side.checked_mul(side).is_some());
+    assert_eq!(
+        minkowski_hull(&context, &points, &points).unwrap_err(),
+        HypermeshError::CapacityOverflow {
+            operation: "Minkowski vertex sums"
+        }
+    );
+}

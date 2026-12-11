@@ -1,5 +1,5 @@
-//! Modeling categories and cause chains for projection and triangulation failures.
-//! One-shot allocation refusals exercise both collinear membership reservations.
+//! Modeling categories and cause chains for projection, triangulation and mesh storage failures.
+//! One-shot allocation refusals exercise public operations before retry on the same inputs.
 
 use csgrs::errors::{ValidationError, ValidationErrorKind};
 use hypercurve::{CurveError, UncertaintyReason};
@@ -61,16 +61,16 @@ thread_local! {
     static REFUSE_NEXT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// System allocator with a single thread-local refusal for the collinear fact fixture.
-struct FactAllocator;
+/// System allocator with a single thread-local refusal for checked reservation fixtures.
+struct RefusingAllocator;
 
 /// Limit the injected failure to this integration test executable.
 #[global_allocator]
-static ALLOCATOR: FactAllocator = FactAllocator;
+static ALLOCATOR: RefusingAllocator = RefusingAllocator;
 
 // SAFETY: A refused request returns null. All successful allocations and
 // deallocations use System with the caller's original layout.
-unsafe impl GlobalAlloc for FactAllocator {
+unsafe impl GlobalAlloc for RefusingAllocator {
     /// Consume the armed refusal or delegate the request to the system allocator.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if REFUSE_NEXT
@@ -145,4 +145,67 @@ fn collinear_reservations_preserve_the_cause_and_retry() {
     }
     triangles.sort_unstable();
     assert_eq!(triangles, [[0, 1, 3], [1, 2, 3]]);
+}
+
+/// Refuse addressable storage at three public mesh entry points. The unchanged
+/// tetrahedron must still certify, translate by zero and concatenate on retry.
+#[test]
+fn addressable_mesh_reservations_keep_the_operation_and_retry() {
+    use hypermesh::{
+        MeshContext, Point3, PredicatePolicy, Triangle, TriangleMesh, certify_convex_mesh,
+    };
+
+    let positions = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+        .map(|(x, y, z)| Point3::new(x.into(), y.into(), z.into()));
+    let triangles =
+        [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]].map(|[a, b, c]| Triangle::new(a, b, c));
+    let tetrahedron = TriangleMesh::new(positions.to_vec(), triangles.to_vec());
+    let zero = TriangleMesh::new(vec![Point3::origin()], vec![]);
+    let context = MeshContext::new(PredicatePolicy::STRICT);
+
+    REFUSE_NEXT.set(true);
+    let compact = certify_convex_mesh(&context, tetrahedron.as_ref()).unwrap_err();
+    REFUSE_NEXT.set(true);
+    let hull = csgrs::solid::minkowski_hull(&tetrahedron, &zero).unwrap_err();
+    REFUSE_NEXT.set(true);
+    let joined =
+        TriangleMesh::try_concatenate(std::slice::from_ref(&tetrahedron)).unwrap_err();
+    for (error, stage) in [
+        (ValidationError::from(compact), "surface position indices"),
+        (hull, "Minkowski vertex sums"),
+        (
+            ValidationError::from(joined),
+            "mesh concatenation position reservation",
+        ),
+    ] {
+        assert_eq!(
+            error.kind(),
+            ValidationErrorKind::ResourceUnavailable,
+            "{stage}: {error}"
+        );
+        let ValidationError::Mesh(hypermesh::HypermeshError::ReservationFailed {
+            operation,
+            ..
+        }) = &error
+        else {
+            panic!("missing mesh reservation: {error}");
+        };
+        assert_eq!(*operation, stage);
+        assert!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+    }
+    certify_convex_mesh(&context, tetrahedron.as_ref()).unwrap();
+    let hull = csgrs::solid::minkowski_hull(&tetrahedron, &zero).unwrap();
+    hull.validate_closed_pwn(&context).unwrap();
+    assert_eq!(hull.positions.len(), 4);
+    assert_eq!(hull.triangles.len(), 4);
+    assert!(positions.iter().all(|p| hull.positions.contains(p)));
+    let joined = TriangleMesh::try_concatenate(std::slice::from_ref(&tetrahedron)).unwrap();
+    assert_eq!(&*joined.positions, &positions[..]);
+    assert_eq!(&*joined.triangles, &triangles[..]);
 }

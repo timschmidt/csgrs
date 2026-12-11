@@ -98,8 +98,8 @@ finite region projections, and curve-to-solid operations.
   Nonnegative zero-size planar primitives also succeed as canonical empty
   regions; an empty or malformed polygon ring fails. Resolution and companion
   dimensions are validated before a zero-size shortcut.
-- Native diagnostics for unavailable curve storage and failed collinear
-  membership reservations report `RESOURCE_UNAVAILABLE` (11).
+- Native diagnostics for unavailable curve storage and addressable mesh buffers
+  that could not be reserved, including projected face and Minkowski buffers, report `RESOURCE_UNAVAILABLE` (11).
   `RESOURCE_EXHAUSTED` (6) includes count overflows, configured limits,
   cancellation and some other allocation failures. A failed construction
   leaves the output slot untouched.
