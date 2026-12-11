@@ -150,7 +150,8 @@ pub enum AlgebraicRootArithmeticOp {
 /// Arithmetic status for represented algebraic roots.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AlgebraicRootArithmeticStatus {
-    /// The operation was computed exactly from rational witnesses.
+    /// The scalar result has a stored rational payload. It may also follow
+    /// from an exact identity between interval-selected operands.
     ComputedExactRationalWitness,
     /// The operation produced a general exact [`Real`] witness without a
     /// stored rational payload.
@@ -158,10 +159,10 @@ pub enum AlgebraicRootArithmeticStatus {
     /// The operation produced an exact representation. Structural negation transports
     /// the source selection and does not independently certify its declared root count.
     ComputedRepresentation,
-    /// One or both inputs were invalid.
+    /// A required operand was missing, or source or image validation failed.
     InvalidEvidence,
-    /// The operation needs non-rational algebraic-number arithmetic that this
-    /// exact witness package intentionally does not claim.
+    /// The chosen image constructor cannot use the supplied scalar representation.
+    /// Other arithmetic paths can accept nonrational coefficients or witnesses.
     NonRationalInput,
     /// Source replay, a scalar predicate or a bounded image construction did
     /// not produce a value. This includes a divisor that could not be proved
@@ -169,6 +170,8 @@ pub enum AlgebraicRootArithmeticStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
+    /// Division is undefined because the selected denominator is exactly zero.
+    CertifiedZeroDenominator,
 }
 
 /// Report for a narrow exact arithmetic operation on represented roots.
@@ -178,10 +181,10 @@ pub struct AlgebraicRootArithmeticReport {
     pub operation: AlgebraicRootArithmeticOp,
     /// Arithmetic status.
     pub status: AlgebraicRootArithmeticStatus,
-    /// Exact result when the operation is supported.
+    /// The scalar value for either computed-witness status.
     pub exact_result: Option<Real>,
-    /// Exact represented result when the operation preserves algebraic-root
-    /// evidence but does not collapse to a rational witness.
+    /// The selected image for `ComputedRepresentation`. A failed image
+    /// construction may retain its rejected payload here for diagnosis.
     pub result_representation: Option<AlgebraicRootRepresentation>,
     /// Compact diagnostic reason.
     pub message: Option<String>,
@@ -1045,7 +1048,8 @@ pub fn compare_algebraic_root_representations_by_difference(
                 ),
             }
         }
-        AlgebraicRootArithmeticStatus::InvalidEvidence => algebraic_comparison_report(
+        AlgebraicRootArithmeticStatus::InvalidEvidence
+        | AlgebraicRootArithmeticStatus::CertifiedZeroDenominator => algebraic_comparison_report(
             AlgebraicRootComparisonStatus::InvalidEvidence,
             None,
             difference.message.clone(),
@@ -1279,25 +1283,21 @@ pub(super) fn admitted_exact_point_is_represented_root(
 /// Compute exact arithmetic for represented roots under an explicit predicate
 /// policy.
 ///
-/// This is deliberately a witness arithmetic package, not a full algebraic
-/// number field. When both required inputs carry exact point witnesses, the
-/// result is computed exactly in [`Real`]: rational results use the dedicated
-/// rational-witness status, while non-rational results use the exact-`Real`
-/// witness status. When exactly one binary operand is an exact point,
-/// add/subtract/multiply/divide by that scalar is lowered to exact affine or
-/// linear-fractional construction. Negation substitutes `-x` in the defining
-/// polynomial. For a proper isolator with a root at either endpoint, it
-/// replays and refines the owned selection before exchanging the bounds.
-/// With root-free endpoints the substitution preserves the original root
-/// count, even if the caller supplied an incorrect count.
-/// Independent represented roots use the bounded resultant construction when
-/// supported. These operations transform retained algebraic evidence rather
-/// than sampling approximations. Direct identity and point paths replay stored
-/// source evidence under `STRICT`, as does endpoint ownership for negation.
-/// Unresolved replay yields [`AlgebraicRootArithmeticStatus::Undecided`].
-/// Scalar zero tests and construction decisions use the certified stages of the chosen policy. Unsupported algebraic arithmetic
-/// remains explicit. This follows the exact-object rule from the
-/// exact-geometric-computation model.
+/// Binary operations require a right operand. Pass `None` for unary negation.
+/// Two stored point witnesses can supply a scalar result. One stored witness
+/// can act as a scalar in an affine or linear-fractional map. For two matching
+/// selections, identities and the defining polynomial can avoid a binary
+/// resultant. Independent interval selections use the bounded binary image
+/// constructor. Negation reflects the selected root and preserves endpoint
+/// ownership. Interval-only inputs rely on upstream one-root isolation.
+///
+/// Division distinguishes a proved zero denominator from an unresolved
+/// domain. The identities `0/α = 0` and `α/α = 1` require only a proof that
+/// α is nonzero. General quotients may still require bounds excluding zero.
+///
+/// Input replay and construction use certified predicates under both
+/// policies. Check the status before reading either payload. Exhaustion of
+/// the enclosing work scope suppresses both scalar and represented output.
 pub fn arithmetic_algebraic_root_representations(
     left: &AlgebraicRootRepresentation,
     right: Option<&AlgebraicRootRepresentation>,
@@ -1606,10 +1606,18 @@ fn arithmetic_with_exact_point_operands(
                 AlgebraicRootArithmeticOp::Divide => {
                     match left_value.clone() / right_value.clone() {
                         Ok(quotient) => quotient,
+                        Err(hyperreal::Problem::DivideByZero) => {
+                            return Some(zero_denominator_report());
+                        }
                         Err(_) => {
                             let Some(reciprocal) =
                                 crate::policy_division::reciprocal_with_policy(right_value, policy)
                             else {
+                                if algebraic_value_sign(right_value, policy)
+                                    == Some(Ordering::Equal)
+                                {
+                                    return Some(zero_denominator_report());
+                                }
                                 return Some(algebraic_arithmetic_report(
                                     operation,
                                     AlgebraicRootArithmeticStatus::Undecided,
@@ -1627,6 +1635,18 @@ fn arithmetic_with_exact_point_operands(
         }
     };
     Some(exact_point_arithmetic_report(operation, result))
+}
+
+/// Report a certified pole after operand admission. The enclosing work scope
+/// can still supersede this result with exhaustion.
+fn zero_denominator_report() -> AlgebraicRootArithmeticReport {
+    algebraic_arithmetic_report(
+        AlgebraicRootArithmeticOp::Divide,
+        AlgebraicRootArithmeticStatus::CertifiedZeroDenominator,
+        None,
+        None,
+        Some("division by a selected zero root is undefined".to_owned()),
+    )
 }
 
 /// Return the exact scalar result with the status matching its rational or general real storage.
@@ -1826,13 +1846,7 @@ fn divide_by_exact_scalar_report(
         if let Some(report) = arithmetic_replay_failure(root, None, operation) {
             return report;
         }
-        return algebraic_arithmetic_report(
-            operation,
-            AlgebraicRootArithmeticStatus::Undecided,
-            None,
-            None,
-            Some("division by a zero exact point is not a constructed value".to_owned()),
-        );
+        return zero_denominator_report();
     }
     let Ok(scale) = crate::policy_division::reciprocal_after_certified_nonzero(scalar) else {
         return algebraic_arithmetic_report(
@@ -1861,6 +1875,12 @@ fn divide_exact_scalar_by_root_report(
     policy: PredicatePolicy,
 ) -> AlgebraicRootArithmeticReport {
     let Some(ordering) = algebraic_value_sign(scalar, policy) else {
+        if let Some(report) = arithmetic_replay_failure(root, None, operation) {
+            return report;
+        }
+        if admitted_root_is_zero(root, policy) == Some(true) {
+            return zero_denominator_report();
+        }
         return algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::Undecided,
@@ -1873,21 +1893,15 @@ fn divide_exact_scalar_by_root_report(
         if let Some(report) = arithmetic_replay_failure(root, None, operation) {
             return report;
         }
-        return match represented_root_sign_admitted(root, policy) {
-            Some(Ordering::Less | Ordering::Greater) => algebraic_arithmetic_report(
+        return match admitted_root_is_zero(root, policy) {
+            Some(false) => algebraic_arithmetic_report(
                 operation,
                 AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
                 Some(Real::zero()),
                 None,
                 None,
             ),
-            Some(Ordering::Equal) => algebraic_arithmetic_report(
-                operation,
-                AlgebraicRootArithmeticStatus::Undecided,
-                None,
-                None,
-                Some("zero divided by a represented zero root is undefined".to_owned()),
-            ),
+            Some(true) => zero_denominator_report(),
             None => algebraic_arithmetic_report(
                 operation,
                 AlgebraicRootArithmeticStatus::Undecided,
@@ -1897,16 +1911,47 @@ fn divide_exact_scalar_by_root_report(
             ),
         };
     }
-    mobius_transform_arithmetic_report(
+    let transform = transform_algebraic_root_mobius(
         root,
         Real::zero(),
         scalar.clone(),
         Real::one(),
         Real::zero(),
-        operation,
         policy,
-        "left exact point scalar divided by represented right root",
-    )
+    );
+    match transform.status {
+        AlgebraicRootMobiusTransformStatus::Transformed => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::ComputedRepresentation,
+            None,
+            transform.representation,
+            Some("left exact point scalar divided by represented right root".to_owned()),
+        ),
+        AlgebraicRootMobiusTransformStatus::InvalidEvidence
+        | AlgebraicRootMobiusTransformStatus::InvalidTransformedEvidence => {
+            algebraic_arithmetic_report(
+                operation,
+                AlgebraicRootArithmeticStatus::InvalidEvidence,
+                None,
+                transform.representation,
+                transform.message,
+            )
+        }
+        AlgebraicRootMobiusTransformStatus::DenominatorMayVanish
+            if admitted_root_is_zero(root, policy) == Some(true) =>
+        {
+            zero_denominator_report()
+        }
+        AlgebraicRootMobiusTransformStatus::NonInvertible
+        | AlgebraicRootMobiusTransformStatus::DenominatorMayVanish
+        | AlgebraicRootMobiusTransformStatus::Undecided => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::Undecided,
+            None,
+            transform.representation,
+            transform.message,
+        ),
+    }
 }
 
 /// Reduce two references to the same selected root α to a single-source
@@ -1957,19 +2002,21 @@ fn arithmetic_with_same_representation(
             if let Some(report) = arithmetic_replay_failure(left, None, operation) {
                 return Some(report);
             }
-            if !matches!(
-                represented_root_sign_admitted(left, policy),
-                Some(Ordering::Less | Ordering::Greater)
-            ) {
-                return Some(algebraic_arithmetic_report(
-                    operation,
-                    AlgebraicRootArithmeticStatus::Undecided,
-                    None,
-                    None,
-                    Some(
-                        "same represented root division requires nonzero root evidence".to_owned(),
-                    ),
-                ));
+            match admitted_root_is_zero(left, policy) {
+                Some(true) => return Some(zero_denominator_report()),
+                Some(false) => {}
+                None => {
+                    return Some(algebraic_arithmetic_report(
+                        operation,
+                        AlgebraicRootArithmeticStatus::Undecided,
+                        None,
+                        None,
+                        Some(
+                            "same represented root division requires nonzero root evidence"
+                                .to_owned(),
+                        ),
+                    ));
+                }
             }
             return Some(algebraic_arithmetic_report(
                 operation,
@@ -2142,6 +2189,11 @@ fn arithmetic_with_independent_representations(
             transform.representation,
             transform.message,
         ),
+        AlgebraicRootBinaryTransformStatus::DenominatorMayContainZero
+            if admitted_root_is_zero(right, policy) == Some(true) =>
+        {
+            zero_denominator_report()
+        }
         AlgebraicRootBinaryTransformStatus::UnsupportedOperation
         | AlgebraicRootBinaryTransformStatus::DenominatorMayContainZero
         | AlgebraicRootBinaryTransformStatus::UnsupportedDegree
@@ -2193,56 +2245,6 @@ fn affine_transform_arithmetic_report(
         }
         AlgebraicRootAffineTransformStatus::ZeroScale
         | AlgebraicRootAffineTransformStatus::Undecided => algebraic_arithmetic_report(
-            operation,
-            AlgebraicRootArithmeticStatus::Undecided,
-            None,
-            transform.representation,
-            transform.message,
-        ),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-/// Carry the linear-fractional construction and its domain or validation diagnostic into the arithmetic report.
-fn mobius_transform_arithmetic_report(
-    root: &AlgebraicRootRepresentation,
-    numerator_scale: Real,
-    numerator_offset: Real,
-    denominator_scale: Real,
-    denominator_offset: Real,
-    operation: AlgebraicRootArithmeticOp,
-    policy: PredicatePolicy,
-    success_message: &str,
-) -> AlgebraicRootArithmeticReport {
-    let transform = transform_algebraic_root_mobius(
-        root,
-        numerator_scale,
-        numerator_offset,
-        denominator_scale,
-        denominator_offset,
-        policy,
-    );
-    match transform.status {
-        AlgebraicRootMobiusTransformStatus::Transformed => algebraic_arithmetic_report(
-            operation,
-            AlgebraicRootArithmeticStatus::ComputedRepresentation,
-            None,
-            transform.representation,
-            Some(success_message.to_owned()),
-        ),
-        AlgebraicRootMobiusTransformStatus::InvalidEvidence
-        | AlgebraicRootMobiusTransformStatus::InvalidTransformedEvidence => {
-            algebraic_arithmetic_report(
-                operation,
-                AlgebraicRootArithmeticStatus::InvalidEvidence,
-                None,
-                transform.representation,
-                transform.message,
-            )
-        }
-        AlgebraicRootMobiusTransformStatus::NonInvertible
-        | AlgebraicRootMobiusTransformStatus::DenominatorMayVanish
-        | AlgebraicRootMobiusTransformStatus::Undecided => algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::Undecided,
             None,
@@ -4043,6 +4045,24 @@ pub fn represented_root_sign(
         return None;
     }
     represented_root_sign_admitted(root, policy)
+}
+
+/// Test zero for an admitted root. When bounds cannot determine a sign,
+/// a nonzero constant coefficient still excludes zero from every root.
+fn admitted_root_is_zero(
+    root: &AlgebraicRootRepresentation,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    if let Some(sign) = represented_root_sign_admitted(root, policy) {
+        return Some(sign == Ordering::Equal);
+    }
+    let constant = root.polynomial_coefficients.first()?;
+    let nonzero = constant.zero_status() == hyperreal::ZeroKnowledge::NonZero
+        || matches!(
+            algebraic_value_sign(constant, policy.certified_only()),
+            Some(Ordering::Less | Ordering::Greater)
+        );
+    nonzero.then_some(false)
 }
 
 /// Determine the sign from an admitted point, half-open bounds or the constant term.

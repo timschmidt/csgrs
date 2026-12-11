@@ -110,6 +110,16 @@ The current rows require `Transformed` and an image on every measured call.
 The added `repeated_unwitnessed_point` row selects 4 from (x − 4)⁶ using
 coincident bounds and constructs its negative square root.
 
+## Arithmetic on selected roots
+
+Of the eleven historical arithmetic rows, four produce rational scalar
+values, two produce exact scalars in general `Real` storage, and five
+return represented images. The measured calls now check the status and
+which result field carries the value. Two additional division rows
+exercise a nonzero selected root of x² + x − 1 and the zero root of x,
+both with bounds (−1, 1]. Self-division returns one in the first case.
+Zero divided by the second root returns `CertifiedZeroDenominator`.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

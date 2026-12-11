@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Division by a selected zero root (2026-12-10)
+
+Callers matching `AlgebraicRootArithmeticStatus` exhaustively must handle
+`CertifiedZeroDenominator`. Division now reports that status when it proves
+the selected divisor equals zero. Both result fields are empty. An unresolved
+domain can still return `Undecided`. An interval spanning zero can select
+a nonzero root. The identities `0/α` and `α/α` can now return exact zero
+and one when the defining polynomial excludes zero from all its roots.
+
+Hypercurve calls the arithmetic constructor once under either policy. If
+a difference interval contains multiple conjugates, `APPROXIMATE_512`
+can now return `Undecided` within the same one-promotion budget as `STRICT`.
+
 ## Resource refusals while locating finite chord parameters (2026-12-10)
 
 Clipping a point of known support incidence to a finite chord can return

@@ -592,37 +592,16 @@ pub(crate) fn compare_algebraic_representations_with_policy(
     ordering
 }
 
-/// Constructs represented-root arithmetic through a strict-first policy
-/// adapter and records the terminal when only `APPROXIMATE_512` succeeds.
+/// Construct one exact arithmetic result using the active curve policy.
+/// Hypersolve restricts construction to certified predicates under either
+/// policy. An undecided image can already have consumed a promotion.
 pub(crate) fn arithmetic_algebraic_representations_with_policy(
     left: &AlgebraicRootRepresentation,
     right: Option<&AlgebraicRootRepresentation>,
     operation: AlgebraicRootArithmeticOp,
     policy: &CurveContext,
 ) -> AlgebraicRootArithmeticReport {
-    let strict = arithmetic_algebraic_root_representations(
-        left,
-        right,
-        operation,
-        hypersolve::PredicatePolicy::STRICT,
-    );
-    if algebraic_arithmetic_succeeded(&strict.status)
-        || strict.status == AlgebraicRootArithmeticStatus::NonRationalInput
-        || strict.status == AlgebraicRootArithmeticStatus::BudgetExhausted
-        || !policy.permits_approximate_512()
-    {
-        return strict;
-    }
-    let approximate = arithmetic_algebraic_root_representations(
-        left,
-        right,
-        operation,
-        hypersolve::PredicatePolicy::APPROXIMATE_512,
-    );
-    if algebraic_arithmetic_succeeded(&approximate.status) {
-        policy.observe_approximate_512();
-    }
-    approximate
+    arithmetic_algebraic_root_representations(left, right, operation, policy.predicate_policy())
 }
 
 /// Accept any arithmetic status carrying an exact point witness or a constructed root

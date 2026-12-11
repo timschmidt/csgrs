@@ -47360,12 +47360,73 @@ and one named re-export. The inspection copy retaining all seven exact-value
 tests had prose on eight declarations. Workspace formatting, diff whitespace
 and all eighteen inventory-tool tests passed.
 
+### Represented-root arithmetic and division domains
+
+On `e5775399f`, x² + x − 1 and x² − x − 1 each selected a nonzero
+root in (−1, 1]. The shared test oracle counts one distinct root in
+each interval. Their constant terms exclude zero, independently of which
+side of zero contains the selection. The Hypersolve arithmetic dispatcher
+returned `Undecided` for both 0/α and α/α on the first failing fixture.
+It also returned `Undecided` for the witnessed pole 1/0.
+
+Arithmetic now uses a nonzero constant coefficient as additional evidence
+when the selected root's sign is unresolved (P6, P11, P19). Both quotient
+identities return exact rational witnesses. Division by a proved zero
+returns `CertifiedZeroDenominator` with no value. This status reaches the
+rational-image consumer and is documented in the migration guide for
+exhaustive matches. An independent general quotient may still need an
+interval excluding zero to construct its image. The public arithmetic
+report docs identify the two successful payload forms and the possible
+rejected image retained on construction failure.
+
+The domain tests cover both signs, stored points, mixed and independent
+operands, self-division, the zero root of x(x + 1) in (−1, 1], and an
+unresolved divisor of size 2⁻²⁰⁴⁸. They check invalid source replay,
+an exhausted scope and a fresh zero-work retry under both policies. The
+ordinary sign query retains its existing contract for straddling intervals.
+
+The Hypercurve adapter reproduced a second failure with √2 − √3 and both
+source intervals (1, 2]. One promotion correctly left the selection open
+because the difference interval contains two conjugates. Under the
+approximate policy the adapter repeated the certified construction and
+exhausted a one-promotion budget. It now invokes Hypersolve once. The
+regression checks one charged promotion, an undecided report with no value
+and a certified receipt under both curve policies (P8, P9, P20).
+
+Replayed the eleven historical arithmetic benchmarks against the preceding
+and updated source. All 22 reports, payload forms and arithmetic dispatch
+snapshots matched under the two policies. Four fixtures produced rational
+scalars, two produced general exact scalars and five produced represented
+images. All eleven now check their expected status and payload during
+timing. Two additional rows exercise straddling self-division and a proved
+pole. All 427 certification rows passed test mode. Thirteen arithmetic
+rows completed short optimized measurements. The runs overlapped local
+builds and compared two post-change binaries. They provide no throughput
+comparison with the preceding revision.
+
+The 700 Hypersolve library tests with dispatch tracing, 102 integration
+tests and 40 downstream Hypercurve tests passed. All twelve algebraic
+value evidence tests passed on WASI Preview 1. The hidden-item inventory
+found prose on 237 declarations in `algebraic.rs`, 112 in
+`algebraic_rational_image.rs`, 173 in `bezier_algebraic_image.rs` and
+all four explicit trait implementation members across those files.
+It counted 103 derived members separately. The certification benchmark
+and support modules had prose on 127 declarations and one named re-export.
+The test inspection copy and its support modules had prose on 81
+declarations and 15 explicit trait members. The Hypercurve budget fixture
+was read and executed in its unit-test configuration. All fourteen atlas
+example tests passed with its declared features enabled. Private Rustdoc
+and Clippy passed with warnings denied. Workspace formatting, diff
+whitespace and all eighteen inventory-tool tests passed.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
-represented-root arithmetic workloads. Reconcile
-their expected success or refusal with the actual reports before admitting
-measurements.
+represented-root polynomial and rational evaluation workloads. Check each
+expected success or refusal against the report before timing it. Trace the
+separate Hypercurve represented-root comparison adapter's retry, resource
+use and certainty receipts, including its direct point and incidence paths.
+Check how retained tangent arithmetic uses a failed intermediate image.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

@@ -26,10 +26,10 @@ use hypersolve::{
     AlgebraicFiberRationalReductionStatus, AlgebraicFiberRootCountStatus,
     AlgebraicFiberRootIsolationConfig, AlgebraicFiberRootIsolationStatus,
     AlgebraicRootAffineTransformReport, AlgebraicRootAffineTransformStatus,
-    AlgebraicRootArithmeticOp, AlgebraicRootArithmeticStatus, AlgebraicRootComparisonReport,
-    AlgebraicRootComparisonStatus, AlgebraicRootMobiusTransformReport,
-    AlgebraicRootMobiusTransformStatus, AlgebraicRootRationalMap,
-    AlgebraicRootRefinementComparisonConfig, AlgebraicRootRepresentation,
+    AlgebraicRootArithmeticOp, AlgebraicRootArithmeticReport, AlgebraicRootArithmeticStatus,
+    AlgebraicRootComparisonReport, AlgebraicRootComparisonStatus,
+    AlgebraicRootMobiusTransformReport, AlgebraicRootMobiusTransformStatus,
+    AlgebraicRootRationalMap, AlgebraicRootRefinementComparisonConfig, AlgebraicRootRepresentation,
     AlgebraicRootSquareRootReport, AlgebraicRootSquareRootStatus, AlgebraicRootValidationReport,
     AlgebraicRootValidationStatus, BatchPredicateScheduleConfig, BivariatePolynomial,
     BsplineKnotSpanSubstitutionConfig, Constraint, CurveIntersectionResultantConfig,
@@ -134,6 +134,32 @@ fn assert_root_order(
 ) {
     assert_eq!(report.status, status);
     assert_eq!(report.ordering, order);
+}
+
+/// Check which output the selected arithmetic path publishes. A certified
+/// pole carries a domain status and neither kind of result.
+fn checked_root_arithmetic(
+    left: &AlgebraicRootRepresentation,
+    right: Option<&AlgebraicRootRepresentation>,
+    operation: AlgebraicRootArithmeticOp,
+    policy: hyperlimit::PredicatePolicy,
+    expected: AlgebraicRootArithmeticStatus,
+) -> AlgebraicRootArithmeticReport {
+    let report = arithmetic_algebraic_root_representations(left, right, operation, policy);
+    assert_eq!(report.status, expected);
+    assert_eq!(
+        report.exact_result.is_some(),
+        matches!(
+            expected,
+            AlgebraicRootArithmeticStatus::ComputedExactRationalWitness
+                | AlgebraicRootArithmeticStatus::ComputedExactRealWitness
+        )
+    );
+    assert_eq!(
+        report.result_representation.is_some(),
+        expected == AlgebraicRootArithmeticStatus::ComputedRepresentation
+    );
+    report
 }
 
 /// Time an invertible affine map and require the completed root image.
@@ -6624,11 +6650,12 @@ fn certification(c: &mut Criterion) {
     }
     c.bench_function("arithmetic_algebraic_root_representations", |b| {
         b.iter(|| {
-            arithmetic_algebraic_root_representations(
+            checked_root_arithmetic(
                 &rational_two,
                 Some(&rational_three),
                 AlgebraicRootArithmeticOp::Multiply,
                 hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
             )
         })
     });
@@ -6636,11 +6663,12 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations_mixed_scalar",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &sqrt_two,
                     Some(&rational_three),
                     AlgebraicRootArithmeticOp::Add,
                     hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    AlgebraicRootArithmeticStatus::ComputedRepresentation,
                 )
             })
         },
@@ -6649,11 +6677,12 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/same_root_multiply",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &sqrt_two,
                     Some(&sqrt_two),
                     AlgebraicRootArithmeticOp::Multiply,
                     hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
                 )
             })
         },
@@ -6662,11 +6691,12 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/same_root_add",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &sqrt_two,
                     Some(&sqrt_two),
                     AlgebraicRootArithmeticOp::Add,
                     hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    AlgebraicRootArithmeticStatus::ComputedRepresentation,
                 )
             })
         },
@@ -6675,22 +6705,24 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/same_quadratic_affine_square",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &affine_square_root,
                     Some(&affine_square_root),
                     AlgebraicRootArithmeticOp::Multiply,
                     hyperlimit::PredicatePolicy::STRICT,
+                    AlgebraicRootArithmeticStatus::ComputedRepresentation,
                 )
             })
         },
     );
     c.bench_function("arithmetic_algebraic_root_representations/negate", |b| {
         b.iter(|| {
-            arithmetic_algebraic_root_representations(
+            checked_root_arithmetic(
                 &sqrt_two,
                 None,
                 AlgebraicRootArithmeticOp::Negate,
                 hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                AlgebraicRootArithmeticStatus::ComputedRepresentation,
             )
         })
     });
@@ -6698,11 +6730,12 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/zero_dividend",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &rational_zero,
                     Some(&sqrt_two),
                     AlgebraicRootArithmeticOp::Divide,
                     hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
                 )
             })
         },
@@ -6711,11 +6744,12 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/same_root_touching_zero_divide",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &touching_zero_one,
                     Some(&touching_zero_one),
                     AlgebraicRootArithmeticOp::Divide,
                     hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
                 )
             })
         },
@@ -6724,11 +6758,12 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/exact_real_points",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &exact_sqrt_two_point,
                     Some(&exact_pi_point),
                     AlgebraicRootArithmeticOp::Add,
                     hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    AlgebraicRootArithmeticStatus::ComputedExactRealWitness,
                 )
             })
         },
@@ -6737,11 +6772,12 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/mixed_exact_real_scalar",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &sqrt_two,
                     Some(&exact_pi_point),
                     AlgebraicRootArithmeticOp::Add,
                     hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    AlgebraicRootArithmeticStatus::ComputedRepresentation,
                 )
             })
         },
@@ -6750,11 +6786,53 @@ fn certification(c: &mut Criterion) {
         "arithmetic_algebraic_root_representations/exact_normal_point_divide",
         |b| {
             b.iter(|| {
-                arithmetic_algebraic_root_representations(
+                checked_root_arithmetic(
                     &rational_two,
                     Some(&exact_normal_point),
                     AlgebraicRootArithmeticOp::Divide,
                     hyperlimit::PredicatePolicy::STRICT,
+                    AlgebraicRootArithmeticStatus::ComputedExactRealWitness,
+                )
+            })
+        },
+    );
+    let crossing_nonzero = AlgebraicRootRepresentation {
+        polynomial_coefficients: vec![r(-1), Real::one(), Real::one()],
+        interval: IsolatedRootInterval {
+            lower: r(-1),
+            upper: Real::one(),
+            ..sqrt_two.interval.clone()
+        },
+        ..sqrt_two.clone()
+    };
+    let crossing_zero = AlgebraicRootRepresentation {
+        polynomial_coefficients: vec![Real::zero(), Real::one()],
+        ..crossing_nonzero.clone()
+    };
+    c.bench_function(
+        "arithmetic_algebraic_root_representations/same_root_straddling_divide",
+        |b| {
+            b.iter(|| {
+                checked_root_arithmetic(
+                    &crossing_nonzero,
+                    Some(&crossing_nonzero),
+                    AlgebraicRootArithmeticOp::Divide,
+                    hyperlimit::PredicatePolicy::STRICT,
+                    AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
+                )
+            })
+        },
+    );
+    c.bench_function(
+        "arithmetic_algebraic_root_representations/selected_zero_denominator",
+        |b| {
+            b.iter(|| {
+                checked_root_arithmetic(
+                    &rational_zero,
+                    Some(&crossing_zero),
+                    AlgebraicRootArithmeticOp::Divide,
+                    hyperlimit::PredicatePolicy::STRICT,
+                    AlgebraicRootArithmeticStatus::CertifiedZeroDenominator,
                 )
             })
         },

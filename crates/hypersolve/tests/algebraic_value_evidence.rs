@@ -346,3 +346,131 @@ fn retained_census_respects_witnessed_and_partitioned_endpoints() {
         );
     }
 }
+
+/// A nonzero constant term excludes zero from every root of x²±x−1.
+/// The interval (−1, 1] selects one root in each case, with opposite signs.
+/// Both quotient identities need only the nonvanishing proof.
+#[test]
+fn quotient_identities_use_nonvanishing_without_ordering_the_root() {
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    for linear in [-1, 1] {
+        let root = represented_roots::root(&[-1, linear, 1], (-1).into(), 1.into());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for (left, expected) in [(&zero, Real::zero()), (&root, Real::one())] {
+                let report = arithmetic_algebraic_root_representations(
+                    left,
+                    Some(&root),
+                    AlgebraicRootArithmeticOp::Divide,
+                    policy,
+                );
+                assert_eq!(
+                    report.status,
+                    AlgebraicRootArithmeticStatus::ComputedExactRationalWitness
+                );
+                assert_eq!(report.exact_result, Some(expected));
+                assert!(report.result_representation.is_none());
+            }
+        }
+    }
+}
+
+/// Witnessed, identical and independent selections of zero are proved poles.
+/// An undecided constant term in x−h with h=2⁻²⁰⁴⁸ cannot certify a pole.
+#[test]
+fn arithmetic_division_distinguishes_a_selected_zero_from_an_unresolved_domain() {
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let tiny_point = AlgebraicRootRepresentation::from_exact_value(&hidden_positive());
+    let selected_zero = represented_roots::root(&[0, 1, 1], (-1).into(), 1.into());
+    let other = represented_roots::sqrt2();
+    let tiny = represented_roots::unchecked_root(
+        vec![-hidden_positive(), Real::one()],
+        (-1).into(),
+        1.into(),
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (left, right) in [
+            (&one, &zero),
+            (&other, &zero),
+            (&zero, &selected_zero),
+            (&one, &selected_zero),
+            (&tiny_point, &selected_zero),
+            (&selected_zero, &selected_zero),
+            (&other, &selected_zero),
+        ] {
+            let report = arithmetic_algebraic_root_representations(
+                left,
+                Some(right),
+                AlgebraicRootArithmeticOp::Divide,
+                policy,
+            );
+            assert_eq!(
+                report.status,
+                AlgebraicRootArithmeticStatus::CertifiedZeroDenominator
+            );
+            assert!(report.exact_result.is_none() && report.result_representation.is_none());
+        }
+        for (left, expected) in [(&zero, Real::zero()), (&tiny, Real::one())] {
+            let report = arithmetic_algebraic_root_representations(
+                left,
+                Some(&tiny),
+                AlgebraicRootArithmeticOp::Divide,
+                policy,
+            );
+            match report.status {
+                AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => {
+                    assert_eq!(report.exact_result, Some(expected))
+                }
+                AlgebraicRootArithmeticStatus::Undecided => assert!(report.exact_result.is_none()),
+                status => panic!("unexpected tiny-divisor outcome {status:?}"),
+            }
+            assert!(report.result_representation.is_none());
+        }
+    }
+}
+
+/// A proved pole still requires admitted operands and an available work
+/// scope. Retrying the original roots recovers the domain diagnostic.
+#[test]
+fn zero_denominator_preserves_admission_and_work_failures() {
+    use hypersolve::work_budget::{self, WorkBudget, WorkKind};
+    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let mut stale = one.clone();
+    stale.polynomial_coefficients[0] = Real::zero();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let divide = |left: &AlgebraicRootRepresentation| {
+            arithmetic_algebraic_root_representations(
+                left,
+                Some(&zero),
+                AlgebraicRootArithmeticOp::Divide,
+                policy,
+            )
+        };
+        let invalid = divide(&stale);
+        assert_eq!(
+            invalid.status,
+            AlgebraicRootArithmeticStatus::InvalidEvidence
+        );
+        assert!(invalid.exact_result.is_none() && invalid.result_representation.is_none());
+        let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+            work_budget::consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            let report = divide(&one);
+            assert_eq!(
+                report.status,
+                AlgebraicRootArithmeticStatus::BudgetExhausted
+            );
+            assert!(report.exact_result.is_none() && report.result_representation.is_none());
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let retry = work_budget::with_budget(WorkBudget::ZERO, || divide(&one));
+        assert_eq!(retry.usage.promotions, 0);
+        assert_eq!(
+            retry.result.unwrap().status,
+            AlgebraicRootArithmeticStatus::CertifiedZeroDenominator
+        );
+    }
+}

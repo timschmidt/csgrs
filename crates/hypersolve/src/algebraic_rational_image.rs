@@ -887,6 +887,19 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
                 )
             }
         }
+        AlgebraicRootArithmeticStatus::CertifiedZeroDenominator => rational_image_report(
+            AlgebraicRootRationalImageStatus::CertifiedZeroDenominator,
+            numerator_coefficients,
+            denominator_coefficients,
+            evaluation,
+            RationalImageArtifacts {
+                numerator_image: Some(numerator_image),
+                denominator_image: Some(denominator_image),
+                quotient: Some(quotient),
+                ..RationalImageArtifacts::default()
+            },
+            Some("denominator image selects zero".into()),
+        ),
         AlgebraicRootArithmeticStatus::InvalidEvidence => rational_image_report(
             AlgebraicRootRationalImageStatus::InvalidTransformedEvidence,
             numerator_coefficients,

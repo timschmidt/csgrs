@@ -1,4 +1,4 @@
-//! Promotion denial and cache lifetime for a lazy Bézier point evaluated at a selected cubic root.
+//! Promotion costs for lazy Bézier coordinates and represented-root arithmetic at the curve boundary.
 
 use super::*;
 use crate::{
@@ -93,5 +93,45 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
         );
         assert_eq!(cached.usage.promotions, 0);
         assert_eq!(cached.usage.refinements, 0);
+    }
+}
+
+/// The difference bracket of √2 and √3 in (1, 2] contains two conjugates.
+/// One resultant promotion suffices to report that ambiguity under either policy.
+#[test]
+fn ambiguous_arithmetic_spends_one_promotion_in_either_policy() {
+    let selected = |radicand: i32| AlgebraicRootRepresentation {
+        polynomial_coefficients: vec![Real::from(-radicand), Real::zero(), Real::one()],
+        interval: IsolatedRootInterval {
+            lower: Real::one(),
+            upper: Real::from(2),
+            exact_root: None,
+            distinct_root_count: 1,
+        },
+        ..AlgebraicRootRepresentation::from_exact_value(&Real::one())
+    };
+    let left = selected(2);
+    let right = selected(3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let budget = WorkBudget {
+            promotions: 1,
+            refinements: 32,
+        };
+        let outcome = evaluate_with_budget(policy.predicate_policy(), budget, || {
+            arithmetic_algebraic_representations_with_policy(
+                &left,
+                Some(&right),
+                AlgebraicRootArithmeticOp::Subtract,
+                &policy,
+            )
+        });
+        assert_eq!(outcome.usage.promotions, 1);
+        let report = outcome
+            .result
+            .expect("one promotion covers the exact construction")
+            .certified()
+            .expect("no approximate decision was consumed");
+        assert_eq!(report.status, AlgebraicRootArithmeticStatus::Undecided);
+        assert!(report.exact_result.is_none() && report.result_representation.is_none());
     }
 }
