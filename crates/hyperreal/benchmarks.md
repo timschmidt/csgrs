@@ -970,11 +970,7 @@ Deterministic broad sweeps of sine, cosine, and tangent over tiny, ordinary, hug
 
 ### `promoted_library_slow_offenders_approx`
 
-One hundred structurally varied worst offenders promoted from the library-wide slow-performer history.
-
-| Benchmark output | Mean | 95% CI | What it measures |
-| --- | ---: | ---: | --- |
-| `promoted_library_slow_offenders_approx/promoted_100_structural_slow_offenders_p96` | not run | not run | Approximates 100 individual promoted slow cases spanning ln(1+x^2), atan, tan, sin, and cos over varied exact-rational structures. |
+Each eligible row supplies a named ln(1+x²), atan, tan, sin or cos workload at precision −96. If the file supplies none, the group uses 50 historical cases. Stored measurements appear under their individual names in [All Criterion results](#all-criterion-results).
 
 ### `inverse_hyperbolic_adversarial_approx`
 

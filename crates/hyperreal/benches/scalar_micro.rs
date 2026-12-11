@@ -1446,6 +1446,7 @@ fn real_matmul_6(left: &[Real], right: &[Real]) -> Vec<Real> {
 /// registered here; the results are black-boxed without accuracy assertions.
 fn bench_raw_cache_hit_cost(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "scalar_micro",
         "Microbenchmarks for scalar operations, structural queries, cache hits, and dense exact arithmetic.",
         SCALAR_MICRO_GROUPS,
@@ -3767,6 +3768,7 @@ criterion_main!(benches);
 /// or benchmark-completion validation and does not propagate a typed write result.
 fn finish_benchmark_report(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "scalar_micro",
         "Microbenchmarks for scalar operations, structural queries, cache hits, and dense exact arithmetic.",
         SCALAR_MICRO_GROUPS,

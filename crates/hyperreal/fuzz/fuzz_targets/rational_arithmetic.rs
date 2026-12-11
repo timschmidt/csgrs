@@ -1,4 +1,7 @@
-//! Fuzz exact Rational construction, ownership variants, and ring identities.
+//! Lift three bounded ratios and exercise ownership variants, ring identities,
+//! inverse cancellation, truncation and signs. A bounded power must retain a
+//! positive denominator. The first ratio's default display must reconstruct
+//! its exact value through the promoted benchmark reader.
 
 #![no_main]
 
@@ -6,6 +9,9 @@ use arbitrary::Arbitrary;
 use hyperreal::Rational;
 use libfuzzer_sys::fuzz_target;
 use num::BigInt;
+
+#[path = "../../benches/support/promoted_rational.rs"]
+mod promoted_rational;
 
 /// Encoded ratio with a signed numerator and a biased unsigned denominator.
 #[derive(Clone, Copy, Debug, Arbitrary)]
@@ -82,5 +88,5 @@ fuzz_target!(|input: Input| {
     assert_eq!(a.is_negative(), a.sign() == num::bigint::Sign::Minus);
     assert_eq!(a.is_positive(), !a.is_zero() && !a.is_negative());
     let _ = a.dyadic_to_f64_exact();
-    let _ = a.to_string();
+    assert_eq!(promoted_rational::parse(&a.to_string()), Some(a));
 });

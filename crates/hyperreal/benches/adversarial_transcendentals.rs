@@ -14,10 +14,10 @@
 //!
 //! The included writers publish a static catalogue and shared report under their
 //! own skip guards; the benchmark groups themselves still run in smoke mode.
-//! The catalogue's single promoted-100 placeholder is not an actual registered
-//! benchmark. Criterion generates `benches` to invoke the callbacks and `main`
-//! to run the harness; those generated items have no attached Rustdoc here.
-use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
+//! The catalog describes the promoted group and links to the individual
+//! Criterion results. The runner invokes the six groups in order and refreshes
+//! both catalogs before the final summary.
+use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Computable, Problem, Rational, Real};
 use num::bigint::{BigInt, BigUint};
 use std::fs;
@@ -30,16 +30,14 @@ mod bench_docs;
 /// Aggregate Criterion output through the shared report writer and its skip guards.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
+#[path = "support/promoted_rational.rs"]
+mod promoted_rational;
 
 use bench_docs::{BenchDoc, BenchGroupDoc};
 
-/// Human-readable metadata for six groups and 70 catalogue rows.
-///
-/// Descriptions express intended workloads, not checked results or cold-cache
-/// certificates. The promoted group has one placeholder naming 100 cases; the
-/// actual fallback has 50 separately named rows, and a loaded list can have any
-/// nonzero length. No benchmark registers the placeholder, so its estimate can
-/// be reported as not run even when the individual promoted cases completed.
+/// Catalog of the 69 fixed rows and the group with a file-dependent roster.
+/// Individual promoted measurements appear under their registered Criterion IDs.
+/// Descriptions specify workloads. They do not verify results or cold-cache state.
 const ADVERSARIAL_TRANSCENDENTAL_GROUPS: &[BenchGroupDoc] = &[
     BenchGroupDoc {
         name: "trig_adversarial_approx",
@@ -245,11 +243,8 @@ const ADVERSARIAL_TRANSCENDENTAL_GROUPS: &[BenchGroupDoc] = &[
     },
     BenchGroupDoc {
         name: "promoted_library_slow_offenders_approx",
-        description: "One hundred structurally varied worst offenders promoted from the library-wide slow-performer history.",
-        benches: &[BenchDoc {
-            name: "promoted_100_structural_slow_offenders_p96",
-            description: "Approximates 100 individual promoted slow cases spanning ln(1+x^2), atan, tan, sin, and cos over varied exact-rational structures.",
-        }],
+        description: "Each eligible row supplies a named ln(1+x²), atan, tan, sin or cos workload at precision −96. If the file supplies none, the group uses 50 historical cases. Stored measurements appear under their individual names in [All Criterion results](#all-criterion-results).",
+        benches: &[],
     },
     BenchGroupDoc {
         name: "inverse_hyperbolic_adversarial_approx",
@@ -379,40 +374,14 @@ fn mixed_rational(whole: i64, n: u64, d: u64) -> Rational {
     }
 }
 
-/// Parse the word-sized integer, fraction or mixed-number text in a promoted row.
-///
-/// Plain numerators and integer parts use `i64`; denominators and mixed fractional
-/// numerators use `u64`. Malformed syntax, decimals and out-of-range integers
-/// return `None`. A parsed zero denominator or mixed numerator above `i64::MAX`
-/// can instead panic in the constructor. Negative mixed fractional numerators are
-/// rejected, and `-0 1/2` becomes positive one-half. Whitespace is not normalized.
-fn parse_generated_promoted_rational(value: &str) -> Option<Rational> {
-    if let Some((whole, fraction)) = value.split_once(' ') {
-        let whole = whole.parse::<i64>().ok()?;
-        let (numerator, denominator) = fraction.split_once('/')?;
-        return Some(mixed_rational(
-            whole,
-            numerator.parse::<u64>().ok()?,
-            denominator.parse::<u64>().ok()?,
-        ));
-    }
-    if let Some((numerator, denominator)) = value.split_once('/') {
-        return Some(rational(
-            numerator.parse::<i64>().ok()?,
-            denominator.parse::<u64>().ok()?,
-        ));
-    }
-    Some(Rational::new(value.parse::<i64>().ok()?))
-}
-
 /// Extract rational text after the first `] ` in a `generated[seed]` label.
 ///
 /// Only the prefix and separator are checked. The seed is discarded without
 /// parsing or validating its relationship to the value; an empty or nonnumeric
-/// seed is accepted. Numeric parsing inherits the rational parser's panics.
+/// seed is accepted. An invalid rational or zero denominator rejects the row.
 fn parse_generated_promoted_input(input: &str) -> Option<Rational> {
     let (_, rational) = input.strip_prefix("generated[")?.split_once("] ")?;
-    parse_generated_promoted_rational(rational)
+    promoted_rational::parse(rational)
 }
 
 /// Construct an exact arbitrary-size rational, panicking on a zero denominator.
@@ -640,22 +609,15 @@ fn promoted_slow_op_from_report(operation: &str) -> Option<PromotedSlowOp> {
     }
 }
 
-/// Load usable promoted rows from `promoted_slow_offenders.txt` in the current directory.
+/// Decode four tab-separated fields from each eligible row of the supplied file.
 ///
-/// Unreadable/non-UTF-8 files or no accepted rows return `None`. Blank/comment
-/// lines are skipped. Each other row must contain four tab-separated fields:
-/// operation, generated input, timing text and name. Timing is not parsed; the
-/// name may be empty and includes any further tabs. Seed text is not validated.
-/// Numeric parsing can panic as described by the input parser.
-///
-/// Names are leaked for a static Criterion identifier before operation/input
-/// validation, even for subsequently rejected rows. There is no size bound,
-/// deduplication or uniqueness check; duplicate accepted names may later cause
-/// Criterion registration to panic. A three-field row accepted by the companion
-/// history reader is rejected here.
-fn generated_promoted_library_slow_offenders()
--> Option<Vec<(&'static str, PromotedSlowOp, Rational)>> {
-    let contents = fs::read_to_string("promoted_slow_offenders.txt").ok()?;
+/// The fourth field supplies the borrowed Criterion name and can include tabs.
+/// Timing and seed text are ignored. Blank lines, comments, unknown operations
+/// and invalid rationals are skipped. Duplicate names can collide at Criterion
+/// registration. Return None when no usable row remains.
+fn generated_promoted_library_slow_offenders(
+    contents: &str,
+) -> Option<Vec<(&str, PromotedSlowOp, Rational)>> {
     let promoted: Vec<_> = contents
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
@@ -666,7 +628,7 @@ fn generated_promoted_library_slow_offenders()
             let _nanos = parts.next()?;
             let name = parts.next()?;
             Some((
-                Box::leak(name.to_owned().into_boxed_str()) as &'static str,
+                name,
                 promoted_slow_op_from_report(operation)?,
                 parse_generated_promoted_input(input)?,
             ))
@@ -681,10 +643,12 @@ fn generated_promoted_library_slow_offenders()
 /// or enforcing a 100-case limit. The fallback has 12 `ln(x*x+1)`, 10 atan,
 /// 12 tan, 8 sin and 8 cos cases, all with exact rational inputs. Embedded names
 /// record history; neither ranking nor seed/value consistency is rechecked.
-fn promoted_library_slow_offenders() -> Vec<(&'static str, PromotedSlowOp, Rational)> {
+fn promoted_library_slow_offenders(
+    contents: Option<&str>,
+) -> Vec<(&str, PromotedSlowOp, Rational)> {
     use PromotedSlowOp::{Atan, Cos, LnAbsPlusOne, Sin, Tan};
 
-    if let Some(promoted) = generated_promoted_library_slow_offenders() {
+    if let Some(promoted) = contents.and_then(generated_promoted_library_slow_offenders) {
         return promoted;
     }
 
@@ -1055,6 +1019,7 @@ fn configure_group(group: &mut criterion::BenchmarkGroup<'_, criterion::measurem
 /// writer's guards, but registration and execution are not guarded by this callback.
 fn bench_trig_adversarial(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "adversarial_transcendentals",
         "Adversarial transcendental benchmarks for `hyperreal` trig, inverse trig, and inverse hyperbolic construction and approximation paths.",
         ADVERSARIAL_TRANSCENDENTAL_GROUPS,
@@ -1406,14 +1371,15 @@ fn bench_trig_fuzz_adversarial(c: &mut Criterion) {
 ///
 /// File loading and rational-source construction happen before timing; source
 /// cloning is batched setup, operation construction and approximation are timed,
-/// and returned integers are dropped afterward. The row count is not fixed at
-/// 100, and the catalogue's aggregate placeholder is never registered. Loader
-/// panics and duplicate Criterion identifiers are not caught here.
+/// and returned integers are dropped afterward. An unreadable file or an empty
+/// set of usable rows selects the historical fallback. Duplicate
+/// Criterion identifiers can still fail registration.
 fn bench_promoted_library_slow_offenders(c: &mut Criterion) {
     let mut group = c.benchmark_group("promoted_library_slow_offenders_approx");
     configure_group(&mut group);
     let p = -96;
-    for (name, op, rational) in promoted_library_slow_offenders() {
+    let contents = fs::read_to_string("promoted_slow_offenders.txt").ok();
+    for (name, op, rational) in promoted_library_slow_offenders(contents.as_deref()) {
         let input = computable(rational);
         group.bench_function(name, |b| {
             b.iter_batched(
@@ -1602,17 +1568,23 @@ fn bench_real_shortcut_adversarial(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_trig_adversarial,
-    bench_inverse_trig_adversarial,
-    bench_trig_fuzz_adversarial,
-    bench_promoted_library_slow_offenders,
-    bench_inverse_hyperbolic_adversarial,
-    bench_real_shortcut_adversarial,
-    finish_benchmark_report
-);
-criterion_main!(benches);
+/// Apply Criterion options once, run the six groups and refresh the benchmark catalogs.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_trig_adversarial(&mut criterion);
+    bench_inverse_trig_adversarial(&mut criterion);
+    bench_trig_fuzz_adversarial(&mut criterion);
+    bench_promoted_library_slow_offenders(&mut criterion);
+    bench_inverse_hyperbolic_adversarial(&mut criterion);
+    bench_real_shortcut_adversarial(&mut criterion);
+    finish_benchmark_report(&mut criterion);
+}
+
+/// Run all callbacks, then emit Criterion's final summary with the same options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
 
 /// Refresh the catalogue, then invoke the shared final Criterion report callback.
 ///
@@ -1621,6 +1593,7 @@ criterion_main!(benches);
 /// are not evidence about successful mathematical completion.
 fn finish_benchmark_report(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "adversarial_transcendentals",
         "Adversarial transcendental benchmarks for `hyperreal` trig, inverse trig, and inverse hyperbolic construction and approximation paths.",
         ADVERSARIAL_TRANSCENDENTAL_GROUPS,

@@ -49543,11 +49543,93 @@ catalog-example tests, the four Hyperlimit, Hyperlattice, Hypertri and
 Hypersolve retained benchmark entry points, focused Clippy, formatting
 and the 18 Rustdoc tooling tests.
 
+## Hyperreal promoted rational inputs, string corpus and smoke publication (2026-12-11)
+
+The owners are the Hyperreal benchmark readers and the scalar fuzz fixtures.
+P1, P5 and P35–P37 apply to exact input reconstruction, label lifetimes,
+reproducible failures and the identity of published measurements. On
+`acc879ca4` both release binaries panicked on a promoted `1/0`. The
+transcendental reader also panicked on `2 9223372036854775808/3` and
+selected the entire fallback roster for `-2 -1/3`, which the score reader
+accepted. A mixed number uses the original whole-part convention: the
+latter fixture equals −5/3.
+
+| Source | Reviewed contract and evidence |
+| --- | --- |
+| `crates/hyperreal/benches/support/promoted_rational.rs` | All three functions. The shared decoder uses the scalar's exact constructors for word-sized and arbitrary-width integer components. Denominators must be positive. Both scalar report readers preserve signed mixed numerators and the historical treatment of a zero whole part. Cost and storage grow with the digits. |
+| `crates/hyperreal/benches/adversarial_library.rs` | Traced history parsing, merge order, promotion selection, current and worst-time replays, identifier formatting and score publication. Imported history labels borrow the file buffer. Five recognized promotion operations use static names. Fresh timings take ownership of their input strings. The file reader still requires a numeric seed and u128 timing, and the fourth column remains optional. |
+| `crates/hyperreal/benches/adversarial_transcendentals.rs` | Checked the file loader, borrowed Criterion names, five operations at −96, historical fallback and callback sequence against Criterion 0.5.1. The four-field reader accepts legacy seed and timing text without interpreting it. With no eligible row it registers all 50 fallback cases. The documented runner preserves group order and final summary. |
+| `crates/hyperreal/tests/promoted_rational.rs` | Default-display replay for proper fractions, mixed numbers and negative wide integers, exact signed controls and invalid syntax. Independent fraction construction checks the formerly panicking numerator above i64::MAX. |
+| `crates/hyperreal/benches/tests/promoted_score.py` | Both actual binaries consume the same malformed/valid roster. The score registers three cases. The individual runner registers the three expected names, including a legacy seed, and the full fallback for the invalid-only file. The original empty and singleton checks remain. |
+
+A native LeakSanitizer build of the parent reported 1,716 bytes in 101
+allocations after a real history refresh and 21 bytes in two allocations
+when listing individual cases from a two-row file. Replayed the same
+inputs with leak detection enabled on the corrected binaries. Both exited
+successfully with no leaks reported. This measures the exercised
+lifetimes and does not bound the size of input histories or evaluation work.
+
+`crates/hyperreal/fuzz/fuzz_targets/string_parsing.rs` passes the full UTF-8
+slice to both scalar parsers. All six original corpus files have a terminal
+newline. The integer seed intended to exercise a successful parse instead
+returned `BadInteger`. Retained all six originals as rejection controls
+and added six exact token files and two mixed-number regressions under
+`crates/hyperreal/fuzz/corpus/string_parsing/`. The raw-input target now
+compares exact values where the scalar and promoted grammars overlap and
+checks default-display replay for accepted report values.
+`crates/hyperreal/fuzz/fuzz_targets/rational_arithmetic.rs` independently
+generates three bounded ratios and now consumes the first ratio's display
+through the report decoder. Reviewed its typed fields, ownership and ring
+identities, inverse, bounded-power, truncation and sign checks. The power
+check observes denominator positivity. It does not establish the power's
+exact value.
+
+`crates/hyperreal/tests/string_parsing_corpus.rs` checks both scalar parsers
+against known integers and fractions, including decimal powers 50, 335
+and 46, and requires the precise division-by-zero error. Both fuzz
+binaries replayed their checked-in seeds (15 files across both targets)
+and each completed 2,000 coverage-guided native AddressSanitizer runs.
+`crates/hyperreal/fuzz/README.md` records which raw bytes and input forms
+are exercised. All five scalar/fixture tests also passed in a separate
+32-bit WASI test package using the current Hyperreal library.
+
+A smoke invocation exposed a second publication defect. With no new
+Criterion results the per-binary writer changed stored timing rows to
+“not run”. Restored the historical rows and changed the common writer in
+`crates/hyperreal/benches/support/bench_docs.rs` to use the benchmark-mode
+guard already used by the shared report. Checked the compile-time crate directory passed at both publication points for
+`crates/hyperreal/benches/borrowed_ops.rs`,
+`crates/hyperreal/benches/float_convert.rs`,
+`crates/hyperreal/benches/library_perf.rs`,
+`crates/hyperreal/benches/numerical_micro.rs`,
+`crates/hyperreal/benches/scalar_micro.rs` and the transcendental runner.
+All six Cargo smoke entries preserved the catalog hash with the skip
+environment variable unset. A scratch-file regression in
+`crates/hyperreal/examples/write_benchmarks_md.rs` checks byte equality.
+
+`crates/hyperreal/tests/readme_metadata.rs` now documents its version and
+dependency checks and rejects the nonexistent aggregate Criterion row.
+`crates/hyperreal/benchmarks.md` points to the stored individual results.
+An isolated release run timed a single named promotion and published its
+actual ID through the normal catalog callbacks. Listing the checked-in roster
+produced exactly its 100 persisted individual names. The checked-in historical
+measurements were retained. No speed comparison follows from these runs.
+
+Warning-denied private HTML and JSON for the two adversarial benchmarks
+contained 73 and 76 named items including their shared modules. In each
+inventory the sole item with inherited prose was a derived clone, verified
+in the rendered HTML. Private HTML built for both fuzz targets. The ordinary
+Rustdoc test-target inventories omit harness functions, which were compiled
+and exercised separately. Focused all-feature tests, both fuzz Clippy
+targets, all affected benchmark Clippy targets and formatting passed. The
+file inventory found 1,428 of 3,142 Rust paths without an exact ledger
+reference. References include partial and historical review.
+
 ## Next work
 
-Review the promoted-rational parsers and imported-label lifetimes in
-Hyperreal's adversarial library and transcendental benchmarks. Trace
-malformed denominators and mixed numerators through both readers.
+Check the remaining per-binary catalog parser and publication failures:
+malformed estimate JSON, invalid UTF-8 in existing reports, and incomplete
+section markers. Trace the score history duration parser's nonfinite inputs.
 Continue the Hypersolve Taylor order benchmark and curve-substitution
 library review.
 

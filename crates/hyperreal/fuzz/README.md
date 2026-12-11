@@ -42,7 +42,12 @@ retain signs proved at a finer precision when queried again at zero refinement.
 `string_parsing` checks that every accepted exact `Rational` literal is
 also accepted by `Real`. Its seed corpus includes signed wide integers,
 general fractions, long decimals, scientific notation, and invalid
-zero-denominator input.
+zero-denominator input. Files ending in `_literal` contain the exact token
+bytes. The six original newline-terminated files exercise rejection. The
+target also checks the promoted-report grammar on signed and wide mixed
+fractions and requires accepted report values to survive default display.
+The rational arithmetic target independently supplies bounded numerator and
+denominator fields for the same display round trip.
 
 `computable_approximation` also builds mixed exact-rational multiples of pi
 and e and requests signs at generated bounded floors. This exercises both
@@ -60,9 +65,13 @@ zero-separation fallback together.
 Run `cargo bench --bench adversarial_library --features simple` to refresh the
 deterministic fuzz timing history in `slow_performers.txt`. The run keeps each
 case's worst-ever observation, rotates the worst eligible offender into the
-100-case `promoted_slow_offenders.txt` group, and updates the score,
-delta, and delta derivative in `benchmarks.md`. The promoted set is replayed as
-dedicated Criterion rows by `adversarial_transcendentals`.
+`promoted_slow_offenders.txt` group (up to 100 rows), and updates the mean
+probe time, delta and change in delta in `benchmarks.md`. Both benchmark
+readers accept exact integers, fractions and mixed values at arbitrary digit
+width. Invalid rational fields, including zero denominators, skip the row.
+The score reader requires a numeric seed and timing. The individual
+`adversarial_transcendentals` rows use the fourth tab-separated field as
+their Criterion name and retain the 50-case fallback for an unusable roster.
 
 The promotion ranks cases by recorded elapsed time. P38 still requires
 case-by-case lexicase selection and independent populations for each

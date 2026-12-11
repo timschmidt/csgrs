@@ -29,3 +29,24 @@ fn main() -> std::io::Result<()> {
     );
     Ok(())
 }
+
+/// Exercise the automatic per-binary writer in a Cargo test invocation.
+#[cfg(test)]
+#[path = "../benches/support/bench_docs.rs"]
+mod bench_docs;
+
+/// A smoke run with no Criterion measurements must preserve the existing bytes.
+/// Check a scratch catalog containing a real stored timing and trailing spaces.
+#[test]
+fn smoke_mode_keeps_previous_measurements() {
+    use std::{fs, process};
+    let path = std::env::temp_dir().join(format!("hyperreal-smoke-report-{}", process::id()));
+    fs::create_dir(&path).unwrap();
+    let catalog = path.join("benchmarks.md");
+    let old = "<!-- BEGIN smoke -->\n| measured row | 466.96 ns |  \n<!-- END smoke -->\n";
+    fs::write(&catalog, old).unwrap();
+    bench_docs::write_benchmark_docs(&path, "smoke", "timing group", &[]);
+    let result = fs::read_to_string(&catalog).unwrap();
+    fs::remove_dir_all(&path).unwrap();
+    assert_eq!(result, old);
+}

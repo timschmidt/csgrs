@@ -114,6 +114,7 @@ fn real(n: i64, d: u64) -> Real {
 /// are inside it. Results are consumed by `black_box`, not checked for equality.
 fn bench_rational(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "borrowed_ops",
         "Compares owned arithmetic with borrowed arithmetic for exact and irrational values.",
         BORROWED_OP_GROUPS,
@@ -294,6 +295,7 @@ fn bench_real_irrational(c: &mut Criterion) {
 /// estimate files currently exist, not a receipt of this run's completion.
 fn finish_benchmark_report(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "borrowed_ops",
         "Compares owned arithmetic with borrowed arithmetic for exact and irrational values.",
         BORROWED_OP_GROUPS,

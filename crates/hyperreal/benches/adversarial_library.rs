@@ -8,7 +8,7 @@
 //!
 //! Report paths use the process working directory. History and promotion writes are unlocked and
 //! non-atomic; read failures often become empty history and write failures are logged.
-//! Imported labels are leaked for static lifetimes. Row-count limits do not bound
+//! Imported history labels borrow the report for the duration of the refresh. Row-count limits do not bound
 //! input files, individual evaluation work, allocation or cancellation latency.
 //!
 //! The Criterion callback requires --bench and suppresses --test/--list/--help.
@@ -29,6 +29,8 @@ use std::time::{Duration, Instant};
 /// Shared Criterion result aggregator called after the adversarial workload.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
+#[path = "support/promoted_rational.rs"]
+mod promoted_rational;
 
 /// Slow-history filename joined to the process working directory, not the manifest path.
 const REPORT_NAME: &str = "slow_performers.txt";
@@ -48,15 +50,14 @@ const PROMOTION_ROTATION: usize = 1;
 const PROMOTED_TARGET: usize = 100;
 /// One labeled timing observation or retained historical maximum.
 ///
-/// Derived Clone copies static labels and the duration and clones the owned input
-/// string. Labels identify workloads without proving their domain, outcome or
-/// mathematical equivalence; imported labels may have leaked process lifetime.
+/// Cloning retains borrowed labels and copies the owned input text. Labels identify
+/// a workload without establishing its domain or mathematical outcome.
 #[derive(Clone)]
-struct TimedCase {
-    /// Static family label; imported Markdown labels are leaked allocations, not validated scalar tags.
-    family: &'static str,
-    /// Static operation label used for grouping and optional promotion dispatch.
-    operation: &'static str,
+struct TimedCase<'labels> {
+    /// Static workload name or borrowed historical family, used as part of the merge key.
+    family: &'labels str,
+    /// Static operation name or borrowed historical label used for grouping and dispatch.
+    operation: &'labels str,
     /// Owned human-readable input text, sometimes a generated seed plus a rational; not a general replay format.
     input: String,
     /// Raw best-of-five duration, parsed historical duration or their maximum, depending on the producer.
@@ -176,7 +177,7 @@ fn time_case<T>(
     operation: &'static str,
     input: String,
     mut f: impl FnMut() -> T,
-) -> TimedCase {
+) -> TimedCase<'static> {
     let mut best = u128::MAX;
     for _ in 0..SAMPLE_REPEATS {
         let start = Instant::now();
@@ -280,7 +281,7 @@ fn real_inputs() -> Vec<(String, Real)> {
 /// right operand is structurally nonzero. Input/label setup is outside each raw
 /// clock; powi/conversion results are not checked and no exact output is retained.
 /// The repeated minimum is a latency observation, not a correctness receipt.
-fn collect_rational_cases(out: &mut Vec<TimedCase>) {
+fn collect_rational_cases(out: &mut Vec<TimedCase<'static>>) {
     let inputs = rational_inputs();
     for (i, value) in inputs.iter().enumerate() {
         out.push(time_case(
@@ -326,7 +327,7 @@ fn collect_rational_cases(out: &mut Vec<TimedCase>) {
 /// endpoint/tail behavior. Requested approximation and any closure-side cloning or
 /// construction are timed. Returned integers are not independently validated and
 /// cancellation status is not checked; precision is not a total-work bound.
-fn collect_computable_cases(out: &mut Vec<TimedCase>) {
+fn collect_computable_cases(out: &mut Vec<TimedCase<'static>>) {
     let inputs = computable_inputs();
     for (name, value) in &inputs {
         out.push(time_case("computable", "approx_p96", name.clone(), || {
@@ -423,7 +424,7 @@ fn collect_computable_cases(out: &mut Vec<TimedCase>) {
 /// certainty assertions; no subsequent numerical evaluation is requested by most
 /// construction rows. Prepared sources/labels are outside the raw timers; inline
 /// argument construction inside closures, such as hypot fixture values, is timed.
-fn collect_real_cases(out: &mut Vec<TimedCase>) {
+fn collect_real_cases(out: &mut Vec<TimedCase<'static>>) {
     let inputs = real_inputs();
     for (name, value) in &inputs {
         out.push(time_case("real", "clone", name.clone(), || value.clone()));
@@ -686,7 +687,7 @@ fn collect_real_cases(out: &mut Vec<TimedCase>) {
 /// Despite the name, no randomness, fuzz feedback, oracle or result assertion is
 /// used. Existing rows count toward the target; already-full vectors are unchanged.
 /// The limit bounds row count, not individual arithmetic work or peak allocation.
-fn collect_generated_fuzz_cases(out: &mut Vec<TimedCase>) {
+fn collect_generated_fuzz_cases(out: &mut Vec<TimedCase<'static>>) {
     let mut seed = 0_u64;
     while out.len() < TARGET_CASES {
         let left = generated_rational(seed.wrapping_mul(2).wrapping_add(1));
@@ -816,7 +817,7 @@ fn collect_generated_fuzz_cases(out: &mut Vec<TimedCase>) {
 /// The whole process includes setup, formatting, result drops and nested clocks;
 /// inside its Criterion aggregate this all contributes to measured time. No
 /// numerical correctness, error-result rejection or completion budget is supplied.
-fn collect_all_cases() -> Vec<TimedCase> {
+fn collect_all_cases() -> Vec<TimedCase<'static>> {
     let mut cases = Vec::new();
     collect_rational_cases(&mut cases);
     collect_computable_cases(&mut cases);
@@ -864,10 +865,10 @@ fn parse_duration_nanos(value: &str) -> Option<u128> {
 }
 
 /// Return text between the first two backticks, or None if either delimiter is absent; no escaping is decoded.
-fn extract_tick_value(value: &str) -> Option<String> {
+fn extract_tick_value(value: &str) -> Option<&str> {
     let start = value.find('`')? + 1;
     let end = value[start..].find('`')? + start;
-    Some(value[start..end].to_owned())
+    Some(&value[start..end])
 }
 
 /// Join REPORT_NAME to current_dir; despite the name, no crate/manifest location is consulted. Panic if cwd lookup fails.
@@ -891,18 +892,15 @@ fn crate_benchmarks_path() -> PathBuf {
         .join(BENCHMARKS_NAME)
 }
 
-/// Extract rows from the simple Markdown table, treating every read error as empty history.
+/// Extract rows from a Markdown history table, borrowing its family and operation labels.
 ///
 /// Split lines on literal pipes, reject any line containing --- or Rank (even in
 /// input text), and parse duration plus
 /// backtick fields. Embedded pipes are not escaped by the writer and can make its
 /// own rows unreadable. Generated labels without a space are skipped. No family or
-/// operation validation is performed. Accepted family/operation strings are leaked
-/// to obtain static lifetimes; reading a report is not bounded by REPORT_LIMIT.
-fn read_existing_cases(report_path: &Path) -> Vec<TimedCase> {
-    let Ok(report) = fs::read_to_string(report_path) else {
-        return Vec::new();
-    };
+/// operation validation is performed. Imported labels expire with the report
+/// buffer. The parser visits every row before retention limits apply.
+fn read_existing_cases(report: &str) -> Vec<TimedCase<'_>> {
     let mut cases = Vec::new();
     for line in report.lines() {
         if !line.starts_with('|') || line.contains("---") || line.contains("Rank") {
@@ -928,9 +926,9 @@ fn read_existing_cases(report_path: &Path) -> Vec<TimedCase> {
             continue;
         }
         cases.push(TimedCase {
-            family: Box::leak(family.into_boxed_str()),
-            operation: Box::leak(operation.into_boxed_str()),
-            input,
+            family,
+            operation,
+            input: input.to_owned(),
             nanos,
         });
     }
@@ -943,15 +941,15 @@ fn read_existing_cases(report_path: &Path) -> Vec<TimedCase> {
 /// retain at most 1,000 rows. Equal-duration ordering follows the preceding key
 /// sort. These are maxima of parsed history and fresh probe minima, not a full
 /// worst-ever record: prior truncation, failed parsing and rounded text can lose
-/// observations. Imported labels remain leaked even when their rows are discarded.
-fn merge_historical_cases(report_path: &Path, current: &[TimedCase]) -> Vec<TimedCase> {
-    let mut merged = read_existing_cases(report_path);
+/// observations. The returned rows can borrow labels from the history buffer.
+fn merge_historical_cases<'a>(report: &'a str, current: &[TimedCase<'a>]) -> Vec<TimedCase<'a>> {
+    let mut merged = read_existing_cases(report);
     merged.extend_from_slice(current);
     merged.sort_by(|left, right| {
-        (left.family, left.operation, left.input.as_str()).cmp(&(
+        (left.family, left.operation, &left.input).cmp(&(
             right.family,
             right.operation,
-            right.input.as_str(),
+            &right.input,
         ))
     });
 
@@ -976,64 +974,41 @@ fn merge_historical_cases(report_path: &Path, current: &[TimedCase]) -> Vec<Time
 ///
 /// The log operation is ln(x^2+1). This checks labels and textual parseability, not
 /// agreement between seed and value, mathematical output correctness or cost.
-/// Zero denominators can panic in the parser instead of returning false.
+/// A zero denominator makes the row ineligible.
 fn is_promotable(case: &TimedCase) -> bool {
     case.family == "computable"
-        && matches!(
-            case.operation,
-            "generated_ln_abs_plus_one_p96"
-                | "generated_atan_p96"
-                | "generated_tan_p96"
-                | "generated_sin_p96"
-                | "generated_cos_p96"
-        )
+        && promoted_operation(case.operation).is_some()
         && parse_generated_input(&case.input).is_some()
 }
 
-/// Parse the exact prefix `generated[seed]` followed by a space and limited rational text.
+/// Resolve a report operation to its static workload label. Retained replays can
+/// outlive the source file without allocating or leaking its operation names.
+fn promoted_operation(label: &str) -> Option<&'static str> {
+    [
+        "generated_ln_abs_plus_one_p96",
+        "generated_atan_p96",
+        "generated_tan_p96",
+        "generated_sin_p96",
+        "generated_cos_p96",
+    ]
+    .into_iter()
+    .find(|&known| known == label)
+}
+
+/// Parse `generated[seed]` followed by a space and an exact report rational.
 ///
 /// Require a u64 seed, but do not regenerate/validate the value from it. Delegate
-/// numeric parsing, including its zero-denominator panic; malformed text otherwise
-/// returns None. This is not the general Rational or native-geometry wire grammar.
+/// numeric parsing to the shared report decoder. Invalid text returns None.
 fn parse_generated_input(input: &str) -> Option<(u64, Rational)> {
     let rest = input.strip_prefix("generated[")?;
     let (seed, rational) = rest.split_once("] ")?;
     let seed = seed.parse().ok()?;
-    let rational = parse_generated_rational_text(rational)?;
+    let rational = promoted_rational::parse(rational)?;
     Some((seed, rational))
 }
 
-/// Parse an i64 integer, i64/u64 fraction or signed mixed number used by reports.
-///
-/// For a negative whole part, subtract the parsed fraction; otherwise add it.
-/// No canonical-sign check is made: textual -0 loses its sign, and signed fraction
-/// numerators are accepted. Fraction construction unwraps and panics on denominator
-/// zero even though syntax failures return None. Large integers outside these
-/// machine types, decimals and pair inputs are not admitted.
-fn parse_generated_rational_text(value: &str) -> Option<Rational> {
-    if let Some((whole, fraction)) = value.split_once(' ') {
-        let whole = whole.parse::<i64>().ok()?;
-        let (numerator, denominator) = fraction.split_once('/')?;
-        let numerator = numerator.parse::<i64>().ok()?;
-        let denominator = denominator.parse::<u64>().ok()?;
-        let fraction = rational(numerator, denominator);
-        return Some(if whole < 0 {
-            Rational::new(whole) - fraction
-        } else {
-            Rational::new(whole) + fraction
-        });
-    }
-    if let Some((numerator, denominator)) = value.split_once('/') {
-        return Some(rational(
-            numerator.parse::<i64>().ok()?,
-            denominator.parse::<u64>().ok()?,
-        ));
-    }
-    Some(Rational::new(value.parse::<i64>().ok()?))
-}
-
 /// Use operation and exact input text as the promoted identity; family is deliberately absent from this key.
-fn promoted_case_key(case: &TimedCase) -> (&str, &str) {
+fn promoted_case_key<'a>(case: &'a TimedCase<'_>) -> (&'a str, &'a str) {
     (case.operation, case.input.as_str())
 }
 
@@ -1041,10 +1016,9 @@ fn promoted_case_key(case: &TimedCase) -> (&str, &str) {
 ///
 /// Read errors become an empty list; blank/comment lines are skipped. A fourth
 /// name field is optional and ignored here, though the companion consumer requires
-/// it. Imported operations are leaked before eligibility filtering; duplicates are
-/// retained, file size/row count are unbounded, and malformed zero denominators can
-/// panic through the rational parser.
-fn read_promoted_cases(promoted_path: &Path) -> Vec<TimedCase> {
+/// it. Returned rows use static operation labels. Duplicate eligible rows are retained, and
+/// neither file size nor row count is bounded here.
+fn read_promoted_cases(promoted_path: &Path) -> Vec<TimedCase<'static>> {
     let Ok(contents) = fs::read_to_string(promoted_path) else {
         return Vec::new();
     };
@@ -1053,29 +1027,29 @@ fn read_promoted_cases(promoted_path: &Path) -> Vec<TimedCase> {
         .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
         .filter_map(|line| {
             let mut parts = line.splitn(4, '\t');
-            let operation = parts.next()?.to_owned();
-            let input = parts.next()?.to_owned();
+            let operation = promoted_operation(parts.next()?)?;
+            let input = parts.next()?;
             let nanos = parts.next()?.parse::<u128>().ok()?;
-            let _name = parts.next();
+            parse_generated_input(input)?;
             Some(TimedCase {
                 family: "computable",
-                operation: Box::leak(operation.into_boxed_str()),
-                input,
+                operation,
+                input: input.to_owned(),
                 nanos,
             })
         })
-        .filter(is_promotable)
         .collect()
 }
 
 /// Reprobe a recognized row and retain the maximum of its old and fresh minimum.
 ///
-/// Return None on unsupported text/operation; parser/evaluation panics propagate.
+/// Return None on unsupported text/operation; evaluation panics propagate.
 /// This preserves historical slow scores for rotation, not current latency alone.
-fn time_promoted_case(case: &TimedCase) -> Option<TimedCase> {
+fn time_promoted_case(case: TimedCase<'static>) -> Option<TimedCase<'static>> {
+    let previous = case.nanos;
     let timed = time_promoted_case_current(case)?;
     Some(TimedCase {
-        nanos: timed.nanos.max(case.nanos),
+        nanos: timed.nanos.max(previous),
         ..timed
     })
 }
@@ -1085,12 +1059,12 @@ fn time_promoted_case(case: &TimedCase) -> Option<TimedCase> {
 /// Ignore the input family and seed/value consistency; use the parsed rational to
 /// build ln(x^2+1), atan, tan, sin or cos. Prepare the source before timing but clone,
 /// construct and approximate inside each of five calls. Unknown operations or text
-/// return None, while construction/parser panics propagate. Do not retain the old
+/// return None, while evaluation panics propagate. Do not retain the old
 /// duration or validate approximation values/cancellation here.
-fn time_promoted_case_current(case: &TimedCase) -> Option<TimedCase> {
+fn time_promoted_case_current(case: TimedCase<'static>) -> Option<TimedCase<'static>> {
     let (_, rational) = parse_generated_input(&case.input)?;
     let operation = case.operation;
-    let input = case.input.clone();
+    let input = case.input;
     let value = computable(rational);
     let timed = match operation {
         "generated_ln_abs_plus_one_p96" => time_case("computable", operation, input, || {
@@ -1123,7 +1097,7 @@ fn time_promoted_case_current(case: &TimedCase) -> Option<TimedCase> {
 /// Normalize the rational through Display, encode minus as neg_, spaces/slashes as
 /// underscores and other nonalphanumeric characters as underscores; append _p96.
 /// This is not a collision-proof or general reversible encoding. Family is ignored;
-/// unsupported operations/text return None, with parser panics still possible.
+/// unsupported operations or invalid rational text return None.
 fn promoted_bench_name(case: &TimedCase) -> Option<String> {
     let (seed, rational) = parse_generated_input(&case.input)?;
     let op = match case.operation {
@@ -1161,10 +1135,13 @@ fn promoted_bench_name(case: &TimedCase) -> Option<String> {
 /// cannot reenter in this refresh, so a sparse set can shrink. Existing duplicates
 /// are not removed. Finally sort descending and truncate to 100; this function
 /// returns rows without writing the file.
-fn rotate_promoted_cases(promoted_path: &Path, historical: &[TimedCase]) -> Vec<TimedCase> {
+fn rotate_promoted_cases<'a>(
+    promoted_path: &Path,
+    historical: &[TimedCase<'a>],
+) -> Vec<TimedCase<'a>> {
     let mut retained: Vec<_> = read_promoted_cases(promoted_path)
         .into_iter()
-        .filter_map(|case| time_promoted_case(&case))
+        .filter_map(time_promoted_case)
         .collect();
     retained.sort_by_key(|case| std::cmp::Reverse(case.nanos));
     let removed = retained.len().min(PROMOTION_ROTATION);
@@ -1255,9 +1232,9 @@ fn write_promoted_cases(promoted_path: &Path, cases: &[TimedCase]) {
 /// and its change in signed nanoseconds. If the change exceeds the signed range,
 /// the report can still publish the mean, delta and ranked rows.
 /// Roster, hardware and cache comparability are not established; no files are written.
-fn score_promoted_cases(promoted_path: &Path) -> Option<(PromotedScore, Vec<TimedCase>)> {
+fn score_promoted_cases(promoted_path: &Path) -> Option<(PromotedScore, Vec<TimedCase<'static>>)> {
     let mut timed: Vec<_> = read_promoted_cases(promoted_path)
-        .iter()
+        .into_iter()
         .filter_map(time_promoted_case_current)
         .collect();
     timed.sort_by_key(|case| std::cmp::Reverse(case.nanos));
@@ -1324,7 +1301,8 @@ fn write_case_table(out: &mut String, cases: &[TimedCase]) {
 /// propagated. The worst-ever wording describes retained parsed maxima, not all
 /// past samples or a correctness-qualified performance record.
 fn write_report_to(report_path: &Path, title: &str, cases: &[TimedCase]) {
-    let historical = merge_historical_cases(report_path, cases);
+    let history = fs::read_to_string(report_path).unwrap_or_default();
+    let historical = merge_historical_cases(&history, cases);
     let promoted = rotate_promoted_cases(&crate_promoted_path(), &historical);
     write_promoted_cases(&crate_promoted_path(), &promoted);
     let mut out = String::new();

@@ -952,6 +952,7 @@ fn warmed_zero_sum() -> Computable {
 /// the report writer's skip guard does not skip the benchmark callback.
 fn bench_computable_cache(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "numerical_micro",
         "Low-level `Computable` microbenchmarks for approximation kernels, caches, structural facts, comparisons, and deep evaluator trees.",
         NUMERICAL_MICRO_GROUPS,
@@ -2095,6 +2096,7 @@ criterion_main!(benches);
 /// no numerical validation, count reconciliation or successful-write guarantee.
 fn finish_benchmark_report(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "numerical_micro",
         "Low-level `Computable` microbenchmarks for approximation kernels, caches, structural facts, comparisons, and deep evaluator trees.",
         NUMERICAL_MICRO_GROUPS,

@@ -30,15 +30,15 @@ pub struct BenchGroupDoc {
     pub name: &'static str,
     /// Authored group explanation inserted verbatim below the heading.
     pub description: &'static str,
-    /// Rows to render in slice order, including rows with no readable estimate.
+    /// Fixed rows in display order. An empty slice renders only the group description
+    /// for workloads whose individual names are supplied at run time.
     pub benches: &'static [BenchDoc],
 }
 
 /// Refresh the first marked section for this benchmark binary in `benchmarks.md`.
 ///
-/// The file is relative to the compile-time crate manifest directory. Presence of
-/// `HYPERREAL_SKIP_BENCHMARK_REPORTS` (even empty), or an exact `--test`, `--list`
-/// or `--help` argument, suppresses all work. No `--bench` argument is required.
+/// Timing targets pass their compile-time crate directory. Publication requires
+/// benchmark mode under the same skip and argument rules as the shared report.
 /// Estimates come from the currently resolved Criterion directory, potentially
 /// from an earlier run; group metadata supplies the catalogue order.
 ///
@@ -47,16 +47,14 @@ pub struct BenchGroupDoc {
 /// The final write is direct, unlocked and non-atomic. Write errors are printed to
 /// stderr and are not returned or converted into a failing benchmark outcome.
 pub fn write_benchmark_docs(
+    root: &Path,
     bench_binary: &'static str,
     description: &'static str,
     groups: &'static [BenchGroupDoc],
 ) {
-    if std::env::var_os("HYPERREAL_SKIP_BENCHMARK_REPORTS").is_some()
-        || std::env::args().any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
-    {
+    if super::benchmark_report::reports_disabled() {
         return;
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let path = root.join("benchmarks.md");
     let begin = format!("<!-- BEGIN {bench_binary} -->");
     let end = format!("<!-- END {bench_binary} -->");
@@ -108,6 +106,9 @@ fn render_section(
         out.push_str(&format!("### `{}`\n\n", group.name));
         out.push_str(group.description);
         out.push_str("\n\n");
+        if group.benches.is_empty() {
+            continue;
+        }
         out.push_str("| Benchmark output | Mean | 95% CI | What it measures |\n");
         out.push_str("| --- | ---: | ---: | --- |\n");
         for bench in group.benches {

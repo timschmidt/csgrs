@@ -96,6 +96,7 @@ const FLOAT_CONVERT_GROUPS: &[BenchGroupDoc] = &[BenchGroupDoc {
 /// Report I/O precedes the group and is outside the timed conversion closures.
 fn bench_float_convert(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "float_convert",
         "Covers exact import of floating-point values, including public `Real` conversion overhead.",
         FLOAT_CONVERT_GROUPS,
@@ -151,6 +152,7 @@ fn bench_float_convert(c: &mut Criterion) {
 /// Stored estimates can predate this invocation.
 fn finish_benchmark_report(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "float_convert",
         "Covers exact import of floating-point values, including public `Real` conversion overhead.",
         FLOAT_CONVERT_GROUPS,

@@ -901,6 +901,7 @@ fn wallis_rationals(count: i64) -> Vec<Rational> {
 /// black-boxed without digit/rounding assertions and are not exact interchange.
 fn bench_real_format(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "library_perf",
         "Library-level Criterion benchmarks for public `Rational`, `Real`, and `Simple` behavior.",
         LIBRARY_PERF_GROUPS,
@@ -2492,6 +2493,7 @@ criterion_main!(benches);
 /// value/error validation, catalogue reconciliation or successful-write guarantee.
 fn finish_benchmark_report(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "library_perf",
         "Library-level Criterion benchmarks for public `Rational`, `Real`, and `Simple` behavior.",
         LIBRARY_PERF_GROUPS,
