@@ -49841,6 +49841,34 @@ and all 18 documentation audit tooling tests passed.
 The scope inventory found 1,399 of 3,144 tracked Rust paths still lack
 an exact ledger reference.
 
+## Hypercurve selected circular traversal (2026-12-11)
+
+On `c5d8d004b` the retained-chart recognizer in
+`crates/hypercurve/src/arc_bezier.rs` returned a counterclockwise native
+arc after reversal of a counterclockwise quarter circle. Both endpoints
+were right, but the recovered image was the complementary sweep. The
+fixture uses radius 2⁻³⁰⁰⁰ and a trigonometric representation of zero in
+one control coordinate. This keeps one endpoint tangent unresolved under
+STRICT. A directed tangent line to the supporting circle had supplied
+the same orientation in both parameter directions.
+
+For a pole-free quadratic circle chart or a higher-degree chart already
+proved injective, the first nonzero Bernstein coefficient of radial cross
+displacement determines the one-sided angular direction. The denominator
+of the displacement is positive near the endpoint. If all coefficients
+vanish, the entire connected chart lies on a diameter of the circle and
+its image is a point. Ordinary uncertainty from the starting endpoint
+allows the opposite endpoint to supply the orientation before terminal
+approximation. A recorded work denial terminates the query. Contact
+evidence remains available on the recovered circle.
+
+The new witnesses require certified quarter-circle membership under both
+policies after reversal and exercise the stationary initial parameter of
+the rational quartic obtained by substituting t² in a unit quarter-circle
+chart. Nine arc unit tests, seven circle incidence and transport tests,
+twelve public arc integration tests and both selected algebraic round-join
+region promotion tests passed.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -49885,7 +49913,7 @@ observation and explicit replay of inherited qualification. Trace fallback from 
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
-Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records. Trace traversal correspondence when a rational chart with a retained circle and tangent contact is reversed before conversion to a native arc. Check whether that contact determines traversal on the selected chart.
+Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records. Check retained circular fragment compaction in the Boolean splitter. Admission of a subrange of the unit chart alone does not establish that its image has sweep below a half-turn. Exercise interior cuts of mixed-weight major charts and reversed retained fragments through arrangement reconstruction.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

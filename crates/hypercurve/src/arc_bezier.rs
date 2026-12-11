@@ -404,7 +404,7 @@ pub(crate) fn rational_bezier_circular_arc(
     // even when reconstructing a quadratic representative would do needless
     // projective work. A higher-degree circle equation alone does not exclude
     // repeated traversal; require a quadratic chart or an injectivity proof.
-    // The homogeneous endpoint tangent then retains traversal orientation.
+    // The ordered homogeneous controls determine its traversal orientation.
     if let Some(circle) = curve.retained_circular_conic()
         && (curve.degree() == 2
             || crate::BezierSubcurve2::Rational(curve.clone())
@@ -414,52 +414,10 @@ pub(crate) fn rational_bezier_circular_arc(
             Classification::Decided(RealSign::Positive | RealSign::Negative)
         )
     {
-        let controls = curve.homogeneous_controls();
-        let first = &controls[0];
-        let next = &controls[1];
-        let (radial_x, radial_y) = curve.start().delta_from(&circle.center);
-        let tangent_x = first.weight() * next.x() - next.weight() * first.x();
-        let tangent_y = first.weight() * next.y() - next.weight() * first.y();
-        let tangent_cross = &radial_x * tangent_y - &radial_y * tangent_x;
-        let clockwise = match crate::classify::real_sign(&tangent_cross, policy) {
-            Some(RealSign::Positive) => false,
-            Some(RealSign::Negative) => true,
-            Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
-            None => {
-                // Exact round joins retain the adjacent directed line and
-                // contact point.  That endpoint tangent is an authoritative
-                // traversal certificate even when expanding the selected
-                // control point into a radial cross product exceeds the
-                // predicate budget.
-                let retained_cross = circle.tangent_contacts.as_deref().and_then(|contacts| {
-                    contacts.iter().find_map(|contact| {
-                        let crate::rational_bezier::RationalQuadraticCircleTangentContact2::Line {
-                            line,
-                            point,
-                        } = contact
-                        else {
-                            return None;
-                        };
-                        // The retained line is directed with the authored
-                        // boundary traversal.  Radial cross tangent therefore
-                        // fixes the circle orientation at any certified
-                        // contact, including contacts outside this particular
-                        // decomposed span.
-                        let (radial_x, radial_y) = point.delta_from(&circle.center);
-                        let (tangent_x, tangent_y) = line.delta();
-                        crate::classify::real_sign(
-                            &(&radial_x * tangent_y - &radial_y * tangent_x),
-                            policy,
-                        )
-                    })
-                });
-                match retained_cross {
-                    Some(RealSign::Positive) => false,
-                    Some(RealSign::Negative) => true,
-                    Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-                }
-            }
+        let clockwise = match decided!(retained_chart_orientation(curve, circle, policy), Ok) {
+            RealSign::Positive => false,
+            RealSign::Negative => true,
+            RealSign::Zero => return Ok(Classification::Decided(None)),
         };
         return Ok(Classification::Decided(Some(
             CircularArc2::new_with_certified_radius(
@@ -479,6 +437,70 @@ pub(crate) fn rational_bezier_circular_arc(
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
     homogeneous_quadratic_circular_arc(curve, controls, policy)
+}
+
+/// Determine traversal on a pole-free, single-traversal circle chart. A line
+/// tangent to the supporting circle carries incidence at its contact point.
+/// The sign used here belongs to the ordered chart itself.
+fn retained_chart_orientation(
+    curve: &RationalBezier2,
+    circle: &RationalQuadraticCircle2,
+    policy: &CurveContext,
+) -> Classification<RealSign> {
+    let controls = curve.homogeneous_controls();
+    let last = controls.len() - 1;
+    let start_sign = |attempt| {
+        endpoint_angular_sign(
+            curve.start().delta_from(&circle.center),
+            &controls[0],
+            controls[1..].iter(),
+            attempt,
+        )
+    };
+    let strict = policy.strict_counterpart();
+    match start_sign(&strict) {
+        Classification::Uncertain(UncertaintyReason::RealSign) => {}
+        result => return result,
+    }
+    // Reading the controls backward reverses the displacement. Negating the
+    // radial vector restores the sign for increasing chart parameter.
+    match endpoint_angular_sign(
+        circle.center.delta_from(curve.end()),
+        &controls[last],
+        controls[..last].iter().rev(),
+        &strict,
+    ) {
+        Classification::Uncertain(UncertaintyReason::RealSign)
+            if policy.permits_approximate_512() =>
+        {
+            start_sign(policy)
+        }
+        result => result,
+    }
+}
+
+/// Sign of the first nonzero angular displacement near a chart endpoint.
+/// For homogeneous endpoint (X₀, W₀), the displacement numerator is
+/// W₀ X(t) − W(t) X₀ and its denominator W₀ W(t) is locally positive.
+/// The first nonzero Bernstein coefficient of its radial cross product
+/// sets the sign even when the first derivative vanishes. An undecided
+/// coefficient blocks this side. If all vanish the chart lies on a diameter,
+/// so its connected image on the circle is a single point.
+fn endpoint_angular_sign<'a>(
+    (rx, ry): (Real, Real),
+    endpoint: &crate::HomogeneousControl2,
+    controls: impl Iterator<Item = &'a crate::HomogeneousControl2>,
+    policy: &CurveContext,
+) -> Classification<RealSign> {
+    for next in controls {
+        let tx = endpoint.weight() * next.x() - next.weight() * endpoint.x();
+        let ty = endpoint.weight() * next.y() - next.weight() * endpoint.y();
+        let sign = crate::classify::classified_real_sign(&(&rx * ty - &ry * tx), policy);
+        if sign != Classification::Decided(RealSign::Zero) {
+            return sign;
+        }
+    }
+    Classification::Decided(RealSign::Zero)
 }
 
 /// Run circle recognition on the general homogeneous representation of a rational
@@ -828,6 +850,108 @@ mod tests {
                     super::rational_bezier_circular_arc(&collapsed, &policy).unwrap(),
                     Classification::Decided(None)
                 ));
+            }
+        }
+    }
+
+    /// The northern tangent at the positive x intercept remains incident
+    /// after chart reversal. Its direction agrees only with the forward chart.
+    #[test]
+    fn reversed_quarter_circle_does_not_inherit_line_contact_traversal() {
+        use crate::rational_bezier::{
+            RationalQuadraticCircle2, RationalQuadraticCircleTangentContact2,
+        };
+        let radius = Real::from(2).powi_i64(-3000).unwrap();
+        let start = Point2::new(radius.clone(), Real::zero());
+        let end = Point2::new(Real::zero(), radius.clone());
+        let circle = Arc::new(RationalQuadraticCircle2 {
+            center: point(0, 0),
+            radius_squared: &radius * &radius,
+            tangent_contacts: Some(Arc::from([RationalQuadraticCircleTangentContact2::Line {
+                line: crate::LineSeg2::try_new(
+                    start.clone(),
+                    Point2::new(radius.clone(), Real::one()),
+                )
+                .unwrap(),
+                point: start.clone(),
+            }])),
+        });
+        // This is the ordinary quarter-circle control (r, r), with one
+        // coordinate represented by a sum outside the strict sign frontier.
+        let control_x = &radius + crate::test_support::terminally_unresolved_zero();
+        assert_eq!(
+            crate::classify::real_sign(&control_x, &CurveContext::STRICT),
+            None
+        );
+        let chart = crate::RationalBezier2::try_new(
+            vec![start, Point2::new(control_x, radius), end],
+            vec![Real::one(), Real::one(), Real::from(2)],
+        )
+        .unwrap()
+        .with_implicit_quadratic_conic(circle.implicit_coefficients(), Some(circle));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (chart, clockwise) in [(chart.clone(), false), (chart.reversed(), true)] {
+                let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                    super::rational_bezier_circular_arc(&chart, &policy)
+                });
+                let Classification::Decided(Some(arc)) = outcome.certified().unwrap().unwrap()
+                else {
+                    panic!("the quarter circle has a decidable tangent at its positive x intercept")
+                };
+                assert_eq!(arc.is_clockwise(), clockwise);
+                assert_eq!(arc.start(), chart.start());
+                assert_eq!(arc.end(), chart.end());
+                assert_eq!(
+                    arc.contains_sweep_point_with_policy(&point(1, 1), &policy),
+                    Classification::Decided(true)
+                );
+                assert_eq!(
+                    arc.contains_sweep_point_with_policy(&point(-1, -1), &policy),
+                    Classification::Decided(false)
+                );
+            }
+        }
+    }
+
+    /// C(t²) traverses the first quadrant once and starts at rest. Its
+    /// increasing y coordinate certifies injectivity. The first nonzero
+    /// displacement at the start is quadratic in t.
+    #[test]
+    fn stationary_endpoint_recovers_the_oriented_quarter_circle() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
+        let (implicit, circle) = super::circular_conic_provenance(&arc);
+        // W=1+t⁴, X=1−t⁴, Y=2t² in the degree-four Bernstein basis.
+        let chart = crate::RationalBezier2::try_new(
+            vec![
+                point(1, 0),
+                point(1, 0),
+                Point2::new(Real::one(), fraction(1, 3)),
+                point(1, 1),
+                point(0, 1),
+            ],
+            vec![
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                Real::from(2),
+            ],
+        )
+        .unwrap()
+        .with_implicit_quadratic_conic(implicit, Some(circle));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (chart, clockwise) in [(chart.clone(), false), (chart.reversed(), true)] {
+                let Classification::Decided(Some(arc)) =
+                    super::rational_bezier_circular_arc(&chart, &policy).unwrap()
+                else {
+                    panic!("the quarter-circle chart is pole-free and injective")
+                };
+                assert_eq!(arc.is_clockwise(), clockwise);
+                assert_eq!(
+                    arc.contains_sweep_point_with_policy(&point(15, 8), &policy),
+                    Classification::Decided(true)
+                );
             }
         }
     }
