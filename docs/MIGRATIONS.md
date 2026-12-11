@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained traversal with deferred endpoint positions (2026-12-10)
+
+A labelled Bézier endpoint can now join an unlabelled endpoint through its
+retained source image. This applies to either traversal direction. Where
+two vertex IDs decide incidence, traversal can still skip point construction.
+Where incidence needs coordinates and a position is unavailable, traversal
+reports uncertainty. Previously it could publish separate open chains.
+
+Independent algebraic endpoint records now require decided point and tangent
+images to compare equal. Copies of one record keep their shared identity.
+Validating against a reconstructed source always requires decided images,
+even when both requests encounter the same rational pole.
+
 ## Connectivity at partially labelled Bézier endpoints (2026-12-10)
 
 Retained traversal can now join chains that previously split when the graph

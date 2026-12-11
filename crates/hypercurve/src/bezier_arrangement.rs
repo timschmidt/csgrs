@@ -504,11 +504,9 @@ impl RetainedEndpointStartIndex {
         let key = endpoint.and_then(exact_retained_endpoint_key);
         if let Some(vertex) = vertex {
             let Some(key) = key.as_ref() else {
-                if endpoint.is_some()
-                    && (!self.without_vertex_exact.is_empty()
-                        || !self.without_vertex_unkeyed.is_empty())
+                if !self.without_vertex_exact.is_empty() || !self.without_vertex_unkeyed.is_empty()
                 {
-                    // An unlabelled start can match this end by coordinates alone.
+                    // Only position can decide incidence with an unlabelled start.
                     return (0..endpoint_count).try_for_each(visit);
                 }
                 return self
@@ -554,7 +552,7 @@ impl RetainedEndpointStartIndex {
 fn exact_retained_endpoint_key(endpoint: &RetainedEndpointKey) -> Option<ExactRationalPointKey> {
     match endpoint {
         RetainedEndpointKey::Exact(point) => ExactRationalPointKey::from_point(point),
-        RetainedEndpointKey::Algebraic { .. } => None,
+        RetainedEndpointKey::Algebraic { .. } | RetainedEndpointKey::Deferred(_) => None,
     }
 }
 
@@ -570,9 +568,9 @@ struct TangentVector {
 #[derive(Clone, Debug)]
 /// Both oriented endpoints and the evidence available for a successor comparison.
 struct RetainedEndpointData {
-    /// Coordinate evidence for the outgoing start, when materialized.
+    /// Coordinate evidence for the outgoing start, including deferred source images.
     start: Option<RetainedEndpointKey>,
-    /// Coordinate evidence for the arriving end, when materialized.
+    /// Coordinate evidence for the arriving end, including deferred source images.
     end: Option<RetainedEndpointKey>,
     /// Identity supplied by topology for the oriented start.
     start_topology_vertex: Option<usize>,
@@ -616,6 +614,11 @@ enum RetainedEndpointKey {
         /// Vertical coordinate with its polynomial and isolator.
         y: Box<AlgebraicRootRepresentation>,
     },
+    /// A labelled endpoint whose selected source can supply its position on demand.
+    Deferred(
+        /// Shares the successful point projection across coordinate comparisons.
+        BezierAlgebraicEndpointImage2,
+    ),
 }
 
 #[derive(Clone, Debug)]
@@ -939,8 +942,8 @@ fn analytic_parallel_endpoint_data(
     })
 }
 
-/// Prepare one end from its image or exact source parameter. A labelled lazy image may keep only
-/// its derivative source. Coordinate-only setup skips tangents when possible.
+/// Prepare one end from its image or exact source parameter. A labelled lazy image keeps
+/// its point available for coordinate comparisons and its derivative source for branch ordering.
 fn retained_endpoint_side_data(
     parameter: &BezierParameter2,
     image: Option<&BezierAlgebraicEndpointImage2>,
@@ -966,7 +969,7 @@ fn retained_endpoint_side_data(
         );
         if topology_vertex.is_some() && image.is_lazy_first_order() && source_curve.is_some() {
             return Classification::Decided(Some(RetainedEndpointSideData {
-                point: None,
+                point: Some(RetainedEndpointKey::Deferred(image.clone())),
                 tangent: None,
                 second_derivative: None,
                 third_derivative: None,
@@ -978,8 +981,12 @@ fn retained_endpoint_side_data(
             Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
             Err(_) => return Classification::Uncertain(UncertaintyReason::Boundary),
         };
-        let Some(point) = retained_algebraic_point_key(point_image) else {
+        let Some((x, y)) = retained_algebraic_coordinate_roots(point_image) else {
             return Classification::Uncertain(UncertaintyReason::Boundary);
+        };
+        let point = RetainedEndpointKey::Algebraic {
+            x: Box::new(x.clone()),
+            y: Box::new(y.clone()),
         };
         if scope == RetainedEndpointScope::Connectivity {
             return Classification::Decided(Some(RetainedEndpointSideData {
@@ -1153,17 +1160,11 @@ fn retained_algebraic_derivative_source(
     })
 }
 
-/// Clone both already represented coordinates. A missing projection leaves this point without a
-/// Cartesian endpoint key.
-fn retained_algebraic_point_key(
+/// Borrow both coordinate selections when the image supplies independent projections.
+fn retained_algebraic_coordinate_roots(
     point: &RationalBezierAlgebraicPointImage2,
-) -> Option<RetainedEndpointKey> {
-    let x = point.x()?.representation()?.clone();
-    let y = point.y()?.representation()?.clone();
-    Some(RetainedEndpointKey::Algebraic {
-        x: Box::new(x),
-        y: Box::new(y),
-    })
+) -> Option<(&AlgebraicRootRepresentation, &AlgebraicRootRepresentation)> {
+    Some((point.x()?.representation()?, point.y()?.representation()?))
 }
 
 /// Keep the exact tangent image with its parameter and available coordinate evidence.
@@ -1207,9 +1208,6 @@ fn retained_tangent_adjacency(
     let start_index = (endpoints.len() >= EXACT_ENDPOINT_BUCKET_MIN_COUNT)
         .then(|| RetainedEndpointStartIndex::new(endpoints));
     for (left_index, left) in endpoints.iter().enumerate() {
-        if left.end.is_none() && left.end_topology_vertex.is_none() {
-            continue;
-        }
         let mut visit = |right_index: usize| {
             if left_index == right_index
                 && !matches!(
@@ -1220,22 +1218,15 @@ fn retained_tangent_adjacency(
                 return Ok(());
             }
             let right = &endpoints[right_index];
-            if right.start.is_none() && right.start_topology_vertex.is_none() {
-                return Ok(());
-            }
-            match retained_endpoints_equal(
+            if retained_endpoints_equal(
                 left.end_topology_vertex,
                 left.end.as_ref(),
                 right.start_topology_vertex,
                 right.start.as_ref(),
                 policy,
-            ) {
-                Some(true) => {
-                    outgoing[left_index].push(right_index);
-                    predecessors[right_index] += 1;
-                }
-                Some(false) => {}
-                None => return Err(UncertaintyReason::RealSign),
+            )? {
+                outgoing[left_index].push(right_index);
+                predecessors[right_index] += 1;
             }
             Ok(())
         };
@@ -1724,7 +1715,7 @@ mod endpoint_adjacency_tests {
             for other in [key.clone(), origin.clone()] {
                 assert_eq!(
                     retained_endpoints_equal(None, Some(&key), None, Some(&other), &policy),
-                    None
+                    Err(UncertaintyReason::RealSign)
                 );
             }
         }
@@ -1802,6 +1793,145 @@ mod endpoint_adjacency_tests {
                 assert_eq!(traversal.chains().len(), count - 1);
                 assert_eq!(traversal.chains()[0].fragment_indices(), &[0, 1]);
                 assert!(!traversal.chains()[0].is_closed());
+            }
+        }
+    }
+
+    /// Without paired vertex IDs a missing end or start cannot rule out an edge,
+    /// on either side of the indexing threshold.
+    #[test]
+    fn missing_position_leaves_mixed_adjacency_unresolved() {
+        for count in [2, EXACT_ENDPOINT_BUCKET_MIN_COUNT] {
+            for vertex in [None, Some(7)] {
+                let mut endpoints = (0..count as i32).map(endpoint).collect::<Vec<_>>();
+                endpoints[0].end = None;
+                endpoints[0].end_topology_vertex = vertex;
+                assert_eq!(
+                    retained_tangent_adjacency(&endpoints, &CurveContext::STRICT),
+                    Classification::Uncertain(UncertaintyReason::Boundary)
+                );
+                let mut endpoints = (0..count as i32).map(endpoint).collect::<Vec<_>>();
+                endpoints[1].start = None;
+                endpoints[1].start_topology_vertex = vertex;
+                assert_eq!(
+                    retained_tangent_adjacency(&endpoints, &CurveContext::STRICT),
+                    Classification::Uncertain(UncertaintyReason::Boundary)
+                );
+            }
+        }
+    }
+
+    /// A pole supplies no affine coordinate. Paired IDs can decide connectivity
+    /// without requesting it, while mixed-ID comparison must propagate the blocker.
+    #[test]
+    fn deferred_point_at_a_pole_only_blocks_coordinate_comparisons() {
+        let source = BezierSubcurve2::RationalQuadratic(
+            crate::RationalQuadraticBezier2::try_new(
+                point(0),
+                point(1),
+                point(2),
+                Real::one(),
+                Real::one(),
+                -Real::one(),
+            )
+            .unwrap(),
+        );
+        // The Bernstein denominator is 1−2t².
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let pole = RetainedEndpointKey::Deferred(
+                BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                    &source,
+                    &sqrt_half_parameter(),
+                    &policy,
+                ),
+            );
+            let native = RetainedEndpointKey::Exact(Box::new(point(0)));
+            for (a, b) in [(&pole, &native), (&native, &pole)] {
+                assert_eq!(
+                    retained_endpoints_equal(Some(1), Some(a), Some(1), Some(b), &policy),
+                    Ok(true)
+                );
+                assert_eq!(
+                    retained_endpoints_equal(Some(1), Some(a), Some(2), Some(b), &policy),
+                    Ok(false)
+                );
+                assert_eq!(
+                    retained_endpoints_equal(Some(1), Some(a), None, Some(b), &policy),
+                    Err(UncertaintyReason::Boundary)
+                );
+            }
+        }
+    }
+
+    /// The selected root of 2t²−1 maps to x=1 on the retained quadratic.
+    /// Its labelled lazy endpoint meets an unlabelled native span in either
+    /// orientation, with and without the start index or supplied successors.
+    #[test]
+    fn mixed_vertex_traversal_resolves_a_lazy_join() {
+        let parameter = sqrt_half_parameter();
+        let source =
+            BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(point(0), point(0), point(2)));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for reversed in [false, true] {
+                for count in [2, EXACT_ENDPOINT_BUCKET_MIN_COUNT] {
+                    let image = BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                        &source, &parameter, &policy,
+                    );
+                    let retained = BezierArrangementFragment2::new(
+                        0,
+                        0,
+                        BezierSplitFragment2::RetainedBezier {
+                            reversed,
+                            start: BezierParameter2::Exact(Real::from(
+                                Rational::fraction(1, 2).unwrap(),
+                            )),
+                            end: BezierParameter2::Algebraic(parameter.clone()),
+                            source_curve: source.clone(),
+                            start_image: None,
+                            end_image: Some(image),
+                        },
+                    )
+                    .with_topology_vertices(reversed.then_some(7), (!reversed).then_some(7));
+                    let native = |i, start, end| {
+                        BezierArrangementFragment2::new(
+                            i,
+                            0,
+                            BezierSplitFragment2::Materialized {
+                                start: BezierParameter2::Exact(Real::zero()),
+                                end: BezierParameter2::Exact(Real::one()),
+                                curve: BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+                                    point(start),
+                                    point((start + end) / 2),
+                                    point(end),
+                                )),
+                            },
+                        )
+                    };
+                    let adjacent = if reversed {
+                        native(1, 3, 1)
+                    } else {
+                        native(1, 1, 3)
+                    };
+                    let mut fragments = vec![retained, adjacent];
+                    for i in 2..count {
+                        fragments.push(native(i, 4 * i as i32, 4 * i as i32 + 2));
+                    }
+                    let graph = BezierArrangementGraph2::from_certified_fragments(fragments);
+                    for successors in [&[None][..], &[]] {
+                        let traversal = crate::tests::decided(
+                            graph.traverse_retained_with_certified_successors(successors, &policy),
+                        );
+                        assert_eq!(traversal.chains().len(), count - 1);
+                        let expected = if reversed { [1, 0] } else { [0, 1] };
+                        assert!(
+                            traversal
+                                .chains()
+                                .iter()
+                                .any(|chain| chain.fragment_indices() == expected
+                                    && !chain.is_closed())
+                        );
+                    }
+                }
             }
         }
     }
@@ -2015,8 +2145,8 @@ fn follow_retained_tangent_ordered_chain(
                 first_start.as_ref(),
                 policy,
             ) {
-                Some(value) => value,
-                None => return Classification::Uncertain(UncertaintyReason::RealSign),
+                Ok(value) => value,
+                Err(reason) => return Classification::Uncertain(reason),
             };
             return decided_arrangement_chain(indices, closed);
         };
@@ -2829,49 +2959,81 @@ fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext) -> Option<
     Some(compare_reals(left.y(), right.y(), policy)? == Ordering::Equal)
 }
 
-/// Use two supplied vertex IDs first. Otherwise compare the available position keys
-/// coordinatewise. An absent key on either side supplies no connection.
+/// A borrowed Cartesian position after any required lazy point construction.
+enum EndpointPosition<'a> {
+    /// Native coordinates can share a point identity.
+    Native(
+        /// Original point on the oriented fragment.
+        &'a Point2,
+    ),
+    /// Selected coordinate roots in the common Cartesian frame.
+    Represented {
+        /// Horizontal image.
+        x: &'a AlgebraicRootRepresentation,
+        /// Vertical image.
+        y: &'a AlgebraicRootRepresentation,
+    },
+}
+
+impl RetainedEndpointKey {
+    /// Borrow the position for one coordinate comparison. A deferred point replays its
+    /// selected source under its stored policy and shares a successful image. A missing
+    /// projection or construction error leaves the boundary unresolved.
+    fn position(&self) -> Result<EndpointPosition<'_>, UncertaintyReason> {
+        match self {
+            Self::Exact(point) => Ok(EndpointPosition::Native(point)),
+            Self::Algebraic { x, y } => Ok(EndpointPosition::Represented { x, y }),
+            Self::Deferred(endpoint) => {
+                let image = match endpoint.point() {
+                    Ok(Classification::Decided(image)) => image,
+                    Ok(Classification::Uncertain(reason)) => return Err(reason),
+                    Err(_) => return Err(UncertaintyReason::Boundary),
+                };
+                let (x, y) = retained_algebraic_coordinate_roots(image)
+                    .ok_or(UncertaintyReason::Boundary)?;
+                Ok(EndpointPosition::Represented { x, y })
+            }
+        }
+    }
+}
+
+/// Use paired vertex IDs before requesting either position. Otherwise compare x before y.
+/// A missing position leaves incidence unresolved. A deferred construction that declines
+/// propagates its uncertainty, and an undecided coordinate comparison reports a sign blocker.
 fn retained_endpoints_equal(
     left_topology_vertex: Option<usize>,
     left: Option<&RetainedEndpointKey>,
     right_topology_vertex: Option<usize>,
     right: Option<&RetainedEndpointKey>,
     policy: &CurveContext,
-) -> Option<bool> {
+) -> Result<bool, UncertaintyReason> {
     if let (Some(left), Some(right)) = (left_topology_vertex, right_topology_vertex) {
-        return Some(left == right);
+        return Ok(left == right);
     }
     let (Some(left), Some(right)) = (left, right) else {
-        return Some(false);
+        return Err(UncertaintyReason::Boundary);
     };
-    match (left, right) {
-        (RetainedEndpointKey::Exact(left), RetainedEndpointKey::Exact(right)) => {
-            points_equal(left, right, policy)
+    let equal_root = |first: &AlgebraicRootRepresentation, second: &AlgebraicRootRepresentation| {
+        represented_roots_equal(first, second, policy).ok_or(UncertaintyReason::RealSign)
+    };
+    match (left.position()?, right.position()?) {
+        (EndpointPosition::Native(left), EndpointPosition::Native(right)) => {
+            points_equal(left, right, policy).ok_or(UncertaintyReason::RealSign)
         }
         (
-            RetainedEndpointKey::Algebraic {
+            EndpointPosition::Represented {
                 x: left_x,
                 y: left_y,
             },
-            RetainedEndpointKey::Algebraic {
+            EndpointPosition::Represented {
                 x: right_x,
                 y: right_y,
             },
-        ) => Some(
-            represented_roots_equal(left_x, right_x, policy)?
-                && represented_roots_equal(left_y, right_y, policy)?,
-        ),
-        (RetainedEndpointKey::Exact(point), RetainedEndpointKey::Algebraic { x, y })
-        | (RetainedEndpointKey::Algebraic { x, y }, RetainedEndpointKey::Exact(point)) => Some(
-            represented_roots_equal(
-                x,
-                &AlgebraicRootRepresentation::from_exact_value(point.x()),
-                policy,
-            )? && represented_roots_equal(
-                y,
-                &AlgebraicRootRepresentation::from_exact_value(point.y()),
-                policy,
-            )?,
+        ) => Ok(equal_root(left_x, right_x)? && equal_root(left_y, right_y)?),
+        (EndpointPosition::Native(point), EndpointPosition::Represented { x, y })
+        | (EndpointPosition::Represented { x, y }, EndpointPosition::Native(point)) => Ok(
+            equal_root(x, &AlgebraicRootRepresentation::from_exact_value(point.x()))?
+                && equal_root(y, &AlgebraicRootRepresentation::from_exact_value(point.y()))?,
         ),
     }
 }

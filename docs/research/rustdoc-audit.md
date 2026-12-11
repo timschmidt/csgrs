@@ -47575,14 +47575,66 @@ Rustdoc inventory tool suites passed all 18 tests. Workspace formatting,
 Hypercurve library and test Clippy with warnings denied, and the diff
 whitespace check passed. Full workspace checks were waived for this session.
 
+### Deferred endpoint positions and first-order source evidence
+
+Reviewed the complete authored `crates/hypercurve/src/bezier_split_endpoint.rs`
+and its split, transform, arrangement and region-admission consumers. Polynomial
+quadratics store images through acceleration, cubics through the third
+derivative. Both rational families request three derivatives together in the
+eager form. The first-order form retains its source, selected parameter and
+construction policy, with independent, success-only point and tangent caches.
+Decided derivative images may retain their source expression without independent
+coordinate roots. Region admission reconstructs the expected endpoint eagerly
+and compares each optional derivative supplied by the candidate.
+
+On `1f5a78bce`, the labelled lazy end of the quadratic (2t²,0) at the
+positive root of 2t²−1 and the unlabelled native start (1,0) traversed as two
+open chains. The adjacency index and the linear scan also skipped endpoints
+missing a required position. A shared source image now stays available until
+a comparison actually needs coordinates. Comparing paired IDs avoids the
+projection. A missing position or a failed projection leaves adjacency or
+closure unresolved. The traversal regression checks fragment order, closure,
+both orientations, both policies and both sides of the indexing threshold.
+A rational denominator 1−2t² exercises a deferred pole with and without
+paired IDs (P6, P17, P19).
+
+At a conic pole, the source-evidence matcher accepted two identical failed
+evaluations. It now compares decided point images followed by decided tangent
+images. Independent record equality uses the same first-order check and
+compares optional higher derivatives symmetrically. Clones still share
+structural identity. Source validation requires decided evidence even for
+clones. The existing conic and general-rational pole fixture now checks shared
+and independent records through repeated failures under both policies.
+The existing region constructor already guards its expected image by eager
+evaluation. This matcher test exercises the lower-level contract (P3, P6).
+
+Private Rustdoc HTML and JSON built with warnings denied. The production
+inventory found attached prose on all 165 arrangement declarations and all
+32 split-endpoint declarations, plus its explicit equality method. It lists
+37 and four derived members separately. The expanded test build retained
+prose on all 104 and 20 authored functions, respectively, and registered
+all 21 arrangement and three split-endpoint tests.
+
+The focused native selection passed 146 tests including region admission,
+Boolean successor construction and regularization of an offset with two cusps.
+The dispatch-trace selection passed 48 tests including the zero tangent-rebuild
+assertion for offsetting a Boolean boundary. All 24 arrangement and endpoint
+tests passed on WASI. The downstream tangent-relation test passed. Hypercurve
+library and test Clippy passed with warnings denied, as did workspace formatting
+and the diff whitespace check. Both Rustdoc tooling suites passed all 18 tests.
+The owner waived full workspace checks for this session.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each
-expected success or refusal against the report before timing it. Trace mixed labelled and unlabelled starts when an endpoint image
-has been deferred and its coordinates are unavailable during adjacency construction. Check the second retained-projection comparison
-in chord linear ordering and the affine coordinate adapter's handling of a
-rejected transformed representation.
+expected success or refusal against the report before timing it. Check the second
+retained-projection comparison in chord linear ordering. Reproduce the affine
+coordinate adapter's handling of a rejected transformed representation.
+Hypersolve's affine report deliberately returns the rejected root for
+diagnosis, and the coordinate adapter currently extracts that field directly.
+Trace endpoint comparisons that have a shared source selection but lack
+independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Native and
 represented second-order comparisons both return a tie when exactly one

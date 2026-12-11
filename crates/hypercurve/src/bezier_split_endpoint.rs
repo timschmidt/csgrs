@@ -1,15 +1,11 @@
-//! Exact algebraic endpoint evidence for Bezier split fragments.
+//! Point and derivative evidence at a selected algebraic Bézier parameter.
 //!
-//! A split fragment with an algebraic boundary is not yet a native Bezier
-//! subcurve: de Casteljau subdivision needs exact arithmetic in the parameter
-//! itself.  The endpoint point and tangent, however, are valid constructed
-//! exact objects once the boundary parameter is represented as a root.  This
-//! module keeps those endpoint images as first-class evidence so later
-//! arrangement code can consume certified predicates without sampling the
-//! isolating interval.  That follows the exact-geometric-computation
-//! separation between exact object construction and certified branching; see
-//! exact-computation discipline.  The point/tangent formulas are the standard
-//! polynomial and homogeneous rational Bezier identities from the Bernstein and de Casteljau curve model.
+//! Splitting retains the source and parameter when de Casteljau subdivision cannot
+//! express the restriction as a native subcurve. An endpoint image can store the
+//! evaluated point and derivatives, or share a source from which traversal requests
+//! the point and tangent independently. A rational source must establish that its
+//! affine image exists at the selected parameter. Coordinate projections can remain
+//! unavailable even when an exact source expression is retained.
 
 use std::{sync::Arc, sync::OnceLock};
 
@@ -22,40 +18,55 @@ use crate::{
 /// Exact point and tangent images for one algebraic split endpoint.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicEndpointImage2 {
+    /// Shared construction record and successful lazy projections.
     data: Arc<BezierAlgebraicEndpointImageData>,
 }
 
+/// Storage for one endpoint in its original parameter chart.
 #[derive(Clone, Debug)]
 enum BezierAlgebraicEndpointImageData {
+    /// Evaluated images from one source, including its available higher derivatives.
     Materialized {
+        /// Root selecting the evaluation site.
         parameter: BezierAlgebraicParameter2,
+        /// Affine image of the selected parameter.
         point: RationalBezierAlgebraicPointImage2,
+        /// Velocity in the source chart.
         tangent: RationalBezierAlgebraicTangentImage2,
+        /// Source acceleration, when constructed.
         second_derivative: Option<RationalBezierAlgebraicTangentImage2>,
+        /// Third parameter derivative, when constructed.
         third_derivative: Option<RationalBezierAlgebraicTangentImage2>,
     },
+    /// Owned source and independent caches for position and velocity.
     LazyFirstOrder {
+        /// Root used for both first-order requests.
         parameter: BezierAlgebraicParameter2,
+        /// Curve evaluated in its retained chart, including its denominator guards.
         curve: Box<BezierSubcurve2>,
+        /// Policy captured when the source was retained.
         policy: CurveContext,
+        /// Published finite point image. A failed request leaves the cell empty.
         point: OnceLock<RationalBezierAlgebraicPointImage2>,
+        /// Published derivative image, requested independently of the point.
         tangent: OnceLock<RationalBezierAlgebraicTangentImage2>,
     },
 }
 
 impl PartialEq for BezierAlgebraicEndpointImage2 {
+    /// Recognize a shared record immediately. Independent records require matching
+    /// first-order images and the same optional higher derivatives.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
-            || (self.parameter() == other.parameter()
-                && self.point() == other.point()
-                && self.tangent() == other.tangent()
+            || (self.same_first_order_images(other)
                 && self.second_derivative() == other.second_derivative()
                 && self.third_derivative() == other.third_derivative())
     }
 }
 
 impl BezierAlgebraicEndpointImage2 {
-    /// Constructs endpoint evidence for any retained source Bezier family.
+    /// Construct the point and available derivatives eagerly on the selected source.
+    /// Propagate its construction errors and undecided evaluations.
     pub fn from_source_curve(
         source_curve: &BezierSubcurve2,
         parameter: &BezierAlgebraicParameter2,
@@ -71,13 +82,10 @@ impl BezierAlgebraicEndpointImage2 {
         }
     }
 
-    /// Retains replayable point/tangent evidence against one owned source.
-    ///
-    /// Region transforms need first-order endpoint evidence for connectivity
-    /// and tangent ordering, but eagerly materializing higher derivatives can
-    /// turn a valid high-degree rational image into an unnecessary algebraic
-    /// tower.  This compact form evaluates the exact transformed source lazily
-    /// and is therefore the authoritative transport path.
+    /// Retain the source, selected parameter and policy for independent point and
+    /// tangent requests. Splitting and region transforms can carry this record
+    /// before proving that either affine image exists. Higher derivative accessors
+    /// remain empty on this form.
     pub(crate) fn from_source_curve_first_order(
         source_curve: &BezierSubcurve2,
         parameter: &BezierAlgebraicParameter2,
@@ -94,7 +102,7 @@ impl BezierAlgebraicEndpointImage2 {
         }
     }
 
-    /// Constructs endpoint evidence for a polynomial quadratic Bezier.
+    /// Evaluate the point, velocity and acceleration of the quadratic at the selected root.
     pub fn quadratic(
         curve: &QuadraticBezier2,
         parameter: &BezierAlgebraicParameter2,
@@ -117,7 +125,7 @@ impl BezierAlgebraicEndpointImage2 {
         }))
     }
 
-    /// Constructs endpoint evidence for a polynomial cubic Bezier.
+    /// Evaluate the cubic through its third parameter derivative at the selected root.
     pub fn cubic(
         curve: &CubicBezier2,
         parameter: &BezierAlgebraicParameter2,
@@ -144,7 +152,8 @@ impl BezierAlgebraicEndpointImage2 {
         }))
     }
 
-    /// Constructs endpoint evidence for a rational quadratic Bezier/conic.
+    /// Evaluate the finite conic point and its first three parameter derivatives.
+    /// A blocked affine evaluation or derivative prevents construction.
     pub fn rational_quadratic(
         curve: &RationalQuadraticBezier2,
         parameter: &BezierAlgebraicParameter2,
@@ -172,7 +181,8 @@ impl BezierAlgebraicEndpointImage2 {
         }))
     }
 
-    /// Constructs endpoint evidence for an arbitrary-degree rational Bezier.
+    /// Evaluate the rational span at the selected root and request three derivatives
+    /// in one batch. Propagate affine-domain and derivative blockers.
     pub fn rational(
         curve: &crate::RationalBezier2,
         parameter: &BezierAlgebraicParameter2,
@@ -230,17 +240,28 @@ impl BezierAlgebraicEndpointImage2 {
         }
     }
 
-    /// Returns true when both point and tangent retain exact replayable evidence.
+    /// Request the point, then its tangent if the point was decided. Both requests
+    /// must return decided images. Their coordinates may still be source expressions.
     pub fn is_exact(&self) -> bool {
         self.point()
             .is_ok_and(|point| matches!(point, Classification::Decided(_)))
             && self.tangent().is_ok_and(|tangent| tangent.is_decided())
     }
 
+    /// Compare selected parameters, then decided point and tangent images. Each
+    /// comparison can request lazy evaluation. A shared blocker supplies no image.
+    fn same_first_order_images(&self, other: &Self) -> bool {
+        self.parameter() == other.parameter()
+            && matches!((self.point(), other.point()),
+                (Ok(Classification::Decided(a)), Ok(Classification::Decided(b))) if a == b)
+            && matches!((self.tangent(), other.tangent()),
+                (Ok(Classification::Decided(a)), Ok(Classification::Decided(b))) if a == b)
+    }
+
+    /// Check first-order evidence against the reconstructed source. Every higher
+    /// derivative supplied by this endpoint must also match the reconstructed one.
     pub(crate) fn matches_required_source_evidence(&self, expected: &Self) -> bool {
-        self.parameter() == expected.parameter()
-            && self.point() == expected.point()
-            && self.tangent() == expected.tangent()
+        self.same_first_order_images(expected)
             && self
                 .second_derivative()
                 .is_none_or(|derivative| Some(derivative) == expected.second_derivative())
@@ -249,6 +270,7 @@ impl BezierAlgebraicEndpointImage2 {
                 .is_none_or(|derivative| Some(derivative) == expected.third_derivative())
     }
 
+    /// Identify the retained-source form even after either cache has been populated.
     pub(crate) fn is_lazy_first_order(&self) -> bool {
         matches!(
             self.data.as_ref(),
@@ -256,12 +278,15 @@ impl BezierAlgebraicEndpointImage2 {
         )
     }
 
+    /// Admit a retained definition for splitting without forcing it. Materialized
+    /// records must already supply a decided point and tangent.
     pub(crate) fn is_exact_or_lazy_first_order(&self) -> bool {
         self.is_lazy_first_order() || self.is_exact()
     }
 
-    /// Returns a certified affine endpoint image, or the construction blocker.
-    /// Lazy rational sources must prove a finite point before exposing one.
+    /// Return the affine point, replaying a lazy source under its stored policy.
+    /// Publish only a decided image. Uncertainty and construction errors remain
+    /// available to the caller and permit a later retry.
     pub fn point(&self) -> CurveResult<Classification<&RationalBezierAlgebraicPointImage2>> {
         match self.data.as_ref() {
             BezierAlgebraicEndpointImageData::Materialized { point, .. } => {
@@ -303,8 +328,9 @@ impl BezierAlgebraicEndpointImage2 {
         }
     }
 
-    /// Returns a certified finite tangent image, or the construction blocker.
-    /// Successful lazy images are shared; a later request may retry unresolved evidence.
+    /// Return the velocity, replaying a lazy source under its stored policy.
+    /// Rational spans request derivative order one. Successful lazy images are
+    /// shared and a later request may retry unresolved evidence.
     pub fn tangent(&self) -> CurveResult<Classification<&RationalBezierAlgebraicTangentImage2>> {
         match self.data.as_ref() {
             BezierAlgebraicEndpointImageData::Materialized { tangent, .. } => {
@@ -358,6 +384,7 @@ impl BezierAlgebraicEndpointImage2 {
 }
 
 #[cfg(test)]
+/// Exercise selected derivative signs, finite affine domains and repeatable lazy failures.
 mod tests {
     use super::*;
     use crate::{
@@ -365,6 +392,7 @@ mod tests {
         RationalBezier2, Real, UncertaintyReason,
     };
 
+    /// Check the first three derivatives of (πt³, 3t) at the selected positive root.
     #[test]
     fn retained_derivatives_replay_nonrational_source_signs() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -424,6 +452,8 @@ mod tests {
         }
     }
 
+    /// Verify alternating derivative signs and shared parameter selection for a conic
+    /// and its general rational representation.
     #[test]
     fn rational_endpoints_retain_nonrational_higher_derivatives() {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -492,20 +522,24 @@ mod tests {
         }
     }
 
+    /// At the pole t=1/2, repeated requests and matching failures cannot certify
+    /// either the affine position or its derivative.
     #[test]
     fn lazy_endpoint_images_preserve_affine_domain_blockers() {
-        let conic = RationalQuadraticBezier2::try_new(
-            Point2::from_values(0, 0),
-            Point2::from_values(1, 1),
-            Point2::from_values(2, 0),
-            Real::one(),
-            -Real::one(),
-            Real::one(),
-        )
-        .unwrap();
+        let conic = |height| {
+            RationalQuadraticBezier2::try_new(
+                Point2::from_values(0, 0),
+                Point2::from_values(1, height),
+                Point2::from_values(2, 0),
+                Real::one(),
+                -Real::one(),
+                Real::one(),
+            )
+            .unwrap()
+        };
         let sources = [
-            BezierSubcurve2::RationalQuadratic(conic.clone()),
-            BezierSubcurve2::Rational(RationalBezier2::from(conic)),
+            BezierSubcurve2::RationalQuadratic(conic(1)),
+            BezierSubcurve2::Rational(RationalBezier2::from(conic(1))),
         ];
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let polynomial = crate::tests::decided(
@@ -537,6 +571,15 @@ mod tests {
                         Ok(Classification::Uncertain(UncertaintyReason::Boundary))
                     ));
                     assert!(!endpoint.is_exact());
+                    let independent = BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                        &BezierSubcurve2::RationalQuadratic(conic(2)),
+                        &parameter,
+                        &policy,
+                    );
+                    assert_eq!(endpoint, endpoint.clone());
+                    assert_ne!(endpoint, independent);
+                    assert!(!endpoint.matches_required_source_evidence(&endpoint));
+                    assert!(!endpoint.matches_required_source_evidence(&independent));
                 }
             }
         }
