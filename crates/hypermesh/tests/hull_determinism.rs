@@ -1,11 +1,15 @@
-//! Exact set admission is independent of the fixed-input serialization check.
+//! Check materialized convex boundaries in an exact rational chart and compare
+//! indexed mesh rows across repeated calls in the same input order.
 use hypermesh::{MeshCertainty, MeshContext, Point3, PredicatePolicy, Real, TriangleMesh};
 use hyperreal::Rational;
 
+/// Embed an integer exactly as a source coordinate or common translation.
 fn r(n: i64) -> Real {
     Real::from(n)
 }
 
+/// Undo the common translation on all three axes. Every fixture coordinate must
+/// then have an exact rational normal form, including after Boolean materialization.
 fn rational_points(points: &[Point3], shift: &Real) -> Vec<[Rational; 3]> {
     points
         .iter()
@@ -19,7 +23,8 @@ fn rational_points(points: &[Point3], shift: &Real) -> Vec<[Rational; 3]> {
         .collect()
 }
 
-// Independent rational determinant, without hull predicates, caches or BVH.
+/// Oriented sixfold tetrahedron volume in the translated chart. A positive
+/// sign places the test point outside the oriented supporting face.
 fn determinant(
     a: &[Rational; 3],
     b: &[Rational; 3],
@@ -34,38 +39,109 @@ fn determinant(
         + (&ab[0] * &ac[1] - &ab[1] * &ac[0]) * &ap[2]
 }
 
-fn assert_set(
+/// Check compact indexed closure, certified PWN validation, source membership,
+/// known extremes and a supporting outward halfspace for every triangle.
+fn check_set(
     input: &[Point3],
     hull: &TriangleMesh,
     corners: &[Point3],
     shift: &Real,
     context: &MeshContext,
-) {
-    assert_eq!(
-        hull.validate_closed_pwn(context).unwrap().certainty,
-        MeshCertainty::Certified
-    );
-    assert!(
-        hull.positions.iter().all(|p| input.contains(p)),
-        "no rounded or invented hull coordinates"
-    );
-    assert!(
-        corners.iter().all(|p| hull.positions.contains(p)),
-        "every independently known extreme point remains"
-    );
+) -> Result<(), &'static str> {
+    if hull.validate_closed_pwn(context).unwrap().certainty != MeshCertainty::Certified {
+        return Err("hull closure must be certified");
+    }
+    if !hull.positions.iter().all(|p| input.contains(p)) {
+        return Err("no rounded or invented hull coordinates");
+    }
+    if !corners.iter().all(|p| hull.positions.contains(p)) {
+        return Err("every independently known extreme point remains");
+    }
+    if !hull.is_closed_manifold() {
+        return Err("each hull edge occurs once in each direction");
+    }
+    let referenced = hull
+        .triangles
+        .iter()
+        .flat_map(|triangle| triangle.indices())
+        .collect::<std::collections::BTreeSet<_>>();
+    if referenced.len() != hull.positions.len() {
+        return Err("each hull position occurs on the boundary");
+    }
     let source = rational_points(input, shift);
     let output = rational_points(&hull.positions, shift);
+    if output
+        .iter()
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        != output.len()
+    {
+        return Err("each geometric position occurs once");
+    }
     for face in hull.triangles.iter() {
         let [a, b, c] = face.indices().map(|i| &output[i]);
-        assert!(
-            source
-                .iter()
-                .all(|p| !determinant(a, b, c, p).is_positive()),
-            "every source point lies in every outward halfspace"
-        );
+        if source.iter().any(|p| determinant(a, b, c, p).is_positive()) {
+            return Err("every source point lies in every outward halfspace");
+        }
     }
+    Ok(())
 }
 
+/// A second copy of the same closed shell passes all oriented halfspace checks.
+#[test]
+fn hull_oracle_rejects_doubled_boundary() {
+    let context = MeshContext::new(PredicatePolicy::STRICT);
+    let (input, corners) = cloud(false, &r(0), 0);
+    let hull = hypermesh::convex_hull(&context, &input).unwrap().value;
+    let mut triangles = hull.triangles.to_vec();
+    triangles.extend_from_slice(&hull.triangles);
+    let doubled = TriangleMesh::new(hull.positions.to_vec(), triangles);
+    assert_eq!(
+        check_set(&input, &doubled, &corners, &r(0), &context),
+        Err("each hull edge occurs once in each direction")
+    );
+}
+
+/// Two copies with independent indices pass indexed edge pairing but occupy
+/// the same geometric boundary twice.
+#[test]
+fn hull_oracle_rejects_duplicate_geometric_positions() {
+    let context = MeshContext::new(PredicatePolicy::STRICT);
+    let (input, corners) = cloud(false, &r(0), 0);
+    let hull = hypermesh::convex_hull(&context, &input).unwrap().value;
+    let mut positions = hull.positions.to_vec();
+    let offset = positions.len();
+    positions.extend_from_slice(&hull.positions);
+    let mut triangles = hull.triangles.to_vec();
+    triangles.extend(hull.triangles.iter().map(|triangle| {
+        let [a, b, c] = triangle.indices();
+        hypermesh::Triangle::new(a + offset, b + offset, c + offset)
+    }));
+    let doubled = TriangleMesh::new(positions, triangles);
+    assert_eq!(
+        check_set(&input, &doubled, &corners, &r(0), &context),
+        Err("each geometric position occurs once")
+    );
+}
+
+/// A compact boundary must reference even a position that belongs to the source cloud.
+#[test]
+fn hull_oracle_rejects_unused_source_position() {
+    let context = MeshContext::new(PredicatePolicy::STRICT);
+    let (input, corners) = cloud(false, &r(0), 0);
+    let hull = hypermesh::convex_hull(&context, &input).unwrap().value;
+    let mut positions = hull.positions.to_vec();
+    positions.push(Point3::new(r(0), r(0), r(0)));
+    let extra = TriangleMesh::new(positions, hull.triangles.to_vec());
+    assert_eq!(
+        check_set(&input, &extra, &corners, &r(0), &context),
+        Err("each hull position occurs on the boundary")
+    );
+}
+
+/// Build 30 rational unit-sphere extremes or eight cube corners, add a center,
+/// a duplicate and (for the cube) face centers. Translate all axes equally and
+/// return the known extremes separately from the permuted inputs.
 fn cloud(sphere: bool, shift: &Real, permutation: usize) -> (Vec<Point3>, Vec<Point3>) {
     let mut points = Vec::new();
     if sphere {
@@ -124,6 +200,8 @@ fn cloud(sphere: bool, shift: &Real, permutation: usize) -> (Vec<Point3>, Vec<Po
     (points, corners)
 }
 
+/// Compare three public hull entry points and fixed-order reruns after warming
+/// coordinate approximations. Check the set separately for each input order.
 #[test]
 fn cospherical_and_coplanar_hulls_replay_in_each_fixed_input_order() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -134,7 +212,7 @@ fn cospherical_and_coplanar_hulls_replay_in_each_fixed_input_order() {
                     let (input, corners) = cloud(sphere, &shift, permutation);
                     let first = hypermesh::convex_hull(&context, &input).unwrap();
                     assert_eq!(first.certainty, MeshCertainty::Certified);
-                    assert_set(&input, &first.value, &corners, &shift, &context);
+                    check_set(&input, &first.value, &corners, &shift, &context).unwrap();
                     let ids = (0..input.len())
                         .map(|i| {
                             let n = (i as u64) * 5;
@@ -168,29 +246,35 @@ fn cospherical_and_coplanar_hulls_replay_in_each_fixed_input_order() {
     }
 }
 
+/// Intersect the unit-sphere hull with its enclosing cube, convert the single
+/// bounded output, then use its vertices as hull input and check both boundaries.
 #[test]
 fn hull_output_continues_through_a_boolean_and_another_hull() {
     let context = MeshContext::new(PredicatePolicy::STRICT);
     let (input, corners) = cloud(true, &r(0), 0);
-    let hull = hypermesh::convex_hull(&context, &input).unwrap().value;
+    let hull = hypermesh::convex_hull(&context, &input).unwrap();
     let (box_points, _) = cloud(false, &r(0), 0);
-    let enclosing = hypermesh::convex_hull(&context, &box_points).unwrap().value;
+    let enclosing = hypermesh::convex_hull(&context, &box_points).unwrap();
+    assert_eq!(hull.certainty, MeshCertainty::Certified);
+    assert_eq!(enclosing.certainty, MeshCertainty::Certified);
     let result = hypermesh::boolean(
         &context,
-        &[hull.as_ref(), enclosing.as_ref()],
+        &[hull.value.as_ref(), enclosing.value.as_ref()],
         hypermesh::BooleanProgram::Operation(hypermesh::BooleanOp::Intersection),
     )
     .unwrap();
     assert_eq!(result.certainty, MeshCertainty::Certified);
-    let intersection = result.value.into_triangle_meshes().unwrap().pop().unwrap();
+    let intersection = TriangleMesh::try_from(result.value).unwrap();
     // Unit-sphere points lie in [-1,1]^3. The independent halfspace oracle
     // and every known extreme point prove the intended convex intersection.
-    assert_set(&input, &intersection, &corners, &r(0), &context);
+    check_set(&input, &intersection, &corners, &r(0), &context).unwrap();
     let next = hypermesh::convex_hull(&context, &intersection.positions).unwrap();
     assert_eq!(next.certainty, MeshCertainty::Certified);
-    assert_set(&input, &next.value, &corners, &r(0), &context);
+    check_set(&input, &next.value, &corners, &r(0), &context).unwrap();
 }
 
+/// Exercise exact distinct vertices at scales that stress binary64 scheduling,
+/// from underflow through overflow. Check support planes and repeated row order.
 #[test]
 fn rounded_or_unavailable_scheduling_keys_do_not_merge_exact_vertices() {
     let context = MeshContext::new(PredicatePolicy::STRICT);
@@ -206,7 +290,9 @@ fn rounded_or_unavailable_scheduling_keys_do_not_merge_exact_vertices() {
         ];
         let first = hypermesh::convex_hull(&context, &input).unwrap();
         assert_eq!(first.certainty, MeshCertainty::Certified);
-        assert_set(&input, &first.value, &input, &r(0), &context);
-        assert!(hypermesh::convex_hull(&context, &input).unwrap().value == first.value);
+        check_set(&input, &first.value, &input, &r(0), &context).unwrap();
+        let next = hypermesh::convex_hull(&context, &input).unwrap();
+        assert_eq!(next.certainty, first.certainty);
+        assert!(next.value == first.value);
     }
 }

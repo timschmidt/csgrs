@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Boolean cell storage (2026-12-11)
+
+Boolean cell assembly now returns `HypermeshError::ReservationFailed` with
+the operation `surface cell side nodes` when allocation of its parent table
+is refused. Callers can retry with the same inputs. A count outside the
+compact range or an unrepresentable allocation layout returns
+`CapacityOverflow`. Final cell labeling reuses that table.
+
 ## Boolean output and retained support storage (2026-12-11)
 
 A valid-size reservation refused during Boolean truth evaluation, boundary

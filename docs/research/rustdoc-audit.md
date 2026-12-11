@@ -51467,6 +51467,93 @@ retains the descriptions of all 16 test functions and registers their
 compiler-generated test descriptors. The tracked inventory has 1,258 of
 3,158 Rust paths without an explicit ledger reference.
 
+### Hypermesh cell labels, output ordinals and hull acceptance (11 December 2026)
+
+Reviewed the pending facet and contribution rows, radial use and layer-boundary
+fields, disjoint-set forest and its two consumers in
+`crates/hypermesh/src/surface_arrangement.rs`. Reviewed the compact vertex
+lookup through materialization into `BooleanMeshResult::triangles` in
+`crates/hypermesh/src/output.rs`. This is a partial surface-arrangement
+review under P6, P21 and P22.
+
+On `07e125852`, refusing a 32-byte parent allocation aborted the test
+process. The new test checks the typed refusal, retries eight interleaved
+nodes, checks the exact labels and requires compaction to leave the next
+allocator refusal unconsumed. It also checks the empty forest and, on wider
+hosts, the first unrepresentable node count. A separate test checks both edge insertion orders for all 1,024
+five-node graphs against an independent adjacency-matrix transitive closure. The
+[cell compaction measurement](feature-tradeoffs.md#hypermesh-surface-cell-compaction-11-december-2026)
+covers additional partition shapes.
+
+A synthetic output remap returned compact index 2 for a two-row arena.
+The corrected lookup checks the actual batch extent and admits the all-ones
+ordinal when the host can represent the next larger count. At that extent
+all addressable source IDs must have been selected to produce the rows.
+The test exercises ordinal arithmetic without allocating a four-billion-row
+mesh. Separately, an all-ones source face could look like a vacant slot in
+the transverse ring shortcut. A four-use ring from three distinct faces
+then accepted a spurious alternating cycle. The regression checks that all
+eight side nodes remain distinct on decline. Valid two-face cases include
+the all-ones face across all 24 permutations, two exact frames and both
+policies, with the complete radial assembly as the partition oracle. The
+all-ones face is an internal carrier boundary. Production source-plane
+construction checks that the face count itself fits in a `u32`.
+
+Reviewed every authored item in `crates/hypermesh/tests/hull_determinism.rs`.
+The original fixture accepted a doubled cube boundary and an unused source
+position. The regression cases also cover a doubled shell with disjoint
+indices. Indexed edge pairing, referenced positions and exact geometric
+uniqueness now complement the translated rational halfspace oracle and
+known extreme points. Fixed-order replay compares materialized indexed rows.
+The downstream hull/intersection/hull chain checks each operation's receipt
+and consumes exactly one bounded intersection.
+
+All-feature private Rustdoc HTML built with warnings denied. Private Rustdoc
+JSON includes descriptions for the six reviewed row/forest types and their
+20 fields. Test expansion retains all 11 authored function descriptions and
+six harness descriptors for the hull fixture. The native and WASI Preview 1
+runs both exercised its six cases. The four focused remap, ring and cell
+tests also passed on WASI, using the production source with an isolated
+manifest to omit host-only development dependencies. The 32-bit run exercises
+its native ordinal limit. The all-ones valid output case requires a wider
+host. Native Hypermesh checks passed for 243 unit tests, 52 integration
+cases across Boolean, hull, reduction, policy and repeated operations, and
+the output-conversion doctest. The downstream csgrs policy and strict
+Boolean workflow targets passed all 54 cases. Both downstream sampled-sphere
+hull tests passed in debug and release, including each fresh-process signature
+check on 482 vertices and 960 triangles. Affected Clippy targets and
+formatting checks passed, as did the 18 scope and field-inventory tests.
+
+### Hypermesh size and retention harness consumers (11 December 2026)
+
+Reviewed each authored item in the standalone harness and its five binary
+targets. The default binary in
+`crates/hypermesh/benchmarks/size-harness/src/main.rs` runs the selected
+one-root Boolean on overlapping tetrahedra and consumes only its value.
+`crates/hypermesh/benchmarks/size-harness/src/cube.rs` supplies eight exact
+integer corners and twelve outward triangles for ordered bounds.
+`crates/hypermesh/benchmarks/size-harness/src/bin/immediate.rs` observes
+the operation's certainty as well as the cube output counts.
+`crates/hypermesh/benchmarks/size-harness/src/bin/retention.rs` repeats
+operations on bare slices.
+`crates/hypermesh/benchmarks/size-harness/src/bin/native_repeat.rs`
+retains the input owners through their native views. Both counters drop each
+batch before the next operation.
+`crates/hypermesh/benchmarks/size-harness/src/bin/carrier_retention.rs`
+holds empty owners together for external profiling. It prints the count and
+does not measure memory internally.
+
+Built all five binaries and their private Rustdoc with default and all harness
+features on x86_64 Linux and wasm32-unknown-unknown. All-feature native
+Rustdoc JSON retained attached prose on all 18 named module and function
+entries across those binaries, including repeated inclusions of the cube.
+On Linux, checked 28 CLI outputs across the two feature sets, exercising
+all four one-root selections, strict cube receipts, zero and two repeated
+unions, and zero and two empty owners. The zero-iteration counters report
+zero triangles. The two-iteration counters report 36. Executable sizes
+and timings require a separately controlled build and workload. The tracked
+inventory has 1,251 of 3,158 Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51478,8 +51565,7 @@ triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
 Check how triangulation errors carry lower-level refinement reasons. Continue
 the reservation audit at the arena, point interner, pairwise intersection,
-surface reduction, cell assembly and pairwise incidence buffers. Check the
-output vertex remap at the all-ones compact ID. Some sites still discard
+surface reduction, cell assembly and pairwise incidence buffers. Some sites still discard
 the native reservation failure.
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -51525,6 +51611,9 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
+Check the runnable Hypermesh quick start and its mirrored README fence.
+The example currently discards the operation receipt before printing its
+triangle count, and the guide test trims both strings before comparing them.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

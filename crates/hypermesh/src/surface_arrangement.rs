@@ -780,61 +780,86 @@ fn validate_cell_truth_program(
     Ok(())
 }
 
+/// Distinct corefined triangle shared by one or more authored sheets.
 #[derive(Clone, Copy)]
 struct PendingFacet {
+    /// Canonical arrangement point triple against which sheet orientation is measured.
     vertices: [u32; 3],
 }
 
+/// Source sheet awaiting grouping into the contiguous rows for its geometric facet.
 #[derive(Clone, Copy)]
 struct PendingContribution {
+    /// Index of the canonical triangle in the pending facet table.
     facet: u32,
+    /// Authored face and its orientation relative to the canonical triangle.
     contribution: FacetContribution,
 }
 
+/// Incidence of one triangle sheet on an undirected arrangement edge.
 #[derive(Clone, Copy)]
 struct EdgeUse {
+    /// Endpoint IDs in ascending order, shared by every use in this ring.
     edge: [u32; 2],
+    /// Geometric triangle supplying the oriented side lookup.
     facet: u32,
+    /// Contribution index distinguishing coincident authored sheets.
     sheet: u32,
+    /// Third point of the triangle, selecting a radial ray about the edge.
     opposite: u32,
 }
 
+/// One sheet crossing in the cyclic order around an arrangement edge.
 #[derive(Clone, Copy)]
 struct RadialUse {
+    /// Geometric triangle used to recover the side before or after the crossing.
     facet: u32,
+    /// Contribution row defining the source face and orientation.
     sheet: u32,
+    /// Arrangement point selecting the ray through the triangle interior.
     opposite: u32,
+    /// Angular half relative to the reference ray, used before comparing within a half.
     half: u8,
+    /// Whether the preceding sorted entry lies on this same ray.
     coincident_with_previous: bool,
+    /// Whether crossing in ring order enters the oriented source sheet's back side.
     positive_crossing: bool,
+    /// Component, face and sheet tie-breakers, complemented for a negative crossing.
     layer: [u32; 3],
 }
 
+/// Zero-angle sector between two adjacent sheets on one geometric ray.
 #[derive(Clone, Copy)]
 struct SheetLayerBoundary {
+    /// Sorted source component IDs bounding this sector.
     components: [u32; 2],
+    /// Authored faces in the corresponding component order.
     faces: [u32; 2],
+    /// Side node that can join a continuation of this sector.
     node: u32,
+    /// Local geometric ray ordinal, shared by all crossings in its stack.
     ray_group: u32,
+    /// Sorted index of the crossing immediately before the sector.
     radial_index: u32,
 }
 
+/// Connected components of sheet sides or source faces during cell assembly.
 struct CellDisjointSets {
+    /// A root points to itself. Every other parent precedes its child.
     parents: Vec<u32>,
 }
 
 impl CellDisjointSets {
+    /// Start with one component per node. Both the row count and final cell count
+    /// must fit in a `u32`. Preserve the allocation cause if storage is refused.
     fn new(node_count: usize) -> HypermeshResult<Self> {
-        if node_count > u32::MAX as usize {
-            return Err(HypermeshError::CapacityOverflow {
-                operation: "surface cell side nodes",
-            });
-        }
-        Ok(Self {
-            parents: (0..node_count as u32).collect(),
-        })
+        let count = compact_len(node_count, "surface cell side nodes")?;
+        let mut parents = reserved(node_count, "surface cell side nodes")?;
+        parents.extend(0..count);
+        Ok(Self { parents })
     }
 
+    /// Find the least node of an existing component and compress the traversed path.
     fn find(&mut self, node: usize) -> usize {
         let mut root = node;
         while self.parents[root] as usize != root {
@@ -849,6 +874,7 @@ impl CellDisjointSets {
         root
     }
 
+    /// Join two existing nodes while keeping the least member as root.
     fn union(&mut self, left: usize, right: usize) {
         let left = self.find(left);
         let right = self.find(right);
@@ -863,25 +889,22 @@ impl CellDisjointSets {
         self.parents[child] = root as u32;
     }
 
-    fn into_cells(mut self) -> HypermeshResult<(Vec<u32>, u32)> {
+    /// Replace parents with consecutive cell IDs in order of least member.
+    /// On visiting a nonroot its parent already holds the final cell ID.
+    /// The parent allocation becomes the returned map, including for an empty set.
+    fn into_cells(mut self) -> (Vec<u32>, u32) {
+        let mut cell_count = 0;
         for node in 0..self.parents.len() {
-            self.find(node);
+            let parent = self.parents[node] as usize;
+            self.parents[node] = if parent == node {
+                let id = cell_count;
+                cell_count += 1;
+                id
+            } else {
+                self.parents[parent]
+            };
         }
-        let mut root_cells = vec![u32::MAX; self.parents.len()];
-        let mut cell_count = 0_u32;
-        for node in 0..self.parents.len() {
-            let root = self.parents[node] as usize;
-            if root_cells[root] == u32::MAX {
-                root_cells[root] = cell_count;
-                cell_count = cell_count
-                    .checked_add(1)
-                    .ok_or(HypermeshError::CapacityOverflow {
-                        operation: "surface arrangement cells",
-                    })?;
-            }
-            self.parents[node] = root_cells[root];
-        }
-        Ok((self.parents, cell_count))
+        (self.parents, cell_count)
     }
 }
 
@@ -946,7 +969,7 @@ fn assemble_surface_cells(
         for &pair in radially_separated_face_pair_keys {
             components.union((pair >> u32::BITS) as usize, pair as u32 as usize);
         }
-        components.into_cells()?.0
+        components.into_cells().0
     } else {
         Vec::new()
     };
@@ -1069,7 +1092,7 @@ fn assemble_surface_cells(
         edge_start = edge_end;
     }
 
-    let (side_cells, cell_count) = sets.into_cells()?;
+    let (side_cells, cell_count) = sets.into_cells();
     if side_cells.len() != side_count {
         return Err(HypermeshError::SurfaceArrangementFailed {
             reason: "surface topology side cells are incomplete",
@@ -1892,6 +1915,8 @@ fn assemble_radial_ring(
     Ok(())
 }
 
+/// Join four antipodal half-facets from two transverse triangulated source faces.
+/// Decline other multiplicities or coplanarity before joining any side nodes.
 fn try_assemble_two_face_transverse_ring(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -1912,7 +1937,7 @@ fn try_assemble_two_face_transverse_ring(
     let [_, _, _, _] = uses else {
         return Ok(false);
     };
-    let mut face_ids = [u32::MAX; 2];
+    let mut face_ids = [0; 2];
     let mut face_uses = [[None; 2]; 2];
     let mut face_counts = [0_usize; 2];
     for &edge_use in uses {
@@ -1921,19 +1946,14 @@ fn try_assemble_two_face_transverse_ring(
                 reason: "surface radial ring references an absent sheet contribution",
             },
         )?;
-        let face_slot = if face_ids[0] == contribution.face {
+        let face_slot = if face_counts[0] == 0 || face_ids[0] == contribution.face {
             0
-        } else if face_ids[0] == u32::MAX {
-            face_ids[0] = contribution.face;
-            0
-        } else if face_ids[1] == contribution.face {
-            1
-        } else if face_ids[1] == u32::MAX {
-            face_ids[1] = contribution.face;
+        } else if face_counts[1] == 0 || face_ids[1] == contribution.face {
             1
         } else {
             return Ok(false);
         };
+        face_ids[face_slot] = contribution.face;
         let use_slot = face_counts[face_slot];
         if use_slot >= 2 {
             return Ok(false);
@@ -3100,6 +3120,7 @@ fn older_source_points(
     Ok(Some(older.into_boxed_slice()))
 }
 
+/// Encode a count or the next ordinal, reporting the owning table on overflow.
 fn compact_len(len: usize, operation: &'static str) -> HypermeshResult<u32> {
     u32::try_from(len).map_err(|_| HypermeshError::CapacityOverflow { operation })
 }
@@ -4809,15 +4830,9 @@ fn materialize_surface_outputs(
         let mut triangles = reserved(facets.len(), "surface output triangles")?;
         let mut sources = reserved(facets.len(), "surface output provenance")?;
         for facet in facets {
-            let triangle = facet.vertices.map(|point| {
-                remap
-                    .get(point as usize)
-                    .copied()
-                    .filter(|&output| output != u32::MAX)
-                    .ok_or(HypermeshError::SurfaceArrangementFailed {
-                        reason: "surface output point has no compact vertex",
-                    })
-            });
+            let triangle = facet
+                .vertices
+                .map(|point| remap_output_vertex(&remap, point, vertex_count));
             let [a, b, c] = triangle;
             triangles.push([a?, b?, c?]);
             sources.push(facet.source);
@@ -4841,6 +4856,19 @@ fn materialize_surface_outputs(
         decisions.certainty(),
         plane_classes,
     ))
+}
+
+/// Resolve one selected source point to a compact vertex of the shared batch.
+/// Unused rows start at the all-ones ID. If the arena spans every `u32` ID,
+/// every addressable source row was selected, so that ID denotes a real vertex.
+fn remap_output_vertex(remap: &[u32], point: u32, vertex_count: usize) -> HypermeshResult<u32> {
+    remap
+        .get(point as usize)
+        .copied()
+        .filter(|&output| (output as usize) < vertex_count)
+        .ok_or(HypermeshError::SurfaceArrangementFailed {
+            reason: "surface output point has no compact vertex",
+        })
 }
 
 /// Check facet signs, geometric nondegeneracy, unique vertex triples and directed edge balance.
@@ -5603,6 +5631,95 @@ mod tests {
                 ));
             }
             assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        }
+    }
+
+    /// Check compact ordinals against the published arena extent without
+    /// allocating billions of points. Absence and the largest valid ID differ.
+    #[test]
+    fn output_vertex_remap_checks_the_actual_arena_extent() {
+        let missing = Err(HypermeshError::SurfaceArrangementFailed {
+            reason: "surface output point has no compact vertex",
+        });
+        let map = [u32::MAX, 0, 2];
+        assert_eq!(remap_output_vertex(&map, 0, u32::MAX as usize), missing);
+        assert_eq!(remap_output_vertex(&map, 1, 1), Ok(0));
+        assert_eq!(remap_output_vertex(&map, 2, 2), missing);
+        assert_eq!(remap_output_vertex(&map, 3, 3), missing);
+        if let Some(full) = (u32::MAX as usize).checked_add(1) {
+            assert_eq!(remap_output_vertex(&map, 0, full), Ok(u32::MAX));
+        }
+    }
+
+    /// A refused parent table is retryable. Number components by their least
+    /// member, including interleaved nodes with more than one parent hop.
+    #[test]
+    fn cell_parent_storage_and_compaction_preserve_the_partition() {
+        let result = crate::test_allocation::refuse(None, 0, || CellDisjointSets::new(8));
+        crate::test_support::assert_refusal(result, "surface cell side nodes");
+        if let Some(too_many) = (u32::MAX as usize).checked_add(1) {
+            assert!(matches!(
+                CellDisjointSets::new(too_many),
+                Err(HypermeshError::CapacityOverflow {
+                    operation: "surface cell side nodes"
+                })
+            ));
+        }
+        let mut sets = CellDisjointSets::new(8).unwrap();
+        for (left, right) in [(7, 5), (5, 2), (4, 6), (2, 1), (0, 4)] {
+            sets.union(left, right);
+        }
+        let allocation = sets.parents.as_ptr();
+        let (cells, count) = crate::test_allocation::refuse(None, 0, || {
+            let result = sets.into_cells();
+            // The refusal must still be armed after compaction.
+            assert!(Vec::<u8>::new().try_reserve_exact(1).is_err());
+            result
+        });
+        assert_eq!(cells.as_ptr(), allocation);
+        assert_eq!(cells, [0, 1, 1, 2, 0, 1, 0, 1]);
+        assert_eq!(count, 3);
+        assert_eq!(CellDisjointSets::new(0).unwrap().into_cells(), (vec![], 0));
+    }
+
+    /// Compare both edge insertion orders for every simple graph on five
+    /// nodes with transitive closure of the adjacency matrix. Rank components
+    /// by their first reachable member to check the published cell numbering.
+    #[test]
+    fn cell_labels_match_reachability_for_every_five_node_graph() {
+        let edges: Vec<_> = (0..5).flat_map(|a| (0..a).map(move |b| (a, b))).collect();
+        for graph in 0..(1 << edges.len()) {
+            let mut forward = CellDisjointSets::new(5).unwrap();
+            let mut backward = CellDisjointSets::new(5).unwrap();
+            let mut reachable: [u8; 5] = std::array::from_fn(|node| 1 << node);
+            for (bit, &(a, b)) in edges.iter().enumerate() {
+                if graph & (1 << bit) != 0 {
+                    forward.union(a, b);
+                    reachable[a] |= 1 << b;
+                    reachable[b] |= 1 << a;
+                }
+            }
+            for (bit, &(a, b)) in edges.iter().enumerate().rev() {
+                if graph & (1 << bit) != 0 {
+                    backward.union(b, a);
+                }
+            }
+            for via in 0..5 {
+                let from_via = reachable[via];
+                for row in &mut reachable {
+                    if *row & (1 << via) != 0 {
+                        *row |= from_via;
+                    }
+                }
+            }
+            let roots = reachable.map(u8::trailing_zeros);
+            let distinct: BTreeSet<_> = roots.iter().copied().collect();
+            let expected = roots.map(|root| distinct.range(..root).count() as u32);
+            for sets in [forward, backward] {
+                let (cells, count) = sets.into_cells();
+                assert_eq!(count as usize, distinct.len(), "graph {graph}");
+                assert_eq!(cells, expected, "graph {graph}");
+            }
         }
     }
 
@@ -7513,6 +7630,8 @@ mod tests {
         );
     }
 
+    /// Compare side partitions across all four-use permutations on two exact
+    /// frames under both policies. A third face or coplanarity declines intact.
     #[test]
     fn retained_two_face_transverse_ring_matches_complete_radial_order() {
         let point_sets = [
@@ -7570,7 +7689,7 @@ mod tests {
                 orientation: 1,
             },
             FacetContribution {
-                face: 11,
+                face: u32::MAX,
                 orientation: -1,
             },
             FacetContribution {
@@ -7578,7 +7697,7 @@ mod tests {
                 orientation: -1,
             },
             FacetContribution {
-                face: 11,
+                face: u32::MAX,
                 orientation: 1,
             },
         ];
@@ -7639,10 +7758,7 @@ mod tests {
                                     &mut complete,
                                 )
                                 .unwrap();
-                                assert_eq!(
-                                    retained.into_cells().unwrap(),
-                                    complete.into_cells().unwrap()
-                                );
+                                assert_eq!(retained.into_cells(), complete.into_cells());
                             }
                         }
                     }
@@ -7650,6 +7766,25 @@ mod tests {
             }
             assert_eq!(decisions.certainty(), MeshCertainty::Certified);
         }
+
+        let decisions = crate::test_support::approximate_decisions();
+        let mut three_faces = contributions;
+        three_faces[1].face = 11;
+        let mut untouched = CellDisjointSets::new(8).unwrap();
+        assert!(
+            !try_assemble_two_face_transverse_ring(
+                &decisions,
+                &point_sets[0],
+                &facets,
+                [0, 1],
+                &[base_uses[3], base_uses[1], base_uses[0], base_uses[2]],
+                &three_faces,
+                None,
+                &mut untouched
+            )
+            .unwrap()
+        );
+        assert_eq!(untouched.into_cells().1, 8);
 
         let coplanar_points = [
             p(0, 0, 0),
@@ -7674,7 +7809,7 @@ mod tests {
             )
             .unwrap()
         );
-        assert_eq!(declined.into_cells().unwrap().1, 8);
+        assert_eq!(declined.into_cells().1, 8);
     }
 
     #[test]

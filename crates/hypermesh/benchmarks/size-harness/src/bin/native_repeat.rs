@@ -1,13 +1,18 @@
+//! Repeated cube unions on native mesh views for external heap profiling.
+
 use std::hint::black_box;
 
+/// Exact indexed box used by the single-call and repeated-call workloads.
 #[path = "../cube.rs"]
 mod cube_fixture;
 
 use cube_fixture::cube;
-use hypermesh::{
-    BooleanOp, BooleanProgram, MeshContext, PredicatePolicy, boolean,
-};
+use hypermesh::{BooleanOp, BooleanProgram, MeshContext, PredicatePolicy, boolean};
 
+/// Reuse views of the same two owners, so available mesh facts can carry
+/// across calls. Only the last triangle count survives each batch. A missing
+/// or invalid iteration count defaults to 512. Zero skips all unions.
+/// A Boolean error stops the loop.
 fn main() -> hypermesh::HypermeshResult<()> {
     let iterations = std::env::args()
         .nth(1)
@@ -26,8 +31,8 @@ fn main() -> hypermesh::HypermeshResult<()> {
         )?)
         .value
         .results[0]
-        .triangles
-        .len();
+            .triangles
+            .len();
     }
     println!("{iterations} operations, {polygons} final triangles");
     Ok(())

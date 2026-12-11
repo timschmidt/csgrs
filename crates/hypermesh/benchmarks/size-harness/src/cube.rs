@@ -1,5 +1,10 @@
+//! Shared integer-coordinate source geometry for the Boolean measurement binaries.
+
 use hypermesh::{Point3, Real, Triangle, TriangleMesh};
 
+/// Build the eight corners and twelve outward triangles of `[min, max]³` for
+/// `min < max`. The integer endpoints enter the real coordinates exactly.
+/// The fixture supplies ordered bounds and performs no validation here.
 pub(crate) fn cube(min: i32, max: i32) -> TriangleMesh {
     let point = |x, y, z| Point3::new(Real::from(x), Real::from(y), Real::from(z));
     TriangleMesh::new(

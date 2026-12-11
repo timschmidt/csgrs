@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh surface cell compaction (11 December 2026)
+
+Retain in-place labeling of the cell forest. Union keeps the smaller root,
+so a forward scan reads the final cell ID directly from each nonroot's
+parent. It returns the original parent allocation. Creation preserves a
+refused reservation as a typed error, and numbering still follows least
+member order.
+
+Compared compaction against `07e125852` using the two revisions' Rust
+implementations on x86_64 Linux in an optimized single-threaded executable.
+A counting allocator measured requests during finalization. For 131,072 nodes,
+the parent made one 524,288-byte request and the revision made zero requests.
+This held for a descending chain, 257 interleaved descending chains and
+131,072 singleton components. Every returned label was checked against the
+node index modulo the expected component count. The measurement covers
+compaction scratch only. Total process memory was outside this measurement.
+
+The native release harness also completed 64 successive unions of the same
+overlapping cubes per process. It materialized the batch on each call and
+reported 36 triangles on the last call. A separate strict run of the immediate
+consumer on each revision reported 20 vertices, 36 triangles and certified
+certainty. Eleven measured pairs alternated launch order on one pinned CPU
+after a warm-up pair. Times include process startup.
+
+| Input views | Parent median [range], ms | Revised median [range], ms |
+| --- | ---: | ---: |
+| Native owners | 37.781 [37.618–38.714] | 37.961 [37.667–46.304] |
+| Bare slices | 43.672 [43.470–43.965] | 43.295 [43.103–43.747] |
+
+The ranges overlap for each workload. The default-feature native release
+development binaries changed from 3,286,936 to 3,285,704 bytes for
+`immediate`, from 3,286,168 to 3,284,920 for `native_repeat`, and from
+3,286,088 to 3,284,848 for `retention`. These are file sizes from the two
+builds, including build-path effects.
+
 ### Hypermesh Boolean output and crease replay (11 December 2026)
 
 Retain native reservation diagnostics when building an output's truth tables,

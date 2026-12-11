@@ -37,7 +37,8 @@ pub struct TriangleSource {
 /// The default represents an empty bounded selection.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BooleanMeshResult {
-    /// Compact indices into [`BooleanMeshBatch::vertices`].
+    /// Compact indices into [`BooleanMeshBatch::vertices`]. Each index must be
+    /// smaller than the shared vertex count, including in multi-root batches.
     pub triangles: Vec<[u32; 3]>,
     /// Source provenance parallel to `triangles`.
     pub sources: Vec<TriangleSource>,
