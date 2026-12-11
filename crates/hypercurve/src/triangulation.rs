@@ -133,7 +133,9 @@ fn append_linear_ring_vertices(
 /// Callers supply hole ownership. Hypertri evaluates predicates on the lifted finite
 /// data. Its failures remain accessible through [`CurveError::Triangulation`].
 /// This adapter uses [`hypertri::earcut`] for supplied material and hole boundaries.
-/// A zero signed-area shell can therefore yield no triangles even when its edges cross.
+/// With no surviving holes, a zero signed-area shell can yield no triangles even
+/// when its edges cross. If a hole survives normalization, Hypertri rejects a
+/// zero signed-area shell and its error is carried by [`CurveError::Triangulation`].
 /// Callers requiring a proof of simplicity must establish it before using this result.
 pub fn triangulate_finite_rings(
     material: &[[f64; 2]],

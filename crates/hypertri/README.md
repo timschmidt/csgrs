@@ -71,8 +71,11 @@ The checked-in example is:
 
 <!-- quickstart:start -->
 ```rust
+//! Triangulate an exact integer triangle through the polygon API.
+
 use hypertri::{Point2, PredicatePolicy, Real, TriangulationContext};
 
+/// Check that Earcut returns one triangle with a certified predicate receipt.
 fn main() -> hypertri::Result<()> {
     let points = vec![
         Point2::new(Real::from(0), Real::from(0)),
@@ -81,8 +84,12 @@ fn main() -> hypertri::Result<()> {
     ];
 
     let context = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
-    let triangles = hypertri::earcut(&context, &points, &[])?.value;
-    assert_eq!(triangles.len(), 3);
+    let outcome = hypertri::earcut(&context, &points, &[])?;
+    assert_eq!(
+        outcome.certainty,
+        hypertri::TriangulationCertainty::Certified
+    );
+    assert_eq!(outcome.value.len(), 3);
     Ok(())
 }
 ```
@@ -132,8 +139,10 @@ self-touching, backtracking and other repeated coordinates return typed
 `InvalidInput`; unresolved validation remains `PredicateUndecided`. It shares
 the earcut implementation and aggregates validation and triangulation certainty.
 Its edge-pair validation takes quadratic work; total work, heap bytes and
-cancellation are not internally bounded. General `earcut` retains its existing
-normalization and hole behavior.
+cancellation are not internally bounded. After checking ring lengths and hole starts, general
+`earcut` returns no triangles for a hole-free exterior that collapses during
+normalization or has zero signed area. A hole on such an exterior returns
+`InvalidInput`. A self-crossing exterior can also have zero signed area.
 
 `triangulate_simple_ring_around` validates the same rings and keeps as many
 triangles as possible at one ring vertex: it clips the two ears beside that

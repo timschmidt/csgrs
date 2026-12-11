@@ -261,7 +261,13 @@ fn validated_simple_ring(
     Ok((rings, ring, winding))
 }
 
-/// Triangulate an exact polygon.
+/// Clip one exterior and its holes into counterclockwise triples of original vertex indices.
+/// Hole starts partition the flat input in increasing order. After layout checks,
+/// an exterior with fewer than three normalized vertices or zero signed area
+/// yields an empty triangulation if it has no holes. Declaring any hole on
+/// such an exterior returns [`Error::InvalidInput`]. A zero signed area can
+/// also arise from a self-crossing ring. Use [`triangulate_simple_ring`] when
+/// one boundary requires a simplicity check.
 pub fn triangulate(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
@@ -271,7 +277,9 @@ pub fn triangulate(
         .map(|outcome| outcome.map(|report| report.triangles))
 }
 
-/// Triangulate an exact polygon and return hot-loop diagnostics.
+/// Apply [`triangulate`]'s ring and failure rules and return ear-clipping counters.
+/// The outcome records the weakest predicate certainty consumed by normalization
+/// and clipping. The counters describe work performed during triangulation.
 pub fn triangulate_report(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
@@ -282,6 +290,7 @@ pub fn triangulate_report(
     Ok(evaluator.finish(report))
 }
 
+/// Normalize and orient the rings, bridge holes, and clip using the caller’s certainty accumulator.
 fn triangulate_report_inner(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -295,15 +304,17 @@ fn triangulate_report_inner(
     // removed duplicate/collinear vertices would let the public runtime choose
     // fan, monotone partition, earcut, or CDT without re-scanning coordinates.
     let mut ring = normalized_ring(evaluator, vertices, rings.exterior())?;
-    if ring.len() < 3 {
-        return Ok(EarcutReport {
-            triangles: Vec::new(),
-            diagnostics,
-        });
-    }
-
-    let winding = ring_area_sign(evaluator, vertices, &ring)?;
+    let winding = if ring.len() < 3 {
+        Sign::Zero
+    } else {
+        ring_area_sign(evaluator, vertices, &ring)?
+    };
     if winding == Sign::Zero {
+        if rings.has_holes() {
+            return Err(Error::InvalidInput {
+                reason: "holes require a nondegenerate exterior ring",
+            });
+        }
         return Ok(EarcutReport {
             triangles: Vec::new(),
             diagnostics,
@@ -313,7 +324,7 @@ fn triangulate_report_inner(
     let holes = normalized_holes(evaluator, vertices, rings.holes(), winding)?;
     if holes.len() == 1
         && let Some(triangles) =
-            triangulate_rectangular_annulus(evaluator, vertices, &ring, &holes[0], winding)?
+            triangulate_rectangular_annulus(evaluator, vertices, &ring, &holes[0])?
         && triangles_match_input_boundary(evaluator, vertices, &rings, &triangles)?
     {
         diagnostics.emitted_triangles = triangles.len() / 3;
@@ -345,6 +356,7 @@ fn triangulate_report_inner(
 }
 
 #[cfg(any(feature = "cdt", feature = "runtime-select"))]
+/// Return just the indices while retaining all decisions on the enclosing operation’s evaluator.
 pub(crate) fn triangulate_inner(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -353,6 +365,8 @@ pub(crate) fn triangulate_inner(
     Ok(triangulate_report_inner(evaluator, vertices, hole_indices)?.triangles)
 }
 
+/// Split each triangle edge at source sites in its relative interior, preserving index
+/// references. Malformed triples and unresolved incidence fail the operation.
 fn split_edges_at_input_vertices(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -419,6 +433,8 @@ fn split_edges_at_input_vertices(
     Ok(conforming)
 }
 
+/// Keep triangles that already match undirected boundary incidence, otherwise split their edges
+/// at input vertices.
 fn ensure_input_conformity(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -432,6 +448,8 @@ fn ensure_input_conformity(
     }
 }
 
+/// Check triple shape, index bounds, and undirected edge multiplicities against the open input
+/// rings. A match establishes incidence counts only.
 fn triangles_match_input_boundary(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -480,6 +498,7 @@ fn triangles_match_input_boundary(
             .all(|(edge, &count)| count == if boundary_edges.contains(edge) { 1 } else { 2 }))
 }
 
+/// Order two vertex indices to use the same key for either traversal.
 fn ordered_edge(first: usize, second: usize) -> (usize, usize) {
     if first <= second {
         (first, second)
@@ -488,6 +507,7 @@ fn ordered_edge(first: usize, second: usize) -> (usize, usize) {
     }
 }
 
+/// Open an explicit closure, then filter duplicate or collinear sites under the active policy.
 fn normalized_ring(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -497,6 +517,7 @@ fn normalized_ring(
     filter_ring(evaluator, vertices, ring)
 }
 
+/// Require each normalized hole to have nonzero area and orient it opposite the exterior.
 fn normalized_holes(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -529,20 +550,26 @@ fn normalized_holes(
     Ok(holes)
 }
 
+/// Source vertex indices in geometric corner order for an axis-aligned rectangular ring.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct AxisAlignedRectangle {
+    /// Minimum x and y.
     lower_left: usize,
+    /// Maximum x and minimum y.
     lower_right: usize,
+    /// Maximum x and y.
     upper_right: usize,
+    /// Minimum x and maximum y.
     upper_left: usize,
 }
 
+/// For strictly nested axis-aligned rectangles, connect corresponding corners to tile four
+/// strips. A failed shape match returns no candidate.
 fn triangulate_rectangular_annulus(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
     exterior: &[usize],
     hole: &[usize],
-    winding: Sign,
 ) -> Result<Option<TriangleIndices>> {
     let Some(exterior) = axis_aligned_rectangle(evaluator, vertices, exterior)? else {
         return Ok(None);
@@ -586,11 +613,14 @@ fn triangulate_rectangular_annulus(
         [exterior.upper_left, exterior.lower_left, hole.lower_left],
         [exterior.upper_left, hole.lower_left, hole.upper_left],
     ] {
-        push_triangle(&mut triangles, a, b, c, winding);
+        // The geometric corner order above already gives each strip positive orientation.
+        triangles.extend_from_slice(&[a, b, c]);
     }
     Ok(Some(triangles))
 }
 
+/// Identify four distinct corners from two ordered x and y values. This tests the set of sites.
+/// The caller checks boundary incidence before accepting a triangulation.
 fn axis_aligned_rectangle(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -677,6 +707,8 @@ fn axis_aligned_rectangle(
     }))
 }
 
+/// Order coordinates under the active policy, recording the certainty or propagating an
+/// unresolved comparison.
 fn compare_real_coordinates(
     evaluator: &PredicateEvaluator,
     left: &crate::types::Real,
@@ -688,6 +720,7 @@ fn compare_real_coordinates(
     )
 }
 
+/// Decide equality from the same policy-controlled ordering used for rectangle bounds.
 fn real_coordinates_equal(
     evaluator: &PredicateEvaluator,
     left: &crate::types::Real,
@@ -696,6 +729,7 @@ fn real_coordinates_equal(
     Ok(compare_real_coordinates(evaluator, left, right)? == Ordering::Equal)
 }
 
+/// Splice a visible pair of sites for each hole, in input order, into the current boundary walk.
 fn bridge_holes(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -713,12 +747,17 @@ fn bridge_holes(
     Ok(boundary)
 }
 
+/// Positions joined by a visibility-checked segment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Bridge {
+    /// Position of the bridge endpoint in the current boundary walk.
     boundary_pos: usize,
+    /// Position of the bridge endpoint in the selected hole.
     hole_pos: usize,
 }
 
+/// Try candidate pairs in priority order. If none succeeds, prefer an unresolved visibility error
+/// over a claim that all pairs failed.
 fn find_visible_bridge(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -768,6 +807,8 @@ fn find_visible_bridge(
     }))
 }
 
+/// Require distinct endpoints, a midpoint inside the exterior and outside the holes, and a clear
+/// segment against every boundary.
 fn bridge_is_visible(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -807,6 +848,8 @@ fn bridge_is_visible(
     Ok(true)
 }
 
+/// Admit disjoint edges and contacts at shared endpoints. Skip zero-length ring edges and reject
+/// other intersections.
 fn segment_is_clear_of_ring(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -846,6 +889,8 @@ fn segment_is_clear_of_ring(
     Ok(true)
 }
 
+/// Insert the rotated hole walk and duplicate the two bridge endpoints to traverse the bridge in
+/// both directions.
 fn splice_hole(
     boundary: Vec<usize>,
     hole: &[usize],
@@ -867,6 +912,8 @@ fn splice_hole(
     merged
 }
 
+/// Use decided lexicographic comparisons to prioritize hole vertices. An undecided comparison
+/// retains the candidate for visibility testing.
 fn prioritize_positions_by_xy(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -895,8 +942,8 @@ fn prioritize_positions_by_xy(
     Ok(positions)
 }
 
-// As with the hole priorities, unknown distances do not remove candidates or
-// establish a geometric relation. Visibility remains mandatory.
+/// Prioritize boundary sites by squared distance and lexicographic tie order, keeping candidates
+/// whose priority is undecided.
 fn prioritize_positions_by_distance_then_xy(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -922,6 +969,8 @@ fn prioritize_positions_by_distance_then_xy(
     Ok(positions)
 }
 
+/// Compare two boundary sites by squared distance from the hole site, breaking decided ties by
+/// position in the plane.
 fn compare_distance_then_xy(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -944,6 +993,7 @@ fn compare_distance_then_xy(
     }
 }
 
+/// Resolve two ring positions to their source vertices for lexicographic comparison.
 fn compare_ring_positions(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -954,6 +1004,7 @@ fn compare_ring_positions(
     compare_point_indices(evaluator, vertices, ring[left_pos], ring[right_pos])
 }
 
+/// Use Hyperlimit’s policy-controlled lexicographic order on two source points.
 fn compare_point_indices(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -970,6 +1021,8 @@ fn compare_point_indices(
     )
 }
 
+/// Remove adjacent duplicates and removable collinear vertices. A collinear final triple
+/// collapses. An unresolved optional turn keeps its vertex.
 fn filter_ring(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1027,6 +1080,7 @@ fn filter_ring(
     Ok(ring)
 }
 
+/// Begin ear search with no recursive splits and accumulate diagnostics into the caller’s report.
 fn clip_ring(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1037,6 +1091,8 @@ fn clip_ring(
     clip_ring_with_splits(evaluator, vertices, ring, winding, 0, diagnostics)
 }
 
+/// Clip decided ears, updating neighboring turns after each removal. Retry after filtering or a
+/// local crossing cure, then search for a splitting diagonal if necessary.
 fn clip_ring_with_splits(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1181,6 +1237,8 @@ fn clip_ring_with_splits(
     Ok(triangles)
 }
 
+/// Try the first removable local crossing. Return its shortened walk and triangle, or the
+/// original walk with an empty triangle list.
 fn cure_local_intersections(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1224,6 +1282,8 @@ fn cure_local_intersections(
     Ok((ring, TriangleIndices::new(), false))
 }
 
+/// Require a proper crossing, nonzero replacement triangle and a clear replacement edge outside
+/// the local pair.
 fn local_intersection_is_curable(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1261,6 +1321,8 @@ fn local_intersection_is_curable(
     diagonal_clear_after_removing_local_pair(evaluator, vertices, ring, a, p, q, b)
 }
 
+/// Check the replacement segment against all edges disjoint in index from its endpoints and the
+/// two removed sites.
 fn diagonal_clear_after_removing_local_pair(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1301,6 +1363,7 @@ fn diagonal_clear_after_removing_local_pair(
     Ok(true)
 }
 
+/// Remove two cyclic neighbors, removing the larger array position first so the other index stays valid.
 fn remove_adjacent_positions(ring: &mut Vec<usize>, first: usize, second: usize) {
     debug_assert!((first + 1) % ring.len() == second);
     if second > first {
@@ -1312,6 +1375,8 @@ fn remove_adjacent_positions(ring: &mut Vec<usize>, first: usize, second: usize)
     }
 }
 
+/// Clip both normalized sides of an admitted diagonal. Exceeding the depth guard or finding no
+/// separating diagonal returns an ear-selection error.
 fn split_or_fail(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1362,6 +1427,8 @@ fn split_or_fail(
     Ok(triangles)
 }
 
+/// Visit candidate gaps and start positions in order and return the first admissible pair of
+/// non-neighboring positions.
 fn find_split_diagonal(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1382,6 +1449,7 @@ fn find_split_diagonal(
     Ok(None)
 }
 
+/// Check distinct endpoints, boundary clearance and even-odd inclusion of the midpoint.
 fn diagonal_is_valid(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1403,6 +1471,7 @@ fn diagonal_is_valid(
     predicates::point_in_ring_even_odd(evaluator, vertices, ring, &midpoint)
 }
 
+/// Build the two cyclic subwalks between ordered positions, retaining both diagonal endpoints in each.
 fn split_ring(ring: &[usize], first: usize, second: usize) -> (Vec<usize>, Vec<usize>) {
     debug_assert!(first < second);
     let mut left = Vec::with_capacity(second - first + 1);
@@ -1415,10 +1484,12 @@ fn split_ring(ring: &[usize], first: usize, second: usize) -> (Vec<usize>, Vec<u
     (left, right)
 }
 
+/// Recognize equal or neighboring positions in a nonempty cyclic walk.
 fn positions_are_adjacent(len: usize, first: usize, second: usize) -> bool {
     first == second || (first + 1) % len == second || (second + 1) % len == first
 }
 
+/// Place the smaller of two cyclic positions first for slicing.
 fn ordered_positions(first: usize, second: usize) -> (usize, usize) {
     if first < second {
         (first, second)
@@ -1427,6 +1498,8 @@ fn ordered_positions(first: usize, second: usize) -> (usize, usize) {
     }
 }
 
+/// Require a local turn matching the winding and exclude other potential reflex vertices in the
+/// closed candidate triangle.
 fn is_ear(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1502,15 +1575,18 @@ fn is_ear(
     Ok(true)
 }
 
-// An unresolved local turn has no convexity certificate. It cannot authorize
-// clipping or the convex-vertex containment shortcut, but another ear may work.
+/// Cached classification of an active vertex against the winding of its current walk.
 #[derive(Clone, Copy, Debug)]
 enum LocalConvexity {
+    /// The local turn has the ring’s winding.
     Convex,
+    /// The local turn is collinear or opposite to the winding.
     NonConvex,
+    /// A fresh turn decision is required before clipping this site.
     Unresolved,
 }
 
+/// Classify all turns for the current walk, counting one full rebuild in the diagnostics.
 fn prepare_local_convexity(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1524,6 +1600,7 @@ fn prepare_local_convexity(
         .collect()
 }
 
+/// Refresh the two surviving turns adjacent to a removed site and count each update.
 fn update_prepared_convexity_after_clip(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1547,6 +1624,8 @@ fn update_prepared_convexity_after_clip(
     Ok(())
 }
 
+/// Compare the local turn with the ring winding. An undecided orientation leaves the site
+/// available for later testing.
 fn local_vertex_convexity(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1572,6 +1651,8 @@ fn local_vertex_convexity(
     }
 }
 
+/// Exclude a site only when a strict-policy box comparison proves it outside. An unresolved
+/// comparison still requires the triangle test.
 fn point_may_be_in_triangle_bbox(a: &Point2, b: &Point2, c: &Point2, point: &Point2) -> bool {
     // This is only a rejection filter. Exact coordinate comparisons prove that
     // a point outside the triangle's axis-aligned bounding box cannot be inside
@@ -1585,6 +1666,7 @@ fn point_may_be_in_triangle_bbox(a: &Point2, b: &Point2, c: &Point2, point: &Poi
     )
 }
 
+/// Decide the signed shoelace area of an indexed ring under the operation policy.
 fn ring_area_sign(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1598,6 +1680,8 @@ fn ring_area_sign(
         .map(map_hyperlimit_sign)
 }
 
+/// Append one index triple, reversing the supplied order for negative winding. The caller
+/// establishes nondegeneracy.
 fn push_triangle(triangles: &mut TriangleIndices, a: usize, b: usize, c: usize, winding: Sign) {
     match winding {
         Sign::Positive | Sign::Zero => triangles.extend_from_slice(&[a, b, c]),
@@ -1605,6 +1689,7 @@ fn push_triangle(triangles: &mut TriangleIndices, a: usize, b: usize, c: usize, 
     }
 }
 
+/// Decide source-coordinate equality through the shared triangulation predicate evaluator.
 fn points_equal(
     evaluator: &PredicateEvaluator,
     left: &ExactPoint,
@@ -1613,6 +1698,7 @@ fn points_equal(
     predicates::points_equal(evaluator, left, right)
 }
 
+/// Compare the coordinates of two source indices, including distinct indices that denote the same site.
 fn same_point(
     evaluator: &PredicateEvaluator,
     vertices: &[ExactPoint],
@@ -1623,21 +1709,26 @@ fn same_point(
 }
 
 #[cfg(test)]
+/// Ear selection, boundary incidence, policy, diagnostics and fallback regressions.
 mod tests {
     use super::*;
     use crate::types::Real;
 
+    /// Permit a terminal decision and inspect its receipt where relevant.
     const APPROX: TriangulationContext =
         TriangulationContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
 
+    /// Start an operation-local evaluator for a helper fixture.
     fn evaluator() -> PredicateEvaluator {
         PredicateEvaluator::new(&APPROX)
     }
 
+    /// Lift integer coordinates exactly.
     fn exact_point(x: i32, y: i32) -> ExactPoint {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Construct two exact rational coordinates with positive fixture denominators.
     fn exact_fraction_point(xn: i64, xd: u64, yn: i64, yd: u64) -> ExactPoint {
         Point2::new(
             Real::from(crate::types::Rational::fraction(xn, xd).unwrap()),
@@ -1645,6 +1736,7 @@ mod tests {
         )
     }
 
+    /// Keep the strict receipt when an unknown bounding box precedes a decidable triangle query.
     #[test]
     fn unknown_box_reaches_certified_triangle_classification() {
         let sine = Real::e().sin();
@@ -1677,6 +1769,7 @@ mod tests {
         );
     }
 
+    /// A four-corner unit square yields two index triples.
     #[test]
     fn triangulates_exact_square() {
         let vertices = vec![
@@ -1691,6 +1784,7 @@ mod tests {
         assert_eq!(triangles.len(), 6);
     }
 
+    /// Clip the five-vertex ring with one reflex vertex into three triangles.
     #[test]
     fn triangulates_exact_concave_polygon() {
         let vertices = vec![
@@ -1706,6 +1800,7 @@ mod tests {
         assert_eq!(triangles.len(), 9);
     }
 
+    /// The rectangular annulus produces eight triangles in the supplied index space.
     #[test]
     fn triangulates_square_with_square_hole() {
         let vertices = vec![
@@ -1725,6 +1820,8 @@ mod tests {
         assert!(triangles.iter().all(|&index| index < vertices.len()));
     }
 
+    /// Keep a symbolic site with undecided priority and recover the same certified oriented
+    /// boundary and area across orderings.
     #[test]
     fn unresolved_bridge_priority_preserves_exact_triangulation() {
         let sine = Real::e().sin();
@@ -1807,6 +1904,7 @@ mod tests {
         }
     }
 
+    /// Use the eight-triangle fast path on rotated clockwise input and retain each authored edge.
     #[test]
     fn rectangular_annulus_dispatch_handles_rotated_winding_and_preserves_authored_edges() {
         let vertices = vec![
@@ -1832,6 +1930,7 @@ mod tests {
         );
     }
 
+    /// Exercise ordinary ear selection when a straight boundary side retains an intermediate source site.
     #[test]
     fn rectangular_annulus_dispatch_falls_back_for_authored_collinear_boundary() {
         let vertices = vec![
@@ -1856,6 +1955,7 @@ mod tests {
         );
     }
 
+    /// Clip two holes and require the expected number of in-range indices.
     #[test]
     fn triangulates_multiple_holes_with_mixed_winding() {
         let vertices = vec![
@@ -1879,6 +1979,7 @@ mod tests {
         assert!(triangles.iter().all(|&index| index < vertices.len()));
     }
 
+    /// Require two incident triangles on each non-boundary edge between aligned holes.
     #[test]
     fn vertically_aligned_holes_have_conforming_internal_edges() {
         let vertices = vec![
@@ -1933,6 +2034,7 @@ mod tests {
         );
     }
 
+    /// Split a long edge at every interior source site and check for skipped sites on each resulting edge.
     #[test]
     fn conformity_pass_splits_a_diagonal_at_source_vertices() {
         let vertices = vec![
@@ -1971,6 +2073,7 @@ mod tests {
         }
     }
 
+    /// Reject partial triples and out-of-range vertex references before incidence or splitting.
     #[test]
     fn conformity_pass_rejects_malformed_triangle_indices() {
         let vertices = vec![exact_point(0, 0), exact_point(1, 0), exact_point(0, 1)];
@@ -1996,6 +2099,7 @@ mod tests {
         ));
     }
 
+    /// Retain an already conforming square and repair skipped sites on a collinear boundary.
     #[test]
     fn conformity_certificate_accepts_complete_mesh_and_repairs_skipped_boundary_vertices() {
         let square = vec![
@@ -2035,6 +2139,7 @@ mod tests {
         );
     }
 
+    /// Ignore the repeated closing index when clipping a rectangular hole.
     #[test]
     fn triangulates_hole_with_duplicate_closing_vertex() {
         let vertices = vec![
@@ -2055,6 +2160,7 @@ mod tests {
         assert!(triangles.iter().all(|&index| index < 8));
     }
 
+    /// Recognize closure when equivalent endpoint coordinates have distinct symbolic forms.
     #[test]
     fn duplicate_closing_vertex_uses_numeric_equality() {
         let left = Real::pi() + Real::e();
@@ -2080,6 +2186,44 @@ mod tests {
         assert!(triangles.iter().all(|&index| index < 8));
     }
 
+    /// A normalized empty exterior supports no holes, including a nondegenerate one.
+    #[test]
+    fn holes_require_an_exterior_with_nonzero_area() {
+        let bowtie = [(0, 0), (4, 4), (0, 4), (4, 0)];
+        let collinear = [(0, 0), (2, 0), (4, 0)];
+        let valid_hole = [(1, 1), (2, 1), (1, 2)];
+        let collapsed_hole = [(1, 1); 3];
+        let error = Error::InvalidInput {
+            reason: "holes require a nondegenerate exterior ring",
+        };
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            for exterior in [collinear.as_slice(), bowtie.as_slice()] {
+                let points: Vec<_> = exterior.iter().map(|&(x, y)| exact_point(x, y)).collect();
+                let empty = triangulate_report(&context, &points, &[]).unwrap();
+                assert!(empty.value.triangles.is_empty());
+                assert_eq!(empty.certainty, crate::TriangulationCertainty::Certified);
+                for hole in [valid_hole, collapsed_hole] {
+                    let mut vertices = points.clone();
+                    vertices.extend(hole.map(|(x, y)| exact_point(x, y)));
+                    let starts = [points.len()];
+                    assert_eq!(
+                        triangulate_report(&context, &vertices, &starts).unwrap_err(),
+                        error
+                    );
+                    assert_eq!(
+                        triangulate(&context, &vertices, &starts).unwrap_err(),
+                        error
+                    );
+                }
+            }
+        }
+    }
+
+    /// Keep empty and cancelling hole-free exteriors distinct from degenerate holes in a proper exterior.
     #[test]
     fn empty_zero_area_and_degenerate_hole_inputs_take_defined_paths() {
         assert!(
@@ -2138,6 +2282,7 @@ mod tests {
         );
     }
 
+    /// Decline collapsed coordinate ranges, extra levels, duplicate corners and touching bounds.
     #[test]
     fn rectangle_classifier_rejects_every_non_rectangle_shape_class() {
         let evaluator = evaluator();
@@ -2210,18 +2355,13 @@ mod tests {
             exact_point(0, 2),
         ];
         assert_eq!(
-            triangulate_rectangular_annulus(
-                &evaluator,
-                &touching,
-                &[0, 1, 2, 3],
-                &[4, 5, 6, 7],
-                Sign::Positive,
-            )
-            .unwrap(),
+            triangulate_rectangular_annulus(&evaluator, &touching, &[0, 1, 2, 3], &[4, 5, 6, 7],)
+                .unwrap(),
             None
         );
     }
 
+    /// Reject coincident bridge endpoints, blocked midpoints and interior boundary crossings.
     #[test]
     fn bridge_visibility_rejects_coincident_outside_blocked_and_crossing_segments() {
         let evaluator = evaluator();
@@ -2278,6 +2418,7 @@ mod tests {
         );
     }
 
+    /// Exercise wraparound removal, unsplittable rings, short inputs and invalid index buffers.
     #[test]
     fn private_fallback_helpers_cover_short_malformed_and_wraparound_inputs() {
         let evaluator = evaluator();
@@ -2356,6 +2497,7 @@ mod tests {
         );
     }
 
+    /// Check work counters against containment filters and compare reported indices with the plain result.
     #[test]
     fn earcut_report_matches_plain_triangulation_and_counts_hot_loop() {
         let vertices = vec![
@@ -2404,6 +2546,7 @@ mod tests {
         );
     }
 
+    /// Force a split on a convex hexagon and check that both sides contribute triangles.
     #[test]
     fn split_fallback_triangulates_forced_valid_diagonal() {
         let vertices = vec![
@@ -2432,6 +2575,7 @@ mod tests {
         assert!(triangles.iter().all(|&index| index < vertices.len()));
     }
 
+    /// Remove the two sites of a proper local crossing and retain the expected shortened walk.
     #[test]
     fn local_intersection_cure_removes_twisted_pair() {
         let vertices = vec![
@@ -2453,6 +2597,7 @@ mod tests {
         assert!(triangles.iter().all(|&index| index < vertices.len()));
     }
 
+    /// Exclude the repeated closing index from the square’s triangles.
     #[test]
     fn drops_duplicate_closing_vertex() {
         let vertices = vec![
@@ -2469,6 +2614,7 @@ mod tests {
         assert!(triangles.iter().all(|&index| index < 4));
     }
 
+    /// Restore an intermediate collinear boundary site so adjacent side walls can share its edges.
     #[test]
     fn collinear_chain_vertices_remain_triangle_vertices() {
         let vertices = vec![
@@ -2487,6 +2633,7 @@ mod tests {
         assert!((0..vertices.len()).all(|vertex| triangles.contains(&vertex)));
     }
 
+    /// Keep the triangle count for a small nonzero rational deviation from a straight side.
     #[test]
     fn handles_near_collinear_exact_rational_not_epsilon_collapsed() {
         let vertices = vec![
@@ -2502,6 +2649,7 @@ mod tests {
         assert_eq!(triangles.len(), 9);
     }
 
+    /// Reject a decreasing sequence of hole starts at layout admission.
     #[test]
     fn rejects_unsorted_hole_indices_before_algorithm_dispatch() {
         let vertices = vec![

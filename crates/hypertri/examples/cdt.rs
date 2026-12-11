@@ -1,5 +1,8 @@
+//! Validate unconstrained and constrained triangulations of the same four integer sites.
+
 use hypertri::{Constraint, Point2, PredicatePolicy, Real, TriangulationContext, cdt};
 
+/// Build the square with and without two protected sides and run both native validators.
 fn main() -> hypertri::Result<()> {
     let points = vec![
         Point2::new(Real::from(0), Real::from(0)),

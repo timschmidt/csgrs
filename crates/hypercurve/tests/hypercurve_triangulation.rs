@@ -105,6 +105,36 @@ fn exterior_hole_preserves_hypertri_error_source() {
     );
 }
 
+/// Materialize the eight positive faces of a clockwise rectangular shell with a hole.
+#[test]
+fn clockwise_rectangular_shell_preserves_positive_triangle_orientation() {
+    let shell = [[0., 0.], [0., 6.], [8., 6.], [8., 0.]];
+    let hole = [[2., 2.], [2., 4.], [6., 4.], [6., 2.]];
+    let triangles = triangulate_finite_rings(&shell, &[&hole]).unwrap();
+    assert_eq!(triangles.len(), 8);
+    for triangle in &triangles {
+        assert!(signed_area(std::slice::from_ref(triangle)) > 0.0);
+    }
+    assert_eq!(signed_area(&triangles), 40.0);
+}
+
+/// When finite normalization retains the rings, preserve Hypertri's geometric refusal.
+#[test]
+fn zero_signed_area_material_cannot_hide_a_surviving_hole() {
+    let bowtie = [[0., 0.], [4., 4.], [0., 4.], [4., 0.]];
+    let hole = [[1., 1.], [2., 1.], [1., 2.]];
+    assert!(triangulate_finite_rings(&bowtie, &[]).unwrap().is_empty());
+    assert!(matches!(
+        triangulate_finite_rings(&bowtie, &[&hole]),
+        Err(ExactCurveError::Invalid {
+            cause: CurveError::Triangulation(hypertri::Error::InvalidInput {
+                reason: "holes require a nondegenerate exterior ring"
+            }),
+            ..
+        })
+    ));
+}
+
 #[test]
 /// A ring that collapses to one point has empty triangulation.
 fn triangulate_finite_rings_ignores_all_duplicate_rings() {

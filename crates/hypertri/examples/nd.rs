@@ -1,5 +1,8 @@
+//! Construct a Delaunay complex from three exact two-dimensional sites.
+
 use hypertri::{PointD, PredicatePolicy, Real, TriangulationContext, nd};
 
+/// Validate the complex under the construction policy and require a single triangular cell.
 fn main() -> hypertri::Result<()> {
     let points = vec![
         PointD::new(vec![Real::from(0), Real::from(0)]),

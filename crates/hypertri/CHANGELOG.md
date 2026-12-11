@@ -2,6 +2,13 @@
 
 ## [0.5.0] - Unreleased
 
+- Earcut rejects holes on an exterior that normalizes to fewer than three
+  vertices or has zero signed area. Without holes such an exterior still
+  returns an empty triangulation.
+- Rectangular annuli now emit counterclockwise triangles for either input
+  winding, matching ordinary ear clipping. Previously a clockwise exterior
+  reversed every triangle in this fast path.
+
 - The D-dimensional flip oracle checks both affine circuit sides and the
   incident star. Invalid cospherical exchanges now return a diagnostic.
   Decoding a triangulation wrapper checks reciprocal links and cell shape.

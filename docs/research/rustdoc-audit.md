@@ -50355,13 +50355,74 @@ passed, as did workspace formatting, all-feature Hypertri Clippy for the
 library and tests, and all 18 documentation-tool tests. The scope inventory
 counts 1,321 of 3,149 Rust paths still lacking an exact ledger reference.
 
+### Hypertri Earcut polygon admission and oriented rectangle strips (2026-12-11)
+
+Reviewed `crates/hypertri/src/earcut.rs` from flat ring admission through
+normalization, bridge search, ear selection, local crossing repair, recursive
+splitting, edge conformity and the inline fixtures. Boundary matching counts
+undirected incidence. A signed area of zero can describe a self-crossing
+walk. Callers requiring validation of a single simple boundary have the
+separate simple-ring entry points.
+
+On `1cf7a6ca2` a collinear exterior with a triangular hole returned a certified
+empty mesh. General Earcut now rejects any declared hole once it determines
+that the exterior has fewer than three normalized vertices or zero signed
+area. It preserves empty results for those hole-free exteriors. Integer
+fixtures exercise both conditions with a collapsed hole and a triangular
+hole under each policy. The Hypercurve finite adapter can discard a collapsed
+ring during its own normalization. A surviving hole on a zero-area shell
+reaches Hypertri and its input error survives as the cause of the subdivision
+error in `crates/hypercurve/tests/hypercurve_triangulation.rs` (P6, P8, P18).
+
+On the same parent, the fast path for strictly nested rectangles reversed its
+eight already-counterclockwise triangles when the exterior was clockwise.
+The corner labels determine each strip's orientation independently of input
+traversal. The emitter now retains that corner order. The regression in
+`crates/hypertri/tests/earcutr_differential.rs` covers both windings of both
+rings under both policies. It checks the strict fast-path counters, the
+certificate, positive determinants, one incidence on every directed material
+boundary edge and opposite incidence on interior edges. The fixed and
+generated differential cases apply the directed checks independently to
+both implementations. Their small integer and half-integer coordinates keep
+the determinant signs exact in binary64.
+
+Reviewed `crates/hypertri/src/f64.rs` including both coordinate checks, the
+constraint index preflight and exact binary lifts. Input order survives the
+conversion. The constrained algorithm can append intersection sites to its
+returned point table. Reviewed `crates/hypertri/examples/basic.rs`,
+`crates/hypertri/examples/cdt.rs`, `crates/hypertri/examples/nd.rs`
+and `crates/hypertri/tests/readme.rs`. The polygon quick start now inspects
+the certainty of its exact integer result, and the README test checks the
+marked block against the runnable source.
+
+Both regressions failed before their respective fixes. All 234 all-feature
+Hypertri tests, including doctests, passed. The Earcut-only differential suite
+also passed. All ten Hypercurve finite triangulation cases passed, including
+the clockwise annulus with eight positive triangles and signed area 40.
+The Hypergraphics polygon-surface test and seven Hyperbrep meshing tests
+passed. All three reviewed examples ran. Workspace formatting, focused Clippy
+and all 18 documentation-tool tests passed.
+
+Warning-denied private documentation built for the all-feature Hypertri library
+and examples and for Hypercurve with triangulation enabled. The initial build
+caught an ambiguous link to the Earcut function and passed after disambiguation.
+Private Rustdoc JSON for Earcut and the binary64 adapter has prose on all 91
+named authored declarations. The inventory also identified 24 derived members
+with no separate attached prose. The two generated property tests retain their
+fixture descriptions in the test harness expansion. The file inventory now
+has 1,314 of 3,149 Rust paths without an exact ledger reference.
+
 ## Next work
 
 Check other validation paths for nonadjacent intersections and coincident
 sites in manually assembled triangulations. Trace the rational coordinate
 broad-phase ordering guarantee through conversion caches and interruption.
-Review general Earcut’s normalization of degenerate exteriors paired with
-invalid holes, and the constraints path’s published point table for new sites.
+Trace the constraints path’s published point table for new sites. In Earcut,
+qualify the local crossing cure through the public entry point. One fallback
+reads the emitted triangle count after draining the vector. Check indexing
+of walks shortened to two sites, the quadratic guard arithmetic at large
+ring sizes on 32-bit targets, and retention of earlier triangles on a guard
+fallback. Trace final conformity after splitting edges at source sites.
 Check how triangulation errors carry lower-level refinement reasons and how
 collinearity storage/count limits propagate to callers as resource failures.
 
