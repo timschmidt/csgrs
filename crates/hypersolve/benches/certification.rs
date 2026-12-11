@@ -5,6 +5,7 @@
 use criterion::{BatchSize, Criterion};
 use hyperreal::{Rational, Real};
 use num::bigint::{BigInt, BigUint};
+use std::cmp::Ordering;
 
 /// Publish the shared benchmark catalog after an eligible timing run.
 #[path = "support/benchmark_report.rs"]
@@ -24,10 +25,12 @@ use hypersolve::{
     AlgebraicFiberPolynomialImageProjectionStatus, AlgebraicFiberProjectionStatus,
     AlgebraicFiberRationalReductionStatus, AlgebraicFiberRootCountStatus,
     AlgebraicFiberRootIsolationConfig, AlgebraicFiberRootIsolationStatus,
-    AlgebraicRootArithmeticOp, AlgebraicRootRationalMap, AlgebraicRootRefinementComparisonConfig,
-    AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
-    BatchPredicateScheduleConfig, BivariatePolynomial, BsplineKnotSpanSubstitutionConfig,
-    Constraint, CurveIntersectionResultantConfig, CurveResultantParameter, DenseTensorPolynomial,
+    AlgebraicRootArithmeticOp, AlgebraicRootArithmeticStatus, AlgebraicRootComparisonReport,
+    AlgebraicRootComparisonStatus, AlgebraicRootRationalMap,
+    AlgebraicRootRefinementComparisonConfig, AlgebraicRootRepresentation,
+    AlgebraicRootValidationReport, AlgebraicRootValidationStatus, BatchPredicateScheduleConfig,
+    BivariatePolynomial, BsplineKnotSpanSubstitutionConfig, Constraint,
+    CurveIntersectionResultantConfig, CurveResultantParameter, DenseTensorPolynomial,
     DraggedParameterWeight, EqualitySubstitution, Expr, IntervalBoxCertificationPackage,
     IsolatedRootInterval, IsolatedRootRefinementStatus, PolynomialCurvePoint2,
     PolynomialParametricCurve2, Problem, ProposalEngineKind, ProposalEnginePrecision,
@@ -119,6 +122,16 @@ fn bench_root_refinement(
             })
         },
     );
+}
+
+/// Require the advertised ordering or typed refusal from the compared selections.
+fn assert_root_order(
+    report: &AlgebraicRootComparisonReport,
+    status: AlgebraicRootComparisonStatus,
+    order: Option<Ordering>,
+) {
+    assert_eq!(report.status, status);
+    assert_eq!(report.ordering, order);
 }
 
 /// Embed an integer coefficient into the exact rational scalar domain.
@@ -6052,22 +6065,36 @@ fn certification(c: &mut Criterion) {
     );
     c.bench_function("compare_algebraic_root_representations", |b| {
         b.iter(|| {
-            compare_algebraic_root_representations(
+            let report = compare_algebraic_root_representations(
                 &sqrt_two,
                 &sqrt_three,
                 hyperlimit::PredicatePolicy::APPROXIMATE_512,
-            )
+            );
+            assert_root_order(
+                &report,
+                AlgebraicRootComparisonStatus::OverlappingIntervals,
+                None,
+            );
+
+            report
         })
     });
     c.bench_function(
         "compare_algebraic_root_representations/disjoint_intervals",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations(
+                let report = compare_algebraic_root_representations(
                     &negative_sqrt_two,
                     &sqrt_three,
                     hyperlimit::PredicatePolicy::STRICT,
-                )
+                );
+                assert_root_order(
+                    &report,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+
+                report
             })
         },
     );
@@ -6075,7 +6102,7 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations_with_refinement",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_with_refinement(
+                let report = compare_algebraic_root_representations_with_refinement(
                     &sqrt_two,
                     &sqrt_three,
                     AlgebraicRootRefinementComparisonConfig {
@@ -6083,7 +6110,21 @@ fn certification(c: &mut Criterion) {
                         steps_per_round: 1,
                         ..AlgebraicRootRefinementComparisonConfig::default()
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+                assert_eq!(
+                    (
+                        report.refinement_rounds,
+                        report.left_refinements.len(),
+                        report.right_refinements.len()
+                    ),
+                    (1, 1, 1)
+                );
+                report
             })
         },
     );
@@ -6091,7 +6132,7 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations_with_refinement/one_sided_exact_real_coefficients",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_with_refinement(
+                let report = compare_algebraic_root_representations_with_refinement(
                     &exact_real_coefficient_root,
                     &one_sided_exact_real_sqrt_three,
                     AlgebraicRootRefinementComparisonConfig {
@@ -6099,22 +6140,99 @@ fn certification(c: &mut Criterion) {
                         max_refinement_rounds: 2,
                         steps_per_round: 1,
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+                assert_eq!(
+                    (
+                        report.refinement_rounds,
+                        report.left_refinements.len(),
+                        report.right_refinements.len()
+                    ),
+                    (1, 1, 1)
+                );
+                report
             })
         },
     );
     c.bench_function(
-        "compare_algebraic_root_representations_by_difference",
+        "compare_algebraic_root_representations_by_difference/ambiguous_image_zero_rounds",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_by_difference(
+                let report = compare_algebraic_root_representations_by_difference(
                     &sqrt_two,
                     &sqrt_three,
                     AlgebraicRootRefinementComparisonConfig {
                         max_refinement_rounds: 0,
                         ..AlgebraicRootRefinementComparisonConfig::default()
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Undecided,
+                    None,
+                );
+                assert_eq!(
+                    report.difference.as_ref().map(|d| &d.status),
+                    Some(&AlgebraicRootArithmeticStatus::Undecided)
+                );
+                assert_root_order(
+                    &report.refinement.comparison,
+                    AlgebraicRootComparisonStatus::OverlappingIntervals,
+                    None,
+                );
+                report
+            })
+        },
+    );
+    let narrow_sqrt_two = AlgebraicRootRepresentation {
+        interval: IsolatedRootInterval {
+            lower: (r(7) / r(5)).unwrap(),
+            upper: (r(3) / r(2)).unwrap(),
+            ..sqrt_two.interval.clone()
+        },
+        ..sqrt_two.clone()
+    };
+    let narrow_sqrt_three = AlgebraicRootRepresentation {
+        interval: IsolatedRootInterval {
+            lower: (r(29) / r(20)).unwrap(),
+            upper: (r(9) / r(5)).unwrap(),
+            ..sqrt_three.interval.clone()
+        },
+        ..sqrt_three.clone()
+    };
+    c.bench_function(
+        "compare_algebraic_root_representations_by_difference/selected_negative_difference",
+        |b| {
+            b.iter(|| {
+                let report = compare_algebraic_root_representations_by_difference(
+                    &narrow_sqrt_two,
+                    &narrow_sqrt_three,
+                    AlgebraicRootRefinementComparisonConfig {
+                        max_refinement_rounds: 0,
+                        ..Default::default()
+                    },
+                );
+                assert_root_order(
+                    &report.refinement.comparison,
+                    AlgebraicRootComparisonStatus::OverlappingIntervals,
+                    None,
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+                let difference = report.difference.as_ref().expect("constructed difference");
+                assert_eq!(
+                    difference.status,
+                    AlgebraicRootArithmeticStatus::ComputedRepresentation
+                );
+                assert!(difference.result_representation.is_some());
+                report
             })
         },
     );
@@ -6122,7 +6240,7 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations_by_difference/disjoint_intervals",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_by_difference(
+                let report = compare_algebraic_root_representations_by_difference(
                     &negative_sqrt_two,
                     &sqrt_three,
                     AlgebraicRootRefinementComparisonConfig {
@@ -6130,7 +6248,14 @@ fn certification(c: &mut Criterion) {
                         max_refinement_rounds: 0,
                         steps_per_round: 1,
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+                assert!(report.difference.is_none());
+                report
             })
         },
     );
@@ -6234,11 +6359,18 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations/exact_rational_points",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations(
+                let report = compare_algebraic_root_representations(
                     &rational_two,
                     &rational_three,
                     hyperlimit::PredicatePolicy::STRICT,
-                )
+                );
+                assert_root_order(
+                    &report,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+
+                report
             })
         },
     );
@@ -6246,11 +6378,18 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations/exact_real_points",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations(
+                let report = compare_algebraic_root_representations(
                     &exact_sqrt_two_point,
                     &exact_pi_point,
                     hyperlimit::PredicatePolicy::STRICT,
-                )
+                );
+                assert_root_order(
+                    &report,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+
+                report
             })
         },
     );
@@ -6261,11 +6400,18 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations/wide_exact_point",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations(
+                let report = compare_algebraic_root_representations(
                     &wide_exact_three,
                     &sqrt_two,
                     hyperlimit::PredicatePolicy::STRICT,
-                )
+                );
+                assert_root_order(
+                    &report,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Greater),
+                );
+
+                report
             })
         },
     );
@@ -6273,7 +6419,7 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations_with_refinement/exact_point_against_interval",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_with_refinement(
+                let report = compare_algebraic_root_representations_with_refinement(
                     &exact_sqrt_two_point,
                     &sqrt_three,
                     AlgebraicRootRefinementComparisonConfig {
@@ -6281,7 +6427,53 @@ fn certification(c: &mut Criterion) {
                         max_refinement_rounds: 4,
                         steps_per_round: 1,
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+                assert_eq!(
+                    (
+                        report.refinement_rounds,
+                        report.left_refinements.len(),
+                        report.right_refinements.len()
+                    ),
+                    (1, 0, 1)
+                );
+                report
+            })
+        },
+    );
+    let mut singleton = exact_sqrt_two_point.clone();
+    singleton.interval.exact_root = None;
+    c.bench_function(
+        "compare_algebraic_root_representations_with_refinement/singleton_without_stored_witness",
+        |b| {
+            b.iter(|| {
+                let report = compare_algebraic_root_representations_with_refinement(
+                    &singleton,
+                    &sqrt_three,
+                    AlgebraicRootRefinementComparisonConfig {
+                        policy: hyperlimit::PredicatePolicy::STRICT,
+                        max_refinement_rounds: 4,
+                        steps_per_round: 1,
+                    },
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+                assert_eq!(
+                    (
+                        report.refinement_rounds,
+                        report.left_refinements.len(),
+                        report.right_refinements.len()
+                    ),
+                    (1, 0, 1)
+                );
+                report
             })
         },
     );
@@ -6289,7 +6481,7 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations_by_difference/exact_rational_points",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_by_difference(
+                let report = compare_algebraic_root_representations_by_difference(
                     &rational_two,
                     &rational_three,
                     AlgebraicRootRefinementComparisonConfig {
@@ -6297,7 +6489,14 @@ fn certification(c: &mut Criterion) {
                         max_refinement_rounds: 0,
                         steps_per_round: 1,
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Less),
+                );
+                assert!(report.difference.is_none());
+                report
             })
         },
     );
@@ -6305,7 +6504,7 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations_by_difference/same_representation",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_by_difference(
+                let report = compare_algebraic_root_representations_by_difference(
                     &sqrt_two,
                     &sqrt_two,
                     AlgebraicRootRefinementComparisonConfig {
@@ -6313,7 +6512,14 @@ fn certification(c: &mut Criterion) {
                         max_refinement_rounds: 0,
                         steps_per_round: 1,
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::SameRepresentation,
+                    Some(Ordering::Equal),
+                );
+                assert!(report.difference.is_none());
+                report
             })
         },
     );
@@ -6332,7 +6538,7 @@ fn certification(c: &mut Criterion) {
         "compare_algebraic_root_representations_by_difference/exact_point_common_root",
         |b| {
             b.iter(|| {
-                compare_algebraic_root_representations_by_difference(
+                let report = compare_algebraic_root_representations_by_difference(
                     &rational_two,
                     &interval_two,
                     AlgebraicRootRefinementComparisonConfig {
@@ -6340,7 +6546,14 @@ fn certification(c: &mut Criterion) {
                         max_refinement_rounds: 0,
                         steps_per_round: 1,
                     },
-                )
+                );
+                assert_root_order(
+                    &report.comparison,
+                    AlgebraicRootComparisonStatus::Compared,
+                    Some(Ordering::Equal),
+                );
+                assert!(report.difference.is_none());
+                report
             })
         },
     );

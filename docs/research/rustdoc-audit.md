@@ -47259,10 +47259,54 @@ and one named re-export. A private inspection copy retaining the evidence
 tests had prose on all 13 declarations. Workspace formatting, diff whitespace
 and all 18 inventory-tool tests passed.
 
+### Hypersolve represented-root comparison and singleton bounds
+
+On `b3f01da28`, the validator accepted π + e as a root of x when the
+stored witness was absent and the upper endpoint was written e + π. It
+had certified equal endpoints, then used structural equality to decide
+whether to check the residual. Validation now consumes the certified order.
+A nonzero residual invalidates the selection before comparison or sign
+can use it (P6, P11, P19). An interval-only operand still requires an
+upstream proof that it contains one selected root.
+
+Two valid selections also lost their point evidence on that revision.
+Refining 3/2 against √2 in (1, 2] sent the unwitnessed singleton to a
+bisection routine that requires an explicit witness at equal bounds.
+Comparing the same point to the positive root of 4x² − 9 with zero rounds
+did not certify their equality. Represented-root comparison now recognizes
+a point from its stored witness or certified coincident bounds. It refines
+only the positive-width side and can replay point incidence in the other
+equation. Three regression tests failed on the preceding revision. They
+cover the invalid selection and both operand orders for the valid cases
+under strict and approximate policies.
+
+All thirteen historical comparison workloads reproduced their prior
+statuses, orders and recorded refinement counts. The historical zero-round
+difference workload was undecided. A new case isolates √2 − √3 with
+overlapping input intervals and checks the constructed difference report.
+A second case exercises refinement of an interval opposite an unwitnessed
+singleton. All 424 certification rows passed in test mode, and the fifteen
+comparison rows completed short optimized measurements. Nine of the
+thirteen historical strict arithmetic traces were identical. The three
+affected refinement rows used one or two fewer dyadic rational comparisons
+and the common-point difference row used one more. These replay checks
+establish no comparative throughput claim.
+
+The 700 Hypersolve library tests with dispatch tracing, 124 integration
+tests and two downstream Hypercurve selected-norm tests passed. The five
+exact-value tests also passed on WASI Preview 1. Clippy and private Rustdoc
+passed with warnings denied. The hidden-item inventory found prose on all
+234 declarations and one explicit trait member in `src/algebraic.rs`, with
+65 separately counted derived members. The certification benchmark and its
+support modules had prose on 123 declarations and one named re-export. An
+inspection copy retaining the five exact-value tests had prose on all six
+declarations. Workspace formatting, diff whitespace and all eighteen
+inventory-tool tests passed.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
-represented-root comparison workloads. Reconcile
+represented-root sign workloads. Reconcile
 their expected success or refusal with the actual reports before admitting
 measurements.
 The generated residual and smoke harness source reviews are recorded above.

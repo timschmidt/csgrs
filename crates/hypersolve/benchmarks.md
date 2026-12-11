@@ -80,6 +80,20 @@ signs. `positive_quadratic_unresolved_control` requires a certified negative
 answer on (0, 1). `repeated_root_shifted_lower_bound` requires a certified
 positive answer for a double root at 1/2 after square-free reduction.
 
+## Represented-root comparisons
+
+The historical `compare_algebraic_root_representations_by_difference` row
+used (1, 2] for both √2 and √3 and allowed zero refinement rounds. Its
+difference interval contains both √2 − √3 and √3 − √2, so the arithmetic
+report was undecided. That workload now runs as
+`ambiguous_image_zero_rounds`. The companion `selected_negative_difference`
+uses overlapping intervals (7/5, 3/2] and (29/20, 9/5]. Their difference
+interval isolates √2 − √3 and the comparison returns `Less`.
+
+All fifteen current comparison workloads check the expected order or
+refusal. The singleton refinement row also checks that only the
+positive-width operand receives a refinement report.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

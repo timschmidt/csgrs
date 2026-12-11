@@ -83,9 +83,11 @@ pub struct AlgebraicRootComparisonReport {
 pub struct AlgebraicRootRefinementComparisonConfig {
     /// Refinement uses the certified portion of this policy for root ordering.
     pub policy: PredicatePolicy,
-    /// Maximum alternating refinement rounds when isolating intervals overlap.
+    /// Maximum rounds while the selected intervals overlap. Zero allows
+    /// direct comparisons and any difference-stage proofs requested by the caller.
     pub max_refinement_rounds: usize,
-    /// Bisection steps attempted for each root in one refinement round.
+    /// Maximum bisections per non-point root per round. An exact point may
+    /// be found before all steps are used.
     pub steps_per_round: usize,
 }
 
@@ -109,9 +111,9 @@ pub struct AlgebraicRootRefinementComparisonReport {
     pub refined_left: AlgebraicRootRepresentation,
     /// Last right representation considered by the comparison.
     pub refined_right: AlgebraicRootRepresentation,
-    /// Refinement reports applied to the left root.
+    /// Left-side attempts, including any failure that stopped refinement.
     pub left_refinements: Vec<IsolatedRootRefinementReport>,
-    /// Refinement reports applied to the right root.
+    /// Right-side attempts, including any failure that stopped refinement.
     pub right_refinements: Vec<IsolatedRootRefinementReport>,
     /// Number of refinement rounds entered.
     pub refinement_rounds: usize,
@@ -435,6 +437,23 @@ impl AlgebraicRootRepresentation {
         self.interval.exact_root.as_ref()
     }
 
+    /// Read the point selected by an admitted witness or by certified equal
+    /// bounds. An interval-only operand relies on its upstream unit-root proof.
+    fn admitted_point_value(&self) -> Option<&Real> {
+        self.exact_point_witness().or_else(|| {
+            let lower = &self.interval.lower;
+            let upper = &self.interval.upper;
+            let coincident = match (lower.exact_rational_ref(), upper.exact_rational_ref()) {
+                (Some(a), Some(b)) => a == b,
+                _ => {
+                    compare_reals(lower, upper, PredicatePolicy::STRICT).value()
+                        == Some(Ordering::Equal)
+                }
+            };
+            coincident.then_some(lower)
+        })
+    }
+
     /// Replay the local evidence of an already isolated root under strict policy.
     /// Checks the saved status, degree, leading coefficient, interval order and
     /// declared singleton count. An explicit point must also satisfy the
@@ -447,7 +466,8 @@ impl AlgebraicRootRepresentation {
         self.is_valid() && algebraic_root_payload_replays_strictly(self)
     }
 
-    /// Returns whether this representation passed structural validation.
+    /// Read the stored validation status. Use [`Self::has_valid_local_evidence`]
+    /// to replay the current payload after a field has changed.
     pub fn is_valid(&self) -> bool {
         self.validation.status == AlgebraicRootValidationStatus::Valid
     }
@@ -703,16 +723,13 @@ fn compare_admitted_algebraic_root_representations(
 
 /// Compare represented algebraic roots, refining overlapping intervals first.
 ///
-/// This is still not a full algebraic-number field package: it performs only
-/// the exact predicate work needed for ordering. When ordinary comparison
-/// stops at overlapping isolating intervals, every non-point root is refined
-/// with a Sturm sequence package in the standard real-root isolation style
-/// until the intervals become disjoint, an exact rational witness appears, or
-/// the configured work budget is exhausted. Exact point operands are already
-/// maximally refined and therefore have no refinement report. Input admission
-/// is replayed once before the loop. Refinement is a proof-producing operation,
-/// and failure remains an explicit undecided report rather than a sampled
-/// approximation.
+/// Replays local admission before comparing. On overlap, each round attempts
+/// up to `steps_per_round` bisections per non-point operand, then compares
+/// the new selections. A stored witness or certified coincident bounds select
+/// a point and need no bisection. A direct solve or a midpoint can also
+/// produce a point during refinement. Each side retains its attempted reports.
+/// Reaching the round limit can leave `OverlappingIntervals`. A failed
+/// refinement returns `Undecided`, with its diagnostic in the operand report.
 pub fn compare_algebraic_root_representations_with_refinement(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -754,7 +771,9 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
     let mut left_refinements = Vec::new();
     let mut right_refinements = Vec::new();
     let mut refinement_rounds = 0;
-    if comparison.status != AlgebraicRootComparisonStatus::OverlappingIntervals {
+    if comparison.status != AlgebraicRootComparisonStatus::OverlappingIntervals
+        || config.max_refinement_rounds == 0
+    {
         return algebraic_refinement_comparison_report(
             comparison,
             refined_left,
@@ -765,6 +784,8 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
         );
     }
 
+    let left_starts_at_point = left.admitted_point_value().is_some();
+    let right_starts_at_point = right.admitted_point_value().is_some();
     for round in 0..config.max_refinement_rounds {
         refinement_rounds = round + 1;
         let root_config = RootIsolationConfig {
@@ -772,7 +793,8 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
             max_interval_width: None,
             max_refinement_steps: config.steps_per_round,
         };
-        let left_progress = if refined_left.exact_point_witness().is_some() {
+        let left_progress = if left_starts_at_point || refined_left.exact_point_witness().is_some()
+        {
             true
         } else {
             let left_refinement =
@@ -786,20 +808,21 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
             left_refinements.push(left_refinement);
             progress
         };
-        let right_progress = if refined_right.exact_point_witness().is_some() {
-            true
-        } else {
-            let right_refinement =
-                crate::root_isolation::refine_owned_isolated_univariate_polynomial_interval(
-                    &refined_right.polynomial_coefficients,
-                    &refined_right.interval,
-                    root_config,
-                );
-            let progress =
-                apply_refined_interval(&mut refined_right, &right_refinement, config.policy);
-            right_refinements.push(right_refinement);
-            progress
-        };
+        let right_progress =
+            if right_starts_at_point || refined_right.exact_point_witness().is_some() {
+                true
+            } else {
+                let right_refinement =
+                    crate::root_isolation::refine_owned_isolated_univariate_polynomial_interval(
+                        &refined_right.polynomial_coefficients,
+                        &refined_right.interval,
+                        root_config,
+                    );
+                let progress =
+                    apply_refined_interval(&mut refined_right, &right_refinement, config.policy);
+                right_refinements.push(right_refinement);
+                progress
+            };
 
         if !left_progress || !right_progress {
             comparison = algebraic_comparison_report(
@@ -833,18 +856,15 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
 
 /// Compare represented roots by constructing and signing `left - right`.
 ///
-/// This is the comparison counterpart to the bounded independent arithmetic
-/// package. It first tries ordinary interval comparison plus exact Sturm
-/// refinement. If source intervals still overlap, it constructs the algebraic
-/// difference and decides the sign of that constructed value from its
-/// certified isolating interval. Exact point/isolator equality is checked by
-/// polynomial replay at the point; interval-only equality uses a polynomial
-/// GCD and root count. If refinement narrows the operands without separating
-/// them, those narrowed carriers feed difference construction. This is the
-/// exactness-boundary construction/decision split: the value is built as exact
-/// evidence, then the sign predicate reads only certified interval data. The
-/// implementation follows Sturm's theorem and the standard real-root isolation
-/// model used by the arithmetic and refinement modules.
+/// Direct ordering and a shared-root proof precede refinement. For an admitted
+/// point, equality with an interval selection requires membership in its owned
+/// bounds and incidence with its polynomial. Two positive-width selections
+/// can certify equality by a common root in their intersection.
+///
+/// If these checks and the configured rounds leave the order open, the
+/// remaining paths use the last selected operands to prove a translation or
+/// construct and sign the difference. Inspect the final comparison for the
+/// order and the optional arithmetic report for construction evidence.
 pub fn compare_algebraic_root_representations_by_difference(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1197,7 +1217,7 @@ fn admitted_represented_roots_share_isolated_common_root(
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Option<bool> {
-    match (left.exact_point_witness(), right.exact_point_witness()) {
+    match (left.admitted_point_value(), right.admitted_point_value()) {
         (Some(left), Some(right)) => {
             return Some(compare_algebraic_values(left, right, policy)? == Ordering::Equal);
         }
@@ -3362,21 +3382,21 @@ fn validate_root_payload(
             );
         }
     }
-    match compare_reals(&interval.lower, &interval.upper, policy).value() {
+    let bounds_order = match compare_reals(&interval.lower, &interval.upper, policy).value() {
         Some(Ordering::Greater) => {
             return AlgebraicRootValidationReport::invalid(
                 AlgebraicRootValidationStatus::InvalidInterval,
                 "isolating interval lower endpoint is greater than upper endpoint",
             );
         }
-        Some(Ordering::Less | Ordering::Equal) => {}
+        Some(order @ (Ordering::Less | Ordering::Equal)) => order,
         None => {
             return AlgebraicRootValidationReport::invalid(
                 AlgebraicRootValidationStatus::Undecided,
                 "could not compare isolating interval endpoints",
             );
         }
-    }
+    };
     if interval.distinct_root_count != 1 {
         return AlgebraicRootValidationReport::invalid(
             AlgebraicRootValidationStatus::NonUnitIsolation,
@@ -3384,7 +3404,7 @@ fn validate_root_payload(
         );
     }
     let Some(root) = &interval.exact_root else {
-        if interval.lower == interval.upper
+        if bounds_order == Ordering::Equal
             && matches!(
                 algebraic_value_sign(
                     &evaluate_polynomial(polynomial, &interval.lower),

@@ -731,9 +731,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "38282e3a649e1fd97025e002efe7fb0ad940ab858153281525bef78479b35dbd",
-      "review_base_revision": "69897c78d",
-      "reviewed_sha256": "24cdac37bdc4a43a1c3675d2e6dbbaced5df9d801a1a454ac69dec4f5af63228",
-      "generated_scope": "Reviewed the score, catalog, comparisons, result rows and both generated sections. Verified all 534 distinct IDs and row shapes, 12 Cargo registrations and feature gates, four comparison means, ten score ranks, the score delta and local links. Recorded limitations of the earlier statistics writer. Historical timings were not remeasured. Verified both generated sections against the preceding file and reproduced the determinant method and residual certainty for the two historical Bareiss labels. Replayed all nine historical root refinement inputs, checked the two clarified row names, and verified that the catalog outside the new refinement note is byte-identical. Replayed the seven historical open-interval root counts and verified both new fallback cases. Both generated sections and the rest of the catalog are byte-identical to the preceding revision."
+      "review_base_revision": "b3f01da28",
+      "reviewed_sha256": "a6f6cb6d45b3a441a531ed9b8261e0e054b88602ad82ab30fe1d01978668c890",
+      "generated_scope": "Reviewed the score, catalog, comparisons, result rows and both generated sections. Verified all 534 distinct IDs and row shapes, 12 Cargo registrations and feature gates, four comparison means, ten score ranks, the score delta and local links. Recorded limitations of the earlier statistics writer. Historical timings were not remeasured. Verified both generated sections against the preceding file and reproduced the determinant method and residual certainty for the two historical Bareiss labels. Replayed all nine historical root refinement inputs, checked the two clarified row names, and verified that the catalog outside the new refinement note is byte-identical. Replayed the seven historical open-interval root counts and verified both new fallback cases. Both generated sections and the rest of the catalog are byte-identical to the preceding revision. Replayed the thirteen historical comparison workloads and verified the two added workloads. The catalog outside the new represented-root note is byte-identical."
     },
     {
       "path": "crates/hypersolve/examples/perf_atlas.rs",
