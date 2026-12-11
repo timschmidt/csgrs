@@ -16,9 +16,12 @@ mod macros;
 #[cfg(feature = "memory_stats")]
 mod stats;
 
+/// Tree, octant and table constants shared by interner consumers.
 pub use consts::*;
+/// Fingerprint table exposed for inspecting registered patterns.
 pub use hash::PatternsHashmap;
 #[cfg(feature = "memory_stats")]
+/// Snapshot of the instrumented store’s pool and pattern counters.
 pub use stats::InternerStats;
 
 use hash::{
@@ -60,26 +63,39 @@ impl std::error::Error for InternError {}
 
 /// Memory-budgeted owner of deduplicated voxel DAG nodes.
 pub struct VoxInterner<T> {
+    /// Branch and leaf maps keyed by collision-resolved fingerprints.
     patterns: [PatternsHashmap; 2],
+    /// Recycled slots in last-in, first-out allocation order.
     free_indices: Vec<u32>,
+    /// First never-issued slot. Capacity marks the end of the pool.
     next_index: u32,
+    /// Incoming references from owners and occupied parent edges, indexed by slot.
     ref_counts: PoolAllocatorLite<u32>,
+    /// Slot reuse counters carried in issued handles.
     generations: PoolAllocatorLite<u16>,
+    /// Eight ordered child handles per branch. An absent edge uses the empty sentinel.
     children: PoolAllocatorLite<Children>,
-    values: PoolAllocatorLite<T>,
+    /// Initialized material for each issued slot, with room reserved up to capacity.
+    values: Vec<T>,
+    /// Table key assigned to each registered slot, including collision displacement.
     hashes: PoolAllocatorLite<u64>,
+    /// Whether either table has ever required displacement, tracked separately per table.
     has_pattern_collisions: [bool; 2],
+    /// Number of slots in each fixed pool, including slot zero.
     capacity: usize,
+    /// Permanent empty handle stored at slot zero.
     empty_branch_id: BlockId,
+    /// Fingerprint assigned to the sentinel at construction.
     empty_branch_hash: u64,
     /// Pending final-reference decrements in child insertion order.
     release_queue: VecDeque<BlockId>,
     #[cfg(feature = "memory_stats")]
+    /// Activity counters present with memory instrumentation.
     stats: InternerStats,
 }
 
 impl<T: VoxelTrait> VoxInterner<T> {
-    // Avoid early hash-table growth in normal model workloads.
+    /// Initial entry reservation for each pattern table, independent of the node budget.
     const INITIAL_CAPACITY: usize = 16384;
 
     /// Creates an interner whose node pools fit within `requested_budget`.
@@ -88,8 +104,8 @@ impl<T: VoxelTrait> VoxInterner<T> {
     ///
     /// # Panics
     ///
-    /// Panics when the budget cannot hold one node or would require more than
-    /// `u32::MAX` slots.
+    /// Panics when the budget cannot hold one node or would require `u32::MAX`
+    /// or more slots. Map storage and release scratch are outside the pool budget.
     pub fn with_memory_budget(requested_budget: usize) -> Self {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::with_memory_budget");
@@ -102,7 +118,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         assert!(nodes_capacity > 0, "Requested budget is too small");
         assert!(actual_budget > 0, "Requested budget is too small");
         assert!(
-            nodes_capacity <= u32::MAX as usize,
+            nodes_capacity < u32::MAX as usize,
             "Requested budget is too large"
         );
 
@@ -111,7 +127,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         let mut ref_counts = PoolAllocatorLite::new(nodes_capacity);
         let mut generations = PoolAllocatorLite::new(nodes_capacity);
         let mut children = PoolAllocatorLite::new(nodes_capacity);
-        let mut values = PoolAllocatorLite::new(nodes_capacity);
+        let mut values = Vec::with_capacity(nodes_capacity);
         let mut hashes = PoolAllocatorLite::new(nodes_capacity);
 
         let mut branch_patterns =
@@ -130,7 +146,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         *ref_counts.get_mut(empty_branch_index) = 0;
         *generations.get_mut(empty_branch_index) = empty_branch_generation;
         *children.get_mut(empty_branch_index) = EMPTY_CHILD;
-        *values.get_mut(empty_branch_index) = T::default();
+        values.push(T::default());
         *hashes.get_mut(empty_branch_index) = empty_branch_hash;
         branch_patterns.insert(empty_branch_hash, empty_branch_id);
 
@@ -166,7 +182,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
             collapsed_branches: 0,
             leaf_nodes: 0,
             branch_nodes: 1,
-            max_alive_nodes: 0,
+            max_alive_nodes: 1,
             max_node_id: 0,
             max_branch_ref_count: 0,
             max_leaf_ref_count: 0,
@@ -194,15 +210,17 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 
     #[inline(always)]
+    /// Sum of the per-slot sizes for counts, generations, children, values and keys.
     pub const fn node_size() -> usize {
         PoolAllocatorLite::<u32>::block_size() + // ref_count
         PoolAllocatorLite::<u16>::block_size() + // generation
         PoolAllocatorLite::<Children>::block_size() + // children
-        PoolAllocatorLite::<T>::block_size() + // value
+        std::mem::size_of::<T>() + // value
         PoolAllocatorLite::<u64>::block_size() // hash
     }
 
     #[inline(always)]
+    /// Borrow a live leaf material or branch aggregate from its issuing interner.
     pub fn get_value(&self, block_id: &BlockId) -> &T {
         debug_assert!(
             self.is_valid_block_id(block_id),
@@ -212,10 +230,11 @@ impl<T: VoxelTrait> VoxInterner<T> {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::get_value");
 
-        self.values.get(block_id.index())
+        &self.values[block_id.index() as usize]
     }
 
     #[inline(always)]
+    /// Copy the eight child handles of a live branch without retaining them.
     pub fn get_children(&self, block_id: &BlockId) -> Children {
         debug_assert!(block_id.is_branch(), "Cannot get children for value node",);
         debug_assert!(
@@ -230,6 +249,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 
     #[inline(always)]
+    /// Borrow the octant array of a live branch until the next mutable store access.
     pub fn get_children_ref(&self, block_id: &BlockId) -> &Children {
         debug_assert!(block_id.is_branch(), "Cannot get children for value node",);
         debug_assert!(
@@ -244,6 +264,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 
     #[inline(always)]
+    /// Borrow a child handle by value from a live branch. An octant outside 0..8 panics.
     pub fn get_child_id(&self, block_id: &BlockId, index: usize) -> BlockId {
         debug_assert!(block_id.is_branch(), "Cannot get children for value node",);
         debug_assert!(
@@ -280,6 +301,9 @@ impl<T: VoxelTrait> VoxInterner<T> {
             .expect("voxel node reference count exceeds u32");
     }
 
+    /// Release one owned reference. A final release recycles an ordinary slot and returns true.
+    /// The sentinel remains registered. An unowned release panics before decrementing.
+    /// This shallow operation requires the caller to account separately for a retired branch’s edges.
     pub fn dec_ref(&mut self, block_id: &BlockId) -> bool {
         debug_assert!(
             self.is_valid_block_id(block_id),
@@ -292,21 +316,12 @@ impl<T: VoxelTrait> VoxInterner<T> {
         let block_index = block_id.index();
 
         let ref_count = self.ref_counts.get_mut(block_index);
+        *ref_count = ref_count
+            .checked_sub(1)
+            .expect("insufficient voxel node references");
 
-        debug_assert!(
-            *ref_count > 0,
-            "Ref count should be greater than zero, id: {block_id:?}"
-        );
-
-        *ref_count -= 1;
-
-        if *ref_count == 0 {
+        if *ref_count == 0 && !block_id.is_empty() {
             self.remove_pattern(*block_id);
-
-            #[cfg(feature = "memory_stats")]
-            {
-                self.stats.patterns -= 1;
-            }
 
             self.recycle(block_id);
 
@@ -316,57 +331,51 @@ impl<T: VoxelTrait> VoxInterner<T> {
         }
     }
 
+    /// Retain one reference per occupied octant except `index`. An index
+    /// outside the array skips none. Saturation rolls back the entire group.
     pub fn inc_child_refs(&mut self, children: &Children, index: usize) {
-        #[cfg(feature = "debug_trace_ref_counts")]
-        println!("Incrementing ref count for children: {children:?}");
-
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::inc_child_refs");
-
-        for (i, child_id) in children.iter().enumerate() {
-            if i == index {
-                #[cfg(feature = "debug_trace_ref_counts")]
-                println!("  [{i}] Skipping child_id: {child_id:?}");
-
-                continue;
-            }
-
-            if !child_id.is_empty() {
-                #[cfg(feature = "debug_trace_ref_counts")]
-                let current_ref_count = self.get_ref(child_id);
-
-                self.inc_ref(child_id);
-
-                #[cfg(feature = "debug_trace_ref_counts")]
-                println!(
-                    "  [{i}] Incrementing ref count for child_id: {child_id:?} ref_count: {current_ref_count} -> {}",
-                    self.get_ref(child_id),
-                );
-            }
-        }
+        self.retain_child_refs(children, index)
+            .expect("voxel node reference count exceeds u32");
     }
 
+    /// Retain each occupied edge, counting repeated child handles separately.
+    /// A saturated count causes a panic with all original counts preserved.
     pub fn inc_all_child_refs(&mut self, children: &Children) {
-        #[cfg(feature = "debug_trace_ref_counts")]
-        println!("Incrementing ref count for children: {children:?}");
-
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::inc_all_child_refs");
+        self.retain_child_refs(children, MAX_CHILDREN)
+            .expect("voxel node reference count exceeds u32");
+    }
 
-        for child_id in children.iter() {
-            if !child_id.is_empty() {
-                #[cfg(feature = "debug_trace_ref_counts")]
-                let current_ref_count = self.get_ref(child_id);
-
-                self.inc_ref(child_id);
-
-                #[cfg(feature = "debug_trace_ref_counts")]
-                println!(
-                    "  Incrementing ref count for child_id: {child_id:?} ref_count: {current_ref_count} -> {}",
-                    self.get_ref(child_id),
-                );
+    /// Retain all occupied edges except the skipped octant. Undo just the
+    /// increments on overflow. A raw imported child can legitimately return
+    /// to zero references while awaiting its first root or parent.
+    pub(crate) fn retain_child_refs(
+        &mut self,
+        children: &Children,
+        skip: usize,
+    ) -> Result<(), InternError> {
+        for (i, child) in children.iter().enumerate() {
+            if i == skip || child.is_empty() {
+                continue;
             }
+            if let Err(error) = self.retain(child, 1) {
+                for (j, prior) in children[..i].iter().enumerate() {
+                    if j != skip && !prior.is_empty() {
+                        *self.ref_counts.get_mut(prior.index()) -= 1;
+                    }
+                }
+                return Err(error);
+            }
+            #[cfg(feature = "debug_trace_ref_counts")]
+            println!(
+                "Retained octant {i}: {child:?}, ref_count: {}",
+                self.get_ref(child)
+            );
         }
+        Ok(())
     }
 
     /// Acquire several references at once. Overflow panics before mutation.
@@ -412,7 +421,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
     /// Release a batch of owned references, recycling the slot on its last
     /// reference. The caller accounts for outgoing edges separately when
-    /// releasing a branch this way. A decrement above the live count panics.
+    /// releasing a branch this way. The sentinel stays registered. A decrement above the live count panics.
     pub fn dec_ref_by(&mut self, block_id: &BlockId, count: u32) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::dec_ref_by");
@@ -431,19 +440,15 @@ impl<T: VoxelTrait> VoxInterner<T> {
             .checked_sub(count)
             .expect("insufficient voxel node references");
 
-        if *ref_count == 0 {
+        if *ref_count == 0 && !block_id.is_empty() {
             self.remove_pattern(*block_id);
-
-            #[cfg(feature = "memory_stats")]
-            {
-                self.stats.patterns -= 1;
-            }
 
             self.recycle(block_id);
         }
     }
 
-    /// Release one owned nonempty root reference. When a node loses its last
+    /// Release one owned root reference. The sentinel survives its last reference.
+    /// A release without a reference panics. When an ordinary node loses its last
     /// reference, retire its outgoing edges and recycle its slot. The FIFO
     /// work queue reuses processed entries and can grow with the pending frontier.
     pub fn dec_ref_recursive(&mut self, block_id: &BlockId) {
@@ -478,18 +483,14 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
             #[cfg(feature = "debug_trace_ref_counts")]
             let current_ref_count = *ref_count;
-
-            debug_assert!(
-                *ref_count > 0,
-                "Ref count should be greater than zero, id: {current_id:?}"
-            );
-
-            *ref_count -= 1;
+            *ref_count = ref_count
+                .checked_sub(1)
+                .expect("insufficient voxel node references");
 
             #[cfg(feature = "debug_trace_ref_counts")]
             println!("    ref_count = {current_ref_count} -> {ref_count}");
 
-            if *ref_count == 0 {
+            if *ref_count == 0 && !current_id.is_empty() {
                 for child in self.children.get(current_index) {
                     if !child.is_empty() {
                         #[cfg(debug_assertions)]
@@ -516,11 +517,6 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
                 self.remove_pattern(current_id);
 
-                #[cfg(feature = "memory_stats")]
-                {
-                    self.stats.patterns -= 1;
-                }
-
                 self.recycle(&current_id);
             }
         }
@@ -532,6 +528,8 @@ impl<T: VoxelTrait> VoxInterner<T> {
         );
     }
 
+    /// Release one shallow reference per occupied edge, including repeated handles.
+    /// Use this when another owner retains the referenced subtrees or accounts for their edges.
     pub fn dec_child_refs(&mut self, children: &Children) {
         #[cfg(feature = "debug_trace_ref_counts")]
         {
@@ -562,11 +560,13 @@ impl<T: VoxelTrait> VoxInterner<T> {
         }
     }
 
+    /// Recycle a private, unregistered nonempty slot after accounting for all owners and edges.
+    /// Advances its finite generation. Registered nodes are retired by the release methods.
     pub fn recycle(&mut self, block_id: &BlockId) {
         #[cfg(feature = "debug_trace_ref_counts")]
         println!("recycle block_id: {block_id:?}");
 
-        debug_assert!(
+        assert!(
             block_id != &self.empty_branch_id,
             "Cannot recycle empty branch",
         );
@@ -577,7 +577,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         let block_index = block_id.index();
 
         // Reset every payload before making the slot available for reuse.
-        *self.values.get_mut(block_index) = T::default();
+        self.values[block_index as usize] = T::default();
         *self.children.get_mut(block_index) = EMPTY_CHILD;
         *self.hashes.get_mut(block_index) = 0;
         *self.ref_counts.get_mut(block_index) = 0;
@@ -613,9 +613,10 @@ impl<T: VoxelTrait> VoxInterner<T> {
             let is_leaf = block_id.is_leaf();
             self.stats.leaf_nodes -= is_leaf as usize;
             self.stats.branch_nodes -= (!is_leaf) as usize;
-            if self.stats.alive_nodes > 1 {
-                debug_assert!(self.stats.leaf_nodes > 0);
-            }
+            debug_assert_eq!(
+                self.stats.alive_nodes,
+                self.stats.branch_nodes + self.stats.leaf_nodes
+            );
         }
 
         #[cfg(feature = "debug_trace_ref_counts")]
@@ -623,7 +624,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 
     /// Acquire one owned reference to a nondefault leaf. A full pool can still
-    /// satisfy a cache hit. Creating a new leaf in a full pool panics.
+    /// satisfy a cache hit. The empty material, a saturated count or a miss in a full pool panics.
     #[inline(always)]
     pub fn get_or_create_leaf(&mut self, value: T) -> BlockId {
         self.intern_leaf(value)
@@ -632,8 +633,6 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
     /// Acquire a leaf or report a full pool or saturated live reference count.
     pub(crate) fn intern_leaf(&mut self, value: T) -> Result<BlockId, InternError> {
-        debug_assert_ne!(value, T::default(), "Leaf value should not be default");
-
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::get_or_create_leaf");
 
@@ -661,7 +660,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                             "Expired node in patterns: {existing_id:?} pattern key = {pattern_key:X}"
                         );
                     }
-                    if self.values.get(existing_id.index()) == &value {
+                    if self.values[existing_id.index() as usize] == value {
                         self.retain(&existing_id, 1)?;
 
                         #[cfg(feature = "debug_trace_ref_counts")]
@@ -693,7 +692,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
                     entry.insert(block_id);
 
-                    *self.values.get_mut(index) = value;
+                    self.set_slot_value(index, value);
                     *self.hashes.get_mut(index) = pattern_key;
 
                     debug_assert_eq!(
@@ -810,11 +809,11 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
                     // Cache the aggregate value used by coarser-LOD reads.
                     let values: [T; 8] =
-                        std::array::from_fn(|i| *self.values.get(children[i].index()));
+                        std::array::from_fn(|i| self.values[children[i].index() as usize]);
                     let average = T::average(&values);
 
                     *self.children.get_mut(index) = children;
-                    *self.values.get_mut(index) = average;
+                    self.set_slot_value(index, average);
                     *self.hashes.get_mut(index) = pattern_key;
 
                     #[cfg(feature = "debug_trace_ref_counts")]
@@ -845,15 +844,19 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 
     #[cfg(feature = "memory_stats")]
+    /// Record one branch collapse in the instrumentation counters.
     pub fn bump_collapsed_branches(&mut self) {
         self.stats.collapsed_branches += 1;
     }
 
+    /// Allocate an unregistered, empty construction branch with one owned reference.
+    /// Panics when the pool has no available slot.
     pub fn create_empty_branch(&mut self) -> BlockId {
         let index = get_next_index_macro!(self);
 
         let generation = *self.generations.get(index);
 
+        self.set_slot_value(index, T::default());
         let block_id = BlockId::new_branch(index, generation, 0, 0);
 
         debug_assert_ne!(block_id, BlockId::INVALID, "Invalid block id");
@@ -879,11 +882,15 @@ impl<T: VoxelTrait> VoxInterner<T> {
         block_id
     }
 
+    /// Allocate an unregistered construction branch with one reference and the supplied
+    /// octants. Supply consistent masks and transfer one reference for each occupied edge.
+    /// This constructor does not compute the aggregate material. A full pool panics.
     pub fn create_branch(&mut self, children: Children, types: u8, mask: u8) -> BlockId {
         let index = get_next_index_macro!(self);
 
         let generation = *self.generations.get(index);
 
+        self.set_slot_value(index, T::default());
         let block_id = BlockId::new_branch(index, generation, types, mask);
 
         debug_assert_ne!(block_id, BlockId::INVALID, "Invalid block id");
@@ -911,6 +918,9 @@ impl<T: VoxelTrait> VoxInterner<T> {
         block_id
     }
 
+    /// Replace one octant of a privately owned unregistered branch and return its updated
+    /// packed handle. Supply the resulting masks and manage both edge counts. The stored
+    /// aggregate is unchanged. An index outside 0..8 panics.
     pub fn update_branch(
         &mut self,
         block_id: &BlockId,
@@ -935,31 +945,32 @@ impl<T: VoxelTrait> VoxInterner<T> {
         new_block_id
     }
 
+    /// Reserve the next generation-zero slot at the requested index for a trusted indexed
+    /// import. It starts with zero references. Complete it once with `deserialize_branch`.
+    /// A full pool, index mismatch or nonzero generation panics before reservation.
     pub fn preallocate_branch_id(&mut self, index: u32, types: u8, mask: u8) -> BlockId {
-        let next_id = get_next_index_macro!(self);
-        assert_eq!(next_id, index, "Invalid block id");
+        self.reserve_import_slot(index);
+        self.set_slot_value(index, T::default());
 
-        let generation = *self.generations.get(index);
-        assert_eq!(generation, 0, "Invalid generation");
-
-        BlockId::new_branch(index, generation, types, mask)
+        #[cfg(feature = "memory_stats")]
+        {
+            self.stats.branch_nodes += 1;
+        }
+        BlockId::new_branch(index, 0, types, mask)
     }
 
+    /// Install one nondefault material in the next generation-zero slot for a trusted
+    /// indexed import. This registers its own pattern with zero initial references.
+    /// An empty material, unexpected slot or generation, or full pool panics before reservation.
     pub fn deserialize_leaf(&mut self, index: u32, value: T) -> BlockId {
-        debug_assert_ne!(value, T::default(), "Leaf value should not be default");
-
         let fingerprint = compute_leaf_hash_for_value(&value);
         let pattern_key = self.vacant_pattern_key(PATTERNS_TYPE_LEAF, fingerprint);
 
-        let next_id = get_next_index_macro!(self);
-        assert_eq!(next_id, index, "Invalid block id");
+        self.reserve_import_slot(index);
 
-        let generation = *self.generations.get(index);
-        assert_eq!(generation, 0, "Invalid generation");
+        let block_id = BlockId::new_leaf(index, 0);
 
-        let block_id = BlockId::new_leaf(index, generation);
-
-        *self.values.get_mut(index) = value;
+        self.set_slot_value(index, value);
         *self.hashes.get_mut(index) = pattern_key;
 
         self.patterns[PATTERNS_TYPE_LEAF].insert(pattern_key, block_id);
@@ -967,9 +978,19 @@ impl<T: VoxelTrait> VoxInterner<T> {
             self.has_pattern_collisions[PATTERNS_TYPE_LEAF] = true;
         }
 
+        #[cfg(feature = "memory_stats")]
+        {
+            self.stats.leaf_nodes += 1;
+            self.stats.patterns += 1;
+        }
         block_id
     }
 
+    /// Complete a previously reserved branch exactly once, registering its pattern and
+    /// retaining one reference per occupied octant. All child slots must already exist,
+    /// including reservations for forward references. Supply an acyclic graph and its
+    /// correct aggregate. Invalid masks, repeated completion and edge saturation panic.
+    /// Use the VTM model reader for validation of the complete serialized graph.
     pub fn deserialize_branch(
         &mut self,
         block_id: BlockId,
@@ -978,13 +999,41 @@ impl<T: VoxelTrait> VoxInterner<T> {
         mask: u8,
         average: T,
     ) {
+        assert!(
+            block_id.is_branch() && !block_id.is_empty() && self.is_valid_block_id(&block_id),
+            "invalid raw branch reservation"
+        );
+        let index = block_id.index();
+        assert!(
+            self.patterns[PATTERNS_TYPE_BRANCH]
+                .get(self.hashes.get(index))
+                .is_none_or(|registered| registered.index() != index),
+            "branch already registered"
+        );
+        self.ensure_valid_children(&children);
+        assert!(
+            mask != 0 && (types, mask) == (block_id.types(), block_id.mask()),
+            "inconsistent reserved branch masks"
+        );
+        for (octant, child) in children.iter().enumerate() {
+            assert_eq!(
+                !child.is_empty(),
+                mask & (1 << octant) != 0,
+                "inconsistent occupied octant"
+            );
+            assert_eq!(
+                child.is_leaf(),
+                types & (1 << octant) != 0,
+                "inconsistent octant type"
+            );
+        }
         let fingerprint = compute_branch_hash_for_children(&children, types, mask);
         let pattern_key = self.vacant_pattern_key(PATTERNS_TYPE_BRANCH, fingerprint);
 
-        let index = block_id.index();
+        self.inc_all_child_refs(&children);
 
         *self.children.get_mut(index) = children;
-        *self.values.get_mut(index) = average;
+        self.set_slot_value(index, average);
         *self.hashes.get_mut(index) = pattern_key;
 
         self.patterns[PATTERNS_TYPE_BRANCH].insert(pattern_key, block_id);
@@ -992,10 +1041,36 @@ impl<T: VoxelTrait> VoxInterner<T> {
             self.has_pattern_collisions[PATTERNS_TYPE_BRANCH] = true;
         }
 
-        self.inc_all_child_refs(&children);
+        #[cfg(feature = "memory_stats")]
+        {
+            self.stats.patterns += 1;
+        }
+    }
+
+    /// Initialize a newly issued slot or replace the material of an existing slot.
+    /// Fresh indices are issued consecutively and the vector reserves the full
+    /// pool capacity at construction.
+    fn set_slot_value(&mut self, index: u32, value: T) {
+        let index = index as usize;
+        if index == self.values.len() {
+            self.values.push(value);
+        } else {
+            self.values[index] = value;
+        }
+    }
+
+    /// Claim the next allocator slot for the legacy indexed importer. Check
+    /// both the expected index and generation before consuming any capacity.
+    fn reserve_import_slot(&mut self, expected: u32) {
+        let next = self.free_indices.last().copied().unwrap_or(self.next_index);
+        assert!((next as usize) < self.capacity, "Out of memory");
+        assert_eq!(next, expected, "Invalid block id");
+        assert_eq!(*self.generations.get(next), 0, "Invalid generation");
+        get_next_index_macro!(self);
     }
 
     #[inline]
+    /// Find a free key along the full-period displacement sequence for this table.
     fn vacant_pattern_key(&self, pattern_type: usize, fingerprint: u64) -> u64 {
         let mut pattern_key = fingerprint;
         while self.patterns[pattern_type].contains_key(&pattern_key) {
@@ -1011,8 +1086,16 @@ impl<T: VoxelTrait> VoxInterner<T> {
     fn remove_pattern(&mut self, block_id: BlockId) {
         let pattern_type = block_id.is_leaf() as usize;
         let removed_key = *self.hashes.get(block_id.index());
-        let removed = self.patterns[pattern_type].remove(&removed_key);
-        debug_assert_eq!(removed, Some(block_id));
+        match self.patterns[pattern_type].entry(removed_key) {
+            Entry::Occupied(entry) if *entry.get() == block_id => {
+                entry.remove();
+            }
+            _ => return, // A private construction branch has no pattern entry.
+        }
+        #[cfg(feature = "memory_stats")]
+        {
+            self.stats.patterns -= 1;
+        }
 
         if !self.has_pattern_collisions[pattern_type] {
             return;
@@ -1026,8 +1109,10 @@ impl<T: VoxelTrait> VoxInterner<T> {
         }
 
         for displaced_id in displaced {
-            let fingerprint = if displaced_id.is_leaf() {
-                compute_leaf_hash_for_value(self.values.get(displaced_id.index()))
+            let fingerprint = if displaced_id.is_empty() {
+                self.empty_branch_hash
+            } else if displaced_id.is_leaf() {
+                compute_leaf_hash_for_value(&self.values[displaced_id.index() as usize])
             } else {
                 compute_branch_hash_for_children(
                     self.children.get(displaced_id.index()),
@@ -1041,22 +1126,23 @@ impl<T: VoxelTrait> VoxInterner<T> {
         }
     }
 
+    /// Test slot lifetime in this store. Slot zero admits only the empty handle.
+    /// An issued slot with zero references can be a pending raw import or a
+    /// recycled slot. Only this case requires a free-list lookup. The check
+    /// does not authenticate store provenance, node kind or packed child masks.
+    /// A generation can recur after sufficiently many recycling operations.
     #[inline(always)]
-    #[cfg(debug_assertions)]
     pub fn is_valid_block_id(&self, block_id: &BlockId) -> bool {
-        *self.generations.get(block_id.index()) == block_id.generation()
-            && !self.free_indices.contains(&block_id.index())
+        let index = block_id.index();
+        if index == 0 {
+            return *block_id == BlockId::EMPTY;
+        }
+        index < self.next_index
+            && *self.generations.get(index) == block_id.generation()
+            && (*self.ref_counts.get(index) != 0 || !self.free_indices.contains(&index))
     }
 
-    #[inline(always)]
-    #[cfg(not(debug_assertions))]
-    pub fn is_valid_block_id(&self, block_id: &BlockId) -> bool {
-        // Generation comparison is constant-time and rejects recycled IDs.
-        // Debug builds additionally scan the free list to expose bookkeeping
-        // errors before a slot is reallocated.
-        *self.generations.get(block_id.index()) == block_id.generation()
-    }
-
+    /// Panic if an occupied octant fails the store’s slot-lifetime check.
     pub fn ensure_valid_children(&self, children: &Children) {
         for child_id in children.iter() {
             if !child_id.is_empty() {
@@ -1069,28 +1155,34 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 
     #[inline]
+    /// Return the number of slots including the permanent empty branch.
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
+    /// Whether only the sentinel is registered. Unregistered construction slots may be live.
     pub fn patterns_empty(&self) -> bool {
         self.patterns[PATTERNS_TYPE_BRANCH].len() == 1
             && self.patterns[PATTERNS_TYPE_LEAF].is_empty()
     }
 
+    /// Borrow the table of leaf pattern keys and handles. Iteration does not acquire owners.
     pub fn leaf_patterns(&self) -> &PatternsHashmap {
         &self.patterns[PATTERNS_TYPE_LEAF]
     }
 
+    /// Borrow the branch table, including its permanent empty entry.
     pub fn branch_patterns(&self) -> &PatternsHashmap {
         &self.patterns[PATTERNS_TYPE_BRANCH]
     }
 
     #[cfg(feature = "memory_stats")]
+    /// Copy the current counters, including temporary acquisitions and retired slots.
     pub fn stats(&self) -> InternerStats {
         self.stats
     }
 
+    /// Print both tables and their referenced subtrees to stdout in hash-map iteration order.
     pub fn dump_patterns(&self) {
         println!("=== Leaf Patterns ===");
         for (hash, id) in self.patterns[PATTERNS_TYPE_LEAF].iter() {
@@ -1112,15 +1204,19 @@ impl<T: VoxelTrait> VoxInterner<T> {
         println!("=== End of Patterns ===\n");
     }
 
+    /// Print the reachable octants and a traversal count using the supplied indentation and depth.
     pub fn dump_node(&self, node_id: BlockId, depth: u8, prefix: &str) {
         let discovered_nodes = self.dump_node_internal(node_id, depth, prefix);
         println!("{prefix}Discovered nodes: {discovered_nodes}");
     }
 
+    /// Count the root and each reachable occupied edge occurrence in an admitted acyclic tree.
+    /// Shared subtrees count once per path. An expired root contributes zero and the sentinel one.
     pub fn count_nodes(&self, node_id: BlockId) -> u32 {
         self.count_nodes_internal(node_id)
     }
 
+    /// Expand occupied octants recursively, testing slot lifetime on each visit.
     fn count_nodes_internal(&self, node_id: BlockId) -> u32 {
         if !self.is_valid_block_id(&node_id) {
             return 0;
@@ -1139,6 +1235,8 @@ impl<T: VoxelTrait> VoxInterner<T> {
         discovered_nodes
     }
 
+    /// Print one subtree with depth-scaled indentation and return the number of visits.
+    /// Rejects a live traversal past the diagnostic depth limit.
     pub fn dump_node_internal(&self, node_id: BlockId, depth: u8, prefix: &str) -> u32 {
         let current_prefix = prefix.repeat((depth + 1) as usize).to_string();
 
@@ -1217,6 +1315,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
 #[cfg(all(test, feature = "numeric_voxel_impls"))]
 mod tests {
+    //! Collision resolution and reference retirement fixtures.
     use super::*;
 
     /// A small initial release buffer must recycle all owned children and permit reuse.
@@ -1234,6 +1333,7 @@ mod tests {
     }
 
     #[test]
+    /// Deleting an earlier colliding value must leave the later material reachable by its own key.
     fn colliding_leaf_fingerprints_preserve_identity_across_removal() {
         let mut interner = VoxInterner::<i32>::with_memory_budget(4096);
         let fingerprint = 0x1234_5678_9ABC_DEF0;
@@ -1261,6 +1361,7 @@ mod tests {
     }
 
     #[test]
+    /// Equal probe starts for the sentinel and distinct branches must preserve every occupied octant.
     fn branch_fingerprint_collision_with_empty_and_peer_remains_exact() {
         let mut interner = VoxInterner::<i32>::with_memory_budget(4096);
         let first_leaf = interner.get_or_create_leaf(1);
@@ -1312,5 +1413,34 @@ mod tests {
             second
         );
         assert_eq!(interner.branch_patterns().len(), 2);
+    }
+
+    /// A displaced cluster can straddle the permanent sentinel's home key.
+    /// Reinsert the sentinel with the fingerprint for an empty branch.
+    #[test]
+    fn deleting_a_probe_cluster_before_the_empty_key_preserves_the_sentinel() {
+        let mut store = VoxInterner::<u8>::with_memory_budget(4096);
+        let preceding = store.empty_branch_hash.wrapping_sub(next_pattern_key(0));
+        let mut roots = Vec::new();
+        for material in [3, 4] {
+            let mut children = EMPTY_CHILD;
+            children[0] = store.get_or_create_leaf(material);
+            roots.push(
+                store
+                    .get_or_create_branch_with_fingerprint(children, 1, 1, preceding)
+                    .unwrap(),
+            );
+        }
+        store.dec_ref_recursive(&roots[0]);
+        assert_eq!(
+            store.branch_patterns().get(&store.empty_branch_hash),
+            Some(&BlockId::EMPTY)
+        );
+        let mut surviving = EMPTY_CHILD;
+        surviving[0] = store.get_or_create_leaf(4);
+        assert_eq!(store.get_or_create_branch(surviving, 1, 1), roots[1]);
+        store.dec_ref_recursive(&roots[1]);
+        store.dec_ref_recursive(&roots[1]);
+        assert!(store.patterns_empty());
     }
 }

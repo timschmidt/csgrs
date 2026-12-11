@@ -49052,6 +49052,78 @@ both CLIs produced eight unit cube corners and two outward triangles on
 each face. The Rustdoc audit-tool suites passed 18 tests. The updated
 inventory lists 1,455 of 3,067 Rust paths without exact ledger references.
 
+### Voxelis interner lifetime and accounting (11 December 2026)
+
+Reviewed P5, P6 and P35 for a fixed-capacity shared store with a permanent
+empty node, generation-tagged indices, canonical nodes and low-level indexed
+imports. On `cedeeb3cb` requesting slot two in a store with one available
+data slot consumed slot one before panicking. The lifetime predicate accepted
+an unissued index. A fresh store reported a peak below its current occupancy.
+Releasing an unregistered branch attempted to remove a nonexistent pattern.
+Replay of two edges followed by a saturated child left earlier increments
+in place. Completing a raw branch twice registered another pattern.
+
+- Reviewed `crates/hypervoxel/voxelis/src/interner/mod.rs` from fixed pool
+  reservation through lookup, retaining, release, collision repair, trusted
+  indexed import, construction branches and diagnostic traversal. Raw branch
+  reservations may legitimately have zero references. The slot predicate
+  checks the issued range, generation and free state. It cannot authenticate
+  the issuing store or child metadata. Direct mutation requires exclusive
+  ownership of an unregistered branch and caller-managed edge references.
+  The raw importer still trusts acyclicity and coarse material supplied by
+  its caller. The checked model reader validates those properties.
+- `crates/hypervoxel/voxelis/src/interner/hash.rs` separates leaf, branch
+  and sentinel fingerprints. Identity hashing consumes one native-endian
+  word. Fingerprints select candidates for exact material or octant
+  comparison. A forced collision just before the sentinel’s home key
+  reproduced a panic when cluster repair tried to hash the empty octants
+  as an ordinary branch. The regression verifies the sentinel, the
+  surviving branch and its eventual release.
+- `crates/hypervoxel/voxelis/src/interner/stats.rs` records pool occupancy
+  separately from table membership and successful canonical lookups.
+  Reviewed every counter against initialization, fresh allocation, reuse and
+  retirement, including the allocator branches in
+  `crates/hypervoxel/voxelis/src/interner/macros.rs` and the domains in
+  `crates/hypervoxel/voxelis/src/interner/consts.rs`. The byte budget
+  covers the five slot columns. Auxiliary maps and queues use additional
+  space. The voxelizer progress bar uses occupied slots times slot stride.
+- `crates/hypervoxel/voxelis/src/world/payload.rs` uses the same fallible
+  edge retention as indexed replay. Overflow unwinds only the increments
+  made by that call. A zero-owner imported leaf remains registered.
+  `crates/hypervoxel/voxelis/tests/interner_lifecycle.rs` checks rejected
+  reservations, retry, forward reservation, edge multiplicity, metadata
+  rejection, stale handles, zero-owner release and sentinel preservation.
+  The empty material and unowned decrement regressions also exercise
+  optimized code.
+- `crates/hypervoxel/voxelis/tests/custom_material.rs` keeps the original
+  zero-default batch and adds a palette with 255 as empty and zero as an
+  occupied material. A fresh construction branch previously returned zero.
+  Traced material initialization across sentinel, raw reservation, leaf,
+  branch and recycled slots. The store reserves typed vector capacity and
+  initializes each issued element before exposing it.
+
+Private Rustdoc JSON for the five interner files has attached prose on
+116 named declarations, five authored trait members, two named re-exports
+and the constants glob. Six generated trait members have no separately
+attached prose. The default statistics snapshot zeroes every field, cloning
+copies those counters and Debug exposes their values. The identity builder
+is stateless. Error equality and Debug distinguish its two variants.
+The generic allocator APIs outside the interner, generation wrap, trusted
+raw updates, panicking application-defined material callbacks and malformed
+cyclic inputs to diagnostic traversal still need separate qualification.
+No performance comparison was made.
+
+Passed 168 native Voxelis tests in both debug and optimized builds with VTM
+and memory statistics, 83 with default features disabled, and 25 all-feature
+lifecycle, custom-material and model tests. The 32-bit WASI library check,
+all-target all-feature Voxelis Clippy, the voxelizer and CLI consumer suites,
+five Hypervoxel legacy-adapter tests, workspace and Voxelis formatting, and
+18 Rustdoc audit-tool tests passed. Private minimal and all-feature HTML
+built with Rustdoc warnings denied. The two CLIs took a triangle through VTM
+and back to OBJ with eight distinct unit cube corners and two outward
+triangles on each face. The refreshed inventory lists 1,453 of 3,068 Rust
+files without an exact ledger reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

@@ -180,17 +180,7 @@ impl<T: VoxelTrait> Payload<T> {
             mask |= u8::from(!child.is_empty()) << octant;
             types |= u8::from(child.is_leaf()) << octant;
         }
-        for (i, child) in children.iter().enumerate() {
-            if child.is_empty() {
-                continue;
-            }
-            if let Err(error) = store.retain(child, 1) {
-                for previous in children[..i].iter().filter(|id| !id.is_empty()) {
-                    store.dec_ref(previous);
-                }
-                return Err(error);
-            }
-        }
+        store.retain_child_refs(&children, children.len())?;
         let result = store.intern_branch(children, types, mask);
         if result.is_err() {
             store.dec_child_refs(&children);

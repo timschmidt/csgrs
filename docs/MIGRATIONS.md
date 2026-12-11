@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis interner slots and imported references (2026-12-11)
+
+`VoxInterner::is_valid_block_id` checks whether the index is occupied in
+this store at the given generation. It accepts the empty sentinel and
+pending imported slots. Unissued, recycled and out-of-range indices return
+false. Callers must still use the issuing store and preserve the handle's
+kind and octant masks. Generation numbers eventually wrap.
+
+The low-level indexed importer requires its requested index to be the next
+available slot at generation zero. A mismatch leaves the allocator ready
+for retry. Complete each branch reservation once with matching child masks,
+valid child slots and a caller-verified aggregate and acyclic graph. A group
+of child retains that encounters a saturated count leaves all original
+counts intact. The model reader uses the same edge accounting and validates
+the complete VTM graph.
+
+A fresh construction branch now carries the application's default material.
+The canonical and indexed leaf paths reject that empty material in every
+build profile. Releasing an unowned slot panics before its count can wrap.
+A balanced explicit reference to the permanent empty branch leaves it in
+the table. Memory statistics include the sentinel in peak occupancy and
+count raw reservations separately from registered patterns. Raw imports
+do not contribute canonical cache hits or misses.
+
 ## Voxelis chunk ownership and VTM replay (2026-12-11)
 
 Use `VoxModel::read_payload` to merge a complete VTM payload into an existing
