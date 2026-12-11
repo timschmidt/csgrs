@@ -5,13 +5,16 @@
 
 use glam::DVec3;
 
-/// Tests a triangle against an axis-aligned cube using tolerant rejection and
-/// feature-intersection checks.
+/// Sample a legacy surface-occupancy decision for a triangle and a closed axis-aligned box.
+/// Supply finite vertices and ordered finite corners at scales where the binary64
+/// differences, dot products and cross products remain representable.
 ///
-/// `cube.0` and `cube.1` are expected to be component-wise minimum and maximum
-/// corners. This is a floating-point sampling predicate and may conservatively
-/// classify near-degenerate configurations as intersections.
-pub fn triangle_cube_intersection(triangle: (DVec3, DVec3, DVec3), cube: (DVec3, DVec3)) -> bool {
+/// After a bounding-box rejection with absolute tolerance `1e-5`, a plane-side change
+/// among box corners can accept the box even far from the bounded triangle. Other
+/// acceptance paths test triangle vertices against the box, project box corners into
+/// the triangle, and intersect triangle edges with box faces. This Boolean is a
+/// rendering heuristic with no certificate or general error bound.
+pub fn sample_triangle_cube_overlap(triangle: (DVec3, DVec3, DVec3), cube: (DVec3, DVec3)) -> bool {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("triangle_cube_intersection");
 
@@ -67,7 +70,7 @@ pub fn triangle_cube_intersection(triangle: (DVec3, DVec3, DVec3), cube: (DVec3,
     }
 
     for &vertex in &cube_points {
-        if point_in_or_on_triangle(vertex, triangle) {
+        if triangle_contains_projection(vertex, triangle) {
             return true;
         }
     }
@@ -131,8 +134,8 @@ pub fn triangle_cube_intersection(triangle: (DVec3, DVec3, DVec3), cube: (DVec3,
 
 /// Tests whether `point` lies within or near an axis-aligned cube.
 ///
-/// The boundary tolerance is `1e-8` times the cube diagonal. A cube with a
-/// shorter diagonal is treated as a point.
+/// The boundary tolerance is `1e-8` times the cube diagonal. A box with a
+/// diagonal below `1e-8` uses a ball of radius `1e-8` around its minimum corner.
 pub fn point_in_or_on_cube(point: DVec3, cube: (DVec3, DVec3)) -> bool {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("point_in_or_on_cube");
@@ -156,10 +159,11 @@ pub fn point_in_or_on_cube(point: DVec3, cube: (DVec3, DVec3)) -> bool {
 
 /// Tests the barycentric projection of `point` against a triangle.
 ///
-/// Degenerate triangles return `false`. This helper does not test that `point`
-/// lies in the triangle's plane; callers that need 3D containment must perform
-/// a coplanarity test first.
-pub fn point_in_or_on_triangle(point: DVec3, triangle: (DVec3, DVec3, DVec3)) -> bool {
+/// A Gram determinant of absolute magnitude below `1e-8` returns false, including
+/// for some small nondegenerate triangles. Otherwise both computed barycentric
+/// coordinates and their sum are checked against the closed triangle. The point
+/// may be off the triangle plane.
+pub fn triangle_contains_projection(point: DVec3, triangle: (DVec3, DVec3, DVec3)) -> bool {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("point_in_or_on_triangle");
 
@@ -188,8 +192,11 @@ pub fn point_in_or_on_triangle(point: DVec3, triangle: (DVec3, DVec3, DVec3)) ->
 
 /// Tests whether a segment crosses the interior or boundary of a planar quad.
 ///
-/// The quad is split along `(0, 2)`. Segments parallel or coplanar with the
-/// quad plane return `false`.
+/// Supply a perimeter-ordered planar quad with a nondegenerate first triangle.
+/// The first three vertices define the unit normal. A segment whose normal
+/// displacement has magnitude below `1e-8` returns false, including a coplanar
+/// segment. The intersection parameter includes both endpoints, and the quad
+/// is split on diagonal `(0, 2)`.
 pub fn edge_quad_intersection(edge: (DVec3, DVec3), quad: (DVec3, DVec3, DVec3, DVec3)) -> bool {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("edge_quad_intersection");
@@ -209,28 +216,57 @@ pub fn edge_quad_intersection(edge: (DVec3, DVec3), quad: (DVec3, DVec3, DVec3, 
 
     let intersection_point = e1 + t * (e2 - e1);
 
-    point_in_quad(intersection_point, quad)
+    quad_contains_projection(intersection_point, quad)
 }
 
 /// Tests the barycentric projection of `point` against either triangle of a quad.
 ///
-/// This function does not independently verify coplanarity.
-pub fn point_in_quad(point: DVec3, quad: (DVec3, DVec3, DVec3, DVec3)) -> bool {
+/// The diagonal from corner zero to corner two splits the quad. Each triangle
+/// uses its own plane and the Gram threshold of [`triangle_contains_projection`].
+pub fn quad_contains_projection(point: DVec3, quad: (DVec3, DVec3, DVec3, DVec3)) -> bool {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("point_in_quad");
 
     let (a, b, c, d) = quad;
 
-    point_in_or_on_triangle(point, (a, b, c)) || point_in_or_on_triangle(point, (a, c, d))
+    triangle_contains_projection(point, (a, b, c)) || triangle_contains_projection(point, (a, c, d))
 }
+
+/// Compatibility name for [`sample_triangle_cube_overlap`], the legacy occupancy sampler.
+#[deprecated(note = "use sample_triangle_cube_overlap for legacy sampled occupancy")]
+pub fn triangle_cube_intersection(triangle: (DVec3, DVec3, DVec3), cube: (DVec3, DVec3)) -> bool {
+    sample_triangle_cube_overlap(triangle, cube)
+}
+
+/// Compatibility name for [`triangle_contains_projection`]. The point may be off-plane.
+#[deprecated(note = "use triangle_contains_projection")]
+pub fn point_in_or_on_triangle(point: DVec3, triangle: (DVec3, DVec3, DVec3)) -> bool {
+    triangle_contains_projection(point, triangle)
+}
+
+/// Compatibility name for [`quad_contains_projection`], using two projected triangle tests.
+#[deprecated(note = "use quad_contains_projection")]
+pub fn point_in_quad(point: DVec3, quad: (DVec3, DVec3, DVec3, DVec3)) -> bool {
+    quad_contains_projection(point, quad)
+}
+
+// Include the package guide in Cargo's documentation tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_examples {}
 
 #[cfg(test)]
 mod tests {
+    //! Independent placement and tolerance fixtures for the floating sampler.
+
     use super::*;
 
     mod test_point_in_or_on_cube {
+        //! Closed box containment at ordinary and collapsed scales.
+
         use super::*;
 
+        /// The cube midpoint satisfies every inclusive coordinate bound.
         #[test]
         fn test_inside_cube() {
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
@@ -238,8 +274,9 @@ mod tests {
             assert!(point_in_or_on_cube(DVec3::new(0.5, 0.5, 0.5), cube));
         }
 
+        /// Face-center samples exercise both limits on each of the three axes.
         #[test]
-        fn test_on_edges() {
+        fn test_face_centers() {
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
 
             assert!(point_in_or_on_cube(DVec3::new(0.0, 0.5, 0.5), cube));
@@ -250,8 +287,9 @@ mod tests {
             assert!(point_in_or_on_cube(DVec3::new(0.5, 0.5, 1.0), cube));
         }
 
+        /// The four samples each lie on two coordinate planes of the box.
         #[test]
-        fn test_on_faces() {
+        fn test_edge_midpoints() {
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
 
             assert!(point_in_or_on_cube(DVec3::new(0.0, 0.0, 0.5), cube));
@@ -260,6 +298,7 @@ mod tests {
             assert!(point_in_or_on_cube(DVec3::new(0.5, 1.0, 1.0), cube));
         }
 
+        /// All eight choices of lower and upper endpoints are included.
         #[test]
         fn test_at_vertices() {
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
@@ -274,6 +313,7 @@ mod tests {
             assert!(point_in_or_on_cube(DVec3::new(1.0, 1.0, 1.0), cube));
         }
 
+        /// Moving beyond each of the six limits by a tenth is rejected.
         #[test]
         fn test_outside_cube() {
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
@@ -286,6 +326,7 @@ mod tests {
             assert!(!point_in_or_on_cube(DVec3::new(0.5, 0.5, 1.1), cube));
         }
 
+        /// A 1e-5 displacement exceeds the unit box’s diagonal-scaled padding.
         #[test]
         fn test_very_close_to_cube_but_outside() {
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
@@ -305,6 +346,7 @@ mod tests {
             ));
         }
 
+        /// The center remains accepted by the ordinary-diagonal path.
         #[test]
         fn test_at_center_of_cube() {
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
@@ -312,6 +354,7 @@ mod tests {
             assert!(point_in_or_on_cube(DVec3::new(0.5, 0.5, 0.5), cube));
         }
 
+        /// A collapsed box uses a fixed radial cutoff for nearby points.
         #[test]
         fn test_degenerate_cube() {
             let point_cube = (DVec3::splat(2.0), DVec3::splat(2.0));
@@ -329,8 +372,11 @@ mod tests {
     }
 
     mod test_point_in_or_on_triangle {
+        //! Barycentric membership for projections onto the unit right triangle.
+
         use super::*;
 
+        /// Interior barycentric weights place the projected point inside the triangle.
         #[test]
         fn test_inside_triangle() {
             let triangle = (
@@ -339,12 +385,13 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
 
-            assert!(point_in_or_on_triangle(
+            assert!(triangle_contains_projection(
                 DVec3::new(0.25, 0.25, 0.0),
                 triangle
             ));
         }
 
+        /// The three edge midpoints include the boundary where the weights sum to one.
         #[test]
         fn test_on_edges() {
             let triangle = (
@@ -353,11 +400,21 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
 
-            assert!(point_in_or_on_triangle(DVec3::new(0.5, 0.0, 0.0), triangle));
-            assert!(point_in_or_on_triangle(DVec3::new(0.0, 0.5, 0.0), triangle));
-            assert!(point_in_or_on_triangle(DVec3::new(0.5, 0.5, 0.0), triangle));
+            assert!(triangle_contains_projection(
+                DVec3::new(0.5, 0.0, 0.0),
+                triangle
+            ));
+            assert!(triangle_contains_projection(
+                DVec3::new(0.0, 0.5, 0.0),
+                triangle
+            ));
+            assert!(triangle_contains_projection(
+                DVec3::new(0.5, 0.5, 0.0),
+                triangle
+            ));
         }
 
+        /// Each triangle vertex is a closed barycentric endpoint.
         #[test]
         fn test_on_vertices() {
             let triangle = (
@@ -366,11 +423,21 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
 
-            assert!(point_in_or_on_triangle(DVec3::new(0.0, 0.0, 0.0), triangle));
-            assert!(point_in_or_on_triangle(DVec3::new(1.0, 0.0, 0.0), triangle));
-            assert!(point_in_or_on_triangle(DVec3::new(0.0, 1.0, 0.0), triangle));
+            assert!(triangle_contains_projection(
+                DVec3::new(0.0, 0.0, 0.0),
+                triangle
+            ));
+            assert!(triangle_contains_projection(
+                DVec3::new(1.0, 0.0, 0.0),
+                triangle
+            ));
+            assert!(triangle_contains_projection(
+                DVec3::new(0.0, 1.0, 0.0),
+                triangle
+            ));
         }
 
+        /// Violating any of the three barycentric inequalities rejects the projection.
         #[test]
         fn test_outside_triangle_same_plane() {
             let triangle = (
@@ -379,20 +446,21 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
 
-            assert!(!point_in_or_on_triangle(
+            assert!(!triangle_contains_projection(
                 DVec3::new(1.0, 1.0, 0.0),
                 triangle
             ));
-            assert!(!point_in_or_on_triangle(
+            assert!(!triangle_contains_projection(
                 DVec3::new(-0.1, 0.5, 0.0),
                 triangle
             ));
-            assert!(!point_in_or_on_triangle(
+            assert!(!triangle_contains_projection(
                 DVec3::new(0.5, -0.1, 0.0),
                 triangle
             ));
         }
 
+        /// Small but resolvable excursions beyond triangle edges remain outside.
         #[test]
         fn test_very_close_to_triangle_but_outside() {
             let triangle = (
@@ -402,20 +470,21 @@ mod tests {
             );
             let epsilon = 1e-5;
 
-            assert!(!point_in_or_on_triangle(
+            assert!(!triangle_contains_projection(
                 DVec3::new(1.0 + epsilon, 0.0, 0.0),
                 triangle
             ));
-            assert!(!point_in_or_on_triangle(
+            assert!(!triangle_contains_projection(
                 DVec3::new(0.0, 1.0 + epsilon, 0.0),
                 triangle
             ));
-            assert!(!point_in_or_on_triangle(
+            assert!(!triangle_contains_projection(
                 DVec3::new(-epsilon, -epsilon, 0.0),
                 triangle
             ));
         }
 
+        /// The arithmetic mean of the vertices has three equal barycentric weights.
         #[test]
         fn test_at_centroid_of_triangle() {
             let triangle = (
@@ -425,13 +494,16 @@ mod tests {
             );
 
             let centroid = (triangle.0 + triangle.1 + triangle.2) / 3.0;
-            assert!(point_in_or_on_triangle(centroid, triangle));
+            assert!(triangle_contains_projection(centroid, triangle));
         }
     }
 
     mod test_edge_quad_intersection {
+        //! Segment parameters and the parallel cutoff on a planar unit square.
+
         use super::*;
 
+        /// A coplanar segment beyond the square produces no crossing.
         #[test]
         fn test_edge_completely_outside_quad() {
             let edge = (DVec3::new(1.5, 1.5, 0.0), DVec3::new(2.0, 1.5, 0.0));
@@ -444,6 +516,7 @@ mod tests {
             assert!(!edge_quad_intersection(edge, quad));
         }
 
+        /// The segment crosses the square through its center at parameter one half.
         #[test]
         fn test_edge_intersecting_quad_not_touching_vertices_or_edges() {
             let edge = (DVec3::new(0.5, 0.5, -0.5), DVec3::new(0.5, 0.5, 0.5));
@@ -456,6 +529,7 @@ mod tests {
             assert!(edge_quad_intersection(edge, quad));
         }
 
+        /// A parallel segment displaced above the quad cannot cross its plane.
         #[test]
         fn test_edge_parallel_to_quad_outside() {
             let edge = (DVec3::new(0.0, 0.0, 1.0), DVec3::new(1.0, 0.0, 1.0));
@@ -468,6 +542,7 @@ mod tests {
             assert!(!edge_quad_intersection(edge, quad));
         }
 
+        /// A vertical segment crosses the plane just beyond the square’s x boundary.
         #[test]
         fn test_edge_very_close_to_quad_but_outside() {
             let edge = (DVec3::new(1.0 + 1e-4, 0.5, 0.0), DVec3::new(2.0, 0.5, 0.0));
@@ -482,8 +557,11 @@ mod tests {
     }
 
     mod test_point_in_quad {
+        //! Projected membership on both sides of the quad diagonal.
+
         use super::*;
 
+        /// Both triangle pieces share the square center on their diagonal.
         #[test]
         fn test_point_inside_quad() {
             let quad = (
@@ -492,9 +570,10 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(point_in_quad(DVec3::new(0.5, 0.5, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 0.5, 0.0), quad));
         }
 
+        /// Midpoints of perimeter edges belong to the projected quad.
         #[test]
         fn test_point_on_quad_edge() {
             let quad = (
@@ -503,12 +582,13 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(point_in_quad(DVec3::new(0.5, 0.0, 0.0), quad));
-            assert!(point_in_quad(DVec3::new(1.0, 0.5, 0.0), quad));
-            assert!(point_in_quad(DVec3::new(0.5, 1.0, 0.0), quad));
-            assert!(point_in_quad(DVec3::new(0.0, 0.5, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 0.0, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(1.0, 0.5, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 1.0, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.0, 0.5, 0.0), quad));
         }
 
+        /// The four authored corners are included by the triangle union.
         #[test]
         fn test_point_on_quad_vertex() {
             let quad = (
@@ -517,12 +597,13 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(point_in_quad(DVec3::new(0.0, 0.0, 0.0), quad));
-            assert!(point_in_quad(DVec3::new(1.0, 0.0, 0.0), quad));
-            assert!(point_in_quad(DVec3::new(1.0, 1.0, 0.0), quad));
-            assert!(point_in_quad(DVec3::new(0.0, 1.0, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.0, 0.0, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(1.0, 0.0, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(1.0, 1.0, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.0, 1.0, 0.0), quad));
         }
 
+        /// Projections beyond each of the four outer limits are rejected.
         #[test]
         fn test_point_outside_quad() {
             let quad = (
@@ -531,12 +612,13 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(!point_in_quad(DVec3::new(-0.5, 0.5, 0.0), quad));
-            assert!(!point_in_quad(DVec3::new(1.5, 0.5, 0.0), quad));
-            assert!(!point_in_quad(DVec3::new(0.5, -0.5, 0.0), quad));
-            assert!(!point_in_quad(DVec3::new(0.5, 1.5, 0.0), quad));
+            assert!(!quad_contains_projection(DVec3::new(-0.5, 0.5, 0.0), quad));
+            assert!(!quad_contains_projection(DVec3::new(1.5, 0.5, 0.0), quad));
+            assert!(!quad_contains_projection(DVec3::new(0.5, -0.5, 0.0), quad));
+            assert!(!quad_contains_projection(DVec3::new(0.5, 1.5, 0.0), quad));
         }
 
+        /// An off-plane point projects inside the triangulated folded quad.
         #[test]
         fn test_point_in_non_planar_quad() {
             let quad = (
@@ -545,9 +627,10 @@ mod tests {
                 DVec3::new(1.0, 1.0, 1.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(point_in_quad(DVec3::new(0.5, 0.5, 0.25), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 0.5, 0.25), quad));
         }
 
+        /// A displaced point misses both triangles of the folded quad.
         #[test]
         fn test_point_outside_non_planar_quad() {
             let quad = (
@@ -556,9 +639,10 @@ mod tests {
                 DVec3::new(1.0, 1.0, 1.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(!point_in_quad(DVec3::new(0.5, 0.5, 1.0), quad));
+            assert!(!quad_contains_projection(DVec3::new(0.5, 0.5, 1.0), quad));
         }
 
+        /// A point midway along the lower edge is included.
         #[test]
         fn test_point_on_vertex() {
             let quad = (
@@ -567,9 +651,10 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(point_in_quad(DVec3::new(0.5, 0.0, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 0.0, 0.0), quad));
         }
 
+        /// A projection diagonally beyond a corner misses the square.
         #[test]
         fn test_point_outside_vertex() {
             let quad = (
@@ -578,9 +663,10 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(!point_in_quad(DVec3::new(-0.5, -0.5, 0.0), quad));
+            assert!(!quad_contains_projection(DVec3::new(-0.5, -0.5, 0.0), quad));
         }
 
+        /// A projection just beyond the left edge is outside.
         #[test]
         fn test_point_outside_edge_not_touching_vertex() {
             let quad = (
@@ -589,9 +675,10 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(!point_in_quad(DVec3::new(0.5, -0.5, 0.0), quad));
+            assert!(!quad_contains_projection(DVec3::new(0.5, -0.5, 0.0), quad));
         }
 
+        /// A distant in-plane point misses both triangle pieces.
         #[test]
         fn test_point_far_from_quad() {
             let quad = (
@@ -600,9 +687,13 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(!point_in_quad(DVec3::new(10.0, 10.0, 10.0), quad));
+            assert!(!quad_contains_projection(
+                DVec3::new(10.0, 10.0, 10.0),
+                quad
+            ));
         }
 
+        /// A sample on the splitting diagonal belongs to the union.
         #[test]
         fn test_point_on_diagonal() {
             let quad = (
@@ -611,9 +702,10 @@ mod tests {
                 DVec3::new(1.0, 1.0, 0.0),
                 DVec3::new(0.0, 1.0, 0.0),
             );
-            assert!(point_in_quad(DVec3::new(0.5, 0.5, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 0.5, 0.0), quad));
         }
 
+        /// The midpoint on the upper edge remains part of the closed quad.
         #[test]
         fn test_point_on_boundary_not_edge_or_vertex() {
             let quad = (
@@ -623,9 +715,10 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
 
-            assert!(point_in_quad(DVec3::new(0.5, 0.5, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 0.5, 0.0), quad));
         }
 
+        /// The center survives the split along the shared diagonal.
         #[test]
         fn test_point_at_center_of_quad() {
             let quad = (
@@ -635,9 +728,10 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
 
-            assert!(point_in_quad(DVec3::new(0.5, 0.5, 0.0), quad));
+            assert!(quad_contains_projection(DVec3::new(0.5, 0.5, 0.0), quad));
         }
 
+        /// An x excursion of 1e-4 is outside the projected square.
         #[test]
         fn test_point_very_close_to_quad_but_outside() {
             let quad = (
@@ -647,9 +741,13 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
 
-            assert!(!point_in_quad(DVec3::new(1.0 + 1e-4, 0.5, 0.0), quad));
+            assert!(!quad_contains_projection(
+                DVec3::new(1.0 + 1e-4, 0.5, 0.0),
+                quad
+            ));
         }
 
+        /// A point 1e-6 inside the right edge is retained.
         #[test]
         fn test_point_very_close_to_quad_but_inside() {
             let quad = (
@@ -659,13 +757,16 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
             let point = DVec3::new(1.0 - 1e-6, 0.5, 0.0);
-            assert!(point_in_quad(point, quad));
+            assert!(quad_contains_projection(point, quad));
         }
     }
 
     mod test_triangle_cube_intersection {
+        //! Legacy occupancy for separated, crossing and touching configurations.
+
         use super::*;
 
+        /// A triangle strictly inside the unit box occupies it.
         #[test]
         fn test_triangle_completely_inside_cube() {
             let triangle = (
@@ -674,9 +775,10 @@ mod tests {
                 DVec3::new(0.25, 0.75, 0.25),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// Separated bounding boxes reject a translated triangle.
         #[test]
         fn test_triangle_completely_outside_cube() {
             let triangle = (
@@ -685,9 +787,10 @@ mod tests {
                 DVec3::new(1.5, 2.5, 1.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(!triangle_cube_intersection(triangle, cube));
+            assert!(!sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// A collinear triple with one internal vertex occupies the box.
         #[test]
         fn test_triangle_vertex_inside_cube() {
             let triangle = (
@@ -696,9 +799,10 @@ mod tests {
                 DVec3::new(1.5, 0.5, 0.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// A triangle with edges entering the box is accepted.
         #[test]
         fn test_triangle_edge_intersects_cube() {
             let triangle = (
@@ -707,9 +811,10 @@ mod tests {
                 DVec3::new(0.5, 1.5, 0.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// A vertical triangle crossing the box is accepted.
         #[test]
         fn test_triangle_face_intersects_cube() {
             let triangle = (
@@ -718,9 +823,10 @@ mod tests {
                 DVec3::new(0.5, 1.5, 0.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// A positive gap along z separates the entire cube from the triangle.
         #[test]
         fn test_cube_above_triangle_no_intersection() {
             let triangle = (
@@ -729,9 +835,10 @@ mod tests {
                 DVec3::new(0.0, 1.0, 0.0),
             );
             let cube = (DVec3::new(0.5, 0.5, 0.5), DVec3::new(1.5, 1.5, 1.5));
-            assert!(!triangle_cube_intersection(triangle, cube));
+            assert!(!sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// Crossing, above, single-vertex, parallel-separated and contained cases share the public sampler.
         #[test]
         fn test_triangle_crosses_cube() {
             // Crosses the cube.
@@ -741,7 +848,7 @@ mod tests {
                 DVec3::new(0.5, 2.0, 0.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
 
             // Completely outside and above the cube.
             let triangle = (
@@ -750,7 +857,7 @@ mod tests {
                 DVec3::new(1.0, 2.0, 1.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(!triangle_cube_intersection(triangle, cube));
+            assert!(!sample_triangle_cube_overlap(triangle, cube));
 
             // One vertex lies inside the cube.
             let triangle = (
@@ -759,7 +866,7 @@ mod tests {
                 DVec3::new(1.5, 1.5, 2.0),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
 
             // Parallel to a cube face but fully outside.
             let triangle = (
@@ -768,7 +875,7 @@ mod tests {
                 DVec3::new(2.0, 1.5, 0.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(!triangle_cube_intersection(triangle, cube));
+            assert!(!sample_triangle_cube_overlap(triangle, cube));
 
             // Fully inside the cube.
             let triangle = (
@@ -777,9 +884,10 @@ mod tests {
                 DVec3::new(0.5, 0.8, 0.2),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// Negative octant bounds are disjoint from the unit cube.
         #[test]
         fn test_no_intersection_triangle_behind_cube() {
             let triangle = (
@@ -788,9 +896,10 @@ mod tests {
                 DVec3::new(-1.5, -1.0, -1.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(!triangle_cube_intersection(triangle, cube));
+            assert!(!sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// A horizontal triangle half a unit above the face is rejected.
         #[test]
         fn test_triangle_parallel_to_cube_face_no_intersection() {
             let triangle = (
@@ -799,9 +908,10 @@ mod tests {
                 DVec3::new(0.0, 1.0, 1.5),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(!triangle_cube_intersection(triangle, cube));
+            assert!(!sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// A collinear triangle lying on the top face still touches.
         #[test]
         fn test_triangle_touching_cube_face() {
             let triangle = (
@@ -810,9 +920,10 @@ mod tests {
                 DVec3::new(0.25, 0.75, 1.0),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(triangle_cube_intersection(triangle, cube));
+            assert!(sample_triangle_cube_overlap(triangle, cube));
         }
 
+        /// Disjoint heights reject overlapping xy projections.
         #[test]
         fn test_triangle_overlapping_cube_face_no_intersection() {
             let triangle = (
@@ -821,7 +932,7 @@ mod tests {
                 DVec3::new(0.5, 1.5, 2.0),
             );
             let cube = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 1.0));
-            assert!(!triangle_cube_intersection(triangle, cube));
+            assert!(!sample_triangle_cube_overlap(triangle, cube));
         }
     }
 }

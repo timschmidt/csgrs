@@ -5,9 +5,11 @@ legacy Voxelis OBJ voxelizer.
 
 ## API
 
-- `triangle_cube_intersection` tests a triangle against an axis-aligned cube.
+- `sample_triangle_cube_overlap` is the legacy surface-occupancy rule. A box
+  straddling the triangle plane can be marked anywhere inside the triangle’s
+  coordinate bounds, including beyond its edges.
 - `point_in_or_on_cube` provides tolerant AABB containment.
-- `point_in_or_on_triangle` and `point_in_quad` test barycentric projection;
+- `triangle_contains_projection` and `quad_contains_projection` test barycentric projection;
   callers must check coplanarity when using them independently.
 - `edge_quad_intersection` intersects a segment with a planar quad; coplanar
   segments are not reported as intersections.
@@ -19,7 +21,7 @@ classification is required.
 
 ```rust
 use glam::DVec3;
-use voxelis_math::triangle_cube_intersection;
+use voxelis_math::sample_triangle_cube_overlap;
 
 let triangle = (
     DVec3::new(0.0, 0.0, 0.5),
@@ -27,7 +29,7 @@ let triangle = (
     DVec3::new(0.0, 1.0, 0.5),
 );
 let cube = (DVec3::ZERO, DVec3::ONE);
-assert!(triangle_cube_intersection(triangle, cube));
+assert!(sample_triangle_cube_overlap(triangle, cube));
 ```
 
 ## Development

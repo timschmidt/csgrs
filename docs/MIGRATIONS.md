@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis sampling names and chunk coordinates (2026-12-11)
+
+Use `sample_triangle_cube_overlap` for the legacy voxel occupancy decision.
+It can accept a box that crosses the triangle’s supporting plane beyond the
+triangle’s edges. Use `triangle_contains_projection` and
+`quad_contains_projection` for membership of projected points. Off-plane
+points can pass both queries. The former names `triangle_cube_intersection`,
+`point_in_or_on_triangle` and `point_in_quad` forward to these operations
+and are deprecated for one release.
+
+`Voxelizer::new` measures dense dimensions in chunks. Each extent includes
+the chunk containing the uppermost vertex. The chunk edge must be finite
+and positive. `simple_voxelize` places referenced vertices relative to the
+OBJ minimum using the same physical cell size as the surface sampler. A
+vertex on an interface belongs to the higher cell. For surface sampling, a
+triangle on a shared face can occupy cells in both adjacent nonnegative
+chunks. These placement corrections can change chunk counts, cell addresses
+and exported VTM files. Sparse chunk keys must fit in nonnegative `i32`.
+The corresponding global finest-cell address can be wider. Vertex-only
+sampling validates all referenced addresses before writing any of them.
+
+`Obj::parse` now accepts a borrowed `Path` directly.
+
+`ByteSize` displays powers of 1024 with KiB, MiB and GiB unit labels.
+
 ## Voxelis pool layout and index lifetimes (2026-12-11)
 
 Both memory pools require an issued, occupied index for access and

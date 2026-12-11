@@ -1,9 +1,12 @@
+//! Fixed mixed near-plane and separated boxes for the legacy sampler.
+
 use std::hint::black_box;
 use std::time::Instant;
 
 use glam::DVec3;
-use voxelis_math::triangle_cube_intersection;
+use voxelis_math::sample_triangle_cube_overlap;
 
+/// Time the complete mixed lattice and verify the established legacy occupancy count.
 fn main() {
     let triangle = (
         DVec3::new(0.0, 0.0, 0.0),
@@ -26,12 +29,13 @@ fn main() {
     let mut hits = 0_usize;
     for _ in 0..iterations {
         for cube in &cubes {
-            hits += usize::from(triangle_cube_intersection(
+            hits += usize::from(sample_triangle_cube_overlap(
                 black_box(triangle),
                 black_box(*cube),
             ));
         }
     }
+    assert_eq!(hits, 484 * iterations);
     println!(
         "triangle_cube_mixed queries={} hits={} ms={:.3}",
         iterations * cubes.len(),

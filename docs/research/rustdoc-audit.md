@@ -49186,6 +49186,72 @@ Workspace and affected-package formatting and all 18 audit-tool tests
 passed. The inventory lists 1,449 of 3,069 Rust paths without an exact
 ledger reference.
 
+## Voxelis surface sampling and physical cell addresses (2026-12-11)
+
+Reviewed the tolerant OBJ sampler and its consumers against P3, P6 and P35.
+At `c9f9503de`, a half-unit chunk misplaced referenced vertices, dense
+dimensions used world units, a face on an internal chunk boundary reached
+only one side, and a distant sparse site lost its local cell address.
+The progress formatter printed KB for a value divided by 1024. A separate
+late-vertex witness detected a partial write before an invalid address
+panicked. The placement and formatting fixtures retain these failures.
+
+- `crates/hypervoxel/voxelis-math/src/lib.rs` owns plane and box tests,
+  the projected containment helpers and their tolerances. Reviewed the
+  predicates, degenerate cases, three compatibility wrappers and module
+  tests. The plane-straddling rule in `crates/hypervoxel/PERFORMANCE.md`
+  deliberately accepts some cells beyond the triangle edges. In
+  `crates/hypervoxel/voxelis-math/tests/sampling_policy.rs` each of
+  2,048 boxes has an independent expected result. The second test checks
+  off-plane projections and the deprecated calls. The mixed workload in
+  `crates/hypervoxel/voxelis-math/benches/overlap_audit.rs` retained
+  484,000 accepted queries in 2,048,000 on both revisions.
+- `crates/hypervoxel/voxelis-voxelize/src/lib.rs` owns face scheduling,
+  local cell bounds, parallel batches, vertex-only writes and progress.
+  Both paths use the OBJ minimum and the physical chunk edge. A referenced
+  vertex on a boundary enters the higher cell. A closed surface cell in
+  either adjacent chunk can touch a face on that boundary.
+  `crates/hypervoxel/voxelis-voxelize/tests/grid_placement.rs` exercises
+  both placement rules, nonunit dimensions, a sparse site beyond the signed
+  global cell range, invalid scales and keys, retry and binary byte units.
+  The cube workload in `crates/hypervoxel/voxelis-voxelize/benches/voxelize.rs`
+  produced ten chunks over ten iterations.
+- Dense construction allocates the requested chunk grid. Vertex-only sampling
+  stages one address per referenced face corner before editing. Surface sampling
+  holds the face-to-chunk map and worker batches. The interner budget excludes
+  these allocations. The legacy entry points still panic on invalid grid
+  parameters. Pool exhaustion and whole-operation rollback remain outside
+  these placement tests.
+- Checked the feature gates and benchmark declarations in
+  `crates/hypervoxel/voxelis-math/Cargo.toml` and
+  `crates/hypervoxel/voxelis-voxelize/Cargo.toml`. The examples in
+  `crates/hypervoxel/voxelis-math/README.md` and
+  `crates/hypervoxel/voxelis-voxelize/README.md` now participate in Cargo
+  doctests. The math example executes. The file-based example compiles with
+  a borrowed path and a constant depth of six. Substituting the old depth
+  of eight fails constant evaluation. Rechecked the file entry point in
+  `crates/hypervoxel/voxelis/src/io/obj_reader.rs` and the direct borrowed
+  path regression in `crates/hypervoxel/voxelis/tests/obj.rs`.
+
+The two sampling packages passed 57 tests including doctests in each of
+default debug, all-feature debug and all-feature release. On 32-bit WASI,
+46 math tests passed. The Voxelis suite passed 168 native tests. Both CLI
+packages built and their two tests passed. A separate OBJ-to-VTM-to-OBJ
+run recovered the twelve distinct grid vertices of the two expected
+face-sharing cells. All-target all-feature Clippy passed for Voxelis,
+the two sampling packages and the voxelization CLI.
+
+Private Rustdoc HTML built with warnings denied for all three libraries with
+default features disabled and with all features. All-feature private JSON
+had prose for all 9 named math items and 28 named voxelizer items. Standalone
+private JSON included both benchmark entry points and integration-test
+helpers. The test runner strips test functions from that inventory, so those
+functions were checked in source and exercised by Cargo. Workspace and
+affected-package formatting and all 18 audit-tool tests passed. Cargo
+emitted the existing workspace/package metadata warnings. The inventory
+covers 4,668 tracked files. Of 3,071 Rust files, 1,445 still lack an exact
+ledger reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

@@ -1,3 +1,5 @@
+//! End-to-end sampling benchmark for a single occupied chunk.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -5,6 +7,7 @@ use glam::{DVec3, IVec3};
 use voxelis::{MaxDepth, io::Obj};
 use voxelis_voxelize::Voxelizer;
 
+/// Build twelve indexed triangles for a cube of edge 0.75.
 fn cube_mesh() -> Obj {
     let vertices = vec![
         DVec3::new(0.0, 0.0, 0.0),
@@ -38,7 +41,9 @@ fn cube_mesh() -> Obj {
     }
 }
 
+/// Warm the worker path before timing complete fresh models.
 fn main() {
+    /// Number of timed constructions after the warmup.
     const ITERATIONS: u32 = 10;
     let mut warmup = Voxelizer::empty(MaxDepth::new(3), 1.0, cube_mesh(), 64 * 1024 * 1024);
     warmup.voxelize();

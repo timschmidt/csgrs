@@ -24,7 +24,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use voxelis_math::triangle_cube_intersection;
+use voxelis_math::sample_triangle_cube_overlap;
 
 use voxelis::{
     Batch, Lod, MaxDepth,
@@ -34,34 +34,53 @@ use voxelis::{
 };
 
 #[cfg(feature = "memory_stats")]
-use voxelis::interner::InternerStats;
-
-#[cfg(feature = "memory_stats")]
+/// Layout for chunk progress under the active statistics configuration.
 const PROGRESS_TEMPLATE: &str = "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {human_pos}/{human_len} ({eta_precise:.0} {stats})";
 
 #[cfg(not(feature = "memory_stats"))]
+/// Layout for chunk progress under the active statistics configuration.
 const PROGRESS_TEMPLATE: &str = "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {human_pos}/{human_len} ({eta_precise:.0})";
 
-fn convert_voxel_world_to_chunk_position(
-    voxel_world_position: IVec3,
-    chunk_world_size: f32,
-) -> IVec3 {
-    voxel_world_position.as_vec3().floor().as_ivec3() * (chunk_world_size as i32)
+/// Fraction of a finest cell used to pad the surface sampler's candidate bounds.
+const CELL_PADDING: f64 = 1e-7;
+
+/// Admit a finite, positive world-space chunk edge before any coordinate conversion.
+fn chunk_edge(size: f32) -> f64 {
+    assert!(
+        size.is_finite() && size > 0.0,
+        "expected a finite positive chunk edge"
+    );
+    f64::from(size)
+}
+
+/// Narrow integral chunk coordinates only when all three fit in the local grid.
+fn chunk_index(index: DVec3) -> IVec3 {
+    assert!(
+        index.is_finite()
+            && index.min_element() >= 0.0
+            && index.max_element() <= f64::from(i32::MAX),
+        "chunk coordinate outside nonnegative i32 grid"
+    );
+    index.as_ivec3()
 }
 
 /// Human-readable binary byte count used in progress output.
-pub struct ByteSize(pub usize);
+pub struct ByteSize(
+    /// Byte count rendered with binary prefixes.
+    pub usize,
+);
 
 impl std::fmt::Display for ByteSize {
+    /// Print bytes below 1024, then KiB, MiB or GiB with three decimal places.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.0 < 1024 {
             write!(f, "{} B", self.0)
         } else if self.0 < 1024 * 1024 {
-            write!(f, "{:.3} KB", self.0 as f64 / 1024.0)
+            write!(f, "{:.3} KiB", self.0 as f64 / 1024.0)
         } else if self.0 < 1024 * 1024 * 1024 {
-            write!(f, "{:.3} MB", self.0 as f64 / (1024.0 * 1024.0))
+            write!(f, "{:.3} MiB", self.0 as f64 / (1024.0 * 1024.0))
         } else {
-            write!(f, "{:.3} GB", self.0 as f64 / (1024.0 * 1024.0 * 1024.0))
+            write!(f, "{:.3} GiB", self.0 as f64 / (1024.0 * 1024.0 * 1024.0))
         }
     }
 }
@@ -74,19 +93,28 @@ pub struct Voxelizer {
     pub model: VoxModel<i32>,
 }
 
+/// Input shared by the face tests for a single candidate chunk.
 struct ChunkVoxelization<'a> {
+    /// Signed chunk-grid position relative to the mesh minimum.
     position: IVec3,
+    /// Tree depth of the output patch batch.
     depth: MaxDepth,
+    /// World-space edge of one chunk.
     chunk_world_size: f64,
+    /// World-space width of a finest-level cell.
     voxel_size: f64,
+    /// Number of finest-level cells along each chunk edge.
     voxels_per_axis: usize,
+    /// OBJ bounding-box minimum subtracted from each source vertex.
     mesh_min: DVec3,
+    /// Scheduled triples of one-based indices into the source vertices.
     faces: &'a [IVec3],
+    /// Source-space binary64 OBJ positions.
     vertices: &'a [DVec3],
 }
 
 impl Voxelizer {
-    /// Creates a voxelizer with an initially unbounded, empty model.
+    /// Create an empty sparse destination. The chunk edge must be finite and positive.
     pub fn empty(
         max_depth: MaxDepth,
         chunk_world_size: f32,
@@ -96,13 +124,16 @@ impl Voxelizer {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("Voxelizer::empty");
 
+        chunk_edge(chunk_world_size);
         Self {
             mesh,
             model: VoxModel::empty(max_depth, chunk_world_size, memory_budget),
         }
     }
 
-    /// Creates a voxelizer whose model bounds cover the source mesh.
+    /// Allocate a dense grid from the mesh extent in chunk units. The uppermost vertex
+    /// belongs to the chunk beginning at that coordinate when it falls on a boundary.
+    /// Invalid edge lengths or unrepresentable dimensions panic before allocation.
     pub fn new(
         max_depth: MaxDepth,
         chunk_world_size: f32,
@@ -112,11 +143,12 @@ impl Voxelizer {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("Voxelizer::new");
 
-        let world_bounds_x = (mesh.size.x.ceil() as i32) + 1;
-        let world_bounds_y = (mesh.size.y.ceil() as i32) + 1;
-        let world_bounds_z = (mesh.size.z.ceil() as i32) + 1;
-
-        let world_bounds = IVec3::new(world_bounds_x, world_bounds_y, world_bounds_z);
+        let last = chunk_index((mesh.size / chunk_edge(chunk_world_size)).floor());
+        assert!(
+            last.max_element() < i32::MAX,
+            "exclusive chunk dimension exceeds i32"
+        );
+        let world_bounds = last + IVec3::ONE;
 
         Self {
             mesh,
@@ -137,6 +169,8 @@ impl Voxelizer {
         self.model.clear();
     }
 
+    /// Schedule each face in the nonnegative chunks that can survive the padded overlap
+    /// check. Use closed bounds at chunk interfaces, including the lower neighbor.
     fn face_to_chunk_map(&self) -> FxHashMap<IVec3, Vec<IVec3>> {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("Voxelizer::face_to_chunk_map");
@@ -146,8 +180,9 @@ impl Voxelizer {
         let mesh_min = self.mesh.aabb.0;
 
         let voxels_per_axis = self.model.voxels_per_axis(Lod::new(0));
-        let voxel_size: f64 = self.model.chunk_world_size as f64 / voxels_per_axis as f64;
-        let inv_voxel_size: f64 = 1.0 / voxel_size;
+        let edge = chunk_edge(self.model.chunk_world_size);
+        // The narrow phase pads both ends of the clipped overlap by CELL_PADDING.
+        let pad = DVec3::splat(2.0 * CELL_PADDING / f64::from(voxels_per_axis));
 
         for face in &self.mesh.faces {
             let v1 = self.mesh.vertices[(face.x - 1) as usize] - mesh_min;
@@ -157,11 +192,9 @@ impl Voxelizer {
             let min = v1.min(v2).min(v3);
             let max = v1.max(v2).max(v3);
 
-            let world_min_voxel = (min * inv_voxel_size).floor().as_ivec3();
-            let world_max_voxel = (max * inv_voxel_size).ceil().as_ivec3();
-
-            let min_chunk = world_min_voxel / voxels_per_axis as i32;
-            let max_chunk = world_max_voxel / voxels_per_axis as i32;
+            let lower = ((min / edge - pad).ceil() - DVec3::ONE).max(DVec3::ZERO);
+            let min_chunk = chunk_index(lower);
+            let max_chunk = chunk_index((max / edge + pad).floor());
 
             for chunk_y in min_chunk.y..=max_chunk.y {
                 for chunk_z in min_chunk.z..=max_chunk.z {
@@ -180,6 +213,8 @@ impl Voxelizer {
         chunk_face_map
     }
 
+    /// Sample scheduled triangle bounds within one chunk and return its occupied
+    /// cell writes, or None if the tolerant sampler accepted no candidates.
     fn voxelize_chunk(input: ChunkVoxelization<'_>) -> Option<Batch<i32>> {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("Voxelizer::voxelize_chunk");
@@ -195,7 +230,7 @@ impl Voxelizer {
             vertices,
         } = input;
 
-        let epsilon = voxel_size * 1e-7;
+        let epsilon = voxel_size * CELL_PADDING;
         let splat = DVec3::splat(epsilon);
 
         let mut batch = Batch::new(depth);
@@ -203,7 +238,7 @@ impl Voxelizer {
         let chunk_world_position = position.as_dvec3() * chunk_world_size;
 
         let chunk_world_min = chunk_world_position;
-        let chunk_world_max = chunk_world_min + DVec3::splat(chunk_world_size);
+        let chunk_extent = DVec3::splat(chunk_world_size);
 
         for face in faces.iter() {
             let v1 = vertices[(face.x - 1) as usize] - mesh_min;
@@ -213,8 +248,8 @@ impl Voxelizer {
             let face_min = v1.min(v2).min(v3);
             let face_max = v1.max(v2).max(v3);
 
-            let overlap_min = face_min.max(chunk_world_min) - splat;
-            let overlap_max = face_max.min(chunk_world_max) + splat;
+            let overlap_min = (face_min - chunk_world_min).max(DVec3::ZERO) - splat;
+            let overlap_max = (face_max - chunk_world_min).min(chunk_extent) + splat;
 
             if overlap_min.x >= overlap_max.x
                 || overlap_min.y >= overlap_max.y
@@ -223,12 +258,8 @@ impl Voxelizer {
                 continue;
             }
 
-            let local_min_voxel = ((overlap_min - chunk_world_min) / voxel_size)
-                .floor()
-                .as_ivec3();
-            let local_max_voxel = ((overlap_max - chunk_world_min) / voxel_size)
-                .ceil()
-                .as_ivec3();
+            let local_min_voxel = (overlap_min / voxel_size).floor().as_ivec3();
+            let local_max_voxel = (overlap_max / voxel_size).ceil().as_ivec3();
 
             let local_min_voxel =
                 local_min_voxel.clamp(IVec3::ZERO, IVec3::splat(voxels_per_axis as i32 - 1));
@@ -246,7 +277,7 @@ impl Voxelizer {
                         let world_max_position =
                             world_voxel_position + DVec3::splat(voxel_size) + splat;
 
-                        if triangle_cube_intersection(
+                        if sample_triangle_cube_overlap(
                             (v1, v2, v3),
                             (world_min_position, world_max_position),
                         ) {
@@ -264,6 +295,9 @@ impl Voxelizer {
         }
     }
 
+    /// Send nonempty patch batches from parallel face workers through a bounded
+    /// channel. Apply each batch under the destination store lock. The node budget
+    /// excludes face maps, vertices, pending batches and worker storage.
     fn voxelize_face_schedule(&mut self, chunk_face_map: FxHashMap<IVec3, Vec<IVec3>>) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("Voxelizer::voxelize_face_schedule");
@@ -349,7 +383,7 @@ impl Voxelizer {
         #[cfg(feature = "memory_stats")]
         let total_memory = interner.stats().requested_budget;
         #[cfg(feature = "memory_stats")]
-        let interner_stats = Arc::new(Mutex::new(InternerStats::default()));
+        let interner_stats = Arc::new(Mutex::new(interner.stats()));
         #[cfg(feature = "memory_stats")]
         let interner_stats_clone = interner_stats.clone();
 
@@ -400,42 +434,48 @@ impl Voxelizer {
         handle.join().unwrap();
     }
 
-    /// Marks only source vertices, providing a fast baseline for comparisons.
-    ///
-    /// Unlike [`Self::voxelize`], this does not test triangle interiors.
+    /// Mark referenced vertices relative to the mesh minimum. Chunk and cell boundaries
+    /// belong to the higher half-open cell. Existing occupied cells survive. Stage one
+    /// address per face corner before editing so invalid coordinates or face indices
+    /// leave prior cells intact. This temporary storage is outside the node budget.
     pub fn simple_voxelize(&mut self) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("Voxelizer::simple_voxelize");
 
         let voxels_per_axis = self.model.voxels_per_axis(Lod::new(0));
-        let voxel_size: f64 = 1.0 / voxels_per_axis as f64;
-        let inv_voxel_size: f64 = 1.0 / voxel_size;
+        let edge = chunk_edge(self.model.chunk_world_size);
 
         let now = Instant::now();
 
         let mesh_min = self.mesh.aabb.0;
 
-        let interner = self.model.get_interner();
-        let mut interner = interner.write();
-
-        for face in self.mesh.faces.iter() {
+        let mut cells = Vec::new();
+        for face in &self.mesh.faces {
             for vertex_index in [face.x, face.y, face.z] {
                 let vertex = self.mesh.vertices[(vertex_index - 1) as usize] - mesh_min;
-                let voxel = (vertex * inv_voxel_size).floor().as_ivec3();
-                let local_voxel = voxel % voxels_per_axis as i32;
-
-                let chunk_position =
-                    convert_voxel_world_to_chunk_position(voxel, self.model.chunk_world_size);
-                let chunk = &mut self.model.get_or_create_chunk(chunk_position);
-
-                chunk.set(&mut interner, local_voxel, 1);
+                let position = vertex / edge;
+                let chunk = chunk_index(position.floor());
+                let local = ((position - chunk.as_dvec3()) * f64::from(voxels_per_axis))
+                    .floor()
+                    .as_ivec3();
+                cells.push((chunk, local));
             }
+        }
+
+        let interner = self.model.get_interner();
+        let mut interner = interner.write();
+        for (chunk, local) in cells {
+            self.model
+                .get_or_create_chunk(chunk)
+                .set(&mut interner, local, 1);
         }
 
         println!("Simple voxelize took: {:?}", now.elapsed());
     }
 
-    /// Voxelizes the complete source mesh immediately.
+    /// Add the sampled surface of the source mesh to the destination. Closed cells on
+    /// both sides of an interior chunk face can receive material one. The source AABB
+    /// minimum defines the grid origin. Unreferenced vertices can affect this origin.
     ///
     /// Chunk scheduling is an internal phase of this operation, so callers do
     /// not need to construct, own, or pass an intermediate face map.
@@ -483,10 +523,17 @@ impl Voxelizer {
     }
 }
 
+// Include the package guide in Cargo's documentation tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_examples {}
+
 #[cfg(test)]
 mod tests {
+    //! Throughput-path integration with a small triangulated cube.
     use super::*;
 
+    /// Twelve triangles enclose a cube within the first unit chunk.
     fn cube_mesh() -> Obj {
         Obj {
             vertices: vec![
@@ -518,6 +565,7 @@ mod tests {
         }
     }
 
+    /// Internal scheduling must produce a populated destination chunk.
     #[test]
     fn immediate_voxelize_builds_and_consumes_its_internal_schedule() {
         let mut voxelizer = Voxelizer::empty(MaxDepth::new(3), 1.0, cube_mesh(), 64 * 1024 * 1024);

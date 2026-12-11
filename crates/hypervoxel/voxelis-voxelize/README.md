@@ -7,7 +7,7 @@ parallel, and writes occupied cells through `VoxModel<i32>` batches.
 ## API
 
 - `Voxelizer::new` sizes the model from the parsed mesh.
-- `Voxelizer::empty` starts with an unbounded empty model.
+- `Voxelizer::empty` starts with an empty sparse model.
 - `voxelize` immediately partitions and voxelizes the complete mesh.
 - `simple_voxelize` provides the vertex-only comparison path.
 - `Voxelizer::model` contains the resulting `VoxModel<i32>`.
@@ -17,9 +17,10 @@ use std::path::Path;
 use voxelis::{MaxDepth, io::Obj};
 use voxelis_voxelize::Voxelizer;
 
+const DEPTH: MaxDepth = MaxDepth::new(6);
 let mesh = Obj::parse(Path::new("model.obj"));
 let mut voxelizer = Voxelizer::new(
-    MaxDepth::new(8),
+    DEPTH,
     1.0,
     mesh,
     512 * 1024 * 1024,
@@ -27,6 +28,11 @@ let mut voxelizer = Voxelizer::new(
 voxelizer.voxelize();
 println!("{} chunks", voxelizer.model.chunks.len());
 ```
+
+The grid origin is the OBJ bounding-box minimum. A chunk spans the supplied
+finite positive edge length and contains `2^depth` cells per axis. Vertex
+sampling assigns a boundary point to the higher cell. Surface sampling can
+occupy both sides of an interior chunk face.
 
 The triangle/cube tests use floating tolerances. The result is appropriate for
 legacy storage, rendering, and comparisons, not exact source-geometry proof.

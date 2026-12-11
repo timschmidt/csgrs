@@ -8,7 +8,7 @@ use voxelis::io::Obj;
 fn from_text(text: &str) -> Obj {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(text.as_bytes()).unwrap();
-    Obj::parse(&file.path())
+    Obj::parse(file.path())
 }
 
 /// Blank lines and comments have no geometry. Negative references count back

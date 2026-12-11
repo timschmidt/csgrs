@@ -23,7 +23,7 @@ pub struct Obj {
 impl Obj {
     /// Load the supported triangle records from a UTF-8 file and print its bounds.
     /// Panics on I/O or input errors. [`Self::read`] returns these errors to callers.
-    pub fn parse<P: AsRef<Path>>(path: &P) -> Self {
+    pub fn parse<P: AsRef<Path> + ?Sized>(path: &P) -> Self {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("Obj::parse");
 
