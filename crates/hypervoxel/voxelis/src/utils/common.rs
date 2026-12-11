@@ -1,119 +1,108 @@
+//! Integer voxel addresses, dense material extraction and tree diagnostics.
+
 use glam::IVec3;
 
 use crate::{BlockId, MaxDepth, TraversalDepth, VoxInterner, VoxelTrait};
 
-#[inline(always)]
-pub const fn child_index(position: &IVec3, depth: &TraversalDepth) -> usize {
-    let shift = depth.max() - depth.current() - 1;
-
-    ((position.x as usize >> shift) & 1)
-        | (((position.y as usize >> shift) & 1) << 1)
-        | (((position.z as usize >> shift) & 1) << 2)
-}
-
-#[inline(always)]
-pub const fn child_index2(position: &IVec3, current: usize, max: usize) -> usize {
-    let shift = max - current - 1;
-
-    ((position.x as usize >> shift) & 1)
-        | (((position.y as usize >> shift) & 1) << 1)
-        | (((position.z as usize >> shift) & 1) << 2)
-}
-
-#[inline(always)]
-pub const fn encode_child_index_path(position: &IVec3) -> u32 {
-    const MASK_10_BITS: u32 = 0x000003FF;
-    const MASK_1: u32 = 0x30000FF;
-    const MASK_2: u32 = 0x300F00F;
-    const MASK_3: u32 = 0x30C30C3;
-    const MASK_4: u32 = 0x9249249;
-
-    let x = (position.x as u32) & MASK_10_BITS;
-    let y = (position.y as u32) & MASK_10_BITS;
-    let z = (position.z as u32) & MASK_10_BITS;
-
-    // Spread each coordinate bit into every third output position.
-    let x = (x | (x << 16)) & MASK_1;
-    let x = (x | (x << 8)) & MASK_2;
-    let x = (x | (x << 4)) & MASK_3;
-    let x = (x | (x << 2)) & MASK_4;
-
-    let y = (y | (y << 16)) & MASK_1;
-    let y = (y | (y << 8)) & MASK_2;
-    let y = (y | (y << 4)) & MASK_3;
-    let y = (y | (y << 2)) & MASK_4;
-
-    let z = (z | (z << 16)) & MASK_1;
-    let z = (z | (z << 8)) & MASK_2;
-    let z = (z | (z << 4)) & MASK_3;
-    let z = (z | (z << 2)) & MASK_4;
-
-    // Interleave x at 3n, y at 3n + 1, and z at 3n + 2.
-    x | (y << 1) | (z << 2)
-}
-
+/// Encode the ten low bits of integer x, y and z fields as a Morton path.
+/// Borrows the position expression once and supports const evaluation.
 #[macro_export]
 macro_rules! encode_child_index_path_macro {
     ($position:expr) => {{
-        const MASK_10_BITS: u32 = 0x000003FF;
-        const MASK_1: u32 = 0x30000FF;
-        const MASK_2: u32 = 0x300F00F;
-        const MASK_3: u32 = 0x30C30C3;
-        const MASK_4: u32 = 0x9249249;
-
-        let x = ($position.x as u32) & MASK_10_BITS;
-        let y = ($position.y as u32) & MASK_10_BITS;
-        let z = ($position.z as u32) & MASK_10_BITS;
-
-        // Spread each coordinate bit into every third output position.
-        let x = (x | (x << 16)) & MASK_1;
-        let x = (x | (x << 8)) & MASK_2;
-        let x = (x | (x << 4)) & MASK_3;
-        let x = (x | (x << 2)) & MASK_4;
-
-        let y = (y | (y << 16)) & MASK_1;
-        let y = (y | (y << 8)) & MASK_2;
-        let y = (y | (y << 4)) & MASK_3;
-        let y = (y | (y << 2)) & MASK_4;
-
-        let z = (z | (z << 16)) & MASK_1;
-        let z = (z | (z << 8)) & MASK_2;
-        let z = (z | (z << 4)) & MASK_3;
-        let z = (z | (z << 2)) & MASK_4;
-
-        // Interleave x at 3n, y at 3n + 1, and z at 3n + 2.
-        x | (y << 1) | (z << 2)
+        /// Move bit n of the low ten input bits to output bit 3n.
+        const fn spread(value: u32) -> u32 {
+            let bits = value & 0x3ff;
+            let bits = (bits | (bits << 16)) & 0x30000ff;
+            let bits = (bits | (bits << 8)) & 0x300f00f;
+            let bits = (bits | (bits << 4)) & 0x30c30c3;
+            (bits | (bits << 2)) & 0x9249249
+        }
+        let position = &($position);
+        spread(position.x as u32)
+            | (spread(position.y as u32) << 1)
+            | (spread(position.z as u32) << 2)
     }};
 }
 
+/// Select the x/y/z child using a depth with `current()` and `max()` accessors.
+/// Evaluates each argument once. A terminal depth panics.
 #[macro_export]
 macro_rules! child_index_macro {
     ($position:expr, $depth:expr) => {{
-        let shift = ($depth.max() - $depth.current() - 1) as usize;
-        (((($position).x as usize >> shift) & 1)
-            | (((($position).y as usize >> shift) & 1) << 1)
-            | (((($position).z as usize >> shift) & 1) << 2))
+        let depth = &($depth);
+        $crate::child_index_macro_2!($position, depth.current(), depth.max())
     }};
 }
 
+/// Extract one x/y/z octant from integer fields and explicit integer levels.
+/// Evaluates each argument once. Panics if the level has no next child
+/// or its selected bit lies outside a native word.
 #[macro_export]
 macro_rules! child_index_macro_2 {
+    (@shift $current:expr, $max:expr) => {{
+        let max = $max;
+        let current = $current;
+        assert!(current < max, "terminal or reversed child depth");
+        // Unsigned modular subtraction also gives the positive difference
+        // across zero for signed levels, without signed overflow.
+        let distance = (max as u128).wrapping_sub(current as u128);
+        assert!(distance <= usize::BITS as u128, "child bit exceeds word width");
+        (distance - 1) as usize
+    }};
     ($position:expr, $current_depth:expr, $max_depth:expr) => {{
-        let shift = ($max_depth - $current_depth - 1);
-        (((($position).x as usize >> shift) & 1)
-            | (((($position).y as usize >> shift) & 1) << 1)
-            | (((($position).z as usize >> shift) & 1) << 2))
+        let shift = $crate::child_index_macro_2!(@shift $current_depth, $max_depth);
+        let position = &($position);
+        ((position.x as usize >> shift) & 1)
+            | (((position.y as usize >> shift) & 1) << 1)
+            | (((position.z as usize >> shift) & 1) << 2)
     }};
 }
 
+/// Extract one quadtree child with x in bit zero and y in bit one.
+/// Uses the same integer levels and panic conditions as [`child_index_macro_2!`].
+/// Evaluates each argument once.
 #[macro_export]
 macro_rules! child_index_macro_2d {
     ($position:expr, $current_depth:expr, $max_depth:expr) => {{
-        let shift = ($max_depth - $current_depth - 1);
-        (((($position).x as usize >> shift) & 1) | (((($position).y as usize >> shift) & 1) << 1))
+        let shift = $crate::child_index_macro_2!(@shift $current_depth, $max_depth);
+        let position = &($position);
+        ((position.x as usize >> shift) & 1) | (((position.y as usize >> shift) & 1) << 1)
     }};
 }
 
+/// Select the child along a root-relative path, with x, y and z in bits 0, 1 and 2.
+/// Coordinate bits above the requested level are ignored.
+///
+/// # Panics
+/// A terminal depth has no child.
+#[inline(always)]
+pub const fn child_index(position: &IVec3, depth: &TraversalDepth) -> usize {
+    child_index_macro!(position, depth)
+}
+
+/// Read bit `max - current - 1` of each coordinate after casting to `usize`.
+/// Pack x first, then y and z in order of increasing bit significance.
+///
+/// # Panics
+/// Requires `current < max` and a selected bit below `usize::BITS`.
+#[inline(always)]
+pub const fn child_index2(position: &IVec3, current: usize, max: usize) -> usize {
+    child_index_macro_2!(position, current, max)
+}
+
+/// Interleave the ten low bits of each coordinate into a 30-bit Morton address.
+/// Each three-bit group contains x in its least significant bit, then y and z.
+/// Coordinates equal modulo 1024 encode the same path.
+#[inline(always)]
+pub const fn encode_child_index_path(position: &IVec3) -> u32 {
+    encode_child_index_path_macro!(position)
+}
+
+/// Read a path suffix below a live node owned by this interner. Descent uses
+/// the low `max - current` coordinate bits. Callers that require in-frame
+/// positions validate them at their boundary. An empty child yields `None`.
+/// A uniform leaf supplies the entire remaining cube. At the depth limit a
+/// branch supplies its cached material, with the default treated as empty.
 #[inline(always)]
 pub fn get_at_depth<T: VoxelTrait>(
     interner: &VoxInterner<T>,
@@ -151,6 +140,10 @@ pub fn get_at_depth<T: VoxelTrait>(
     None
 }
 
+/// Expand a live root from this interner into a cube of side `2^max_depth`.
+/// The index of (x, y, z) is `x + side * (z + side * y)`. Uniform leaves
+/// fill subcubes and branches at the requested resolution use their cached
+/// material. The returned vector always owns one value per output cell.
 pub fn to_vec<T: VoxelTrait>(
     interner: &VoxInterner<T>,
     root_id: &BlockId,
@@ -209,6 +202,8 @@ pub fn to_vec<T: VoxelTrait>(
     data
 }
 
+/// Fill a traversal-aligned cube one contiguous x row at a time. The caller
+/// supplies an in-bounds origin and side within the dense cubic allocation.
 #[inline(always)]
 fn fill_sub_volume<T: VoxelTrait>(
     data: &mut [T],
@@ -245,6 +240,8 @@ fn fill_sub_volume<T: VoxelTrait>(
     }
 }
 
+/// Print the live subtree with indentation. The supplied maximum depth is
+/// a display label and does not truncate traversal.
 pub fn dump_structure<T: VoxelTrait>(
     interner: &VoxInterner<T>,
     root_id: BlockId,
@@ -261,6 +258,7 @@ pub fn dump_structure<T: VoxelTrait>(
     println!("=== End of Structure Dump ===\n");
 }
 
+/// Print the entire subtree reachable from the root with an empty indent prefix.
 pub fn dump_root<T: VoxelTrait>(interner: &VoxInterner<T>, root_id: BlockId) {
     println!("\n=== Octree Root Dump ===");
     if !root_id.is_empty() {
@@ -271,15 +269,23 @@ pub fn dump_root<T: VoxelTrait>(interner: &VoxInterner<T>, root_id: BlockId) {
     println!("=== End of Root Dump ===\n");
 }
 
+/// Diagnostic counts of occupied node occurrences across spatial paths in a DAG.
 #[derive(Default)]
 struct OctreeStats {
+    /// Number of visits, counting shared handles separately at each occurrence.
     total_nodes: usize,
+    /// Visits to internal subdivision nodes.
     branch_nodes: usize,
+    /// Visits to occupied uniform leaves.
     leaf_nodes: usize,
+    /// Deepest occupied level visited, with the root at zero.
     max_depth_reached: u8,
+    /// Nonempty occurrences indexed by distance from the root.
     nodes_by_depth: Vec<usize>,
 }
 
+/// Print occupancy counts for a live tree, or an empty-root message. Cost
+/// scales with spatial occurrences, including repeated visits to shared handles.
 pub fn dump_statistics<T: VoxelTrait>(interner: &VoxInterner<T>, root_id: BlockId) {
     println!("\n=== Octree Statistics ===");
     if !root_id.is_empty() {
@@ -299,6 +305,7 @@ pub fn dump_statistics<T: VoxelTrait>(interner: &VoxInterner<T>, root_id: BlockI
     println!("=== End of Statistics ===\n");
 }
 
+/// Accumulate one nonempty subtree recursively, skipping absent child slots.
 fn collect_stats<T: VoxelTrait>(
     interner: &VoxInterner<T>,
     node_id: BlockId,

@@ -1,3 +1,5 @@
+//! Surface extraction from sampled voxel materials using packed occupancy rows.
+
 use std::collections::HashMap;
 
 #[cfg(feature = "trace_greedy_timings")]
@@ -12,6 +14,7 @@ use crate::{
     world::VoxChunk,
 };
 
+/// Unit-cube corners in the shared local numbering used by both meshers.
 pub const CUBE_VERTS: [Vec3; 8] = [
     Vec3::new(0.0, 1.0, 0.0),
     Vec3::new(1.0, 1.0, 0.0),
@@ -23,57 +26,100 @@ pub const CUBE_VERTS: [Vec3; 8] = [
     Vec3::new(0.0, 0.0, 1.0),
 ];
 
+/// Unit surface normal along positive x.
 pub const VEC_RIGHT: Vec3 = Vec3::X;
+/// Unit surface normal along negative x.
 pub const VEC_LEFT: Vec3 = Vec3::NEG_X;
+/// Unit surface normal along positive y.
 pub const VEC_UP: Vec3 = Vec3::Y;
+/// Unit surface normal along negative y.
 pub const VEC_DOWN: Vec3 = Vec3::NEG_Y;
+/// Unit surface normal along negative z.
 pub const VEC_FORWARD: Vec3 = Vec3::NEG_Z;
+/// Unit surface normal along positive z.
 pub const VEC_BACK: Vec3 = Vec3::Z;
+/// Outward unit normals indexed in top, right, bottom, left, forward and back order.
 pub const CUBE_NORMALS: [Vec3; 6] = [VEC_UP, VEC_RIGHT, VEC_DOWN, VEC_LEFT, VEC_FORWARD, VEC_BACK];
 
+/// Unit-cube corners for the positive YZ face in the vertex order expected by `add_quad`.
 pub const VERTS_YZ_POS: [usize; 4] = [2, 5, 6, 1];
+/// Unit-cube corners for the negative YZ face in the vertex order expected by `add_quad`.
 pub const VERTS_YZ_NEG: [usize; 4] = [0, 7, 4, 3];
+/// Unit-cube corners for the positive XZ face in the vertex order expected by `add_quad`.
 pub const VERTS_XZ_POS: [usize; 4] = [0, 2, 3, 1];
+/// Unit-cube corners for the negative XZ face in the vertex order expected by `add_quad`.
 pub const VERTS_XZ_NEG: [usize; 4] = [7, 5, 4, 6];
+/// Unit-cube corners for the positive XY face in the vertex order expected by `add_quad`.
 pub const VERTS_XY_POS: [usize; 4] = [3, 6, 7, 2];
+/// Unit-cube corners for the negative XY face in the vertex order expected by `add_quad`.
 pub const VERTS_XY_NEG: [usize; 4] = [1, 4, 5, 0];
+/// Map the slice’s column, row and depth coordinates (z, y and x) to world x/y/z.
 pub const IJK_YZ: [usize; 3] = [2, 1, 0];
+/// Map the slice’s column, row and depth coordinates (x, z and y) to world x/y/z.
 pub const IJK_XZ: [usize; 3] = [0, 2, 1];
+/// Map the slice’s column, row and depth coordinates (x, y and z) to world x/y/z.
 pub const IJK_XY: [usize; 3] = [0, 1, 2];
+/// Index of the positive YZ face normal in `CUBE_NORMALS`.
 pub const NORMAL_YZ_POS: usize = 1;
+/// Index of the negative YZ face normal in `CUBE_NORMALS`.
 pub const NORMAL_YZ_NEG: usize = 3;
+/// Index of the positive XZ face normal in `CUBE_NORMALS`.
 pub const NORMAL_XZ_POS: usize = 0;
+/// Index of the negative XZ face normal in `CUBE_NORMALS`.
 pub const NORMAL_XZ_NEG: usize = 2;
+/// Index of the positive XY face normal in `CUBE_NORMALS`.
 pub const NORMAL_XY_POS: usize = 5;
+/// Index of the negative XY face normal in `CUBE_NORMALS`.
 pub const NORMAL_XY_NEG: usize = 4;
 
+/// One occupancy word spans up to 64 voxel positions.
 pub const MAX_VOXELS_PER_AXIS: usize = 64;
+/// Number of occupancy words in one projected stack of rows.
 pub const PLANE_SIZE: usize = MAX_VOXELS_PER_AXIS * MAX_VOXELS_PER_AXIS;
+/// Word count for all three projections of a single material or the global occupancy.
 pub const PLANE_SIZE_ALL_AXES: usize = PLANE_SIZE * 3;
+/// Cell capacity of one full 64-cubed meshing grid.
 pub const VOLUME_SIZE: usize = PLANE_SIZE * MAX_VOXELS_PER_AXIS;
 
+/// Outside neighbor face, in the storage order of the six external mask blocks.
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum ExternalPlane {
+    /// Neighbor outside the positive YZ face.
     YZPos,
+    /// Neighbor outside the negative YZ face.
     YZNeg,
+    /// Neighbor outside the positive XZ face.
     XZPos,
+    /// Neighbor outside the negative XZ face.
     XZNeg,
+    /// Neighbor outside the positive XY face.
     XYPos,
+    /// Neighbor outside the negative XY face.
     XYNeg,
 }
 
+/// First word of the YZ projection within a three-projection buffer.
 pub const PLANE_YZ_OFFSET: usize = 0;
+/// First word of the XZ projection within a three-projection buffer.
 pub const PLANE_XZ_OFFSET: usize = PLANE_SIZE;
+/// First word of the XY projection within a three-projection buffer.
 pub const PLANE_XY_OFFSET: usize = PLANE_SIZE * 2;
 
+/// Indices linking a projection’s interior rows to its two exterior masks.
 struct PlaneData {
+    /// Projection whose depth axis is perpendicular to the face.
     pub plane: Plane,
+    /// Starting word of this projection in the occupancy buffer.
     pub offset: usize,
+    /// First of the two active masks for projected rows and columns.
     pub global_active_idx: usize,
+    /// Neighbor beyond the largest depth coordinate.
     pub pos: ExternalPlane,
+    /// Neighbor before depth zero.
     pub neg: ExternalPlane,
 }
 
+/// Projection descriptors in YZ, XZ and XY traversal order.
 const PLANES: [PlaneData; 3] = [
     PlaneData {
         plane: Plane::YZ,
@@ -98,26 +144,38 @@ const PLANES: [PlaneData; 3] = [
     },
 ];
 
+/// Sign of the outward normal along a projection’s depth axis.
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum Dir {
+    /// Toward increasing depth coordinates.
     Pos,
+    /// Toward decreasing depth coordinates.
     Neg,
 }
 
+/// Coordinate plane defining the columns, rows and perpendicular depth of an occupancy scan.
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum Plane {
+    /// x columns, y rows and z depth.
     XY,
+    /// x columns, z rows and y depth.
     XZ,
+    /// z columns, y rows and x depth.
     YZ,
 }
 
+/// Set of active coordinates and its half-open scan range on one 64-cell axis.
 pub struct AxisOccupancy {
+    /// One set bit for each active coordinate.
     pub active: u64,
+    /// First active coordinate, or zero for an empty mask.
     pub min: usize,
+    /// One past the last active coordinate, or zero for an empty mask.
     pub max: usize,
 }
 
 impl AxisOccupancy {
+    /// Compute inclusive lower and exclusive upper scan bounds from the set bits.
     pub fn new(active: u64) -> Self {
         if active == 0 {
             Self {
@@ -134,57 +192,96 @@ impl AxisOccupancy {
     }
 }
 
+/// A projected material’s remaining face masks and loop bounds for one normal direction.
 struct DirectionData<'a> {
+    /// Orientation of the selected faces.
     dir: Dir,
+    /// One perpendicular-depth mask per projected row and column.
     masks: &'a [u64],
+    /// Number of unit faces to account for during rectangle extraction.
     total: usize,
+    /// Rows containing at least one exposed material face.
     active_row: AxisOccupancy,
+    /// Columns containing at least one exposed material face.
     active_col: AxisOccupancy,
+    /// Depth slices containing at least one exposed material face.
     active_depth: AxisOccupancy,
 }
 
+/// Append-only triangle arrays for binary32 voxel display geometry. Each emitted quad owns four
+/// vertex slots.
 #[derive(Default)]
 pub struct MeshData {
+    /// World-space positions in quad insertion order.
     pub vertices: Vec<Vec3>,
+    /// One axis-aligned face normal per emitted vertex when populated by the meshers.
     pub normals: Vec<Vec3>,
+    /// Triangle triples indexing the position and normal arrays.
     pub indices: Vec<u32>,
 }
 
+/// Optional wall-clock observations of build and extraction stages. Phase accumulators can
+/// include several planes.
 #[cfg(feature = "trace_greedy_timings")]
 #[derive(Default, Debug)]
 pub struct GreedyTimings {
+    /// Time to construct the zeroed occupancy builder.
     pub builder_default: Duration,
+    /// Time to mark the requested outside planes.
     pub filling_external: Duration,
+    /// Elapsed time of the most recent interior tree-to-mask traversal.
     pub generate_occupancy_masks: Duration,
+    /// Time to finalize and align the material masks.
     pub build_occupancy_masks: Duration,
+    /// Time to test whether a filled grid is completely surrounded.
     pub enclosed: Duration,
+    /// Time to prepare depth limits and temporary face-mask arrays.
     pub prep: Duration,
+    /// Cumulative time reducing global occupancy to oriented exposed faces.
     pub phase_1: Duration,
+    /// Reserved stage duration included in the reported sum.
     pub phase_2: Duration,
+    /// Cumulative time classifying faces by material and emitting greedy rectangles.
     pub phase_3: Duration,
+    /// Caller-recorded time constructing an engine mesh.
     pub bevy_mesh: Duration,
+    /// Caller-recorded time for mesh-array generation.
     pub total_mesh_arrays: Duration,
+    /// Sum last computed by the timing collector.
     pub total: Duration,
 }
 
+/// One 64 by 64 neighbor face, packed as one word per row.
 pub type ExternalOccupancyMasks = [u64; MAX_VOXELS_PER_AXIS];
 
+/// Completed projections consumed by greedy surface extraction. Material masks use the order of
+/// the sorted material list.
 pub struct OccupancyData {
+    /// Three packed projections of occupied cells across all materials.
     pub global: Vec<u64>,
+    /// Row and column scan bounds for YZ, XZ and XY in that order.
     pub global_active: [AxisOccupancy; 6],
+    /// Six neighbor faces in external-plane order, each stored as 64 rows.
     pub external: Vec<u64>,
+    /// Caller-provided side flags copied from the builder. The mesher reads the external mask
+    /// words directly.
     pub external_exists: [bool; 6],
+    /// One three-projection array per sorted material entry.
     pub per_material: Vec<Vec<u64>>,
+    /// Material IDs in ascending order, paired with the accumulated cell counts.
     pub materials: Vec<(usize, usize)>,
 }
 
+/// Accumulate disjoint chunk tiles and outside neighbors into a single 64-cubed grid before
+/// meshing.
 pub struct OccupancyDataBuilder {
     /// Global occupancy masks for all axes.
     pub global: Vec<u64>,
+    /// Active row and column bits for YZ, XZ and XY respectively.
     pub global_active: [u64; 6],
-    /// External occupancy masks for each axis - front, back, top, bottom, left, right.
+    /// Neighbor rows in ExternalPlane order, with 64 words per face.
     pub external: Vec<u64>,
-    /// Flags indicating if there are any voxels on the external sides.
+    /// Caller-owned side flags carried into the completed data.
     pub external_exists: [bool; 6],
     /// Per material occupancy masks for each axis.
     pub per_material: HashMap<usize, Vec<u64>>,
@@ -193,6 +290,7 @@ pub struct OccupancyDataBuilder {
 }
 
 impl MeshData {
+    /// Reset all geometry lengths while retaining their allocated capacities.
     pub fn clear(&mut self) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("MeshData::clear");
@@ -203,17 +301,25 @@ impl MeshData {
     }
 }
 
+/// Placement, orientation and row bounds for a single plane of exposed faces.
 struct SliceData {
+    /// World position of the meshing grid origin.
     global_offset: Vec3,
+    /// World edge length of a single cell.
     voxel_size: f32,
+    /// Inclusive first active row.
     min_row: usize,
+    /// Exclusive limit of the active row range.
     max_row: usize,
+    /// Projection used to permute rectangle coordinates into world axes.
     plane: Plane,
+    /// Outward orientation used to choose quad corners and their shared normal.
     dir: Dir,
 }
 
 #[cfg(feature = "trace_greedy_timings")]
 impl GreedyTimings {
+    /// Zero every recorded duration, including the combined total.
     pub fn reset(&mut self) {
         self.builder_default = Duration::ZERO;
         self.filling_external = Duration::ZERO;
@@ -229,6 +335,7 @@ impl GreedyTimings {
         self.total = Duration::ZERO;
     }
 
+    /// Set total to the sum of all stage fields, including any caller-supplied timing.
     pub fn sum(&mut self) {
         self.total = self.builder_default
             + self.filling_external
@@ -245,6 +352,7 @@ impl GreedyTimings {
 }
 
 impl Default for OccupancyDataBuilder {
+    /// Allocate zeroed global and external rows. Material projections are allocated on first use.
     fn default() -> Self {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("OccupancyDataBuilder::default");
@@ -261,6 +369,8 @@ impl Default for OccupancyDataBuilder {
 }
 
 impl OccupancyDataBuilder {
+    /// Consume the builder, ordering materials by numeric ID and aligning their mask arrays
+    /// with that order. An inconsistent public material map can panic.
     pub fn build(mut self) -> OccupancyData {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("OccupancyDataBuilder::build");
@@ -284,6 +394,7 @@ impl OccupancyDataBuilder {
         }
     }
 
+    /// Mark all 64 by 64 positions on this outside face as occupied.
     pub fn fill_external_side(&mut self, external_plane: ExternalPlane) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("OccupancyDataBuilder::fill_external_side");
@@ -293,6 +404,7 @@ impl OccupancyDataBuilder {
         self.external[start..end].fill(u64::MAX);
     }
 
+    /// Clear all neighbor occupancy bits on this face.
     pub fn clear_external_side(&mut self, external_plane: ExternalPlane) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("OccupancyDataBuilder::clear_external_side");
@@ -303,6 +415,7 @@ impl OccupancyDataBuilder {
     }
 }
 
+/// Resolve a neighbor face into its projected plane and outward sign.
 #[inline(always)]
 pub const fn extract_plane_dir(external_plane: ExternalPlane) -> (Plane, Dir) {
     match external_plane {
@@ -315,6 +428,9 @@ pub const fn extract_plane_dir(external_plane: ExternalPlane) -> (Plane, Dir) {
     }
 }
 
+/// OR the facing layer of a neighbor into an exterior plane. The offset is in projected columns
+/// and rows. The whole square of side `2^max_depth` must fit within 64 by 64 or the call panics
+/// before writing.
 pub fn generate_external_occupancy_mask<T: VoxelTrait>(
     interner: &VoxInterner<T>,
     builder: &mut OccupancyDataBuilder,
@@ -329,6 +445,10 @@ pub fn generate_external_occupancy_mask<T: VoxelTrait>(
     let max_depth = max_depth.max();
     let voxels_per_axis = 1 << max_depth;
 
+    assert!(
+        offset.max_element() <= (MAX_VOXELS_PER_AXIS - voxels_per_axis) as u32,
+        "external occupancy tile exceeds the 64 by 64 face"
+    );
     let start_col = offset.x as usize;
     let start_row = offset.y as usize;
 
@@ -415,6 +535,8 @@ pub fn generate_external_occupancy_mask<T: VoxelTrait>(
     }
 }
 
+/// OR one in-bounds uniform cube into all projections and count its volume toward the material.
+/// A full-width cube fills every mask word.
 fn fill_masks_for_region(
     builder: &mut OccupancyDataBuilder,
     region_offset: UVec3,
@@ -512,6 +634,10 @@ fn fill_masks_for_region(
     }
 }
 
+/// Add a live root at the supplied cell offset, filling uniform subcubes and using cached
+/// branch material at the depth limit. The entire tile must fit in the 64-cubed builder or the
+/// call panics before writing. Use disjoint tiles so material counts and ownership remain
+/// consistent.
 pub fn generate_occupancy_masks<T: VoxelTrait>(
     interner: &VoxInterner<T>,
     builder: &mut OccupancyDataBuilder,
@@ -526,6 +652,11 @@ pub fn generate_occupancy_masks<T: VoxelTrait>(
     #[cfg(feature = "trace_greedy_timings")]
     let now = std::time::Instant::now();
 
+    let side = 1_u32 << max_depth.max();
+    assert!(
+        offset.max_element() <= MAX_VOXELS_PER_AXIS as u32 - side,
+        "occupancy tile exceeds the 64 cubed volume"
+    );
     if root_id.is_empty() {
         #[cfg(feature = "trace_greedy_timings")]
         {
@@ -543,8 +674,7 @@ pub fn generate_occupancy_masks<T: VoxelTrait>(
         let value = *interner.get_value(root_id);
         if value != default_t {
             let material_id = value.material_id();
-            let voxels_per_axis = 1 << max_depth;
-            fill_masks_for_region(builder, offset, voxels_per_axis, material_id);
+            fill_masks_for_region(builder, offset, side, material_id);
         }
 
         #[cfg(feature = "trace_greedy_timings")]
@@ -597,11 +727,11 @@ pub fn generate_occupancy_masks<T: VoxelTrait>(
     }
 }
 
-/// Appends a greedy surface mesh for one 64³ occupancy region.
-///
-/// `max_depth` controls how that region is partitioned: depth 6 represents one
-/// 64³ chunk, depth 5 represents eight 32³ chunks, and each lower depth doubles
-/// the number of chunks per axis while halving their voxel dimensions.
+/// Append greedy quads for exposed occupied cells, grouping faces by material.
+/// The grid starts at zero and its positive neighbor planes lie just beyond
+/// cell `2^max_depth - 1`. Supply the depth of the assembled grid when several
+/// smaller chunks share its masks. Neighbor masks clip only boundary faces.
+/// Output positions use the supplied world offset and uniform voxel size.
 pub fn generate_greedy_mesh_arrays(
     occupancy_data: &OccupancyData,
     mesh_data: &mut MeshData,
@@ -616,7 +746,13 @@ pub fn generate_greedy_mesh_arrays(
     #[cfg(feature = "trace_greedy_timings")]
     let now = std::time::Instant::now();
 
-    let enclosed = occupancy_data.external.iter().all(|&mask| mask == u64::MAX);
+    // One complete stack of YZ masks covers every interior voxel. Checking only
+    // the six neighbors would also discard surfaces of internal cavities.
+    let enclosed = (1 << max_depth.as_usize()) == MAX_VOXELS_PER_AXIS
+        && occupancy_data.external.iter().all(|&mask| mask == u64::MAX)
+        && occupancy_data.global[..PLANE_SIZE]
+            .iter()
+            .all(|&mask| mask == u64::MAX);
 
     #[cfg(feature = "trace_greedy_timings")]
     {
@@ -861,6 +997,8 @@ pub fn generate_greedy_mesh_arrays(
     }
 }
 
+/// Merge runs of unused face bits into aligned rectangles, extending each run through
+/// consecutive rows before emitting its quad.
 #[inline(never)]
 fn generate_greedy_faces_for_slice(
     mesh_data: &mut MeshData,
@@ -945,20 +1083,32 @@ fn generate_greedy_faces_for_slice(
     }
 }
 
+/// Append four positions and copies of the supplied normal. Corners 0 and 1 form the shared
+/// diagonal. Panics before appending if any new index exceeds u32.
 #[inline(always)]
 pub fn add_quad(mesh_data: &mut MeshData, quad: [Vec3; 4], normal: &Vec3) {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("add_quad");
 
-    let index = mesh_data.vertices.len() as u32;
-
+    let indices = quad_indices(mesh_data.vertices.len());
     mesh_data.vertices.extend(quad);
     mesh_data.normals.extend([normal, normal, normal, normal]);
-    mesh_data
-        .indices
-        .extend([index + 2, index + 1, index, index + 3, index, index + 1]);
+    mesh_data.indices.extend(indices);
 }
 
+/// Compute both triangles before appending any vertex. All four new slots
+/// must be addressable in the output index format.
+fn quad_indices(first: usize) -> [u32; 6] {
+    assert!(
+        first <= (u32::MAX - 3) as usize,
+        "quad vertex indices exceed u32"
+    );
+    let base = first as u32;
+    [base + 2, base + 1, base, base + 3, base, base + 1]
+}
+
+/// Select the consecutive run of ones starting at a set bit below 64, preserving its original
+/// bit positions.
 #[inline(always)]
 const fn find_contiguous_bits(mask: u64, start: usize) -> u64 {
     // A full row is the maximal 64-bit run.
@@ -975,6 +1125,9 @@ const fn find_contiguous_bits(mask: u64, start: usize) -> u64 {
     ((1u64 << first_zero) - 1) << start
 }
 
+/// Tile local chunks at the requested LOD into 64-cubed grids, sampling adjacent chunks across
+/// tile faces. Mesh offsets are relative to the container’s local grid origin. Missing chunks
+/// contribute no occupancy.
 pub fn generate_greedy_mesh_arrays_stride<
     T: VoxelTrait,
     C: VoxOpsChunkLocalContainer<T> + VoxOpsConfig + VoxOpsChunkConfig,
@@ -1264,6 +1417,7 @@ pub fn chunk_generate_greedy_mesh_arrays_ext<T: VoxelTrait>(
         timings.builder_default = timing_builder_default.elapsed();
     }
 
+    /// External neighbor flags in the order accepted by the public chunk adapter.
     const EXTERNAL_PLANES: [ExternalPlane; 6] = [
         ExternalPlane::YZPos,
         ExternalPlane::YZNeg,
@@ -1318,4 +1472,22 @@ pub fn chunk_generate_greedy_mesh_arrays_ext<T: VoxelTrait>(
         #[cfg(feature = "trace_greedy_timings")]
         timings,
     );
+}
+
+/// Boundary checks for indexed geometry independent of host allocation size.
+#[cfg(test)]
+mod tests {
+    use super::quad_indices;
+
+    /// The final four slots are usable and crossing the boundary always fails.
+    #[test]
+    fn final_addressable_quad() {
+        let last = u32::MAX;
+        assert_eq!(
+            quad_indices(last as usize - 3),
+            [last - 1, last - 2, last - 3, last, last - 3, last - 2]
+        );
+        assert!(std::panic::catch_unwind(|| quad_indices(last as usize - 2)).is_err());
+        assert!(std::panic::catch_unwind(|| quad_indices(usize::MAX)).is_err());
+    }
 }

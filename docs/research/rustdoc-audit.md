@@ -48868,6 +48868,60 @@ to documented targets. Eleven derived members lack local prose.
 Review of the rest of the spatial traits, interner and tree test corpus is
 still partial.
 
+### Voxelis child addresses, projected bounds and mesh extraction
+
+Reviewed the following production files and their regression target against
+the public traversal and chunk interfaces. P6 and P35 apply to operand and
+address validity. Surface checks concern the boundary of the sampled grid.
+
+- `crates/hypervoxel/voxelis/src/utils/common.rs` covers single-level and
+  Morton addressing, dense x/z/y layout, coarse branch values and diagnostic
+  DAG occurrence counts. An optimized test on 935f032c8 sampled a coordinate
+  expression three times, yielding octant 7 for an initial x-only site, and
+  produced a child at terminal depth. The macros now borrow each input once
+  and enforce shift bounds in every profile. The low-level subtree query
+  continues to consume a path suffix. The public tree validates local sites.
+- `crates/hypervoxel/voxelis/src/spatial/aabb2d.rs` covers the closed binary32
+  rectangle and its raw corners. An inverted interval inside an ordered box
+  reported an intersection. An independent replay of the old hull on a
+  NaN-bearing lower corner produced finite corners in both operand orders.
+  Tests cover inverted x and y intervals, corner contact, empty hull operands
+  and preservation of invalid coordinates.
+- `crates/hypervoxel/voxelis/src/utils/mesh.rs` covers packed interior and
+  neighbor masks, material counts, projection order, rectangle extraction,
+  vertex winding, index width, stride assembly and optional stage timings.
+  A full-size tile with a nonzero offset previously wrote as though placed at
+  zero. Bounds now apply to the whole tile before mutation. All six outside
+  faces marked occupied previously discarded the walls around a one-cell
+  cavity. The new fixture checks both coarse and full-width grids against
+  the six expected face planes, triangle winding and inward normals.
+  The final four representable vertex indices and both forms of index
+  overflow are exercised independently of a large allocation.
+- `crates/hypervoxel/voxelis/src/world/voxchunk.rs` covers local edits,
+  chunk placement, binary32 mesh offsets, naive and greedy extraction and
+  VTM chunk records. The record reader requires resolved live handles and
+  panics on a missing root or truncated record. Full validation of external
+  VTM input remains open, including high bits in the last u32 varint group.
+- `crates/hypervoxel/voxelis/tests/traversal.rs` exercises all four exported
+  address macros, the 30 Morton bit positions, dense and point reads at two
+  resolutions, box operations, cavity walls and rejection before mask writes.
+
+Passed 128 native Voxelis tests with VTM and memory statistics, 78 without
+default features, all eight integration cases with every feature and in
+release, the release quad-index boundary and five Hypervoxel legacy adapter
+tests. The WASI integration target was blocked by Criterion's Rayon feature.
+A temporary downstream WASI executable ran the six non-panic cases from the
+same test source. The error-path assertions ran natively. All-target
+all-feature Clippy, formatting and all 18 audit-tool tests passed. Cargo
+continued to emit the existing manifest warnings. Both minimal and all-feature
+private HTML builds passed with Rustdoc warnings denied. The four production
+files have prose on all 162 named declarations and all 23 manually implemented
+trait members emitted in the all-feature private JSON. Fourteen derived
+members inherit trait semantics and lack attached prose. The function-local
+Morton bit spread, external face order and test bodies were reviewed in source.
+The exact-path inventory now lists 1,468 of 3,062 Rust paths without ledger
+references. File references alone establish no coverage percentage.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

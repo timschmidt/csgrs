@@ -1,3 +1,5 @@
+//! A positioned voxel tree, its local editing surface and chunk-level mesh extraction.
+
 #[cfg(feature = "vtm")]
 use std::io::{BufReader, Read, Write};
 
@@ -31,13 +33,20 @@ use crate::utils::mesh::GreedyTimings;
 
 use crate::{Batch, BlockId, Lod, MaxDepth, VoxInterner, VoxelTrait};
 
+/// One cubic chunk. Edits address tree-local cells. Storage and ownership of its live root
+/// depend on the accompanying voxel interner.
 pub struct VoxChunk<T: VoxelTrait> {
+    /// Fixed-depth voxel tree holding the root and the derived-data dirty flag.
     data: VoxTree<T>,
+    /// Integer chunk-grid coordinates used to compute world placement.
     position: IVec3,
+    /// Edge length in caller-supplied world units.
     chunk_size: f32,
 }
 
 impl<T: VoxelTrait> VoxChunk<T> {
+    /// Construct an empty tree at a signed chunk-grid position. The edge length is stored
+    /// verbatim. Supply a finite positive size for an ordinary oriented world-space cube.
     pub fn with_position(chunk_size: f32, max_depth: MaxDepth, x: i32, y: i32, z: i32) -> Self {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxChunk::with_position");
@@ -49,16 +58,19 @@ impl<T: VoxelTrait> VoxChunk<T> {
         }
     }
 
+    /// Move the chunk on the placement grid, preserving tree-local edits and its dirty flag.
     pub fn set_position(&mut self, x: i32, y: i32, z: i32) {
         self.position = IVec3::new(x, y, z);
     }
 
+    /// Borrow the current interner handle by value without adding a reference.
     pub fn get_root_id(&self) -> BlockId {
         self.data.get_root_id()
     }
 }
 
 impl<T: VoxelTrait> VoxOpsRead<T> for VoxChunk<T> {
+    /// Read a finest-level cell from the associated interner. Out-of-frame local coordinates panic.
     #[inline(always)]
     fn get(&self, interner: &VoxInterner<T>, position: IVec3) -> Option<T> {
         self.data.get(interner, position)
@@ -66,6 +78,8 @@ impl<T: VoxelTrait> VoxOpsRead<T> for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsWrite<T> for VoxChunk<T> {
+    /// Write or clear one finest-level cell and report a change to the root. Out-of-frame
+    /// coordinates panic.
     #[inline(always)]
     fn set(&mut self, interner: &mut VoxInterner<T>, position: IVec3, voxel: T) -> bool {
         self.data.set(interner, position, voxel)
@@ -73,11 +87,13 @@ impl<T: VoxelTrait> VoxOpsWrite<T> for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsBulkWrite<T> for VoxChunk<T> {
+    /// Replace the chunk with one uniform material, clearing it for the default value.
     #[inline(always)]
     fn fill(&mut self, interner: &mut VoxInterner<T>, value: T) {
         self.data.fill(interner, value)
     }
 
+    /// Release the root held by the tree and leave the chunk empty.
     #[inline(always)]
     fn clear(&mut self, interner: &mut VoxInterner<T>) {
         self.data.clear(interner)
@@ -85,11 +101,14 @@ impl<T: VoxelTrait> VoxOpsBulkWrite<T> for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsBatch<T> for VoxChunk<T> {
+    /// Create an empty buffered edit at the finest tree depth.
     #[inline(always)]
     fn create_batch(&self) -> Batch<T> {
         self.data.create_batch()
     }
 
+    /// Apply the batch fill and patches and report a root change. The batch and tree depths
+    /// must match.
     #[inline(always)]
     fn apply_batch(&mut self, interner: &mut VoxInterner<T>, batch: &Batch<T>) -> bool {
         self.data.apply_batch(interner, batch)
@@ -97,11 +116,13 @@ impl<T: VoxelTrait> VoxOpsBatch<T> for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsConfig for VoxChunk<T> {
+    /// Subtract the LOD from the finest tree depth, saturating at zero.
     #[inline(always)]
     fn max_depth(&self, lod: Lod) -> MaxDepth {
         self.data.max_depth(lod)
     }
 
+    /// Return the power-of-two cell count along one edge at this LOD.
     #[inline(always)]
     fn voxels_per_axis(&self, lod: Lod) -> u32 {
         self.data.voxels_per_axis(lod)
@@ -109,11 +130,13 @@ impl<T: VoxelTrait> VoxOpsConfig for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsState for VoxChunk<T> {
+    /// Test for the canonical empty root.
     #[inline(always)]
     fn is_empty(&self) -> bool {
         self.data.is_empty()
     }
 
+    /// Test for a uniform occupied leaf root.
     #[inline(always)]
     fn is_leaf(&self) -> bool {
         self.data.is_leaf()
@@ -121,16 +144,19 @@ impl<T: VoxelTrait> VoxOpsState for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsDirty for VoxChunk<T> {
+    /// Read the tree’s pending derived-data flag.
     #[inline(always)]
     fn is_dirty(&self) -> bool {
         self.data.is_dirty()
     }
 
+    /// Mark derived data as needing regeneration.
     #[inline(always)]
     fn mark_dirty(&mut self) {
         self.data.mark_dirty();
     }
 
+    /// Acknowledge regeneration by clearing the tree’s dirty flag.
     #[inline(always)]
     fn clear_dirty(&mut self) {
         self.data.clear_dirty()
@@ -138,16 +164,19 @@ impl<T: VoxelTrait> VoxOpsDirty for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsChunkConfig for VoxChunk<T> {
+    /// Return one chunk along each axis.
     #[inline(always)]
     fn chunk_dimensions(&self) -> UVec3 {
         UVec3::splat(1)
     }
 
+    /// Return the stored world-space edge length.
     #[inline(always)]
     fn chunk_size(&self) -> f32 {
         self.chunk_size
     }
 
+    /// Divide the chunk edge length by the number of cells at this LOD.
     #[inline(always)]
     fn voxel_size(&self, lod: Lod) -> f32 {
         self.chunk_size / self.data.voxels_per_axis(lod) as f32
@@ -155,22 +184,26 @@ impl<T: VoxelTrait> VoxOpsChunkConfig for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsSpatial3D for VoxChunk<T> {
+    /// Return the signed placement in chunk-grid units.
     #[inline(always)]
     fn position_3d(&self) -> IVec3 {
         self.position
     }
 
+    /// Convert the grid position to binary32 and multiply by the edge length.
     #[inline(always)]
     fn world_position_3d(&self) -> Vec3 {
         self.position.as_vec3() * Vec3::splat(self.chunk_size)
     }
 
+    /// Offset the world origin by half the edge length in each coordinate.
     #[inline(always)]
     fn world_center_position_3d(&self) -> Vec3 {
         let half_size = self.chunk_size / 2.0;
         self.world_position_3d() + Vec3::splat(half_size)
     }
 
+    /// Repeat the stored edge length along all three axes.
     #[inline(always)]
     fn world_size_3d(&self) -> Vec3 {
         Vec3::splat(self.chunk_size)
@@ -178,6 +211,9 @@ impl<T: VoxelTrait> VoxOpsSpatial3D for VoxChunk<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsMesh<T> for VoxChunk<T> {
+    /// Append exposed faces at the supplied world offset, treating space outside the chunk as
+    /// empty. A uniform root emits six quads. Branches materialize a dense grid at the
+    /// requested LOD.
     fn generate_naive_mesh_arrays(
         &self,
         interner: &VoxInterner<T>,
@@ -365,6 +401,8 @@ impl<T: VoxelTrait> VoxOpsMesh<T> for VoxChunk<T> {
         }
     }
 
+    /// Append material-grouped greedy quads at the supplied offset using occupancy at the
+    /// requested LOD and empty exterior neighbors.
     fn generate_greedy_mesh_arrays(
         &self,
         interner: &VoxInterner<T>,
@@ -408,6 +446,8 @@ impl<T: VoxelTrait> VoxOpsMesh<T> for VoxChunk<T> {
     }
 }
 
+/// Append the chunk marker, three big-endian grid coordinates and a variable-length remapped
+/// root slot. The caller supplies the slot map for this interner. A missing mapping panics.
 #[cfg(feature = "vtm")]
 pub fn serialize_chunk<T: VoxelTrait>(
     chunk: &VoxChunk<T>,
@@ -434,6 +474,9 @@ pub fn serialize_chunk<T: VoxelTrait>(
     writer.write_all(&new_id_bytes).unwrap();
 }
 
+/// Read one chunk record from the stream, resolving its root in the supplied branch table first
+/// and then the leaf table. The caller supplies live handles, depth and world size. Truncation,
+/// a wrong marker or an unresolved root panics.
 #[cfg(feature = "vtm")]
 pub fn deserialize_chunk<T: VoxelTrait>(
     interner: &mut VoxInterner<T>,

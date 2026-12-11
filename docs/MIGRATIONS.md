@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis addressing, bounds and surface extraction (2026-12-11)
+
+Child-index macros evaluate each coordinate and depth expression once.
+Call them only when a child level exists and its coordinate bit fits in a
+native word. Terminal and reversed levels and oversized shifts panic in
+optimized builds too. Morton paths still interleave the low ten bits per axis.
+
+An inverted axis of a Voxelis `Aabb2d` describes an empty box. It cannot
+intersect another box or enlarge a valid hull. Zero-width intervals still
+include their endpoints. A hull operation propagates the first NaN-bearing
+operand, so invalid bounds remain visible to the caller.
+
+Place each occupancy tile entirely within the 64-cell grid or exterior
+face. A misplaced tile now panics before writing. Six occupied neighbors
+suppress the outside faces while preserving walls around internal voids.
+Meshes with these cavities gain the missing triangles. An appended quad
+must fit all four vertex indices in `u32`.
+
 ## Voxelis batched edits and sphere fixtures (2026-12-11)
 
 Create batches at the destination tree's depth. Out-of-frame local writes
