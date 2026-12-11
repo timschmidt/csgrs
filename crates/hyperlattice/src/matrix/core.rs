@@ -181,13 +181,43 @@ fn matrix_entry_mask_value<const N: usize>(mask: u16, row: usize, column: usize)
 
 /// Counts only the low `N` known-zero bits of a row or column mask.
 ///
-/// Higher bits are ignored. The shift requires `N < 8` (current matrix callers
-/// use three or four); the debug assertion alone also admits eight and does not
-/// enforce this complete precondition. Dimension zero counts no bits.
+/// Width zero counts no bits and width eight counts the whole byte. The
+/// compile-time bound keeps the low-coordinate mask representable in a byte;
+/// higher bits supplied by the caller are ignored.
 #[inline]
 fn matrix_lane_known_zero_count<const N: usize>(mask: u8) -> u32 {
-    debug_assert!(N <= u8::BITS as usize);
-    (mask & ((1_u8 << N) - 1)).count_ones()
+    let lanes = const {
+        assert!(N <= u8::BITS as usize);
+        crate::kernels::coordinate_mask::<N>().expect("byte width fits the coordinate mask") as u8
+    };
+    (mask & lanes).count_ones()
+}
+
+/// Compare all byte masks at every admitted width with an independent
+/// per-position count, including the empty and full-width lanes.
+#[test]
+fn matrix_lane_zero_facts_cover_the_full_mask_width() {
+    /// Use individual bit tests to predict the zero count and both schedule predicates.
+    fn check<const N: usize>() {
+        for mask in u8::MIN..=u8::MAX {
+            let count = (0..N).filter(|bit| mask & (1 << bit) != 0).count() as u32;
+            assert_eq!(matrix_lane_known_zero_count::<N>(mask), count);
+            assert_eq!(matrix_lane_is_known_zero::<N>(mask), count == N as u32);
+            assert_eq!(
+                matrix_lane_has_sparse_support::<N>(mask),
+                N as u32 - count <= 1
+            );
+        }
+    }
+    check::<0>();
+    check::<1>();
+    check::<2>();
+    check::<3>();
+    check::<4>();
+    check::<5>();
+    check::<6>();
+    check::<7>();
+    check::<8>();
 }
 
 /// Tests whether at most one lane entry lacks a retained zero fact.

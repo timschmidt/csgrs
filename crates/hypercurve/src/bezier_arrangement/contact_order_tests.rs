@@ -173,3 +173,165 @@ fn fifth_order_departure_at_forward_and_reversed_selected_cuts() {
         }
     }
 }
+
+/// Permute a unique ray and a coincident pair. The north ray is in the
+/// first angular half and the south ray in the second for an eastward
+/// incoming edge. Within a shared eastward ray the straight departure
+/// precedes the positive quartic counterclockwise, and follows it for a
+/// filled-left face. An earliest coincident pair has no unique successor.
+#[test]
+fn only_ties_at_the_earliest_turn_block_the_walk() {
+    let segment = |a, b, c| BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(a, b, c));
+    let incoming = segment(pt!(-2, 0), pt!(-1, 0), pt!(0, 0));
+    let north = segment(pt!(0, 0), pt!(0, 1), pt!(0, 2));
+    let south = segment(pt!(0, 0), pt!(0, -1), pt!(0, -2));
+    let straight = monomial(2, 0);
+    let quartic = monomial(4, 1);
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (unique, repeated, ccw_unique, filled_unique) in [
+            (&north, &south, true, true),
+            (&south, &north, false, false),
+            (&straight, &quartic, true, false),
+            (&quartic, &straight, false, true),
+        ] {
+            for unique_index in 1..=3 {
+                let mut fragments = vec![edge(0, incoming.clone())];
+                for index in 1..=3 {
+                    let curve = if index == unique_index {
+                        unique
+                    } else {
+                        repeated
+                    };
+                    fragments.push(edge(index, curve.clone()));
+                }
+                let graph = BezierArrangementGraph2::from_certified_fragments(fragments);
+                for (filled_left, unique_wins) in [(false, ccw_unique), (true, filled_unique)] {
+                    let walk =
+                        graph.traverse_retained_with_successor_rule(&[], filled_left, &policy);
+                    if unique_wins {
+                        assert!(
+                            matches!(walk,Classification::Decided(ref walk) if walk.chains()[0].fragment_indices()==[0,unique_index]),
+                            "expected edge {unique_index}, filled-left {filled_left}, got {walk:?}"
+                        );
+                    } else {
+                        assert!(
+                            matches!(walk, Classification::Uncertain(UncertaintyReason::Boundary)),
+                            "expected an unresolved earliest pair, got {walk:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A proof of A < B < C suffices even when A and C cannot be compared
+/// directly. Exercise every enumeration, including orders that discard B
+/// before its comparison with C is needed.
+#[test]
+fn incomparable_contact_pair_can_be_ordered_through_a_third_peer() {
+    for ranks in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let result = successor::unique_earliest(3, |a, b| match (ranks[a], ranks[b]) {
+            (0, 2) | (2, 0) => Classification::Uncertain(UncertaintyReason::RealSign),
+            (a, b) if a < b => Classification::Decided(TurnOrdering::FirstBeforeSecond),
+            _ => Classification::Decided(TurnOrdering::SecondBeforeFirst),
+        });
+        assert_eq!(
+            result,
+            Classification::Decided(ranks.iter().position(|rank| *rank == 0).unwrap())
+        );
+    }
+}
+
+/// Keep an unresolved sign between two minimal contacts. A work or storage
+/// refusal during the search for a third-branch witness ends the attempt.
+#[test]
+fn incomplete_contact_order_preserves_the_blocker_at_the_minimum() {
+    for reason in [
+        UncertaintyReason::RealSign,
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        let result = successor::unique_earliest(3, |a, b| match (a, b) {
+            (0, 1) | (1, 0) => Classification::Uncertain(UncertaintyReason::RealSign),
+            _ if reason.is_resource_failure() => Classification::Uncertain(reason),
+            (2, _) => Classification::Decided(TurnOrdering::SecondBeforeFirst),
+            _ => Classification::Decided(TurnOrdering::FirstBeforeSecond),
+        });
+        assert_eq!(result, Classification::Uncertain(reason));
+    }
+}
+
+/// Two southbound directions differ by a symbolic zero that strict predicates
+/// can leave unresolved. Both are nevertheless after the northbound ray, and
+/// topology labels keep unrelated endpoint comparisons out of the witness.
+#[test]
+fn undecided_direction_among_later_peers_admits_the_unique_successor() {
+    let zero = crate::test_support::terminally_unresolved_zero();
+    let incoming = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+        pt!(-2, 0),
+        pt!(-1, 0),
+        pt!(0, 0),
+    ));
+    let branches = [(Real::zero(), -1), (zero, -1), (Real::zero(), 1)];
+    let mut fragments = vec![edge(0, incoming).with_topology_vertices(Some(0), Some(1))];
+    for (i, (dx, dy)) in branches.into_iter().enumerate() {
+        let branch = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+            pt!(0, 0),
+            Point2::new(dx.clone(), Real::from(dy)),
+            Point2::new(dx * Real::from(2), Real::from(2 * dy)),
+        ));
+        fragments.push(edge(i + 1, branch).with_topology_vertices(Some(1), Some(i + 2)));
+    }
+    let graph = BezierArrangementGraph2::from_certified_fragments(fragments);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for filled_left in [false, true] {
+            let walk = graph.traverse_retained_with_successor_rule(&[], filled_left, &policy);
+            assert!(
+                matches!(walk,Classification::Decided(ref walk) if walk.chains()[0].fragment_indices()==[0,3]),
+                "north must precede both southern candidates: {walk:?}"
+            );
+        }
+    }
+}
+
+/// Check the walk's own classification inside a denied scope, then retry
+/// the same regular three-way junction after the refusal has gone out of scope.
+#[test]
+fn exhausted_work_cannot_publish_a_branch_then_poison_its_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let incoming = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+        pt!(-2, 0),
+        pt!(-1, 0),
+        pt!(0, 0),
+    ));
+    let graph = BezierArrangementGraph2::from_certified_fragments(vec![
+        edge(0, incoming),
+        edge(1, monomial(4, 1)),
+        edge(2, monomial(4, 1)),
+        edge(3, monomial(2, 0)),
+    ]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let walk = || graph.traverse_retained_with_tangent_order(&policy);
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                walk(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert!(denied.result.is_err());
+        let retry = with_budget(WorkBudget::UNLIMITED, walk).result.unwrap();
+        assert!(
+            matches!(retry,Classification::Decided(ref walk) if walk.chains()[0].fragment_indices()==[0,3])
+        );
+    }
+}

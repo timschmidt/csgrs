@@ -1223,6 +1223,7 @@ fn retained_tangent_adjacency(
 }
 
 mod contact_order;
+mod successor;
 
 #[cfg(test)]
 mod endpoint_jet_tests;
@@ -2114,7 +2115,7 @@ fn follow_retained_tangent_ordered_chain(
         used[current] = true;
         indices.push(current);
 
-        let next = decided!(choose_retained_tangent_successor(
+        let next = decided!(successor::choose(
             current,
             &outgoing[current],
             endpoints,
@@ -2144,99 +2145,6 @@ fn follow_retained_tangent_ordered_chain(
     }
 
     Classification::Uncertain(UncertaintyReason::Boundary)
-}
-
-/// Accept a sole candidate or an adjacent certified successor directly. At an uncovered branch
-/// compare outgoing turns and break directional ties with higher derivatives. An unresolved tie
-/// yields Boundary.
-fn choose_retained_tangent_successor(
-    current: usize,
-    candidates: &[usize],
-    endpoints: &[RetainedEndpointData],
-    fragments: &[BezierArrangementFragment2],
-    certified_successor: Option<usize>,
-    filled_left_faces: bool,
-    policy: &CurveContext,
-) -> Classification<Option<usize>> {
-    if candidates.is_empty() {
-        return Classification::Decided(None);
-    }
-    if candidates.len() == 1 {
-        return Classification::Decided(Some(candidates[0]));
-    }
-    if let Some(successor) = certified_successor
-        && candidates.contains(&successor)
-    {
-        return Classification::Decided(Some(successor));
-    }
-
-    let base = match retained_algebraic_derivative(
-        endpoints[current].end_tangent.as_ref(),
-        endpoints[current].end_derivative_source.as_ref(),
-        1,
-        policy,
-    ) {
-        Classification::Decided(Some(tangent)) => tangent,
-        Classification::Decided(None) => {
-            return Classification::Uncertain(UncertaintyReason::Boundary);
-        }
-        Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-    };
-    let mut best = candidates[0];
-
-    for candidate in candidates.iter().copied().skip(1) {
-        let first = match retained_algebraic_derivative(
-            endpoints[candidate].start_tangent.as_ref(),
-            endpoints[candidate].start_derivative_source.as_ref(),
-            1,
-            policy,
-        ) {
-            Classification::Decided(Some(tangent)) => tangent,
-            Classification::Decided(None) => {
-                return Classification::Uncertain(UncertaintyReason::Boundary);
-            }
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        };
-        let second = match retained_algebraic_derivative(
-            endpoints[best].start_tangent.as_ref(),
-            endpoints[best].start_derivative_source.as_ref(),
-            1,
-            policy,
-        ) {
-            Classification::Decided(Some(tangent)) => tangent,
-            Classification::Decided(None) => {
-                return Classification::Uncertain(UncertaintyReason::Boundary);
-            }
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        };
-        match compare_retained_turn_from_base(&base, &first, &second, filled_left_faces, policy) {
-            Classification::Decided(TurnOrdering::FirstBeforeSecond) => best = candidate,
-            Classification::Decided(TurnOrdering::SecondBeforeFirst) => {}
-            Classification::Decided(TurnOrdering::SameDirection) => {
-                let branch = |i: usize, tangent| contact_order::Branch {
-                    endpoint: &endpoints[i],
-                    tangent,
-                    fragment: fragments[i].fragment(),
-                };
-                match contact_order::compare(
-                    &base,
-                    branch(candidate, &first),
-                    branch(best, &second),
-                    filled_left_faces,
-                    policy,
-                ) {
-                    Classification::Decided(TurnOrdering::FirstBeforeSecond) => best = candidate,
-                    Classification::Decided(TurnOrdering::SecondBeforeFirst) => {}
-                    Classification::Decided(TurnOrdering::SameDirection) => {
-                        return Classification::Uncertain(UncertaintyReason::Boundary);
-                    }
-                    Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-                }
-            }
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
-    }
-    Classification::Decided(Some(best))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

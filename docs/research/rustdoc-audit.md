@@ -7762,15 +7762,15 @@ remain open; this batch does not establish benchmark or mathematical completenes
 Reviewed every line of these seven files at baseline `d4522357c`, including
 private helpers, test bodies, attributes, fields, and local constants:
 
-| File under `crates/hyperlattice/` | Baseline lines | Current lines |
+| Repository path | Baseline lines | Current lines |
 | --- | ---: | ---: |
-| `src/projective.rs` | 559 | 690 |
-| `src/scalar.rs` | 64 | 91 |
-| `src/error.rs` | 18 | 26 |
-| `src/trace.rs` | 13 | 23 |
-| `src/aabb.rs` | 30 | 37 |
-| `tests/common/mod.rs` | 27 | 40 |
-| `tests/scalar.rs` | 264 | 298 |
+| `crates/hyperlattice/src/projective.rs` | 559 | 690 |
+| `crates/hyperlattice/src/scalar.rs` | 64 | 91 |
+| `crates/hyperlattice/src/error.rs` | 18 | 26 |
+| `crates/hyperlattice/src/trace.rs` | 13 | 23 |
+| `crates/hyperlattice/src/aabb.rs` | 30 | 37 |
+| `crates/hyperlattice/tests/common/mod.rs` | 27 | 40 |
+| `crates/hyperlattice/tests/scalar.rs` | 264 | 298 |
 
 Owning layer: Hyperlattice coordinate carriers, fixed-dimensional construction
 formulas, scalar-domain guards, native result aliases, and trace forwarding.
@@ -8120,14 +8120,14 @@ Reviewed every line of the following Rust files at `4582c67ca`, including input
 fields, manual/derived generators, complete callbacks, discarded operations,
 assertions, helpers, and existing explanatory comments:
 
-| File under `crates/hyperlattice/` | Baseline lines | Current lines |
+| Repository path | Baseline lines | Current lines |
 | --- | ---: | ---: |
-| `src/arbitrary_impls.rs` | 103 | 143 |
-| `fuzz/fuzz_targets/scalar_ops.rs` | 205 | 241 |
-| `fuzz/fuzz_targets/complex_ops.rs` | 193 | 213 |
-| `fuzz/fuzz_targets/vector_ops.rs` | 225 | 249 |
-| `fuzz/fuzz_targets/matrix_ops.rs` | 462 | 497 |
-| `fuzz/fuzz_targets/hyperreal_representations.rs` | 275 | 324 |
+| `crates/hyperlattice/src/arbitrary_impls.rs` | 103 | 143 |
+| `crates/hyperlattice/fuzz/fuzz_targets/scalar_ops.rs` | 205 | 241 |
+| `crates/hyperlattice/fuzz/fuzz_targets/complex_ops.rs` | 193 | 213 |
+| `crates/hyperlattice/fuzz/fuzz_targets/vector_ops.rs` | 225 | 249 |
+| `crates/hyperlattice/fuzz/fuzz_targets/matrix_ops.rs` | 462 | 497 |
+| `crates/hyperlattice/fuzz/fuzz_targets/hyperreal_representations.rs` | 275 | 324 |
 
 Also read the complete fuzz Cargo manifest (48 lines), README (41), run guide (6),
 and .gitignore (6). Manifest and ignore rules remain unchanged. Rewrote the README
@@ -8359,14 +8359,14 @@ to their individual review records; most of the wider repository remains open.
 
 ## Hyperlattice quick start and stored benchmark report (26 November 2026)
 
-Reviewed every line at `c749b8f4a` of these files under `crates/hyperlattice/`:
+Reviewed every line of these files at `c749b8f4a`:
 
 | File | Baseline lines | Current lines |
 | --- | ---: | ---: |
-| `examples/readme_quickstart.rs` | 16 | 29 |
-| `examples/write_benchmarks_md.rs` | 15 | 29 |
-| `tests/readme.rs` | 41 | 56 |
-| `benches/support/benchmark_report.rs` | 473 | 635 |
+| `crates/hyperlattice/examples/readme_quickstart.rs` | 16 | 29 |
+| `crates/hyperlattice/examples/write_benchmarks_md.rs` | 15 | 29 |
+| `crates/hyperlattice/tests/readme.rs` | 41 | 56 |
+| `crates/hyperlattice/benches/support/benchmark_report.rs` | 473 | 635 |
 
 Added all missing module/declaration/field Rustdoc: 41 authored declarations
 including test modules/functions, 17 fields, and four module introductions.
@@ -8622,8 +8622,8 @@ and most of the wider repository, still require their own review records.
 ## Hyperlattice complex arithmetic core and diagnostic tests (27 November 2026)
 
 Whole-file review at `350f5452d` covered `crates/hyperlattice/src/complex.rs`
-(563 → 709 lines), `tests/complex.rs` (89 → 101), and
-`tests/diagnostic_display.rs` (89 → 102), with test paths relative to the crate.
+(563 → 709 lines), `crates/hyperlattice/tests/complex.rs` (89 → 101), and
+`crates/hyperlattice/tests/diagnostic_display.rs` (89 → 102).
 Documented all 66 core declarations, including module declarations, private helpers,
 operator methods and associated output types, plus both public component fields.
 Documented seven declarations in the arithmetic test file and three in the display
@@ -8739,9 +8739,9 @@ benchmarks/support material, and most of the wider repository remain open.
 ## Hyperlattice complex atanh and reference qualifications (27 November 2026)
 
 Whole-file review at `3ce14924b` covered `crates/hyperlattice/src/complex/elementary.rs`
-(61 → 81 lines), `tests/complex_atanh.rs` (279 → 332), and
-`tests/support/complex_atanh_oracle.rs` (227 → 300), with test paths relative to
-Hyperlattice. Documented the public operation and module role, all 16 test-file
+(61 → 81 lines), `crates/hyperlattice/tests/complex_atanh.rs` (279 → 332), and
+`crates/hyperlattice/tests/support/complex_atanh_oracle.rs` (227 → 300).
+Documented the public operation and module role, all 16 test-file
 declarations (including ten tests, three helpers, and three imported modules),
 and all 21 oracle declarations, two named fields, and two tuple fields. The
 oracle's three impl blocks for Interval share mathematical authority; no helper,
@@ -8872,15 +8872,15 @@ open; declarations counted here do not establish overall 100% coverage.
 
 Whole-file review at `86a8dcffa` covered these Hyperlattice files:
 
-| File relative to crates/hyperlattice | Original → documented lines | Declarations |
+| Repository path | Original → documented lines | Declarations |
 | --- | ---: | ---: |
-| src/complex/jacobi.rs | 161 → 210 | 4, plus five fields |
-| tests/complex_jacobi.rs | 370 → 424 | 20 |
-| tests/jacobi_epsilon.rs | 287 → 323 | 16 |
-| tests/support/complex_jacobi_oracle.rs | 223 → 268 | 14, plus two fields |
-| benches/complex_jacobi.rs | 70 → 88 | 3 |
-| benches/jacobi_epsilon.rs | 69 → 87 | 3 |
-| benches/complex_atanh.rs | 72 → 90 | 3 |
+| `crates/hyperlattice/src/complex/jacobi.rs` | 161 → 210 | 4, plus five fields |
+| `crates/hyperlattice/tests/complex_jacobi.rs` | 370 → 424 | 20 |
+| `crates/hyperlattice/tests/jacobi_epsilon.rs` | 287 → 323 | 16 |
+| `crates/hyperlattice/tests/support/complex_jacobi_oracle.rs` | 223 → 268 | 14, plus two fields |
+| `crates/hyperlattice/benches/complex_jacobi.rs` | 70 → 88 | 3 |
+| `crates/hyperlattice/benches/jacobi_epsilon.rs` | 69 → 87 | 3 |
+| `crates/hyperlattice/benches/complex_atanh.rs` | 72 → 90 | 3 |
 
 All seven files were read in full, including the existing assertion bodies and
 benchmark timing/validation loops. Every authored item in this slice now has
@@ -9061,8 +9061,8 @@ and most of the wider repository still require audit.
 ## Hyperlattice vectors, shared-scale facts and ownership tests (27 November 2026)
 
 Whole-file review at `e5779844d` covered `crates/hyperlattice/src/vector.rs`
-(2190 → 2458 lines), `tests/vector.rs` (678 → 715), and
-`tests/borrowed_ops.rs` (62 → 73), with test paths relative to Hyperlattice.
+(2190 → 2458 lines), `crates/hyperlattice/tests/vector.rs` (678 → 715), and
+`crates/hyperlattice/tests/borrowed_ops.rs` (62 → 73).
 All source lines, branches, macro arms and existing assertions were read. The
 vector file now documents all 196 named declarations, 40 fields (including three
 tuple fields), nine variants and its module. Counts include the authored macro
@@ -9243,8 +9243,12 @@ Coverage in this batch:
   fields), 19 variants and its module introduction documented. Full-text checks
   found all 155 documentation groups in private HTML. These counts do not cover
   the remaining core file, whose original total was 10604 lines.
-- Read all of `src/matrix/mod.rs` and the six navigation-only siblings `types.rs`,
-  `batch.rs`, `determinant.rs`, `inverse.rs`, `ops.rs`, and `transform.rs`. Added
+- Read all of `crates/hyperlattice/src/matrix/mod.rs` and the six navigation-only
+  siblings `crates/hyperlattice/src/matrix/types.rs`,
+  `crates/hyperlattice/src/matrix/batch.rs`,
+  `crates/hyperlattice/src/matrix/determinant.rs`,
+  `crates/hyperlattice/src/matrix/inverse.rs`, `crates/hyperlattice/src/matrix/ops.rs`,
+  and `crates/hyperlattice/src/matrix/transform.rs`. Added
   documentation for all seven module declarations and made module links absolute.
   Adding outer module comments initially changed inner-doc link resolution;
   warnings-as-errors caught the broken links, and the final build passes. These
@@ -11000,7 +11004,7 @@ core.rs line 12441. Remaining Matrix4 methods and tests still require audit.
 
 Scope and acceptance witness:
 
-- Continued from `ec6469e4c`, reading the final 200 lines of matrix/core.rs
+- Continued from `ec6469e4c`, reading the final 200 lines of `crates/hyperlattice/src/matrix/core.rs`
   (original 12441–12640), from transform_vec4_point through the private layout
   regression. That tail now spans 308 lines. Revised fourteen public method
   contracts and documented the private test module, test and local budget constant.
@@ -11116,7 +11120,7 @@ remaining Hyperlattice modules and repository files; the complete audit is open.
 Scope and acceptance witness:
 
 - Read all 910 original lines of
-  crates/hyperlattice/tests/matrix_api_surface_coverage.rs on `5ea7a9c24`,
+  `crates/hyperlattice/tests/matrix_api_surface_coverage.rs` on `5ea7a9c24`,
   including every fixture, macro invocation, assertion, discarded Result and
   local closure. The file is now 1036 lines. Added 24 Rustdoc groups: file
   overview, shared-fixture module declaration, fifteen private fixture helpers,
@@ -11202,14 +11206,14 @@ Scope and acceptance witness:
   helpers, strategy closures, macro-generated tests and all assertions.
   Original/current line counts are:
 
-  | File in crates/hyperlattice/tests | Before | After |
+  | Repository path | Before | After |
   | --- | ---: | ---: |
-  | adversarial_matrix_invariants.rs | 139 | 175 |
-  | adversarial_borrowed_owned.rs | 121 | 149 |
-  | adversarial_constraint_props.rs | 80 | 108 |
-  | adversarial_props.rs | 182 | 229 |
-  | adversarial_regressions.rs | 130 | 162 |
-  | adversarial_scalar_semantics.rs | 177 | 218 |
+  | `crates/hyperlattice/tests/adversarial_matrix_invariants.rs` | 139 | 175 |
+  | `crates/hyperlattice/tests/adversarial_borrowed_owned.rs` | 121 | 149 |
+  | `crates/hyperlattice/tests/adversarial_constraint_props.rs` | 80 | 108 |
+  | `crates/hyperlattice/tests/adversarial_props.rs` | 182 | 229 |
+  | `crates/hyperlattice/tests/adversarial_regressions.rs` | 130 | 162 |
+  | `crates/hyperlattice/tests/adversarial_scalar_semantics.rs` | 177 | 218 |
 
 - Added 64 Rustdoc groups across those 829 original lines: six file overviews,
   five common-module declarations, fifteen private helpers and 38 ordinary or
@@ -11305,11 +11309,11 @@ Reviewed every line of these three integration-test files on `d64c94664`,
 including private helpers, the recipe record and fields, feature gates, local
 helper, fixtures and assertions:
 
-| File under `crates/hyperlattice/tests/` | Baseline lines | Current lines |
+| Repository path | Baseline lines | Current lines |
 | --- | ---: | ---: |
-| `geometric.rs` | 123 | 163 |
-| `real_representations.rs` | 540 | 612 |
-| `interval_surface.rs` | 142 | 175 |
+| `crates/hyperlattice/tests/geometric.rs` | 123 | 163 |
+| `crates/hyperlattice/tests/real_representations.rs` | 540 | 612 |
+| `crates/hyperlattice/tests/interval_surface.rs` | 142 | 175 |
 
 Owning layer: Hyperlattice regression examples and representation/companion-type
 integration tests. Relevant contracts are P1–P6 and P17–P19: exact values,
@@ -11955,7 +11959,7 @@ audit and earlier generated Criterion documentation gaps remain open.
 ## Hyperlattice mathbench driver and dispatch collector (2026-11-27)
 
 Read every baseline line of `crates/hyperlattice/benches/mathbench.rs` (130 → 199)
-and `benches/mathbench/dispatch_trace.rs` (420 → 549) on `c7008dd99`. Owner: benchmark
+and `crates/hyperlattice/benches/mathbench/dispatch_trace.rs` (420 → 549) on `c7008dd99`. Owner: benchmark
 mode selection, engine initialization, diagnostic sampling and report aggregation.
 Relevant contracts are P3/P4/P5/P6 and P36/P37: scope/caches, truthful cost evidence,
 typed-versus-panicking outcomes and declared resource limits. The domain comprises
@@ -12061,7 +12065,7 @@ The repository audit and previously recorded generated-item gaps remain open.
 ## Hyperlattice mathbench fixtures and representation recipes (2026-11-27)
 
 Read all original lines of `crates/hyperlattice/benches/mathbench/fixtures.rs`
-(1,031 → 1,216) and `representation_ops.rs` (101 → 150) on `647ad1754`. Owner:
+(1,031 → 1,216) and `crates/hyperlattice/benches/mathbench/representation_ops.rs` (101 → 150) on `647ad1754`. Owner:
 benchmark input construction, scalar adapters, case rotation and the combined
 representation workload. Relevant contracts are P1/P2/P3/P6 and P36/P37: distinguish
 authored decimal values, binary imports and symbolic recipes, preserve failure and
@@ -13385,7 +13389,7 @@ repository files and previously recorded generated-item gaps remain open.
 ## Hyperlattice benchmark parity inventory and README qualifications (2026-11-27)
 
 Target revision: `8171a991963d33fddaf8c49559fcc3bbcce402bd` on `rustdoc`.
-Whole-file read and semantic review: tests/gmp_benchmark_coverage.rs, all 89
+Whole-file read and semantic review: `crates/hyperlattice/tests/gmp_benchmark_coverage.rs`, all 89
 original lines (now 128), including both scanners and all three sets of assertions.
 Owning layer is benchmark test support; relevant contracts are P36's matched
 completed-work evidence and P37's precise coverage claims. Input domain is raw
@@ -50090,6 +50094,83 @@ preserved descriptions on all four contact-order helpers and tests and all
 21 authored PR 59 aliases, helpers and tests. The index contains 3,147
 Rust paths, of which 1,388 still lack an exact ledger reference.
 
+### Unique arrangement successors and full-width matrix lane masks
+
+On `416092f9d` a branch with an eastward incoming edge and three outgoing
+edges returned `Uncertain(Boundary)` when the two coincident southbound
+edges came before the northbound edge in the input. The northbound edge
+is the unique first-half candidate under either traversal rule.
+A second fixture gave the two southern tangents a horizontal difference
+equal to a symbolic zero. Ordering the southern pair alone under strict
+policy returned `Uncertain(RealSign)`. Their order is immaterial to the
+northbound choice.
+
+Reviewed the complete successor selection in
+`crates/hypercurve/src/bezier_arrangement/successor.rs`, its call from
+`crates/hypercurve/src/bezier_arrangement.rs` and the additional regression
+cases in `crates/hypercurve/src/bezier_arrangement/contact_order_tests.rs`.
+P6, P8, P19 and P37 apply to regular outgoing germs, their selected
+parameters and the graph index consumed by subsequent boundary walks.
+A supplied adjacent successor retains precedence. For uncovered branches
+the selector first compares directions, retaining peers on the earliest
+known ray for higher-order comparison. A strict predecessor excludes a
+candidate even if another comparison involving it remains unresolved.
+In a finite acyclic strict order, one remaining candidate without a
+predecessor is sufficient to certify the unique minimum by transitivity.
+An unresolved minimum keeps its blocker. A work or storage refusal stops
+the search. The ordinary direction scan is linear in the number of
+outgoing edges and stores at most that many peers. Finding witnesses
+among incomparable branches can take quadratic pair comparisons. These
+counts exclude the cost of each exact predicate.
+
+Reviewed every alias, helper and test in
+`crates/hypercurve/tests/hypercurve_geo_regressions.rs`. Strict segment
+fixtures now replay each contact on both finite operands at the returned
+exact parameters, including both ends of a collinear overlap. Point
+contact kind is checked against endpoint incidence. The JTS-derived
+display-coordinate tolerances remain alongside those exact checks.
+Region construction, Booleans and membership probes assert the strict
+certainty receipt. The Geo polygon comparisons use off-boundary samples
+and do not establish equality of the complete filled sets.
+
+Reconciled 51 historical Hyperlattice source references with their
+repository paths in their original review records. Comparing Git blobs
+with the documented revisions found 46 byte-identical files. The five
+changed files are accounted for separately. The two benchmark report
+entry points now delegate to the shared Perf Atlas catalog writer.
+The adversarial regression target added complete-width and oversized
+shared-scale packet coverage in `11d54e480`. The carrier representation
+test verifies that a proof of inequality rules out a match even when enclosures overlap
+(`79a590970`). The matrix core received a six-term determinant wording
+correction in `2685bbc7c` and the lane-mask repair below. The earlier
+configuration and measurement records remain scoped to their revisions.
+
+The private lane count in `crates/hyperlattice/src/matrix/core.rs`
+panicked for N=8 in the native debug test harness. The owning invariant
+is that a row or column mask counts every retained low bit exactly once
+(P3, P6). Its sparse-support and zero-lane consumers feed the advisory
+determinant schedule. It now uses the shared coordinate-mask constructor
+with a compile-time byte-width bound. All 256 byte values at each of
+the nine admitted widths are checked against independent per-position
+counts and both derived predicates. The shipped matrix types use three
+or four lanes.
+
+The selected Hypercurve runs passed 126 arrangement tests, 56 traced tests,
+seven contact-order tests and 46 public integration tests. The Hyperlattice
+unit harness passed all 20 tests. Integration harnesses linked directly
+against the Cargo-built, dispatch-traced library passed all 69 matrix tests,
+all nine adversarial regressions and the selected overlapping-enclosure case.
+Focused warning-denied Clippy and private Rustdoc builds passed for both crates.
+The Hypercurve private Rustdoc JSON included prose on all eight named
+successor items. Compiler expansion preserved the descriptions of all nine
+contact-order helpers and tests and all 26 Geo regression aliases, helpers
+and tests. Workspace formatting and all 18 documentation-tool tests passed.
+
+All 75 Hyperlattice Rust paths now have exact ledger references. Across
+the repository, 1,337 of 3,148 Rust paths still lack one. These counts
+measure path indexing. Item coverage and semantic review retain the
+configuration and revision limits in their individual records.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -50110,9 +50191,10 @@ Trace endpoint comparisons that have a shared source selection but lack
 independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Continue with same-side
-equal-order contact beyond the available normalized comparisons. Check the
-choice among three or more candidates when an unresolved pair precedes a
-candidate with a strictly earlier turn.
+equal-order contact beyond the available normalized comparisons.
+Check automatic benchmark-report mode detection across crates for an
+executable name that looks like a mode flag and for non-Unicode arguments.
+Recheck repeated identical replacement in the crate-level catalog fixtures.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

@@ -2,9 +2,8 @@
 //!
 //! The source suites exercise linear polygon topology. These tests keep the
 //! same line-only geometry so the cases map directly to `hypercurve` contours
-//! and regions without adding Geo concepts such as multipoints, linestring
-//! clipping, or self-intersecting fill-rule behavior that `hypercurve` does not
-//! currently expose.
+//! and regions. Segment contacts are replayed at both exact parameters.
+//! Polygon Booleans are compared with Geo at selected off-boundary samples.
 
 mod support;
 use geo::{BooleanOps as _, Contains as _, Coord, LineString, MultiPolygon, Point, Polygon};
@@ -12,28 +11,39 @@ use hypercurve::{
     BooleanOp, BulgeVertex2, Contour2, CurveRegion2, FillRule, IntersectionKind,
     LineLineIntersection, LineSeg2, Point2, PredicatePolicy, Real, RegionPointLocation,
 };
+use support::IntoCertified;
 
+/// Cartesian position for an authored vertex or an exact contact.
 type HPoint = Point2;
+/// Scalar holding the exact binary value of a fixture ordinate.
 type HReal = Real;
+/// Closed nonzero-fill loop assembled from straight segments.
 type HContour = Contour2;
+/// Regularized filled operand or Boolean result used for point classification.
 type HRegion = CurveRegion2;
 
+/// Convert the finite binary64 input exactly. A nonfinite fixture value fails the test.
 fn s(value: f64) -> HReal {
     HReal::try_from(value).unwrap()
 }
 
+/// Build a point from two independently converted fixture coordinates.
 fn p(x: f64, y: f64) -> HPoint {
     HPoint::new(s(x), s(y))
 }
 
+/// Set zero bulge so the edge from this vertex to the next vertex is straight.
 fn vertex(x: f64, y: f64) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(0.0))
 }
 
+/// Require strict predicate decisions for the Hypercurve fixture operations.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Drop a repeated closing coordinate and construct the implicit closing edge
+/// using nonzero winding. Invalid vertex sequences fail fixture construction.
 fn contour(coords: &[(f64, f64)]) -> HContour {
     let mut vertices: Vec<_> = coords.iter().map(|&(x, y)| vertex(x, y)).collect();
     if vertices.len() > 1 && coords.first() == coords.last() {
@@ -42,6 +52,7 @@ fn contour(coords: &[(f64, f64)]) -> HContour {
     Contour2::from_bulge_vertices_with_fill_rule(&vertices, FillRule::NonZero).unwrap()
 }
 
+/// Construct a certified native region with the supplied material and hole roles.
 fn region_from_rings(materials: &[&[(f64, f64)]], holes: &[&[(f64, f64)]]) -> HRegion {
     crate::support::under(&policy(), || {
         CurveRegion2::try_from_native_contours(
@@ -50,15 +61,17 @@ fn region_from_rings(materials: &[&[(f64, f64)]], holes: &[&[(f64, f64)]]) -> HR
         )
     })
     .unwrap()
-    .into_value()
+    .into_certified()
 }
 
+/// Return the certified classification, preserving the distinction between a boundary and the interior.
 fn location(region: &HRegion, point: HPoint) -> RegionPointLocation {
-    crate::support::under(&policy(), || region.classify_point(&point.clone().into()))
+    crate::support::under(&policy(), || region.classify_point(&point.into()))
         .unwrap()
-        .into_value()
+        .into_certified()
 }
 
+/// Build an exterior-only Geo polygon from the original binary64 ring for sample comparisons.
 fn geo_polygon(ring: &[(f64, f64)]) -> Polygon<f64> {
     Polygon::new(
         LineString::from(
@@ -71,10 +84,61 @@ fn geo_polygon(ring: &[(f64, f64)]) -> Polygon<f64> {
     )
 }
 
+/// Construct a directed segment from the finite coordinate pairs. A zero-length fixture fails.
 fn line(start: (f64, f64), end: (f64, f64)) -> LineSeg2 {
     LineSeg2::try_new(p(start.0, start.1), p(end.0, end.1)).unwrap()
 }
 
+/// Intersect two directed fixture segments under strict policy. For every claimed
+/// contact, verify both finite-segment parameters against the same exact point.
+fn line_relation(first: LineSeg2, second: LineSeg2) -> LineLineIntersection {
+    let result = support::under(&policy(), || first.intersect_line(&second))
+        .unwrap()
+        .into_certified();
+    let replay = |segment: &LineSeg2, t: &Real, point: &Point2| {
+        assert!((&Real::zero()..=&Real::one()).contains(&t));
+        assert_eq!(&segment.point_at(t.clone()), point);
+    };
+    match &result {
+        LineLineIntersection::Point {
+            point,
+            a_param,
+            b_param,
+            kind,
+        } => {
+            replay(&first, a_param, point);
+            replay(&second, b_param, point);
+            let endpoint = [a_param, b_param]
+                .into_iter()
+                .any(|t| t == &Real::zero() || t == &Real::one());
+            assert_eq!(
+                *kind,
+                if endpoint {
+                    IntersectionKind::Endpoint
+                } else {
+                    IntersectionKind::Crossing
+                }
+            );
+        }
+        LineLineIntersection::Overlap {
+            segment,
+            a_range,
+            b_range,
+        } => {
+            for (source, range) in [(&first, a_range), (&second, b_range)] {
+                replay(source, range.start(), segment.start());
+                replay(source, range.end(), segment.end());
+            }
+        }
+        LineLineIntersection::None => {}
+        LineLineIntersection::Uncertain { reason } => {
+            panic!("unresolved rational segment relation: {reason:?}")
+        }
+    }
+    result
+}
+
+/// Compare each displayed coordinate to the historical binary64 reference using its absolute tolerance.
 fn assert_point_close(actual: &HPoint, expected: (f64, f64), tolerance: f64) {
     let actual = (
         actual.x().to_f64_lossy().unwrap(),
@@ -86,45 +150,41 @@ fn assert_point_close(actual: &HPoint, expected: (f64, f64), tolerance: f64) {
     );
 }
 
+/// Require a single replayed contact and compare its displayed coordinates with the reference.
 fn assert_single_line_hit(
     first: ((f64, f64), (f64, f64)),
     second: ((f64, f64), (f64, f64)),
     expected: (f64, f64),
     tolerance: f64,
 ) {
-    let result = crate::support::under_value(&policy(), || {
-        line(first.0, first.1).intersect_line(&line(second.0, second.1))
-    })
-    .unwrap();
+    let result = line_relation(line(first.0, first.1), line(second.0, second.1));
     let LineLineIntersection::Point { point, .. } = result else {
         panic!("expected a single line intersection point, got {result:?}");
     };
     assert_point_close(&point, expected, tolerance);
 }
 
+/// Require disjoint finite segments under strict predicates.
 fn assert_no_line_hit(first: ((f64, f64), (f64, f64)), second: ((f64, f64), (f64, f64))) {
     assert_eq!(
-        crate::support::under_value(&policy(), || line(first.0, first.1)
-            .intersect_line(&line(second.0, second.1)))
-        .unwrap(),
+        line_relation(line(first.0, first.1), line(second.0, second.1)),
         LineLineIntersection::None
     );
 }
 
+/// Require a replayable point contact for a fixture without a reliable reference coordinate.
 fn assert_single_line_hit_exists(
     first: ((f64, f64), (f64, f64)),
     second: ((f64, f64), (f64, f64)),
 ) {
-    let result = crate::support::under_value(&policy(), || {
-        line(first.0, first.1).intersect_line(&line(second.0, second.1))
-    })
-    .unwrap();
+    let result = line_relation(line(first.0, first.1), line(second.0, second.1));
     assert!(
         matches!(result, LineLineIntersection::Point { .. }),
         "expected a single line intersection point, got {result:?}"
     );
 }
 
+/// Apply the corresponding Geo set operation to the exterior-only polygons.
 fn geo_boolean(first: &Polygon<f64>, second: &Polygon<f64>, op: BooleanOp) -> MultiPolygon<f64> {
     match op {
         BooleanOp::Union => first.union(second),
@@ -134,6 +194,8 @@ fn geo_boolean(first: &Polygon<f64>, second: &Polygon<f64>, op: BooleanOp) -> Mu
     }
 }
 
+/// Check that the strict Hypercurve result agrees with Geo containment at the
+/// supplied off-boundary probes. These samples cover only the queried positions.
 fn assert_boolean_samples_match_geo(
     first: &[(f64, f64)],
     second: &[(f64, f64)],
@@ -150,13 +212,11 @@ fn assert_boolean_samples_match_geo(
         first_region.boolean_region(&second_region, op)
     })
     .unwrap()
-    .into_value();
+    .into_certified();
 
     for &(x, y) in samples {
         let expected_inside = expected.contains(&Point::new(x, y));
-        let actual = crate::support::under(&policy(), || result.classify_point(&p(x, y).into()))
-            .unwrap()
-            .value;
+        let actual = location(&result, p(x, y));
         assert_eq!(
             actual,
             if expected_inside {
@@ -169,41 +229,34 @@ fn assert_boolean_samples_match_geo(
     }
 }
 
+/// Check proper crossing, parallel separation, endpoint contact and an oriented overlap with exact endpoints.
 #[test]
 fn geo_line_intersection_examples_match_hypercurve_topology() {
-    let crossing = crate::support::under_value(&policy(), || {
-        line((0.0, 0.0), (5.0, 5.0)).intersect_line(&line((0.0, 5.0), (5.0, 0.0)))
-    })
-    .unwrap();
+    let crossing = line_relation(line((0.0, 0.0), (5.0, 5.0)), line((0.0, 5.0), (5.0, 0.0)));
     let LineLineIntersection::Point { point, kind, .. } = crossing else {
         panic!("expected crossing point, got {crossing:?}");
     };
     assert_eq!(kind, IntersectionKind::Crossing);
-    assert_point_close(&point, (2.5, 2.5), 1e-12);
+    assert_eq!(point, p(2.5, 2.5));
 
     assert_no_line_hit(((0.0, 0.0), (5.0, 5.0)), ((0.0, 1.0), (5.0, 6.0)));
 
-    let endpoint = crate::support::under_value(&policy(), || {
-        line((0.0, 0.0), (5.0, 5.0)).intersect_line(&line((5.0, 5.0), (5.0, 0.0)))
-    })
-    .unwrap();
+    let endpoint = line_relation(line((0.0, 0.0), (5.0, 5.0)), line((5.0, 5.0), (5.0, 0.0)));
     let LineLineIntersection::Point { point, kind, .. } = endpoint else {
         panic!("expected endpoint point, got {endpoint:?}");
     };
     assert_eq!(kind, IntersectionKind::Endpoint);
-    assert_point_close(&point, (5.0, 5.0), 1e-12);
+    assert_eq!(point, p(5.0, 5.0));
 
-    let overlap = crate::support::under_value(&policy(), || {
-        line((0.0, 0.0), (5.0, 5.0)).intersect_line(&line((3.0, 3.0), (6.0, 6.0)))
-    })
-    .unwrap();
+    let overlap = line_relation(line((0.0, 0.0), (5.0, 5.0)), line((3.0, 3.0), (6.0, 6.0)));
     let LineLineIntersection::Overlap { segment, .. } = overlap else {
         panic!("expected collinear overlap, got {overlap:?}");
     };
-    assert_point_close(segment.start(), (3.0, 3.0), 1e-12);
-    assert_point_close(segment.end(), (5.0, 5.0), 1e-12);
+    assert_eq!(segment.start(), &p(3.0, 3.0));
+    assert_eq!(segment.end(), &p(5.0, 5.0));
 }
 
+/// Replay the near-endpoint and ill-conditioned JTS-inspired segment cases on the exact binary inputs.
 #[test]
 fn geo_jts_line_intersection_regressions_are_classified() {
     // These cases come from Geo's JTS-inspired RobustLineIntersector regression
@@ -297,6 +350,7 @@ fn geo_jts_line_intersection_regressions_are_classified() {
     );
 }
 
+/// Distinguish square and triangle edges from exterior probes and verify hole membership with both ring orientations.
 #[test]
 fn geo_contains_boundary_and_hole_point_cases_match_region_classification() {
     let square = region_from_rings(
@@ -339,6 +393,7 @@ fn geo_contains_boundary_and_hole_point_cases_match_region_classification() {
     }
 }
 
+/// Compare all four set operations on two triangles meeting at a shared vertex.
 #[test]
 fn geo_boolean_issue_867_shared_vertex_triangles_match_geo_samples() {
     let first = &[
@@ -369,6 +424,7 @@ fn geo_boolean_issue_867_shared_vertex_triangles_match_geo_samples() {
     }
 }
 
+/// Compare five off-boundary probes for each Boolean on the narrow triangle pair.
 #[test]
 fn geo_boolean_triangle_pair_matches_geo_samples() {
     let first = &[
@@ -398,6 +454,7 @@ fn geo_boolean_triangle_pair_matches_geo_samples() {
         assert_boolean_samples_match_geo(first, second, op, samples);
     }
 }
+/// Compare union membership after widening the first triangle in the issue 913 fixture.
 #[test]
 fn geo_issue_913_polygon_union_pair_matches_geo_samples() {
     let first = &[
