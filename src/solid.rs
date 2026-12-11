@@ -1854,6 +1854,9 @@ pub fn sdf_expr(
 /// refer to `field - iso_value`, while extrema refer to unshifted field values.
 /// Both use `context` and contribute to local certainty. No Hypersdf preview is
 /// generated for callbacks. Reported errors return no partial mesh or diagnostics.
+/// Descending bounds reverse sampling along the corresponding axes. For a
+/// nonsingular grid, world-space face winding still points out of the negative
+/// sampled region. A collapsed axis can yield degenerate geometry.
 #[cfg(feature = "sdf")]
 pub fn sdf_with_context(
     field: impl Fn(&Point3) -> Real,

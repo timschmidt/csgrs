@@ -675,3 +675,55 @@ fn section_table_failures_preserve_faces_and_segments_on_retry() {
         }
     }
 }
+
+/// Refuse the native sign table after the modeling API has sampled the field.
+/// Retry on the same bounds and require a qualified sampled-source record.
+#[cfg(feature = "sdf")]
+#[test]
+fn sampled_field_storage_cause_survives_modeling_and_retry() {
+    use csgrs::{GeometryContext, Real, solid};
+    use hypermesh::{HypermeshError, Point3, SurfaceNetsError};
+    use std::error::Error;
+    let run = || {
+        solid::sdf_with_context(
+            |_| Real::one(),
+            (4, 5, 7),
+            Point3::origin(),
+            Point3::new(3.into(), 4.into(), 6.into()),
+            Real::zero(),
+            GeometryContext::STRICT,
+            Default::default(),
+        )
+    };
+    let error =
+        refuse(Some(std::alloc::Layout::array::<bool>(140).unwrap()), 0, run).unwrap_err();
+    assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+    let surface = error
+        .source()
+        .unwrap()
+        .downcast_ref::<SurfaceNetsError>()
+        .unwrap();
+    let cause = surface
+        .source()
+        .unwrap()
+        .downcast_ref::<HypermeshError>()
+        .unwrap();
+    assert!(matches!(
+        cause,
+        HypermeshError::ReservationFailed {
+            operation: "Surface Nets sample signs",
+            ..
+        }
+    ));
+    assert!(
+        cause
+            .source()
+            .unwrap()
+            .is::<std::collections::TryReserveError>()
+    );
+    let result = run().unwrap();
+    assert_eq!(result.certainty, csgrs::GeometryCertainty::Certified);
+    let mesh = result.value.mesh;
+    assert!(mesh.construction_evidence().source_sampled());
+    assert!(mesh.positions.is_empty() && mesh.triangles.is_empty());
+}

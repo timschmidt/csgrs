@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sampled grid orientation and extraction failures (2026-12-11)
+
+Native Surface Nets and SDF sampling with descending bounds now reverse
+triangle winding for an orientation-reversing grid placement. Source sample
+order, position rows, quad diagonals and face order are preserved. A
+singular placement retains the grid traversal for nondegenerate faces.
+An unresolved orientation under the selected policy is reported before
+publishing faces. A faceless result needs no orientation decision.
+
+Exhaustive matches on `SurfaceNetsError` must handle `EdgeInterpolation`
+and `BufferStorage`. A failed crossing division carries the lower cell
+corner, endpoint sample indices and original scalar problem. The modeling
+layer classifies it by that problem. A grid or extraction table refusal
+carries its native mesh storage diagnostic and allocator cause when
+available. `VertexConstructionFailed` still describes a failed cell mean.
+
 ## Transverse section interpolation and storage (2026-12-11)
 
 Exhaustive matches on `HypermeshError` must handle `SectionEdgeScalar`.

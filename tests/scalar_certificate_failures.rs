@@ -90,6 +90,11 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
             ValidationError::from(problem),
             ValidationError::from(hypertri::Error::Scalar(problem)),
             ValidationError::from(hypermesh::HypermeshError::TriangulationScalar(problem)),
+            ValidationError::from(hypermesh::SurfaceNetsError::EdgeInterpolation {
+                cell: [0; 3],
+                samples: [0, 1],
+                source: problem,
+            }),
             section_error,
             ValidationError::from(hypercurve::MarchingSquaresError::Scalar(problem)),
             ValidationError::from(hypercurve::MarchingSquaresError::Region(exact)),

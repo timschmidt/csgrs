@@ -1,3 +1,4 @@
+//! Exact influence, normalized-field, sampling-bound and error contracts for inverse-square sources.
 #[path = "support/uncertainty.rs"]
 mod test_uncertainty;
 
@@ -6,18 +7,22 @@ use hyperlimit::PredicatePolicy;
 use hypersdf::{Metaball, MetaballField, SdfEvaluationError, SdfMetricStatus};
 use std::{cmp::Ordering, error::Error};
 
+/// Divide two exact integers for a fixture with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Lift integer Cartesian coordinates into an exact point.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Check the reduced trigonometric control and obtain a zero unresolved by strict sign dispatch.
 fn unknown_zero() -> Real {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
     test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
 }
 
+/// Require the exact far influence, a strict near-source lower bound and the native pole error.
 #[test]
 fn inverse_square_values_remain_exact_at_near_and_far_points() {
     let ball = Metaball::new(p(0, 0, 0), 1.into());
@@ -39,6 +44,7 @@ fn inverse_square_values_remain_exact_at_near_and_far_points() {
     );
 }
 
+/// Check the normalized rational value, the level surface, the pole limit and retained input facts.
 #[test]
 fn normalized_values_match_independent_rationals_and_center_limits() {
     let balls = [Metaball::new(p(0, 0, 0), 2.into())];
@@ -52,6 +58,7 @@ fn normalized_values_match_independent_rationals_and_center_limits() {
     assert_eq!(field.iso_value(), &Real::one());
 }
 
+/// Compare source scaling and coincident duplication at four points and in their sampling extents.
 #[test]
 fn iso_scaling_and_coincident_sources_preserve_the_normalized_field() {
     let single = [Metaball::new(p(0, 0, 0), 1.into())];
@@ -76,6 +83,7 @@ fn iso_scaling_and_coincident_sources_preserve_the_normalized_field() {
     );
 }
 
+/// Check the single-source extent and exterior field value, then the sign at a two-source outer face.
 #[test]
 fn conservative_bounds_have_exact_exterior_samples() {
     let balls = [Metaball::new(p(0, 0, 0), 1.into())];
@@ -108,6 +116,7 @@ fn conservative_bounds_have_exact_exterior_samples() {
     );
 }
 
+/// Check invalid and undecided parameters and the empty field’s value and padding validation.
 #[test]
 fn domain_errors_and_uncertainty_are_distinct_before_shortcuts() {
     for radius in [Real::zero(), -Real::one()] {

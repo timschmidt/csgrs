@@ -1,4 +1,7 @@
-//! Fuzz target for SDF and TPMS mesh generation.
+//! Decode bounded binary64 inputs for two sphere samplers, three TPMS
+//! families and a constant field. The constant case must produce the empty
+//! sampled mesh for valid dimensions and a typed rejection at resolution one.
+//! Other families check the row indices of each successful mesh.
 
 #![no_main]
 
@@ -6,42 +9,20 @@ use csgrs::solid;
 use hyperlattice::{Point3, Real};
 use hyperlimit::Point3 as HPoint3;
 use hyperlimit::PredicatePolicy;
-use hypermesh::TriangleMesh;
 use hypersdf::SdfExpr;
 use libfuzzer_sys::fuzz_target;
 
-fn real(value: f64) -> Real {
-    Real::try_from(value).expect("fuzz decoder clamps to finite values")
-}
+#[path = "support/sampled_field.rs"]
+mod sampled_field;
+use sampled_field::{assert_mesh_rows, decode_real, real};
 
+/// Apply the strict maximum of two decoded rational values to bound the period.
 fn at_least(value: Real, minimum: f64) -> Real {
     let minimum = real(minimum);
     hyperlimit::real_max(&value, &minimum, PredicatePolicy::STRICT)
         .value()
         .cloned()
         .expect("decoded rationals have decidable order")
-}
-
-fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
-    let mut raw = [0u8; 8];
-    for slot in &mut raw {
-        *slot = bytes[*idx % bytes.len()];
-        *idx += 1;
-    }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e12;
-    real(value.clamp(-100.0, 100.0))
-}
-
-fn assert_mesh_finite(mesh: &TriangleMesh) {
-    for position in mesh.positions.iter() {
-        assert!(position.x.is_finite());
-        assert!(position.y.is_finite());
-        assert!(position.z.is_finite());
-    }
-}
-
-fn hpoint3(x: Real, y: Real, z: Real) -> HPoint3 {
-    HPoint3::new(x, y, z)
 }
 
 fuzz_target!(|bytes: &[u8]| {
@@ -67,7 +48,7 @@ fuzz_target!(|bytes: &[u8]| {
             iso,
         ),
         1 => {
-            let center = hpoint3(Real::zero(), Real::zero(), Real::zero());
+            let center = HPoint3::new(Real::zero(), Real::zero(), Real::zero());
             let max_radius_squared = real(10.0);
             let radius_squared =
                 hyperlimit::real_min(&period, &max_radius_squared, PredicatePolicy::STRICT)
@@ -101,9 +82,27 @@ fuzz_target!(|bytes: &[u8]| {
         },
     };
 
+    if tag == 5 {
+        if res == 1 {
+            assert!(matches!(
+                mesh,
+                Err(csgrs::errors::ValidationError::InvalidResolution {
+                    name: "x resolution",
+                    min: 2,
+                    actual: 1
+                })
+            ));
+        } else {
+            let mesh = mesh.expect("a uniform finite grid must complete");
+            assert_mesh_rows(&mesh);
+            assert!(mesh.positions.is_empty() && mesh.triangles.is_empty());
+            assert!(mesh.construction_evidence().source_sampled());
+        }
+        return;
+    }
     let mesh = match mesh {
         Ok(mesh) => mesh,
         Err(_) => return,
     };
-    assert_mesh_finite(&mesh);
+    assert_mesh_rows(&mesh);
 });

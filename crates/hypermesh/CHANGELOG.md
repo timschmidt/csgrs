@@ -2,6 +2,9 @@
 
 ## [0.1.0] - Unreleased
 
+- Orient Surface Nets triangles in world space for reflected grids. Crossing
+  division and table reservation errors retain their native causes. See the
+  [sampled grid migration](../../docs/MIGRATIONS.md#sampled-grid-orientation-and-extraction-failures-2026-12-11).
 - Reuse opposite signed heights to construct an exact transverse section when
   direct subtraction cannot establish the edge denominator. Scalar construction
   failures retain the edge indices and cause. Section tables report refused

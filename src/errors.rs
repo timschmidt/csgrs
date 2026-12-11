@@ -457,7 +457,9 @@ impl ValidationError {
     pub const fn kind(&self) -> ValidationErrorKind {
         match self {
             Self::Expression { source, .. } => source.kind(),
-            Self::Mesh(error) | Self::Gpu(hypermesh::GpuMeshError::BufferStorage(error)) => {
+            Self::Mesh(error)
+            | Self::Gpu(hypermesh::GpuMeshError::BufferStorage(error))
+            | Self::SurfaceNets(hypermesh::SurfaceNetsError::BufferStorage(error)) => {
                 match error {
                     hypermesh::HypermeshError::TriangulationScalar(problem)
                     | hypermesh::HypermeshError::SectionEdgeScalar {
@@ -604,6 +606,9 @@ impl ValidationError {
                 exact_curve_error_kind(source, ValidationErrorKind::InvalidInput)
             },
             Self::SurfaceNets(error) => match error {
+                hypermesh::SurfaceNetsError::EdgeInterpolation { source, .. } => {
+                    scalar_error_kind(*source)
+                },
                 hypermesh::SurfaceNetsError::UnknownSampleSign { .. }
                 | hypermesh::SurfaceNetsError::PredicateUndecided { .. } => {
                     ValidationErrorKind::Undecided

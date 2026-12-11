@@ -7,15 +7,18 @@ use hyperreal::{Problem, Real};
 use hypersdf::{Sdf, SdfCoordinate, SdfEvaluationError, SdfExpr};
 use std::error::Error;
 
+/// Build an exact integer query point or primitive parameter triple.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Preserve the recognized sine-square identity and obtain a distinct zero whose strict sign is unresolved.
 fn unknown_zero() -> Real {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
     test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
 }
 
+/// Compare eight primitive field values at one integer point and check additional rounded-box and capsule branches.
 #[test]
 fn primitive_scalar_values_match_independent_integer_geometry() {
     // At (3, 0, 4): distance²=25, radial²=9, box outside distance²=13.
@@ -64,6 +67,7 @@ fn primitive_scalar_values_match_independent_integer_geometry() {
     assert_eq!(capsule.evaluate_point(&p(0, 0, 1)).unwrap(), Real::from(-4));
 }
 
+/// Evaluate arithmetic, translated CSG, a positive square root and zero-angle trigonometric fields against exact integers.
 #[test]
 fn expression_composition_preserves_exact_scalar_values() {
     // |(x-1)² + y - z| evaluated at (4, 2, 3) is 8.
@@ -105,6 +109,7 @@ fn expression_composition_preserves_exact_scalar_values() {
     }
 }
 
+/// Invalid primitive parameters return a domain error in the fallible API and None through its compatibility wrapper.
 #[test]
 fn primitive_domain_rejection_survives_scalar_evaluation() {
     let cases = [
@@ -128,6 +133,7 @@ fn primitive_domain_rejection_survives_scalar_evaluation() {
     }
 }
 
+/// Require a typed undecided outcome when an unresolved zero controls an absolute value, CSG branch or sphere domain.
 #[test]
 fn domain_and_branch_uncertainty_are_not_invalid_input() {
     let zero = SdfExpr::constant(unknown_zero());
@@ -145,6 +151,7 @@ fn domain_and_branch_uncertainty_are_not_invalid_input() {
     }
 }
 
+/// Check that translation and absolute value preserve the inner negative-square-root failure and its downcastable cause.
 #[test]
 fn nested_arithmetic_failure_keeps_its_native_source() {
     let expr = SdfExpr::constant((-1).into())

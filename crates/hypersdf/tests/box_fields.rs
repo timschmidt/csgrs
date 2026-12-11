@@ -140,5 +140,6 @@ fn uncertain_corner_order_stays_undecided() {
     }
 }
 
+/// Supply a mathematically zero axis extent whose ordering remains undecided under strict policy.
 #[path = "support/uncertainty.rs"]
 mod uncertainty;

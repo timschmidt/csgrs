@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Surface Nets placement and table reservations (11 December 2026)
+
+Retain the signed world-orientation check, typed table reservations and
+direct vector mean of cell crossings. The parent could publish a closed,
+inward-facing cube when one sampling axis descended. The modeling fixture
+now checks the exact signed contribution of all twelve faces. The mean
+consumes the same crossings in the same order. Using vector rows directly
+removes the centroid helper’s intermediate per-cell vector allocation.
+
+Compared x86_64 release extraction with `435ba2c9b` on positive, unit-spaced
+17³ grids for the plane 3x − 5 and the field 4(x² + y² + z²) − 101.
+Seven alternating core-pinned observations per revision each completed
+three standalone extractions. The checks include the receipt, active-cell
+count and sampled-source evidence, all plane coordinates and triangle
+normals, or indexed closure for the sphere fixture. All serialized exact
+coordinates and triangle rows matched across revisions under both policies.
+The plane emitted 256 vertices and 450 triangles, the sphere 488 and 972.
+
+| Workload | Policy | Parent / updated median (ms) | Parent / updated fresh allocations | Parent / updated resizes | Parent / updated peak additional bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Plane | STRICT | 8.848 / 8.741 | 4,728 / 3,960 | 87 / 57 | 139,672 / 136,393 |
+| Plane | APPROXIMATE_512 | 8.860 / 8.744 | 4,728 / 3,960 | 87 / 57 | 139,672 / 136,393 |
+| Sphere | STRICT | 21.773 / 21.598 | 26,558 / 25,094 | 96 / 66 | 520,368 / 517,089 |
+| Sphere | APPROXIMATE_512 | 21.822 / 21.588 | 26,558 / 25,094 | 96 / 66 | 520,368 / 517,089 |
+
+Requested live bytes after the three outputs were dropped matched the
+parent (zero incremental bytes on the plane, 43,216 on the sphere).
+The figures include fixture checks. Recheck both fields at the next
+coordinated release.
+
 ### Horizontal section storage and translated crossings (11 December 2026)
 
 Retain fallible growth for section tables and the plane-relative reciprocal

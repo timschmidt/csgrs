@@ -400,3 +400,46 @@ fn implicit_shapes_reject_unrepresentable_grid_dimensions() {
         Err(csgrs::errors::ValidationError::CapacityOverflow)
     ));
 }
+
+/// One negative central sample on the unit lattice gives a cube with corners
+/// at ±1/6. Reversing a sampling bound preserves its outward world-space faces.
+#[test]
+fn descending_sdf_bounds_preserve_the_oriented_sampled_cube() {
+    for (first_x, last_x) in [(-1., 1.), (1., -1.)] {
+        for context in [
+            csgrs::GeometryContext::STRICT,
+            csgrs::GeometryContext::APPROXIMATE_512,
+        ] {
+            let result = solid::sdf_with_context(
+                |p| p.to_vector().dot(&p.to_vector()) - q(1, 2),
+                (3, 3, 3),
+                p3(first_x, -1., -1.),
+                p3(last_x, 1., 1.),
+                Real::zero(),
+                context,
+                Default::default(),
+            )
+            .unwrap();
+            assert_eq!(result.certainty, csgrs::GeometryCertainty::Certified);
+            let mesh = result.value.mesh;
+            assert!(mesh.construction_evidence().source_sampled());
+            assert!(mesh.is_closed_manifold());
+            assert_eq!((mesh.positions.len(), mesh.triangles.len()), (8, 12));
+            for x in [-1, 1] {
+                for y in [-1, 1] {
+                    for z in [-1, 1] {
+                        assert!(mesh.positions.contains(&Point3::new(
+                            q(x, 6),
+                            q(y, 6),
+                            q(z, 6)
+                        )));
+                    }
+                }
+            }
+            for triangle in mesh.triangles.iter() {
+                let [a, b, c] = triangle.indices().map(|i| mesh.positions[i].to_vector());
+                assert_eq!(a.dot(&(&b - &a).cross(&(&c - &a))), q(1, 54));
+            }
+        }
+    }
+}

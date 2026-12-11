@@ -51955,6 +51955,128 @@ temporary manifests. The thread-spawning cache case passed natively.
 The inventory has 1,233 of 3,161 tracked Rust paths without an explicit
 ledger reference.
 
+### Surface Nets grid orientation, storage and sampled-field consumers (11 December 2026)
+
+Reviewed all of `crates/hypermesh/src/surface_nets.rs` at `435ba2c9b`
+and its fixes. The sample-sign mask determines active cells. Edge parameters
+use the original scalar values, cell means follow the twelve-edge traversal,
+and quad diagonal selection uses the grid metric before world placement.
+Reviewed chunk and standalone ownership, collapsed triangles, faceless
+proposals, local certainty and sampled provenance separately.
+
+The parent reversed material winding after an odd number of reflected
+axes. One exact face normal was −15 instead of +15. The native regression
+tests every reflection, normal axis and field direction in both modes and
+policies. Separate fixtures check a singular scale, an unresolved scale,
+a qualified orientation and a faceless result. In
+`tests/sdf_tpms_diagnostics.rs` the reflected cube retained all eight
+expected corners and passed indexed closure on the parent, but its signed
+face contributions were −1/54. Both bound orders now give +1/54 on
+every face. Reviewed the sampling placement in `src/implicit/sdf.rs`
+and the callback contract in `src/solid.rs`.
+
+A terminally unresolved sine identity minus a tiny rational yields a
+non-negative membership under APPROXIMATE_512 beside an equal-valued
+negative sample. The failed raw division previously lost its cause.
+The regression checks the STRICT sample refusal and the approximate
+path’s edge indices, cell and native UnknownZero. A refused cell-index
+allocation aborted the parent process. Fault injection also exposed an
+infallible temporary when the centroid helper collected a duplicate vector
+of crossings. Tests now exercise the six owned tables and retry. Checked
+modeling categories in `src/errors.rs`, source chains in
+`tests/scalar_certificate_failures.rs` and a sign-table refusal through
+the public SDF API in `tests/storage_failures.rs` (P6, P8, P19, P20,
+P35). Scalar graph allocation and immutable mesh publication have
+separate costs. See the [release measurements](feature-tradeoffs.md).
+
+Reviewed both complete fuzz harnesses, `fuzz/fuzz_targets/fuzz_sdf_tpms.rs`
+and `fuzz/fuzz_targets/fuzz_metaballs_boundary.rs`, and their common
+decoder in `fuzz/fuzz_targets/support/sampled_field.rs`. The decoder
+cyclically reads signed little-endian integers, passes through a scaled,
+clamped binary64 value and then promotes that value exactly. The native
+finiteness query always returns true. Successful results now check actual
+triangle index bounds. The uniform-field arm requires canonical empty
+sampled output for valid resolution and the typed X rejection at resolution
+one. Successful metaball diagnostics must account for the two-point border,
+source count, sampled qualification, vertex and triangle counts.
+The unit-ball case at resolution three and zero padding must complete.
+The independent oracle in `tests/support/sampled_metaball.rs` is shared
+with `tests/metaballs_diagnostics.rs`. With one negative center, grid
+step 101/100 and normalized neighbor value 201/20201, the eight cube
+means have offsets ±20201/60600. The test checks every corner, all
+twelve signed face contributions, indexed closure and the 1/0/124
+negative/zero/positive partition. Other family refusals still end their
+fuzz cases without a completion claim.
+
+Reviewed `crates/hypersdf/examples/basic.rs` against the point-classification
+API and the offset sphere/slab fixture. Reviewed
+`crates/hypersdf/examples/voxel_enclosures.rs` against the whole-cell and
+exact intake APIs. The latter now checks material region one in every cell.
+On the depth-one frame with 1/8 mm pitch, sin(x) is nonnegative and cos(y)
+positive throughout. It also checks complete materialization and shared
+source identity.
+
+Reviewed `crates/hypersdf/tests/metaball_field.rs` and the strict
+trigonometric zero control in `crates/hypersdf/tests/support/uncertainty.rs`.
+The field tests distinguish the raw inverse-square pole from the normalized
+center limit, pin the single-ball 101/100 sampling extent and 201/20201
+exterior value, and check input rejection, coincident sources and the empty
+field. In `crates/hypersdf/tests/enclosure_primitives.rs` the public program
+evaluates the squared unit-sphere polynomial to three at (2, 0, 0).
+In `crates/hypersdf/tests/enclosure_subdivision.rs` the dependency example
+x(1−x)−3/8 has maximum −1/8 on [0,1]. Its bounded subdivision test checks
+the conservative inside result for the whole segment.
+
+Reviewed `crates/hypersdf/tests/readme.rs` and synchronized the marked
+quick start in `crates/hypersdf/README.md` with the complete example.
+The release test now checks the designated release and install statements
+and exact heading lines. In separate copies of the guide, changing only the
+release declaration or only the installation version passed the parent test.
+The revised test rejected each stale version.
+
+Reviewed `crates/hypersdf/tests/evaluation_errors.rs` for all eight primitive
+scalar expectations, CSG and arithmetic composition, invalid parameters,
+unresolved branch signs and the nested negative-square-root cause.
+`crates/hypersdf/tests/projection_replay.rs` exercises binding a candidate
+to its classified point and metric, semantic equality, displacement integrity
+and the distinction between approximate and certified evidence.
+`crates/hypersdf/tests/shader_preview.rs` checks the projected literal text
+and signed torus squaring at a spindle configuration. These are source-text
+and scalar checks. Reviewed
+`crates/hypersdf/tests/support/replay.rs` and its call sites. A parent
+requires both a successful child exit and its exact confirmation line.
+The child path is selected by the case-specific environment variable and
+executes the supplied recipe before printing that line.
+
+Reviewed `crates/hypersdf/tests/affine_lipschitz.rs` against the stored
+inverse and the Gram-matrix bound. The half-scale field has slope two on
+a world unit segment. The shear fixture expects √7, and squared differences
+on integer segments check the reported bound for three fields. A strictly
+undecided row order exercises the independent Frobenius bound. Reviewed
+`crates/hypersdf/tests/box_fields.rs` against the max-face and rounded-box
+fields. All eight input corner orders cover the same box. The fixtures
+check interval endpoints, point classification, generated shader text and
+transport of the original uncertainty through the offset and interval APIs.
+
+All 262 all-feature Hypermesh library tests, 31 integration tests and four
+performance-atlas example tests passed. The five focused modeling targets
+passed all 41 existing and updated cases. The new unit-metaball oracle
+also passed on its own. Node WASI Preview 1 passed 29 kernel and modeling
+cases built directly from these sources with temporary manifests.
+Hypersdf passed 35 enclosure-program tests, 12 affine and box tests, and
+19 field, replay, shader and README tests. Both documented examples ran.
+The two fuzz targets replayed 26 SDF inputs and six metaball inputs.
+
+Private Rustdoc JSON included prose for all named example and fuzz source
+entries. The Surface Nets library source had prose on 64 of 74 named
+entries. The other ten are derived methods. Reviewed the expanded fuzz
+entry points and the generated registrations for the kernel tests.
+Focused Clippy passed for the kernel, modeling, examples, field tests
+and fuzz targets. The kernel and modeling private documentation built
+with warnings denied. Both Rustdoc inventory test suites passed.
+The inventory has 1,217 of 3,163 tracked Rust paths without an explicit
+ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52014,7 +52136,10 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Review face uniqueness storage in geometric manifold validation.
+Review face uniqueness storage in geometric manifold validation. Check
+the relation between policy-qualified sample membership and raw-scalar edge
+parameters in Surface Nets, including membership choices that do not prove a
+crossing in the closed edge interval.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

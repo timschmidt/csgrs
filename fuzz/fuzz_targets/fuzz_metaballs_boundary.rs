@@ -1,34 +1,23 @@
-//! Fuzz target for metaball sampling boundaries and generated mesh finiteness.
+//! Sample one to five decoded metaballs and an optional tiny ball using STRICT.
+//! A single unit ball on the aligned 3³ grid must complete. Other native
+//! failures end the case. Completed meshes must agree with bordered
+//! grid dimensions, the input ball count, sampling provenance and diagnostic rows.
 
 #![no_main]
 
 use csgrs::solid::{MetaBall, MetaballDiagnostics};
 use hyperlattice::{Point3, Real};
-use hypermesh::TriangleMesh;
 use libfuzzer_sys::fuzz_target;
 
-fn real(value: f64) -> Real {
-    Real::try_from(value).expect("fuzz decoder clamps to finite values")
-}
+#[path = "../../tests/support/sampled_metaball.rs"]
+mod sampled_metaball;
+use sampled_metaball::assert_unit_ball;
 
-fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
-    let mut raw = [0u8; 8];
-    for slot in &mut raw {
-        *slot = bytes[*idx % bytes.len()];
-        *idx += 1;
-    }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e12;
-    real(value.clamp(-100.0, 100.0))
-}
+#[path = "support/sampled_field.rs"]
+mod sampled_field;
+use sampled_field::{assert_mesh_rows, decode_real, real};
 
-fn assert_mesh_finite(mesh: &TriangleMesh) {
-    for position in mesh.positions.iter() {
-        assert!(position.x.is_finite());
-        assert!(position.y.is_finite());
-        assert!(position.z.is_finite());
-    }
-}
-
+/// Verify the sign and finiteness partitions and the three indices per emitted triangle.
 fn assert_diagnostics_consistent(diagnostics: &MetaballDiagnostics) {
     assert_eq!(
         diagnostics.sample_count,
@@ -55,7 +44,7 @@ fuzz_target!(|bytes: &[u8]| {
     let mut idx = 0usize;
     let ball_count = (bytes[idx % bytes.len()] as usize % 5) + 1;
     idx += 1;
-    let resolution = ((bytes[idx % bytes.len()] as usize % 8) + 2).min(10);
+    let resolution = (bytes[idx % bytes.len()] as usize % 8) + 2;
     idx += 1;
 
     let mut balls = Vec::with_capacity(ball_count);
@@ -77,6 +66,11 @@ fuzz_target!(|bytes: &[u8]| {
 
     let iso_value = decode_real(bytes, &mut idx);
     let padding = decode_real(bytes, &mut idx);
+    let unit_fixture = resolution == 3
+        && balls.len() == 1
+        && balls[0].radius == Real::one()
+        && iso_value == Real::one()
+        && padding == Real::zero();
     let result = csgrs::solid::metaballs_with_context(
         &balls,
         (resolution, resolution, resolution),
@@ -86,15 +80,27 @@ fuzz_target!(|bytes: &[u8]| {
         csgrs::solid::SampleOptions::with_diagnostics(),
     );
 
-    let Ok(csgrs::GeometryOutcome {
-        value: csgrs::solid::SampledMesh { mesh, diagnostics },
-        ..
-    }) = result
-    else {
-        return;
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) if unit_fixture => panic!("single unit ball must complete: {error}"),
+        Err(_) => return,
     };
+    let certainty = outcome.certainty;
+    let csgrs::solid::SampledMesh { mesh, diagnostics } = outcome.value;
     let diagnostics = diagnostics.expect("requested diagnostics must be returned");
-    assert_mesh_finite(&mesh);
+    if unit_fixture {
+        assert_unit_ball(&balls[0].center, &mesh, &diagnostics);
+    }
+    assert_eq!(certainty, csgrs::GeometryCertainty::Certified);
+    assert!(mesh.construction_evidence().source_sampled());
+    assert_mesh_rows(&mesh);
+    let n = resolution as u32 + 2;
+    assert_eq!(diagnostics.resolution, (n, n, n));
+    assert_eq!(diagnostics.ball_count, balls.len());
+    assert_eq!(diagnostics.sample_count, (resolution + 2).pow(3));
+    assert_eq!(diagnostics.surface_nets_vertex_count, mesh.positions.len());
+    assert_eq!(diagnostics.skipped_non_finite_triangle_count, 0);
+    assert_eq!(diagnostics.degenerate_triangle_count, 0);
     assert_diagnostics_consistent(&diagnostics);
     assert_eq!(diagnostics.emitted_triangle_count, mesh.triangles.len());
 });

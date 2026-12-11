@@ -4,7 +4,8 @@
 //! [`hyperreal::Real`](crate::Real) samples. It therefore avoids a primitive
 //! floating-point construction boundary, but it does not certify that a finite
 //! sample grid captures the topology of the underlying continuous field. The
-//! returned mesh is exact geometry for the sampled Surface Nets proposal.
+//! returned coordinates represent the sampled proposal. Its connectivity and
+//! winding depend on the signs and comparisons consumed under the chosen policy.
 
 use std::cmp::Ordering;
 use std::error::Error;
@@ -13,11 +14,15 @@ use std::fmt;
 use hyperlattice::{Point3, Real, Vector3};
 use hyperlimit::{Sign, TriangleDegeneracy};
 
+use crate::HypermeshError;
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
+use crate::error::{reserve_more, reserved};
 use crate::mesh::{Triangle, TriangleMesh};
 
+/// Vacant entry in the table mapping a cell’s lower sample index to its single mesh vertex.
 const NO_VERTEX: usize = usize::MAX;
 
+/// Local corner offsets. The three low bits of each row index encode X, Y and Z.
 const CUBE_CORNERS: [[u32; 3]; 8] = [
     [0, 0, 0],
     [1, 0, 0],
@@ -29,6 +34,7 @@ const CUBE_CORNERS: [[u32; 3]; 8] = [
     [1, 1, 1],
 ];
 
+/// The twelve unit grid edges as corner pairs. This order fixes the sum order for the cell mean.
 const CUBE_EDGES: [[usize; 2]; 12] = [
     [0b000, 0b001],
     [0b000, 0b010],
@@ -54,7 +60,8 @@ const CUBE_EDGES: [[usize; 2]; 12] = [
 pub struct SurfaceNetsGrid<'a> {
     /// Exact world-space point at grid index `[0, 0, 0]`.
     pub origin: &'a Point3,
-    /// Exact axis-aligned world-space step per grid index.
+    /// Signed world displacement per index along X, Y and Z. Descending axes
+    /// are supported. A zero step collapses that coordinate.
     pub step: &'a Vector3,
     /// Sample dimensions `[x, y, z]`; every dimension must be at least two.
     pub dimensions: [u32; 3],
@@ -63,7 +70,8 @@ pub struct SurfaceNetsGrid<'a> {
 }
 
 impl<'a> SurfaceNetsGrid<'a> {
-    /// Constructs a borrowed regular scalar grid.
+    /// Bundle the borrowed samples and placement without reading them. The
+    /// extraction entry points validate dimensions and length before indexing.
     pub const fn new(
         origin: &'a Point3,
         step: &'a Vector3,
@@ -82,7 +90,8 @@ impl<'a> SurfaceNetsGrid<'a> {
 /// Native-real Surface Nets construction result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurfaceNetsOutput {
-    /// Exact-coordinate mesh for the sampled topology proposal.
+    /// One position per active cell, including cells with no emitted faces.
+    /// Construction evidence records sampling and the weakest consumed predicate.
     pub mesh: TriangleMesh,
     /// Number of sample cells containing both inside and non-inside corners.
     pub active_cell_count: usize,
@@ -113,7 +122,21 @@ pub enum SurfaceNetsError {
         /// Linear sample index.
         sample_index: usize,
     },
-    /// Exact interpolation or centroid construction failed unexpectedly.
+    /// An active cell edge could not produce its affine crossing parameter.
+    EdgeInterpolation {
+        /// Lower grid corner of the active cell.
+        cell: [u32; 3],
+        /// X-fast sample indices of the edge endpoints, in interpolation order.
+        samples: [usize; 2],
+        /// Native arithmetic failure from dividing by the sample difference.
+        source: hyperreal::Problem,
+    },
+    /// A required grid, active-cell or output table could not grow.
+    BufferStorage(
+        /// Table-specific size or allocator diagnostic.
+        HypermeshError,
+    ),
+    /// The active cell’s crossing points could not supply a centroid.
     VertexConstructionFailed {
         /// Grid cell whose proposal vertex failed.
         cell: [u32; 3],
@@ -136,6 +159,7 @@ pub enum SurfaceNetsError {
 }
 
 impl fmt::Display for SurfaceNetsError {
+    /// Describe the failed stage with its grid location or native cause when available.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::GridTooSmall { dimensions } => write!(
@@ -154,6 +178,17 @@ impl fmt::Display for SurfaceNetsError {
                 formatter,
                 "Surface Nets sample {sample_index} has no policy-authorized sign"
             ),
+            Self::EdgeInterpolation {
+                cell,
+                samples,
+                source,
+            } => write!(
+                formatter,
+                "Surface Nets cell {cell:?} edge {samples:?} interpolation failed: {source}"
+            ),
+            Self::BufferStorage(source) => {
+                write!(formatter, "Surface Nets storage failed: {source}")
+            }
             Self::VertexConstructionFailed { cell } => write!(
                 formatter,
                 "Surface Nets could not construct a proposal vertex for cell {cell:?}"
@@ -176,20 +211,39 @@ impl fmt::Display for SurfaceNetsError {
     }
 }
 
-impl Error for SurfaceNetsError {}
+impl Error for SurfaceNetsError {
+    /// Expose the originating scalar or table reservation diagnostic.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::EdgeInterpolation { source, .. } => Some(source),
+            Self::BufferStorage(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
+/// Cell with both negative and non-negative classified samples and one retained vertex.
 #[derive(Clone, Copy, Debug)]
 struct ActiveCell {
+    /// Lower corner in grid coordinates.
     index: [u32; 3],
+    /// X-fast sample index of that corner, used to reach adjacent cells by stride.
     sample_index: usize,
 }
 
+/// Operation-local working tables shared by vertex estimation, face assembly and validation.
 struct SurfaceNetsBuilder<'a> {
+    /// Borrowed source samples and world placement.
     grid: SurfaceNetsGrid<'a>,
+    /// One policy-selected negative membership flag per sample.
     negative: Vec<bool>,
+    /// Cell means in grid coordinates until face diagonals have been selected, then world positions.
     positions: Vec<Point3>,
+    /// Two triangles per emitted crossing quad, in construction order.
     triangles: Vec<Triangle>,
+    /// Position index at each active lower corner, with NO_VERTEX at unused samples.
     cell_to_vertex: Vec<usize>,
+    /// Mixed cells in X-fast traversal order, parallel to the position rows.
     active_cells: Vec<ActiveCell>,
 }
 
@@ -201,9 +255,16 @@ struct SurfaceNetsBuilder<'a> {
 /// the sampled proposal; it is not a certificate that the sample grid captures
 /// the continuous field's topology.
 ///
-/// Faces on the positive outer grid planes are deliberately omitted, matching
-/// the chunk-friendly Surface Nets ownership convention. Callers requiring a
-/// closed solid must provide padding that keeps the level set away from the
+/// A crossing along an axis omits its quad in that axis's final cell layer.
+/// Its four incident cells must also exist along the two transverse axes.
+/// Quad diagonals use squared distances in grid coordinates before applying
+/// grid spacing. For an invertible placement, winding follows the negative to
+/// non-negative transition in world coordinates. A singular placement retains
+/// grid traversal for surviving faces and rejects degenerate triangles.
+/// Required table reservations return typed errors. Scalar arithmetic and
+/// immutable mesh publication allocate separately. There
+/// is no total-work or byte budget. Callers requiring a closed solid must
+/// provide padding that keeps the level set away from the
 /// sample-grid boundary or validate and reject the open result downstream.
 pub fn surface_nets(
     context: &MeshContext,
@@ -225,6 +286,8 @@ pub fn surface_nets_standalone(
     surface_nets_impl(context, grid, true)
 }
 
+/// Validate and sample signs once, then construct and check the complete mesh.
+/// Publish vertices, faces and sampling evidence only after validation and orientation.
 fn surface_nets_impl(
     context: &MeshContext,
     grid: SurfaceNetsGrid<'_>,
@@ -233,18 +296,22 @@ fn surface_nets_impl(
     validate_grid(&grid)?;
     let decisions = DecisionContext::new(context);
     let negative = classify_samples(&decisions, grid.values)?;
+    let mut cell_to_vertex = reserved(grid.values.len(), "Surface Nets cell index")
+        .map_err(SurfaceNetsError::BufferStorage)?;
+    cell_to_vertex.resize(grid.values.len(), NO_VERTEX);
     let mut builder = SurfaceNetsBuilder {
         grid,
         negative,
         positions: Vec::new(),
         triangles: Vec::new(),
-        cell_to_vertex: vec![NO_VERTEX; grid.values.len()],
+        cell_to_vertex,
         active_cells: Vec::new(),
     };
     builder.estimate_vertices()?;
     builder.build_faces(&decisions, include_final_layer)?;
     builder.transform_positions_to_world();
     builder.validate_triangles(&decisions)?;
+    builder.orient_world_faces(&decisions)?;
     let active_cell_count = builder.active_cells.len();
     let mesh = TriangleMesh::from_construction(
         builder.positions,
@@ -259,6 +326,8 @@ fn surface_nets_impl(
     }))
 }
 
+/// Require at least two samples on every axis and an addressable product equal
+/// to the supplied slice length. Signed world spacing is handled during placement.
 fn validate_grid(grid: &SurfaceNetsGrid<'_>) -> Result<(), SurfaceNetsError> {
     if grid.dimensions.iter().any(|dimension| *dimension < 2) {
         return Err(SurfaceNetsError::GridTooSmall {
@@ -283,23 +352,26 @@ fn validate_grid(grid: &SurfaceNetsGrid<'_>) -> Result<(), SurfaceNetsError> {
     Ok(())
 }
 
+/// Classify every shifted sample under the operation policy, retaining terminal
+/// qualification. Only Negative is inside. The first unresolved sample reports its index.
 fn classify_samples(
     decisions: &DecisionContext,
     values: &[Real],
 ) -> Result<Vec<bool>, SurfaceNetsError> {
-    values
-        .iter()
-        .enumerate()
-        .map(|(sample_index, value)| {
-            decisions
-                .probe(hyperlimit::classify_real_sign(value, decisions.policy()))
-                .map(|sign| sign == Sign::Negative)
-                .ok_or(SurfaceNetsError::UnknownSampleSign { sample_index })
-        })
-        .collect()
+    let mut negative = reserved(values.len(), "Surface Nets sample signs")
+        .map_err(SurfaceNetsError::BufferStorage)?;
+    for (sample_index, value) in values.iter().enumerate() {
+        let sign = decisions
+            .probe(hyperlimit::classify_real_sign(value, decisions.policy()))
+            .ok_or(SurfaceNetsError::UnknownSampleSign { sample_index })?;
+        negative.push(sign == Sign::Negative);
+    }
+    Ok(negative)
 }
 
 impl SurfaceNetsBuilder<'_> {
+    /// Visit cells X-fast. For each cell with mixed membership, store one crossing
+    /// mean and bind its lower corner to the corresponding position index.
     fn estimate_vertices(&mut self) -> Result<(), SurfaceNetsError> {
         let [nx, ny, nz] = self.grid.dimensions;
         for z in 0..(nz - 1) {
@@ -318,6 +390,10 @@ impl SurfaceNetsBuilder<'_> {
                     }
                     let position = self.cell_vertex(cell, corner_indices)?;
                     let sample_index = self.sample_index(x, y, z);
+                    reserve_more(&mut self.positions, 1, "Surface Nets positions")
+                        .map_err(SurfaceNetsError::BufferStorage)?;
+                    reserve_more(&mut self.active_cells, 1, "Surface Nets active cells")
+                        .map_err(SurfaceNetsError::BufferStorage)?;
                     self.cell_to_vertex[sample_index] = self.positions.len();
                     self.positions.push(position);
                     self.active_cells.push(ActiveCell {
@@ -330,12 +406,16 @@ impl SurfaceNetsBuilder<'_> {
         Ok(())
     }
 
+    /// Average the affine edge intersections in grid coordinates. Classified
+    /// membership chooses edge pairs. The division uses their original scalar values
+    /// and can fail even when the policy has chosen different memberships.
     fn cell_vertex(
         &self,
         cell: [u32; 3],
         corner_indices: [usize; 8],
     ) -> Result<Point3, SurfaceNetsError> {
-        let mut intersections = Vec::with_capacity(CUBE_EDGES.len());
+        let mut intersections = reserved(CUBE_EDGES.len(), "Surface Nets cell crossings")
+            .map_err(SurfaceNetsError::BufferStorage)?;
         for [first_corner, second_corner] in CUBE_EDGES {
             let first_index = corner_indices[first_corner];
             let second_index = corner_indices[second_corner];
@@ -345,15 +425,24 @@ impl SurfaceNetsBuilder<'_> {
             let first_value = &self.grid.values[first_index];
             let second_value = &self.grid.values[second_index];
             let denominator = first_value.clone() - second_value.clone();
-            let parameter = (first_value.clone() / denominator)
-                .map_err(|_| SurfaceNetsError::VertexConstructionFailed { cell })?;
-            let first = local_corner(cell, CUBE_CORNERS[first_corner]);
-            let second = local_corner(cell, CUBE_CORNERS[second_corner]);
-            intersections.push(first.lerp(&second, &parameter));
+            let parameter = (first_value.clone() / denominator).map_err(|source| {
+                SurfaceNetsError::EdgeInterpolation {
+                    cell,
+                    samples: [first_index, second_index],
+                    source,
+                }
+            })?;
+            let first = grid_corner(cell, CUBE_CORNERS[first_corner]);
+            let second = grid_corner(cell, CUBE_CORNERS[second_corner]);
+            intersections.push(Vector3::from(first.lerp(&second, &parameter)));
         }
-        Point3::centroid(&intersections).ok_or(SurfaceNetsError::VertexConstructionFailed { cell })
+        Vector3::mean(&intersections)
+            .map(Point3::from)
+            .ok_or(SurfaceNetsError::VertexConstructionFailed { cell })
     }
 
+    /// Visit each active lower corner and test its three forward grid edges.
+    /// Emit a quad only when the ownership mode permits all four incident cells.
     fn build_faces(
         &mut self,
         decisions: &DecisionContext,
@@ -400,6 +489,9 @@ impl SurfaceNetsBuilder<'_> {
         Ok(())
     }
 
+    /// Look up the four vertices around a sign change. Split along the strictly
+    /// shorter grid-space diagonal, choosing the second diagonal on a tie. Orient
+    /// both triangles toward the non-negative endpoint in grid coordinates.
     fn maybe_add_quad(
         &mut self,
         decisions: &DecisionContext,
@@ -451,16 +543,15 @@ impl SurfaceNetsBuilder<'_> {
         } else {
             [[second, fourth, third], [second, third, first]]
         };
-        for indices in triangles {
-            self.push_triangle(indices);
+        reserve_more(&mut self.triangles, 2, "Surface Nets triangles")
+            .map_err(SurfaceNetsError::BufferStorage)?;
+        for [a, b, c] in triangles {
+            self.triangles.push(Triangle::new(a, b, c));
         }
         Ok(())
     }
 
-    fn push_triangle(&mut self, [first, second, third]: [usize; 3]) {
-        self.triangles.push(Triangle::new(first, second, third));
-    }
-
+    /// Apply origin plus signed componentwise spacing after every quad uses the grid metric.
     fn transform_positions_to_world(&mut self) {
         for position in &mut self.positions {
             *position = Point3::new(
@@ -471,6 +562,8 @@ impl SurfaceNetsBuilder<'_> {
         }
     }
 
+    /// Check world-space triangle degeneracy under the active policy in output
+    /// order. A decided collapse identifies the first affected triangle.
     fn validate_triangles(&self, decisions: &DecisionContext) -> Result<(), SurfaceNetsError> {
         for (triangle_index, triangle) in self.triangles.iter().enumerate() {
             let [first, second, third] = triangle.indices();
@@ -491,13 +584,40 @@ impl SurfaceNetsBuilder<'_> {
         Ok(())
     }
 
+    /// Reverse each triangle when the diagonal grid-to-world map reverses orientation.
+    /// A singular map retains the surviving triangles' grid traversal. An empty
+    /// face list needs no orientation decision.
+    fn orient_world_faces(&mut self, decisions: &DecisionContext) -> Result<(), SurfaceNetsError> {
+        if self.triangles.is_empty() {
+            return Ok(());
+        }
+        let step = self.grid.step;
+        let determinant = &step[0] * &step[1] * &step[2];
+        let sign = decisions
+            .probe(hyperlimit::classify_real_sign(
+                &determinant,
+                decisions.policy(),
+            ))
+            .ok_or(SurfaceNetsError::PredicateUndecided {
+                operation: "grid orientation",
+            })?;
+        if sign == Sign::Negative {
+            for triangle in &mut self.triangles {
+                std::mem::swap(&mut triangle.v1, &mut triangle.v2);
+            }
+        }
+        Ok(())
+    }
+
+    /// Linearize a validated in-range sample or cell corner with X varying fastest.
     fn sample_index(&self, x: u32, y: u32, z: u32) -> usize {
         let [nx, ny, _] = self.grid.dimensions;
         x as usize + (nx as usize) * (y as usize + (ny as usize) * (z as usize))
     }
 }
 
-fn local_corner(cell: [u32; 3], corner: [u32; 3]) -> Point3 {
+/// Lift a cell’s integer lower corner plus one unit-cube offset into exact grid coordinates.
+fn grid_corner(cell: [u32; 3], corner: [u32; 3]) -> Point3 {
     Point3::new(
         Real::from(u64::from(cell[0] + corner[0])),
         Real::from(u64::from(cell[1] + corner[1])),
@@ -505,6 +625,7 @@ fn local_corner(cell: [u32; 3], corner: [u32; 3]) -> Point3 {
     )
 }
 
+/// Sum the squared grid-coordinate differences for comparing quad diagonals without a square root.
 fn squared_distance(first: &Point3, second: &Point3) -> Real {
     let x = first.x.clone() - second.x.clone();
     let y = first.y.clone() - second.y.clone();
@@ -514,16 +635,20 @@ fn squared_distance(first: &Point3, second: &Point3) -> Real {
 
 #[cfg(test)]
 mod tests {
+    //! Sampled-grid placement, oriented faces, numerical receipts and native failures.
     use hyperreal::Rational;
 
     use super::*;
 
+    /// Require every predicate to resolve without a terminal approximation.
     const STRICT: MeshContext = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
 
+    /// Construct fixture coordinates from a signed numerator and nonzero denominator.
     fn rational(numerator: i64, denominator: u64) -> Real {
         Real::from(Rational::fraction(numerator, denominator).expect("test rational"))
     }
 
+    /// A half-unit grid locates a one-third plane without binary projection.
     #[test]
     fn affine_plane_vertices_retain_non_binary_coordinate() {
         let origin = Point3::origin();
@@ -557,6 +682,7 @@ mod tests {
         );
     }
 
+    /// Verify both ownership modes, four exact cell means and oriented area on each axis.
     #[test]
     fn affine_planes_cover_first_and_last_cell_layers_on_every_axis() {
         let origin = Point3::new((-1).into(), (-1).into(), (-1).into());
@@ -613,6 +739,238 @@ mod tests {
         }
     }
 
+    /// A terminal zero may have the same mathematical value as an exact negative
+    /// sample. Interpolating that pair must retain the scalar division failure.
+    #[test]
+    fn edge_interpolation_keeps_the_scalar_cause() {
+        let unresolved = crate::test_uncertainty::terminal_zero(Real::zero());
+        let tiny = Real::from(2).powi_i64(-1536).unwrap();
+        let values: Vec<_> = (0..8)
+            .map(|i| {
+                if i % 2 == 0 {
+                    -tiny.clone()
+                } else {
+                    &unresolved - &tiny
+                }
+            })
+            .collect();
+        let origin = Point3::origin();
+        let step = Vector3::new([1.into(), 1.into(), 1.into()]);
+        let grid = SurfaceNetsGrid::new(&origin, &step, [2; 3], &values);
+        assert!(matches!(
+            surface_nets_standalone(&STRICT, grid),
+            Err(SurfaceNetsError::UnknownSampleSign { sample_index: 1 })
+        ));
+        let approximate = MeshContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
+        let error = surface_nets_standalone(&approximate, grid).unwrap_err();
+        assert_eq!(
+            error,
+            SurfaceNetsError::EdgeInterpolation {
+                cell: [0; 3],
+                samples: [0, 1],
+                source: hyperreal::Problem::UnknownZero
+            }
+        );
+        assert_eq!(
+            error.source().and_then(|e| e.downcast_ref()),
+            Some(&hyperreal::Problem::UnknownZero)
+        );
+    }
+
+    /// Refuse the grid-sized cell index, then retry the homogeneous grid and
+    /// require an empty sampled proposal with a certified receipt.
+    #[test]
+    fn cell_index_storage_refusal_is_retryable() {
+        let origin = Point3::origin();
+        let step = Vector3::new([1.into(), 1.into(), 1.into()]);
+        let values = vec![Real::one(); 140];
+        let grid = SurfaceNetsGrid::new(&origin, &step, [4, 5, 7], &values);
+        let layout = std::alloc::Layout::array::<usize>(values.len()).unwrap();
+        let error = crate::test_allocation::refuse(Some(layout), 0, || surface_nets(&STRICT, grid))
+            .unwrap_err();
+        assert!(
+            error
+                .source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+        let result = surface_nets(&STRICT, grid).unwrap();
+        assert_eq!(result.certainty, crate::MeshCertainty::Certified);
+        assert_eq!(result.value.active_cell_count, 0);
+        assert!(result.value.mesh.triangles.is_empty() && result.value.mesh.positions.is_empty());
+        assert!(result.value.mesh.construction_evidence().source_sampled());
+    }
+
+    /// Refuse each active-cell or face table on a four-cell planar patch.
+    /// The successful retry retains the same four means and two triangles.
+    #[test]
+    fn active_patch_table_refusals_are_typed() {
+        use std::alloc::Layout;
+        let origin = Point3::origin();
+        let step = Vector3::new([1.into(), 1.into(), 1.into()]);
+        let values: Vec<_> = (0..27).map(|i| Real::from(2 * (i % 3) - 1)).collect();
+        let grid = SurfaceNetsGrid::new(&origin, &step, [3; 3], &values);
+        for (layout, table) in [
+            (
+                Layout::array::<Vector3>(12).unwrap(),
+                "Surface Nets cell crossings",
+            ),
+            (
+                Layout::array::<Point3>(4).unwrap(),
+                "Surface Nets positions",
+            ),
+            (
+                Layout::array::<ActiveCell>(4).unwrap(),
+                "Surface Nets active cells",
+            ),
+            (
+                Layout::array::<Triangle>(4).unwrap(),
+                "Surface Nets triangles",
+            ),
+        ] {
+            // Some targets give the first active-cell and triangle buffers identical layouts.
+            let skip = usize::from(
+                table == "Surface Nets triangles"
+                    && layout == Layout::array::<ActiveCell>(4).unwrap(),
+            );
+            let error =
+                crate::test_allocation::refuse(Some(layout), skip, || surface_nets(&STRICT, grid))
+                    .unwrap_err();
+            assert!(
+                matches!(error, SurfaceNetsError::BufferStorage(HypermeshError::ReservationFailed { operation, .. }) if operation == table),
+                "{table}: {error:?}"
+            );
+            let result = surface_nets(&STRICT, grid).unwrap();
+            assert_eq!(result.certainty, crate::MeshCertainty::Certified);
+            assert_eq!(
+                (
+                    result.value.active_cell_count,
+                    result.value.mesh.triangles.len()
+                ),
+                (4, 2)
+            );
+            assert!(
+                result
+                    .value
+                    .mesh
+                    .positions
+                    .iter()
+                    .all(|p| p.x == rational(1, 2))
+            );
+        }
+    }
+
+    /// A collapsed slicing axis can leave a nondegenerate planar quad. An
+    /// unresolved step needs an orientation decision only for emitted faces.
+    #[test]
+    fn singular_and_unresolved_steps_keep_their_policy_receipts() {
+        let origin = Point3::origin();
+        let plane: Vec<_> = (0..27).map(|i| Real::from(2 * (i % 3) - 1)).collect();
+        let unknown = crate::test_uncertainty::terminal_zero(Real::zero());
+        for (x, unresolved) in [(Real::zero(), false), (unknown, true)] {
+            let step = Vector3::new([x, 1.into(), 1.into()]);
+            let grid = SurfaceNetsGrid::new(&origin, &step, [3; 3], &plane);
+            let strict = surface_nets_standalone(&STRICT, grid);
+            if unresolved {
+                assert!(
+                    matches!(
+                        strict,
+                        Err(SurfaceNetsError::PredicateUndecided {
+                            operation: "grid orientation"
+                        })
+                    ),
+                    "{strict:?}"
+                );
+            } else {
+                let result = strict.unwrap();
+                assert_eq!(result.certainty, crate::MeshCertainty::Certified);
+                assert_eq!(result.value.mesh.triangles.len(), 2);
+            }
+            let approx = MeshContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
+            let result = surface_nets_standalone(&approx, grid).unwrap();
+            let certainty = if unresolved {
+                crate::MeshCertainty::Approximate512Consumed
+            } else {
+                crate::MeshCertainty::Certified
+            };
+            assert_eq!(result.certainty, certainty);
+            assert_eq!(
+                result
+                    .value
+                    .mesh
+                    .construction_evidence()
+                    .predicate_certainty(),
+                Some(certainty)
+            );
+            let uniform = vec![Real::one(); 27];
+            let empty = surface_nets_standalone(
+                &STRICT,
+                SurfaceNetsGrid {
+                    values: &uniform,
+                    ..grid
+                },
+            )
+            .unwrap();
+            assert!(empty.value.mesh.triangles.is_empty());
+            assert_eq!(empty.certainty, crate::MeshCertainty::Certified);
+        }
+    }
+
+    /// Check the world normal of each triangle across every axis reflection.
+    /// The field increases along the selected grid axis or its reverse.
+    #[test]
+    fn signed_grid_steps_preserve_outward_world_normals() {
+        let origin = Point3::new(7.into(), 11.into(), 13.into());
+        for mask in 0..8 {
+            let spacing = [2, 3, 5];
+            let signed: [i32; 3] = std::array::from_fn(|i| {
+                if mask & (1 << i) == 0 {
+                    spacing[i]
+                } else {
+                    -spacing[i]
+                }
+            });
+            let step = Vector3::new(signed.map(Real::from));
+            for axis in 0..3 {
+                for gradient in [-1, 1] {
+                    let values: Vec<_> = (0..27)
+                        .map(|i| Real::from(gradient * (2 * (i / [1, 3, 9][axis] % 3) - 1)))
+                        .collect();
+                    let grid = SurfaceNetsGrid::new(&origin, &step, [3; 3], &values);
+                    for policy in [
+                        hyperlimit::PredicatePolicy::STRICT,
+                        hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                    ] {
+                        let context = MeshContext::new(policy);
+                        for build in [surface_nets, surface_nets_standalone] {
+                            let outcome = build(&context, grid).unwrap();
+                            assert_eq!(outcome.certainty, crate::MeshCertainty::Certified);
+                            let mesh = outcome.value.mesh;
+                            assert_eq!(mesh.triangles.len(), 2);
+                            let mut expected = [0; 3];
+                            expected[axis] = gradient
+                                * signed[axis].signum()
+                                * spacing[(axis + 1) % 3]
+                                * spacing[(axis + 2) % 3];
+                            for triangle in mesh.triangles.iter() {
+                                let [a, b, c] =
+                                    triangle.indices().map(|i| mesh.positions[i].to_vector());
+                                assert_eq!(
+                                    (&b - &a).cross(&(&c - &a)),
+                                    Vector3::new(expected.map(Real::from)),
+                                    "mask {mask} axis {axis} gradient {gradient}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Require the expected and supplied counts before any sample lookup.
     #[test]
     fn rejects_mismatched_sample_count() {
         let origin = Point3::origin();

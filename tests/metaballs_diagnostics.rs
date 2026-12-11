@@ -1,6 +1,9 @@
 //! Metaball sampling/report fixtures and typed scalar/grid boundary checks.
 //! Indexed closure and lossy volume signs do not certify continuous-field fidelity.
 
+#[path = "support/sampled_metaball.rs"]
+mod sampled_metaball;
+
 use csgrs::solid::{self, MetaBall};
 use hyperlattice::{Point3, Real};
 use hyperlimit::PredicatePolicy;
@@ -158,4 +161,28 @@ fn metaball_diagnostics_are_returned_exactly_when_requested_and_change_nothing_e
         let strict = solid::metaballs(&balls, (6, 6, 6), r(0.35), r(0.2)).unwrap();
         assert_eq!(strict, plain.value.mesh);
     }
+}
+
+/// Exercise the same complete single-ball boundary as the byte-driven harness
+/// on every test run, including exact positions after a translation.
+#[test]
+fn bordered_single_ball_has_eight_exact_means_and_outward_faces() {
+    let center = Point3::new(1.into(), 2.into(), (-3).into());
+    let ball = solid::MetaBall::new(center.clone(), 1.into());
+    let result = solid::metaballs_with_context(
+        &[ball],
+        (3, 3, 3),
+        1.into(),
+        0.into(),
+        csgrs::GeometryContext::STRICT,
+        solid::SampleOptions::with_diagnostics(),
+    )
+    .unwrap();
+    assert_eq!(result.certainty, csgrs::GeometryCertainty::Certified);
+    let sampled = result.value;
+    sampled_metaball::assert_unit_ball(
+        &center,
+        &sampled.mesh,
+        sampled.diagnostics.as_ref().unwrap(),
+    );
 }
