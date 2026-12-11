@@ -4,7 +4,7 @@
 //! maximum historical minima, and rotates a bounded returned promotion set. It does
 //! not execute cargo-fuzz, decode corpus bytes, assert geometric outcomes, or preserve
 //! certainty receipts. History and input reads, initial sampling, and re-probing have
-//! no overall time/work/memory limit. Report writes are best-effort direct updates;
+//! no overall time/work/memory limit. History and promotion writes are best-effort direct updates;
 //! the skip flag suppresses writes/scoring but not collection or promotion re-probes.
 //! Generated report terminology does not establish exact completion, replay fidelity,
 //! statistical significance, or equivalent workloads across runs.
@@ -32,9 +32,9 @@ const PROMOTION_ROTATION: usize = 1;
 /// Upper bound on the returned promoted set and desired backfill size, not a guaranteed count.
 const PROMOTED_TARGET: usize = 100;
 /// Opening marker for the first replaceable promoted-score section.
-const SCORE_SECTION_BEGIN: &str = "<!-- BEGIN promoted_slow_offender_score -->";
+pub(crate) const SCORE_SECTION_BEGIN: &str = "<!-- BEGIN promoted_slow_offender_score -->";
 /// Closing marker searched after a score-section opening marker.
-const SCORE_SECTION_END: &str = "<!-- END promoted_slow_offender_score -->";
+pub(crate) const SCORE_SECTION_END: &str = "<!-- END promoted_slow_offender_score -->";
 /// Comment prefix carrying the current average probe time as an integer nanosecond value.
 const SCORE_NANOS_PREFIX: &str = "<!-- promoted_slow_score_nanos:";
 /// Comment prefix carrying the previous average probe time.
@@ -91,8 +91,8 @@ impl TimedCase {
 /// These differences are between refresh values, not time-normalized derivatives.
 /// The promoted sets and measurement conditions need not match between refreshes.
 #[derive(Clone, Copy, Debug)]
-struct PromotedScore {
-    /// Number of newly timed cases, or assumed 100 when reconstructing prior metadata.
+pub struct PromotedScore {
+    /// Number of freshly measured rows contributing to the mean.
     cases: usize,
     /// Stored prior average or current average when no usable baseline exists.
     previous_nanos: u128,
@@ -598,22 +598,19 @@ fn write_report(
 /// Floor the arithmetic mean of the supplied nanoseconds, or return None for an empty set.
 /// If their sum exceeds u128, sum whole quotients and carry the combined remainders.
 /// Each remainder is smaller than the slice length, which fits in at most 64 bits.
-fn average_nanos(cases: &[TimedCase]) -> Option<u128> {
-    if cases.is_empty() {
+fn average_nanos(samples: impl ExactSizeIterator<Item = u128> + Clone) -> Option<u128> {
+    let count = samples.len() as u128;
+    if count == 0 {
         return None;
     }
-    let count = cases.len() as u128;
-    if let Some(total) = cases
-        .iter()
-        .try_fold(0_u128, |sum, case| sum.checked_add(case.nanos))
-    {
+    if let Some(total) = samples.clone().try_fold(0_u128, u128::checked_add) {
         return Some(total / count);
     }
     let mut whole = 0;
     let mut remainder = 0;
-    for case in cases {
-        whole += case.nanos / count;
-        remainder += case.nanos % count;
+    for nanos in samples {
+        whole += nanos / count;
+        remainder += nanos % count;
     }
     Some(whole + remainder / count)
 }
@@ -637,23 +634,45 @@ fn score_promoted_cases(
         .map(|case| time_case(&case.target, case.seed, run_case))
         .collect();
     sort_worst_first(&mut timed);
-    let average_nanos = average_nanos(&timed)?;
-    let previous = previous_catalog.and_then(read_previous_promoted_score);
-    let previous_nanos = previous
-        .map(|score| score.average_nanos)
-        .unwrap_or(average_nanos);
-    let previous_delta = previous.map(|score| score.delta_nanos).unwrap_or(0);
-    let delta_nanos = average_nanos as i128 - previous_nanos as i128;
-    Some((
-        PromotedScore {
-            cases: timed.len(),
-            previous_nanos,
+    let score = PromotedScore::from_probes(timed.iter().map(|case| case.nanos), previous_catalog)
+        .expect("wall-clock durations fit signed nanoseconds")?;
+    Some((score, timed))
+}
+
+impl PromotedScore {
+    /// Compare the floor mean of fresh per-case probe minima with the stored baseline.
+    /// Empty input yields no score. An absent or unreadable baseline, or one without
+    /// valid averages, uses the current mean and zero previous delta. An unavailable
+    /// change in delta leaves the other metrics available.
+    ///
+    /// Returns a conversion error if the mean exceeds the signed metadata range.
+    /// Every elapsed [`std::time::Duration`] fits that range. The iterator and its
+    /// clone must yield identical samples and report their exact count.
+    pub fn from_probes(
+        samples: impl ExactSizeIterator<Item = u128> + Clone,
+        previous_catalog: Option<&Path>,
+    ) -> Result<Option<Self>, std::num::TryFromIntError> {
+        let cases = samples.len();
+        let Some(average_nanos) = average_nanos(samples) else {
+            return Ok(None);
+        };
+        let current = i128::try_from(average_nanos)?;
+        let previous = previous_catalog.and_then(read_previous_promoted_score);
+        let (previous_nanos, previous_delta) = previous.unwrap_or((average_nanos, 0));
+        let delta_nanos = current - previous_nanos as i128;
+        Ok(Some(Self {
+            cases,
             average_nanos,
+            previous_nanos,
             delta_nanos,
             delta_change_nanos: delta_nanos.checked_sub(previous_delta),
-        },
-        timed,
-    ))
+        }))
+    }
+
+    /// Whole nanoseconds in the arithmetic mean, rounded down once across all cases.
+    pub fn average_nanos(&self) -> u128 {
+        self.average_nanos
+    }
 }
 
 /// Return the first parseable prefixed HTML-comment integer, ignoring malformed matching lines.
@@ -664,53 +683,72 @@ fn parse_metadata_i128(contents: &str, prefix: &str) -> Option<i128> {
     })
 }
 
-/// Read score metadata, returning None on I/O failure or invalid/negative required averages.
+/// Read the unique marked score, or scan the whole document for legacy unmarked
+/// metadata. I/O failure, malformed markers and invalid required averages yield None.
 ///
-/// Previous average defaults to current, missing/invalid delta to zero. Reconstructs
-/// cases as 100 with no change in delta available from the metadata; no source
-/// identity or configuration comparison is possible from this record.
-fn read_previous_promoted_score(path: &Path) -> Option<PromotedScore> {
+/// Missing previous average defaults to current and a missing delta defaults to zero.
+/// Only the current baseline mean and its delta are needed by the next refresh.
+/// Validate the older average when present for compatibility with stored catalogs.
+fn read_previous_promoted_score(path: &Path) -> Option<(u128, i128)> {
     let contents = fs::read_to_string(path).ok()?;
-    let average_nanos = parse_metadata_i128(&contents, SCORE_NANOS_PREFIX)?;
-    let previous_nanos =
-        parse_metadata_i128(&contents, SCORE_PREVIOUS_NANOS_PREFIX).unwrap_or(average_nanos);
-    Some(PromotedScore {
-        cases: PROMOTED_TARGET,
-        previous_nanos: previous_nanos.try_into().ok()?,
-        average_nanos: average_nanos.try_into().ok()?,
-        delta_nanos: parse_metadata_i128(&contents, SCORE_DELTA_PREFIX).unwrap_or(0),
-        delta_change_nanos: None,
-    })
+    let range = crate::benchmark_report::Section::Promoted
+        .range(&contents)
+        .ok()?;
+    let metadata = range.map_or(contents.as_str(), |range| &contents[range]);
+    let average = parse_metadata_i128(metadata, SCORE_NANOS_PREFIX)?;
+    let previous = parse_metadata_i128(metadata, SCORE_PREVIOUS_NANOS_PREFIX).unwrap_or(average);
+    u128::try_from(previous).ok()?;
+    Some((
+        average.try_into().ok()?,
+        parse_metadata_i128(metadata, SCORE_DELTA_PREFIX).unwrap_or(0),
+    ))
 }
 
-/// Render score metadata, finite-difference metrics, and up to ten supplied timing rows.
-///
-/// Reports the integer mean of wall-clock probe minima. Assumes supplied rows
-/// are worst-first; does not sort, validate score consistency, or compare
-/// completed contracts. Target escaping only replaces backticks.
-fn promoted_score_section(config: Config, score: PromotedScore, timed: &[TimedCase]) -> String {
-    let mut out = format!("{SCORE_SECTION_BEGIN}\n## `promoted_slow_offender_score`\n\n");
-    out.push_str(&format!(
-        "The {} score is the arithmetic mean of the fastest of five wall-clock probes per promoted case, rounded down to whole nanoseconds. Delta compares the current mean with the previous baseline. The promoted cases can change between refreshes.\n\n",
-        config.crate_title
-    ));
-    out.push_str(&format!(
-        "{SCORE_NANOS_PREFIX} {} -->\n{SCORE_PREVIOUS_NANOS_PREFIX} {} -->\n{SCORE_DELTA_PREFIX} {} -->\n\n",
-        score.average_nanos, score.previous_nanos, score.delta_nanos
-    ));
-    out.push_str("| Metric | Value |\n| --- | ---: |\n");
-    out.push_str(&format!("| Cases scored | {} |\n", score.cases));
-    out.push_str(&format!(
-        "| Average score | {} |\n| Delta | {} |\n| Change in delta | {} |\n\n",
-        format_duration(score.average_nanos),
-        format_signed_duration(score.delta_nanos),
-        score
-            .delta_change_nanos
-            .map(format_signed_duration)
-            .unwrap_or_else(|| "outside signed nanosecond range".into())
-    ));
-    out.push_str("| Rank | Current Time | Fuzz target | Input |\n");
-    out.push_str("| ---: | ---: | --- | --- |\n");
+impl PromotedScore {
+    /// Publish the metrics and the caller’s ranked Markdown table as one marked section.
+    /// Prepend it to an unmarked catalog or replace its unique marker pair. Preserve
+    /// surrounding content and report malformed markers, encoding and I/O failures.
+    /// Concurrent edits to other sections require coordination. Title and table
+    /// contain trusted Markdown. WASI Preview 1 validates the complete section
+    /// before writing an existing score in place to retain its host permissions.
+    /// An interrupted in-place write may leave partial output.
+    pub fn write_section(
+        &self,
+        path: &Path,
+        crate_title: &str,
+        ranked_table: &str,
+    ) -> std::io::Result<()> {
+        let mut out = format!("{SCORE_SECTION_BEGIN}\n## `promoted_slow_offender_score`\n\n");
+        out.push_str(&format!(
+            "The {} score is the arithmetic mean of the fastest of five wall-clock probes per promoted case, rounded down to whole nanoseconds. Delta compares the current mean with the previous baseline. The promoted cases can change between refreshes.\n\n",
+            crate_title
+        ));
+        out.push_str(&format!(
+            "{SCORE_NANOS_PREFIX} {} -->\n{SCORE_PREVIOUS_NANOS_PREFIX} {} -->\n{SCORE_DELTA_PREFIX} {} -->\n\n",
+            self.average_nanos, self.previous_nanos, self.delta_nanos
+        ));
+        out.push_str("| Metric | Value |\n| --- | ---: |\n");
+        out.push_str(&format!("| Cases scored | {} |\n", self.cases));
+        out.push_str(&format!(
+            "| Average score | {} |\n| Delta | {} |\n| Change in delta | {} |\n\n",
+            format_duration(self.average_nanos),
+            format_signed_duration(self.delta_nanos),
+            self.delta_change_nanos
+                .map(format_signed_duration)
+                .unwrap_or_else(|| "outside signed nanosecond range".into())
+        ));
+        out.push_str(ranked_table);
+        out.push_str(&format!("\n{SCORE_SECTION_END}\n"));
+        crate::benchmark_report::Section::Promoted.write(path, crate_title, &out)
+    }
+}
+
+/// Publish the current metrics and the ten slowest supplied target/seed pairs.
+/// The caller sorts the cases. Publication errors are reported on stderr.
+fn update_benchmarks_score(config: Config, path: &Path, score: PromotedScore, timed: &[TimedCase]) {
+    let mut out = String::from(
+        "| Rank | Current Time | Fuzz target | Input |\n| ---: | ---: | --- | --- |\n",
+    );
     for (rank, case) in timed.iter().take(10).enumerate() {
         out.push_str(&format!(
             "| {} | {} | `{}` | `{}` |\n",
@@ -720,39 +758,8 @@ fn promoted_score_section(config: Config, score: PromotedScore, timed: &[TimedCa
             case.input()
         ));
     }
-    out.push_str(&format!("\n{SCORE_SECTION_END}\n"));
-    out
-}
-
-/// Replace the first complete score marker pair, or prepend a new section if either marker is missing.
-///
-/// Preserves the rest byte-for-byte. An unterminated old section remains after the
-/// prepended section, so duplicate markers can accumulate. Does not validate nesting.
-fn replace_section(contents: &str, section: &str) -> String {
-    let Some(start) = contents.find(SCORE_SECTION_BEGIN) else {
-        return format!("{section}\n{contents}");
-    };
-    let Some(relative_end) = contents[start..].find(SCORE_SECTION_END) else {
-        return format!("{section}\n{contents}");
-    };
-    let end = start + relative_end + SCORE_SECTION_END.len();
-    format!("{}{}{}", &contents[..start], section, &contents[end..])
-}
-
-/// Rewrite the score section, substituting a fresh header when reading existing Markdown fails.
-///
-/// Writes directly and logs errors without returning success/failure. No atomic
-/// replacement or coordination with the separate benchmark report writer occurs.
-fn update_benchmarks_score(config: Config, path: &Path, score: PromotedScore, timed: &[TimedCase]) {
-    let section = promoted_score_section(config, score, timed);
-    let contents = fs::read_to_string(path).unwrap_or_else(|_| {
-        format!(
-            "# {} Benchmarks\n\nThis file is updated automatically by the benchmark binaries.\n",
-            config.crate_title
-        )
-    });
-    if let Err(error) = fs::write(path, replace_section(&contents, &section)) {
-        eprintln!("failed to write {}: {error}", path.display());
+    if let Err(error) = score.write_section(path, config.crate_title, &out) {
+        eprintln!("failed to update {}: {error}", path.display());
     }
 }
 
@@ -760,6 +767,17 @@ fn update_benchmarks_score(config: Config, path: &Path, score: PromotedScore, ti
 /// Persisted history, active replay eligibility and score provenance across a refresh.
 mod tests {
     use super::*;
+
+    /// Make an isolated report directory. WASI requires a writable preopen
+    /// at TMPDIR or the current directory because it has no default temp path.
+    fn test_directory() -> tempfile::TempDir {
+        #[cfg(target_os = "wasi")]
+        {
+            tempfile::tempdir_in(std::env::var_os("TMPDIR").unwrap_or_else(|| ".".into())).unwrap()
+        }
+        #[cfg(not(target_os = "wasi"))]
+        tempfile::tempdir().unwrap()
+    }
 
     /// Inline tables and array-of-tables spellings select the same sorted names.
     /// An unreadable declaration must stop a refresh before it can retire live seeds.
@@ -782,24 +800,19 @@ mod tests {
     /// The mean of two nearby maximum durations fits even when their sum exceeds u128.
     #[test]
     fn average_keeps_the_carry_from_large_probe_times() {
-        let case = |nanos| TimedCase {
-            target: "probe".into(),
-            seed: 0,
-            nanos,
-        };
-        assert_eq!(average_nanos(&[]), None);
+        assert_eq!(average_nanos([].into_iter()), None);
         assert_eq!(
-            average_nanos(&[case(u128::MAX), case(u128::MAX - 2)]),
+            average_nanos([u128::MAX, u128::MAX - 2].into_iter()),
             Some(u128::MAX - 1)
         );
-        assert_eq!(average_nanos(&[case(0), case(2), case(2)]), Some(1));
+        assert_eq!(average_nanos([0, 2, 2].into_iter()), Some(1));
     }
 
     /// Persisted deltas can span the signed range even with a valid previous average.
     /// An unrepresentable change in delta must still publish the freshly measured score.
     #[test]
     fn extreme_history_delta_keeps_the_current_score() {
-        let root = tempfile::tempdir().unwrap();
+        let root = test_directory();
         let catalog = root.path().join(BENCHMARKS_NAME);
         fs::write(
             &catalog,
@@ -820,11 +833,113 @@ mod tests {
         assert_eq!(score.delta_change_nanos, None);
     }
 
+    /// Publish one Hyperreal-style row over an extreme baseline, then reload its mean
+    /// and delta. Repeated publication preserves hand-edited Markdown byte for byte.
+    #[test]
+    fn singleton_score_round_trips_without_changing_the_catalog() {
+        let dir = test_directory();
+        let path = dir.path().join(BENCHMARKS_NAME);
+        let notes = "\r\n    notes with trailing spaces  \r\nlast line";
+        fs::write(&path, format!("An example in the introduction:\n{SCORE_NANOS_PREFIX} 99 -->\n{SCORE_SECTION_BEGIN}\n{SCORE_NANOS_PREFIX} 0 -->\n{SCORE_DELTA_PREFIX} {} -->\n{SCORE_SECTION_END}{notes}", i128::MIN)).unwrap();
+        let score = PromotedScore::from_probes([3].into_iter(), Some(&path))
+            .unwrap()
+            .unwrap();
+        let row = "| 1 | 3 ns | `generated_tan_p96` | `generated[7] 0` |\n";
+        score.write_section(&path, "Hyperreal", row).unwrap();
+        let report = fs::read_to_string(&path).unwrap();
+        for expected in [
+            "| Cases scored | 1 |",
+            "| Average score | 3 ns |",
+            "| Delta | 3 ns |",
+            "| Change in delta | outside signed nanosecond range |",
+            row,
+        ] {
+            assert!(report.contains(expected), "{expected}");
+        }
+        assert!(!report.contains("current 100"));
+        assert!(report.ends_with(notes));
+        score.write_section(&path, "Hyperreal", row).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), report);
+        let next = PromotedScore::from_probes([3, 6].into_iter(), Some(&path))
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.average_nanos(), 4);
+        assert_eq!(next.delta_nanos, 1);
+        assert_eq!(next.delta_change_nanos, Some(-2));
+    }
+
+    /// Keep an empty roster distinct from a mean outside the signed metadata range.
+    /// At the signed limit individual durations can still have an overflowing sum.
+    #[test]
+    fn score_metadata_accepts_the_largest_encodable_mean() {
+        assert!(
+            PromotedScore::from_probes([].into_iter(), None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(PromotedScore::from_probes([u128::MAX].into_iter(), None).is_err());
+        let max = i128::MAX as u128;
+        let score = PromotedScore::from_probes([max; 3].into_iter(), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(score.average_nanos(), max);
+        assert_eq!(score.delta_nanos, 0);
+    }
+
+    /// Prepend a first score to manual notes and initialize a missing catalog with
+    /// the crate heading. In either case both generated markers enclose the metrics.
+    #[test]
+    fn first_score_precedes_the_catalog() {
+        let dir = test_directory();
+        let path = dir.path().join(BENCHMARKS_NAME);
+        let score = PromotedScore::from_probes([1].into_iter(), None)
+            .unwrap()
+            .unwrap();
+        let notes = "hand-edited notes  ";
+        for existing in [None, Some(notes)] {
+            if let Some(text) = existing {
+                fs::write(&path, text).unwrap();
+            }
+            score.write_section(&path, "test", "ranked rows\n").unwrap();
+            let report = fs::read_to_string(&path).unwrap();
+            assert!(report.starts_with(SCORE_SECTION_BEGIN));
+            let (metrics, suffix) = report.split_once(SCORE_SECTION_END).unwrap();
+            assert!(metrics.contains("| Cases scored | 1 |"));
+            if let Some(text) = existing {
+                assert_eq!(suffix, format!("\n\n{text}"));
+            } else {
+                assert!(suffix.starts_with("\n\n# test Benchmarks\n"));
+            }
+        }
+    }
+
+    /// A partial marker pair or invalid UTF-8 in the catalog used to be overwritten
+    /// during score publication. Preserve both originals on the write error.
+    #[test]
+    fn invalid_score_catalog_survives_publication() {
+        let dir = test_directory();
+        let path = dir.path().join(BENCHMARKS_NAME);
+        let score = PromotedScore::from_probes([1].into_iter(), None)
+            .unwrap()
+            .unwrap();
+        for original in [SCORE_SECTION_BEGIN.as_bytes(), &[0xff]] {
+            fs::write(&path, original).unwrap();
+            assert_eq!(
+                score
+                    .write_section(&path, "test", "row")
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+    }
+
     /// Retired targets fill the historical top thousand. Two distinct live seeds
     /// must still be replayable, even when a promoted row was saved twice.
     #[test]
     fn retired_history_and_duplicate_promotions_preserve_live_replay() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = test_directory();
         let root = directory.path();
         let mut history = String::new();
         for seed in 0..REPORT_LIMIT {

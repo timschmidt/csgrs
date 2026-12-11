@@ -13,89 +13,135 @@ pub const BEGIN: &str = "<!-- BEGIN COMPLETE BENCHMARK REPORT -->";
 /// Standalone line closing the generated report.
 pub const END: &str = "<!-- END COMPLETE BENCHMARK REPORT -->";
 
-/// Locate the unique pair of marker lines. The byte range ends before the
-/// closing line's terminator so the caller retains the surrounding line endings.
-fn section_range(text: &str) -> io::Result<Option<Range<usize>>> {
-    let mut start = None;
-    let mut range = None;
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let content = line.trim_end_matches(['\r', '\n']);
-        match content {
-            BEGIN if start.is_none() && range.is_none() => start = Some(offset),
-            END if start.is_some() => range = start.take().map(|i| i..offset + END.len()),
-            BEGIN | END => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unexpected benchmark report marker",
-                ));
-            }
-            _ => {}
-        }
-        offset += line.len();
-    }
-    if start.is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "missing closing benchmark report marker",
-        ));
-    }
-    Ok(range)
+/// Independently replaceable parts of the same benchmark catalog.
+#[derive(Clone, Copy)]
+pub(crate) enum Section {
+    /// Criterion inventory appended after existing authored content.
+    Catalog,
+    /// Retained-case score prepended before existing authored content.
+    Promoted,
 }
 
-/// Replace one generated section while preserving every byte outside its markers.
-/// Append to a document with no section. Both marker lines must appear exactly
-/// once in the replacement, in order, enclosing all its content. Invalid or
-/// ambiguous markers in either input return an invalid-data error.
-pub fn replace_section(current: &str, section: &str) -> io::Result<String> {
-    let body = section.trim_end_matches(['\r', '\n']);
-    if section_range(body)? != Some(0..body.len()) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected a complete generated benchmark section",
-        ));
-    }
-    if let Some(range) = section_range(current)? {
-        let mut updated = current.to_owned();
-        updated.replace_range(range, body);
-        return Ok(updated);
-    }
-    let separator =
-        if current.is_empty() || current.ends_with("\n\n") || current.ends_with("\r\n\r\n") {
-            ""
-        } else if current.ends_with('\n') {
-            "\n"
-        } else {
-            "\n\n"
-        };
-    Ok(format!("{current}{separator}{section}"))
-}
-
-/// Publish a complete section to a UTF-8 Markdown file. An absent file starts
-/// with a crate heading. Existing symlinks resolve to their targets and existing
-/// file permissions are copied. Invalid input and read/write errors propagate.
-/// A temporary file in the destination directory keeps the preceding report
-/// readable until replacement. Concurrent regenerations of an existing report
-/// publish whole snapshots. Editing other sections concurrently requires coordination.
-pub fn write_section(path: &Path, crate_title: &str, section: &str) -> io::Result<()> {
-    let (destination, file) = open_destination(path, true)?;
-    let (current, permissions) = if let Some(mut file) = file {
-        let mut current = String::new();
-        file.read_to_string(&mut current)?;
-        (current, Some(file.metadata()?.permissions()))
-    } else {
-        (
-            format!(
-                "# {crate_title} Benchmarks\n\nThis file is updated automatically by the benchmark binaries.\n"
+impl Section {
+    /// Locate the unique pair of marker lines. The byte range ends before the
+    /// closing line's terminator so the caller retains the surrounding line endings.
+    pub(crate) fn range(self, text: &str) -> io::Result<Option<Range<usize>>> {
+        let (begin, end) = match self {
+            Self::Catalog => (BEGIN, END),
+            Self::Promoted => (
+                crate::retained_fuzz::SCORE_SECTION_BEGIN,
+                crate::retained_fuzz::SCORE_SECTION_END,
             ),
-            None,
-        )
-    };
-    let updated = replace_section(&current, section)?;
-    if updated == current {
-        return Ok(());
+        };
+        let mut start = None;
+        let mut range = None;
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            let content = line.trim_end_matches(['\r', '\n']);
+            match content {
+                line if line == begin && start.is_none() && range.is_none() => start = Some(offset),
+                line if line == end && start.is_some() => {
+                    range = start.take().map(|i| i..offset + end.len())
+                }
+                line if line == begin || line == end => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected benchmark report marker",
+                    ));
+                }
+                _ => {}
+            }
+            offset += line.len();
+        }
+        if start.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing closing benchmark report marker",
+            ));
+        }
+        Ok(range)
     }
-    publish(&destination, permissions, &updated)
+
+    /// Replace one generated section while preserving every byte outside its markers.
+    /// Insert at the usual position if the document has no marker pair. Both marker
+    /// lines must enclose the whole replacement exactly once and in order. Invalid or
+    /// ambiguous markers in either input return an invalid-data error.
+    fn replace(self, current: &str, section: &str) -> io::Result<String> {
+        let body = section.trim_end_matches(['\r', '\n']);
+        if self.range(body)? != Some(0..body.len()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected a complete generated benchmark section",
+            ));
+        }
+        if let Some(range) = self.range(current)? {
+            let mut updated = current.to_owned();
+            updated.replace_range(range, body);
+            return Ok(updated);
+        }
+        if matches!(self, Self::Promoted) {
+            return Ok(format!("{section}\n{current}"));
+        }
+        let separator =
+            if current.is_empty() || current.ends_with("\n\n") || current.ends_with("\r\n\r\n") {
+                ""
+            } else if current.ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            };
+        Ok(format!("{current}{separator}{section}"))
+    }
+
+    /// Publish a complete section to a UTF-8 Markdown file. An absent file starts
+    /// with a crate heading. Existing symlinks resolve to their targets and existing
+    /// file permissions are copied. Invalid input and read/write errors propagate.
+    /// A temporary file in the destination directory keeps the preceding report
+    /// readable until replacement. Concurrent regenerations of an existing report
+    /// publish whole snapshots. WASI updates existing promoted scores in place:
+    /// Preview 1 cannot copy the existing permissions to a replacement. Editing
+    /// other sections concurrently requires coordination.
+    pub(crate) fn write(self, path: &Path, crate_title: &str, section: &str) -> io::Result<()> {
+        let (destination, file) = open_destination(path, true)?;
+        let (current, permissions) = if let Some(mut file) = file {
+            let mut current = String::new();
+            file.read_to_string(&mut current)?;
+            (current, Some(file.metadata()?.permissions()))
+        } else {
+            (
+                format!(
+                    "# {crate_title} Benchmarks\n\nThis file is updated automatically by the benchmark binaries.\n"
+                ),
+                None,
+            )
+        };
+        let updated = self.replace(&current, section)?;
+        if updated == current {
+            return Ok(());
+        }
+        #[cfg(target_os = "wasi")]
+        if matches!(self, Self::Promoted) && permissions.is_some() {
+            // Preserve the existing inode and its host mode. WASI cannot chmod
+            // a staged file, and its permission view cannot verify matching modes.
+            return std::fs::write(destination, updated);
+        }
+        publish(&destination, permissions, &updated)
+    }
+}
+
+/// Replace the Criterion catalog between its unique standalone markers, preserving
+/// surrounding Markdown. Append to an unmarked document. Malformed markers in
+/// either input produce an invalid-data error.
+pub fn replace_section(current: &str, section: &str) -> io::Result<String> {
+    Section::Catalog.replace(current, section)
+}
+
+/// Publish a Criterion catalog section through a same-directory temporary file.
+/// Keep surrounding Markdown, existing permissions and symlink targets. Competing
+/// edits to other sections require coordination. Read and write failures propagate,
+/// including an unsupported permission copy on replacement under WASI Preview 1.
+pub fn write_section(path: &Path, crate_title: &str, section: &str) -> io::Result<()> {
+    Section::Catalog.write(path, crate_title, section)
 }
 
 /// Replace a wholly generated report, or create it if absent. Follow existing

@@ -49482,11 +49482,74 @@ Formatting, the focused Clippy checks and all 18 audit-tool tests passed.
 Of 3,139 tracked Rust paths, 1,431 still lack an exact ledger reference.
 A path reference records scope and requires separate semantic review.
 
+## Hyperreal promoted scores and catalog preservation (2026-12-11)
+
+On `c5955feb2`, checked the P35–P38 reporting contract from fresh
+best-of-five wall-clock probes through the persisted score and Criterion
+registration. Extracted the original Hyperreal scoring functions for three
+controlled failures. Two durations `u128::MAX` and `u128::MAX - 2` averaged
+to half the expected value after saturation. A preceding delta of
+`i128::MIN` with a zero baseline panicked on subtraction. A singleton
+report described 100 cases. The original release binary also produced a
+`score_promoted_100` timing from a completely empty promotion file.
+
+- `crates/hyperreal/benches/adversarial_library.rs` now uses the same
+  score calculation as the target/seed benchmarks. The count comes from
+  rows actually decoded and timed. An empty roster skips the series, a
+  singleton uses `score_promoted_1` and 100 rows retain their existing
+  Criterion identity. A count change during measurement fails the run.
+  Checked both former macro-generated entry functions against the locked
+  Criterion definitions, including callback order and final summary.
+  Private HTML and JSON built with warnings denied using the benchmark's
+  Cargo-resolved development dependencies. Of the 60 named items from
+  this file, 59 had attached prose. The generated `TimedCase::clone`
+  shows its trait documentation in HTML.
+- `crates/perf-atlas/src/retained_fuzz.rs` owns the floor mean, signed
+  baseline comparison and marked score publication. Checked the unsigned
+  sum overflow path, the largest encodable signed mean, an unencodable
+  mean, the empty set and a valid mean with an unrepresentable change in
+  delta. Marked catalogs take their baseline from within the score
+  section. Unmarked historical score metadata still loads. A two-refresh
+  regression reloads the published score and delta with conflicting
+  example metadata in the introduction. Private JSON contained 66 named
+  items from this module, including six derived trait methods.
+- `crates/perf-atlas/src/benchmark_report.rs` validates the standalone
+  marker pair before changing shared Markdown. Score sections prepend and
+  Criterion catalogs append on first publication. Repeating a score
+  preserves the suffix, including trailing spaces, CRLF and an absent
+  final newline. Invalid UTF-8 and incomplete markers leave the existing
+  bytes intact. Native publication stages a same-directory replacement.
+  A WASI Preview 1 probe set up a real file and resolved its path, but
+  setting the existing permissions returned `Unsupported`. Existing WASI
+  scores therefore use validated in-place writes and retain their inode.
+  Interruption can leave a partial in-place write. Private JSON contained
+  19 named items here, including four documented target re-exports and
+  one derived clone.
+- `crates/hyperreal/benches/tests/promoted_score.py` runs the actual
+  release binary against isolated empty and singleton files. It compares
+  the IDs in Criterion's measurement artifacts. The regression failed on
+  the parent and passed on the corrected runner.
+- `crates/hyperreal/benchmarks.md` now describes the existing measurements
+  as a mean of probe minima. Only the description and finite-difference
+  label changed. An isolated release run sampled 20,000 cases, scored 100
+  promotions over the extreme historical delta, completed the 100-case
+  Criterion series and regenerated the 15-suite catalog. This run checks
+  publication and registration. It does not qualify scalar performance.
+
+All 20 native Perf Atlas reporting-feature library tests and all eight
+retained-score tests on 32-bit WASI passed. WASI filesystem fixtures ran
+under a writable preopen. Also checked the Hyperreal benchmark and its two
+catalog-example tests, the four Hyperlimit, Hyperlattice, Hypertri and
+Hypersolve retained benchmark entry points, focused Clippy, formatting
+and the 18 Rustdoc tooling tests.
+
 ## Next work
 
-Check the separate Hyperreal adversarial score implementation against the
-wide-mean and signed-history boundaries. Continue the Hypersolve Taylor
-order benchmark and curve-substitution library review.
+Review the promoted-rational parsers and imported-label lifetimes in
+Hyperreal's adversarial library and transcendental benchmarks. Trace
+malformed denominators and mixed numerators through both readers.
+Continue the Hypersolve Taylor order benchmark and curve-substitution
+library review.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes
