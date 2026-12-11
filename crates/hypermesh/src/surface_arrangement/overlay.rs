@@ -7,7 +7,7 @@ use super::{
     intersect_arrangement_lines,
 };
 use crate::context::DecisionContext;
-use crate::error::{HypermeshError, HypermeshResult, reserve_more};
+use crate::error::{HypermeshError, HypermeshResult, reserve_more, reserved};
 use crate::geometry::{Classification, Plane};
 use crate::intersection::pairwise_support_identity;
 use crate::polygon::{
@@ -128,12 +128,7 @@ impl IdentifiedPolygon {
                 reason: "coplanar overlap edge planes and identities are not aligned",
             });
         }
-        let mut plane_edges = Vec::new();
-        plane_edges.try_reserve_exact(outgoing.len()).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay edge identities",
-            }
-        })?;
+        let mut plane_edges = reserved(outgoing.len(), "coplanar overlay edge identities")?;
         for plane in 0..outgoing.len() {
             // ConvexPolygon stores source edge i and its half-space plane at
             // the same index. Its projective vertex i is the intersection of
@@ -230,12 +225,7 @@ impl IdentifiedPolygon {
         support: ConstructionPlaneIdentity,
     ) -> HypermeshResult<Option<Self>> {
         let count = self.polygon.vertex_count();
-        let mut classifications = Vec::new();
-        classifications
-            .try_reserve_exact(count)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay classifications",
-            })?;
+        let mut classifications = reserved(count, "coplanar overlay classifications")?;
         let mut has_negative = false;
         let mut has_positive = false;
         for vertex in 0..count {
@@ -253,18 +243,9 @@ impl IdentifiedPolygon {
             return Ok(None);
         }
 
-        let mut edges = Vec::new();
-        let mut identities = Vec::new();
-        edges
-            .try_reserve(count + 1)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay edge planes",
-            })?;
-        identities
-            .try_reserve(count + 1)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar overlay edge identities",
-            })?;
+        let [negative_count, _] = crate::clip::split_edge_counts(&classifications);
+        let mut edges = reserved(negative_count, "coplanar overlay edge planes")?;
+        let mut identities = reserved(negative_count, "coplanar overlay edge identities")?;
         let polygon_edges = self.polygon.edge_planes();
         let mut starts = RetainedClipCorners::default();
         for index in 0..count {
@@ -399,12 +380,7 @@ pub(super) fn coplanar_overlay(
             reason: "positive-area overlap has no planar boundary cycle",
         });
     }
-    let mut result = Vec::new();
-    result
-        .try_reserve_exact(points.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "coplanar overlay vertices",
-        })?;
+    let mut result = reserved(points.len(), "coplanar overlay vertices")?;
     let mut corners = std::mem::take(&mut overlap.retained_starts);
     for (index, point) in points.into_iter().enumerate() {
         let next = (index + 1) % overlap.plane_edges.len();

@@ -10,11 +10,12 @@ use crate::winding::BooleanProgram;
 /// Evaluates one or more Boolean expressions from one exact surface
 /// arrangement of borrowed mesh views.
 ///
-/// Input validation, corefinement, radial-cell construction, winding
-/// propagation, expression evaluation, boundary selection, and output
-/// certification all consume the policy selected by `context`. The returned
-/// aggregate certainty reports whether `APPROXIMATE_512`'s terminal decision
-/// was consumed anywhere in the batch. `STRICT` never consumes that terminal.
+/// An empty operand slice returns [`HypermeshError::EmptyInput`]. With at
+/// least one operand, program validation precedes mesh construction. A required
+/// geometric decision consumes the policy selected by `context`. The returned
+/// receipt records any use of the approximate terminal during this operation.
+/// [`BooleanMeshBatch::construction_evidence`] also carries qualifications
+/// inherited from each input, including when this operation runs under strict policy.
 ///
 /// Every requested result shares one compact exact vertex arena. Supplying
 /// additional roots does not repeat input intersection or corefinement.

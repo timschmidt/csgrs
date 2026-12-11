@@ -9,18 +9,17 @@
 //! closure-certified [`BooleanMeshBatch`]. All requested roots share the same
 //! compact exact vertex arena and do not repeat corefinement.
 //!
-//! Every predicate-bearing API receives an immutable [`MeshContext`].
-//! [`PredicatePolicy::STRICT`] consumes only certified decisions;
-//! [`PredicatePolicy::APPROXIMATE_512`] may consume Hyperlimit's deterministic
-//! 512-bit terminal decision. Successful [`MeshOutcome`] values preserve that
-//! distinction through aggregate [`MeshCertainty`].
+//! [`MeshContext`] selects the policy for mesh decisions. Under
+//! [`PredicatePolicy::STRICT`], a required sign must be certified. Under
+//! [`PredicatePolicy::APPROXIMATE_512`], the operation may consume a
+//! deterministic 512-bit terminal decision. The [`MeshOutcome`] reports
+//! which occurred. The batch also carries the inputs’ [`ConstructionEvidence`].
 //!
-//! Boolean output is selected directly from exact cell truth. Degenerate,
-//! duplicate, open, or directionally unbalanced output is rejected rather than
-//! repaired. Each certified selection then drops the vertices its set does not
-//! need: vertices inside one plane, or on a straight crease between two
-//! planes, are removed and the space around them is retriangulated, without
-//! changing the represented set, closure or orientation. Expressions
+//! Cell truth selects the Boolean boundary. Output certification rejects
+//! degenerate, duplicate, open, or directionally unbalanced triangles.
+//! Reduction can remove a vertex inside a plane or along a straight crease
+//! when incident facets establish a removable neighborhood and strict
+//! retriangulation succeeds. Corners and non-manifold contacts stay. Expressions
 //! containing the exterior cell remain representable as oriented finite
 //! boundaries and are marked by
 //! [`BooleanMeshResult::exterior_inside`]; converting such a result to a finite
@@ -37,6 +36,8 @@ pub mod context;
 mod storage_hash;
 mod surface_arrangement;
 mod surface_reduction;
+#[cfg(test)]
+mod test_allocation;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

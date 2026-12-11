@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Polygon and overlay storage failures (2026-12-11)
+
+Callers of `clip_polygon`, `ConvexPolygon::vertices`, and Boolean operations
+that consume coplanar overlays can receive `HypermeshError::ReservationFailed`
+when a checked working table cannot grow. Its operation label identifies the
+table and its error source retains the standard library's `TryReserveError`.
+Through csgrs this is `ValidationErrorKind::ResourceUnavailable`. A proven
+count, byte-layout or compact identity-index overflow remains `CapacityOverflow`.
+
+A caller can retry with the same input geometry after a transient refusal.
+The fallible reservations cover classification, emitted edge and winding rows,
+affine vertices, overlay identity and output tables, and arrangement point
+and identity reservations, including source-edge contact scheduling.
+Other allocations, including scalar internals and
+one-sided polygon cloning, have separate behavior.
+
 ## Hypermesh straight-through polygon corners (2026-12-11)
 
 An ordered convex quad may have one authored point between two other

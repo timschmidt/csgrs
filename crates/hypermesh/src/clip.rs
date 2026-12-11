@@ -2,7 +2,7 @@
 //! support plane and reconstructing the edge cycles of any split pieces.
 
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
-use crate::error::HypermeshResult;
+use crate::error::{HypermeshResult, reserved};
 use crate::geometry::{Aabb, Classification, Plane};
 use crate::polygon::ConvexPolygon;
 use crate::predicate::classify_projective_point_decision;
@@ -73,12 +73,32 @@ pub(crate) fn split_segment(
     }
 }
 
+/// Count the actual emitted supports on each side before reserving the split
+/// buffers. This visits the closing segment as well. Each nonzero-sized input
+/// row contributes at most two supports per side, so row counts fit `usize`;
+/// the larger plane and identity layouts are checked by their reservations.
+pub(crate) fn split_edge_counts(signs: &[Classification]) -> [usize; 2] {
+    let mut counts = [0, 0];
+    if let Some(&last) = signs.last() {
+        let mut start = last;
+        for &end in signs {
+            let (negative, positive) = split_segment(start, end);
+            for (count, piece) in counts.iter_mut().zip([negative, positive]) {
+                *count += usize::from(piece.keeps_source()) + usize::from(piece.adds_cut());
+            }
+            start = end;
+        }
+    }
+    counts
+}
+
 /// Classifies the projective vertices of a convex edge cycle against a plane.
 /// A wholly coplanar polygon goes to the left output. A split invalidates
 /// the source vertex and bounds caches on both fragments. An authored
 /// subdivision point remains attached to each surviving incident interval.
 /// Required undecided signs are errors. Successful classifications share one
-/// operation-local certainty receipt.
+/// operation-local certainty receipt. Reservations for the classifications,
+/// emitted edge cycles and copied winding rows propagate their native failure.
 pub fn clip_polygon(
     context: &MeshContext,
     poly: &ConvexPolygon,
@@ -105,7 +125,7 @@ pub(crate) fn clip_polygon_decision(
         });
     }
 
-    let mut classifications = Vec::with_capacity(n);
+    let mut classifications = reserved(n, "polygon clip classifications")?;
     let mut has_pos = false;
     let mut has_neg = false;
     for index in 0..n {
@@ -132,8 +152,9 @@ pub(crate) fn clip_polygon_decision(
     }
 
     let q_inv = split_plane.inverted();
-    let mut left_edges = Vec::with_capacity(n + 2);
-    let mut right_edges = Vec::with_capacity(n + 2);
+    let [left_count, right_count] = split_edge_counts(&classifications);
+    let mut left_edges = reserved(left_count, "polygon clip negative edges")?;
+    let mut right_edges = reserved(right_count, "polygon clip positive edges")?;
     let corner = poly.selected_corner();
     let mut left_corner = None;
     let mut right_corner = None;
@@ -177,10 +198,8 @@ pub(crate) fn clip_polygon_decision(
         }
     }
 
-    let mut left = poly.clone();
-    left.replace_clipped_edges(left_edges, left_corner);
-    let mut right = poly.clone();
-    right.replace_clipped_edges(right_edges, right_corner);
+    let left = poly.clipped_fragment(left_edges, left_corner)?;
+    let right = poly.clipped_fragment(right_edges, right_corner)?;
 
     Ok(ClipResult {
         left,

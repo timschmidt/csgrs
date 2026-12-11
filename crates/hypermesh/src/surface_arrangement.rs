@@ -31,7 +31,7 @@ use crate::polygon::{
     ConvexPolygon,
 };
 use crate::predicate::{classify_point_decision, classify_real, exact_rational_points_contradict};
-use crate::storage_hash::StorageHashMap;
+use crate::storage_hash::{StorageHashMap, reserve_entries};
 use crate::surface_reduction::{
     OutputFacet, RetainedPlaneClasses, SourcePlaneClasses, reduce_output_facets,
     retained_plane_classes, share_equal_output_coordinates,
@@ -105,36 +105,37 @@ impl FaceWork {
     }
 }
 
+/// Operation-local coordinates and construction witnesses shared across split faces.
 struct ArrangementPointArena {
+    /// Exact coordinates indexed by the compact point IDs.
     points: Vec<Point3>,
+    /// Direct lookup by an already registered construction name.
     structural: StorageHashMap<ArrangementPointIdentity, u32>,
-    // Every construction identity that names each point, as one singly
-    // linked list per point: the first link per point and `(identity, next)`
-    // links. A point that the interner merged with an equal one keeps the
-    // identities of both, and so the incidences of both.
+    /// First link for each point, or the sentinel when no names were recorded.
     identity_heads: Vec<u32>,
+    /// Construction name and previous link of the same point.
     identity_links: Vec<(ArrangementPointIdentity, u32)>,
+    /// Whether insertion must also retain all names for reverse lookup by point.
     record_identities: bool,
+    /// Mesh, source-edge endpoints and compact ID for points known to lie on that edge.
     source_edge_points: Vec<(u32, [u32; 2], u32)>,
+    /// Exact and policy-aware numeric lookup shared by all construction names.
     numeric: PointInterner<()>,
 }
 
+/// End of an identity chain, excluded from the set of assignable link indices.
 const NO_IDENTITY_LINK: u32 = u32::MAX;
 
 impl ArrangementPointArena {
+    /// Reserve coordinate and lookup storage before accepting any points.
     fn with_capacity(capacity: usize) -> HypermeshResult<Self> {
-        let mut points = Vec::new();
-        points
-            .try_reserve_exact(capacity)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface arrangement point arena",
-            })?;
+        let points = reserved(capacity, "surface arrangement point arena")?;
         let mut structural = StorageHashMap::default();
-        structural
-            .try_reserve(capacity)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface arrangement point identity index",
-            })?;
+        reserve_entries(
+            &mut structural,
+            capacity,
+            "surface arrangement point identity index",
+        )?;
         Ok(Self {
             points,
             structural,
@@ -150,6 +151,8 @@ impl ArrangementPointArena {
         })
     }
 
+    /// Reuse a known name after checking for contradictory rational coordinates,
+    /// or intern the point and bind its new name to the compact index.
     fn insert(
         &mut self,
         decisions: &DecisionContext,
@@ -165,11 +168,11 @@ impl ArrangementPointArena {
             return Ok(existing);
         }
 
-        self.structural
-            .try_reserve(1)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface arrangement point identity index",
-            })?;
+        reserve_entries(
+            &mut self.structural,
+            1,
+            "surface arrangement point identity index",
+        )?;
         let index = self
             .numeric
             .intern_owned(decisions, &mut self.points, point, None)?;
@@ -199,12 +202,7 @@ impl ArrangementPointArena {
             }
             return Ok(());
         }
-        self.structural
-            .try_reserve(1)
-            .map_err(|source| HypermeshError::ReservationFailed {
-                operation: "retained clip corner identity",
-                source,
-            })?;
+        reserve_entries(&mut self.structural, 1, "retained clip corner identity")?;
         if self.record_identities {
             self.record_identity(identity, point)?;
         }
@@ -212,26 +210,31 @@ impl ArrangementPointArena {
         Ok(())
     }
 
+    /// Reserve head and link storage before changing either initialized list.
+    /// A later alias can retry after refusal without publishing a partial binding.
     fn record_identity(
         &mut self,
         identity: &ArrangementPointIdentity,
         point: u32,
     ) -> HypermeshResult<()> {
-        let overflow = || HypermeshError::CapacityOverflow {
-            operation: "surface arrangement point identities",
-        };
+        /// Shared diagnostic for the two tables representing one chain insertion.
+        const OPERATION: &str = "surface arrangement point identities";
         let link = u32::try_from(self.identity_links.len())
             .ok()
             .filter(|&link| link != NO_IDENTITY_LINK)
-            .ok_or_else(overflow)?;
+            .ok_or(HypermeshError::CapacityOverflow {
+                operation: OPERATION,
+            })?;
         let slot = point as usize;
         if self.identity_heads.len() <= slot {
-            self.identity_heads
-                .try_reserve(slot + 1 - self.identity_heads.len())
-                .map_err(|_| overflow())?;
+            let count = crate::error::add_capacity::<u32>(slot, 1, OPERATION)?;
+            let additional = count - self.identity_heads.len();
+            reserve_more(&mut self.identity_heads, additional, OPERATION)?;
+        }
+        reserve_more(&mut self.identity_links, 1, OPERATION)?;
+        if self.identity_heads.len() <= slot {
             self.identity_heads.resize(slot + 1, NO_IDENTITY_LINK);
         }
-        self.identity_links.try_reserve(1).map_err(|_| overflow())?;
         self.identity_links
             .push((identity.clone(), self.identity_heads[slot]));
         self.identity_heads[slot] = link;
@@ -252,6 +255,7 @@ impl ArrangementPointArena {
         })
     }
 
+    /// Return the point already registered under this construction name.
     fn retained_point(&self, identity: &ArrangementPointIdentity) -> Option<u32> {
         self.structural.get(identity).copied()
     }
@@ -276,11 +280,11 @@ impl ArrangementPointArena {
                 | ConstructionVertexIdentity::PlaneTriple { .. },
             ) => 0,
         };
-        self.source_edge_points
-            .try_reserve(source_edge_count)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "retained source-edge point schedule",
-            })?;
+        reserve_more(
+            &mut self.source_edge_points,
+            source_edge_count,
+            "retained source-edge point schedule",
+        )?;
         match identity {
             ArrangementPointIdentity::Construction(
                 ConstructionVertexIdentity::SourceEdgePlane {
@@ -4548,6 +4552,7 @@ pub(crate) fn build_surface_arrangement(
     })
 }
 
+/// Check operation arity or validate expression references before constructing the soup.
 pub(crate) fn validate_surface_boolean_program(
     program: BooleanProgram<'_>,
     operand_count: usize,
@@ -4564,6 +4569,7 @@ pub(crate) fn validate_surface_boolean_program(
 }
 
 impl ExactSurfaceArrangement {
+    /// Evaluate the requested roots against this arrangement and assemble a shared output batch.
     pub(crate) fn materialize_program(
         &self,
         decisions: &DecisionContext,
@@ -4990,6 +4996,85 @@ mod tests {
     use crate::intersection::pairwise_intersections_by_polygon;
     use crate::test_support::approximate_convex_triangle;
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// The two initial arena allocations and each identity-list reservation
+    /// retain independent native causes. A retry must record exactly one alias.
+    #[test]
+    fn arena_reservations_keep_identity_binding_retryable() {
+        use crate::test_allocation::refuse;
+        for (skip, stage) in [
+            (0, "surface arrangement point arena"),
+            (1, "surface arrangement point identity index"),
+        ] {
+            let result = refuse(None, skip, || ArrangementPointArena::with_capacity(3));
+            assert!(
+                matches!(result, Err(HypermeshError::ReservationFailed { operation, .. }) if operation == stage)
+            );
+        }
+        let ctx = DecisionContext::new(&crate::MeshContext::new(
+            hyperlimit::PredicatePolicy::STRICT,
+        ));
+        let source = |vertex| {
+            ArrangementPointIdentity::Construction(ConstructionVertexIdentity::Source {
+                mesh: 0,
+                vertex,
+            })
+        };
+        for skip in 0..2 {
+            let mut arena = ArrangementPointArena::with_capacity(3).unwrap();
+            arena.record_identities = false;
+            let first = source(0);
+            let alias = source(1);
+            let id = arena.insert(&ctx, first.clone(), p(0, 0, 0)).unwrap();
+            arena.record_identities = true;
+            let result = refuse(None, skip, || arena.bind_corner_identity(&alias, id));
+            assert!(matches!(
+                result,
+                Err(HypermeshError::ReservationFailed {
+                    operation: "surface arrangement point identities",
+                    ..
+                })
+            ));
+            assert!(arena.identity_heads.is_empty() && arena.identity_links.is_empty());
+            assert_eq!(arena.retained_point(&first), Some(id));
+            assert_eq!(arena.retained_point(&alias), None);
+            arena.bind_corner_identity(&alias, id).unwrap();
+            arena.bind_corner_identity(&alias, id).unwrap();
+            assert_eq!(arena.retained_point(&alias), Some(id));
+            assert_eq!(arena.identities(id).collect::<Vec<_>>(), [&alias]);
+        }
+    }
+
+    /// A refused two-edge contact schedule stays empty and can replay both rows.
+    #[test]
+    fn refused_source_edge_memberships_preserve_both_contacts_on_retry() {
+        let identity = ArrangementPointIdentity::CoplanarEdges([
+            ConstructionEdgeIdentity::Source {
+                mesh: 0,
+                endpoints: [0, 1],
+            },
+            ConstructionEdgeIdentity::Source {
+                mesh: 1,
+                endpoints: [2, 3],
+            },
+        ]);
+        let mut arena = ArrangementPointArena::with_capacity(1).unwrap();
+        let result = crate::test_allocation::refuse(None, 0, || {
+            arena.retain_overlay_source_edge_memberships(&identity, 0)
+        });
+        assert!(matches!(
+            result,
+            Err(HypermeshError::ReservationFailed {
+                operation: "retained source-edge point schedule",
+                ..
+            })
+        ));
+        assert!(arena.source_edge_points.is_empty());
+        arena
+            .retain_overlay_source_edge_memberships(&identity, 0)
+            .unwrap();
+        assert_eq!(arena.source_edge_points, [(0, [0, 1], 0), (1, [2, 3], 0)]);
+    }
 
     /// Preserve the failed membership reservation and distinguish the line-count limit.
     #[test]

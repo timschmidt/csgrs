@@ -3,8 +3,9 @@
 
 use csgrs::errors::{ValidationError, ValidationErrorKind};
 use hypercurve::{CurveError, UncertaintyReason};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+#[path = "../crates/hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+use test_allocation::refuse;
 
 #[test]
 /// Distinguishes unavailable storage, exhausted budget, undecided predicate and
@@ -56,39 +57,6 @@ fn triangulation_count_limits_retain_their_native_causes() {
     }
 }
 
-thread_local! {
-    /// Refuse one allocation on the calling test thread while a checked reservation runs.
-    static REFUSE_NEXT: Cell<bool> = const { Cell::new(false) };
-}
-
-/// System allocator with a single thread-local refusal for checked reservation fixtures.
-struct RefusingAllocator;
-
-/// Limit the injected failure to this integration test executable.
-#[global_allocator]
-static ALLOCATOR: RefusingAllocator = RefusingAllocator;
-
-// SAFETY: A refused request returns null. All successful allocations and
-// deallocations use System with the caller's original layout.
-unsafe impl GlobalAlloc for RefusingAllocator {
-    /// Consume the armed refusal or delegate the request to the system allocator.
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if REFUSE_NEXT
-            .try_with(|armed| armed.replace(false))
-            .unwrap_or(false)
-        {
-            std::ptr::null_mut()
-        } else {
-            unsafe { System.alloc(layout) }
-        }
-    }
-
-    /// Release a successful allocation through the same system allocator.
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
 /// Refuse the membership append and the operation-local copy independently.
 /// Retry both with the same facts and verify the exact constrained triangles.
 #[test]
@@ -104,12 +72,13 @@ fn collinear_reservations_preserve_the_cause_and_retry() {
     let constraints = [[0, 1], [1, 2]].map(|[a, b]| Constraint::new(a, b));
     let context = TriangulationContext::new(PredicatePolicy::STRICT);
     let mut facts = CollinearPointFacts::new(TriangulationCertainty::Certified);
-    REFUSE_NEXT.set(true);
-    let append = facts.push_line(&[0, 1, 2]).unwrap_err();
+    let append = refuse(None, 0, || facts.push_line(&[0, 1, 2])).unwrap_err();
     assert!(facts.is_empty());
     facts.push_line(&[0, 1, 2]).unwrap();
-    REFUSE_NEXT.set(true);
-    let copy = triangulate(&context, &points, &constraints, &facts).unwrap_err();
+    let copy = refuse(None, 0, || {
+        triangulate(&context, &points, &constraints, &facts)
+    })
+    .unwrap_err();
     for (error, stage) in [
         (append, "append collinear memberships"),
         (copy, "index collinear memberships"),
@@ -163,13 +132,16 @@ fn addressable_mesh_reservations_keep_the_operation_and_retry() {
     let zero = TriangleMesh::new(vec![Point3::origin()], vec![]);
     let context = MeshContext::new(PredicatePolicy::STRICT);
 
-    REFUSE_NEXT.set(true);
-    let compact = certify_convex_mesh(&context, tetrahedron.as_ref()).unwrap_err();
-    REFUSE_NEXT.set(true);
-    let hull = csgrs::solid::minkowski_hull(&tetrahedron, &zero).unwrap_err();
-    REFUSE_NEXT.set(true);
-    let joined =
-        TriangleMesh::try_concatenate(std::slice::from_ref(&tetrahedron)).unwrap_err();
+    let compact = refuse(None, 0, || {
+        certify_convex_mesh(&context, tetrahedron.as_ref())
+    })
+    .unwrap_err();
+    let hull =
+        refuse(None, 0, || csgrs::solid::minkowski_hull(&tetrahedron, &zero)).unwrap_err();
+    let joined = refuse(None, 0, || {
+        TriangleMesh::try_concatenate(std::slice::from_ref(&tetrahedron))
+    })
+    .unwrap_err();
     for (error, stage) in [
         (ValidationError::from(compact), "surface position indices"),
         (hull, "Minkowski vertex sums"),
@@ -225,8 +197,7 @@ fn polygon_hierarchy_reservation_can_be_retried() {
             .unwrap()
             .value,
     ];
-    REFUSE_NEXT.set(true);
-    let failure = ExactBvh::build(&strict, &polygons).unwrap_err();
+    let failure = refuse(None, 0, || ExactBvh::build(&strict, &polygons)).unwrap_err();
     assert!(matches!(
         failure,
         HypermeshError::ReservationFailed {
@@ -248,4 +219,108 @@ fn polygon_hierarchy_reservation_can_be_retried() {
         .unwrap();
     assert_eq!(hits, [0]);
     assert_eq!(result.certainty, MeshCertainty::Certified);
+}
+
+/// Refuse the classification table and each half of a split independently.
+/// The unchanged polygon must still yield both exact closed halves on retry.
+#[test]
+fn polygon_clip_reservations_return_the_native_cause_and_retry() {
+    use hypermesh::{
+        MeshCertainty, MeshContext, Plane, Point3, PredicatePolicy,
+        clip::{ClipSide, clip_polygon},
+        convex_quad,
+    };
+    use std::alloc::Layout;
+    let ctx = MeshContext::new(PredicatePolicy::STRICT);
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    let mut polygon = convex_quad(&ctx, &p(0, 0), &p(4, 0), &p(4, 4), &p(0, 4), 7, 11)
+        .unwrap()
+        .value;
+    polygon.delta_w = vec![-2; 17];
+    let split = Plane::axis_aligned(0, 2.into());
+    let clip = || clip_polygon(&ctx, &polygon, &split);
+    let edges = Some(Layout::array::<Plane>(4).unwrap());
+    let winding = Some(Layout::array::<i32>(polygon.delta_w.len()).unwrap());
+    for (layout, skip, stage) in [
+        (None, 0, "polygon clip classifications"),
+        (edges, 0, "polygon clip negative edges"),
+        (edges, 1, "polygon clip positive edges"),
+        (winding, 0, "polygon clip winding transition"),
+        (winding, 1, "polygon clip winding transition"),
+    ] {
+        let failure = refuse(layout, skip, clip).unwrap_err();
+        let wrapper = ValidationError::from(failure);
+        assert_eq!(wrapper.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert!(matches!(
+            &wrapper,
+            ValidationError::Mesh(hypermesh::HypermeshError::ReservationFailed {
+                operation, ..
+            }) if *operation == stage
+        ));
+        assert!(
+            std::error::Error::source(&wrapper)
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+        let result = clip().unwrap();
+        assert_eq!(
+            (result.value.side, result.certainty),
+            (ClipSide::Both, MeshCertainty::Certified)
+        );
+        for (piece, x0, x1) in [(result.value.left, 0, 2), (result.value.right, 2, 4)] {
+            assert_eq!((piece.mesh_index, piece.polygon_index), (7, 11));
+            assert_eq!(piece.delta_w, polygon.delta_w);
+            let corners = piece.vertices(&ctx).unwrap();
+            assert_eq!(corners.certainty, MeshCertainty::Certified);
+            assert_eq!(corners.value.len(), 4);
+            assert!(
+                [p(x0, 0), p(x1, 0), p(x0, 4), p(x1, 4)]
+                    .iter()
+                    .all(|p| corners.value.contains(p))
+            );
+        }
+    }
+}
+
+/// A refused affine output allocation exposes its native cause for authored
+/// and plane-only cycles. Both retain all four exact positions on retry.
+#[test]
+fn polygon_vertex_table_refusal_leaves_both_carriers_reusable() {
+    use hypermesh::{
+        MeshCertainty, MeshContext, Plane, Point3, PredicatePolicy, clip::clip_polygon,
+        convex_quad,
+    };
+    let ctx = MeshContext::new(PredicatePolicy::STRICT);
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    let polygon = convex_quad(&ctx, &p(0, 0), &p(4, 0), &p(4, 4), &p(0, 4), 0, 0)
+        .unwrap()
+        .value;
+    let split = clip_polygon(&ctx, &polygon, &Plane::axis_aligned(0, 2.into()))
+        .unwrap()
+        .value;
+    for (cycle, x1) in [(&polygon, 4), (&split.left, 2)] {
+        let error = refuse(None, 0, || cycle.vertices(&ctx)).unwrap_err();
+        assert!(matches!(
+            &error,
+            hypermesh::HypermeshError::ReservationFailed {
+                operation: "polygon affine vertices",
+                ..
+            }
+        ));
+        assert!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+        let vertices = cycle.vertices(&ctx).unwrap();
+        assert_eq!(vertices.certainty, MeshCertainty::Certified);
+        assert_eq!(vertices.value.len(), 4);
+        assert!(
+            [p(0, 0), p(x1, 0), p(x1, 4), p(0, 4)]
+                .iter()
+                .all(|p| vertices.value.contains(p))
+        );
+    }
 }

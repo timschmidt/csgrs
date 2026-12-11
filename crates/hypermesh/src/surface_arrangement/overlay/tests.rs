@@ -291,3 +291,81 @@ fn one_sided_contact_retains_terminal_certainty() {
         Err(HypermeshError::PredicateUndecided { .. })
     ));
 }
+
+/// A native refusal must be distinguishable from geometric and count failures.
+fn assert_refusal<T>(result: HypermeshResult<T>, expected: &str) {
+    let Err(error) = result else {
+        panic!("expected refusal at {expected}")
+    };
+    assert!(
+        matches!(&error, HypermeshError::ReservationFailed { operation, .. } if *operation == expected),
+        "{error}"
+    );
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .is::<std::collections::TryReserveError>()
+    );
+}
+
+/// Refuse each checked table for a cut through an authored vertex, including
+/// materialization. Reusing the source polygons must reconstruct the complete
+/// exact triangle and its construction names after a refusal.
+#[test]
+fn refused_overlay_tables_preserve_cause_and_retry() {
+    use crate::test_allocation::refuse;
+    use std::alloc::Layout;
+    let ctx = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+    let left = triangle([p(0, 2, 0), p(-2, -1, 0), p(2, -1, 0)], 0, 0, [0, 1, 2]);
+    let right = triangle([p(0, -8, 0), p(0, 8, 0), p(-8, 0, 0)], 1, 0, [3, 4, 5]);
+    let support = pairwise_support_identity(0).unwrap().unwrap();
+    assert_refusal(
+        refuse(None, 0, || IdentifiedPolygon::from_source(&left)),
+        "coplanar overlay edge identities",
+    );
+    for (layout, stage) in [
+        (None, "coplanar overlay classifications"),
+        (
+            Some(Layout::array::<Plane>(3).unwrap()),
+            "coplanar overlay edge planes",
+        ),
+        (
+            Some(Layout::array::<ConstructionEdgeIdentity>(3).unwrap()),
+            "coplanar overlay edge identities",
+        ),
+    ] {
+        let source = IdentifiedPolygon::from_source(&left).unwrap();
+        let edge = right.known_edge_identities().unwrap().get(0).unwrap();
+        let decisions = DecisionContext::new(&ctx);
+        assert_refusal(
+            refuse(layout, 0, || {
+                source.clip_negative(&decisions, &right.edge_planes()[0], edge, support)
+            }),
+            stage,
+        );
+    }
+    let layout = Some(Layout::array::<OverlayVertex>(3).unwrap());
+    assert_refusal(
+        refuse(layout, 0, || {
+            coplanar_overlay(&DecisionContext::new(&ctx), 0, &left, &right)
+        }),
+        "coplanar overlay vertices",
+    );
+    let decisions = DecisionContext::new(&ctx);
+    let recovered = coplanar_overlay(&decisions, 0, &left, &right).unwrap();
+    assert_eq!(recovered.vertices.len(), 3);
+    assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+    for expected in [p(0, 2, 0), p(-2, -1, 0), p(0, -1, 0)] {
+        assert!(recovered.vertices.iter().any(|v| v.point == expected));
+    }
+    let tip = recovered
+        .vertices
+        .iter()
+        .position(|v| v.point == p(0, 2, 0))
+        .unwrap();
+    let mut arena = ArrangementPointArena::with_capacity(3).unwrap();
+    let id = recovered
+        .insert_vertex(&decisions, &mut arena, tip)
+        .unwrap();
+    assert!(arena.source_edge_points.contains(&(1, [3, 4], id)));
+}

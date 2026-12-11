@@ -51340,16 +51340,68 @@ records completed workloads and allocation measurements.
 The inventory finds 1,263 of 3,157 tracked Rust paths without an explicit
 ledger reference. A reference can describe a partial review.
 
+## Hypermesh clipping and identity table reservations (11 December 2026)
+
+At `3222b25ea`, refusing the four-byte classification table for a square cut
+aborted the test process. Refusing the initial coplanar edge-identity or arena
+point table on small valid geometry instead reported capacity overflow.
+These are P5/P6 resource diagnostics, with P9 certainty and retained incidence
+checked on retry.
+
+- Reviewed the reservation and cyclic emission paths in
+  `crates/hypermesh/src/clip.rs`, `crates/hypermesh/src/polygon.rs` and
+  `crates/hypermesh/src/surface_arrangement/overlay.rs`. Each straddling
+  segment contributes zero, one or two supports to a side, including at the
+  cyclic seam. Counting uses the same sign transition as emission. Predicate
+  order, authored selections and winding rows survive the split.
+- Reviewed `crates/hypermesh/src/storage_hash.rs` in full and the arena
+  constructor, structural index, alias bindings and identity chains in
+  `crates/hypermesh/src/surface_arrangement.rs`. Prove logical overflow with
+  checked entry counts and inline byte sizes. Preserve the native error when
+  the hash table itself refuses. Reserve head and link capacity before changing
+  the initialized identity lists. The end-of-chain sentinel remains unavailable
+  as a compact link.
+- Reviewed the test allocator in `crates/hypermesh/src/test_allocation.rs`
+  and its two harnesses in `tests/storage_failures.rs` and
+  `crates/hypermesh/src/surface_arrangement/overlay/tests.rs`. The tests
+  refuse a selected request once on their own thread and verify it fired.
+  The square retry checks both halves and labels. The coplanar triangle retry
+  checks its three positions and retained clipping-edge membership. The arena
+  retry checks the same alias can be bound twice with exactly one link.
+  A separate two-edge contact reproduces the lost native error on schedule
+  growth and checks both rows appear exactly once on retry.
+- Reviewed the crate overview and re-exports in `crates/hypermesh/src/lib.rs`
+  and the entry point in `crates/hypermesh/src/boolean.rs`. The public
+  Boolean validates arity and program structure before building the soup.
+  It merges inherited construction evidence into the batch alongside the
+  operation-local certainty. Reduction depends on available plane facts and
+  strict retriangulation of a removable neighborhood.
+
+The [feature ledger](feature-tradeoffs.md) records the paired completed square
+measurement. These checks cover the named buffers. Scalar allocation, sharing
+a selected cycle, and the one-sided clone remain separate resource paths.
+
+Native validation passed 311 Hypermesh and 74 downstream tests. Four fault
+injection tests and 27 polygon hierarchy and subdivision tests passed on
+32-bit WASI using isolated manifests with the repository sources. The three
+convex polygon benchmark fixtures completed. Both affected Clippy checks,
+workspace formatting, and the all-feature private Rustdoc build passed.
+Rustdoc JSON retained descriptions on seven inspected private items. The
+scope and field tool suites passed all 18 tests.
+
+The tracked-source inventory finds 1,260 of 3,158 Rust paths without an
+explicit ledger reference. A path reference alone establishes no coverage
+claim for the rest of a file or its other configurations.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.
 Trace duplicate support names past canonicalization of equal endpoint pairs
 when three or more source faces contribute coincident constraints.
-Trace clip working-buffer reservations and propagation of sign uncertainty
-when a different consecutive support triple can certify an authored boundary.
-Continue the resource classification audit at arrangement arena identity
-links, non-vector tables and overlay working buffers.
+Trace propagation of sign uncertainty when a different consecutive support
+triple can certify an authored boundary. Check the remaining arrangement
+lookup tables.
 Check how triangulation errors carry lower-level refinement reasons. Continue
 the reservation audit at the arena, point interner, pairwise intersection,
 surface reduction and Boolean output buffers. Some sites still discard the

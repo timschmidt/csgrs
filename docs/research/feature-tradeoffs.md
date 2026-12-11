@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh split polygon working storage (11 December 2026)
+
+Keep exact counts of emitted edges before allocating each half of a straddling
+polygon. Coplanar overlay uses the same transition rule for its retained half.
+The count pass reads signs already decided by the clip. Building the fragment
+directly also avoids cloning the original cycle and bounds before replacing them.
+
+The x86_64 Linux release fixture takes a strict 4-by-4 square, cuts at x=2,
+and materializes both four-corner halves with their two-entry winding rows.
+Both revisions checked the exact vertices and checked certainty and winding
+during timing. Fifteen paired runs alternated order on one pinned CPU, with
+64 warm-ups and 1,024 measured clips per process.
+
+| Revision | Median ns/clip [range] | Requested edge-plane slots, both halves | Edge-plane payload bytes |
+| --- | ---: | ---: | ---: |
+| `3222b25ea` | 30,513 [29,992–31,291] | 12 | 2,304 |
+| Exact counts and direct construction | 28,854 [28,521–29,286] | 8 | 1,536 |
+
+Payload bytes use the measured 192-byte native plane and the two reservation
+counts. Separate instrumented system-allocator builds measured one complete
+clip after the exact-coordinate check. Allocation and reallocation calls fell from 57 to 55,
+requested bytes from 9,444 to 8,100, and peak live heap bytes above the
+pre-clip baseline from 3,672 to 2,904. Both builds retained 1,152 bytes for
+the two returned vertex lists and returned to baseline after dropping them.
+Revisit the extra count pass on larger cycles and deep overlay chains.
+
 ### Hypermesh straight-through boundary selections (11 December 2026)
 
 At `ffb94547c`, the two incident edge lines of a straight-through corner

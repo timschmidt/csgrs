@@ -5,7 +5,7 @@ use hyperreal::RationalLinearForm4Query;
 use std::sync::{Arc, OnceLock};
 
 use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
-use crate::error::{HypermeshError, HypermeshResult, PolygonInputError};
+use crate::error::{HypermeshError, HypermeshResult, PolygonInputError, reserved};
 use crate::geometry::{
     Classification, Plane, affine_projective_point_decision, axis_ref, cross_arrays,
     retain_exact_axis_plane_coordinate, sub_points,
@@ -689,11 +689,6 @@ impl RetainedVertexCycle {
         })
     }
 
-    /// Materialize owned coordinates in local order.
-    fn to_vec(&self) -> Vec<Point3> {
-        self.iter().cloned().collect()
-    }
-
     /// Reverse traversal and transport extremum indices to that order.
     fn reversed(&self) -> Self {
         let extrema = self.extrema().reversed(self.len());
@@ -1123,21 +1118,32 @@ impl ConvexPolygon {
         }
     }
 
-    /// Install a newly clipped cycle with the surviving authored selection.
-    /// Cached vertices, bounds and identities belong to the previous cycle.
-    pub(crate) fn replace_clipped_edges(
-        &mut self,
+    /// Construct one split fragment with its original labels and winding
+    /// transition. Reserve the copied winding rows before publishing the
+    /// fragment. Only the selected corner transported by this clip survives.
+    pub(crate) fn clipped_fragment(
+        &self,
         edges: Vec<Plane>,
         corner: Option<(usize, &Point3)>,
-    ) {
-        self.planes = PolygonPlanes::with_selection(self.support_plane().clone(), edges, corner);
-        self.clear_known_vertices();
-        self.known_identities = None;
+    ) -> HypermeshResult<Self> {
+        let mut delta_w = reserved(self.delta_w.len(), "polygon clip winding transition")?;
+        delta_w.extend_from_slice(&self.delta_w);
+        Ok(Self {
+            planes: PolygonPlanes::with_selection(self.support_plane().clone(), edges, corner),
+            mesh_index: self.mesh_index,
+            polygon_index: self.polygon_index,
+            delta_w,
+            approx_bounds: None,
+            known_vertices: None,
+            known_identities: None,
+        })
     }
 
     /// Replace the old cycle with supports that uniquely select every corner.
     pub(crate) fn replace_edge_planes(&mut self, edges: Vec<Plane>) {
-        self.replace_clipped_edges(edges, None);
+        self.planes = PolygonPlanes::owned(self.support_plane().clone(), edges);
+        self.clear_known_vertices();
+        self.known_identities = None;
     }
 
     /// Publish an empty boundary on this support and release old corner evidence.
@@ -1326,23 +1332,31 @@ impl ConvexPolygon {
         Ok(point)
     }
 
-    /// Computes all affine vertices.
+    /// Return all affine vertices in cycle order. A refused output table
+    /// retains the native reservation error. Reconstruction errors propagate
+    /// before any partial vertex list reaches the caller.
     pub fn vertices(&self, context: &MeshContext) -> HypermeshResult<MeshOutcome<Vec<Point3>>> {
         let decisions = DecisionContext::new(context);
         let vertices = self.vertices_decision(&decisions)?;
         Ok(decisions.finish(vertices))
     }
 
+    /// Reserve the counted affine rows once, then copy retained positions or
+    /// materialize plane-selected endpoints under the caller's decision context.
     pub(crate) fn vertices_decision(
         &self,
         decisions: &DecisionContext,
     ) -> HypermeshResult<Vec<Point3>> {
+        let count = self.vertex_count();
+        let mut points = reserved(count, "polygon affine vertices")?;
         if let Some(vertices) = &self.known_vertices {
-            return Ok(vertices.to_vec());
+            points.extend(vertices.iter().cloned());
+        } else {
+            for index in 0..count {
+                points.push(self.vertex_point_decision(decisions, index)?);
+            }
         }
-        (0..self.vertex_count())
-            .map(|index| self.vertex_point_decision(decisions, index))
-            .collect()
+        Ok(points)
     }
 
     /// Returns a polygon with inverted support orientation and vertex winding.
