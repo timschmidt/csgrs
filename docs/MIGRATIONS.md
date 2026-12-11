@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ordering retained Bézier coordinates (2026-12-10)
+
+Comparing a projected coordinate to a scalar now returns an uncertain order
+when the stored selection fails local replay. A stale point witness or an
+interval with a declared count other than one could previously compare equal.
+Interval-only coordinates still require their upstream isolation proof.
+
+When Hypercurve delegates a root pair to Hypersolve, either curve policy now
+spends at most one solver pass per call. Close roots can return an unresolved
+order within the same work allowance under both policies. Direct scalar
+comparisons can still consume the approximate terminal and qualify the result.
+
 ## Division by a selected zero root (2026-12-10)
 
 Callers matching `AlgebraicRootArithmeticStatus` exhaustively must handle

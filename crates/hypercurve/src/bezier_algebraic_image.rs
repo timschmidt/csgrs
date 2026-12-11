@@ -1,15 +1,10 @@
 //! Algebraic Bezier point and tangent images.
 //!
-//! This module is the first materialization bridge between
-//! [`BezierAlgebraicParameter2`] and concrete
-//! curve geometry.  It does not approximate an isolated split parameter.
-//! Instead it converts the parameter into a
-//! [`hypersolve::AlgebraicRootRepresentation`] and evaluates Bezier coordinate
-//! polynomials with `hypersolve`'s resultant-backed polynomial-image package.
-//! That follows exact-computation discipline: constructed
-//! coordinates remain exact objects with replayable evidence, while callers
-//! branch only on certified predicates.  The coordinate polynomials are the
-//! standard Bernstein-to-power identities for Bezier curves; see the Bernstein and de Casteljau curve model.
+//! A selected parameter can supply exact Bézier coordinates through a polynomial or
+//! rational image. When separate coordinate images are unavailable, a retained map
+//! or curve and parameter can still support joint predicates. Scalar comparisons
+//! use the curve context and can qualify the enclosing operation. Hypersolve's
+//! represented-root ordering and arithmetic require certified predicates.
 
 use hyperreal::{Real, RealSign};
 use hypersolve::bivariate_arithmetic::{
@@ -122,9 +117,11 @@ impl BezierAlgebraicRationalCoordinateImage {
 
     /// Compares this exact algebraic coordinate with a represented real value.
     ///
-    /// The comparison reuses the retained rational-image representation and
-    /// performs certified root refinement; it never converts either operand to
-    /// a primitive floating-point value.
+    /// A missing image yields `Unsupported`. Replay of the selected root must
+    /// succeed before a point witness or a root in (lower, upper] can decide
+    /// the comparison. Those scalar predicates use the curve policy. The
+    /// fallback uses certified represented-root ordering. If neither path
+    /// supplies an order, the result is uncertain.
     pub fn compare_to_real(
         &self,
         value: &Real,
@@ -202,6 +199,72 @@ mod policy_tests {
                     assert_eq!(outcome.certainty, CurveCertainty::Certified);
                 }
             }
+        }
+    }
+
+    /// A saved image may still say Transformed after its selected root is altered.
+    /// Neither a stale witness nor a zero residual in a non-isolator proves equality.
+    #[test]
+    fn coordinate_comparison_replays_the_selected_root() {
+        let two = Real::from(2);
+        let root = AlgebraicRootRepresentation::from_exact_value(&two);
+        let numerator = vec![Real::zero(), Real::one()];
+        let denominator = vec![Real::one()];
+        let evidence = hypersolve::transform_algebraic_root_rational_image(
+            &root,
+            &numerator,
+            &denominator,
+            hypersolve::PredicatePolicy::STRICT,
+        );
+        let mut image = super::BezierAlgebraicRationalCoordinateImage {
+            numerator_coefficients: numerator,
+            denominator_coefficients: denominator,
+            evidence,
+        };
+        let mut stale_point = root.clone();
+        stale_point.interval.exact_root = Some(Real::zero());
+        let mut stale_interval = root;
+        stale_interval.interval.lower = Real::one();
+        stale_interval.interval.exact_root = None;
+        stale_interval.interval.distinct_root_count = 2;
+        for (selection, query) in [(stale_point, Real::zero()), (stale_interval, two)] {
+            image.evidence.representation = Some(selection);
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let outcome = crate::policy::resolve_certified_value(&policy, |context| {
+                    image.compare_to_real(&query, context)
+                });
+                assert_eq!(
+                    outcome.value,
+                    Classification::Uncertain(crate::UncertaintyReason::Ordering)
+                );
+                assert_eq!(outcome.certainty, CurveCertainty::Certified);
+            }
+        }
+    }
+
+    /// An admitted zero witness still uses the caller's policy when a symbolic
+    /// query equals zero through an unresolved trigonometric identity.
+    #[test]
+    fn witnessed_coordinate_comparison_records_a_consumed_terminal() {
+        let root = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let query = crate::test_support::terminally_unresolved_zero();
+        for (policy, expected, certainty) in [
+            (
+                CurveContext::STRICT,
+                Classification::Uncertain(crate::UncertaintyReason::Ordering),
+                CurveCertainty::Certified,
+            ),
+            (
+                CurveContext::APPROXIMATE_512,
+                Classification::Decided(std::cmp::Ordering::Equal),
+                CurveCertainty::Approximate512Consumed,
+            ),
+        ] {
+            let outcome = crate::policy::resolve_certified_value(&policy, |context| {
+                super::compare_root_representation_to_real(&root, &query, context)
+            });
+            assert_eq!(outcome.value, expected);
+            assert_eq!(outcome.certainty, certainty);
         }
     }
 
@@ -517,13 +580,17 @@ fn strict_constant_rational_coordinate(numerator: &[Real], denominator: &[Real])
     }
 }
 
-/// Compare a witnessed point directly. For an interval selection, use its owned domain and
-/// defining equation before falling back to represented-root ordering.
+/// Replay local selection evidence before using its point or checking the queried
+/// value against the equation and owned interval. An interval-only selection
+/// relies on its upstream isolation proof. Scalar decisions use the curve policy.
 fn compare_root_representation_to_real(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
     policy: &CurveContext,
 ) -> crate::Classification<Ordering> {
+    if !representation.has_valid_local_evidence() {
+        return Classification::Uncertain(UncertaintyReason::Ordering);
+    }
     if let Some(exact) = representation.exact_point_witness() {
         return compare_reals(exact, value, policy)
             .map(crate::Classification::Decided)
@@ -551,45 +618,27 @@ fn compare_root_representation_to_real(
         ))
 }
 
-/// Compares represented roots through Hypersolve without hiding a policy
-/// terminal from Hypercurve's aggregate certainty.
-///
-/// A strict comparison is always attempted first. If only
-/// `APPROXIMATE_512` decides, the caller's operation frame is marked before
-/// the ordering is returned.
+/// Return the certified ordering of two selected roots when Hypersolve can decide it.
+/// The solver restricts both policies to certified predicates. Run its refinement
+/// and difference construction once against the caller's work budget.
 pub(crate) fn compare_algebraic_representations_with_policy(
     first: &AlgebraicRootRepresentation,
     second: &AlgebraicRootRepresentation,
     policy: &CurveContext,
 ) -> Option<Ordering> {
-    let compare = |predicate_policy| {
-        let evidence = compare_algebraic_root_representations_by_difference(
-            first,
-            second,
-            AlgebraicRootRefinementComparisonConfig {
-                policy: predicate_policy,
-                ..AlgebraicRootRefinementComparisonConfig::default()
-            },
-        );
-        matches!(
-            evidence.comparison.status,
-            AlgebraicRootComparisonStatus::Compared
-                | AlgebraicRootComparisonStatus::SameRepresentation
-        )
-        .then_some(evidence.comparison.ordering)
-        .flatten()
-    };
-    if let Some(ordering) = compare(hypersolve::PredicatePolicy::STRICT) {
-        return Some(ordering);
+    let evidence = compare_algebraic_root_representations_by_difference(
+        first,
+        second,
+        AlgebraicRootRefinementComparisonConfig {
+            policy: policy.predicate_policy(),
+            ..AlgebraicRootRefinementComparisonConfig::default()
+        },
+    );
+    match evidence.comparison.status {
+        AlgebraicRootComparisonStatus::Compared
+        | AlgebraicRootComparisonStatus::SameRepresentation => evidence.comparison.ordering,
+        _ => None,
     }
-    if !policy.permits_approximate_512() {
-        return None;
-    }
-    let ordering = compare(hypersolve::PredicatePolicy::APPROXIMATE_512);
-    if ordering.is_some() {
-        policy.observe_approximate_512();
-    }
-    ordering
 }
 
 /// Construct one exact arithmetic result using the active curve policy.

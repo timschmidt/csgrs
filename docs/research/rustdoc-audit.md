@@ -47419,13 +47419,58 @@ example tests passed with its declared features enabled. Private Rustdoc
 and Clippy passed with warnings denied. Workspace formatting, diff
 whitespace and all eighteen inventory-tool tests passed.
 
+### Ordering represented Bézier coordinates
+
+On `02e8e0ff5`, Hypercurve's coordinate comparison returned equality
+for a stored zero witness on the singleton root of x−2. Its incidence
+shortcut also accepted a query at 2 in (1, 2] despite a declared count
+of two roots. The regression passes each altered selection through the
+coordinate image's comparison method. Both policies now require strict
+local evidence replay before consuming a witness, the defining equation,
+or the interval bounds (P8, P9, P19). Interval-only selections still
+depend on the upstream root count. The half-open and singleton fixtures
+retain their prior orders.
+
+The root-pair adapter previously repeated Hypersolve's certified
+comparison when the approximate policy permitted a terminal. The two
+positive roots of x²−2 and x²−(2+2⁻⁸⁰) are distinct, but the default
+16 bisections per operand cannot separate them. Their difference
+bracket contains both signs. With a one-promotion, 32-refinement budget,
+the old adapter requested a 33rd refinement. Both policies now return
+an unresolved order after exactly 32 refinements and one promotion,
+without consuming an approximate terminal (P20, P35).
+
+Read the private tangent arithmetic helpers from positive powers through
+sign classification. Their Rustdoc describes operand precedence, retained
+multiplication history, absent operands and undecided signs. The
+arithmetic report can retain a rejected representation for diagnostics.
+The tangent consumer checks the final report status but passes some
+intermediate payloads to the next operation directly. Its treatment of
+failed intermediates remains open.
+
+Private Rustdoc built with warnings denied. Its hidden-item JSON inventory
+found prose on all 173 declarations and three explicit trait members in
+`bezier_algebraic_image.rs`, and on 61 of 138 declarations in
+`bezier_tangent_order.rs`. The 77 remaining tangent declarations comprise
+31 functions, 22 fields, 18 variants, five enums and one struct. The
+inventory counted 29 and 33 compiler-derived members separately.
+
+The 58 focused native tests passed, including the symbolic zero control
+that consumes the approximate terminal only under its permitted policy.
+A downstream stroke reconstruction test passed, as did all ten coordinate
+image tests on WASI Preview 1. Clippy for the Hypercurve library and tests,
+workspace formatting, diff whitespace and the eighteen inventory-tool tests
+passed. The owner waived full workflow checks for this session.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each
-expected success or refusal against the report before timing it. Trace the
-separate Hypercurve represented-root comparison adapter's retry, resource
-use and certainty receipts, including its direct point and incidence paths.
+expected success or refusal against the report before timing it. Trace structural
+and direct-witness equality in the arrangement and rational Bézier candidate
+replay consumers. Check the second retained-projection comparison
+in chord linear ordering and the affine coordinate adapter's handling of a
+rejected transformed representation.
 Check how retained tangent arithmetic uses a failed intermediate image.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.

@@ -1655,12 +1655,17 @@ fn same_side_magnitude_difference(
     scalar_sign_evidence(arithmetic, policy)
 }
 
+/// Multiplication history and final scalar used to compare speed-scaled tangent invariants.
 struct AlgebraicPowerEvidence {
+    /// Products in ascending exponent order, starting at exponent two.
     arithmetic: Vec<AlgebraicRootArithmeticReport>,
+    /// Selected root for the final product, or the original root for exponent one.
     representation: Option<AlgebraicRootRepresentation>,
+    /// Scalar witness when the last multiplication supplied one.
     exact: Option<Real>,
 }
 
+/// Multiply successively by the original root and retain each report. Panics for exponent zero.
 fn power_representation(
     value: &AlgebraicRootRepresentation,
     power: usize,
@@ -1690,6 +1695,7 @@ fn power_representation(
     }
 }
 
+/// Multiply a reported scalar by a speed power, retaining a diagnostic for an absent operand.
 fn multiply_evidence_results(
     left: &AlgebraicRootArithmeticReport,
     right: &AlgebraicPowerEvidence,
@@ -1705,6 +1711,8 @@ fn multiply_evidence_results(
     )
 }
 
+/// Return the selected negative root, wrapping an exact scalar as a point if needed.
+/// A failed negation or a missing result yields no representation.
 pub(crate) fn negate_algebraic_root(
     value: &AlgebraicRootRepresentation,
     policy: &CurveContext,
@@ -1726,6 +1734,7 @@ pub(crate) fn negate_algebraic_root(
         .map(|value| AlgebraicRootRepresentation::from_exact_value(&value))
 }
 
+/// Multiply two selected roots for a tangent invariant and keep the full construction report.
 fn multiply(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1739,6 +1748,7 @@ fn multiply(
     )
 }
 
+/// Sum two intermediate tangent products given their represented or witnessed values.
 fn add(
     left_representation: Option<&AlgebraicRootRepresentation>,
     left_exact: Option<&Real>,
@@ -1756,6 +1766,7 @@ fn add(
     )
 }
 
+/// Form the signed difference of two intermediate products for the tangent comparison.
 fn subtract(
     left_representation: Option<&AlgebraicRootRepresentation>,
     left_exact: Option<&Real>,
@@ -1773,6 +1784,8 @@ fn subtract(
     )
 }
 
+/// Prefer the selected root for each operand, then its scalar witness. Report the
+/// first missing operand before asking Hypersolve to construct the requested image.
 fn binary_from_evidence_values(
     left_representation: Option<&AlgebraicRootRepresentation>,
     left_exact: Option<&Real>,
@@ -1797,6 +1810,7 @@ fn binary_from_evidence_values(
     )
 }
 
+/// Clone a retained root or embed its fallback scalar witness as a singleton.
 fn representation_or_exact(
     representation: Option<&AlgebraicRootRepresentation>,
     exact: Option<&Real>,
@@ -1806,6 +1820,7 @@ fn representation_or_exact(
         .or_else(|| exact.map(AlgebraicRootRepresentation::from_exact_value))
 }
 
+/// Record which arithmetic step lacked an operand, with neither result field populated.
 fn missing_operand_evidence(
     operation: AlgebraicRootArithmeticOp,
     message: impl Into<String>,
@@ -1819,6 +1834,8 @@ fn missing_operand_evidence(
     }
 }
 
+/// Keep the construction history and sign its final scalar. A failed last step
+/// carries its diagnostic forward. An unresolved sign retains the constructed scalar.
 fn scalar_sign_evidence(
     arithmetic: Vec<AlgebraicRootArithmeticReport>,
     policy: &CurveContext,
@@ -1865,6 +1882,8 @@ fn scalar_sign_evidence(
     }
 }
 
+/// Sign a constructed scalar using its witness or bounds under the curve policy.
+/// Overlapping bounds whose endpoint comparisons decide proceed to represented-root ordering.
 fn represented_sign(
     value: &AlgebraicRootRepresentation,
     policy: &CurveContext,
@@ -1883,6 +1902,7 @@ fn represented_sign(
     }
 }
 
+/// Ask Hypersolve to order the selected scalar against a singleton at zero.
 fn refined_represented_sign(
     value: &AlgebraicRootRepresentation,
     policy: &CurveContext,
@@ -1893,6 +1913,7 @@ fn refined_represented_sign(
     )
 }
 
+/// Map an absent scalar to construction failure and an available scalar with unknown sign to undecided.
 fn sign_status(evidence: &BezierAlgebraicScalarSignEvidence) -> ScalarSignStatus {
     match evidence.sign {
         Some(Ordering::Greater) => ScalarSignStatus::Positive,
