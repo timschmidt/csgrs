@@ -319,3 +319,36 @@ fn shared_sampled_field_path_retains_native_failure_and_recovers() {
         complete.value.mesh.positions.is_empty() && complete.value.mesh.triangles.is_empty()
     );
 }
+
+/// Invalid authored faces preserve the geometric reason and local certainty
+/// when the modeling API wraps the native mesh error.
+#[test]
+fn invalid_quad_retains_its_native_diagnostic() {
+    use hypermesh::{HypermeshError, MeshCertainty, error::PolygonInputError};
+    let context = csgrs::GeometryContext::STRICT.mesh_context();
+    let p = |x: i64, y: i64, z: i64| Point3::new(x.into(), y.into(), z.into());
+    for (fourth, reason) in [
+        (p(0, 4, 1), PolygonInputError::NonCoplanar),
+        (p(3, 1, 0), PolygonInputError::NonConvex),
+    ] {
+        let native = hypermesh::convex_quad(
+            &context,
+            &p(0, 0, 0),
+            &p(4, 0, 0),
+            &p(4, 4, 0),
+            &fourth,
+            0,
+            0,
+        )
+        .unwrap_err();
+        let error = ValidationError::from(native);
+        assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<HypermeshError>(),
+            Some(&HypermeshError::InvalidPolygon {
+                reason,
+                certainty: MeshCertainty::Certified
+            })
+        );
+    }
+}

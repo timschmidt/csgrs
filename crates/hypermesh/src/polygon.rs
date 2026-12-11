@@ -5,7 +5,7 @@ use hyperreal::RationalLinearForm4Query;
 use std::sync::{Arc, OnceLock};
 
 use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
-use crate::error::{HypermeshError, HypermeshResult};
+use crate::error::{HypermeshError, HypermeshResult, PolygonInputError};
 use crate::geometry::{
     Classification, Plane, affine_projective_point_decision, axis_ref, cross_arrays,
     retain_exact_axis_plane_coordinate, sub_points,
@@ -15,40 +15,61 @@ use crate::predicate::{
 };
 use crate::winding::WindingNumberTransitionVector;
 
+/// Operation-local name for a supporting plane used by intersection witnesses.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct ConstructionPlaneIdentity {
+    /// Namespace of the plane number, including the reserved pairwise-face namespace.
     pub(crate) mesh: u32,
+    /// Plane number within that namespace.
     pub(crate) plane: u32,
 }
 
+/// Source or construction supports defining an edge line independently of traversal.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ConstructionEdgeIdentity {
+    /// An authored mesh edge named by its two vertex indices.
     Source {
+        /// Mesh owning the endpoint indices.
         mesh: u32,
+        /// Source indices in canonical order.
         endpoints: [u32; 2],
     },
+    /// The common line of two distinct supports in a cut.
     Split {
+        /// Supporting plane identities in canonical order.
         planes: [ConstructionPlaneIdentity; 2],
     },
 }
 
+/// Name of an authored or constructed point used to share exact incidence evidence.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ConstructionVertexIdentity {
+    /// Authored vertex in its mesh's coordinate table.
     Source {
+        /// Mesh owning the vertex table.
         mesh: u32,
+        /// Index of the position in that table.
         vertex: u32,
     },
+    /// Intersection of an authored edge line and a cutting plane.
     SourceEdgePlane {
+        /// Mesh owning the source edge.
         mesh: u32,
+        /// Canonical pair of source vertex indices.
         endpoints: [u32; 2],
+        /// Plane used to cut the edge.
         plane: ConstructionPlaneIdentity,
     },
+    /// Point named by the three supports used in its construction.
     PlaneTriple {
+        /// Sorted plane identities shared across construction orderings.
         planes: [ConstructionPlaneIdentity; 3],
     },
 }
 
 impl ConstructionEdgeIdentity {
+    /// Add the cutting plane to an edge's existing witness. The caller
+    /// establishes a point intersection before using the resulting name.
     pub(crate) fn intersection_identity(
         &self,
         plane: ConstructionPlaneIdentity,
@@ -68,6 +89,7 @@ impl ConstructionEdgeIdentity {
     }
 }
 
+/// Convert an operation-local index to its stored width or report the named overflow.
 fn compact_construction_index(value: usize, operation: &'static str) -> HypermeshResult<u32> {
     u32::try_from(value).map_err(|_| crate::error::HypermeshError::CapacityOverflow { operation })
 }
@@ -1171,8 +1193,14 @@ impl ConvexPolygon {
         Ok(decisions.finish(valid))
     }
 
-    /// Computes vertex `i` as a homogeneous intersection of support and two
-    /// adjacent edge planes.
+    /// Intersect the support and edge planes `i` and `i+1` cyclically to
+    /// obtain the end of edge `i`. The weight is the signed determinant of
+    /// their three normals. A strictly convex corner in consistent traversal
+    /// has positive weight. Dependent planes can give an all-zero tuple.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `i` is outside the edge cycle, including an empty polygon.
     pub fn vertex(&self, i: usize) -> HomogeneousPoint3 {
         let n = self.vertex_count();
         let support = self.support_plane();
@@ -1343,7 +1371,12 @@ impl ConvexPolygon {
     }
 }
 
-/// Returns a convex triangle from three exact positions.
+/// Construct the oriented face and retain its three exact positions and labels.
+/// Supply noncollinear points for a finite plane-defined triangle. The
+/// constructor checks the opposite vertex against each oriented edge plane
+/// and propagates predicate failures. A zero edge expression alone does
+/// not reject collinearity. [`Plane::points_are_nondegenerate`] checks that
+/// precondition under an explicit policy.
 pub fn convex_triangle(
     context: &MeshContext,
     p0: &Point3,
@@ -1366,6 +1399,8 @@ pub fn convex_triangle(
     Ok(decisions.finish(polygon))
 }
 
+/// Construct the authored triangle's plane cycle and retain the input
+/// positions, extrema and labels under the caller's decision context.
 pub(crate) fn convex_triangle_decision(
     decisions: &DecisionContext,
     p0: &Point3,
@@ -1392,6 +1427,8 @@ pub(crate) fn convex_triangle_decision(
 }
 
 impl ConvexPolygon {
+    /// Attach three previously constructed edge supports to an authored
+    /// triangle and compute bounds from the supplied positions.
     pub(crate) fn from_triangle_planes(
         decisions: &DecisionContext,
         [p0, p1, p2]: [&Point3; 3],
@@ -1461,7 +1498,11 @@ impl ConvexPolygon {
     }
 }
 
-/// Returns a convex quad from four coplanar exact positions in winding order.
+/// Construct a quad from four corners supplied in convex boundary order.
+/// The first three corners must define a plane. The fourth is tested against
+/// that support. A noncoplanar vertex or inconsistent turn returns
+/// [`HypermeshError::InvalidPolygon`]. Required undecided signs return a
+/// predicate error. Policy-qualified signs contribute to the receipt.
 pub fn convex_quad(
     context: &MeshContext,
     p0: &Point3,
@@ -1483,6 +1524,8 @@ pub fn convex_quad(
     Ok(decisions.finish(polygon))
 }
 
+/// Build the support, test fourth-corner incidence, and retain the ordered
+/// vertices and bounds using the same decision context as the edge planes.
 pub(crate) fn convex_quad_decision(
     decisions: &DecisionContext,
     [p0, p1, p2, p3]: [&Point3; 4],
@@ -1491,6 +1534,12 @@ pub(crate) fn convex_quad_decision(
     normalize_wide_dyadic: bool,
 ) -> HypermeshResult<ConvexPolygon> {
     let support = Plane::from_points(p0, p1, p2);
+    if crate::predicate::classify_point_decision(decisions, p3, &support)? != Classification::On {
+        return Err(HypermeshError::InvalidPolygon {
+            reason: PolygonInputError::NonCoplanar,
+            certainty: decisions.certainty(),
+        });
+    }
     let edges = Vec::from([
         edge_plane(decisions, p0, p1, p2, &support, normalize_wide_dyadic)?,
         edge_plane(decisions, p1, p2, p3, &support, normalize_wide_dyadic)?,
@@ -1510,6 +1559,8 @@ pub(crate) fn convex_quad_decision(
     })
 }
 
+/// Construct one support followed by the three cyclic edge planes of a
+/// validated source triangle. Its winding fixes the interior half-spaces.
 pub(crate) fn source_triangle_planes(
     points @ [first, second, third]: [&Point3; 3],
     normalize_wide_dyadic: bool,
@@ -1520,6 +1571,8 @@ pub(crate) fn source_triangle_planes(
     [support, first, second, third]
 }
 
+/// Use each directed source edge and the common normal to construct its
+/// support. The opposite source vertex has a negative edge expression.
 fn source_triangle_edge_planes(
     [first, second, third]: [&Point3; 3],
     support: &Plane,
@@ -1536,6 +1589,9 @@ fn source_triangle_edge_planes(
     ]
 }
 
+/// Construct the oriented edge support and check its next corner. Its
+/// expression there is minus the signed turn dotted with the support normal.
+/// A positive value contradicts convex traversal in this orientation.
 pub(crate) fn edge_plane(
     decisions: &DecisionContext,
     a: &Point3,
@@ -1544,15 +1600,20 @@ pub(crate) fn edge_plane(
     support: &Plane,
     normalize_wide_dyadic: bool,
 ) -> HypermeshResult<Plane> {
-    let mut plane = oriented_edge_plane(a, b, support, normalize_wide_dyadic);
+    let plane = oriented_edge_plane(a, b, support, normalize_wide_dyadic);
     if crate::predicate::classify_point_decision(decisions, opposite, &plane)?
         == Classification::Positive
     {
-        plane = plane.inverted();
+        return Err(HypermeshError::InvalidPolygon {
+            reason: PolygonInputError::NonConvex,
+            certainty: decisions.certainty(),
+        });
     }
     Ok(plane)
 }
 
+/// Construct an edge plane through the two endpoints with normal
+/// (b−a) × support.normal. Positive normalization preserves the half-space.
 fn oriented_edge_plane(
     a: &Point3,
     b: &Point3,

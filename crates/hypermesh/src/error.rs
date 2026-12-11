@@ -73,6 +73,15 @@ pub(crate) fn reserved<T>(count: usize, operation: &'static str) -> HypermeshRes
     Ok(values)
 }
 
+/// Decided geometric violation in an authored planar polygon.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PolygonInputError {
+    /// A supplied corner lies outside the supporting plane.
+    NonCoplanar,
+    /// Successive turns disagree with the orientation of the supporting plane.
+    NonConvex,
+}
+
 /// Errors reported by exact geometric routines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HypermeshError {
@@ -95,6 +104,13 @@ pub enum HypermeshError {
         /// Coordinate index, with x, y and z numbered from zero.
         axis: usize,
         /// Weakest decision consumed while validating endpoints up to this axis.
+        certainty: crate::MeshCertainty,
+    },
+    /// The supplied positions violate a geometric construction precondition.
+    InvalidPolygon {
+        /// Geometric test that rejected the input.
+        reason: PolygonInputError,
+        /// Weakest decision consumed up to the rejecting test.
         certainty: crate::MeshCertainty,
     },
     /// A query supplied a point slice different from the one used to build an
@@ -259,6 +275,13 @@ impl fmt::Display for HypermeshError {
                 f,
                 "box minimum exceeds maximum on axis {axis} ({certainty:?})"
             ),
+            Self::InvalidPolygon { reason, certainty } => {
+                let message = match reason {
+                    PolygonInputError::NonCoplanar => "polygon vertices are not coplanar",
+                    PolygonInputError::NonConvex => "polygon boundary is not convex",
+                };
+                write!(f, "{message} ({certainty:?})")
+            }
             Self::EmptyInput => f.write_str("input mesh set is empty"),
             Self::PointCountMismatch { expected, actual } => write!(
                 f,

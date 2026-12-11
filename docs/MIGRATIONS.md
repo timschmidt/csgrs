@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh authored quadrilateral validation (2026-12-11)
+
+Supply four coplanar corners in convex cyclic order to `convex_quad`. The
+constructor checks the fourth corner against the plane of the first three.
+It rejects a reflex or crossed traversal when a turn contradicts that
+orientation. The returned `HypermeshError::InvalidPolygon` carries a
+`hypermesh::error::PolygonInputError` reason and the accumulated certainty.
+Exhaustive matches on the native error enum need an arm for the new variant.
+
+Earlier versions could retain one fourth vertex while returning a different
+one from the plane intersection, or flip an individual edge plane to accept
+an inconsistent traversal. Split a nonplanar or concave face into its
+intended planar pieces before construction. An unresolved required sign
+returns a predicate error under strict policy. The approximate policy can
+accept a terminal incidence, which qualifies the construction receipt.
+
+For plane-based corner reconstruction, supply corners with nonzero turns.
+A redundant straight-through corner can have two coincident edge supports.
+The current constructor can retain that authored position even though the
+three-plane formula cannot reconstruct it.
+
 ## Hypermesh finite polygon point queries (2026-12-11)
 
 Callers can pass either sign of homogeneous scale to

@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh authored quad validation (11 December 2026)
+
+Retain the fourth-corner incidence check and reject inconsistent turns.
+At `5d53df7fb` a certified skew quad returned different coordinates from
+its retained and reconstructed fourth vertex. The turn test reuses the sign
+already consumed to construct each edge.
+
+Compared release constructor calls on x86_64 Linux, rustc 1.100.0, against
+`5d53df7fb`. Both binaries used the same scalar dependencies. Each warmed
+up with the ordered square corners (0,0), (4,0), (4,4), (0,4), checked all
+reconstructed endpoints, and measured 4,096 constructions and drops per
+case. Each measured result had four vertices and certified certainty.
+Eleven paired process runs alternated revision order on one pinned CPU.
+
+| Support | Parent median [range], ns/quad | Revised median [range], ns/quad |
+| --- | ---: | ---: |
+| z=0 | 4,676 [4,605–4,771] | 5,233 [5,184–5,558] |
+| z=x+2y | 5,889 [5,806–6,048] | 6,582 [6,517–6,951] |
+
+These rational fixtures cost about 12% more with incidence validation.
+Revisit the cost if a caller already has a reusable proof for the fourth
+corner. The timing excludes clipping and symbolic refinement.
+
 ### Hypermesh signed homogeneous polygon membership (11 December 2026)
 
 Keep the stored weight sign fast path. Comparing that sign with each edge

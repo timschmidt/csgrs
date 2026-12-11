@@ -1050,7 +1050,9 @@ const NO_SHARED_EXPRESSION: u32 = u32::MAX;
 
 /// One output coordinate on the current axis.
 struct SharedCoordinate {
+    /// Finite floating estimate used to schedule exact comparisons on this axis.
     approximate: f64,
+    /// Index into the output position table, retained across the candidate sort.
     vertex: u32,
     /// The distinct expression it stores, once assigned.
     expression: u32,
@@ -1062,6 +1064,7 @@ struct SharedExpression {
     vertex: u32,
     /// The earliest vertex that stores it.
     earliest: u32,
+    /// Index of the group whose equality proof covers this expression.
     group: u32,
     /// The next expression of its group.
     next: u32,
@@ -1071,7 +1074,9 @@ struct SharedExpression {
 struct SharedGroup {
     /// Approximation of its first coordinate.
     approximate: f64,
+    /// Head of the group's linked expression list.
     first: u32,
+    /// Tail updated when another equal expression joins the group.
     last: u32,
     /// The expression that every coordinate of the group stores afterwards.
     representative: u32,

@@ -5,12 +5,15 @@ use hypermesh::{
     PredicatePolicy, Real, Triangle, TriangleMesh, convex_triangle, intersect_polygons,
 };
 
+/// Require certified decisions at every construction and reuse step.
 const STRICT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
 
+/// Construct an exact ratio with a nonzero fixture denominator.
 fn q(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Triangulate six outward-facing rectangles from ordered Cartesian bounds.
 fn exact_box(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
     let corner = |x: usize, y: usize, z: usize| {
         let pick = |axis: usize, high: usize| {
@@ -53,17 +56,6 @@ fn exact_box(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
     )
 }
 
-fn difference(left: &TriangleMesh, right: &TriangleMesh) -> TriangleMesh {
-    let outcome = hypermesh::boolean(
-        &STRICT,
-        &[left.as_ref(), right.as_ref()],
-        BooleanProgram::Operation(BooleanOp::Difference),
-    )
-    .unwrap();
-    assert_eq!(outcome.certainty, MeshCertainty::Certified);
-    outcome.value.into_triangle_meshes().unwrap().pop().unwrap()
-}
-
 /// A box rotated about z by the exact rational rotation with cosine 3/5.
 fn rotated_box() -> TriangleMesh {
     let [c, s] = [q(3, 5), q(4, 5)];
@@ -86,12 +78,14 @@ fn rotated_box() -> TriangleMesh {
         zero(),
         Real::one(),
     ]);
-    exact_box([0, 0, 0].map(Real::from), [4, 4, 2].map(Real::from))
+    let rotated = exact_box([0, 0, 0].map(Real::from), [4, 4, 2].map(Real::from))
         .try_transformed(&STRICT, &rotation)
-        .unwrap()
-        .into_value()
+        .unwrap();
+    assert_eq!(rotated.certainty, MeshCertainty::Certified);
+    rotated.value
 }
 
+/// Intersect a symbolic triangle with x=1/2 and require both endpoints to retain that rational.
 #[test]
 fn axis_plane_crossings_keep_the_plane_coordinate() {
     let sine = (Real::pi() / Real::from(18)).unwrap().sin();
@@ -103,8 +97,8 @@ fn axis_plane_crossings_keep_the_plane_coordinate() {
         0,
         0,
     )
-    .unwrap()
-    .into_value();
+    .unwrap();
+    assert_eq!(host.certainty, MeshCertainty::Certified);
     let half = q(1, 2);
     let wall = convex_triangle(
         &STRICT,
@@ -114,9 +108,9 @@ fn axis_plane_crossings_keep_the_plane_coordinate() {
         1,
         0,
     )
-    .unwrap()
-    .into_value();
-    let outcome = intersect_polygons(&STRICT, &host, &wall, 1).unwrap();
+    .unwrap();
+    assert_eq!(wall.certainty, MeshCertainty::Certified);
+    let outcome = intersect_polygons(&STRICT, &host.value, &wall.value, 1).unwrap();
     assert_eq!(outcome.certainty, MeshCertainty::Certified);
     let PairwiseIntersection::NonCoplanarSegment(segment) = outcome.value else {
         panic!(
@@ -131,26 +125,28 @@ fn axis_plane_crossings_keep_the_plane_coordinate() {
     }
 }
 
+/// Compare a second cut row-for-row after retaining or rebuilding the first cut.
 #[test]
 fn retained_arrangement_structure_does_not_change_later_outputs() {
     // A Boolean output carries the arrangement's proof that its triangles meet
     // only in shared vertices or edges, so a later Boolean skips testing it
     // against itself. Rebuilding the same rows drops that retained proof and
     // forces the full self-test; both paths must publish identical rows.
-    let first_cut = difference(
+    let first_cut = operation(
         &rotated_box(),
         &exact_box(
             [Real::from(-10), Real::from(-10), Real::from(-1)],
             [Real::one(), Real::from(10), Real::from(3)],
         ),
+        BooleanOp::Difference,
     );
     let rebuilt = TriangleMesh::new(first_cut.positions.to_vec(), first_cut.triangles.to_vec());
     let cutter = exact_box(
         [q(3, 2), Real::from(-10), q(1, 2)],
         [Real::from(2), Real::from(10), Real::from(3)],
     );
-    let retained = difference(&first_cut, &cutter);
-    let recomputed = difference(&rebuilt, &cutter);
+    let retained = operation(&first_cut, &cutter, BooleanOp::Difference);
+    let recomputed = operation(&rebuilt, &cutter, BooleanOp::Difference);
     assert_eq!(retained.positions, recomputed.positions);
     assert_eq!(retained.triangles, recomputed.triangles);
     let closed = retained.is_closed_manifold_geometry(&STRICT).unwrap();
@@ -158,6 +154,7 @@ fn retained_arrangement_structure_does_not_change_later_outputs() {
     assert!(closed.value);
 }
 
+/// Evaluate a certified binary Boolean and require exactly one bounded mesh result.
 fn operation(left: &TriangleMesh, right: &TriangleMesh, op: BooleanOp) -> TriangleMesh {
     let outcome = hypermesh::boolean(
         &STRICT,
@@ -166,15 +163,15 @@ fn operation(left: &TriangleMesh, right: &TriangleMesh, op: BooleanOp) -> Triang
     )
     .unwrap();
     assert_eq!(outcome.certainty, MeshCertainty::Certified);
-    outcome.value.into_triangle_meshes().unwrap().pop().unwrap()
+    TriangleMesh::try_from(outcome.value).unwrap()
 }
 
+/// Lift the supplied integer extrema into the triangulated box fixture.
 fn integer_box(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
     exact_box(min.map(Real::from), max.map(Real::from))
 }
 
-/// Exact enclosed volume, six times over: the sum of the triangles'
-/// determinants. An independent check of the represented set's measure.
+/// Sum triangle determinants to obtain six times the signed enclosed volume.
 fn six_volume(mesh: &TriangleMesh) -> Real {
     mesh.triangles.iter().fold(Real::zero(), |sum, triangle| {
         let [a, b, c] = triangle.indices().map(|index| &mesh.positions[index]);
@@ -187,6 +184,7 @@ fn six_volume(mesh: &TriangleMesh) -> Real {
     })
 }
 
+/// Check exact signed volumes and row stability for certified outputs with edge or vertex contacts.
 #[test]
 fn retained_nonmanifold_outputs_match_rebuilt_ones_in_later_operations() {
     // Unions of boxes that touch along an edge, at a vertex, and along an
@@ -232,12 +230,18 @@ fn retained_nonmanifold_outputs_match_rebuilt_ones_in_later_operations() {
             assert_eq!(rows, 1);
         }
         let rebuilt = TriangleMesh::new(body.positions.to_vec(), body.triangles.to_vec());
-        // The cutter removes the part of each box inside it.
-        let removed = std::iter::once(&block)
-            .chain(&others)
-            .fold(Real::zero(), |sum, part| {
-                sum + six_volume(&operation(part, &cutter, BooleanOp::Intersection))
-            });
+        // The cutter covers 2×2×1 of the first block and 1×1×1 of each
+        // neighbor. Box interiors are disjoint, so their measures add.
+        for (part, volume) in
+            std::iter::once((&block, 4)).chain(others.iter().map(|part| (part, 1)))
+        {
+            assert_eq!(
+                six_volume(&operation(part, &cutter, BooleanOp::Intersection)),
+                Real::from(6 * volume),
+                "{name}"
+            );
+        }
+        let removed = Real::from(6 * (4 + others.len() as i64));
         let total = Real::from(6 * volume);
         for (left, right, op, expected) in [
             (&body, &cutter, BooleanOp::Difference, &total - &removed),

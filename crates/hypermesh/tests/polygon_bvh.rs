@@ -489,3 +489,152 @@ fn reversing_authored_cycles_preserves_edge_endpoint_indexing() {
         }
     }
 }
+
+/// A displacement normal to the supporting plane cannot become a planar vertex.
+/// Every cyclic start and traversal describes the same noncoplanar point set.
+#[test]
+fn skew_quad_cannot_publish_conflicting_affine_and_plane_vertices() {
+    let p = |x: i64, y: i64, z: i64| Point3::new(x.into(), y.into(), z.into());
+    let points = [p(0, 0, 0), p(2, 0, 0), p(2, 2, 0), p(0, 2, 1)];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        for step in [1, 3] {
+            for first in 0..4 {
+                let [a, b, c, d] = [0, 1, 2, 3].map(|i| &points[(first + i * step) % 4]);
+                assert_eq!(
+                    convex_quad(&context, a, b, c, d, 4, 7).unwrap_err(),
+                    hypermesh::HypermeshError::InvalidPolygon {
+                        reason: hypermesh::error::PolygonInputError::NonCoplanar,
+                        certainty: MeshCertainty::Certified,
+                    }
+                );
+            }
+        }
+    }
+}
+
+/// The fourth corner can require a policy decision even with rational base points.
+/// A tiny rational displacement is still off-plane under either policy.
+#[test]
+fn quad_support_incidence_preserves_uncertainty_and_small_separations() {
+    let quad = |policy, z| {
+        let pt = |x: i64, y: i64| Point3::new(x.into(), y.into(), Real::zero());
+        convex_quad(
+            &MeshContext::new(policy),
+            &pt(0, 0),
+            &pt(2, 0),
+            &pt(2, 2),
+            &Point3::new(0.into(), 2.into(), z),
+            0,
+            0,
+        )
+    };
+    let zero = terminal_zero(Real::zero());
+    assert!(matches!(
+        quad(PredicatePolicy::STRICT, zero.clone()),
+        Err(hypermesh::HypermeshError::PredicateUndecided { .. })
+    ));
+    assert_eq!(
+        quad(PredicatePolicy::APPROXIMATE_512, zero)
+            .unwrap()
+            .certainty,
+        MeshCertainty::Approximate512Consumed
+    );
+    // Incidence can consume the terminal before a later turn rejects the quad.
+    let context = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    let reflex = Point3::new(3.into(), 1.into(), terminal_zero(Real::zero()));
+    assert_eq!(
+        convex_quad(&context, &p(0, 0), &p(4, 0), &p(4, 4), &reflex, 0, 0).unwrap_err(),
+        hypermesh::HypermeshError::InvalidPolygon {
+            reason: hypermesh::error::PolygonInputError::NonConvex,
+            certainty: MeshCertainty::Approximate512Consumed,
+        }
+    );
+    let separation = Real::from(2).powi_i64(-80).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for z in [separation.clone(), -separation.clone()] {
+            assert_eq!(
+                quad(policy, z).unwrap_err(),
+                hypermesh::HypermeshError::InvalidPolygon {
+                    reason: hypermesh::error::PolygonInputError::NonCoplanar,
+                    certainty: MeshCertainty::Certified
+                }
+            );
+        }
+        assert_eq!(
+            quad(policy, Real::zero()).unwrap().certainty,
+            MeshCertainty::Certified
+        );
+    }
+}
+
+/// On the tilted support z=x+2y, both halves of two successive cuts have
+/// independently known corners. The signed cofactor weight must be positive
+/// for the raw projective splitter in either boundary traversal.
+#[test]
+fn clipped_tilted_quad_retains_finite_oriented_vertices() {
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), (x + 2 * y).into());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let ctx = MeshContext::new(policy);
+        let quad = convex_quad(&ctx, &p(0, 0), &p(4, 0), &p(4, 4), &p(0, 4), 0, 0).unwrap();
+        assert_eq!(quad.certainty, MeshCertainty::Certified);
+        for cycle in [&quad.value, &quad.value.inverted()] {
+            let halves = clip_polygon(&ctx, cycle, &Plane::axis_aligned(0, 2.into())).unwrap();
+            assert_eq!(
+                (halves.value.side, halves.certainty),
+                (ClipSide::Both, MeshCertainty::Certified)
+            );
+            for (half, x0, x1) in [(halves.value.left, 0, 2), (halves.value.right, 2, 4)] {
+                let quarters =
+                    clip_polygon(&ctx, &half, &Plane::axis_aligned(1, 2.into())).unwrap();
+                assert_eq!(
+                    (quarters.value.side, quarters.certainty),
+                    (ClipSide::Both, MeshCertainty::Certified)
+                );
+                for (piece, y0, y1) in [(quarters.value.left, 0, 2), (quarters.value.right, 2, 4)] {
+                    assert_eq!(piece.vertex_count(), 4);
+                    let mut corners = vec![p(x0, y0), p(x0, y1), p(x1, y0), p(x1, y1)];
+                    for i in 0..4 {
+                        assert!(
+                            piece.vertex(i).w.exact_rational_ref().unwrap()
+                                > &hyperreal::Rational::zero()
+                        );
+                        let end = piece.vertex_point(&ctx, i).unwrap();
+                        assert_eq!(end.certainty, MeshCertainty::Certified);
+                        let index = corners.iter().position(|p| *p == end.value).unwrap();
+                        corners.swap_remove(index);
+                    }
+                    assert!(corners.is_empty());
+                }
+            }
+        }
+    }
+}
+
+/// Reversing the boundary or moving its start cannot turn a reflex corner
+/// or a crossed quadrilateral into a convex cycle.
+#[test]
+fn authored_quad_rejects_reflex_and_crossed_boundaries() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let ctx = MeshContext::new(policy);
+        for xy in [
+            [(0, 0), (4, 0), (1, 1), (0, 4)],
+            [(0, 0), (4, 4), (0, 4), (4, 0)],
+        ] {
+            let points = xy.map(|(x, y)| Point3::new(x.into(), y.into(), (x + 2 * y).into()));
+            for step in [1, 3] {
+                for first in 0..4 {
+                    let [a, b, c, d] = [0, 1, 2, 3].map(|i| &points[(first + i * step) % 4]);
+                    assert_eq!(
+                        convex_quad(&ctx, a, b, c, d, 0, 0).unwrap_err(),
+                        hypermesh::HypermeshError::InvalidPolygon {
+                            reason: hypermesh::error::PolygonInputError::NonConvex,
+                            certainty: MeshCertainty::Certified,
+                        }
+                    );
+                }
+            }
+        }
+    }
+}
