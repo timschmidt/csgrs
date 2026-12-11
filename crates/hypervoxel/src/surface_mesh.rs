@@ -41,7 +41,9 @@ pub struct ExactVoxelSurfaceTriangleMesh {
 /// triangles. The function first validates the surface topology; if the face
 /// set is empty, mixed depth, duplicate, open, degenerate, or nonmanifold, it
 /// returns an error without emitting triangles. This keeps exact mesh handoff
-/// separate from preview mesh repair or display triangulation.
+/// separate from preview mesh repair or display triangulation. Lattice coordinates
+/// come from the address and side. The metric cell bounds are unused. Vertex
+/// indices must fit in `u32`; triangle pairs follow the supplied face order.
 pub fn exact_voxel_surface_triangle_mesh_from_faces(
     faces: &[ExactVoxelFace],
 ) -> HypervoxelResult<ExactVoxelSurfaceTriangleMesh> {

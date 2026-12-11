@@ -41,7 +41,7 @@ pub struct VoxelAggregateFacts {
     pub has_boundary: bool,
     /// Whether any child is mixed.
     pub has_mixed: bool,
-    /// Whether any child is unknown.
+    /// Whether any child carries unknown evidence or a conflict with no lossy tag.
     pub has_unknown: bool,
     /// Whether any child came from a lossy adapter.
     pub has_lossy: bool,
@@ -167,7 +167,8 @@ fn occupancy_fraction(cells: u64, total: u64) -> Real {
 }
 
 impl VoxelAggregateFacts {
-    /// Counts cells yielded by the iterator with multiplicity and retains material and certainty evidence.
+    /// Count input rows with multiplicity. A conflicting cell retains its material
+    /// handle and contributes zero definite and one possible occupied cell.
     ///
     /// # Panics
     /// Panics if the iterator represents more than `u64::MAX` logical cells.
@@ -184,34 +185,26 @@ impl VoxelAggregateFacts {
         let mut possible_occupied_cells = 0_u64;
 
         for cell in cells {
+            let report = cell.report();
+            let occupancy = report.conservative_occupancy();
             child_count = child_count
                 .checked_add(1)
                 .expect("aggregate cell count exceeds u64::MAX");
-            all_empty &= cell.occupancy == OccupancyState::Empty;
-            all_filled &= cell.occupancy == OccupancyState::Filled;
-            has_boundary |= cell.occupancy == OccupancyState::Boundary;
-            has_mixed |= cell.occupancy == OccupancyState::Mixed;
-            has_unknown |= cell.occupancy == OccupancyState::Unknown;
-            has_lossy |= cell.occupancy == OccupancyState::LossyAdapterValue;
-            if cell.occupancy == OccupancyState::Filled {
+            all_empty &= occupancy == OccupancyState::Empty;
+            all_filled &= occupancy == OccupancyState::Filled;
+            has_boundary |= occupancy == OccupancyState::Boundary;
+            has_mixed |= occupancy == OccupancyState::Mixed;
+            has_unknown |= report.has_unknown || occupancy == OccupancyState::Unknown;
+            has_lossy |= occupancy == OccupancyState::LossyAdapterValue;
+            if occupancy == OccupancyState::Filled {
                 definite_filled_cells += 1;
             }
-            if matches!(
-                cell.occupancy,
-                OccupancyState::Filled
-                    | OccupancyState::Boundary
-                    | OccupancyState::Mixed
-                    | OccupancyState::Unknown
-                    | OccupancyState::LossyAdapterValue
-            ) {
+            if occupancy != OccupancyState::Empty {
                 possible_occupied_cells += 1;
             }
 
             if let VoxelPayload::MaterialRegion(region) = cell.payload {
                 material_regions.insert(region);
-            }
-            if matches!(cell.payload, VoxelPayload::LossyAdapterValue(_)) {
-                has_lossy = true;
             }
         }
 
@@ -269,32 +262,24 @@ impl VoxelAggregateFacts {
         let mut possible_occupied_cells = 0_usize;
 
         for cell in cells {
+            let report = cell.report();
+            let occupancy = report.conservative_occupancy();
             explicit_cells = explicit_cells
                 .checked_add(1)
                 .ok_or(HypervoxelError::AggregateCountOverflow)?;
-            has_boundary |= cell.occupancy == OccupancyState::Boundary;
-            has_mixed |= cell.occupancy == OccupancyState::Mixed;
-            has_unknown |= cell.occupancy == OccupancyState::Unknown;
-            has_lossy |= cell.occupancy == OccupancyState::LossyAdapterValue;
-            if cell.occupancy == OccupancyState::Filled {
+            has_boundary |= occupancy == OccupancyState::Boundary;
+            has_mixed |= occupancy == OccupancyState::Mixed;
+            has_unknown |= report.has_unknown || occupancy == OccupancyState::Unknown;
+            has_lossy |= occupancy == OccupancyState::LossyAdapterValue;
+            if occupancy == OccupancyState::Filled {
                 definite_filled_cells += 1;
             }
-            if matches!(
-                cell.occupancy,
-                OccupancyState::Filled
-                    | OccupancyState::Boundary
-                    | OccupancyState::Mixed
-                    | OccupancyState::Unknown
-                    | OccupancyState::LossyAdapterValue
-            ) {
+            if occupancy != OccupancyState::Empty {
                 possible_occupied_cells += 1;
             }
 
             if let VoxelPayload::MaterialRegion(region) = cell.payload {
                 material_regions.insert(region);
-            }
-            if matches!(cell.payload, VoxelPayload::LossyAdapterValue(_)) {
-                has_lossy = true;
             }
         }
 
@@ -344,28 +329,22 @@ impl VoxelAggregateFacts {
     /// the physical node count. Compression may change representation but not
     /// the exact combinatorial facts consumed downstream.
     pub fn from_uniform_cell(total_cells: usize, cell: &VoxelCell) -> Self {
-        let has_boundary = cell.occupancy == OccupancyState::Boundary;
-        let has_mixed = cell.occupancy == OccupancyState::Mixed;
-        let has_unknown = cell.occupancy == OccupancyState::Unknown;
-        let has_lossy = cell.occupancy == OccupancyState::LossyAdapterValue
-            || matches!(cell.payload, VoxelPayload::LossyAdapterValue(_));
+        let report = cell.report();
+        let occupancy = report.conservative_occupancy();
+        let has_boundary = occupancy == OccupancyState::Boundary;
+        let has_mixed = occupancy == OccupancyState::Mixed;
+        let has_unknown = report.has_unknown || occupancy == OccupancyState::Unknown;
+        let has_lossy = report.has_lossy;
         let mut material_regions = BTreeSet::new();
         if let VoxelPayload::MaterialRegion(region) = cell.payload {
             material_regions.insert(region);
         }
-        let definite_filled_cells = if cell.occupancy == OccupancyState::Filled {
+        let definite_filled_cells = if occupancy == OccupancyState::Filled {
             total_cells
         } else {
             0
         };
-        let possible_occupied_cells = if matches!(
-            cell.occupancy,
-            OccupancyState::Filled
-                | OccupancyState::Boundary
-                | OccupancyState::Mixed
-                | OccupancyState::Unknown
-                | OccupancyState::LossyAdapterValue
-        ) {
+        let possible_occupied_cells = if occupancy != OccupancyState::Empty {
             total_cells
         } else {
             0

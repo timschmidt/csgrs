@@ -5,12 +5,14 @@ use crate::{
     exact_voxel_surface_triangle_mesh_from_faces, extract_exposed_faces,
 };
 
-/// Expands an SVO-DAG and extracts its exact exposed faces.
+/// Expand retained leaves into finest-level sparse entries before extracting faces.
+/// Work and storage can grow with the full occupied volume of a compressed leaf.
 pub fn extract_svo_exposed_faces(grid: &SvoVoxelGrid) -> HypervoxelResult<Vec<ExactVoxelFace>> {
     extract_exposed_faces(&grid.to_sparse_grid()?)
 }
 
-/// Builds an exact indexed surface triangle mesh from an SVO-DAG.
+/// Validate the expanded surface and split each accepted quad into two indexed
+/// triangles. An empty tree yields an empty face list and a mesh construction error.
 pub fn svo_exact_surface_triangle_mesh(
     grid: &SvoVoxelGrid,
 ) -> HypervoxelResult<ExactVoxelSurfaceTriangleMesh> {

@@ -5,18 +5,17 @@ use crate::{
     OccupancyState, VoxelAddress, VoxelFaceSide, greedy_face_patches,
 };
 
-/// Extracts exact exposed faces from a chunk-paged sparse grid.
+/// Emit faces bordering absence at the cell's own level or the level boundary.
+/// Unknown, lossy or inconsistent cells encountered during exposure checks fail extraction.
 pub fn extract_chunk_paged_exposed_faces(
     grid: &ChunkPagedSparseGrid,
 ) -> HypervoxelResult<Vec<ExactVoxelFace>> {
     let mut faces = Vec::new();
     for (_, page) in grid.pages() {
         for (address, cell) in page.iter() {
-            if cell.occupancy == OccupancyState::Empty {
-                continue;
-            }
+            let occupancy = cell.report().conservative_occupancy();
             if matches!(
-                cell.occupancy,
+                occupancy,
                 OccupancyState::Unknown | OccupancyState::LossyAdapterValue
             ) {
                 return Err(HypervoxelError::InvalidSourceGeometry {
@@ -28,7 +27,7 @@ pub fn extract_chunk_paged_exposed_faces(
             for side in FACE_SIDES {
                 let exposed = match neighbor_address(*address, side) {
                     None => true,
-                    Some(neighbor) => match grid.get(neighbor)?.occupancy {
+                    Some(neighbor) => match grid.get(neighbor)?.report().conservative_occupancy() {
                         OccupancyState::Empty => true,
                         OccupancyState::Unknown | OccupancyState::LossyAdapterValue => {
                             return Err(HypervoxelError::InvalidSourceGeometry {
@@ -59,6 +58,7 @@ pub fn chunk_paged_greedy_face_patches(
     Ok(greedy_face_patches(&faces))
 }
 
+/// Emit the negative face before the positive face on each axis.
 const FACE_SIDES: [VoxelFaceSide; 6] = [
     VoxelFaceSide::XNeg,
     VoxelFaceSide::XPos,
@@ -68,6 +68,7 @@ const FACE_SIDES: [VoxelFaceSide; 6] = [
     VoxelFaceSide::ZPos,
 ];
 
+/// Step through the face of a valid cell, stopping at the boundary of its depth cube.
 fn neighbor_address(address: VoxelAddress, side: VoxelFaceSide) -> Option<VoxelAddress> {
     let cells = 1_u64 << address.depth;
     let offset = side.integer_normal();

@@ -80,6 +80,11 @@ pub enum HypervoxelError {
     SvoNodeLimit,
     /// Summed logical cell multiplicity exceeds the largest representable aggregate.
     AggregateCountOverflow,
+    /// The host could not reserve a dense distance work or sample buffer.
+    DistanceFieldAllocation {
+        /// Number of requested entries in that buffer.
+        samples: usize,
+    },
     /// A child packet disagrees with its occupancy interval about its represented volume.
     InconsistentAggregateCount {
         /// Logical cells declared by the packet.
@@ -162,6 +167,10 @@ impl fmt::Display for HypervoxelError {
                 write!(f, "support direction must use axis 0..3 and sign -1 or 1")
             }
             Self::SvoNodeLimit => f.write_str("interned octree node index exceeds u32::MAX"),
+            Self::DistanceFieldAllocation { samples } => write!(
+                f,
+                "cannot reserve a distance field buffer of {samples} entries"
+            ),
             Self::AggregateCountOverflow => {
                 f.write_str("aggregate logical cell count exceeds u64::MAX")
             }

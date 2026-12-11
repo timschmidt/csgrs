@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypervoxel occupancy evidence and lattice queries (2026-12-11)
+
+Use `VoxelCell::empty()` to erase a sparse address. A row with empty
+occupancy and a material, field, process or contradictory occupancy payload
+now survives sparse storage, paging and octree replay. To classify a raw
+cell, use `cell.report().conservative_occupancy()`. Conflicting tags yield
+unknown occupancy unless either tag carries lossy evidence. Aggregates count
+such cells as possibly occupied and preserve their material handles.
+
+Handle the `HypervoxelResult` from `voxel_neighbors6` and
+`SparseVoxelGrid::query_neighbors6`. The free function validates the center
+at its own depth. The grid method also checks the frame depth. Support-mask
+queries reject invalid directions even for empty targets. Paged support rows
+follow address order, and cross-page probes use the support grid’s chunk width.
+
+Manhattan previews count and qualify only sites at the sampled level,
+including sites outside the query box. Handle `DistanceFieldAllocation`
+when the host cannot reserve a dense buffer and `AddressOverflow` when the
+sample count exceeds the host index range.
+
 ## Hypervoxel page capacity and exact field intake (2026-12-11)
 
 Construct a page shape with `ChunkShape::new` and read its exponent with

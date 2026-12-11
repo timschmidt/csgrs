@@ -8,9 +8,7 @@
 
 use hyperreal::{CertifiedRealOrdering, Real};
 
-use crate::{
-    ExactAabb3, HypervoxelError, HypervoxelResult, OccupancyState, SparseVoxelGrid, VoxelAddress,
-};
+use crate::{ExactAabb3, HypervoxelError, HypervoxelResult, SparseVoxelGrid, VoxelAddress};
 
 /// Exact spatial facts for a sparse grid or aggregate region.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,16 +34,14 @@ pub struct VoxelSpatialAggregateFacts {
 }
 
 impl VoxelSpatialAggregateFacts {
-    /// Builds spatial aggregate facts for all stored non-empty cells.
+    /// Enclose all retained address boxes, including cells with unknown or
+    /// contradictory contents. An undecided extremum comparison fails the bound.
     pub fn from_grid(grid: &SparseVoxelGrid) -> HypervoxelResult<Self> {
         let mut stored_cells = 0_usize;
         let mut child_presence_mask = 0_u8;
         let mut exact_bounds: Option<ExactAabb3> = None;
 
-        for (address, cell) in grid.iter() {
-            if cell.occupancy == OccupancyState::Empty {
-                continue;
-            }
+        for (address, _) in grid.iter() {
             stored_cells += 1;
             child_presence_mask |= root_child_bit(*address);
             let bounds: ExactAabb3 = address.bounds(grid.frame())?.into();
@@ -73,6 +69,7 @@ impl VoxelSpatialAggregateFacts {
     }
 }
 
+/// Select the first octant from the high coordinate bits. The root spans all eight.
 fn root_child_bit(address: VoxelAddress) -> u8 {
     if address.depth == 0 {
         return 0b1111_1111;
@@ -84,6 +81,7 @@ fn root_child_bit(address: VoxelAddress) -> u8 {
     1 << (x | (y << 1) | (z << 2))
 }
 
+/// Combine coordinate extrema in axis order, propagating the first undecided comparison.
 fn union_aabb(left: &ExactAabb3, right: &ExactAabb3) -> HypervoxelResult<ExactAabb3> {
     let mut min = left.min.clone();
     let mut max = left.max.clone();
@@ -98,6 +96,7 @@ fn union_aabb(left: &ExactAabb3, right: &ExactAabb3) -> HypervoxelResult<ExactAa
     Ok(ExactAabb3 { min, max })
 }
 
+/// Limit scalar refinement to exponent −128 and identify a refused spatial bound.
 fn certified_cmp(left: &Real, right: &Real) -> HypervoxelResult<std::cmp::Ordering> {
     match left.certified_cmp_until(right, -128) {
         CertifiedRealOrdering::Known { ordering, .. } => Ok(ordering),

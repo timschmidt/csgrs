@@ -263,10 +263,12 @@ fn grid_connectivity_stays_in_integer_grid_space() {
     let seed = VoxelAddress::new(2, [1, 1, 1]).unwrap();
 
     assert_eq!(
-        voxel_neighbors6(VoxelAddress::new(2, [0, 0, 0]).unwrap()).len(),
+        voxel_neighbors6(VoxelAddress::new(2, [0, 0, 0]).unwrap())
+            .unwrap()
+            .len(),
         3
     );
-    assert_eq!(grid.query_neighbors6(seed).neighbors.len(), 6);
+    assert_eq!(grid.query_neighbors6(seed).unwrap().neighbors.len(), 6);
     let component = grid.query_connected_component(seed).unwrap();
     assert_eq!(component.addresses.len(), 8);
     assert!(component.exact_component_ready);

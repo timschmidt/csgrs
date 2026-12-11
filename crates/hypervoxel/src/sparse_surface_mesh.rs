@@ -5,7 +5,8 @@ use crate::{
     exact_voxel_surface_triangle_mesh_from_faces, extract_exposed_faces,
 };
 
-/// Builds an exact indexed surface triangle mesh from sparse storage.
+/// Extract same-level exposed faces from retained cells, then require a nonempty,
+/// consistently oriented closed lattice surface. Propagate extraction and topology errors.
 pub fn sparse_exact_surface_triangle_mesh(
     grid: &SparseVoxelGrid,
 ) -> HypervoxelResult<ExactVoxelSurfaceTriangleMesh> {

@@ -103,6 +103,20 @@ pub struct VoxelCellReport {
     pub exact_cell_evidence_ready: bool,
 }
 
+impl VoxelCellReport {
+    /// Classify occupancy using both tags. Lossy evidence takes precedence over
+    /// unknown evidence, and incompatible tags cannot prove occupancy or emptiness.
+    pub fn conservative_occupancy(&self) -> OccupancyState {
+        if self.has_lossy {
+            OccupancyState::LossyAdapterValue
+        } else if self.has_unknown || !self.payload_matches_occupancy {
+            OccupancyState::Unknown
+        } else {
+            self.occupancy
+        }
+    }
+}
+
 impl VoxelCell {
     /// Creates an empty cell.
     pub fn empty() -> Self {

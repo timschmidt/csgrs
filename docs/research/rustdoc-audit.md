@@ -48433,10 +48433,71 @@ The fuzz executables ran three fixed inputs without sanitizer instrumentation.
 All 18 audit-tool tests passed. The inventory lists 1,527 of 3,058 Rust
 files without an exact ledger reference after this review.
 
-Follow up on raw occupancy and payload disagreements in the sparse and SVO
-aggregate constructors. The outer occupancy still drives several counts in
-those paths. Also trace empty-tagged payloads through permissive storage and
-octree expansion. This batch covers the stricter continuous-field entry point.
+The following review resolves the raw occupancy and payload disagreements
+left open in this batch.
+
+### Hypervoxel retained cells, lattice queries and surface handoff
+
+Reproduced the P9/P20 qualification loss on the previous revision. An
+empty-tagged material row disappeared on insertion. A filled tag paired with
+empty occupancy counted as a definitely filled cell with exact certainty.
+Sparse storage and octree expansion now elide only the canonical empty cell.
+The aggregate and compact octree paths retain observed material IDs and bound
+a conflicting cell between zero and one occupied cells. Explicit lossy evidence
+takes precedence, including when the cell also carries unknown evidence.
+Canonical empty writes still erase a key.
+
+- `crates/hypervoxel/src/query.rs` admits adjacency centers at their own
+  valid depth, with an additional frame-depth check on grid queries. Previously
+  a depth-two center produced a ready neighbor report in a depth-one frame.
+  Six-connected queries retain conflicting rows in the reachable set and
+  withhold exactness. AABB broad-phase readiness concerns comparisons of
+  retained address boxes.
+- `crates/hypervoxel/src/spatial.rs` computes the enclosure of retained
+  keys and their root-octant mask. A conflicting cell contributes its box.
+  A root entry covers all eight octants. Checked the three coordinate
+  comparisons for each bound and the typed refusal of an undecided extremum.
+- `crates/hypervoxel/src/distance.rs` counts, qualifies and measures sites
+  at the sampled depth. A coarse source alone previously produced a ready
+  preview with no measured distance. The separable integer transform retains
+  same-level sites outside the box through clamping and a distance offset.
+  Reproduced a capacity panic for a full depth-21 cube on the native host.
+  Both signed and unsigned previews reserve dense output before filling it.
+  The native fixture now gets a typed reservation refusal and the 32-bit fixture
+  rejects the logical count before allocation.
+- `crates/hypervoxel/src/support.rs` and
+  `crates/hypervoxel/src/chunk_support.rs` classify a one-step index lookup.
+  Qualified targets and neighbors qualify the result. Empty input previously
+  bypassed validation of raw direction fields. Changing the target chunk
+  width also reported two cross-page probes where both steps stayed inside
+  their respective support pages. The page report now measures the lookup
+  partition and emits semantic rows in target-address order.
+- `crates/hypervoxel/src/chunk_faces.rs`, `crates/hypervoxel/src/sparse_surface_mesh.rs`,
+  `crates/hypervoxel/src/chunk_surface_mesh.rs` and `crates/hypervoxel/src/svo_surface.rs`
+  propagate refused exposure decisions. Tree extraction expands retained
+  leaves to the finest level. The page-backed and direct maps inspect neighbors
+  at the stored cell's level. Each triangle retains its source address and side.
+- `crates/hypervoxel/src/surface_topology.rs` requires one closed oriented
+  cycle of at least three directions at each lattice vertex. Separate fans at
+  a touching corner fail. `crates/hypervoxel/src/surface_mesh.rs` assigns
+  indices in lattice-key order and splits each accepted face along the original
+  diagonal. This certifies the lattice construction. The metric bounds in the
+  input face are unused.
+- `crates/hypervoxel/tests/cell_evidence.rs` retains seven regressions
+  covering the qualified cell, support, distance and adjacency paths.
+  `crates/hypervoxel/tests/box_voxelization.rs` exercises oriented source-face
+  winding, cavity replay, disconnected shells, a shared corner, reversed
+  boundary ownership and the public neighbor queries.
+
+The all-feature private HTML and JSON builds passed. In the eleven library
+files listed here the compiler emitted 172 documented authored declarations
+and 79 derived members without locally attached prose. The native Hypervoxel
+suite passed 131 tests including the doctest. All 55 selected WASI tests and
+22 Hypersdf consumer tests passed. Hypervoxel all-target Clippy passed with
+warnings denied. Checked the seven expanded test functions, ran the grid-address
+fuzz executable on one fixed input, and passed all 18 audit-tool tests. The
+inventory records 1,515 of 3,059 Rust files without an exact ledger reference.
+The session waiver applies to the full workflow matrix.
 
 ## Next work
 

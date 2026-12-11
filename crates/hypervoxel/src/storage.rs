@@ -5,16 +5,14 @@
 
 use std::collections::BTreeMap;
 
-use crate::{
-    GridFrame, HypervoxelResult, OccupancyState, VoxelAddress, VoxelAggregateFacts, VoxelCell,
-};
+use crate::{GridFrame, HypervoxelResult, VoxelAddress, VoxelAggregateFacts, VoxelCell};
 
 /// Sparse semantic grid over exact voxel addresses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparseVoxelGrid {
     /// Geometry and maximum admissible level for all address keys.
     frame: GridFrame,
-    /// Explicit nonempty cells ordered by depth and coordinates.
+    /// Explicit records, including conflicting tags, ordered by depth and coordinates.
     cells: BTreeMap<VoxelAddress, VoxelCell>,
 }
 
@@ -39,11 +37,11 @@ impl SparseVoxelGrid {
         Ok(*self.cells.get(&address).unwrap_or(&VoxelCell::empty()))
     }
 
-    /// Validate the address, then replace its value. Empty occupancy removes
-    /// the key regardless of payload. Other cells are retained verbatim.
+    /// Validate the address, then replace its value. Only the canonical
+    /// [`VoxelCell::empty`] removes the key. Preserve conflicting tags for replay.
     pub fn set(&mut self, address: VoxelAddress, cell: VoxelCell) -> HypervoxelResult<()> {
         address.validate_in_frame(&self.frame)?;
-        if cell.occupancy == OccupancyState::Empty {
+        if cell == VoxelCell::empty() {
             self.cells.remove(&address)
         } else {
             self.cells.insert(address, cell)
@@ -59,17 +57,17 @@ impl SparseVoxelGrid {
         VoxelAggregateFacts::from_cells(self.cells.values())
     }
 
-    /// Iterates over explicitly stored non-empty cells in deterministic order.
+    /// Visit retained records in ascending address order, including qualified cells.
     pub fn iter(&self) -> impl Iterator<Item = (&VoxelAddress, &VoxelCell)> {
         self.cells.iter()
     }
 
-    /// Returns the number of explicitly stored non-empty cells.
+    /// Count retained records at all levels, including qualified cells.
     pub fn len(&self) -> usize {
         self.cells.len()
     }
 
-    /// Returns whether no non-empty cells are stored.
+    /// Return true when the map contains no explicit records.
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }

@@ -143,28 +143,20 @@ impl SvoAggregate {
     /// Scale one occupancy classification to every finest cell covered by the leaf.
     fn from_uniform_cell(remaining_depth: u8, cell: &VoxelCell) -> Self {
         let total_cells = logical_leaf_cells(remaining_depth);
+        let report = cell.report();
+        let occupancy = report.conservative_occupancy();
         let mut flags = 0;
-        flags |= u8::from(cell.occupancy == OccupancyState::Boundary) * AGGREGATE_HAS_BOUNDARY;
-        flags |= u8::from(cell.occupancy == OccupancyState::Mixed) * AGGREGATE_HAS_MIXED;
-        flags |= u8::from(cell.occupancy == OccupancyState::Unknown) * AGGREGATE_HAS_UNKNOWN;
-        flags |= u8::from(
-            cell.occupancy == OccupancyState::LossyAdapterValue
-                || matches!(cell.payload, VoxelPayload::LossyAdapterValue(_)),
-        ) * AGGREGATE_HAS_LOSSY;
+        flags |= u8::from(occupancy == OccupancyState::Boundary) * AGGREGATE_HAS_BOUNDARY;
+        flags |= u8::from(occupancy == OccupancyState::Mixed) * AGGREGATE_HAS_MIXED;
+        flags |= u8::from(report.has_unknown || occupancy == OccupancyState::Unknown)
+            * AGGREGATE_HAS_UNKNOWN;
+        flags |= u8::from(report.has_lossy) * AGGREGATE_HAS_LOSSY;
         let material_regions = match cell.payload {
             VoxelPayload::MaterialRegion(region) => SvoMaterialRegions::One(region),
             _ => SvoMaterialRegions::None,
         };
-        let definite_filled_cells =
-            u64::from(cell.occupancy == OccupancyState::Filled) * total_cells;
-        let possible_occupied_cells = u64::from(matches!(
-            cell.occupancy,
-            OccupancyState::Filled
-                | OccupancyState::Boundary
-                | OccupancyState::Mixed
-                | OccupancyState::Unknown
-                | OccupancyState::LossyAdapterValue
-        )) * total_cells;
+        let definite_filled_cells = u64::from(occupancy == OccupancyState::Filled) * total_cells;
+        let possible_occupied_cells = u64::from(occupancy != OccupancyState::Empty) * total_cells;
         Self {
             definite_filled_cells,
             possible_occupied_cells,
@@ -604,7 +596,7 @@ impl SvoVoxelGrid {
     ) -> HypervoxelResult<()> {
         match self.node(node_id) {
             SvoNode::Leaf { cell, .. } => {
-                if cell.occupancy == OccupancyState::Empty {
+                if *cell == VoxelCell::empty() {
                     return Ok(());
                 }
                 replay_leaf_block(sparse, self.frame.depth(), origin, remaining_depth, *cell)

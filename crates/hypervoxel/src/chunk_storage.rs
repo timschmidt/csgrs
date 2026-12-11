@@ -19,11 +19,11 @@ use std::collections::{BTreeMap, VecDeque};
 use hyperlimit::{PredicateOutcome, classify_aabb3_intersection};
 use rustc_hash::FxHashSet;
 
-use crate::query::voxel_neighbors6;
+use crate::query::neighbors_of_valid_address;
 use crate::{
     AabbBroadPhaseCandidate, AabbBroadPhaseQuery, ChunkAddress, ChunkLocalAddress,
     ChunkPageSummary, ChunkShape, ExactAabb3, GridFrame, HypervoxelError, HypervoxelResult,
-    OccupancyState, QueryRegion, SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts, VoxelCell,
+    QueryRegion, SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts, VoxelCell,
 };
 
 /// Exact cells stored in one chunk page.
@@ -236,9 +236,10 @@ impl ChunkPagedSparseGrid {
 
             let local = ChunkAddress::split(*address, shape);
             exact_address_replay_ready &= local.local_in_bounds && local.exact_recompose_ready;
-            exact_payload_replay_ready &= cell.report().exact_cell_evidence_ready;
-            has_unknown |= cell.report().has_unknown;
-            has_lossy |= cell.report().has_lossy;
+            let report = cell.report();
+            exact_payload_replay_ready &= report.exact_cell_evidence_ready;
+            has_unknown |= report.has_unknown;
+            has_lossy |= report.has_lossy;
 
             let page = pages
                 .entry(local.chunk)
@@ -504,7 +505,7 @@ impl ChunkPagedSparseGrid {
         let mut page_hits = 0_usize;
         let mut page_misses = 0_usize;
         let seed_cell = self.get_with_page_probe(seed, &mut page_hits, &mut page_misses)?;
-        if seed_cell.occupancy == OccupancyState::Empty {
+        if seed_cell == VoxelCell::empty() {
             return Ok(ChunkPagedConnectedComponentReport {
                 seed,
                 addresses: Vec::new(),
@@ -537,7 +538,7 @@ impl ChunkPagedSparseGrid {
 
         while let Some(address) = queue.pop_front() {
             let source_page = ChunkAddress::containing(address, self.shape);
-            for neighbor in voxel_neighbors6(address) {
+            for neighbor in neighbors_of_valid_address(address) {
                 neighbor_edges += 1;
                 if ChunkAddress::containing(neighbor, self.shape) != source_page {
                     cross_page_edges += 1;
@@ -546,7 +547,7 @@ impl ChunkPagedSparseGrid {
                     continue;
                 }
                 let cell = self.get_with_page_probe(neighbor, &mut page_hits, &mut page_misses)?;
-                if cell.occupancy == OccupancyState::Empty {
+                if cell == VoxelCell::empty() {
                     empty_neighbors += 1;
                     continue;
                 }
@@ -598,7 +599,7 @@ impl ChunkPagedSparseGrid {
         let mut page_hits = 0_usize;
         let mut page_misses = 0_usize;
         let seed_cell = self.get_with_page_probe(seed, &mut page_hits, &mut page_misses)?;
-        if seed_cell.occupancy == OccupancyState::Empty {
+        if seed_cell == VoxelCell::empty() {
             return Ok(ChunkPagedManhattanBandReport {
                 seed,
                 max_distance,
@@ -636,7 +637,7 @@ impl ChunkPagedSparseGrid {
                 continue;
             }
             let source_page = ChunkAddress::containing(address, self.shape);
-            for neighbor in voxel_neighbors6(address) {
+            for neighbor in neighbors_of_valid_address(address) {
                 neighbor_edges += 1;
                 if ChunkAddress::containing(neighbor, self.shape) != source_page {
                     cross_page_edges += 1;
@@ -645,7 +646,7 @@ impl ChunkPagedSparseGrid {
                     continue;
                 }
                 let cell = self.get_with_page_probe(neighbor, &mut page_hits, &mut page_misses)?;
-                if cell.occupancy == OccupancyState::Empty {
+                if cell == VoxelCell::empty() {
                     empty_neighbors += 1;
                     continue;
                 }

@@ -234,15 +234,13 @@ pub fn extract_exposed_faces(
 ) -> crate::HypervoxelResult<Vec<ExactVoxelFace>> {
     let mut faces = Vec::with_capacity(grid.len());
     for (address, cell) in grid.iter() {
-        if cell.occupancy == OccupancyState::Empty {
-            continue;
-        }
-        if cell.occupancy == OccupancyState::Unknown {
+        let occupancy = cell.report().conservative_occupancy();
+        if occupancy == OccupancyState::Unknown {
             return Err(HypervoxelError::InvalidSourceGeometry {
                 reason: "cannot extract an exact shell from unknown cells",
             });
         }
-        if cell.occupancy == OccupancyState::LossyAdapterValue {
+        if occupancy == OccupancyState::LossyAdapterValue {
             return Err(HypervoxelError::InvalidSourceGeometry {
                 reason: "cannot extract an exact shell from lossy cells",
             });
@@ -267,7 +265,7 @@ pub fn extract_exposed_faces(
                 });
                 continue;
             };
-            match grid.get(neighbor)?.occupancy {
+            match grid.get(neighbor)?.report().conservative_occupancy() {
                 OccupancyState::Empty => {
                     if cell_bounds.is_none() {
                         cell_bounds = Some(address.bounds(grid.frame())?);

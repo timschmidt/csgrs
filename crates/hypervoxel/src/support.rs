@@ -31,7 +31,7 @@ impl SupportDirection {
 /// Conservative support status for a target cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SupportCellStatus {
-    /// A support cell was explicitly present opposite the load direction.
+    /// A support cell was present one step along the supplied direction.
     Supported,
     /// No support cell was present and the target is not on the support plane.
     Unsupported,
@@ -82,18 +82,21 @@ pub struct SupportMaskReport {
 }
 
 impl SupportMaskReport {
-    /// Returns whether all checked cells are supported or on the support plane.
+    /// Returns whether at least one cell was checked and all checked cells are supported or on the support plane.
     pub fn is_conservatively_supported(&self) -> bool {
         self.exact_support_mask_ready
     }
 }
 
-/// Classifies target cells against a support mask on the same integer grid.
+/// Classify explicit targets by stepping once along a validated load direction.
+/// The lookup uses the target address level. Metric alignment of the frames
+/// is the caller’s responsibility. A qualified target or neighbor qualifies its row.
 pub fn classify_support_mask(
     target: &SparseVoxelGrid,
     support: &SparseVoxelGrid,
     direction: SupportDirection,
 ) -> HypervoxelResult<SupportMaskReport> {
+    SupportDirection::new(direction.axis, direction.sign)?;
     let mut report = SupportMaskReport {
         direction,
         checked_cells: 0,
@@ -108,11 +111,9 @@ pub fn classify_support_mask(
     };
 
     for (address, cell) in target.iter() {
-        if cell.occupancy == OccupancyState::Empty {
-            continue;
-        }
+        let occupancy = cell.report().conservative_occupancy();
         report.checked_cells += 1;
-        let status = match cell.occupancy {
+        let status = match occupancy {
             OccupancyState::Unknown => SupportCellStatus::Unknown,
             OccupancyState::LossyAdapterValue => SupportCellStatus::Lossy,
             _ => classify_one(*address, support, direction)?,
@@ -143,6 +144,7 @@ pub fn classify_support_mask(
     Ok(report)
 }
 
+/// Classify the boundary step or the neighboring support cell at the target level.
 fn classify_one(
     address: VoxelAddress,
     support: &SparseVoxelGrid,
@@ -163,7 +165,7 @@ fn classify_one(
     }
 
     let support_cell = support.get(VoxelAddress::new(address.depth, below)?)?;
-    Ok(match support_cell.occupancy {
+    Ok(match support_cell.report().conservative_occupancy() {
         OccupancyState::Empty => SupportCellStatus::Unsupported,
         OccupancyState::Unknown => SupportCellStatus::Unknown,
         OccupancyState::LossyAdapterValue => SupportCellStatus::Lossy,

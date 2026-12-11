@@ -37,8 +37,8 @@ pub struct ContinuousFieldVoxelBatch {
 }
 
 impl ContinuousFieldVoxelBatch {
-    /// Apply rows in order. Repeated addresses take the last value and empty
-    /// occupancy removes an entry. Any invalid address fails the entire import.
+    /// Apply rows in order. Repeated addresses take the last value and a
+    /// canonical empty cell removes an entry. Any invalid address fails the entire import.
     pub fn materialize_sparse_grid(&self) -> HypervoxelResult<SparseVoxelGrid> {
         let mut grid = SparseVoxelGrid::new(self.frame.clone());
         for row in &self.cells {

@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use hyperlimit::{Aabb3Intersection, Point3, PredicateOutcome, classify_aabb3_intersection};
 use rustc_hash::FxHashSet;
 
-use crate::{
-    ExactAabb3, OccupancyState, SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts, VoxelCell,
-};
+use crate::{ExactAabb3, SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts, VoxelCell};
 
 /// Occupancy query result for one address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,12 +147,19 @@ impl QueryRegion {
     }
 }
 
-/// Returns in-frame six-neighbors for an address in deterministic axis order.
+/// Validate a raw address and return its same-level neighbors in axis order.
 ///
 /// This is a combinatorial grid operation, not a metric approximation.
 /// Topological adjacency is decided from exact integer addresses before any
 /// geometric export.
-pub fn voxel_neighbors6(address: VoxelAddress) -> Vec<VoxelAddress> {
+pub fn voxel_neighbors6(address: VoxelAddress) -> crate::HypervoxelResult<Vec<VoxelAddress>> {
+    VoxelAddress::new(address.depth, address.xyz)?;
+    Ok(neighbors_of_valid_address(address))
+}
+
+/// Enumerate adjacent keys of a previously validated address, clipping at
+/// the level boundary. Every retained step stays inside the same depth cube.
+pub(crate) fn neighbors_of_valid_address(address: VoxelAddress) -> Vec<VoxelAddress> {
     let cells = 1_u64 << address.depth;
     let mut neighbors = Vec::with_capacity(6);
     for (axis, delta) in [(0_usize, -1_i8), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)] {
@@ -166,9 +171,10 @@ pub fn voxel_neighbors6(address: VoxelAddress) -> Vec<VoxelAddress> {
             1 => xyz[axis] += 1,
             _ => {}
         }
-        if let Ok(neighbor) = VoxelAddress::new(address.depth, xyz) {
-            neighbors.push(neighbor);
-        }
+        neighbors.push(VoxelAddress {
+            depth: address.depth,
+            xyz,
+        });
     }
     neighbors
 }
@@ -183,7 +189,7 @@ impl SparseVoxelGrid {
         Ok(OccupancyQuery {
             address,
             cell,
-            exact_cell_evidence_ready: exact_cell_ready(cell),
+            exact_cell_evidence_ready: cell.report().exact_cell_evidence_ready,
         })
     }
 
@@ -201,13 +207,17 @@ impl SparseVoxelGrid {
         self.iter().map(|(address, _)| *address).collect()
     }
 
-    /// Returns in-frame six-neighbors for one address.
-    pub fn query_neighbors6(&self, address: VoxelAddress) -> NeighborQuery {
-        NeighborQuery {
+    /// Check the center against this frame before enumerating neighbors at its level.
+    pub fn query_neighbors6(
+        &self,
+        address: VoxelAddress,
+    ) -> crate::HypervoxelResult<NeighborQuery> {
+        address.validate_in_frame(self.frame())?;
+        Ok(NeighborQuery {
             address,
-            neighbors: voxel_neighbors6(address),
+            neighbors: neighbors_of_valid_address(address),
             exact_neighbors_ready: true,
-        }
+        })
     }
 
     /// Returns the connected component of stored cells containing `seed`.
@@ -232,7 +242,7 @@ impl SparseVoxelGrid {
     ) -> crate::HypervoxelResult<ManhattanDistanceBand> {
         let seed_cell = self.get(seed)?;
         let mut distances = BTreeMap::new();
-        if seed_cell.occupancy == OccupancyState::Empty {
+        if seed_cell == VoxelCell::empty() {
             return Ok(ManhattanDistanceBand {
                 seed,
                 max_distance,
@@ -244,7 +254,7 @@ impl SparseVoxelGrid {
 
         let mut seen = FxHashSet::default();
         let mut queue = VecDeque::new();
-        let mut exact_distance_band_ready = exact_cell_ready(seed_cell);
+        let mut exact_distance_band_ready = seed_cell.report().exact_cell_evidence_ready;
         seen.insert(seed);
         distances.insert(seed, 0);
         queue.push_back((seed, 0_u32));
@@ -253,15 +263,15 @@ impl SparseVoxelGrid {
             if distance == max_distance {
                 continue;
             }
-            for neighbor in voxel_neighbors6(address) {
+            for neighbor in neighbors_of_valid_address(address) {
                 if !seen.insert(neighbor) {
                     continue;
                 }
                 let cell = self.get(neighbor)?;
-                if cell.occupancy == OccupancyState::Empty {
+                if cell == VoxelCell::empty() {
                     continue;
                 }
-                exact_distance_band_ready &= exact_cell_ready(cell);
+                exact_distance_band_ready &= cell.report().exact_cell_evidence_ready;
                 let next_distance = distance.saturating_add(1);
                 distances.insert(neighbor, next_distance);
                 queue.push_back((neighbor, next_distance));
@@ -325,10 +335,7 @@ impl SparseVoxelGrid {
     }
 }
 
+/// Lift the three metric coordinates of an AABB corner into the predicate input.
 fn point3(values: &[hyperreal::Real; 3]) -> Point3 {
     Point3::new(values[0].clone(), values[1].clone(), values[2].clone())
-}
-
-fn exact_cell_ready(cell: VoxelCell) -> bool {
-    cell.report().exact_cell_evidence_ready
 }

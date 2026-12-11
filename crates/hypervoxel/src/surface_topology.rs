@@ -68,7 +68,8 @@ fn direction(from: u8, to: u8) -> usize {
 }
 
 /// Validate one consistently oriented closed fan at every lattice vertex.
-/// Face keys preserve source identity; the returned vertices are in index order.
+/// All faces must have distinct keys and valid addresses at one common depth.
+/// Disconnected closed components are admissible. Return their vertices in key order.
 pub(crate) fn validate_surface_topology(
     faces: &[ExactVoxelFace],
 ) -> HypervoxelResult<Vec<ExactSurfaceVertex>> {

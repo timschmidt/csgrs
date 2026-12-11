@@ -31,7 +31,7 @@ pub struct ChunkPagedSupportMaskReport {
     pub support_page_hits: usize,
     /// Support-neighbor probes whose target page was absent.
     pub support_page_misses: usize,
-    /// Support-neighbor probes crossing an integer page boundary.
+    /// Support-neighbor probes that cross a page boundary in the support grid.
     pub cross_page_support_probes: usize,
     /// Whether both page backends and the semantic support mask are exact-ready.
     pub exact_paged_support_ready: bool,
@@ -55,6 +55,7 @@ pub fn classify_chunk_paged_support_mask(
         });
     }
 
+    SupportDirection::new(direction.axis, direction.sign)?;
     let mut report = SupportMaskReport {
         direction,
         checked_cells: 0,
@@ -74,17 +75,13 @@ pub fn classify_chunk_paged_support_mask(
     for (_, page) in target.pages() {
         target_pages += 1;
         for (address, cell) in page.iter() {
-            if cell.occupancy == OccupancyState::Empty {
-                continue;
-            }
+            let occupancy = cell.report().conservative_occupancy();
             target_cells += 1;
             report.checked_cells += 1;
-            let status = match cell.occupancy {
+            let status = match occupancy {
                 OccupancyState::Unknown => SupportCellStatus::Unknown,
                 OccupancyState::LossyAdapterValue => SupportCellStatus::Lossy,
-                _ => {
-                    classify_one_paged(*address, target.shape(), support, direction, &mut counters)?
-                }
+                _ => classify_one_paged(*address, support, direction, &mut counters)?,
             };
             match status {
                 SupportCellStatus::Supported => report.supported_cells += 1,
@@ -100,6 +97,7 @@ pub fn classify_chunk_paged_support_mask(
         }
     }
 
+    report.cells.sort_unstable_by_key(|row| row.address);
     report.has_checked_cells = report.checked_cells > 0;
     report.exact_support_mask_ready = report.has_checked_cells
         && report.unsupported_cells == 0
@@ -121,17 +119,22 @@ pub fn classify_chunk_paged_support_mask(
     })
 }
 
+/// Count lookup work separately from the target cells visited.
 #[derive(Default)]
 struct PagedSupportCounters {
+    /// Steps that stop at the finite level boundary before a lookup.
     support_plane_probes: usize,
+    /// In-frame steps landing on an existing lookup page.
     support_page_hits: usize,
+    /// In-frame steps landing on a missing lookup page.
     support_page_misses: usize,
+    /// Steps whose endpoints lie in distinct pages of the support grid.
     cross_page_support_probes: usize,
 }
 
+/// Step along a validated direction, count the page probe and classify the retained neighbor.
 fn classify_one_paged(
     address: VoxelAddress,
-    target_shape: crate::ChunkShape,
     support: &ChunkPagedSparseGrid,
     direction: SupportDirection,
     counters: &mut PagedSupportCounters,
@@ -153,7 +156,7 @@ fn classify_one_paged(
     }
 
     let support_address = VoxelAddress::new(address.depth, below)?;
-    let source_page = ChunkAddress::containing(address, target_shape);
+    let source_page = ChunkAddress::containing(address, support.shape());
     let support_page = ChunkAddress::containing(support_address, support.shape());
     if support_page != source_page {
         counters.cross_page_support_probes += 1;
@@ -164,10 +167,16 @@ fn classify_one_paged(
         counters.support_page_misses += 1;
     }
 
-    Ok(match support.get(support_address)?.occupancy {
-        OccupancyState::Empty => SupportCellStatus::Unsupported,
-        OccupancyState::Unknown => SupportCellStatus::Unknown,
-        OccupancyState::LossyAdapterValue => SupportCellStatus::Lossy,
-        _ => SupportCellStatus::Supported,
-    })
+    Ok(
+        match support
+            .get(support_address)?
+            .report()
+            .conservative_occupancy()
+        {
+            OccupancyState::Empty => SupportCellStatus::Unsupported,
+            OccupancyState::Unknown => SupportCellStatus::Unknown,
+            OccupancyState::LossyAdapterValue => SupportCellStatus::Lossy,
+            _ => SupportCellStatus::Supported,
+        },
+    )
 }
