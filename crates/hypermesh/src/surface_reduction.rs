@@ -138,12 +138,13 @@ use hyperreal::Real;
 
 use crate::PredicatePolicy;
 use crate::context::{DecisionContext, MeshContext};
-use crate::error::{HypermeshError, HypermeshResult};
+use crate::error::{HypermeshError, HypermeshResult, reserve_more, reserved};
 use crate::geometry::{Plane, axis_ref};
 use crate::intersection::{SourceFacePairFacts, source_face_pair_key};
+use crate::mesh::Triangle;
 use crate::output::TriangleSource;
 use crate::polygon::{ConvexPolygon, NO_CREASE};
-use crate::storage_hash::StorageHashMap;
+use crate::storage_hash::{StorageHashMap, reserve_entries};
 use crate::surface_arrangement::{
     map_triangulation_error, project_point, projection_axes, projection_axis,
 };
@@ -159,9 +160,13 @@ use crate::surface_arrangement::{
 /// recorded only from arrangements whose decisions were all certified.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RetainedPlaneClasses {
+    /// Compact plane class of each triangle, numbered on first use.
     classes: Box<[u32]>,
+    /// Sorted pair keys for retained proofs of distinct support planes.
     distinct: Box<[u64]>,
+    /// Index of each triangle's oriented support in the shared plane table.
     support_rows: Box<[u32]>,
+    /// One exact plane per source face and selected orientation used in this result.
     supports: Box<[Plane]>,
 }
 
@@ -176,38 +181,49 @@ impl RetainedPlaneClasses {
         self.supports[self.support_rows[triangle] as usize].clone()
     }
 
+    /// Look up the compact plane class of an in-range output triangle.
     #[cfg(test)]
     pub(crate) fn class(&self, triangle: usize) -> u32 {
         self.classes[triangle]
     }
 
+    /// Check for an existing distinct-plane proof for two retained class IDs.
     pub(crate) fn distinct(&self, left: u32, right: u32) -> bool {
         source_face_pair_key(left, right)
             .is_some_and(|key| self.distinct.binary_search(&key).is_ok())
+    }
+
+    /// Three directed uses per triangle. The row count must leave the
+    /// all-ones triangle ID available to mark an absent or ambiguous partner.
+    fn directed_edge_count(triangle_count: usize) -> HypermeshResult<usize> {
+        triangle_count
+            .checked_mul(3)
+            .filter(|_| triangle_count <= NO_CREASE as usize)
+            .ok_or(HypermeshError::CapacityOverflow {
+                operation: "retained crease partners",
+            })
     }
 
     /// For each triangle edge `[v_i, v_(i+1)]`, the unique triangle using the
     /// reverse edge when the two lie in classes retained as distinct planes,
     /// or [`NO_CREASE`]. Both triangles contain the edge's endpoints, so
     /// their two distinct support planes meet exactly in the edge's line.
-    /// `None` when the triangles are not the ones these classes describe.
+    /// The caller binds the rows to the mesh's unchanged buffers. A row-count
+    /// mismatch returns `None`. Read triangle indices in place on both passes.
     pub(crate) fn crease_partners(
         &self,
-        triangles: &[[usize; 3]],
+        triangles: &[Triangle],
     ) -> HypermeshResult<Option<Box<[[u32; 3]]>>> {
         if triangles.len() != self.classes.len() {
             return Ok(None);
         }
-        let overflow = || HypermeshError::CapacityOverflow {
-            operation: "retained crease partners",
-        };
-        // Directed edge to its triangle, or `NO_CREASE` when it repeats.
+        let edge_count = Self::directed_edge_count(triangles.len())?;
+        // Repeated directed uses have no unique owning triangle.
         let mut directed = StorageHashMap::<[usize; 2], u32>::default();
-        directed
-            .try_reserve(triangles.len().saturating_mul(3))
-            .map_err(|_| overflow())?;
-        for (triangle, &[a, b, c]) in triangles.iter().enumerate() {
-            let triangle = u32::try_from(triangle).map_err(|_| overflow())?;
+        reserve_entries(&mut directed, edge_count, "retained crease partners")?;
+        for (triangle, indices) in triangles.iter().enumerate() {
+            let [a, b, c] = indices.indices();
+            let triangle = triangle as u32; // All indices are below NO_CREASE.
             for edge in [[a, b], [b, c], [c, a]] {
                 directed
                     .entry(edge)
@@ -215,11 +231,9 @@ impl RetainedPlaneClasses {
                     .or_insert(triangle);
             }
         }
-        let mut partners = Vec::new();
-        partners
-            .try_reserve_exact(triangles.len())
-            .map_err(|_| overflow())?;
-        for (triangle, &[a, b, c]) in triangles.iter().enumerate() {
+        let mut partners = reserved(triangles.len(), "retained crease partners")?;
+        for (triangle, indices) in triangles.iter().enumerate() {
+            let [a, b, c] = indices.indices();
             let class = self.classes[triangle];
             partners.push([[a, b], [b, c], [c, a]].map(
                 |[from, to]| match directed.get(&[to, from]) {
@@ -1333,15 +1347,9 @@ pub(crate) fn retained_plane_classes(
 ) -> HypermeshResult<Option<Arc<RetainedPlaneClasses>>> {
     let mut numbering = StorageHashMap::<u32, u32>::default();
     let mut support_numbering = StorageHashMap::<(u32, bool), u32>::default();
-    let mut classes = Vec::new();
-    let mut support_rows = Vec::new();
+    let mut classes = reserved(facets.len(), "retained plane classes")?;
+    let mut support_rows = reserved(facets.len(), "retained plane classes")?;
     let mut supports = Vec::new();
-    for rows in [&mut classes, &mut support_rows] {
-        rows.try_reserve_exact(facets.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "retained plane classes",
-            })?;
-    }
     for facet in facets {
         let class = planes.class(facet.face)?;
         if planes.is_contradicted(class) {
@@ -1351,6 +1359,9 @@ pub(crate) fn retained_plane_classes(
             u32::try_from(numbering.len()).map_err(|_| HypermeshError::CapacityOverflow {
                 operation: "retained plane classes",
             })?;
+        if numbering.len() == numbering.capacity() && !numbering.contains_key(&class) {
+            reserve_entries(&mut numbering, 1, "retained plane class index")?;
+        }
         classes.push(*numbering.entry(class).or_insert(next));
         let reversed = match facet.source.orientation {
             1 => false,
@@ -1375,11 +1386,8 @@ pub(crate) fn retained_plane_classes(
                         operation: "retained support planes",
                     }
                 })?;
-                supports
-                    .try_reserve(1)
-                    .map_err(|_| HypermeshError::CapacityOverflow {
-                        operation: "retained support planes",
-                    })?;
+                reserve_more(&mut supports, 1, "retained support planes")?;
+                reserve_entries(&mut support_numbering, 1, "retained support plane index")?;
                 supports.push(if reversed {
                     support.inverted()
                 } else {
@@ -1391,14 +1399,16 @@ pub(crate) fn retained_plane_classes(
         };
         support_rows.push(row);
     }
-    let mut distinct = planes
-        .distinct
-        .iter()
-        .filter_map(|&key| {
-            let [left, right] = split_pair_key(key);
-            source_face_pair_key(*numbering.get(&left)?, *numbering.get(&right)?)
-        })
-        .collect::<Vec<_>>();
+    let mut distinct = Vec::new();
+    for key in planes.distinct.iter().filter_map(|&key| {
+        let [left, right] = split_pair_key(key);
+        source_face_pair_key(*numbering.get(&left)?, *numbering.get(&right)?)
+    }) {
+        if distinct.len() == distinct.capacity() {
+            reserve_more(&mut distinct, 1, "retained distinct plane classes")?;
+        }
+        distinct.push(key);
+    }
     distinct.sort_unstable();
     Ok(Some(Arc::new(RetainedPlaneClasses {
         classes: classes.into_boxed_slice(),
@@ -1411,7 +1421,8 @@ pub(crate) fn retained_plane_classes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::{Triangle, TriangleMesh};
+    use crate::mesh::TriangleMesh;
+    use crate::test_support::assert_refusal;
     use crate::{BooleanOp, BooleanProgram, MeshCertainty, Real};
 
     const STRICT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
@@ -1519,6 +1530,91 @@ mod tests {
         );
     }
 
+    /// Exercise both the compact owner ID limit and the directed-use count
+    /// on the current pointer width without allocating a mesh of that size.
+    #[test]
+    fn crease_partner_counts_exclude_the_absence_sentinel() {
+        let limit = (NO_CREASE as usize).min(usize::MAX / 3);
+        assert_eq!(
+            RetainedPlaneClasses::directed_edge_count(limit).unwrap(),
+            3 * limit
+        );
+        assert_eq!(
+            RetainedPlaneClasses::directed_edge_count(limit + 1),
+            Err(HypermeshError::CapacityOverflow {
+                operation: "retained crease partners"
+            })
+        );
+    }
+
+    /// Refusal while indexing directed uses or storing their partners leaves the
+    /// retained classes reusable for the next subdivision of a shared edge.
+    #[test]
+    fn refused_crease_partner_tables_preserve_reciprocity_on_retry() {
+        let polygons = source_faces(3);
+        let planes = SourcePlaneClasses::new(&polygons, facts(&[], &[[0, 2]]), &[]).unwrap();
+        let triangles = [Triangle::new(0, 1, 2), Triangle::new(1, 0, 3)];
+        let facets = [0, 2].map(|face| OutputFacet {
+            vertices: triangles[face / 2].indices().map(|v| v as u32),
+            face: face as u32,
+            source: TriangleSource {
+                mesh: 0,
+                triangle: face as isize,
+                orientation: 1,
+            },
+        });
+        let retained = retained_plane_classes(&planes, &polygons, &facets)
+            .unwrap()
+            .unwrap();
+        for skip in 0..2 {
+            assert_refusal(
+                crate::test_allocation::refuse(None, skip, || retained.crease_partners(&triangles)),
+                "retained crease partners",
+            );
+        }
+        assert_eq!(
+            &*retained.crease_partners(&triangles).unwrap().unwrap(),
+            &[[1, NO_CREASE, NO_CREASE], [0, NO_CREASE, NO_CREASE]]
+        );
+    }
+
+    /// Refuse each working table while collecting two distinct source planes,
+    /// then recover the same compact class relation and both oriented supports.
+    #[test]
+    fn refused_retained_plane_tables_can_replay_their_supports() {
+        let polygons = source_faces(3);
+        let planes = SourcePlaneClasses::new(&polygons, facts(&[], &[[0, 2]]), &[]).unwrap();
+        let facets = [0, 2].map(|face| OutputFacet {
+            vertices: [0, 1, 2],
+            source: TriangleSource {
+                mesh: 0,
+                triangle: face as isize,
+                orientation: 1,
+            },
+            face,
+        });
+        let retain = || retained_plane_classes(&planes, &polygons, &facets);
+        for (skip, stage) in [
+            "retained plane classes",
+            "retained plane classes",
+            "retained plane class index",
+            "retained support planes",
+            "retained support plane index",
+            "retained distinct plane classes",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_refusal(crate::test_allocation::refuse(None, skip, retain), stage);
+        }
+        let retained = retain().unwrap().unwrap();
+        assert_eq!(&*retained.classes, &[0, 1]);
+        assert_eq!(&*retained.distinct, &[source_face_pair_key(0, 1).unwrap()]);
+        for (row, face) in [0, 2].into_iter().enumerate() {
+            assert_eq!(&retained.support(row), polygons[face].support_plane());
+        }
+    }
+
     #[test]
     fn certified_outputs_retain_plane_classes_bound_to_their_buffers() {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
@@ -1579,23 +1675,20 @@ mod tests {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
         let drilled = difference(&block, &integer_box([3, 2, -1], [5, 6, 5]));
         let classes = drilled.retained_plane_classes().expect("certified output");
-        let triangles = drilled
-            .triangles
-            .iter()
-            .map(|triangle| triangle.indices())
-            .collect::<Vec<_>>();
+        let triangles = drilled.triangles.as_ref();
         let partners = classes
-            .crease_partners(&triangles)
+            .crease_partners(triangles)
             .unwrap()
             .expect("the classes describe these triangles");
         let mut creases = 0;
-        for (triangle, &[a, b, c]) in triangles.iter().enumerate() {
+        for (triangle, indices) in triangles.iter().enumerate() {
+            let [a, b, c] = indices.indices();
             for (edge, [from, to]) in [[a, b], [b, c], [c, a]].into_iter().enumerate() {
                 // The closed manifold result has exactly one reverse edge.
                 let neighbour = triangles
                     .iter()
                     .position(|other| {
-                        let [p, q, r] = *other;
+                        let [p, q, r] = other.indices();
                         [[p, q], [q, r], [r, p]].contains(&[to, from])
                     })
                     .unwrap();

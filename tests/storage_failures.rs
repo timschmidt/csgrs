@@ -324,3 +324,83 @@ fn polygon_vertex_table_refusal_leaves_both_carriers_reusable() {
         );
     }
 }
+
+/// A public multi-root Boolean preserves a refused classification matrix. Its
+/// bounded output can be retried through both fallible conversion tables.
+#[test]
+fn boolean_output_reservations_reach_the_modeling_error_chain() {
+    use hypermesh::{
+        BooleanExpression, BooleanProgram, MeshCertainty, MeshContext, Point3,
+        PredicatePolicy, Triangle, TriangleMesh,
+    };
+    use std::alloc::Layout;
+    let mesh = TriangleMesh::new(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+            .map(|[x, y, z]: [i64; 3]| Point3::new(x.into(), y.into(), z.into()))
+            .to_vec(),
+        [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+            .map(|[a, b, c]| Triangle::new(a, b, c))
+            .to_vec(),
+    );
+    let ctx = MeshContext::new(PredicatePolicy::STRICT);
+    let views = [mesh.as_ref()];
+    let nodes = [BooleanExpression::Operand(0)];
+    let roots = [0; 109];
+    let run = || {
+        hypermesh::boolean(
+            &ctx,
+            &views,
+            BooleanProgram::Expressions {
+                nodes: &nodes,
+                roots: &roots,
+            },
+        )
+    };
+    let check = |err, stage: &str| {
+        let wrapper = ValidationError::from(err);
+        assert!(
+            matches!(&wrapper, ValidationError::Mesh(hypermesh::HypermeshError::ReservationFailed { operation, .. }) if *operation == stage),
+            "{wrapper}"
+        );
+        assert_eq!(wrapper.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert!(
+            std::error::Error::source(&wrapper)
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+    };
+    let layout = Layout::array::<i8>(4 * roots.len()).unwrap();
+    check(
+        refuse(Some(layout), 0, run).unwrap_err(),
+        "surface facet expression classifications",
+    );
+    let result = run().unwrap();
+    assert_eq!(result.certainty, MeshCertainty::Certified);
+    for (skip, stage) in [
+        "Boolean triangle mesh results",
+        "Boolean triangle mesh indices",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let copy = result.value.clone();
+        check(
+            refuse(None, skip, || copy.into_triangle_meshes()).unwrap_err(),
+            stage,
+        );
+    }
+    let meshes = result.value.into_triangle_meshes().unwrap();
+    assert_eq!(meshes.len(), roots.len());
+    for output in meshes {
+        assert_eq!(output.triangles.len(), 4);
+        assert_eq!(output.positions.len(), 4);
+        assert!(
+            mesh.positions
+                .iter()
+                .all(|point| output.positions.contains(point))
+        );
+        assert!(output.is_closed_manifold_geometry(&ctx).unwrap().value);
+    }
+}

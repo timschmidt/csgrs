@@ -292,28 +292,13 @@ fn one_sided_contact_retains_terminal_certainty() {
     ));
 }
 
-/// A native refusal must be distinguishable from geometric and count failures.
-fn assert_refusal<T>(result: HypermeshResult<T>, expected: &str) {
-    let Err(error) = result else {
-        panic!("expected refusal at {expected}")
-    };
-    assert!(
-        matches!(&error, HypermeshError::ReservationFailed { operation, .. } if *operation == expected),
-        "{error}"
-    );
-    assert!(
-        std::error::Error::source(&error)
-            .unwrap()
-            .is::<std::collections::TryReserveError>()
-    );
-}
-
 /// Refuse each checked table for a cut through an authored vertex, including
 /// materialization. Reusing the source polygons must reconstruct the complete
 /// exact triangle and its construction names after a refusal.
 #[test]
 fn refused_overlay_tables_preserve_cause_and_retry() {
     use crate::test_allocation::refuse;
+    use crate::test_support::assert_refusal;
     use std::alloc::Layout;
     let ctx = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
     let left = triangle([p(0, 2, 0), p(-2, -1, 0), p(2, -1, 0)], 0, 0, [0, 1, 2]);

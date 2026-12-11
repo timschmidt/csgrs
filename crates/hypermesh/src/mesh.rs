@@ -51,27 +51,31 @@ impl Triangle {
     }
 }
 
+/// Cached position, topology and construction facts bound to their original buffers.
 #[derive(Debug)]
 pub(crate) struct TriangleMeshFacts {
-    // Weak owners keep allocation identity stable and make Arc::make_mut
-    // detach before editing. They do not retain the source coordinate values.
+    /// Weak position identity used to detect edits without retaining old coordinates.
     source_positions: Weak<[Point3]>,
+    /// Weak index-buffer identity additionally required by topology-dependent facts.
     source_triangles: Weak<[Triangle]>,
+    /// Certified bounds of the position table, including a cached empty extent.
     exact_bounds: OnceLock<Option<Arc<ExactAabb>>>,
+    /// Strongest recorded certainty for closed piecewise-winding-number input.
     valid_pwn: CertaintyFact,
+    /// Certified result of recognizing the indexed mesh as an axis-aligned box.
     axis_aligned_box: OnceLock<Option<Arc<ExactAabb>>>,
+    /// Compact source planes prepared for reuse with these positions and triangles.
     source_polygon_planes: OnceLock<Arc<CompactSourcePolygons>>,
+    /// Position-only dyadic normalization decision: unknown (0), skip (1), or apply (2).
     wide_dyadic_plane_schedule: AtomicU8,
-    // Distinct triangles meet only in shared vertex indices or a shared edge,
-    // as in every surface-arrangement output, with the certainty of the
-    // arrangement's decisions. Bound to the buffers above.
+    /// Certainty that distinct facets meet only at shared vertices or edges.
     embedded_complex: CertaintyFact,
-    // Plane classes of a certified surface-arrangement output, one per
-    // triangle. Bound to the buffers above.
+    /// Oriented supports and class relations retained from a certified Boolean.
     plane_classes: Option<Arc<RetainedPlaneClasses>>,
 }
 
 impl TriangleMeshFacts {
+    /// Bind fresh caches and the supplied arrangement evidence to these allocations.
     fn new(
         positions: &Arc<[Point3]>,
         triangles: &Arc<[Triangle]>,
@@ -95,14 +99,17 @@ impl TriangleMeshFacts {
         }
     }
 
+    /// Test position allocation identity for position-only consumers.
     fn matches_positions(&self, positions: &Arc<[Point3]>) -> bool {
         std::ptr::eq(self.source_positions.as_ptr(), Arc::as_ptr(positions))
     }
 
+    /// Test index allocation identity before using a topology-dependent fact.
     fn matches_triangles(&self, triangles: &Arc<[Triangle]>) -> bool {
         std::ptr::eq(self.source_triangles.as_ptr(), Arc::as_ptr(triangles))
     }
 
+    /// Cache the deterministic normalization choice for the bound position slice.
     fn normalizes_wide_dyadic_planes(&self, positions: &[Point3]) -> bool {
         match self.wide_dyadic_plane_schedule.load(Ordering::Relaxed) {
             1 => false,
@@ -135,11 +142,14 @@ pub struct TriangleMesh {
     pub positions: Arc<[Point3]>,
     /// Triangle indices. Use `Arc::make_mut` for edits; retained identities hold weak references.
     pub triangles: Arc<[Triangle]>,
+    /// Position and topology facts shared with clones while buffer identities match.
     pub(crate) facts: Arc<TriangleMeshFacts>,
+    /// Construction qualifications for the original geometry, requalified after mutation.
     construction: ConstructionEvidence,
 }
 
 impl PartialEq for TriangleMesh {
+    /// Compare stored positions and oriented indices independently of retained evidence.
     fn eq(&self, other: &Self) -> bool {
         self.positions == other.positions && self.triangles == other.triangles
     }
@@ -267,17 +277,20 @@ impl TriangleMesh {
         self
     }
 
+    /// Retrieve position-only facts while the bound coordinate allocation matches.
     fn position_facts(&self) -> Option<&TriangleMeshFacts> {
         self.facts
             .matches_positions(&self.positions)
             .then_some(self.facts.as_ref())
     }
 
+    /// Retrieve topology-dependent facts only when both bound allocations match.
     fn geometry_facts(&self) -> Option<&TriangleMeshFacts> {
         self.position_facts()
             .filter(|facts| facts.matches_triangles(&self.triangles))
     }
 
+    /// Record an established PWN qualification if the mesh still owns the bound buffers.
     pub(crate) fn with_valid_pwn_certainty(self, certainty: MeshCertainty) -> Self {
         if let Some(facts) = self.geometry_facts() {
             facts.valid_pwn.record(certainty);
@@ -1462,11 +1475,13 @@ impl<'a> TriangleMeshRef<'a> {
         )))
     }
 
+    /// Check that the view still borrows its native owner’s complete coordinate slice.
     fn position_owner(self) -> Option<&'a TriangleMesh> {
         self.native
             .filter(|native| std::ptr::eq(self.positions, native.positions.as_ref()))
     }
 
+    /// Require both borrowed slices and both underlying fact identities to match.
     fn geometry_facts(self) -> Option<&'a TriangleMeshFacts> {
         self.position_owner()
             .filter(|native| std::ptr::eq(self.triangles, native.triangles.as_ref()))
@@ -1671,12 +1686,7 @@ pub(crate) fn build_polygon_soup_internal(
                     .iter()
                     .any(|point| !point.has_exact_rational_coordinates()) =>
             {
-                let triangles = mesh
-                    .triangles
-                    .iter()
-                    .map(|triangle| triangle.indices())
-                    .collect::<Vec<_>>();
-                classes.crease_partners(&triangles)?
+                classes.crease_partners(mesh.triangles)?
             }
             _ => None,
         };

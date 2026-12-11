@@ -51393,6 +51393,80 @@ The tracked-source inventory finds 1,260 of 3,158 Rust paths without an
 explicit ledger reference. A path reference alone establishes no coverage
 claim for the rest of a file or its other configurations.
 
+## Boolean output materialization, retained supports and crease replay (2026-12-11)
+
+At `235dd9613`, a tetrahedron requesting 109 copies of its operand root
+returned `CapacityOverflow` when a real allocator refused the 436-byte
+facet-classification matrix. Smaller fault injections reproduced that
+misclassification for the per-cell truth table, the retained class rows
+and the directed crease index. Hypermesh owns these P5/P6 diagnostics.
+P9 governs the operation receipt, P19 the retained support evidence and
+P21 the shared arrangement and selected boundaries.
+
+- Reviewed the truth program, cell and facet layouts, sign interpretation,
+  matrix validation, front/back incidences and output materialization in
+  `crates/hypermesh/src/surface_arrangement.rs`. Roots retain input order
+  and may repeat. Zero winding supplies exterior truth. The selected-facet
+  certificate checks geometric nondegeneracy, uniqueness and edge balance.
+  Balanced non-manifold edges retain their multiplicities. Reservations
+  for selection, certification, remapping, provenance and result rows now
+  preserve native failure. The impossible matrix-multiplication fixture
+  exercises count overflow without attempting a large allocation.
+- Traced the public entry in `crates/hypermesh/src/boolean.rs` through the
+  bounded and unbounded carriers in `crates/hypermesh/src/output.rs`.
+  Checked raw and inherited qualifications, index validation, flag precedence,
+  shared positions, canonical empty rows and the limits of index-only closure
+  evidence. Conversion can consume a batch on failure. The public
+  `tests/storage_failures.rs` witness keeps an independent batch for retry,
+  verifies the modeling error category and native source, and checks all
+  109 bounded roots.
+- Reviewed the retained plane and crease working tables in
+  `crates/hypermesh/src/surface_reduction.rs` and their caller and buffer
+  identity checks in `crates/hypermesh/src/mesh.rs`. Distinct plane pairs
+  only enter the new certificate if both classes occur. A reused crease
+  needs a unique reverse use and an established distinct-plane relation.
+  The row count must keep the absent-owner sentinel available and three
+  directed uses per triangle must fit the target word. The caller passes the
+  original triangle slice. The two-edge retry checks both directed partners.
+- Reviewed `crates/hypermesh/tests/output_reduction.rs` in full. The
+  rectangular cut now checks all 16 expected corners. Every reduced triangle
+  has a matching source row, lies in its named source plane, and its oriented
+  normal agrees with the reported sign. Block faces retain their orientation,
+  hole walls reverse it. The other fixtures cover balanced contacts, exterior
+  complements, repeated cuts, structural sharing, coordinate depth and both
+  operand orders on a growing strip. A repeated hexagonal cut now matches
+  all 40 oriented rows against the 20 analytic corners under strict comparison,
+  independent of compact index order. Fault checks share the native-cause
+  assertion in `crates/hypermesh/src/test_support.rs` with
+  `crates/hypermesh/src/surface_arrangement/overlay/tests.rs`.
+
+Scope includes the named reservations. Optional coordinate sharing, nested
+reduction, point interning, scalar internals and final shared allocations
+have separate behavior. The support-plane and relative-orientation fixture
+does not establish which source triangle interiors each merged facet covers.
+Check the public source-row selection rule against replacement facets after
+successive planar removals.
+
+Native validation passed 289 Hypermesh unit and integration tests, 62 downstream
+modeling tests and the public single-root conversion doctest. On WASI Preview 1,
+six focused unit tests and all 16 reduction fixtures passed. The all-feature
+private library Rustdoc build and affected Clippy targets passed with warnings
+denied. The [cost record](feature-tradeoffs.md#hypermesh-boolean-output-and-crease-replay-11-december-2026)
+compares completed rectangular and symbolic repeated cuts.
+
+Private Rustdoc JSON reports attached prose on 40 of 56 named output-carrier
+items and both Boolean entry-module items. The other 16 are compiler-derived
+trait methods with no attached prose in the JSON. Reviewed their fields and
+trait behavior on `TriangleSource`, `BooleanMeshResult`, `BooleanMeshBatch`
+and `BooleanMeshClosureEvidence`. The owning type documentation describes
+ordering, defaults, equality and cloning where applicable. Cargo's direct Rustdoc invocation
+for the reduction integration target could not resolve its owning library.
+An isolated library manifest with the exact same fixture source and explicit
+dependency emitted 23 documented named items. The actual Cargo test expansion
+retains the descriptions of all 16 test functions and registers their
+compiler-generated test descriptors. The tracked inventory has 1,258 of
+3,158 Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51404,8 +51478,9 @@ triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
 Check how triangulation errors carry lower-level refinement reasons. Continue
 the reservation audit at the arena, point interner, pairwise intersection,
-surface reduction and Boolean output buffers. Some sites still discard the
-native reservation failure.
+surface reduction, cell assembly and pairwise incidence buffers. Check the
+output vertex remap at the all-ones compact ID. Some sites still discard
+the native reservation failure.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

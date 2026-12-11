@@ -18,7 +18,10 @@ use crate::winding::BooleanProgram;
 /// inherited from each input, including when this operation runs under strict policy.
 ///
 /// Every requested result shares one compact exact vertex arena. Supplying
-/// additional roots does not repeat input intersection or corefinement.
+/// additional roots does not repeat input intersection or corefinement. The
+/// operation publishes the batch after every root has been materialized. Checked
+/// expression and output table reservations distinguish a proven size overflow
+/// from a valid-size request refused by the collection.
 pub fn boolean(
     context: &MeshContext,
     meshes: &[TriangleMeshRef<'_>],

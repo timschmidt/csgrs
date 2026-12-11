@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh Boolean output and crease replay (11 December 2026)
+
+Retain native reservation diagnostics when building an output's truth tables,
+boundary certificate, compact rows and support evidence. A later Boolean on a
+certified mesh with symbolic positions now reads the original triangle slice
+when collecting crease partners. This removes one temporary array of three
+native indices per triangle. The 40-triangle hexagonal-hole result saves a
+960-byte requested array on x86_64. This is the payload of that array alone.
+
+Compared release builds before and after the change on one pinned Linux CPU.
+The fixture drills an 8-by-8-by-4 block, materializes it, repeats the same cut
+on the result, and materializes it again. Both revisions verified 32 triangles,
+16 corners and volume 224 for the rectangular hole. For the hexagonal hole
+they verified closure, all 20 exact corners and the 40 oriented triangle
+rows after resolving indices against those corners. The raw indices can
+change when the repeated operation compacts its vertices.
+
+| Two-cut chain | Parent median [range], ms | Revised median [range], ms |
+| --- | ---: | ---: |
+| Rectangular hole | 4.413 [4.401–4.437] | 4.409 [4.400–4.428] |
+| Hexagonal hole with square-root coordinates | 191.981 [188.382–246.269] | 187.435 [186.456–201.294] |
+
+Eleven pairs alternated launch order. Each process checked the geometry before
+timing eight complete chains with their strict receipts. The ranges overlap
+on both fixtures. Revisit higher-valence crease tables and larger result
+batches separately.
+
 ### Hypermesh split polygon working storage (11 December 2026)
 
 Keep exact counts of emitted edges before allocating each half of a straddling

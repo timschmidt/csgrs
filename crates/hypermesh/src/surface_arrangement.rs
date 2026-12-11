@@ -543,50 +543,76 @@ impl SurfaceCorefinement {
     }
 }
 
+/// Side toward the normal of the facet in its stored vertex order.
 const FRONT: usize = 0;
+/// Side opposite the normal of the facet in its stored vertex order.
 const BACK: usize = 1;
 
+/// One oriented source sheet contributing to a geometric facet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FacetContribution {
+    /// Index of the source polygon in the arrangement input.
     face: u32,
+    /// Sign of the source triangle orientation against the canonical vertex triple.
     orientation: i8,
 }
 
+/// One geometric triangle shared by its contributing sheets.
 #[derive(Clone, Copy, Debug)]
 struct SurfaceFacet {
+    /// Sorted arrangement-point IDs defining the reference orientation.
     vertices: [u32; 3],
+    /// Outer front and back cells after accounting for coincident sheets.
     cells: [u32; 2],
 }
 
+/// Incidences and absolute winding vectors used to classify every requested Boolean root.
 #[derive(Debug)]
 struct SurfaceCellComplex {
+    /// Unique geometric triangles in corefinement encounter order.
     facets: Vec<SurfaceFacet>,
+    /// Half-open row boundaries in the flat contribution table, with a final end offset.
     contribution_offsets: Box<[u32]>,
+    /// Source sheets grouped by facet, ordered by source face and orientation.
     contributions: Vec<FacetContribution>,
+    /// Signed winding jump per facet and operand, retained for test inspection.
     #[cfg(test)]
     transitions: Box<[i32]>,
+    /// Absolute winding per cell, with one contiguous row per cell in operand order.
     cell_windings: Box<[i32]>,
+    /// Number of winding components in each cell row.
     operand_count: usize,
+    /// Number of indexed cells classified by winding propagation.
     cell_count: u32,
+    /// Number of connected cell components that required a separate winding seed.
     #[cfg(test)]
     component_count: u32,
+    /// Number of undirected edge groups in the sheet rotation system.
     #[cfg(test)]
     radial_edge_count: u32,
+    /// Largest number of sheet uses grouped on one undirected edge.
     #[cfg(test)]
     max_radial_degree: u32,
 }
 
+/// Use the public Boolean instruction directly for evaluation on each cell.
 type CellTruthNode = BooleanExpression;
 
+/// Truth changes across all facets, with one oriented row per requested root.
 #[derive(Debug, Eq, PartialEq)]
 struct ExpressionClassifications {
+    /// Number of requested roots, preserving repeats and input order.
     expression_count: usize,
+    /// Number of columns in each boundary selection row.
     facet_count: usize,
+    /// Root-major signs indicate keep (+1), reverse (−1), or omit (0).
     classifications: Vec<i8>,
+    /// Truth of each root at the all-zero winding of the unbounded exterior.
     exterior_inside: Vec<bool>,
 }
 
 impl ExpressionClassifications {
+    /// Read one root/facet pair using valid fixture indices.
     #[cfg(test)]
     fn classification(&self, expression: usize, facet: usize) -> i8 {
         self.classifications[expression * self.facet_count + facet]
@@ -594,6 +620,7 @@ impl ExpressionClassifications {
 }
 
 impl SurfaceCellComplex {
+    /// Borrow a valid fixture facet’s source sheets by its two adjacent offsets.
     #[cfg(test)]
     fn facet_contributions(&self, facet: usize) -> &[FacetContribution] {
         let start = self.contribution_offsets[facet] as usize;
@@ -601,21 +628,25 @@ impl SurfaceCellComplex {
         &self.contributions[start..end]
     }
 
+    /// Resolve a contribution row with checked offsets before consuming its source evidence.
     fn checked_facet_contributions(&self, facet: usize) -> HypermeshResult<&[FacetContribution]> {
         checked_contribution_row(&self.contribution_offsets, &self.contributions, facet)
     }
 
+    /// Return the winding jump of a valid fixture facet in operand order.
     #[cfg(test)]
     fn facet_transition(&self, facet: usize) -> &[i32] {
         let start = facet * self.operand_count;
         &self.transitions[start..start + self.operand_count]
     }
 
+    /// Borrow the absolute winding row of a cell indexed by this complex.
     fn cell_winding(&self, cell: u32) -> &[i32] {
         let start = cell as usize * self.operand_count;
         &self.cell_windings[start..start + self.operand_count]
     }
 
+    /// Compare the front and back winding truth to orient or omit this facet.
     fn facet_classification(&self, facet: usize, operation: crate::winding::BooleanOp) -> i8 {
         let cells = self.facets[facet].cells;
         crate::winding::classify_polygon_output(
@@ -625,6 +656,9 @@ impl SurfaceCellComplex {
         )
     }
 
+    /// Evaluate each instruction once per cell, then read each root on both sides of each facet.
+    /// Evaluate the exterior at zero winding. Program, matrix size and reservation failures
+    /// propagate before a selection is returned.
     fn classify_expressions(
         &self,
         nodes: &[CellTruthNode],
@@ -636,19 +670,9 @@ impl SurfaceCellComplex {
                 operation: "surface cell expression truth table",
             },
         )?;
-        let mut root_truth = Vec::new();
-        root_truth
-            .try_reserve_exact(truth_len)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface cell expression truth table",
-            })?;
+        let mut root_truth = reserved(truth_len, "surface cell expression truth table")?;
         root_truth.resize(truth_len, 0_u8);
-        let mut node_truth = Vec::new();
-        node_truth.try_reserve_exact(nodes.len()).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "surface cell expression node state",
-            }
-        })?;
+        let mut node_truth = reserved(nodes.len(), "surface cell expression node state")?;
         node_truth.resize(nodes.len(), 0_u8);
         for cell in 0..self.cell_count {
             let winding = self.cell_winding(cell);
@@ -666,12 +690,10 @@ impl SurfaceCellComplex {
                 .ok_or(HypermeshError::CapacityOverflow {
                     operation: "surface facet expression classifications",
                 })?;
-        let mut classifications = Vec::new();
-        classifications
-            .try_reserve_exact(classification_len)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface facet expression classifications",
-            })?;
+        let mut classifications = reserved(
+            classification_len,
+            "surface facet expression classifications",
+        )?;
         for expression in 0..roots.len() {
             for facet in &self.facets {
                 let front = root_truth[facet.cells[FRONT] as usize * roots.len() + expression] != 0;
@@ -683,20 +705,10 @@ impl SurfaceCellComplex {
                 });
             }
         }
-        let mut zero_winding = Vec::new();
-        zero_winding
-            .try_reserve_exact(self.operand_count)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface exterior winding state",
-            })?;
+        let mut zero_winding = reserved(self.operand_count, "surface exterior winding state")?;
         zero_winding.resize(self.operand_count, 0_i32);
         evaluate_cell_truth_nodes(nodes, &zero_winding, &mut node_truth);
-        let mut exterior_inside = Vec::new();
-        exterior_inside
-            .try_reserve_exact(roots.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface output exterior classifications",
-            })?;
+        let mut exterior_inside = reserved(roots.len(), "surface output exterior classifications")?;
         exterior_inside.extend(roots.iter().map(|root| node_truth[*root as usize] != 0));
         Ok(ExpressionClassifications {
             expression_count: roots.len(),
@@ -707,6 +719,8 @@ impl SurfaceCellComplex {
     }
 }
 
+/// Evaluate validated instructions in dependency order into a reusable byte per node.
+/// Operand membership means nonzero winding. Built-in operations consume the whole winding row.
 fn evaluate_cell_truth_nodes(nodes: &[CellTruthNode], winding: &[i32], truth: &mut [u8]) {
     for (node, instruction) in nodes.iter().enumerate() {
         truth[node] = match *instruction {
@@ -722,6 +736,8 @@ fn evaluate_cell_truth_nodes(nodes: &[CellTruthNode], winding: &[i32], truth: &m
     }
 }
 
+/// Require an operand and a root, in-range indices and strictly earlier dependencies.
+/// Unused instructions are also validated. Repeated roots are valid.
 fn validate_cell_truth_program(
     nodes: &[CellTruthNode],
     roots: &[u32],
@@ -4500,12 +4516,18 @@ fn sorted_edge(mut edge: [u32; 2]) -> [u32; 2] {
     edge
 }
 
+/// One corefinement and radial cell complex shared by all output roots.
 pub(crate) struct ExactSurfaceArrangement {
+    /// Shared exact points and per-face triangle storage.
     corefinement: SurfaceCorefinement,
+    /// Facet incidences and winding rows used for boundary selection.
     cells: SurfaceCellComplex,
+    /// Source support relations available for reduction and certified reuse.
     planes: SourcePlaneClasses,
 }
 
+/// Intersect candidate source faces, subdivide constraints, then assemble the radial cells.
+/// The same decision context carries all consumed predicate qualifications.
 pub(crate) fn build_surface_arrangement(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -4578,12 +4600,8 @@ impl ExactSurfaceArrangement {
     ) -> HypermeshResult<BooleanMeshBatch> {
         match program {
             BooleanProgram::Operation(operation) => {
-                let mut classifications = Vec::new();
-                classifications
-                    .try_reserve_exact(self.cells.facets.len())
-                    .map_err(|_| HypermeshError::CapacityOverflow {
-                        operation: "surface output classifications",
-                    })?;
+                let mut classifications =
+                    reserved(self.cells.facets.len(), "surface output classifications")?;
                 classifications.extend(
                     (0..self.cells.facets.len())
                         .map(|facet| self.cells.facet_classification(facet, operation)),
@@ -4606,6 +4624,7 @@ impl ExactSurfaceArrangement {
         }
     }
 
+    /// Test the single-operation classification against the shared program entry point.
     #[cfg(test)]
     fn materialize_operation(
         &self,
@@ -4613,12 +4632,8 @@ impl ExactSurfaceArrangement {
         polygons: &[ConvexPolygon],
         operation: crate::winding::BooleanOp,
     ) -> HypermeshResult<BooleanMeshBatch> {
-        let mut classifications = Vec::new();
-        classifications
-            .try_reserve_exact(self.cells.facets.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface output classifications",
-            })?;
+        let mut classifications =
+            reserved(self.cells.facets.len(), "surface output classifications")?;
         classifications.extend(
             (0..self.cells.facets.len())
                 .map(|facet| self.cells.facet_classification(facet, operation)),
@@ -4626,6 +4641,7 @@ impl ExactSurfaceArrangement {
         self.materialize_classifications(decisions, polygons, &classifications)
     }
 
+    /// Materialize a fixture row with a bounded exterior, including deliberately malformed rows.
     #[cfg(test)]
     fn materialize_classifications(
         &self,
@@ -4645,6 +4661,7 @@ impl ExactSurfaceArrangement {
         )
     }
 
+    /// Check the facet stride before materializing the root-major selections and their exterior flags.
     fn materialize_expression_classifications(
         &self,
         decisions: &DecisionContext,
@@ -4669,6 +4686,9 @@ impl ExactSurfaceArrangement {
     }
 }
 
+/// Certify and reduce each oriented selection, then compact the vertices used by any result.
+/// Carry an oriented source for each triangle and each root’s exterior truth. Retain plane
+/// classes only for a certified operation. The batch is published after all roots finish.
 fn materialize_surface_outputs(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -4694,18 +4714,9 @@ fn materialize_surface_outputs(
             reason: "surface output exterior classifications have invalid dimensions",
         });
     }
-    let mut used = Vec::new();
-    used.try_reserve_exact(surface.points.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface output used points",
-        })?;
+    let mut used = reserved(surface.points.len(), "surface output used points")?;
     used.resize(surface.points.len(), false);
-    let mut selected = Vec::new();
-    selected
-        .try_reserve_exact(expression_count)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface outputs",
-        })?;
+    let mut selected = reserved(expression_count, "surface outputs")?;
     for expression in 0..expression_count {
         let start = expression * cells.facets.len();
         let row = &classifications[start..start + cells.facets.len()];
@@ -4719,12 +4730,7 @@ fn materialize_surface_outputs(
             triangle_count += usize::from(classification != 0);
         }
         certify_selected_surface_output(decisions, surface, cells, row)?;
-        let mut facets = Vec::new();
-        facets
-            .try_reserve_exact(triangle_count)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface output triangles",
-            })?;
+        let mut facets = reserved(triangle_count, "surface output triangles")?;
         for (facet_index, (facet, &classification)) in cells.facets.iter().zip(row).enumerate() {
             if classification == 0 {
                 continue;
@@ -4782,18 +4788,8 @@ fn materialize_surface_outputs(
     }
 
     let vertex_count = used.iter().filter(|is_used| **is_used).count();
-    let mut vertices = Vec::new();
-    vertices
-        .try_reserve_exact(vertex_count)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface output vertices",
-        })?;
-    let mut remap = Vec::new();
-    remap.try_reserve_exact(surface.points.len()).map_err(|_| {
-        HypermeshError::CapacityOverflow {
-            operation: "surface output vertex remap",
-        }
-    })?;
+    let mut vertices = reserved(vertex_count, "surface output vertices")?;
+    let mut remap = reserved(surface.points.len(), "surface output vertex remap")?;
     remap.resize(surface.points.len(), u32::MAX);
     for (point, (source, is_used)) in surface.points.iter().zip(&used).enumerate() {
         if !is_used {
@@ -4807,31 +4803,11 @@ fn materialize_surface_outputs(
     // Retained plane classes are strict facts. Record them only when no
     // decision of this operation consumed the approximate terminal.
     let retain_planes = decisions.certainty() == MeshCertainty::Certified;
-    let mut outputs = Vec::new();
-    outputs
-        .try_reserve_exact(expression_count)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface outputs",
-        })?;
-    let mut plane_classes = Vec::new();
-    plane_classes
-        .try_reserve_exact(expression_count)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface outputs",
-        })?;
+    let mut outputs = reserved(expression_count, "surface outputs")?;
+    let mut plane_classes = reserved(expression_count, "surface outputs")?;
     for (facets, &exterior_inside) in selected.iter().zip(exterior_inside) {
-        let mut triangles = Vec::new();
-        triangles.try_reserve_exact(facets.len()).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "surface output triangles",
-            }
-        })?;
-        let mut sources = Vec::new();
-        sources
-            .try_reserve_exact(facets.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface output provenance",
-            })?;
+        let mut triangles = reserved(facets.len(), "surface output triangles")?;
+        let mut sources = reserved(facets.len(), "surface output provenance")?;
         for facet in facets {
             let triangle = facet.vertices.map(|point| {
                 remap
@@ -4867,6 +4843,9 @@ fn materialize_surface_outputs(
     ))
 }
 
+/// Check facet signs, geometric nondegeneracy, unique vertex triples and directed edge balance.
+/// A balanced edge may have more than two uses. The empty selection passes. Required signs
+/// use the caller’s policy, and checked table reservations preserve their native causes.
 fn certify_selected_surface_output(
     decisions: &DecisionContext,
     surface: &SurfaceCorefinement,
@@ -4892,11 +4871,11 @@ fn certify_selected_surface_output(
             })?;
     }
     let mut triangles = StorageHashMap::<[u32; 3], ()>::default();
-    triangles
-        .try_reserve(selected_count)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface output triangle certificate",
-        })?;
+    reserve_entries(
+        &mut triangles,
+        selected_count,
+        "surface output triangle certificate",
+    )?;
     let expected_edges = selected_count
         .checked_add(selected_count / 2)
         .and_then(|edges| edges.checked_add(selected_count & 1))
@@ -4904,11 +4883,11 @@ fn certify_selected_surface_output(
             operation: "surface output edge certificate",
         })?;
     let mut edges = StorageHashMap::<[u32; 2], [u32; 2]>::default();
-    edges
-        .try_reserve(expected_edges)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface output edge certificate",
-        })?;
+    reserve_entries(
+        &mut edges,
+        expected_edges,
+        "surface output edge certificate",
+    )?;
     for (facet, &classification) in cells.facets.iter().zip(classifications) {
         if classification == 0 {
             continue;
@@ -4950,11 +4929,7 @@ fn certify_selected_surface_output(
         ] {
             let canonical = sorted_edge(edge);
             if edges.len() == edges.capacity() && !edges.contains_key(&canonical) {
-                edges
-                    .try_reserve(1)
-                    .map_err(|_| HypermeshError::CapacityOverflow {
-                        operation: "surface output edge certificate",
-                    })?;
+                reserve_entries(&mut edges, 1, "surface output edge certificate")?;
             }
             let uses = edges.entry(canonical).or_default();
             let direction = usize::from(edge != canonical);
@@ -5312,6 +5287,7 @@ mod tests {
         assert_eq!(decisions.certainty(), MeshCertainty::Certified);
     }
 
+    /// Build four outward oriented faces with one nonzero operand winding at the given offset.
     fn tetrahedron(
         origin: [i64; 3],
         extent: i64,
@@ -5532,6 +5508,7 @@ mod tests {
         !edge_uses.is_empty() && edge_uses.values().all(|uses| uses[0] == uses[1])
     }
 
+    /// Check a bounded selection's row counts, referenced vertices, source names and edge balance.
     fn assert_materialized_output(
         _decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
@@ -5559,6 +5536,7 @@ mod tests {
         assert!(evidence.has_no_boundary());
     }
 
+    /// Check one root against the shared vertex bounds and expected number of selected facets.
     fn assert_materialized_batch_output(
         _decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
@@ -5584,6 +5562,8 @@ mod tests {
         assert!(crate::output::boolean_mesh_closure_evidence(output).has_no_boundary());
     }
 
+    /// Sum signed origin-based determinants over oriented triangles. A closed tetrahedron with
+    /// positive axis intercepts a, b, c contributes their product in outward orientation.
     fn signed_six_volume(vertices: &[Point3], output: &BooleanMeshResult) -> Real {
         let mut volume = Real::zero();
         for triangle in &output.triangles {
@@ -5626,6 +5606,98 @@ mod tests {
         }
     }
 
+    /// Each cell-truth and initial selection reservation must preserve its native
+    /// error. Retry on the same tetrahedron and distinguish the solid, exterior
+    /// complement and empty roots by orientation, membership and provenance.
+    #[test]
+    fn refused_boolean_output_tables_preserve_the_cause_and_retry() {
+        use crate::test_allocation::refuse;
+        use crate::test_support::assert_refusal;
+        use crate::winding::BooleanOp;
+        let context = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let decisions = DecisionContext::new(&context);
+        let polygons = tetrahedron([0, 0, 0], 2, 0, 0, 0, 0, 1);
+        let arrangement = arrange_surface(&decisions, &polygons).unwrap();
+        let nodes = [
+            CellTruthNode::Operand(0),
+            CellTruthNode::Not(0),
+            CellTruthNode::False,
+        ];
+        let roots = [0, 1, 2];
+        for (skip, stage) in [
+            "surface cell expression truth table",
+            "surface cell expression node state",
+            "surface facet expression classifications",
+            "surface exterior winding state",
+            "surface output exterior classifications",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = refuse(None, skip, || {
+                arrangement.cells.classify_expressions(&nodes, &roots)
+            });
+            assert_refusal(result, stage);
+        }
+        for (skip, stage) in [
+            "surface output classifications",
+            "surface output used points",
+            "surface outputs",
+            "surface output triangle certificate",
+            "surface output edge certificate",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = refuse(None, skip, || {
+                arrangement.materialize_program(
+                    &decisions,
+                    &polygons,
+                    BooleanProgram::Operation(BooleanOp::Union),
+                )
+            });
+            assert_refusal(result, stage);
+        }
+        let batch = arrangement
+            .materialize_program(
+                &decisions,
+                &polygons,
+                BooleanProgram::Expressions {
+                    nodes: &nodes,
+                    roots: &roots,
+                },
+            )
+            .unwrap();
+        assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        assert_eq!(batch.vertices.len(), 4);
+        assert_eq!(batch.results.len(), 3);
+        for (result, exterior, six_volume) in
+            [(&batch.results[0], false, 8), (&batch.results[1], true, -8)]
+        {
+            assert_eq!(result.exterior_inside, exterior);
+            assert_eq!(
+                signed_six_volume(&batch.vertices, result),
+                Real::from(six_volume)
+            );
+            assert_eq!(result.triangles.len(), 4);
+            assert!(crate::boolean_mesh_closure_evidence(result).is_closed());
+            let source_faces = result
+                .sources
+                .iter()
+                .map(|source| {
+                    assert_eq!(
+                        (source.mesh, source.orientation),
+                        (0, if exterior { -1 } else { 1 })
+                    );
+                    source.triangle
+                })
+                .collect::<BTreeSet<_>>();
+            assert_eq!(source_faces, BTreeSet::from([0, 1, 2, 3]));
+        }
+        assert_eq!(batch.results[2], BooleanMeshResult::default());
+    }
+
+    /// Compare single-row and program materialization on intersecting tetrahedra under both policies.
     #[test]
     fn one_arrangement_materializes_every_builtin_operation_deterministically() {
         let mut polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 2);
@@ -5671,6 +5743,7 @@ mod tests {
         }
     }
 
+    /// Accept disjoint intersection and contact unions with balanced non-manifold edges.
     #[test]
     fn direct_materialization_accepts_empty_and_balanced_nonmanifold_outputs() {
         for policy in [
@@ -5715,6 +5788,7 @@ mod tests {
         }
     }
 
+    /// Corrupt classification dimensions, signs, incidences and selected geometry independently.
     #[test]
     fn direct_materialization_rejects_every_malformed_output_path() {
         let polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 1);
@@ -5739,6 +5813,18 @@ mod tests {
                 reason: "surface output classification matrix has invalid dimensions"
             })
         ));
+        let impossible = ExpressionClassifications {
+            expression_count: usize::MAX,
+            facet_count: arrangement.cells.facets.len(),
+            classifications: Vec::new(),
+            exterior_inside: Vec::new(),
+        };
+        assert_eq!(
+            arrangement.materialize_expression_classifications(&decisions, &polygons, &impossible),
+            Err(HypermeshError::CapacityOverflow {
+                operation: "surface output classification matrix",
+            })
+        );
         let malformed_matrix = ExpressionClassifications {
             expression_count: 2,
             facet_count: arrangement.cells.facets.len(),

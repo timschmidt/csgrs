@@ -1,10 +1,9 @@
-//! Boolean outputs keep only the vertices their exact set needs.
+//! Exact boundary reduction on box, prism and tetrahedron fixtures.
 //!
-//! Every requested boundary merges facets that lie in one plane class and
-//! removes vertices interior to one class or on a straight crease between two
-//! classes. Corners, crease ends and non-manifold contacts stay. These tests
-//! check each case against independently derived exact sizes, the exact
-//! enclosed volume, closure and orientation.
+//! Check removable planar vertices and straight crease subdivisions alongside
+//! retained contacts. Successive Booleans exercise retained support planes,
+//! expression depth and deterministic oriented triangle rows. Each fixture
+//! checks the invariants available for its own geometry.
 
 use std::collections::BTreeSet;
 
@@ -15,16 +14,20 @@ use hypermesh::{
 };
 use hyperreal::Rational;
 
+/// Require certified mesh decisions throughout these reduction fixtures.
 const STRICT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
 
+/// Build a rational coordinate from integers with a nonzero denominator.
 fn q(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Embed an integer as an exact real coordinate.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Two outward triangles per face, indexed in the cyclic corner order of each z layer.
 const BOX_TRIANGLES: [[usize; 3]; 12] = [
     [4, 5, 6],
     [4, 6, 7],
@@ -40,6 +43,7 @@ const BOX_TRIANGLES: [[usize; 3]; 12] = [
     [0, 5, 4],
 ];
 
+/// Enumerate the lower ring then the upper ring, starting each at minimum x and y.
 fn box_corners(min: &[Real; 3], max: &[Real; 3]) -> Vec<Point3> {
     (0..8)
         .map(|corner: usize| {
@@ -59,6 +63,7 @@ fn box_corners(min: &[Real; 3], max: &[Real; 3]) -> Vec<Point3> {
         .collect()
 }
 
+/// Build a mesh from the supplied exact positions and oriented triangle indices.
 fn mesh(positions: Vec<Point3>, triangles: &[[usize; 3]]) -> TriangleMesh {
     TriangleMesh::new(
         positions,
@@ -69,14 +74,17 @@ fn mesh(positions: Vec<Point3>, triangles: &[[usize; 3]]) -> TriangleMesh {
     )
 }
 
+/// Triangulate the six faces of a box with ordered exact coordinate limits.
 fn exact_box(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
     mesh(box_corners(&min, &max), &BOX_TRIANGLES)
 }
 
+/// Construct an axis-aligned fixture from integer lower and upper corners.
 fn integer_box(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
     exact_box(min.map(r), max.map(r))
 }
 
+/// Evaluate the program on borrowed mesh views and require a certified receipt.
 fn batch(meshes: &[&TriangleMesh], program: BooleanProgram<'_>) -> BooleanMeshBatch {
     let views = meshes.iter().map(|mesh| mesh.as_ref()).collect::<Vec<_>>();
     let outcome = hypermesh::boolean(&STRICT, &views, program).unwrap();
@@ -84,6 +92,7 @@ fn batch(meshes: &[&TriangleMesh], program: BooleanProgram<'_>) -> BooleanMeshBa
     outcome.value
 }
 
+/// Materialize the single bounded result of a binary operation for the next cut.
 fn operation(left: &TriangleMesh, right: &TriangleMesh, op: BooleanOp) -> TriangleMesh {
     batch(&[left, right], BooleanProgram::Operation(op))
         .into_triangle_meshes()
@@ -119,10 +128,12 @@ fn six_volume(mesh: &TriangleMesh) -> Rational {
     volume.exact_rational().expect("rational fixture volume")
 }
 
+/// Build an integer-valued rational for exact volume and incidence expectations.
 fn rational(value: i64) -> Rational {
     Rational::new(value)
 }
 
+/// Copy fixture indices into the closure-check carrier with placeholder provenance.
 fn as_result(mesh: &TriangleMesh) -> BooleanMeshResult {
     BooleanMeshResult {
         triangles: mesh
@@ -178,12 +189,14 @@ fn rows(mesh: &TriangleMesh) -> BTreeSet<[[String; 3]; 3]> {
         .collect()
 }
 
+/// Look for a fixture position whose three Real values match structurally.
 fn has_point(mesh: &TriangleMesh, [x, y, z]: [Real; 3]) -> bool {
     mesh.positions
         .iter()
         .any(|point| point.x == x && point.y == y && point.z == z)
 }
 
+/// The top fan of a box reduces to two triangles and drops its center.
 #[test]
 fn a_vertex_interior_to_one_plane_is_removed() {
     // The top face of [0, 4] x [0, 4] x [0, 2] is a fan around its centre.
@@ -196,6 +209,7 @@ fn a_vertex_interior_to_one_plane_is_removed() {
     assert!(!has_point(&output, [2, 2, 2].map(r)));
 }
 
+/// A midpoint shared by the front and top subdivisions disappears in the regularized box.
 #[test]
 fn a_vertex_on_a_straight_crease_between_two_planes_is_removed() {
     // The midpoint (2, 0, 2) of the top front edge splits both faces.
@@ -215,6 +229,7 @@ fn a_vertex_on_a_straight_crease_between_two_planes_is_removed() {
     assert!(!has_point(&output, [2, 0, 2].map(r)));
 }
 
+/// Check the outer and inner corners, boundary size and exact volume of a rectangular through-hole.
 #[test]
 fn a_through_hole_keeps_only_its_corners() {
     // The hole crosses the diagonal of the block's top and bottom faces, so
@@ -228,6 +243,15 @@ fn a_through_hole_keeps_only_its_corners() {
     // Eight block and eight hole corners; the top and bottom are squares
     // with one hole (8 triangles each), plus four sides and four walls.
     assert_closed_solid(&output, 32, 16, rational(8 * 8 * 4 - 2 * 4 * 4));
+    for (xs, ys) in [([0, 8], [0, 8]), ([3, 5], [2, 6])] {
+        for x in xs {
+            for y in ys {
+                for z in [0, 4] {
+                    assert!(has_point(&output, [x, y, z].map(r)));
+                }
+            }
+        }
+    }
     for point in output.positions.iter() {
         let corner = |value: &Real, values: [i64; 4]| values.iter().any(|&v| *value == r(v));
         assert!(corner(&point.x, [0, 8, 3, 5]), "{point:?}");
@@ -236,6 +260,7 @@ fn a_through_hole_keeps_only_its_corners() {
     }
 }
 
+/// Two adjacent cubes reduce to the eight corners and twelve triangles of their union.
 #[test]
 fn coplanar_neighbours_from_different_operands_merge() {
     let output = operation(
@@ -246,6 +271,7 @@ fn coplanar_neighbours_from_different_operands_merge() {
     assert_closed_solid(&output, 12, 8, rational(16));
 }
 
+/// Each disjoint rational through-hole adds eight vertices and twenty triangles.
 #[test]
 fn successive_holes_stay_minimal() {
     // As in the successive-operations corpus: square holes at non-dyadic
@@ -265,6 +291,7 @@ fn successive_holes_stay_minimal() {
     }
 }
 
+/// Reapplying either cutter to crossed axial tunnels preserves the oriented rational triangles.
 #[test]
 fn repeating_a_cut_that_leaves_the_set_unchanged_is_a_fixed_point() {
     let block = integer_box([0, 0, 0], [12, 12, 12]);
@@ -289,6 +316,7 @@ fn repeating_a_cut_that_leaves_the_set_unchanged_is_a_fixed_point() {
     }
 }
 
+/// The shared edge of two boxes stays balanced with both contact endpoints present.
 #[test]
 fn touching_contacts_and_non_manifold_edges_keep_their_vertices() {
     // The boxes share the edge segment x = y = 2, 1 <= z <= 2. Its endpoints
@@ -321,6 +349,7 @@ fn touching_contacts_and_non_manifold_edges_keep_their_vertices() {
     assert_eq!((result.triangles.len(), mesh.positions.len()), (28, 16));
 }
 
+/// The complement of a drilled solid uses the same reduced triangles with reversed winding.
 #[test]
 fn complement_and_operand_rows_reduce_identically() {
     // The complement selects the same boundary with reversed orientation.
@@ -396,6 +425,7 @@ fn hexagonal_drill(cx: i64, cy: i64) -> TriangleMesh {
     mesh(positions, &triangles)
 }
 
+/// Compare cold and warm hexagonal cuts row for row, including exact positions and closure.
 #[test]
 fn symbolic_reduction_is_independent_of_cached_approximations() {
     // The block's top diagonal crosses the hole, so reduction triangulates
@@ -424,6 +454,61 @@ fn symbolic_reduction_is_independent_of_cached_approximations() {
     assert_eq!((first.triangles.len(), first.positions.len()), (40, 20));
 }
 
+/// Recutting a hexagonal hole preserves every oriented triangle, even if
+/// compaction assigns different indices to the twenty exact corners.
+#[test]
+fn repeated_symbolic_cut_preserves_the_oriented_boundary() {
+    let block = integer_box([0, 0, 0], [8, 8, 4]);
+    let drill = hexagonal_drill(3, 4);
+    let mut corners = block.positions.to_vec();
+    for z in [0, 4] {
+        corners.extend(
+            drill.positions[..6]
+                .iter()
+                .map(|p| Point3::new(p.x.clone(), p.y.clone(), r(z))),
+        );
+    }
+    let oriented_rows = |mesh: &TriangleMesh| {
+        let ids: Vec<_> = mesh
+            .positions
+            .iter()
+            .map(|p| {
+                corners
+                    .iter()
+                    .position(|q| {
+                        [(&p.x, &q.x), (&p.y, &q.y), (&p.z, &q.z)].into_iter().all(
+                            |(left, right)| {
+                                hyperlimit::compare_reals(left, right, PredicatePolicy::STRICT)
+                                    .value()
+                                    == Some(std::cmp::Ordering::Equal)
+                            },
+                        )
+                    })
+                    .expect("expected an exact block or hole corner")
+            })
+            .collect();
+        assert_eq!(ids.len(), corners.len());
+        assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), corners.len());
+        assert_eq!(mesh.triangles.len(), 40);
+        let rows: BTreeSet<_> = mesh
+            .triangles
+            .iter()
+            .map(|triangle| {
+                let mut row = triangle.indices().map(|i| ids[i]);
+                let start = (0..3).min_by_key(|&i| row[i]).unwrap();
+                row.rotate_left(start);
+                row
+            })
+            .collect();
+        assert_eq!(rows.len(), 40);
+        rows
+    };
+    let first = operation(&block, &drill, BooleanOp::Difference);
+    let repeated = operation(&first, &drill, BooleanOp::Difference);
+    assert_eq!(oriented_rows(&first), oriented_rows(&repeated));
+}
+
+/// Measure the deepest coordinate expression, requiring every bounded DAG traversal to finish.
 fn max_coordinate_depth(mesh: &TriangleMesh) -> usize {
     mesh.positions
         .iter()
@@ -437,6 +522,7 @@ fn max_coordinate_depth(mesh: &TriangleMesh) -> usize {
         .unwrap_or(0)
 }
 
+/// Four separated tilted drills leave the maximum coordinate depth constant as hole count grows.
 #[test]
 fn tilted_symbolic_drills_keep_constant_coordinate_size() {
     // Hexagonal drills tilted about x by the rotation with cosine 12/13:
@@ -482,6 +568,7 @@ fn tilted_symbolic_drills_keep_constant_coordinate_size() {
     );
 }
 
+/// After the first overlap, five successive square cuts retain bounded, constant expression depth.
 #[test]
 fn overlapping_rotated_cuts_keep_constant_coordinate_depth() {
     // Square cutters rotated 30 degrees about z, each overlapping the last.
@@ -547,6 +634,7 @@ fn unshared_equal_coordinates(mesh: &TriangleMesh) -> usize {
     count
 }
 
+/// Repeated unions with translated golden-ratio corners leave no certified equal but structurally distinct pairs on any axis.
 #[test]
 fn equal_output_coordinates_share_one_expression() {
     // Translated copies of a tetrahedron with golden-ratio corners. The
@@ -590,6 +678,7 @@ fn strip_tetrahedron(dx: i64) -> TriangleMesh {
     )
 }
 
+/// Count triangles at the growing crease end when the previous union is the first operand.
 #[test]
 fn coplanar_union_strips_fan_from_their_oldest_end() {
     // Tetrahedra translated along the x axis by half their base. The union's
@@ -603,6 +692,7 @@ fn coplanar_union_strips_fan_from_their_oldest_end() {
     assert_strips_fan_from_their_oldest_end(false);
 }
 
+/// Repeat the bounded crease-incidence check with the new tetrahedron supplied first.
 #[test]
 fn coplanar_union_strips_fan_from_their_oldest_end_with_the_new_operand_first() {
     // The same unions with the new tetrahedron as the first operand. Its
@@ -613,6 +703,7 @@ fn coplanar_union_strips_fan_from_their_oldest_end_with_the_new_operand_first() 
     assert_strips_fan_from_their_oldest_end(true);
 }
 
+/// Check closure and the exact number of incident triangles on both coordinate planes after each of six unions.
 fn assert_strips_fan_from_their_oldest_end(new_operand_first: bool) {
     // With the new operand first, the earlier results' own rows still list
     // their newest geometry first, and first use is not an age within one
@@ -663,6 +754,7 @@ fn assert_strips_fan_from_their_oldest_end(new_operand_first: bool) {
     }
 }
 
+/// Check the claimed source plane and relative orientation of every reduced triangle of a drilled box.
 #[test]
 fn reduced_outputs_record_plane_provenance() {
     // Every output triangle names a source triangle in its own plane. The
@@ -675,9 +767,17 @@ fn reduced_outputs_record_plane_provenance() {
         BooleanProgram::Operation(BooleanOp::Difference),
     );
     let result = &output.results[0];
+    assert_eq!(result.triangles.len(), result.sources.len());
     for (triangle, source) in result.triangles.iter().zip(&result.sources) {
-        let source_mesh = if source.mesh == 0 { &block } else { &hole };
-        let local = source.triangle as usize - if source.mesh == 0 { 0 } else { 12 };
+        let (source_mesh, offset, orientation) = match source.mesh {
+            0 => (&block, 0, 1),
+            1 => (&hole, block.triangles.len(), -1),
+            other => panic!("unknown source mesh {other}"),
+        };
+        let local = usize::try_from(source.triangle)
+            .unwrap()
+            .checked_sub(offset)
+            .unwrap();
         let [a, b, c] = source_mesh.triangles[local]
             .indices()
             .map(|index| source_mesh.positions[index].clone());
@@ -692,7 +792,16 @@ fn reduced_outputs_record_plane_provenance() {
                 + &ab[2] * &(&ac[0] * &ap[1] - &ac[1] * &ap[0]);
             assert_eq!(determinant.exact_rational(), Some(rational(0)));
         }
-        assert!(matches!(source.orientation, -1 | 1));
+        assert_eq!(source.orientation, orientation);
+        let source_normal = (&b - &a).cross(&(&c - &a));
+        let [p, q, r] = triangle.map(|index| &output.vertices[index as usize]);
+        let output_normal = (q - p).cross(&(r - p));
+        let alignment = source_normal.dot(&output_normal).exact_rational().unwrap();
+        assert!(if orientation > 0 {
+            alignment.is_positive()
+        } else {
+            alignment.is_negative()
+        });
     }
     assert_eq!(result.triangles.len(), 32);
 }

@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Boolean output and retained support storage (2026-12-11)
+
+A valid-size reservation refused during Boolean truth evaluation, boundary
+certification or output assembly now retains its operation label and
+`TryReserveError` in `HypermeshError::ReservationFailed`. The same applies to
+the working tables for retained plane classes, crease partners, and bounded
+batch-to-mesh conversion. Through csgrs this has category
+`ValidationErrorKind::ResourceUnavailable`. Proven count and byte-layout
+overflows still return `CapacityOverflow`.
+
+The Boolean returns a batch after all requested roots finish. A caller can
+retry it on the same mesh views. `into_triangle_meshes` takes ownership of
+the batch, so retrying that conversion requires a retained clone or a fresh
+batch. The new diagnostics cover these working tables. Nested scalar
+allocations, planar reduction and final shared-buffer allocation have their
+own resource behavior.
+
 ## Polygon and overlay storage failures (2026-12-11)
 
 Callers of `clip_polygon`, `ConvexPolygon::vertices`, and Boolean operations

@@ -7,7 +7,7 @@ use hyperlattice::Point3;
 
 use crate::ConstructionEvidence;
 use crate::context::MeshCertainty;
-use crate::error::{HypermeshError, HypermeshResult};
+use crate::error::{HypermeshError, HypermeshResult, reserved};
 use crate::mesh::{Triangle, TriangleMesh};
 use crate::surface_reduction::RetainedPlaneClasses;
 
@@ -18,6 +18,10 @@ use crate::surface_reduction::RetainedPlaneClasses;
 /// output triangle can cover parts of several coplanar input triangles. It
 /// then names the least of them by `(mesh, triangle)`. An output triangle
 /// inside one input triangle names that triangle.
+///
+/// The derived ordering compares mesh, triangle, then signed orientation.
+/// The default row has zero in every field and serves as a placeholder.
+/// Arrangement output supplies a signed orientation.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TriangleSource {
     /// Source mesh index.
@@ -29,6 +33,8 @@ pub struct TriangleSource {
 }
 
 /// One boundary selected from a shared exact surface arrangement.
+/// Cloning copies both row tables. Equality also compares exterior truth.
+/// The default represents an empty bounded selection.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BooleanMeshResult {
     /// Compact indices into [`BooleanMeshBatch::vertices`].
@@ -45,7 +51,9 @@ pub struct BooleanMeshResult {
 /// Boolean boundaries materialized from one shared exact arrangement.
 ///
 /// Every result indexes the same compact vertex arena, so requesting several
-/// expressions does not duplicate exact coordinate storage.
+/// expressions does not duplicate exact coordinate storage. Cloning shares the
+/// vertex and result buffers and preserves their associated evidence. Equality
+/// compares those stored rows independently of the evidence.
 #[derive(Clone, Debug)]
 pub struct BooleanMeshBatch {
     /// Exact vertices used by at least one requested result. Use `Arc::make_mut`
@@ -227,6 +235,10 @@ impl BooleanMeshBatch {
     /// Construction qualifications survive this conversion, including empty
     /// rows. Per-triangle source mappings remain available only on the batch;
     /// this summary is not a replacement for those mappings.
+    ///
+    /// After checking carrier dimensions, indices and exterior flags, reserve the
+    /// mesh rows and each nonempty row's triangle indices. A valid-size reservation
+    /// that fails preserves the collection error in [`HypermeshError::ReservationFailed`].
     pub fn into_triangle_meshes(self) -> HypermeshResult<Vec<TriangleMesh>> {
         self.validate()?;
         for (output, result) in self.results.iter().enumerate() {
@@ -239,12 +251,7 @@ impl BooleanMeshBatch {
         let embedded_complex = self.embedded_complex.filter(|_| self.buffers_unchanged());
         let plane_classes = self.plane_classes;
         let positions = self.vertices;
-        let mut meshes = Vec::new();
-        meshes.try_reserve_exact(self.results.len()).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "Boolean triangle mesh results",
-            }
-        })?;
+        let mut meshes = reserved(self.results.len(), "Boolean triangle mesh results")?;
         for (index, result) in self.results.iter().enumerate() {
             if result.triangles.is_empty() {
                 meshes.push(TriangleMesh::from_construction(
@@ -254,12 +261,7 @@ impl BooleanMeshBatch {
                 ));
                 continue;
             }
-            let mut triangles = Vec::new();
-            triangles
-                .try_reserve_exact(result.triangles.len())
-                .map_err(|_| HypermeshError::CapacityOverflow {
-                    operation: "Boolean triangle mesh indices",
-                })?;
+            let mut triangles = reserved(result.triangles.len(), "Boolean triangle mesh indices")?;
             triangles.extend(
                 result
                     .triangles
@@ -285,6 +287,7 @@ impl BooleanMeshBatch {
 }
 
 /// Exact topological closure summary for one Boolean result.
+/// The default starts each count at zero. Equality compares all counts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BooleanMeshClosureEvidence {
     /// Number of undirected edges used by exactly one triangle.
@@ -316,9 +319,11 @@ impl BooleanMeshClosureEvidence {
     }
 }
 
-/// Computes allocation-free-in-the-result closure evidence from compact exact
-/// topology. The arrangement materializer performs the stronger predicate-
-/// bearing nondegeneracy certificate before constructing this carrier.
+/// Count edge incidences and repeated unoriented index triples. A triangle
+/// with a repeated index contributes only to the degeneracy count. Each other
+/// triangle, including a duplicate, contributes its three directed edge uses.
+/// Temporary ordered tables grow with the unique edges and triangle triples.
+/// The arrangement materializer also checks geometric nondegeneracy.
 pub fn boolean_mesh_closure_evidence(result: &BooleanMeshResult) -> BooleanMeshClosureEvidence {
     let mut evidence = BooleanMeshClosureEvidence::default();
     let mut edge_uses = BTreeMap::<[u32; 2], [usize; 2]>::new();

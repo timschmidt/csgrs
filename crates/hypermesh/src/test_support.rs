@@ -1,12 +1,28 @@
-//! Test fixtures that consume successful geometry under the 512-bit terminal policy.
+//! Test assertions for storage failures and fixtures for the 512-bit terminal policy.
 //! Call the production entry points directly when a test needs a certainty receipt.
 
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
-use crate::error::HypermeshResult;
+use crate::error::{HypermeshError, HypermeshResult};
 use crate::geometry::{Classification, Plane};
 use crate::mesh::{PolygonSoup, TriangleMeshRef};
 use crate::polygon::ConvexPolygon;
 use crate::{Point3, PredicatePolicy};
+
+/// A native refusal must be distinguishable from geometric and count failures.
+pub(crate) fn assert_refusal<T>(result: HypermeshResult<T>, expected: &str) {
+    let Err(error) = result else {
+        panic!("expected refusal at {expected}")
+    };
+    assert!(
+        matches!(&error, HypermeshError::ReservationFailed { operation, .. } if *operation == expected),
+        "{error}"
+    );
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .is::<std::collections::TryReserveError>()
+    );
+}
 
 /// Shared policy for geometry-only approximate-policy fixtures.
 pub(crate) const APPROXIMATE_CONTEXT: MeshContext =
