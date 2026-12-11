@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Affine transforms of selected chord endpoints (2026-12-10)
+
+A diagonal affine map can keep a projected Bézier coordinate when Hypersolve
+accepts its transformed root. If transformed bounds cannot be validated, the
+chord can retain the exact numerators, shared denominator and selected source
+parameter. Earlier versions could expose a rejected diagnostic root as a
+completed coordinate. Successful affine steps now preserve the original
+projection report alongside the current numerator and selected value.
+
+The Hypercurve split benchmark row `bezier_split_linear_algebraic_promotion_cubic`
+is now `bezier_split_linear_algebraic_source_range_cubic`. Passing the selected
+root of 2t−1 produces two source ranges in the cubic's parameter chart. Passing
+the exact scalar 1/2 exercises native subdivision. The benchmark checks the
+output family, charts and common endpoint before timing each cut.
+
 ## Retained traversal with deferred endpoint positions (2026-12-10)
 
 A labelled Bézier endpoint can now join an unlabelled endpoint through its

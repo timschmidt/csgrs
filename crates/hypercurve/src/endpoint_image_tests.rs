@@ -1,3 +1,7 @@
+//! Check affine points and derivatives at selected Bézier parameters through
+//! direct evaluation, retained endpoints and chord transforms. The expected
+//! coordinates come from the source polynomials and rational functions.
+
 use crate::{
     BezierAlgebraicImageStatus, BezierAlgebraicParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Classification, CurveContext, Point2, QuadraticBezier2,
@@ -5,12 +9,14 @@ use crate::{
 };
 use crate::{CubicBezier2, RationalBezier2};
 
+/// Use strict predicates to construct the shared parameter fixtures.
 fn policy() -> CurveContext {
     CurveContext::STRICT
 }
 
 use crate::test_support::{decided, decided_ok};
 
+/// Construct the ordered isolator under the fixture policy and require a decided result.
 fn interval(start: Real, end: Real) -> BezierParameterInterval {
     decided_ok(BezierParameterInterval::try_new_with_policy(
         start,
@@ -19,6 +25,7 @@ fn interval(start: Real, end: Real) -> BezierParameterInterval {
     ))
 }
 
+/// Select the unique source root in the supplied interval before requesting an endpoint image.
 fn isolate(
     polynomial: BezierParameterPolynomial,
     interval: BezierParameterInterval,
@@ -29,10 +36,12 @@ fn isolate(
     )
 }
 
+/// Construct a Cartesian control or expected point from exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     pt!(x, y)
 }
 
+/// Build a parameter polynomial from constant through leading power.
 fn polynomial(coefficients: Vec<Real>) -> BezierParameterPolynomial {
     decided(
         BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, &policy())
@@ -40,18 +49,23 @@ fn polynomial(coefficients: Vec<Real>) -> BezierParameterPolynomial {
     )
 }
 
+/// Form an exact ratio for fixture controls, polynomial coefficients and isolating bounds.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Embed a fixture integer in the exact real domain.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Select the positive root of 2t²−1 in [1/2, 1].
 fn sqrt_half_parameter() -> BezierAlgebraicParameter2 {
     isolate(polynomial(vec![r(-1), r(0), r(2)]), interval(q(1, 2), r(1)))
 }
 
+/// Reject the double pole of the rational quadratic under both policies, then compare
+/// finite points on either side against exact Cartesian values.
 #[test]
 fn rational_point_images_require_finite_affine_coordinates() {
     use crate::{BezierAlgebraicEndpointImage2, CurvePoint2, UncertaintyReason};
@@ -115,6 +129,8 @@ fn rational_point_images_require_finite_affine_coordinates() {
     }
 }
 
+/// Compare quadratic and cubic point images at t=√(1/2) with their closed-form
+/// coordinates for both algebraic and π-valued controls. Require certified equality.
 #[test]
 fn polynomial_point_images_share_exact_replay_across_coefficient_domains() {
     use crate::{BezierAlgebraicEndpointImage2, CurveCertainty, CurvePoint2};
@@ -163,6 +179,8 @@ fn polynomial_point_images_share_exact_replay_across_coefficient_domains() {
     }
 }
 
+/// Check each available velocity, acceleration and third derivative against the
+/// differentiated polynomials at t=√(1/2), through both image constructors.
 #[test]
 fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
     use crate::BezierAlgebraicEndpointImage2;
@@ -256,6 +274,8 @@ fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
     }
 }
 
+/// Check an empty order-zero request at the pole, refusal for positive orders,
+/// and exact derivatives through order three on each side of the pole.
 #[test]
 fn rational_derivative_images_require_finite_affine_domain() {
     use crate::{BezierAlgebraicEndpointImage2, UncertaintyReason};
@@ -359,6 +379,99 @@ fn rational_derivative_images_require_finite_affine_domain() {
                     assert!(endpoint.is_exact());
                 }
             }
+        }
+    }
+}
+
+/// Translate tight radical bounds by √3 or π. Both the projected and the
+/// joint-expression paths must preserve the source chart and survive the inverse.
+#[test]
+fn translated_chord_replays_source_when_coordinate_isolation_declines() {
+    use crate::{BezierAlgebraicChord2, CurvePoint2, CurvePointData2};
+    use hypersolve::{AlgebraicRootAffineTransformStatus, transform_algebraic_root_affine};
+    use num::{BigInt, BigUint};
+
+    for (bits, offset) in [
+        (1200, Real::pi()),
+        (1200, r(3).sqrt().unwrap()),
+        (2048, r(3).sqrt().unwrap()),
+    ] {
+        let epsilon = Real::new(
+            hyperreal::Rational::from_bigint_fraction(BigInt::from(1), BigUint::from(1_u8) << bits)
+                .unwrap(),
+        );
+        let half = q(1, 2);
+        let parameter = isolate(
+            polynomial(vec![-&half, r(0), r(1)]),
+            interval(
+                (&half - &epsilon).sqrt().unwrap(),
+                (&half + &epsilon).sqrt().unwrap(),
+            ),
+        );
+        let curve = QuadraticBezier2::new(p(0, 0), Point2::new(half.clone(), r(0)), p(1, 0));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let image = decided_ok(curve.point_at_algebraic_parameter(&parameter, &policy));
+            let root = image.x().unwrap().representation().unwrap();
+            let report = transform_algebraic_root_affine(
+                root,
+                r(1),
+                offset.clone(),
+                policy.predicate_policy(),
+            );
+            let projected = report.status == AlgebraicRootAffineTransformStatus::Transformed;
+            let source = image.parameter().clone();
+            let endpoint = CurvePoint2::from(image);
+            let chord = decided_ok(BezierAlgebraicChord2::try_new(
+                p(0, 0).into(),
+                endpoint.clone(),
+                &policy,
+            ));
+            let translate = |chord: &BezierAlgebraicChord2, dx| {
+                decided_ok(chord.transform_affine(&r(1), &r(0), &r(0), &r(1), &dx, &r(0), &policy))
+            };
+            let moved = translate(&chord, offset.clone());
+            let CurvePointData2::Algebraic(image) = &moved.end().0 else {
+                panic!("expected a retained algebraic endpoint");
+            };
+            if projected {
+                assert!(
+                    image
+                        .x()
+                        .unwrap()
+                        .representation()
+                        .unwrap()
+                        .has_valid_local_evidence()
+                );
+            } else {
+                assert_eq!(
+                    image.status(),
+                    BezierAlgebraicImageStatus::RetainedRationalExpression
+                );
+            }
+            let (x, y, denominator) = image.retained_coordinate_polynomials().unwrap();
+            assert_eq!(&x[..2], &[offset.clone(), r(1)]);
+            assert!(
+                x[2..]
+                    .iter()
+                    .chain(y)
+                    .all(|coefficient| coefficient == &r(0))
+            );
+            assert_eq!(denominator[0], r(1));
+            assert!(
+                denominator[1..]
+                    .iter()
+                    .all(|coefficient| coefficient == &r(0))
+            );
+            assert_eq!(
+                image.parameter().polynomial_coefficients,
+                source.polynomial_coefficients
+            );
+            assert_eq!(image.parameter().interval, source.interval);
+            let restored = translate(&moved, -&offset);
+            assert_eq!(
+                restored.end().same_point(&endpoint, &policy),
+                Classification::Decided(true)
+            );
         }
     }
 }

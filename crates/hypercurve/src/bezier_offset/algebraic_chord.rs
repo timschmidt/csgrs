@@ -3206,6 +3206,11 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Apply the affine map to the endpoint's defining data. A projected Bézier
+    /// point can keep separate roots for a diagonal map, or keep both rational
+    /// numerators over the same selected parameter and denominator. A chord-pair
+    /// point transports its joint construction. Other retained families here need
+    /// a similarity, with a cache also required for a chord-parallel point.
     pub(super) fn affine_transformed_endpoint(
         endpoint: &CurvePoint2,
         m00: &Real,
@@ -3226,9 +3231,7 @@ impl BezierAlgebraicChord2 {
                 ))))
             }
             CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                // An axis-aligned map keeps a coordinate image's represented
-                // roots, so equality against other carriers' contacts stays
-                // decidable without the retained-expression fallback below.
+                // Try separate projections before rebuilding the joint rational map.
                 let structurally_zero =
                     |value: &Real| value.zero_status() == hyperreal::ZeroKnowledge::Zero;
                 if structurally_zero(m01)
@@ -3303,6 +3306,9 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Transport a certified cardinal chord direction through the linear part.
+    /// Return a reusable direction only when strict signs prove the image still
+    /// lies on one oriented coordinate axis.
     pub(super) fn affine_transformed_axis_direction(
         &self,
         m00: &Real,
@@ -3345,6 +3351,8 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Map an available unit tangent and renormalize it by its Euclidean length.
+    /// Propagate a failed norm or division. An absent tangent stays absent.
     pub(super) fn affine_transformed_unit_tangent(
         &self,
         m00: &Real,
@@ -3364,6 +3372,9 @@ impl BezierAlgebraicChord2 {
         ])))
     }
 
+    /// Transform the two endpoints of a root support. Reuse a transported
+    /// cardinal direction when available, otherwise recompute the parameter axis
+    /// and carry any transformed unit tangent. Clear the old contact evidence.
     pub(super) fn transform_affine_root(
         &self,
         m00: &Real,
@@ -3449,6 +3460,9 @@ impl BezierAlgebraicChord2 {
         self.transform_affine_with_similarity(m00, m01, m10, m11, tx, ty, None, None, policy)
     }
 
+    /// Check policy compatibility, then transport the root support and the retained
+    /// endpoints of a restriction. A supplied similarity and cache can reuse the
+    /// transformed support. Adjust the parameter-axis direction for reversed cuts.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn transform_affine_with_similarity(
         &self,

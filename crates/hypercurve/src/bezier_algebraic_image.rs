@@ -52,29 +52,52 @@ pub(crate) enum BezierAlgebraicImageStatus {
 /// One exact rational-function coordinate image at an algebraic parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicRationalCoordinateImage {
-    /// Numerator of the coordinate map in ascending powers of the selected parameter.
+    /// Original rational map, its domain evaluation and its selected coordinate.
+    projection: Arc<AlgebraicRootRationalImageReport>,
+    /// Current numerator and root after an accepted affine map of this coordinate.
+    affine: Option<Box<AffineCoordinateImage>>,
+}
+
+/// An affine image in the original parameter chart with its original denominator.
+#[derive(Clone, Debug, PartialEq)]
+struct AffineCoordinateImage {
+    /// Numerator of the composed rational map, in ascending powers of the source parameter.
     numerator_coefficients: Vec<Real>,
-    /// Authored denominator whose zeros restrict the coordinate's domain.
-    denominator_coefficients: Vec<Real>,
-    /// Projection report retaining the selected coordinate and its construction evidence.
-    evidence: AlgebraicRootRationalImageReport,
+    /// Selected output root from the successful affine construction.
+    representation: AlgebraicRootRepresentation,
 }
 
 impl BezierAlgebraicRationalCoordinateImage {
+    /// Keep a completed projection together with the exact coefficients used to build it.
+    fn from_projection(projection: AlgebraicRootRationalImageReport) -> Self {
+        debug_assert_eq!(
+            projection.status,
+            AlgebraicRootRationalImageStatus::Transformed
+        );
+        Self {
+            projection: Arc::new(projection),
+            affine: None,
+        }
+    }
+
     /// Returns numerator coefficients in ascending powers of the source
     /// Bezier parameter.
     pub fn numerator_coefficients(&self) -> &[Real] {
-        &self.numerator_coefficients
+        match &self.affine {
+            Some(image) => &image.numerator_coefficients,
+            None => &self.projection.numerator_coefficients,
+        }
     }
 
     /// Returns denominator coefficients in ascending powers of the source
     /// Bezier parameter.
     pub fn denominator_coefficients(&self) -> &[Real] {
-        &self.denominator_coefficients
+        &self.projection.denominator_coefficients
     }
 
     /// Returns the exact image `scale * value + offset` with its map and
-    /// represented root transformed together.
+    /// represented root transformed together. A rejected projection leaves the
+    /// caller free to retain the transformed map over the source parameter.
     fn affine_image(&self, scale: &Real, offset: &Real) -> Option<Self> {
         let representation = self.representation()?;
         let report = hypersolve::transform_algebraic_root_affine(
@@ -83,6 +106,9 @@ impl BezierAlgebraicRationalCoordinateImage {
             offset.clone(),
             hypersolve::PredicatePolicy::STRICT,
         );
+        if report.status != hypersolve::AlgebraicRootAffineTransformStatus::Transformed {
+            return None;
+        }
         let transformed = report.representation?;
         let scale_by = |coefficients: &[Real], factor: &Real| {
             coefficients
@@ -90,29 +116,29 @@ impl BezierAlgebraicRationalCoordinateImage {
                 .map(|value| value * factor)
                 .collect::<Vec<_>>()
         };
-        let mut numerator = scale_by(&self.numerator_coefficients, scale);
-        let shifted = scale_by(&self.denominator_coefficients, offset);
+        let mut numerator = scale_by(self.numerator_coefficients(), scale);
+        let shifted = scale_by(self.denominator_coefficients(), offset);
         if numerator.len() < shifted.len() {
             numerator.resize(shifted.len(), Real::zero());
         }
         for (target, value) in numerator.iter_mut().zip(shifted) {
             *target = &*target + value;
         }
-        let mut evidence = self.evidence.clone();
-        evidence.numerator_coefficients = numerator.clone();
-        evidence.numerator_image = None;
-        evidence.quotient = None;
-        evidence.representation = Some(transformed);
         Some(Self {
-            numerator_coefficients: numerator,
-            denominator_coefficients: self.denominator_coefficients.clone(),
-            evidence,
+            projection: Arc::clone(&self.projection),
+            affine: Some(Box::new(AffineCoordinateImage {
+                numerator_coefficients: numerator,
+                representation: transformed,
+            })),
         })
     }
 
-    /// Returns the represented coordinate when the image was constructed.
+    /// Borrow the selected root of the current map, including any accepted affine transform.
     pub fn representation(&self) -> Option<&AlgebraicRootRepresentation> {
-        self.evidence.representation.as_ref()
+        match &self.affine {
+            Some(image) => Some(&image.representation),
+            None => self.projection.representation.as_ref(),
+        }
     }
 
     /// Compares this exact algebraic coordinate with a represented real value.
@@ -183,11 +209,8 @@ mod policy_tests {
                     evidence.status,
                     hypersolve::AlgebraicRootRationalImageStatus::Transformed
                 );
-                let identity = super::BezierAlgebraicRationalCoordinateImage {
-                    numerator_coefficients,
-                    denominator_coefficients,
-                    evidence,
-                };
+                let identity =
+                    super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence);
                 for (value, expected) in [(&zero, order_at_zero), (&two, order_at_two)] {
                     let outcome = crate::policy::resolve_certified_value(&policy, |context| {
                         [
@@ -198,6 +221,48 @@ mod policy_tests {
                     assert_eq!(outcome.value, [Classification::Decided(expected); 2]);
                     assert_eq!(outcome.certainty, CurveCertainty::Certified);
                 }
+            }
+        }
+    }
+
+    /// Two affine steps over t=2 must preserve the original projection
+    /// of t(t−1)/(t−1), including its excluded parameter. Check both composed maps.
+    #[test]
+    fn successive_affine_images_preserve_the_source_projection_evidence() {
+        let value = Real::from(2);
+        let root = AlgebraicRootRepresentation::from_exact_value(&value);
+        let numerator = [0, -1, 1].map(Real::from);
+        let denominator = [-1, 1].map(Real::from);
+        let evidence = hypersolve::transform_algebraic_root_rational_image(
+            &root,
+            &numerator,
+            &denominator,
+            hypersolve::PredicatePolicy::STRICT,
+        );
+        assert_eq!(evidence.evaluation.exact_value.as_ref(), Some(&value));
+        let original = super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence);
+        let reflected = original
+            .affine_image(&Real::from(-2), &Real::from(3))
+            .unwrap();
+        let shifted = reflected
+            .affine_image(&Real::one(), &Real::from(4))
+            .unwrap();
+        for (image, coefficients, result) in [
+            (&original, [0, -1, 1], 2),
+            (&reflected, [-3, 5, -2], -1),
+            (&shifted, [-7, 9, -2], 3),
+        ] {
+            assert_eq!(image.numerator_coefficients(), coefficients.map(Real::from));
+            assert_eq!(image.denominator_coefficients(), denominator);
+            assert_eq!(
+                image.projection, original.projection,
+                "keep the report of the original map"
+            );
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                assert_eq!(
+                    image.compare_to_real(&Real::from(result), &policy),
+                    Classification::Decided(std::cmp::Ordering::Equal)
+                );
             }
         }
     }
@@ -216,11 +281,7 @@ mod policy_tests {
             &denominator,
             hypersolve::PredicatePolicy::STRICT,
         );
-        let mut image = super::BezierAlgebraicRationalCoordinateImage {
-            numerator_coefficients: numerator,
-            denominator_coefficients: denominator,
-            evidence,
-        };
+        let mut image = super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence);
         let mut stale_point = root.clone();
         stale_point.interval.exact_root = Some(Real::zero());
         let mut stale_interval = root;
@@ -228,7 +289,7 @@ mod policy_tests {
         stale_interval.interval.exact_root = None;
         stale_interval.interval.distinct_root_count = 2;
         for (selection, query) in [(stale_point, Real::zero()), (stale_interval, two)] {
-            image.evidence.representation = Some(selection);
+            std::sync::Arc::make_mut(&mut image.projection).representation = Some(selection);
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
                 let outcome = crate::policy::resolve_certified_value(&policy, |context| {
                     image.compare_to_real(&query, context)
@@ -988,7 +1049,8 @@ impl RationalBezierAlgebraicPointImage2 {
     /// Applies an exact axis-aligned affine map `(x, y) -> (sx x + tx, sy y + ty)`
     /// to a coordinate image, keeping both represented coordinates. Each
     /// coordinate stays a rational map of the unchanged source root, so later
-    /// equality and order queries need no retained-expression fallback.
+    /// queries can use the transformed roots. If either projection declines,
+    /// the caller can use the joint rational map to retain the exact point.
     pub(crate) fn axis_affine_image(
         &self,
         x_scale: &Real,
@@ -2794,16 +2856,8 @@ fn rational_coordinate_image_pair(
             && second_evidence.status == AlgebraicRootRationalImageStatus::Transformed
         {
             return Ok(RationalCoordinateImagePair::Transformed {
-                first: BezierAlgebraicRationalCoordinateImage {
-                    numerator_coefficients: first_numerator_coefficients,
-                    denominator_coefficients: denominator_coefficients.clone(),
-                    evidence: first_evidence,
-                },
-                second: BezierAlgebraicRationalCoordinateImage {
-                    numerator_coefficients: second_numerator_coefficients,
-                    denominator_coefficients,
-                    evidence: second_evidence,
-                },
+                first: BezierAlgebraicRationalCoordinateImage::from_projection(first_evidence),
+                second: BezierAlgebraicRationalCoordinateImage::from_projection(second_evidence),
             });
         }
     }

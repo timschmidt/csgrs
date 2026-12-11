@@ -1,34 +1,37 @@
+//! Time strict Bézier splits through the public curve API and certified cubic
+//! flattening. Scalar half-cuts materialize native pieces. Selected algebraic
+//! cuts retain two source ranges, including when the selected root equals 1/2.
+
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
 use std::time::Instant;
+use support::{IntoCertified, decided};
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierFlatteningOptions, BezierParameter2, BezierParameterInterval,
-    BezierParameterPolynomial, Classification, CubicBezier2, Curve2, CurveParameter2, Point2,
-    PredicatePolicy, RationalQuadraticBezier2, Real,
+    BezierParameterPolynomial, CubicBezier2, Curve2, CurveParameter2, Point2, PredicatePolicy,
+    RationalQuadraticBezier2, Real,
 };
 
+/// Embed a small integer control coordinate or polynomial coefficient exactly.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form an exact fixture ratio with a nonzero integer denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Construct a Cartesian control point from integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
-fn decided<T>(classification: Classification<T>) -> T {
-    match classification {
-        Classification::Decided(value) => value,
-        Classification::Uncertain(reason) => panic!("benchmark unexpectedly uncertain: {reason:?}"),
-    }
-}
-
-/// Times one exact public cut, returning the number of pieces produced.
+/// Check the source family, parameter charts and certified join for this fixture,
+/// then time repeated splits. The checksum adds one per result pair and one for
+/// matching families. The positive iteration count is the timing divisor.
 fn time_cuts(
     label: &str,
     curve: &Curve2,
@@ -36,11 +39,53 @@ fn time_cuts(
     iterations: u32,
     policy: &PredicatePolicy,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let cut = || support::under(policy, || curve.split_at(parameter.clone()));
+    let (first, second) = cut()?.into_certified();
+    let native = matches!(
+        parameter.as_bezier_parameter(),
+        Some(BezierParameter2::Exact(_))
+    );
+    for piece in [&first, &second] {
+        assert_eq!(piece.family(), curve.family(), "{label}");
+        assert_eq!(piece.geometry().is_some(), native, "{label}");
+    }
+    if native {
+        assert_eq!(
+            first.parameter_domain(),
+            curve.parameter_domain(),
+            "{label}"
+        );
+        assert_eq!(
+            second.parameter_domain(),
+            curve.parameter_domain(),
+            "{label}"
+        );
+    } else {
+        assert_eq!(
+            first.parameter_domain().start(),
+            curve.parameter_domain().start(),
+            "{label}"
+        );
+        assert_eq!(first.parameter_domain().end(), parameter, "{label}");
+        assert_eq!(second.parameter_domain().start(), parameter, "{label}");
+        assert_eq!(
+            second.parameter_domain().end(),
+            curve.parameter_domain().end(),
+            "{label}"
+        );
+    }
+    let join = support::under(policy, || curve.point_at(parameter))?.into_certified();
+    for endpoint in [first.end(), second.start()] {
+        assert!(
+            support::under(policy, || endpoint.coincides_with(&join))?.into_certified(),
+            "{label}"
+        );
+    }
+
     let started = Instant::now();
     let mut total = 0_usize;
     for _ in 0..iterations {
-        let (first, second) =
-            crate::support::under(policy, || curve.split_at(parameter.clone()))?.into_value();
+        let (first, second) = cut()?.into_certified();
         total += black_box(usize::from(first.family() == second.family()) + 1);
     }
     let elapsed = started.elapsed();
@@ -51,6 +96,8 @@ fn time_cuts(
     Ok(())
 }
 
+/// Select the unique root in the supplied interval and preserve its algebraic
+/// parameter tag when passing it to the public splitter.
 fn algebraic(
     coefficients: Vec<Real>,
     lower: Real,
@@ -72,6 +119,8 @@ fn algebraic(
     )
 }
 
+/// Run the cubic and rational-quadratic cuts, flatten the cubic with error 1/10
+/// and depth limit 16, and repeat the cubic cuts at two selected roots.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
     let cubic = CubicBezier2::new(p(0, 0), p(2, 6), p(6, -2), p(8, 0));
@@ -119,10 +168,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &policy,
     )?;
 
-    // 2t - 1 has the represented root 1/2 and promotes to a native cut.
+    // The selected root of 2t − 1 equals 1/2 and retains the source chart.
     let linear = algebraic(vec![r(-1), r(2)], q(2, 5), q(3, 5), &policy)?;
     time_cuts(
-        "bezier_split_linear_algebraic_promotion_cubic",
+        "bezier_split_linear_algebraic_source_range_cubic",
         &curve,
         &linear,
         iterations,

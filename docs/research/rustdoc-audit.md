@@ -47624,15 +47624,79 @@ library and test Clippy passed with warnings denied, as did workspace formatting
 and the diff whitespace check. Both Rustdoc tooling suites passed all 18 tests.
 The owner waived full workspace checks for this session.
 
+### Affine coordinate evidence and selected Bézier split workloads
+
+Reviewed `crates/hypercurve/src/endpoint_image_tests.rs` in full. Its conic
+and general rational fixtures cover a double pole, an empty order-zero
+derivative request, repeated refusals and finite images on either side. Its
+quadratic and cubic fixtures check points and successive derivatives at
+t = √(1/2), using both radical and π-valued controls. Reviewed the coordinate
+projection constructors and the chord's endpoint, direction, unit tangent,
+root-support and restriction transform paths. Other chord operations remain
+outside this file review.
+
+On `b0d020209`, translating the selected endpoint of C(t) = (t, 0) by π
+marked it as a completed projected point even though Hypersolve returned
+`InvalidTransformedEvidence`. The source bounds were √(1/2 ± 2⁻¹²⁰⁰).
+The diagnostic root recorded an undecided comparison of the translated
+bounds. Both the root and its failed validation were available to inspect.
+A √3 translation also reaches the rejection at a 2⁻²⁰⁴⁸ perturbation.
+At 2⁻¹²⁰⁰ the √3 case produced a validated projected coordinate. The
+regression permits a stronger solver proof, checks the map (t + offset, 0)
+and its selection, and sends the transformed chord through the inverse map
+and an endpoint comparison under both policies (P6, P17, P19, P35).
+
+A successful transform also used to relabel the original projection report
+with the new numerator while retaining its old evaluated value. The original
+report now owns the original coefficients, selected value and domain proof.
+Each accepted transform shares that report and stores the current numerator
+and validated root. A second transform composes from the current map.
+The two-step regression exercises t(t−1)/(t−1) at t=2, checking both values
+and the original denominator, including its guard at t=1.
+
+Reviewed the full authored `crates/hypercurve/benches/bezier_split_materialization.rs`.
+The original benchmark's scalar cubic and rational-quadratic half-cuts
+returned native pieces. Its linear and quadratic selected parameters both
+returned source ranges. The old linear row name claimed native promotion.
+The benchmark now checks the selected charts, families and exact joins before
+timing, and checks each timed split's certainty. The separate flattening row
+sums returned point counts at error 1/10 and depth 16. Timing and these
+checksums alone cannot certify either operation for all inputs.
+
+Private Rustdoc with SVG and dispatch tracing emitted prose on all 177 ordinary
+coordinate-image declarations and three explicit trait methods. It counted 32
+derived members separately. The chord module has prose on 88 of 111 declarations.
+The expanded test build retained documentation on all 13 endpoint-test functions,
+including all five registered tests, and all 112 functions authored directly
+in the coordinate-image file. The split benchmark has seven documented
+declarations in its private Rustdoc inventory. Cargo's bench Rustdoc invocation
+omitted the crate's own library from its externs on this host, so the bench HTML
+and JSON were built directly with Rustdoc against the release benchmark's
+dependencies, with warnings denied.
+
+The release benchmark completed four rows of 25,000 cuts with checksums of
+50,000 apiece and 10,000 flattenings with 120,000 points in total. These are
+completion measurements. The focused default library selection passed 71 tests,
+and 17 passed each with dispatch tracing and on WASI. Two public transformed
+region/offset tests and all 11 SVG chord replay tests passed. The latter include
+a fresh process that reads the translated tight-radical chord, applies the
+inverse and checks both endpoints against independent Cartesian values.
+Workspace formatting and all 18 Rustdoc audit tooling tests passed. Clippy
+passed with warnings denied for the Hypercurve library and tests with SVG and
+dispatch tracing, and for the split benchmark. Full workspace checks were
+waived for this session.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each
 expected success or refusal against the report before timing it. Check the second
-retained-projection comparison in chord linear ordering. Reproduce the affine
-coordinate adapter's handling of a rejected transformed representation.
-Hypersolve's affine report deliberately returns the rejected root for
-diagnosis, and the coordinate adapter currently extracts that field directly.
+retained-projection comparison in chord linear ordering. Hypersolve reports
+`InvalidTransformedEvidence` when strict ordering of the transformed bounds
+is undecided; the retained diagnostic identifies the undecided predicate.
+Check how the affine and arithmetic reports distinguish this from invalid
+evidence, and whether an independently replayable transformed isolator can
+complete the tight-radical case.
 Trace endpoint comparisons that have a shared source selection but lack
 independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean

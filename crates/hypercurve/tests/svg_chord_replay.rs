@@ -141,6 +141,84 @@ fn selected_chord_split_replays_in_a_fresh_process_before_further_incidence() {
     );
 }
 
+/// Replay a chord translated by √3 with a tightly isolated Bézier endpoint,
+/// undo the translation, and compare against the independent positive radical.
+#[test]
+fn tightly_isolated_affine_chord_replays_before_inverse_translation() {
+    let offset = Real::from(3).sqrt().unwrap();
+    let translation = |dx| {
+        hypercurve::Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            dx,
+            0.into(),
+        )
+        .unwrap()
+    };
+    svg_replay::in_fresh_process(
+        "tightly_isolated_affine_chord_replays_before_inverse_translation",
+        || {
+            let half = q(1, 2);
+            let epsilon = Real::new(
+                hyperreal::Rational::from_bigint_fraction(
+                    num::BigInt::from(1),
+                    num::BigUint::from(1_u8) << 2048,
+                )
+                .unwrap(),
+            );
+            let parameter = BezierParameter2::Algebraic(
+                BezierAlgebraicParameter2::try_isolate(
+                    BezierParameterPolynomial::try_new_power_basis(vec![
+                        -&half,
+                        0.into(),
+                        1.into(),
+                    ])
+                    .unwrap(),
+                    BezierParameterInterval::try_new(
+                        (&half - &epsilon).sqrt().unwrap(),
+                        (&half + &epsilon).sqrt().unwrap(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+            )
+            .into();
+            let curve = Curve2::from(hypercurve::QuadraticBezier2::new(
+                Point2::from_values(0, 0),
+                Point2::new(half, 0.into()),
+                Point2::from_values(1, 0),
+            ));
+            let chord = Curve2::try_line(
+                Point2::from_values(0, 0).into(),
+                curve.point_at(&parameter).unwrap(),
+            )
+            .unwrap();
+            let moved = chord
+                .transform_similarity(&translation(offset.clone()))
+                .unwrap();
+            document(CurvePath2::try_new(vec![moved]).unwrap())
+        },
+        |text| {
+            let replay = import_svg_document(text).unwrap();
+            let path = &replay.paths()[0];
+            assert_eq!(path.curves().len(), 1);
+            let restored = path.curves()[0]
+                .transform_similarity(&translation(-&offset))
+                .unwrap();
+            let expected = Point2::new(q(1, 2).sqrt().unwrap(), 0.into()).into();
+            assert!(
+                restored
+                    .start()
+                    .coincides_with(&Point2::from_values(0, 0).into())
+                    .unwrap()
+            );
+            assert!(restored.end().coincides_with(&expected).unwrap());
+        },
+    );
+}
+
 /// Reconstruct the rectangle displaced by √2. Compare its round offset to the
 /// four translated edges and four quarter circles of the independent disk dilation.
 #[test]
