@@ -1328,12 +1328,7 @@ fn write_report(cases: &[TimedCase]) {
 /// 100ms warm-up/400ms measurement settings are statistical scheduling, not hard
 /// work/memory bounds. Panics propagate, while report-write errors only log.
 fn bench_adversarial_library(c: &mut Criterion) {
-    let args: Vec<_> = std::env::args().collect();
-    if !args.iter().any(|arg| arg == "--bench")
-        || args
-            .iter()
-            .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
-    {
+    if perf_atlas::benchmark_report::metadata_only_invocation() {
         return;
     }
     let cases = collect_all_cases();

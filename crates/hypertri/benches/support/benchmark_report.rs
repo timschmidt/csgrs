@@ -29,14 +29,10 @@ pub fn finish_benchmark_report(_: &mut criterion::Criterion) {
     }
 }
 
-/// Skip updates outside benchmark mode, in test/list/help modes, or when the skip variable is set.
+/// Suppress automatic writes when the crate’s skip variable is present (even empty)
+/// or the user arguments select a metadata or smoke invocation.
 pub fn reports_disabled() -> bool {
-    let args: Vec<_> = std::env::args().collect();
-    std::env::var_os(SKIP_ENV).is_some()
-        || !args.iter().any(|arg| arg == "--bench")
-        || args
-            .iter()
-            .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
+    std::env::var_os(SKIP_ENV).is_some() || perf_atlas::benchmark_report::metadata_only_invocation()
 }
 
 /// Regenerate the marked Markdown section from stored estimates without running timings.
@@ -53,21 +49,18 @@ pub fn write_benchmarks_md() -> io::Result<ReportSummary> {
 #[cfg(test)]
 /// Regression checks for section replacement and this crate’s declared targets.
 mod tests {
+    /// Replace an appended catalog and check that repeating the replacement preserves every byte.
     #[test]
-    /// Replace an appended section and require exactly one opening marker and the newer content.
     fn replacement_is_idempotent() {
-        let first = perf_atlas::benchmark_report::replace_section(
+        use perf_atlas::benchmark_report::{BEGIN, replace_section};
+        let first = replace_section(
             "# Benchmarks\n",
             "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\none\n<!-- END COMPLETE BENCHMARK REPORT -->\n",
         ).unwrap();
-        let second = perf_atlas::benchmark_report::replace_section(
-            &first,
-            "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\ntwo\n<!-- END COMPLETE BENCHMARK REPORT -->\n",
-        ).unwrap();
-        assert_eq!(
-            second.matches(perf_atlas::benchmark_report::BEGIN).count(),
-            1
-        );
+        let replacement = "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\ntwo\n<!-- END COMPLETE BENCHMARK REPORT -->\n";
+        let second = replace_section(&first, replacement).unwrap();
+        assert_eq!(replace_section(&second, replacement).unwrap(), second);
+        assert_eq!(second.matches(BEGIN).count(), 1);
         assert!(second.contains("two"));
         assert!(!second.contains("one"));
     }
@@ -78,7 +71,15 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let suites = perf_atlas::benchmark_report::read_bench_suites(root).unwrap();
         assert_eq!(suites.len(), 7);
-        assert!(suites.iter().any(|suite| suite.name == "competitive"));
+        let competitive = suites
+            .iter()
+            .find(|suite| suite.name == "competitive")
+            .unwrap();
+        assert!(competitive.criterion);
+        assert_eq!(
+            competitive.required_features,
+            ["all-algorithms", "f64-interop"]
+        );
         assert!(suites.iter().any(|suite| !suite.criterion));
     }
 }

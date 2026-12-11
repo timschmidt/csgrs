@@ -41,8 +41,12 @@ mod memory;
 #[cfg(feature = "hyperreal")]
 mod scalars;
 mod stack;
-pub use memory::{CountingAllocator, Heap};
+/// System allocator wrapper for recording process-wide heap activity during measurements.
+pub use memory::CountingAllocator;
+/// Requested allocation counts and live-byte changes during a measurement window.
+pub use memory::Heap;
 #[cfg(feature = "hyperreal")]
+/// Select how scalar graph sizes contribute to a measured result’s node count.
 pub use scalars::ScalarNodes;
 
 /// Enumerate warmups with negative indices, then measured samples starting at zero.

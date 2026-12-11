@@ -10,7 +10,12 @@
 //! statistical significance, or equivalent workloads across runs.
 
 mod duration;
-pub use duration::{format_duration, parse_duration_nanos};
+/// Skip retained-case sampling during metadata and smoke invocations.
+pub use crate::benchmark_report::metadata_only_invocation;
+/// Format a retained nanosecond count as a losslessly readable history cell.
+pub use duration::format_duration;
+/// Read a history cell, rounding a nonnegative decimal duration to the nearest nanosecond.
+pub use duration::parse_duration_nanos;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -105,17 +110,6 @@ pub struct PromotedScore {
     delta_nanos: i128,
     /// Difference between successive deltas, absent when it exceeds the signed nanosecond range.
     delta_change_nanos: Option<i128>,
-}
-
-/// Skip sampling unless argv contains exact --bench and none of --test/--list/--help.
-///
-/// Does not inspect the report skip environment variable or parse general CLI syntax.
-pub fn metadata_only_invocation() -> bool {
-    let args: Vec<_> = std::env::args().collect();
-    !args.iter().any(|arg| arg == "--bench")
-        || args
-            .iter()
-            .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
 }
 
 /// Read the distinct names of explicit Cargo binary targets in lexical order.

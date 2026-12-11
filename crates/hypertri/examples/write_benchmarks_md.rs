@@ -1,4 +1,6 @@
-//! Regenerate the benchmark catalog and timing tables from this crate’s stored results.
+//! Regenerate the Hypertri catalog and timing tables from stored Criterion estimates.
+//! The explicit command writes the crate’s `benchmarks.md` even when the automatic
+//! callback is disabled. It can publish the suite inventory with no stored timings.
 
 /// Configuration shared with the crate’s benchmark callbacks.
 #[path = "../benches/support/benchmark_report.rs"]

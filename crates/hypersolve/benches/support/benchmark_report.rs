@@ -47,21 +47,18 @@ pub fn write_benchmarks_md() -> io::Result<ReportSummary> {
 #[cfg(test)]
 /// Regression checks for section replacement and this crate’s declared targets.
 mod tests {
+    /// Replace an appended catalog and check that repeating the replacement preserves every byte.
     #[test]
-    /// Replace an appended section and require exactly one opening marker and the newer content.
     fn replacement_is_idempotent() {
-        let first = perf_atlas::benchmark_report::replace_section(
+        use perf_atlas::benchmark_report::{BEGIN, replace_section};
+        let first = replace_section(
             "# Benchmarks\n",
             "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\none\n<!-- END COMPLETE BENCHMARK REPORT -->\n",
         ).unwrap();
-        let second = perf_atlas::benchmark_report::replace_section(
-            &first,
-            "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\ntwo\n<!-- END COMPLETE BENCHMARK REPORT -->\n",
-        ).unwrap();
-        assert_eq!(
-            second.matches(perf_atlas::benchmark_report::BEGIN).count(),
-            1
-        );
+        let replacement = "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\ntwo\n<!-- END COMPLETE BENCHMARK REPORT -->\n";
+        let second = replace_section(&first, replacement).unwrap();
+        assert_eq!(replace_section(&second, replacement).unwrap(), second);
+        assert_eq!(second.matches(BEGIN).count(), 1);
         assert!(second.contains("two"));
         assert!(!second.contains("one"));
     }

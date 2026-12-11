@@ -1,8 +1,20 @@
 //! Publish generated benchmark snapshots and update sections of hand-edited reports.
 
 mod criterion;
-pub use criterion::binary::{BenchDoc, BenchGroupDoc, write_binary_report};
-pub use criterion::{BenchSuite, ReportSummary, read_bench_suites, write_report};
+/// Explicit Cargo benchmark target with required features and source-based classification.
+pub use criterion::BenchSuite;
+/// Destination and inventory counts returned after successful catalog publication.
+pub use criterion::ReportSummary;
+/// Authored row selecting one stored estimate by group and benchmark name.
+pub use criterion::binary::BenchDoc;
+/// Ordered rows and descriptive text for one group in a per-binary report.
+pub use criterion::binary::BenchGroupDoc;
+/// Publish a binary’s marked section using its authored rows and available estimates.
+pub use criterion::binary::write_binary_report;
+/// Read and classify explicitly declared benchmark targets in name order.
+pub use criterion::read_bench_suites;
+/// Render stored Criterion results and update the crate’s marked catalog section.
+pub use criterion::write_report;
 
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
@@ -13,6 +25,26 @@ use std::path::{Path, PathBuf};
 pub const BEGIN: &str = "<!-- BEGIN COMPLETE BENCHMARK REPORT -->";
 /// Standalone line closing the generated report.
 pub const END: &str = "<!-- END COMPLETE BENCHMARK REPORT -->";
+
+/// Skip timing and automatic reports unless a user argument is exactly `--bench`.
+/// An exact `--test`, `--list` or `--help` anywhere among those arguments takes
+/// precedence. Other arguments, including non-Unicode values, have no effect.
+/// Callers check their own environment switches separately.
+pub fn metadata_only_invocation() -> bool {
+    metadata_only_args(std::env::args_os())
+}
+
+/// Classify the native argument sequence after skipping the executable name.
+fn metadata_only_args(argv: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    let mut bench = false;
+    for arg in argv.skip(1) {
+        if arg == "--test" || arg == "--list" || arg == "--help" {
+            return true;
+        }
+        bench |= arg == "--bench";
+    }
+    !bench
+}
 
 /// Independently replaceable parts of the same benchmark catalog.
 #[derive(Clone, Copy)]
@@ -219,6 +251,46 @@ fn publish(destination: &Path, permissions: Option<Permissions>, contents: &str)
 mod tests {
     use super::*;
     use std::fs;
+
+    /// Only exact user flags select timing. A metadata flag wins in either order.
+    #[test]
+    fn metadata_flags_exclude_the_executable_name() {
+        for (argv, metadata) in [
+            (&[][..], true),
+            (&["--bench"], true),
+            (&["--help", "--bench"], false),
+            (&["tool", "--bench=1", "prefix--bench"], true),
+            (&["tool", "--benchmark", "--bench", "--helpful"], false),
+        ] {
+            assert_eq!(
+                metadata_only_args(argv.iter().map(std::ffi::OsString::from)),
+                metadata,
+                "{argv:?}"
+            );
+        }
+        for flag in ["--test", "--list", "--help"] {
+            for args in [["tool", "--bench", flag], ["tool", flag, "--bench"]] {
+                assert!(metadata_only_args(
+                    args.into_iter().map(std::ffi::OsString::from)
+                ));
+            }
+        }
+    }
+
+    /// Invalid UTF-8 in either the executable or a filter cannot select or veto timing.
+    #[cfg(unix)]
+    #[test]
+    fn native_arguments_need_no_unicode_conversion() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let opaque = OsString::from_vec(b"--bench\xff".to_vec());
+        assert!(metadata_only_args(
+            [opaque.clone(), opaque.clone()].into_iter()
+        ));
+        assert!(!metadata_only_args(
+            [opaque.clone(), "--bench".into(), opaque].into_iter()
+        ));
+    }
 
     /// Changing a complete section preserves byte offsets outside its markers, including
     /// meaningful Markdown indentation, trailing spaces, CRLF and a missing final newline.

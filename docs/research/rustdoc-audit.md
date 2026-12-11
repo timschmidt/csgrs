@@ -50171,6 +50171,70 @@ the repository, 1,337 of 3,148 Rust paths still lack one. These counts
 measure path indexing. Item coverage and semantic review retain the
 configuration and revision limits in their individual records.
 
+### Native benchmark arguments, catalog replacement and callback receipts
+
+On `e160dd7bb`, isolated Linux processes running the mode predicates from
+Hyperlattice, Hyperlimit, Hyperreal, Hypertri and the Perf Atlas retained-case
+sampler enabled work for a lone executable name of `--bench`. An executable
+named `--help` suppressed a real `--bench` argument. An unrelated non-UTF-8
+argument after `--bench` panicked. Hypersolve’s automatic report predicate
+already handled all three cases. P36 and P37 apply to selecting when benchmark
+evidence is recorded. The predicates do not decide geometry.
+
+The shared predicate in `crates/perf-atlas/src/benchmark_report.rs` examines
+native user arguments, ignores the executable and lets an exact metadata flag
+override a timing request in either order. The sampling entry point in
+`crates/perf-atlas/src/retained_fuzz.rs` exports the same predicate.
+`crates/hyperreal/benches/adversarial_library.rs` uses it before collecting
+cases. In `crates/hypersolve/benches/retained_fuzz.rs`, help and listing skip
+discovery while smoke mode still replays each registered target once.
+
+Reviewed the catalog callbacks, skip switches, explicit writers and both
+tests in each of the following modules. Each catalog fixture retains its
+original marker and changed-payload assertions and now requires a second
+identical replacement to preserve the complete document byte for byte.
+
+- `crates/hyperlattice/benches/support/benchmark_report.rs`
+- `crates/hyperlimit/benches/benchmark_report.rs`
+- `crates/hyperreal/benches/support/benchmark_report.rs`
+- `crates/hypersolve/benches/support/benchmark_report.rs` and its gate in
+  `crates/hypersolve/benches/support/report_mode.rs`
+- `crates/hypertri/benches/support/benchmark_report.rs`
+
+Reviewed `crates/hypertri/examples/write_benchmarks_md.rs` and all four
+workloads in `crates/hypertri/benches/dispatch_trace.rs`. The explicit
+catalog command uses stored measurements regardless of the callback gate.
+The trace executable records strict successful calls and checks for observed
+dependency work. Its direct snapshot write occurs after measurement and has
+no atomic publication guarantee. The native trace reported 52, 169, 175
+and 52 dispatch events for ear clipping, planar Delaunay, spatial Delaunay
+and runtime selection, respectively. Those counters do not certify meshes.
+
+Reviewed all of `crates/perf-atlas/tests/success_notes.rs` against tuple,
+vector and shape forwarding in `crates/perf-atlas/src/lib.rs` and the two
+measurement paths. The fixture now inspects the published JSON for both
+sweep and fuzz. In each it distinguishes the initial timing probe’s note
+from the resource call’s post-warm-up note and checks the order of the
+two nested qualifications.
+
+All ten example-harness tests across the five crates passed against their
+respective Criterion versions. The five actual callbacks passed 80 native
+process checks, including a present empty skip variable. The Hyperreal
+adversarial and Hypersolve retained-case smoke drivers ran. All 38 all-feature
+Perf Atlas tests including doctests passed. Workspace formatting and focused
+warning-denied Clippy passed. In the private all-feature Perf Atlas Rustdoc
+JSON, 353 of 392 named items have attached prose. The remaining 39 are
+derived trait members. All named re-exports in this configuration have
+attached descriptions. Warning-denied private HTML built. Private Hypertri
+inventories found five documented items in the trace executable and ten in
+the catalog example. Cargo’s bench-only Rustdoc invocation omitted the
+Hypertri library, so the trace inventory used rustdoc directly against
+the libraries from the successful Cargo bench-target build.
+
+All 13 Perf Atlas Rust paths now have exact ledger references. Across the
+repository 1,333 of 3,148 Rust paths still lack one. Each semantic review
+and configuration check remains scoped to the evidence in its record.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -50192,9 +50256,11 @@ independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Continue with same-side
 equal-order contact beyond the available normalized comparisons.
-Check automatic benchmark-report mode detection across crates for an
-executable name that looks like a mode flag and for non-Unicode arguments.
-Recheck repeated identical replacement in the crate-level catalog fixtures.
+Review specialized CLI paths that parse their own flags before the shared
+report callback, including Mathbench’s stored-report and trace-filter modes.
+Trace the initial-call time ceiling through sweep, fuzz, grid and the atlas
+renderer. Timing inspects the probe’s outcome before discarding it at that
+ceiling, while resource mode can stop on an uninspected warm-up.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

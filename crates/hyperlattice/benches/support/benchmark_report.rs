@@ -29,18 +29,10 @@ pub fn finish_benchmark_report(_: &mut criterion::Criterion) {
     }
 }
 
-/// Decide whether automatic reporting is disabled from environment presence and argv.
-///
-/// Returns true if the skip variable exists (even empty), no exact --bench argument
-/// exists, or any exact --test/--list/--help argument exists. Does not parse option
-/// values, short flags, or invocation context beyond these string tests.
+/// Suppress automatic writes when the crate’s skip variable is present (even empty)
+/// or the user arguments select a metadata or smoke invocation.
 pub fn reports_disabled() -> bool {
-    let args: Vec<_> = std::env::args().collect();
-    std::env::var_os(SKIP_ENV).is_some()
-        || !args.iter().any(|arg| arg == "--bench")
-        || args
-            .iter()
-            .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
+    std::env::var_os(SKIP_ENV).is_some() || perf_atlas::benchmark_report::metadata_only_invocation()
 }
 
 /// Regenerate the marked Markdown section from stored estimates without running timings.
@@ -57,24 +49,18 @@ pub fn write_benchmarks_md() -> io::Result<ReportSummary> {
 #[cfg(test)]
 /// Regression checks for section replacement and this crate’s declared targets.
 mod tests {
-    /// Check replacing one generated payload keeps one opening marker and removes the old payload.
-    ///
-    /// Despite the name, does not compare repeated identical replacements or exercise
-    /// missing END, multiple markers, suffix preservation, or filesystem writes.
+    /// Replace an appended catalog and check that repeating the replacement preserves every byte.
     #[test]
     fn replacement_is_idempotent() {
-        let first = perf_atlas::benchmark_report::replace_section(
+        use perf_atlas::benchmark_report::{BEGIN, replace_section};
+        let first = replace_section(
             "# Benchmarks\n",
             "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\none\n<!-- END COMPLETE BENCHMARK REPORT -->\n",
         ).unwrap();
-        let second = perf_atlas::benchmark_report::replace_section(
-            &first,
-            "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\ntwo\n<!-- END COMPLETE BENCHMARK REPORT -->\n",
-        ).unwrap();
-        assert_eq!(
-            second.matches(perf_atlas::benchmark_report::BEGIN).count(),
-            1
-        );
+        let replacement = "<!-- BEGIN COMPLETE BENCHMARK REPORT -->\ntwo\n<!-- END COMPLETE BENCHMARK REPORT -->\n";
+        let second = replace_section(&first, replacement).unwrap();
+        assert_eq!(replace_section(&second, replacement).unwrap(), second);
+        assert_eq!(second.matches(BEGIN).count(), 1);
         assert!(second.contains("two"));
         assert!(!second.contains("one"));
     }

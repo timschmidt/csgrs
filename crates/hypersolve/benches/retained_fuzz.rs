@@ -30,7 +30,10 @@ fn run_case(target: &str, seed: u64) {
 
 /// Skip discovery for help and listing. Smoke runs exercise the adapters once. Benchmark runs also collect and time the promoted seeds.
 fn bench_retained_fuzz(c: &mut Criterion) {
-    if std::env::args().any(|arg| matches!(arg.as_str(), "--list" | "--help")) {
+    if std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == "--list" || arg == "--help")
+    {
         return;
     }
     let targets = retained_fuzz::fuzz_targets_from_manifest(include_str!("../fuzz/Cargo.toml"))
@@ -42,8 +45,7 @@ fn bench_retained_fuzz(c: &mut Criterion) {
         "fuzz manifest and retained workloads differ"
     );
     // Cargo's benchmark tests exercise every registered adapter without timing or writing reports.
-    if !std::env::args().any(|arg| arg == "--bench") || std::env::args().any(|arg| arg == "--test")
-    {
+    if retained_fuzz::metadata_only_invocation() {
         for target in &targets {
             run_case(target, 0);
         }
