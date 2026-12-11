@@ -34,12 +34,14 @@ const RETAINED_ADJACENCY_THRESHOLD: usize = 16;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DelaunayTriangulation {
+    /// Stored sites in the order addressed by every triangle.
     points: Vec<ExactPoint>,
+    /// Indexed faces. Raw construction leaves their winding and incidence unchecked.
     triangles: Vec<Triangle>,
 }
 
 impl DelaunayTriangulation {
-    /// Construct a triangulation record from points and triangle indices.
+    /// Store points and triangle indices unchecked. Use [`Self::validate`] to audit the record.
     pub fn from_parts(points: Vec<ExactPoint>, triangles: Vec<Triangle>) -> Self {
         Self { points, triangles }
     }
@@ -61,9 +63,10 @@ impl DelaunayTriangulation {
 
     /// Validate exact Delaunay topology and local empty-circle legality.
     ///
-    /// This is intentionally `O(n^2)` over the produced topology. It is meant
-    /// for tests, debug assertions, and downstream callers that want to audit a
-    /// triangulation boundary before consuming it.
+    /// Checks distinct sites, embedded faces, convex-hull coverage and interior
+    /// edges under the supplied predicate policy. Distinct collinear sites may
+    /// have no faces. The audit can examine quadratically many site and edge
+    /// pairs. Predicate cost depends on the coordinates.
     pub fn validate(&self, context: &TriangulationContext) -> Result<TriangulationOutcome<()>> {
         let evaluator = PredicateEvaluator::new(context);
         crate::cdt_validate::validate_delaunay(&evaluator, &self.points, &self.triangles)?;
@@ -80,14 +83,18 @@ impl DelaunayTriangulation {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstrainedTriangulation {
+    /// Source sites followed by any Steiner sites used to split crossings.
     points: Vec<ExactPoint>,
+    /// Segments in the original caller index space, before splitting.
     constraints: Vec<Constraint>,
+    /// Protected subsegments indexed into the complete site table.
     constraint_edges: Vec<Constraint>,
+    /// Face indices into the same table, including generated sites.
     triangles: Vec<Triangle>,
 }
 
 impl ConstrainedTriangulation {
-    /// Construct a constrained triangulation record from raw parts.
+    /// Store raw parts unchecked, treating every caller constraint as a single protected edge.
     pub fn from_parts(
         points: Vec<ExactPoint>,
         constraints: Vec<Constraint>,
@@ -97,7 +104,7 @@ impl ConstrainedTriangulation {
     }
 
     /// Construct a constrained triangulation record with explicit protected
-    /// subsegments.
+    /// subsegments. The buffers are stored unchecked.
     ///
     /// `constraints` are the caller-visible constraints. `constraint_edges` are
     /// the planarized PSLG edges actually present in the triangulation and may
@@ -144,7 +151,7 @@ impl ConstrainedTriangulation {
         &self.triangles
     }
 
-    /// Consume the triangulation into its buffers.
+    /// Return sites, original constraints and triangles, discarding the protected subsegment table.
     pub fn into_parts(self) -> (Vec<ExactPoint>, Vec<Constraint>, Vec<Triangle>) {
         (self.points, self.constraints, self.triangles)
     }
@@ -169,26 +176,24 @@ impl ConstrainedTriangulation {
 
     /// Validate exact constrained triangulation topology.
     ///
-    /// The check verifies triangle index/orientation validity and that every
-    /// planarized [`Self::constraint_edges`] entry is present as a triangulation
-    /// edge. Consistently wound adjacent faces must traverse their shared edge
-    /// in opposite directions, including protected edges. It does not require Delaunay legality, so it also applies to the
-    /// closed-ring earcut fallback.
+    /// Checks distinct sites, consistent winding, shared-edge traversal, and that
+    /// faces meet only at common vertices or whole edges. Every protected edge
+    /// must occur in the mesh, and their union must realize the caller segments.
+    /// Disconnected components and holes are allowed. Sites outside all faces
+    /// may be unused. Verifying the intended filled domain requires a separate
+    /// boundary specification. The audit can examine quadratically many pairs before
+    /// checking constraint splits. Predicate failures propagate under `context`.
     pub fn validate(&self, context: &TriangulationContext) -> Result<TriangulationOutcome<()>> {
         let evaluator = PredicateEvaluator::new(context);
-        crate::cdt_validate::validate_constrained_topology(
-            &evaluator,
-            &self.points,
-            &self.constraint_edges,
-            &self.triangles,
-        )?;
+        crate::cdt_validate::validate_constrained_record(&evaluator, self, false)?;
         Ok(evaluator.finish(()))
     }
 
     /// Validate the exact local Delaunay condition on unconstrained interior
     /// edges.
     ///
-    /// This check implements the Constrained Delaunay Lemma criterion: after
+    /// Runs the topology audit in [`Self::validate`], then applies the
+    /// Constrained Delaunay Lemma. After
     /// protected PSLG edges are excluded, each interior edge must satisfy the
     /// empty-circle legality test against the two adjacent triangles.
     pub fn validate_unconstrained_edges_are_delaunay(
@@ -196,12 +201,7 @@ impl ConstrainedTriangulation {
         context: &TriangulationContext,
     ) -> Result<TriangulationOutcome<()>> {
         let evaluator = PredicateEvaluator::new(context);
-        crate::cdt_validate::validate_constrained_delaunay(
-            &evaluator,
-            &self.points,
-            &self.constraint_edges,
-            &self.triangles,
-        )?;
+        crate::cdt_validate::validate_constrained_record(&evaluator, self, true)?;
         Ok(evaluator.finish(()))
     }
 }
@@ -1321,7 +1321,8 @@ fn opposite_sides(first: Sign, second: Sign) -> bool {
     )
 }
 
-fn validate_constraints(point_count: usize, constraints: &[Constraint]) -> Result<()> {
+/// Require two different in-range source indices for each caller segment.
+pub(super) fn validate_constraints(point_count: usize, constraints: &[Constraint]) -> Result<()> {
     for constraint in constraints {
         if constraint.from >= point_count || constraint.to >= point_count {
             return Err(Error::InvalidInput {
@@ -1338,6 +1339,8 @@ fn validate_constraints(point_count: usize, constraints: &[Constraint]) -> Resul
     Ok(())
 }
 
+/// Check indexed segments for proper crossings and positive-length overlaps between nonincident edges.
+/// When requested, also reject any nonendpoint site on a segment.
 fn validate_constraint_geometry(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1345,47 +1348,18 @@ fn validate_constraint_geometry(
     reject_unsplit_points: bool,
 ) -> Result<()> {
     let approximate_points = exact_points_f64(points);
-    for first in 0..constraints.len() {
-        for second in first + 1..constraints.len() {
-            let a = constraints[first];
-            let b = constraints[second];
-            if (a.from == b.from && a.to == b.to) || (a.from == b.to && a.to == b.from) {
-                return Err(Error::InvalidInput {
-                    reason: "overlapping constraints are not supported",
-                });
-            }
-            if constraints_share_endpoint(a, b) {
-                continue;
-            }
-            if approximate_points
-                .as_ref()
-                .is_some_and(|points| !approximate_constraint_bounds_overlap(points, a, b))
-            {
-                continue;
-            }
-
-            // Public constraints are planarized before this check, so any
-            // proper crossing or overlap here indicates a remaining PSLG
-            // normalization bug. The classification remains exact and
-            // predicate-backed.
-            let intersection = predicates::segment_intersection(
-                evaluator,
-                &points[a.from],
-                &points[a.to],
-                &points[b.from],
-                &points[b.to],
-            )?;
-            if intersection.is_proper_crossing() {
-                return Err(Error::InvalidInput {
-                    reason: "properly crossing constraints are not supported",
-                });
-            }
-            if intersection.has_positive_length_overlap() {
-                return Err(Error::InvalidInput {
-                    reason: "overlapping constraints are not supported",
-                });
-            }
-        }
+    if let Some(intersection) = crossing_or_overlap(
+        evaluator,
+        points,
+        constraints,
+        approximate_points.as_deref(),
+    )? {
+        let reason = if intersection.is_proper_crossing() {
+            "properly crossing constraints are not supported"
+        } else {
+            "overlapping constraints are not supported"
+        };
+        return Err(Error::InvalidInput { reason });
     }
 
     if !reject_unsplit_points {
@@ -1415,6 +1389,47 @@ fn validate_constraint_geometry(
     }
 
     Ok(())
+}
+
+/// Return the first proper crossing or positive-length overlap among indexed
+/// segments. Repeated edges count as identical. Other pairs sharing an endpoint
+/// are skipped; callers check nonincident sites separately to detect a segment
+/// passing through a vertex. A finite rounded table may exclude disjoint boxes.
+pub(super) fn crossing_or_overlap(
+    evaluator: &PredicateEvaluator,
+    points: &[Point2],
+    constraints: &[Constraint],
+    approximate_points: Option<&[[f64; 2]]>,
+) -> Result<Option<predicates::SegmentIntersection>> {
+    for first in 0..constraints.len() {
+        for second in first + 1..constraints.len() {
+            let a = constraints[first];
+            let b = constraints[second];
+            if (a.from == b.from && a.to == b.to) || (a.from == b.to && a.to == b.from) {
+                return Ok(Some(predicates::SegmentIntersection::Identical));
+            }
+            if constraints_share_endpoint(a, b) {
+                continue;
+            }
+            if approximate_points
+                .is_some_and(|points| !approximate_constraint_bounds_overlap(points, a, b))
+            {
+                continue;
+            }
+
+            let intersection = predicates::segment_intersection(
+                evaluator,
+                &points[a.from],
+                &points[a.to],
+                &points[b.from],
+                &points[b.to],
+            )?;
+            if intersection.is_proper_crossing() || intersection.has_positive_length_overlap() {
+                return Ok(Some(intersection));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn constraints_share_endpoint(first: Constraint, second: Constraint) -> bool {
@@ -1467,7 +1482,11 @@ fn triangle_contains_edge(triangle: Triangle, first: usize, second: usize) -> bo
     triangle.contains(&first) && triangle.contains(&second)
 }
 
-fn validate_unique_points(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<()> {
+/// Reject coincident sites under the active policy, including different indices with equal coordinates.
+pub(super) fn validate_unique_points(
+    evaluator: &PredicateEvaluator,
+    points: &[Point2],
+) -> Result<()> {
     let approximate_points = exact_points_f64(points);
     for i in 0..points.len() {
         for j in i + 1..points.len() {
@@ -1488,21 +1507,23 @@ fn validate_unique_points(evaluator: &PredicateEvaluator, points: &[Point2]) -> 
     Ok(())
 }
 
+/// Round directly from each exact rational to nearest finite binary64. This
+/// monotone projection can prove disjoint bounds from strict inequalities.
+/// Equal rounded coordinates still require exact comparison. Decline the
+/// entire filter if any coordinate lacks a rational or a finite rounded view.
 pub(crate) fn exact_points_f64(points: &[Point2]) -> Option<Vec<[f64; 2]>> {
     points
         .iter()
         .map(|point| {
-            if point.x.exact_rational_ref().is_none() || point.y.exact_rational_ref().is_none() {
-                return None;
-            }
-            let [Some(x), Some(y)] = [point.x.to_f64_lossy(), point.y.to_f64_lossy()] else {
-                return None;
-            };
-            (x.is_finite() && y.is_finite()).then_some([x, y])
+            Some([
+                point.x.exact_rational_ref()?.to_f64_lossy()?,
+                point.y.exact_rational_ref()?.to_f64_lossy()?,
+            ])
         })
         .collect()
 }
 
+/// Compare closed boxes in the monotone rational projection; touching boxes are candidates.
 pub(crate) fn approximate_constraint_bounds_overlap(
     points: &[[f64; 2]],
     first: Constraint,
@@ -1516,6 +1537,7 @@ pub(crate) fn approximate_constraint_bounds_overlap(
     })
 }
 
+/// Keep sites inside the projected closed segment box, including rounded ties at its extremes.
 pub(crate) fn approximate_point_within_constraint_bounds(
     points: &[[f64; 2]],
     constraint: Constraint,

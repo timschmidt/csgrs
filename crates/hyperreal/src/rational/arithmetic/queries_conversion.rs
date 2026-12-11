@@ -466,7 +466,7 @@ impl Rational {
     /// rational remains authoritative. Wide quotient rounding can allocate and
     /// has no total-work or cancellation budget.
     #[inline]
-    pub(crate) fn to_f64_lossy(&self) -> Option<f64> {
+    pub fn to_f64_lossy(&self) -> Option<f64> {
         // The unreduced bit is immutable and learned dyadic facts are
         // monotonic, so one relaxed snapshot covers both decisions.
         let retained = self

@@ -196,12 +196,28 @@ pub(crate) fn planarize_constraints(
         }
     }
 
-    let approximate_planar_points = crate::cdt::exact_points_f64(&planar_points);
+    let split = split_constraints_at_sites(evaluator, &planar_points, constraints)?;
+    Ok(PlanarConstraints {
+        points: planar_points,
+        constraints: split,
+    })
+}
+
+/// Partition each indexed segment at all stored sites on it and return the union
+/// of the resulting undirected edges. Endpoints must index distinct sites.
+/// Construction supplies newly inserted crossing sites. Raw validation uses
+/// only the stored sites so it cannot silently repair a missing intersection.
+pub(crate) fn split_constraints_at_sites(
+    evaluator: &PredicateEvaluator,
+    points: &[Point2],
+    constraints: &[Constraint],
+) -> Result<Vec<Constraint>> {
+    let approximate_points = crate::cdt::exact_points_f64(points);
     let mut split = Vec::new();
     for constraint in constraints {
         let mut on_segment = Vec::new();
-        for point_index in 0..planar_points.len() {
-            if approximate_planar_points.as_ref().is_some_and(|points| {
+        for point_index in 0..points.len() {
+            if approximate_points.as_ref().is_some_and(|points| {
                 !crate::cdt::approximate_point_within_constraint_bounds(
                     points,
                     *constraint,
@@ -212,24 +228,21 @@ pub(crate) fn planarize_constraints(
             }
             if predicates::point_on_segment(
                 evaluator,
-                &planar_points[constraint.from],
-                &planar_points[constraint.to],
-                &planar_points[point_index],
+                &points[constraint.from],
+                &points[constraint.to],
+                &points[point_index],
             )? {
                 on_segment.push(point_index);
             }
         }
 
-        sort_indices_on_segment(evaluator, &planar_points, constraint, &mut on_segment)?;
+        sort_indices_on_segment(evaluator, points, constraint, &mut on_segment)?;
         for pair in on_segment.windows(2) {
             push_unique_constraint(&mut split, Constraint::new(pair[0], pair[1]));
         }
     }
 
-    Ok(PlanarConstraints {
-        points: planar_points,
-        constraints: split,
-    })
+    Ok(split)
 }
 
 fn segment_intersection_point(

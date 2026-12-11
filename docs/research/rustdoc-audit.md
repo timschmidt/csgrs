@@ -50616,12 +50616,70 @@ observer records and all 16, 5 and 8 named records in the Hyperlimit,
 Hyperlattice and Hypertri example sources respectively. The inventory
 has 1,307 of 3,150 tracked Rust paths without an exact ledger reference.
 
+### Hypertri validation of raw planar triangulations (2026-12-11)
+
+On `24563f1fb`, three independent raw records returned a certified validation
+receipt: two coincident sites and no faces, two crossing integer triangles
+with all six edges protected, and a caller segment whose protected edges
+covered only its first half. These are admission failures at the planar record boundary
+(P6, P9, P35). The untrusted inputs include records assembled with the
+parts constructors and records loaded through the derived Serde implementation.
+
+Reviewed both public records, their stored fields, constructors, consuming accessors and
+validators in `crates/hypertri/src/cdt.rs` and the embedding and provenance
+checks in `crates/hypertri/src/cdt_validate.rs`. Edge crossings and overlaps
+are checked against the unique mesh edges. Each closed nondegenerate face
+must exclude every site other than its three vertices. Together with the
+existing incidence and winding checks this catches nested faces, contacts
+inside an edge and overlapping adjacent faces. Shared vertices and whole
+edges, disconnected components and holes remain admissible. A constrained
+record carries no separate specification of the intended filled domain or
+the length of the original point table.
+
+The constraint splitter in `crates/hypertri/src/cdt_insert.rs` orders the
+stored sites along each caller segment. Comparing those undirected subedges
+with the protected edges rejects gaps, detours and foreign edges. Construction
+can append an exact crossing site before this split. Raw validation uses the
+record's site table. The complete-hull entry points require an already
+planarized graph. The binary64 constrained adapter returns the augmented
+table with its triangle indices. The three-buffer consuming accessor drops
+the protected edge table; its four-buffer counterpart retains it.
+
+The rational broad phase now calls the nearest-even conversion directly on
+the borrowed rational in
+`crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`. Strictly
+disjoint rounded boxes suffice to exclude exact intersection by monotonicity.
+A tied projection still requires geometric predicates. An unavailable
+projection disables the filter. The regressions include two distinct
+integers with one binary64 image, a rational with an attached abort signal,
+and a symbolic site equality that remains undecided under strict policy.
+
+Reviewed all workload and harness declarations in
+`crates/hypertri/benches/delaunay.rs` and
+`crates/hypertri/benches/competitive.rs` against the Criterion 0.5.1 group
+and summary expansion. The crossing validation workload constructs its mesh
+before timing both public audits. The competitive groups prepare integer-grid
+or trigonometric binary64 sites and their lifted forms before timing. The
+Hypertri adapter rows include conversion on each iteration. These runs measure
+different contracts and publish no per-row certainty receipts.
+
+All 244 native all-feature Hypertri tests and doctests and all 101 CDT-only
+tests passed, as did 205 Hyperreal rational arithmetic tests, ten downstream
+Hypercurve triangulation cases, and seven Hyperbrep meshing cases. Both
+benchmark smoke suites completed all 20 workloads with catalog writes
+disabled. Formatting, all-target all-feature Hypertri Clippy, private library
+Rustdoc for Hyperreal and Hypertri, and the 18 documentation-tool tests
+passed. Cargo's direct benchmark Rustdoc invocation lacked dev-dependency
+externs; private Rustdoc JSON generated with Cargo's built dependencies had
+prose on all five named records located in the Delaunay benchmark source
+and all nine in the competitive benchmark source. Across 3,150 tracked Rust
+paths, 1,304 still lack an exact ledger reference. A reference alone does
+not establish a complete semantic review.
+
 ## Next work
 
-Check other validation paths for nonadjacent intersections and coincident
-sites in manually assembled triangulations. Trace the rational coordinate
-broad-phase ordering guarantee through conversion caches and interruption.
-Trace the constraints path’s published point table for new sites. In Earcut,
+Trace the nonrational supporting-line construction used for Steiner sites,
+including its optional result and policy receipt on a proper crossing. In Earcut,
 trace final conformity after splitting edges at source sites and the
 representable range of the public `usize` diagnostic counters on 32-bit
 targets, especially the cumulative number of containment candidates.

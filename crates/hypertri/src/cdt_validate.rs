@@ -19,7 +19,7 @@ pub(crate) fn validate_delaunay(
     points: &[ExactPoint],
     triangles: &[Triangle],
 ) -> Result<()> {
-    let _ = validate_triangles(evaluator, points, triangles)?;
+    let winding = validate_triangles(evaluator, points, triangles)?;
     let edge_uses = sorted_edge_uses(triangles);
     validate_edge_adjacency(triangles, &edge_uses)?;
     if !triangulates_convex_hull_with_edge_uses(evaluator, points, triangles, &edge_uses)? {
@@ -27,6 +27,7 @@ pub(crate) fn validate_delaunay(
             reason: "triangulation does not cover the convex hull",
         });
     }
+    validate_embedding(evaluator, points, triangles, &edge_uses, winding)?;
     validate_local_delaunay(evaluator, points, &edge_uses, &[])
 }
 
@@ -274,7 +275,8 @@ fn union(parents: &mut [usize], first: usize, second: usize) {
     }
 }
 
-/// Validate exact constrained triangulation topology without Delaunay legality.
+#[cfg(any(feature = "earcut", test))]
+/// Check local face incidence and protected edges of an internally constructed mesh.
 pub(crate) fn validate_constrained_topology(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -305,18 +307,98 @@ fn validated_constrained_edge_uses(
     Ok((edge_uses, winding))
 }
 
-/// Validate constrained topology and local Delaunay legality of unprotected
-/// interior edges.
-pub(crate) fn validate_constrained_delaunay(
+/// Audit an unchecked record, including its embedding and the correspondence
+/// between caller segments and protected mesh edges in either traversal.
+pub(crate) fn validate_constrained_record(
+    evaluator: &PredicateEvaluator,
+    mesh: &crate::cdt::ConstrainedTriangulation,
+    check_delaunay: bool,
+) -> Result<()> {
+    let points = mesh.points();
+    let triangles = mesh.triangles();
+    let protected = mesh.constraint_edges();
+    let (edge_uses, winding) =
+        validated_constrained_edge_uses(evaluator, points, protected, triangles)?;
+    crate::cdt::validate_constraints(points.len(), mesh.constraints())?;
+    validate_embedding(evaluator, points, triangles, &edge_uses, winding)?;
+    let protected_keys = sorted_constraint_edges(protected);
+    if mesh.constraints() != protected {
+        let split =
+            crate::cdt_insert::split_constraints_at_sites(evaluator, points, mesh.constraints())?;
+        if sorted_constraint_edges(&split) != protected_keys {
+            return Err(Error::InvalidInput {
+                reason: "protected edges do not match caller constraints",
+            });
+        }
+    }
+    if check_delaunay {
+        validate_local_delaunay(evaluator, points, &edge_uses, &protected_keys)?;
+    }
+    Ok(())
+}
+
+/// For nondegenerate consistently wound faces, exclude two ways their interiors
+/// can overlap: crossing edges and a foreign site in a closed face. The latter
+/// also catches a T-junction or an edge that passes through an unreferenced
+/// site. Disconnected components and unused sites outside all faces are valid.
+fn validate_embedding(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
-    constraints: &[Constraint],
     triangles: &[Triangle],
+    edge_uses: &[EdgeUse],
+    winding: Option<Sign>,
 ) -> Result<()> {
-    let (edge_uses, _) =
-        validated_constrained_edge_uses(evaluator, points, constraints, triangles)?;
-    let constrained_edges = sorted_constraint_edges(constraints);
-    validate_local_delaunay(evaluator, points, &edge_uses, &constrained_edges)
+    crate::cdt::validate_unique_points(evaluator, points)?;
+    let Some(winding) = winding else {
+        return Ok(());
+    };
+    let edges: Vec<_> = edge_uses
+        .chunk_by(|a, b| a.edge == b.edge)
+        .map(|group| {
+            let edge = group[0].edge;
+            Constraint::new(edge.from, edge.to)
+        })
+        .collect();
+    let approximate = crate::cdt::exact_points_f64(points);
+    if crate::cdt::crossing_or_overlap(evaluator, points, &edges, approximate.as_deref())?.is_some()
+    {
+        return Err(Error::InvalidInput {
+            reason: "triangulation edges cross or overlap",
+        });
+    }
+    for triangle @ [a, b, c] in triangles {
+        let bounds = approximate.as_ref().map(|coords| {
+            [0, 1].map(|axis| {
+                let [a, b, c] = triangle.map(|i| coords[i][axis]);
+                (a.min(b).min(c), a.max(b).max(c))
+            })
+        });
+        for (i, point) in points.iter().enumerate() {
+            if triangle.contains(&i) {
+                continue;
+            }
+            if let (Some(coords), Some(bounds)) = (&approximate, bounds)
+                && (0..2).any(|axis| {
+                    coords[i][axis] < bounds[axis].0 || coords[i][axis] > bounds[axis].1
+                })
+            {
+                continue;
+            }
+            if predicates::point_in_or_on_triangle_with_orientation(
+                evaluator,
+                &points[*a],
+                &points[*b],
+                &points[*c],
+                point,
+                winding,
+            )? {
+                return Err(Error::InvalidInput {
+                    reason: "triangle contains a nonincident site",
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Validate a constrained Delaunay triangulation whose domain is the complete
@@ -809,6 +891,193 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Raw buffers can assign two indices to the same geometric site even with no faces.
+    #[test]
+    fn raw_mesh_validation_checks_site_identity() {
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            for (points, valid) in [
+                (vec![p(0, 0), p(0, 0)], false),
+                (vec![p(0, 0), p(1, 0), p(2, 0)], true),
+                (vec![p(1_i64 << 54, 0), p((1_i64 << 54) + 1, 0)], true),
+            ] {
+                let plain = crate::cdt::DelaunayTriangulation::from_parts(points.clone(), vec![]);
+                let mesh = crate::cdt::ConstrainedTriangulation::from_parts(points, vec![], vec![]);
+                for result in [
+                    plain.validate(&context),
+                    mesh.validate(&context),
+                    mesh.validate_unconstrained_edges_are_delaunay(&context),
+                ] {
+                    if valid {
+                        result.unwrap();
+                    } else {
+                        assert_eq!(
+                            result,
+                            Err(Error::InvalidInput {
+                                reason: "duplicate points are not supported"
+                            })
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cancellation on a scalar view cannot move its exact rational site in a rejection filter.
+    #[test]
+    fn raw_mesh_filter_preserves_rational_identity_with_abort_signal() {
+        let mut signalled = p(7, 0);
+        signalled
+            .x
+            .abort(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                true,
+            )));
+        let mesh = crate::cdt::DelaunayTriangulation::from_parts(vec![p(7, 0), signalled], vec![]);
+        let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        assert_eq!(
+            mesh.validate(&context),
+            Err(Error::InvalidInput {
+                reason: "duplicate points are not supported"
+            })
+        );
+    }
+
+    /// A raw record cannot turn an unresolved site equality into a certified
+    /// distinction. An approximate equality still rejects coincident sites.
+    #[test]
+    fn raw_mesh_validation_propagates_unresolved_site_identity() {
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let opaque_zero =
+            crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+        let mesh = crate::cdt::ConstrainedTriangulation::from_parts(
+            vec![p(0, 0), ExactPoint::new(Real::zero(), opaque_zero)],
+            vec![],
+            vec![],
+        );
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            for result in [
+                mesh.validate(&context),
+                mesh.validate_unconstrained_edges_are_delaunay(&context),
+            ] {
+                if policy == hyperlimit::PredicatePolicy::STRICT {
+                    assert!(
+                        matches!(result, Err(Error::PredicateUndecided { .. })),
+                        "{result:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        result,
+                        Err(Error::InvalidInput {
+                            reason: "duplicate points are not supported"
+                        })
+                    );
+                }
+            }
+        }
+    }
+
+    /// Both public audits must certify valid integer fixtures and return a geometry
+    /// error for malformed records under either policy.
+    fn assert_constrained_validation(mesh: &crate::cdt::ConstrainedTriangulation, valid: bool) {
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            for result in [
+                mesh.validate(&context),
+                mesh.validate_unconstrained_edges_are_delaunay(&context),
+            ] {
+                if valid {
+                    assert_eq!(
+                        result.unwrap().certainty,
+                        crate::TriangulationCertainty::Certified
+                    );
+                } else {
+                    assert!(
+                        matches!(result, Err(Error::InvalidInput { .. })),
+                        "{result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Independent faces may be disconnected or meet at indexed sites, but their
+    /// interiors and unshared boundary points must be disjoint.
+    #[test]
+    fn raw_mesh_validation_checks_embedded_faces() {
+        for (other, valid) in [
+            ([p(0, 4), p(3, -2), p(6, 4)], false),
+            ([p(2, 1), p(4, 1), p(3, 2)], false),
+            ([p(2, 0), p(2, -2), p(4, -2)], false),
+            ([p(2, 0), p(2, -2), p(4, 0)], false),
+            ([p(7, 0), p(9, 0), p(7, 2)], true),
+        ] {
+            let mut points = vec![p(0, 0), p(6, 0), p(3, 6)];
+            points.extend(other);
+            let edges = vec![
+                Constraint::new(0, 1),
+                Constraint::new(1, 2),
+                Constraint::new(2, 0),
+                Constraint::new(3, 4),
+                Constraint::new(4, 5),
+                Constraint::new(5, 3),
+            ];
+            let mesh = crate::cdt::ConstrainedTriangulation::from_parts(
+                points,
+                edges,
+                vec![[0, 1, 2], [3, 4, 5]],
+            );
+            assert_constrained_validation(&mesh, valid);
+        }
+        let mesh = crate::cdt::ConstrainedTriangulation::from_parts(
+            vec![p(0, 0), p(4, 0), p(0, 4), p(-4, 0), p(0, -4)],
+            vec![],
+            vec![[0, 1, 2], [0, 3, 4]],
+        );
+        assert_constrained_validation(&mesh, true);
+    }
+
+    /// A protected edge can exist in the mesh while failing to cover the caller's segment.
+    #[test]
+    fn raw_mesh_validation_checks_constraint_provenance() {
+        for (original, protected, valid) in [
+            (
+                vec![Constraint::new(0, 2)],
+                vec![Constraint::new(2, 1), Constraint::new(0, 1)],
+                true,
+            ),
+            (
+                vec![Constraint::new(0, 2)],
+                vec![Constraint::new(0, 1)],
+                false,
+            ),
+            (
+                vec![Constraint::new(0, 2)],
+                vec![Constraint::new(0, 3), Constraint::new(3, 2)],
+                false,
+            ),
+            (vec![Constraint::new(0, 8)], vec![], false),
+        ] {
+            let mesh = crate::cdt::ConstrainedTriangulation::from_parts_with_constraint_edges(
+                vec![p(0, 0), p(1, 0), p(2, 0), p(1, 2)],
+                original,
+                protected,
+                vec![[0, 1, 3], [1, 2, 3]],
+            );
+            assert_constrained_validation(&mesh, valid);
         }
     }
 

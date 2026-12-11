@@ -5,17 +5,20 @@
 //! inputs and are comparison engines, not correctness oracles for general
 //! `Real` coordinates.
 
-use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput};
 use delaunator::Point;
 use hypertri::{Point2, PredicatePolicy, Real, TriangulationContext};
 use std::hint::black_box;
 use std::time::Duration;
 
+/// Refresh the benchmark catalog after both comparison groups finish.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Allow terminal decisions in the Hypertri comparison rows.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Lift each finite binary64 coordinate to its exact dyadic value before timing.
 fn lift(points: &[[f64; 2]]) -> Vec<Point2> {
     points
         .iter()
@@ -28,6 +31,7 @@ fn lift(points: &[[f64; 2]]) -> Vec<Point2> {
         .collect()
 }
 
+/// Generate equally spaced angles at radius 1000 and store the host trigonometric results as binary64 sites.
 fn regular_polygon(count: usize) -> Vec<[f64; 2]> {
     (0..count)
         .map(|index| {
@@ -37,6 +41,7 @@ fn regular_polygon(count: usize) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// Perturb integer grid positions deterministically for the 64- and 400-site insertion fixtures.
 fn scattered_points(count: usize) -> Vec<[f64; 2]> {
     let width = (count as f64).sqrt().ceil() as usize;
     (0..count)
@@ -49,6 +54,7 @@ fn scattered_points(count: usize) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// Time pre-lifted and adapter-based Hypertri calls and flat-coordinate Earcutr calls on the same polygons.
 fn bench_earcut_competitors(c: &mut Criterion) {
     let mut group = c.benchmark_group("competitive/earcut");
     group
@@ -78,6 +84,7 @@ fn bench_earcut_competitors(c: &mut Criterion) {
     group.finish();
 }
 
+/// Time ordinary and spatial insertion, the binary64 adapter and Delaunator on each prepared point set.
 fn bench_delaunay_competitors(c: &mut Criterion) {
     let mut group = c.benchmark_group("competitive/delaunay");
     group
@@ -118,10 +125,16 @@ fn bench_delaunay_competitors(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_earcut_competitors,
-    bench_delaunay_competitors,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Apply Criterion's CLI settings and run the workloads before refreshing the report.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_earcut_competitors(&mut criterion);
+    bench_delaunay_competitors(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Execute the benchmark group and emit Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

@@ -1,11 +1,23 @@
-use criterion::{Criterion, criterion_group, criterion_main};
+//! Criterion timings for exact-input Delaunay and constrained triangulation.
+//!
+//! Five workloads include lifting finite binary64 inputs. The sixth checks
+//! both topology and local Delaunay legality on an already planarized mesh.
+//! The Criterion entry point runs the group and the report callback.
+
+use criterion::Criterion;
 use hypertri::{PredicatePolicy, TriangulationContext};
 
+/// Shared callback that updates the crate benchmark catalog after timing.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Allow the 512-bit terminal in each measured operation.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Register point insertion, nested constraint rings, protected edge recovery,
+/// splitting at an existing or generated site, and explicit validation.
+/// With Earcut enabled the inner ring bounds a hole. With CDT alone both rings
+/// protect edges in the complete convex hull. Fixture allocation precedes timing. An operation error fails the run.
 fn bench_exact_lifted_delaunay(c: &mut Criterion) {
     let points = vec![
         [0.0, 0.0],
@@ -109,9 +121,15 @@ fn bench_exact_lifted_delaunay(c: &mut Criterion) {
     });
 }
 
-criterion_group!(
-    benches,
-    bench_exact_lifted_delaunay,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Apply Criterion's CLI settings and run the workloads before refreshing the report.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_exact_lifted_delaunay(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Execute the benchmark group and emit Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
