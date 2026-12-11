@@ -5,6 +5,18 @@ Hyperreal representations. Primitive floats are not used to choose topology.
 Every target supplies an explicit `APPROXIMATE_512` `MeshContext`, and every
 successful operation exposes whether its 512-bit terminal was consumed.
 
+`mesh_and_hull` checks the exact rejection for an extra face on a closed
+tetrahedron, including geometric duplicates and out-of-range indices. Every
+point cloud includes an affinely independent seed. Ordinary and retained-fact
+hulls must complete with certified receipts, enclose every input point with
+outward supporting faces, and cover the boundary once. The same integer
+coordinates supply exactly representable GPU rows, so the target checks the
+values in both layouts and precisions and the error for an invalid index.
+Run its permanent regressions with
+`cargo test --manifest-path fuzz/Cargo.toml --bin mesh_and_hull` from the
+Hypermesh crate directory. Add `--release` and pass `-- --include-ignored`
+to exhaust all 118,336 soup mutations as well.
+
 The Boolean suite is split by purpose:
 
 - `boolean_pipeline` requires supported boxes, tetrahedra, octahedra,

@@ -3,6 +3,10 @@
 //! Hypermesh keeps topology and native coordinates exact. This module owns the
 //! deliberate boundary where exact render rows become finite `f32` or `f64`
 //! vertex attributes and `u32` triangle-list indices suitable for graphics APIs.
+//! Projection can round individual components. Supplied normals need not be
+//! unit vectors. Buffer validation checks addressing and triangle-list length.
+//! Required vector reservations report their native storage cause. These
+//! reservations do not bound scalar evaluation or total allocator use.
 
 use std::error::Error;
 use std::fmt;
@@ -10,6 +14,7 @@ use std::fmt;
 use hyperlattice::{Point3, Real};
 
 use crate::TriangleMesh;
+use crate::error::{HypermeshError, reserve_exact, reserve_more, reserved};
 use crate::output::BooleanMeshResult;
 
 /// One exact render vertex stored as `(position, normal)` rows.
@@ -29,38 +34,62 @@ impl ExactGpuMeshBuffers {
     ///
     /// Vertices remain duplicated at triangle corners so authored flat-normal
     /// seams are preserved without a second position/normal index stream.
+    /// Reserve initially from the iterator’s lower bound. Every yielded
+    /// triangle consumes three consecutive indices and three owned rows.
     pub fn from_triangles(
         triangles: impl IntoIterator<Item = [ExactGpuVertex; 3]>,
     ) -> Result<Self, GpuMeshError> {
-        let triangles = triangles.into_iter();
-        let (lower_bound, upper_bound) = triangles.size_hint();
-        Self::from_triangle_iterator(upper_bound.unwrap_or(lower_bound), triangles)
+        Self::from_triangle_iterator(None, triangles.into_iter())
     }
 
-    /// Builds sequential exact buffers while reserving space for the expected
-    /// number of triangle rows.
+    /// Build sequential exact buffers with an advisory triangle count. A
+    /// known iterator upper bound caps the request. An unrepresentable hint
+    /// or a refused speculative allocation leaves growth to the actual rows.
     pub fn from_triangles_with_capacity(
         triangle_capacity: usize,
         triangles: impl IntoIterator<Item = [ExactGpuVertex; 3]>,
     ) -> Result<Self, GpuMeshError> {
-        Self::from_triangle_iterator(triangle_capacity, triangles.into_iter())
+        Self::from_triangle_iterator(Some(triangle_capacity), triangles.into_iter())
     }
 
+    /// Lift authored corner rows into the same checked index builder as derived normals.
     fn from_triangle_iterator(
-        triangle_capacity: usize,
+        triangle_capacity: Option<usize>,
         triangles: impl Iterator<Item = [ExactGpuVertex; 3]>,
     ) -> Result<Self, GpuMeshError> {
-        Self::from_fallible_triangle_iterator(triangle_capacity, triangles.map(Ok))
+        let lower = triangles.size_hint().0;
+        // Each corner gets a distinct index. The largest number of rows
+        // divisible by three that fits in the u32 index space is u32::MAX.
+        if lower > u32::MAX as usize / 3 {
+            return Err(GpuMeshError::VertexCountExceededU32);
+        }
+        Self::from_fallible_triangle_iterator(triangle_capacity.unwrap_or(lower), triangles.map(Ok))
     }
 
+    /// Allocate for known rows or attempt an advisory reservation. Grow both
+    /// tables fallibly for each actual triangle before publishing its corners.
     fn from_fallible_triangle_iterator(
         triangle_capacity: usize,
         triangles: impl Iterator<Item = Result<[ExactGpuVertex; 3], GpuMeshError>>,
     ) -> Result<Self, GpuMeshError> {
-        let vertex_capacity = triangle_capacity.saturating_mul(3);
-        let mut vertices = Vec::with_capacity(vertex_capacity);
-        let mut indices = Vec::with_capacity(vertex_capacity);
-
+        let triangles = triangles.into_iter();
+        let (lower, upper) = triangles.size_hint();
+        let hint = triangle_capacity.min(upper.unwrap_or(triangle_capacity));
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        if let Some(count) = hint.checked_mul(3).filter(|&n| u32::try_from(n).is_ok()) {
+            if hint <= lower {
+                reserve_exact(&mut vertices, count, "exact GPU vertices")
+                    .map_err(GpuMeshError::BufferStorage)?;
+                reserve_exact(&mut indices, count, "exact GPU indices")
+                    .map_err(GpuMeshError::BufferStorage)?;
+            } else {
+                // The stream may be shorter. Refusal of a speculative allocation
+                // says nothing about whether the yielded rows will fit.
+                let _ = vertices.try_reserve_exact(count);
+                let _ = indices.try_reserve_exact(count);
+            }
+        }
         for triangle in triangles {
             let triangle = triangle?;
             let base =
@@ -71,6 +100,10 @@ impl ExactGpuMeshBuffers {
             let third = base
                 .checked_add(2)
                 .ok_or(GpuMeshError::VertexCountExceededU32)?;
+            reserve_more(&mut vertices, 3, "exact GPU vertices")
+                .map_err(GpuMeshError::BufferStorage)?;
+            reserve_more(&mut indices, 3, "exact GPU indices")
+                .map_err(GpuMeshError::BufferStorage)?;
             vertices.extend(triangle);
             indices.extend([base, second, third]);
         }
@@ -146,6 +179,12 @@ pub enum GpuVertexAttribute {
 /// Failure while constructing or approximating GPU mesh buffers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GpuMeshError {
+    /// A required output table exceeded the addressable size or its allocator
+    /// refused the reservation. The native diagnostic identifies the table.
+    BufferStorage(
+        /// Native capacity overflow or reservation failure, including its allocator cause.
+        HypermeshError,
+    ),
     /// The exact vertex stream cannot be represented by `u32` indices.
     VertexCountExceededU32,
     /// The flat index stream does not contain complete triangles.
@@ -200,8 +239,10 @@ pub enum GpuMeshError {
 }
 
 impl fmt::Display for GpuMeshError {
+    /// Describe the first failed validation, scalar conversion or buffer reservation.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::BufferStorage(source) => source.fmt(formatter),
             Self::VertexCountExceededU32 => {
                 formatter.write_str("GPU vertex count exceeds the u32 index range")
             }
@@ -250,15 +291,18 @@ impl fmt::Display for GpuMeshError {
 }
 
 impl Error for GpuMeshError {
+    /// Expose the native storage or scalar error when one was returned.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::TriangleNormalFailed { source, .. } => Some(source),
+            Self::BufferStorage(source) => Some(source),
             _ => None,
         }
     }
 }
 
-/// Approximates exact render rows into backend-neutral GPU buffers.
+/// Validate the index stream, then project all attributes to finite binary32.
+/// The output preserves vertex order, supplied normals and triangle indices.
 pub fn approximate_gpu_mesh_f32(
     vertices: &[ExactGpuVertex],
     indices: &[u32],
@@ -268,11 +312,12 @@ pub fn approximate_gpu_mesh_f32(
     Ok(GpuMeshBuffersF32 {
         positions,
         normals,
-        indices: indices.to_vec(),
+        indices: copy_gpu_indices(indices)?,
     })
 }
 
-/// Approximates exact render rows into backend-neutral binary64 GPU buffers.
+/// Validate the index stream, then project all attributes to finite binary64.
+/// Report an unrepresentable attribute by source vertex and position/normal role.
 pub fn approximate_gpu_mesh_f64(
     vertices: &[ExactGpuVertex],
     indices: &[u32],
@@ -282,7 +327,7 @@ pub fn approximate_gpu_mesh_f64(
     Ok(GpuMeshBuffersF64 {
         positions,
         normals,
-        indices: indices.to_vec(),
+        indices: copy_gpu_indices(indices)?,
     })
 }
 
@@ -295,7 +340,7 @@ pub fn approximate_interleaved_gpu_mesh_f32(
     validate_indices(vertices.len(), indices)?;
     Ok(InterleavedGpuMeshBuffersF32 {
         vertices: try_approximate_interleaved_rows(vertices, Real::to_f32_lossy)?,
-        indices: indices.to_vec(),
+        indices: copy_gpu_indices(indices)?,
     })
 }
 
@@ -308,13 +353,15 @@ pub fn approximate_interleaved_gpu_mesh_f64(
     validate_indices(vertices.len(), indices)?;
     Ok(InterleavedGpuMeshBuffersF64 {
         vertices: try_approximate_interleaved_rows(vertices, Real::to_f64_lossy)?,
-        indices: indices.to_vec(),
+        indices: copy_gpu_indices(indices)?,
     })
 }
 
 impl BooleanMeshResult {
     /// Builds exact flat-shaded render rows from this result and its batch's
-    /// shared vertex arena.
+    /// shared vertex arena. Validate every referenced index before deriving
+    /// normals. This exports the stored boundary triangles even when the
+    /// unbounded exterior is inside. Per-triangle source records are unused.
     pub fn to_exact_gpu_mesh_buffers(
         &self,
         vertices: &[Point3],
@@ -343,7 +390,7 @@ impl BooleanMeshResult {
         ExactGpuMeshBuffers::from_fallible_triangle_iterator(self.triangles.len(), triangles)
     }
 
-    /// Produces strict finite-`f32` GPU buffers from this exact triangle soup.
+    /// Derives exact flat normals, then projects to finite binary32 buffers from this exact triangle soup.
     pub fn try_to_gpu_mesh_f32(
         &self,
         vertices: &[Point3],
@@ -352,7 +399,7 @@ impl BooleanMeshResult {
             .try_approximate_f32()
     }
 
-    /// Produces strict finite-`f64` GPU buffers from this exact triangle soup.
+    /// Derives exact flat normals, then projects to finite binary64 buffers from this exact triangle soup.
     pub fn try_to_gpu_mesh_f64(
         &self,
         vertices: &[Point3],
@@ -393,17 +440,20 @@ impl TriangleMesh {
         ExactGpuMeshBuffers::from_fallible_triangle_iterator(self.triangles.len(), triangles)
     }
 
-    /// Produces strict finite-`f32` GPU buffers from native exact rows.
+    /// Derives exact flat normals, then projects to finite binary32 buffers from native exact rows.
     pub fn try_to_gpu_mesh_f32(&self) -> Result<GpuMeshBuffersF32, GpuMeshError> {
         self.to_exact_gpu_mesh_buffers()?.try_approximate_f32()
     }
 
-    /// Produces strict finite-`f64` GPU buffers from native exact rows.
+    /// Derives exact flat normals, then projects to finite binary64 buffers from native exact rows.
     pub fn try_to_gpu_mesh_f64(&self) -> Result<GpuMeshBuffersF64, GpuMeshError> {
         self.to_exact_gpu_mesh_buffers()?.try_approximate_f64()
     }
 }
 
+/// Derive one shared unit normal from the oriented edge cross product.
+/// A structurally undecided length gets one strict squared-length decision.
+/// Preserve degeneracy, undecidability and scalar failure as distinct outcomes.
 fn exact_gpu_triangle(
     triangle: usize,
     a: Point3,
@@ -449,10 +499,12 @@ fn exact_gpu_triangle(
     ])
 }
 
+/// Move an exact position into GPU attribute order without projecting it.
 fn point_row(point: Point3) -> [Real; 3] {
     [point.x, point.y, point.z]
 }
 
+/// Convert x, y and z in order. Stop at the first unrepresentable lane.
 #[inline(always)]
 fn try_approximate_row<T: Copy>(
     row: &[Real; 3],
@@ -465,12 +517,16 @@ fn try_approximate_row<T: Copy>(
     ])
 }
 
+/// Produce parallel attribute tables. At each vertex, convert the position
+/// before the normal so the reported source row and attribute are stable.
 fn try_approximate_rows<T: Copy>(
     vertices: &[ExactGpuVertex],
     approximate: impl Fn(&Real) -> Option<T> + Copy,
 ) -> Result<(Vec<[T; 3]>, Vec<[T; 3]>), GpuMeshError> {
-    let mut positions = Vec::with_capacity(vertices.len());
-    let mut normals = Vec::with_capacity(vertices.len());
+    let mut positions =
+        reserved(vertices.len(), "GPU positions").map_err(GpuMeshError::BufferStorage)?;
+    let mut normals =
+        reserved(vertices.len(), "GPU normals").map_err(GpuMeshError::BufferStorage)?;
 
     for (vertex, (position, normal)) in vertices.iter().enumerate() {
         positions.push(try_approximate_row(position, approximate).ok_or(
@@ -490,12 +546,15 @@ fn try_approximate_rows<T: Copy>(
     Ok((positions, normals))
 }
 
+/// Write each converted position and normal directly into a single table,
+/// using the same position-first error order as the split layout.
 #[inline]
 fn try_approximate_interleaved_rows<T: Copy>(
     vertices: &[ExactGpuVertex],
     approximate: impl Fn(&Real) -> Option<T> + Copy,
 ) -> Result<Vec<([T; 3], [T; 3])>, GpuMeshError> {
-    let mut approximated = Vec::with_capacity(vertices.len());
+    let mut approximated = reserved(vertices.len(), "interleaved GPU vertices")
+        .map_err(GpuMeshError::BufferStorage)?;
     for (vertex, (position, normal)) in vertices.iter().enumerate() {
         let position = try_approximate_row(position, approximate).ok_or(
             GpuMeshError::AttributeApproximationFailed {
@@ -514,6 +573,15 @@ fn try_approximate_interleaved_rows<T: Copy>(
     Ok(approximated)
 }
 
+/// Copy a validated index stream into a separately owned, fallibly reserved buffer.
+fn copy_gpu_indices(indices: &[u32]) -> Result<Vec<u32>, GpuMeshError> {
+    let mut owned = reserved(indices.len(), "GPU indices").map_err(GpuMeshError::BufferStorage)?;
+    owned.extend_from_slice(indices);
+    Ok(owned)
+}
+
+/// Check triangle-list length, then report the offset and value of the first
+/// index that cannot address the vertex table. Empty index streams are valid.
 fn validate_indices(vertex_count: usize, indices: &[u32]) -> Result<(), GpuMeshError> {
     if !indices.len().is_multiple_of(3) {
         return Err(GpuMeshError::IndexCountNotTriangleList {
@@ -532,15 +600,70 @@ fn validate_indices(vertex_count: usize, indices: &[u32]) -> Result<(), GpuMeshE
     Ok(())
 }
 
+/// Exact row assembly, source validation, normal certainty and finite projection regressions.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{BooleanMeshResult, Triangle};
 
+    /// Convert an integer position and authored normal into exact render rows.
     fn exact_vertex(position: [i64; 3], normal: [i64; 3]) -> ExactGpuVertex {
         (position.map(Real::from), normal.map(Real::from))
     }
 
+    /// An infallible iterator promising more corners than the entire u32
+    /// index space must fail before evaluating even its first triangle.
+    #[test]
+    fn guaranteed_triangle_count_checks_index_space_before_iteration() {
+        let count = u32::MAX as usize / 3 + 1;
+        let stream = (0..count).map(|_| panic!("unrepresentable stream was consumed"));
+        assert_eq!(
+            ExactGpuMeshBuffers::from_triangles_with_capacity(0, stream),
+            Err(GpuMeshError::VertexCountExceededU32)
+        );
+    }
+
+    /// On 32-bit targets an exact row table can exceed the inline byte limit
+    /// while its sequential indices still fit. Check the native capacity cause.
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn exact_gpu_byte_capacity_is_distinct_from_index_capacity() {
+        let count = isize::MAX as usize / std::mem::size_of::<ExactGpuVertex>() / 3 + 1;
+        let stream = (0..count).map(|_| panic!("unaddressable stream was consumed"));
+        assert_eq!(
+            ExactGpuMeshBuffers::from_triangles(stream),
+            Err(GpuMeshError::BufferStorage(
+                HypermeshError::CapacityOverflow {
+                    operation: "exact GPU vertices"
+                }
+            ))
+        );
+    }
+
+    /// A loose iterator upper bound can exceed every addressable buffer even
+    /// when exactly one triangle is yielded. Its three corners still fit.
+    #[test]
+    fn loose_upper_bound_does_not_determine_output_size() {
+        let triangle = std::array::from_fn(|_| exact_vertex([1, 2, 3], [0, 0, 1]));
+        let rows = (0..usize::MAX)
+            .take_while(|i| *i < 1)
+            .map(|_| triangle.clone());
+        assert_eq!(rows.size_hint(), (0, Some(usize::MAX)));
+        let result = ExactGpuMeshBuffers::from_triangles(rows).unwrap();
+        assert_eq!(result.vertices, triangle);
+        assert_eq!(result.indices, [0, 1, 2]);
+    }
+
+    /// An oversized advisory capacity on an empty stream still yields empty buffers.
+    #[test]
+    fn empty_gpu_rows_accept_an_oversized_capacity_hint() {
+        assert_eq!(
+            ExactGpuMeshBuffers::from_triangles_with_capacity(usize::MAX, []).unwrap(),
+            ExactGpuMeshBuffers::default(),
+        );
+    }
+
+    /// Compare every position, normal and index in the two precisions and layouts.
     #[test]
     fn exact_triangle_rows_approximate_to_gpu_buffers() {
         let exact = ExactGpuMeshBuffers::from_triangles([[
@@ -588,6 +711,7 @@ mod tests {
         assert_eq!(interleaved_f64.indices, gpu_f64.indices);
     }
 
+    /// Report the offending offset and vertex count for split and interleaved binary32.
     #[test]
     fn approximation_rejects_an_invalid_index() {
         let vertices = [exact_vertex([0, 0, 0], [0, 0, 1])];
@@ -609,6 +733,7 @@ mod tests {
         );
     }
 
+    /// A nonempty index stream whose length is one cannot represent whole triangles.
     #[test]
     fn approximation_rejects_an_incomplete_triangle_list() {
         let vertices = [exact_vertex([0, 0, 0], [0, 0, 1])];
@@ -618,6 +743,7 @@ mod tests {
         );
     }
 
+    /// Cross the finite range of binary32 and then binary64 and check attribute error order.
     #[test]
     fn approximation_failure_is_explicit_at_each_precision() {
         let mut huge = Real::from(2);
@@ -660,6 +786,7 @@ mod tests {
         );
     }
 
+    /// Report the first missing corner of a Boolean result before constructing its normal.
     #[test]
     fn boolean_mesh_rejects_an_invalid_source_index() {
         let vertices = vec![Point3::origin()];
@@ -680,6 +807,7 @@ mod tests {
         );
     }
 
+    /// Build a flat normal for trigonometric vertices and check its projected squared length.
     #[test]
     fn exact_gpu_exports_certify_computable_triangle_normals() {
         // Trigonometric coordinates carry no structural nonzero facts, so the
@@ -699,6 +827,8 @@ mod tests {
         assert_eq!(gpu.indices, [0, 1, 2]);
     }
 
+    /// Distinguish the proved trigonometric zero from a strictly unresolved identity
+    /// through native and Boolean-row entry points.
     #[test]
     fn exact_gpu_exports_keep_undecided_normals_distinct_from_degeneracy() {
         let sine = Real::e().sin();
@@ -741,6 +871,7 @@ mod tests {
         }
     }
 
+    /// Collinear exact vertices have no unit normal in either triangle carrier.
     #[test]
     fn exact_gpu_exports_reject_degenerate_triangle_normals() {
         let positions = vec![
@@ -765,6 +896,7 @@ mod tests {
         );
     }
 
+    /// Check exact index order and projected positive-z normals on one oriented face.
     #[test]
     fn boolean_mesh_exports_flat_shaded_gpu_rows() {
         let vertices = vec![

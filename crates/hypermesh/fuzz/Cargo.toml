@@ -30,7 +30,7 @@ doc = false
 [[bin]]
 name = "mesh_and_hull"
 path = "fuzz_targets/mesh_and_hull.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]

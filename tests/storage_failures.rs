@@ -404,3 +404,93 @@ fn boolean_output_reservations_reach_the_modeling_error_chain() {
         assert!(output.is_closed_manifold_geometry(&ctx).unwrap().value);
     }
 }
+
+/// Refuse exact and projected GPU buffers at their actual output layouts.
+/// The public error keeps the allocator cause and retries with the original rows.
+#[test]
+fn gpu_buffer_reservations_keep_the_stage_and_retry() {
+    use hypermesh::{ExactGpuMeshBuffers, ExactGpuVertex, GpuMeshError, HypermeshError, Real};
+    use std::alloc::Layout;
+    use std::error::Error;
+
+    let vertex: ExactGpuVertex = ([1, 2, 3].map(Real::from), [0, 0, 1].map(Real::from));
+    let triangle: [_; 3] = std::array::from_fn(|_| vertex.clone());
+    let exact = ExactGpuMeshBuffers::from_triangles([triangle.clone()]).unwrap();
+    let project = || exact.try_approximate_f32();
+    let layout = Layout::array::<[f32; 3]>(3).unwrap();
+    let index_layout = Layout::array::<u32>(3).unwrap();
+    let build = || ExactGpuMeshBuffers::from_triangles(std::iter::once(triangle.clone()));
+    let unknown_length = || {
+        ExactGpuMeshBuffers::from_triangles(std::iter::once(triangle.clone()).filter(|_| true))
+    };
+    let mut growth_probe = Vec::<ExactGpuVertex>::new();
+    growth_probe.try_reserve(3).unwrap();
+    let growth_layout = Layout::array::<ExactGpuVertex>(growth_probe.capacity()).unwrap();
+    for (error, stage) in [
+        (
+            refuse(Some(Layout::array::<ExactGpuVertex>(3).unwrap()), 0, build).unwrap_err(),
+            "exact GPU vertices",
+        ),
+        (
+            refuse(Some(index_layout), 0, build).unwrap_err(),
+            "exact GPU indices",
+        ),
+        (
+            refuse(Some(growth_layout), 0, unknown_length).unwrap_err(),
+            "exact GPU vertices",
+        ),
+        (refuse(Some(layout), 0, project).unwrap_err(), "GPU positions"),
+        (refuse(Some(layout), 1, project).unwrap_err(), "GPU normals"),
+        (
+            refuse(Some(index_layout), 0, project).unwrap_err(),
+            "GPU indices",
+        ),
+        (
+            refuse(
+                Some(Layout::array::<([f64; 3], [f64; 3])>(3).unwrap()),
+                0,
+                || {
+                    hypermesh::approximate_interleaved_gpu_mesh_f64(
+                        &exact.vertices,
+                        &exact.indices,
+                    )
+                },
+            )
+            .unwrap_err(),
+            "interleaved GPU vertices",
+        ),
+    ] {
+        let wrapper = ValidationError::from(error);
+        assert_eq!(wrapper.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert!(
+            matches!(&wrapper, ValidationError::Gpu(GpuMeshError::BufferStorage(
+            HypermeshError::ReservationFailed {operation, ..}
+        )) if *operation == stage)
+        );
+        assert!(
+            wrapper
+                .source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+    }
+    assert_eq!(build().unwrap(), exact);
+    assert_eq!(unknown_length().unwrap(), exact);
+    let gpu = project().unwrap();
+    assert_eq!(gpu.positions, [[1., 2., 3.]; 3]);
+    assert_eq!(gpu.normals, [[0., 0., 1.]; 3]);
+    assert_eq!(gpu.indices, [0, 1, 2]);
+
+    // A speculative hint can be refused even if the actual triangle fits.
+    let hinted = refuse(Some(Layout::array::<ExactGpuVertex>(6).unwrap()), 0, || {
+        ExactGpuMeshBuffers::from_triangles_with_capacity(
+            2,
+            [Some(triangle.clone()), None].into_iter().flatten(),
+        )
+    });
+    assert_eq!(hinted.unwrap(), exact);
+}

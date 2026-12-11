@@ -51742,6 +51742,56 @@ compiler-derived `default` methods have no attached prose. Focused Clippy,
 formatting and the scope and field inventory tests passed. The inventory
 now has 1,242 of 3,161 tracked Rust paths without an explicit ledger reference.
 
+## Hypermesh hull acceptance and GPU output reservations
+
+Reviewed the full authored target `crates/hypermesh/fuzz/fuzz_targets/mesh_and_hull.rs`
+and its generated decoder and callback. On the previous revision the hull
+checks admitted an inward tetrahedron, a hull missing an input extreme
+and a hull with an invented vertex. Permanent tests retain all three and
+a doubled closed shell. For the full-dimensional integer generator, the
+new oracle checks source vertices, outward supporting planes, closed
+incidence, use of every returned vertex and a single crossing on a ray
+from inside the seed. All four hull entry points must certify the result,
+which is then consumed as polygon soup. The release callback replayed
+2,048 fixed inputs. These exercised 8,192 hull constructions.
+
+The release test covered all 118,336 effective soup inputs, including
+coincident, collinear and out-of-range corners. The expected diagnostic
+comes from the generated indices and integer geometry. The GPU checks use
+the decoded integer attributes and original indices as exact expectations
+at both output precisions. Private Rustdoc JSON included prose on all
+12 authored named entries in the fuzz target's non-test configuration.
+
+Reviewed `crates/hypermesh/src/convex_hull.rs` including retained facts,
+seed selection, horizon edges and input diagnostics. Index validation
+does not prove the supplied coplanarity or coordinate identities. The
+caller owns those facts. Clarified the bounds contract in
+`crates/hypermesh/src/mesh.rs` for soup construction and recomputation.
+
+Reviewed `crates/hypermesh/src/gpu.rs` through normal construction,
+sequential index limits, vector reservation and both projection layouts.
+A one-triangle stream with a loose upper bound and an empty stream with
+an oversized explicit capacity both panicked on the parent revision.
+Both cases are ordinary regression tests. Required reservations report
+the native storage error through the public mapping in `src/errors.rs`.
+The allocator tests in `tests/storage_failures.rs` check the failing table,
+original cause, resource category and successful retry. They also exercise
+a refused advisory allocation on a stream whose actual rows fit. The
+[tradeoff ledger](feature-tradeoffs.md) records retained capacity and
+ordinary materialization costs on the comparison host.
+
+Private Rustdoc JSON included prose on all 23 authored named entries in
+the hull module and 72 in the GPU module. The other two and 26 entries,
+respectively, came from derives. All 247 all-feature Hypermesh unit tests,
+six hull determinism tests, 24 downstream boundary and storage tests and
+all seven release fuzz-target tests passed. Focused Clippy and private
+Rustdoc builds passed. WASI Preview 1 passed the six fast fuzz-target tests
+and 13 GPU tests, including the 32-bit byte-capacity boundary. The stock
+Proptest subprocess dependency does not compile for WASI. The GPU run
+used the same library source with Proptest subprocess support disabled in
+a temporary manifest. The scope inventory now has 1,240 of 3,161 tracked
+Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51801,8 +51851,8 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Review the mesh-and-hull fuzz target’s success and failure contracts on its
-full-dimensional integer point clouds and malformed triangle soups.
+Trace aggregate polygon count overflow and initial output reservation in the
+polygon-soup builder through the public storage diagnostic.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

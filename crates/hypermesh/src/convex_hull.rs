@@ -13,18 +13,23 @@ use crate::geometry::Classification;
 use crate::point_interner::{PointCoordinates, PointInterner};
 use crate::{Point3, Real, Triangle, TriangleMesh};
 
+/// Incremental hull face with candidate exterior points in the deduplicated input table.
 #[derive(Clone, Debug)]
 struct HullFace {
+    /// Three source indices in outward traversal order.
     vertices: [usize; 3],
+    /// Indices of unprocessed points classified outside when the face was built.
     outside: Vec<usize>,
+    /// Whether this face remains on the current boundary.
     active: bool,
 }
 
 /// Computes the exact three-dimensional convex hull of `input`.
 ///
-/// Duplicate points are certified coordinate-by-coordinate and removed. The
+/// Point interning merges equal coordinates under the caller’s policy. The
 /// returned mesh contains only hull vertices and outward-wound triangles.
-/// Inputs with fewer than four unique non-coplanar points return
+/// Empty input returns [`HypermeshError::EmptyInput`]. A nonempty set with
+/// fewer than four affinely independent points, when decidable, returns
 /// [`HypermeshError::DegeneratePointSet`].
 pub fn convex_hull(
     context: &MeshContext,
@@ -37,9 +42,11 @@ pub fn convex_hull(
 
 /// Computes an exact convex hull while retaining certified source coplanarity.
 ///
-/// Each group contains input point indices known to lie on one common plane.
-/// These facts are consulted only when the general `orient3` predicate is
-/// undecidable, preserving transformed polygon structure without sampling.
+/// Each group must index input points already known to share a plane.
+/// Indices are checked, and duplicate points inherit all group memberships.
+/// In indexed orientation tests a shared group establishes coplanarity before
+/// scalar orientation is attempted. The caller supplies the truth of the
+/// plane relation. The returned receipt covers decisions made during the call.
 pub fn convex_hull_with_coplanar_groups(
     context: &MeshContext,
     input: &[Point3],
@@ -55,6 +62,11 @@ pub fn convex_hull_with_coplanar_groups(
 /// Each identity is `[x, y, z, ruled_surface, generator]`. Equal coordinate
 /// identities certify coordinate equality. Equal surface and generator pairs
 /// certify points on one generator of the same conical or cylindrical surface.
+/// The caller must establish these relations. Indexed orientation uses them
+/// directly. Two paired edges parallel to the same coordinate axis, or two
+/// generators on the same cylinder or cone, establish coplanarity.
+/// Supply one identity row per input point, including duplicates. A length
+/// mismatch returns [`HypermeshError::PointCountMismatch`] before hull construction.
 pub fn convex_hull_with_retained_facts(
     context: &MeshContext,
     input: &[Point3],
@@ -72,6 +84,10 @@ pub fn convex_hull_with_retained_facts(
     Ok(decisions.finish(hull))
 }
 
+/// Grow a tetrahedral seed across visible faces and stitch each remaining
+/// horizon to its eye point. BVH scheduling can fall back to linear scans.
+/// Carry the decisions’ weakest certainty onto the compacted mesh. The face
+/// list retains retired slots until final compaction.
 pub(crate) fn convex_hull_impl(
     decisions: &DecisionContext,
     input: &[Point3],
@@ -205,6 +221,9 @@ pub(crate) fn convex_hull_impl(
     compact_hull(points, faces, decisions.certainty())
 }
 
+/// Remove processed candidates and return the highest scheduling score,
+/// breaking ties by least retained input index. With no score table select
+/// the least remaining input index. Swapping out the winner consumes it.
 fn pop_farthest_outside(
     face: &mut HullFace,
     points: Option<&[[f64; 3]]>,
@@ -232,6 +251,8 @@ fn pop_farthest_outside(
     Some(face.outside.swap_remove(farthest))
 }
 
+/// Return the absolute binary64 determinant for scheduling candidates on one
+/// face. Nonfinite scores become zero. No sign decision consumes this score.
 fn approximate_face_distance(points: &[[f64; 3]], face: [usize; 3], point: usize) -> f64 {
     let [a, b, c] = face.map(|index| points[index]);
     let p = points[point];
@@ -248,6 +269,7 @@ fn approximate_face_distance(points: &[[f64; 3]], face: [usize; 3], point: usize
     }
 }
 
+/// Attach the stage to an undecided predicate and pass other failures through.
 fn hull_stage<T>(result: HypermeshResult<T>, stage: &'static str) -> HypermeshResult<T> {
     result.map_err(|error| match error {
         HypermeshError::PredicateUndecided { .. } => HypermeshError::ConvexHullPredicate { stage },
@@ -255,6 +277,9 @@ fn hull_stage<T>(result: HypermeshResult<T>, stage: &'static str) -> HypermeshRe
     })
 }
 
+/// Intern inputs in order under the active policy, combining coplanar group
+/// memberships and retaining the first coordinate-ID row per unique point.
+/// Empty input and group indices beyond the input length have typed errors.
 fn deduplicate_points(
     decisions: &DecisionContext,
     input: &[Point3],
@@ -320,6 +345,9 @@ fn deduplicate_points(
     Ok((points, memberships, coordinate_ids))
 }
 
+/// Choose a noncollinear triple and a fourth point off its plane. For the
+/// third vertex keep scanning past undecided candidates. Distinguish a
+/// proved low-dimensional set from an unresolved predicate.
 fn seed_tetrahedron(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -377,6 +405,8 @@ fn seed_tetrahedron(
     Ok([p0, p1, p2, p3])
 }
 
+/// Average each coordinate of the four affinely independent seed vertices.
+/// This fixed interior point orients faces as the convex hull grows.
 fn tetrahedron_centroid(points: &[Point3], seed: [usize; 4]) -> HypermeshResult<Point3> {
     let four = Real::from(4_u8);
     let average = |coordinate: fn(&Point3) -> &Real| {
@@ -392,6 +422,9 @@ fn tetrahedron_centroid(points: &[Point3], seed: [usize; 4]) -> HypermeshResult<
     ))
 }
 
+/// Orient the proposed face against the interior witness and collect exterior
+/// unprocessed points. An undecided BVH query discards its partial candidates
+/// and retries by scanning the input.
 fn make_face(
     decisions: &DecisionContext,
     mut vertices: [usize; 3],
@@ -457,6 +490,8 @@ fn make_face(
     })
 }
 
+/// Append unprocessed points with negative hull orientation in input order,
+/// using retained incidences where available. Propagate an unresolved classification.
 fn linear_outside_query(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -488,6 +523,8 @@ fn linear_outside_query(
     Ok(())
 }
 
+/// Classify the ordered face and query point with the policy-bearing orient3
+/// predicate. A negative sign denotes the outward side of an oriented hull face.
 fn orientation(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -510,6 +547,8 @@ fn orientation(
         })
 }
 
+/// Resolve a face vertex, shared coplanar group or compatible construction IDs
+/// as on-plane before querying the scalar orientation of the indexed point.
 fn orientation_index(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -535,6 +574,8 @@ fn orientation_index(
     orientation(decisions, points, face, &points[point_index])
 }
 
+/// Check the three pairings for equal coordinate IDs along both directions
+/// transverse to one axis, proving the paired lines parallel or coincident.
 fn opposite_edges_share_axis_coordinates(
     coordinate_ids: &[[u64; 5]],
     face: [usize; 3],
@@ -552,6 +593,8 @@ fn opposite_edges_share_axis_coordinates(
     })
 }
 
+/// Test whether a pairing lies on two generators of one caller-certified
+/// cone or cylinder. The lines meet at the apex or are parallel, respectively.
 fn opposite_edges_share_ruled_surface(
     retained_ids: &[[u64; 5]],
     face: [usize; 3],
@@ -567,6 +610,7 @@ fn opposite_edges_share_ruled_surface(
         || (same_generator(a, d) && same_generator(b, c) && same_surface(a, b))
 }
 
+/// Look for a common group ID among all four interned position memberships.
 fn share_coplanar_group(
     memberships: &[BTreeSet<usize>],
     face: [usize; 3],
@@ -579,6 +623,8 @@ fn share_coplanar_group(
     })
 }
 
+/// Remap only vertices referenced by active faces and record the hull’s
+/// construction and PWN certainty. Fewer than four active faces is degenerate.
 fn compact_hull(
     points: Vec<Point3>,
     faces: Vec<HullFace>,
@@ -620,6 +666,7 @@ fn compact_hull(
     .with_valid_pwn_certainty(certainty))
 }
 
+/// Hull scheduling, affine dimension, half-space containment and retained incidence fixtures.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,10 +675,12 @@ mod tests {
         approximate_classify_point, approximate_convex_hull, approximate_polygon_soup,
     };
 
+    /// Construct an exact integer point for hull tests.
     fn p(x: i64, y: i64, z: i64) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
+    /// Permute equal-score candidates and require identical eye selection order.
     #[test]
     fn equal_eye_scores_choose_the_least_input_index_in_any_discovery_order() {
         let points = [
@@ -663,6 +712,7 @@ mod tests {
         }
     }
 
+    /// Check the tetrahedral output dimensions and replay it as a polygon soup.
     #[test]
     fn tetrahedron_hull_is_closed_and_outward() {
         let input = vec![p(0, 0, 0), p(2, 0, 0), p(0, 2, 0), p(0, 0, 2)];
@@ -672,6 +722,7 @@ mod tests {
         approximate_polygon_soup(&[hull.as_ref()]).unwrap();
     }
 
+    /// Compare the hull orientation convention and Cartesian signed plane value on one tetrahedron.
     #[test]
     fn orient3_sign_is_opposite_hull_plane_expression() {
         let points = vec![p(0, 0, 0), p(2, 0, 0), p(0, 2, 0), p(0, 0, 2)];
@@ -692,6 +743,7 @@ mod tests {
         );
     }
 
+    /// Add a center and repeated corner to a cube and require eight vertices and twelve triangles.
     #[test]
     fn cube_hull_rejects_interior_and_duplicate_points() {
         let mut input = Vec::new();
@@ -709,6 +761,7 @@ mod tests {
         approximate_polygon_soup(&[hull.as_ref()]).unwrap();
     }
 
+    /// Use commuted symbolic translations for one duplicate vertex and require the tetrahedral counts.
     #[test]
     fn hull_deduplicates_numeric_points_with_distinct_representations() {
         let left = Real::pi() + Real::e();
@@ -728,6 +781,7 @@ mod tests {
         assert_eq!(hull.triangles.len(), 4);
     }
 
+    /// Require all retained points of the 729-point lattice to lie on its outer cube.
     #[test]
     fn dense_grid_rejects_all_interior_points() {
         let input = (-4..=4)
@@ -747,6 +801,7 @@ mod tests {
         approximate_polygon_soup(&[hull.as_ref()]).unwrap();
     }
 
+    /// Check the vertex and triangular face counts of a sampled three-dimensional moment curve.
     #[test]
     fn moment_curve_retains_every_extreme_point() {
         let input = (-16_i64..16)
@@ -759,6 +814,7 @@ mod tests {
         approximate_polygon_soup(&[hull.as_ref()]).unwrap();
     }
 
+    /// Require a unit x displacement from 2^60 to survive hull construction.
     #[test]
     fn hull_retains_exact_offsets_beyond_f64_resolution() {
         let base = Real::from(1_i64 << 60);
@@ -776,6 +832,37 @@ mod tests {
         );
     }
 
+    /// Distinguish absence of input from a low-dimensional cloud. Wrong ID
+    /// length precedes deduplication, and a group cannot name a missing point.
+    #[test]
+    fn hull_validates_point_counts_and_group_indices() {
+        let context = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+        assert_eq!(
+            convex_hull(&context, &[]).unwrap_err(),
+            HypermeshError::EmptyInput
+        );
+        let points = [p(0, 0, 0)];
+        assert_eq!(
+            convex_hull(&context, &points).unwrap_err(),
+            HypermeshError::DegeneratePointSet
+        );
+        assert_eq!(
+            convex_hull_with_retained_facts(&context, &points, &[vec![1]], &[]).unwrap_err(),
+            HypermeshError::PointCountMismatch {
+                expected: 1,
+                actual: 0
+            }
+        );
+        assert_eq!(
+            convex_hull_with_coplanar_groups(&context, &points, &[vec![1]]).unwrap_err(),
+            HypermeshError::VertexIndexOutOfBounds {
+                index: 1,
+                vertex_count: 1
+            }
+        );
+    }
+
+    /// Require the coplanar square to report a degenerate three-dimensional seed.
     #[test]
     fn coplanar_input_is_rejected() {
         let input = vec![p(0, 0, 0), p(1, 0, 0), p(0, 1, 0), p(1, 1, 0)];
@@ -785,6 +872,7 @@ mod tests {
         );
     }
 
+    /// Check all input points against the outward planes of the irregular hull.
     #[test]
     fn irregular_cloud_is_contained_by_every_hull_halfspace() {
         let mut input = vec![
@@ -815,6 +903,8 @@ mod tests {
         }
     }
 
+    /// Exercise the trusted-ID shortcut directly. Deliberately noncoplanar
+    /// coordinates show that the supplied generator relation controls this branch.
     #[test]
     fn retained_ruled_surface_generators_certify_coplanarity() {
         let retained = [

@@ -1494,7 +1494,8 @@ impl<'a> TriangleMeshRef<'a> {
 pub struct PolygonSoup {
     /// Polygons produced from input triangles.
     pub polygons: Vec<ConvexPolygon>,
-    /// Exact bounds across all source positions.
+    /// Initially bounds every source position, including unused ones. After
+    /// [`Self::compute_bounds_from_vertices`], bounds only polygon vertices.
     pub bounds: Aabb,
     /// Number of input meshes.
     pub num_meshes: usize,
@@ -1509,7 +1510,9 @@ pub struct PolygonSoup {
 }
 
 impl PolygonSoup {
-    /// Recomputes exact bounds from polygon vertices.
+    /// Replace the bounds with the extrema of the current polygon vertices.
+    /// Unused source positions drop out. Empty vertex input or a failed
+    /// reconstruction or comparison leaves the previous bounds in place.
     pub fn compute_bounds_from_vertices(
         &mut self,
         context: &MeshContext,
@@ -1519,6 +1522,8 @@ impl PolygonSoup {
         Ok(decisions.finish(()))
     }
 
+    /// Reconstruct each polygon’s vertices under the active decisions, then
+    /// install the new box only after a successful extrema scan.
     pub(crate) fn compute_bounds_from_vertices_decision(
         &mut self,
         decisions: &DecisionContext,

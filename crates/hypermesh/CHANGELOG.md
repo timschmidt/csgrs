@@ -2,6 +2,10 @@
 
 ## [0.1.0] - Unreleased
 
+- GPU triangle assembly accepts loose size hints on short streams. Required
+  exact and projected buffer reservations preserve native failure causes in
+  [`GpuMeshError::BufferStorage`](../../docs/MIGRATIONS.md#gpu-output-buffer-storage-2026-12-11).
+
 - Exact GPU export distinguishes a proved degenerate triangle
   (`GpuMeshError::TriangleNormalUnavailable`) from an undecided normal
   (`TriangleNormalUndecided`). `TriangleNormalFailed` exposes the original

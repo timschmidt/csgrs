@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### GPU output reservations (11 December 2026)
+
+Retain lower-bound sizing for automatic exact triangle streams and fallible
+reservations for required exact, split and interleaved output tables.
+Compared with `646d44cf3` on x86_64 Linux, an iterator yielding one
+triangle with upper hint 16,128 retained four slots in each vector, down
+from 48,384. Combined inline capacity dropped from 14,128,128 bytes to
+1,168 bytes for 288-byte exact vertices and four-byte indices. The three
+initialized rows were identical. Both versions used a 40-byte GPU error type.
+
+In nine alternating pinned-core release runs on 16,128 triangles, median
+time for 16 exact materializations was 158.1 ms before and 157.2 ms after.
+Eight pairs of binary32 split and interleaved projections took 169.6 ms
+before and 163.1 ms after. These measurements include constructing and
+dropping owned outputs. Recheck loose-hint capacity, typed allocation
+failure, and ordinary output cost at the next coordinated release.
+
 ### Hypermesh surface cell compaction (11 December 2026)
 
 Retain in-place labeling of the cell forest. Union keeps the smaller root,

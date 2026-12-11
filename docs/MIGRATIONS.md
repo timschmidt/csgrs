@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## GPU output buffer storage (2026-12-11)
+
+Exhaustive matches on `hypermesh::GpuMeshError` must handle
+`BufferStorage(HypermeshError)`. A required exact or projected output
+table now reports an unaddressable layout as `CapacityOverflow` or an
+addressable allocation refusal as `ReservationFailed`, with the table name
+and original collection error. The modeling error categories are
+`ResourceExhausted` and `ResourceUnavailable`, respectively.
+
+The automatic triangle builder uses the iterator’s lower size hint.
+Explicit triangle capacities remain advisory. The returned buffers contain
+exactly the yielded corners and their sequential indices.
+
 ## Boolean cell storage (2026-12-11)
 
 Boolean cell assembly now returns `HypermeshError::ReservationFailed` with

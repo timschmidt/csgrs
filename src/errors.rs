@@ -457,6 +457,37 @@ impl ValidationError {
     pub const fn kind(&self) -> ValidationErrorKind {
         match self {
             Self::Expression { source, .. } => source.kind(),
+            Self::Mesh(error) | Self::Gpu(hypermesh::GpuMeshError::BufferStorage(error)) => {
+                match error {
+                    hypermesh::HypermeshError::TriangulationScalar(problem) => {
+                        scalar_error_kind(*problem)
+                    },
+                    hypermesh::HypermeshError::PredicateUndecided { .. }
+                    | hypermesh::HypermeshError::ConvexHullPredicate { .. }
+                    | hypermesh::HypermeshError::UnknownClassification => {
+                        ValidationErrorKind::Undecided
+                    },
+                    hypermesh::HypermeshError::ReservationFailed { .. } => {
+                        ValidationErrorKind::ResourceUnavailable
+                    },
+                    hypermesh::HypermeshError::CapacityOverflow { .. }
+                    | hypermesh::HypermeshError::ResourceLimitExceeded { .. }
+                    | hypermesh::HypermeshError::OperationCancelled { .. }
+                    | hypermesh::HypermeshError::WindingOverflow => {
+                        ValidationErrorKind::ResourceExhausted
+                    },
+                    hypermesh::HypermeshError::PointAtInfinity
+                    | hypermesh::HypermeshError::UnboundedProjectiveTriangle { .. }
+                    | hypermesh::HypermeshError::UnboundedBooleanOutput { .. } => {
+                        ValidationErrorKind::Unbounded
+                    },
+                    hypermesh::HypermeshError::OpenOutput { .. }
+                    | hypermesh::HypermeshError::SurfaceArrangementFailed { .. } => {
+                        ValidationErrorKind::Geometry
+                    },
+                    _ => ValidationErrorKind::InvalidInput,
+                }
+            },
             Self::Gpu(error) => match error {
                 hypermesh::GpuMeshError::TriangleNormalUndecided { .. }
                 | hypermesh::GpuMeshError::TriangleNormalFailed {
@@ -584,35 +615,6 @@ impl ValidationError {
                     ValidationErrorKind::InvalidInput
                 },
                 _ => ValidationErrorKind::Geometry,
-            },
-            Self::Mesh(error) => match error {
-                hypermesh::HypermeshError::TriangulationScalar(problem) => {
-                    scalar_error_kind(*problem)
-                },
-                hypermesh::HypermeshError::PredicateUndecided { .. }
-                | hypermesh::HypermeshError::ConvexHullPredicate { .. }
-                | hypermesh::HypermeshError::UnknownClassification => {
-                    ValidationErrorKind::Undecided
-                },
-                hypermesh::HypermeshError::ReservationFailed { .. } => {
-                    ValidationErrorKind::ResourceUnavailable
-                },
-                hypermesh::HypermeshError::CapacityOverflow { .. }
-                | hypermesh::HypermeshError::ResourceLimitExceeded { .. }
-                | hypermesh::HypermeshError::OperationCancelled { .. }
-                | hypermesh::HypermeshError::WindingOverflow => {
-                    ValidationErrorKind::ResourceExhausted
-                },
-                hypermesh::HypermeshError::PointAtInfinity
-                | hypermesh::HypermeshError::UnboundedProjectiveTriangle { .. }
-                | hypermesh::HypermeshError::UnboundedBooleanOutput { .. } => {
-                    ValidationErrorKind::Unbounded
-                },
-                hypermesh::HypermeshError::OpenOutput { .. }
-                | hypermesh::HypermeshError::SurfaceArrangementFailed { .. } => {
-                    ValidationErrorKind::Geometry
-                },
-                _ => ValidationErrorKind::InvalidInput,
             },
             Self::UnsupportedPrimitive { .. } | Self::UnsupportedTransform { .. } => {
                 ValidationErrorKind::Unsupported
