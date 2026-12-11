@@ -49,6 +49,10 @@ parallel = ["std", "dep:rayon"]
 serde = ["hyperreal/serde", "hyperlattice/serde"]
 
 [[example]]
+name = "allocation_profile"
+test = true
+
+[[example]]
 name = "readme_quickstart"
 
 [[example]]

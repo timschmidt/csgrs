@@ -257,8 +257,10 @@ The coverage command runs all-feature tests and prints two views of mapped
 ordinary library source inventory and excludes recognized test definitions.
 See the [measurement rules and output paths](../../scripts/coverage-lines/README.md).
 
-The allocation example warms every query
-before counting so fixture construction is excluded. Competitive benchmark
+The allocation example warms each query before counting. Its peak and signed
+end balance measure changes in requested live bytes across the row. It also
+counts every predicate receipt, including the individual outcomes in each
+batch. Competitive benchmark
 rows are intentionally labeled by representation: Hyperlimit accepts exact
 `Real` inputs and returns policy/provenance-bearing outcomes, whereas the
 binary64 comparison crates return determinant values or signs.

@@ -106,9 +106,18 @@ write_benchmarks_md` rebuilds it from stored Criterion output.
 
 ### Steady-state allocation profile
 
-`examples/allocation_profile.rs` installs a counting system allocator, builds
-and warms fixtures before measurement, and reports calls, bytes, reallocations,
-peak live bytes, and retained bytes. In a 256-iteration release run, exact-
+`examples/allocation_profile.rs` runs each query once before counting. Each
+measured call includes output destruction. Peak growth and signed end change
+are measured in requested bytes relative to the start of the row. Resizes
+contribute their full new and old layouts to the respective traffic columns.
+Workers and later cache activity contribute to process-wide totals. The
+allocator cannot observe resident pages or temporary storage inside a resize.
+
+The report counts certified, qualified and unknown predicate results. Each
+512-case batch contributes 512 outcomes per measured call. The three-plane
+row constructs homogeneous coordinates and has no predicate receipt.
+
+In a historical 256-iteration release run, exact-
 rational `orient2`, `orient3`, `incircle2`, `insphere3`, point/AABB, and three-
 plane intersection queries made zero steady-state allocations. The exact 3D
 segment classifier used 3 allocations/120 bytes, its segment/triangle report

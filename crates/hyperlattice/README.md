@@ -318,8 +318,9 @@ cargo +nightly fuzz run hyperreal_representations --fuzz-dir fuzz -- -max_total_
 and all-feature configurations, including all-feature test targets. It requests
 benchmark-report suppression and writes text and HTML under `target/coverage`
 by default. The allocation profile reports allocator calls, requested-byte
-traffic, and window-relative live balances for four workloads over 22 labeled
-recipes. These counters do not measure total live memory; limitations are
+traffic, peak growth and signed net change in live requested bytes for four
+workloads over 22 scalar recipes. Freeing an older allocation reduces the
+balance. Measurement limits are
 described in [`PERFORMANCE.md`](PERFORMANCE.md#representation-coverage-and-allocation-gates).
 
 ```sh

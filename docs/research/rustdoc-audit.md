@@ -50571,10 +50571,52 @@ Clippy and private Hyperlimit library documentation passed. Private Rustdoc
 JSON with test functions retained had prose on all 23 named records in
 the native fixture source and all 11 in the composite-policy test source.
 
-## Next work
+### Signed allocation windows for lattice and predicate profiles (2026-12-11)
 
-Check the Hyperlimit and Hyperlattice allocation profilers for the same
-clamping when a measured window releases storage allocated before it began.
+On `36aeeb57e`, standalone probes of the allocator hooks in
+`crates/hyperlimit/examples/allocation_profile.rs` and
+`crates/hyperlattice/examples/allocation_profile.rs` reported +64 bytes and
+a peak of 64 after freeing an older 96-byte block and allocating 64 bytes.
+The relative balance was −32 and the peak was zero. Both now share the
+tested observer from `crates/hypertri/examples/allocation_profile.rs` in
+`benchmarks/support/allocation_window.rs`. Each example runs its allocator
+regression in the normal Cargo test suite. It exercises the actual hooks
+on a private allocator instance, including a grow, shrink and final free.
+
+The observer charges the entire new layout of a successful resize to
+requested traffic, and only the size difference to live bytes. Hyperlimit
+also reports released traffic, including old resize layouts, computed from
+requested traffic minus the signed end delta. These observations cover one
+process-wide window on quiescent boundaries and include measured result
+destruction. Cache activity can change peak and end readings.
+
+The Hyperlimit example observes each measured predicate outcome, including
+every member of a batch. A separate fixture checks all four receipt forms
+(exact, filtered, approximate and unknown) and exclusion of the warm-up.
+At eight iterations per row, the all-feature release run counted 8,256
+certified receipts across its 11 rows. The serial no-default-feature run
+counted 4,160 across ten rows. Both had zero qualified or unresolved
+receipts. The three-plane construction contributes no predicate receipt.
+These counts describe the returned evidence and do not independently
+validate predicate values.
+
+At the same iteration count, Hyperlattice completed 88 rows over 22 shared
+scalar recipes. It checks each public structural kind after that recipe's
+four workloads. The maximum peak above the starting balance was 2,736
+requested bytes, and the final deltas ranged from zero to 656. Hypertri
+completed 110 rows with zero qualified calls, a maximum peak of 38,162
+and final deltas from zero to 4,536 bytes.
+
+All 401 all-feature Hyperlimit tests and doctests, seven minimal-feature
+composite-policy tests, 239 all-feature Hypertri tests and doctests and
+the Hyperlattice example regression passed. Focused Clippy and private
+Rustdoc builds passed for all three examples. Private Rustdoc JSON with
+test functions retained showed attached prose on all 29 named shared
+observer records and all 16, 5 and 8 named records in the Hyperlimit,
+Hyperlattice and Hypertri example sources respectively. The inventory
+has 1,307 of 3,150 tracked Rust paths without an exact ledger reference.
+
+## Next work
 
 Check other validation paths for nonadjacent intersections and coincident
 sites in manually assembled triangulations. Trace the rational coordinate

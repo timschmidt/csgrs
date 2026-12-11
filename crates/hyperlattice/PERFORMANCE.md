@@ -931,23 +931,23 @@ not runtime private tags or exact output values. It complements the external-eng
 rows in `mathbench`, subject to the comparison limits above.
 `examples/allocation_profile.rs` reports complex multiplication, a vector dot/cross
 tuple, Matrix3 determinant, and Matrix4 point transform for 22 labeled recipes.
-Only the recipe count is asserted, not private class tags. Fixtures and one warm-up
-precede each counting window; counted iterations include result destruction.
+The allocation profiler checks the expected public structural kind after all
+four operations on each shared Hyperreal recipe. Fixture setup and one warm-up
+precede each counting window. Counted iterations include result destruction.
 One warm-up does not establish steady state. The shell wrapper uses a release,
 all-feature build and takes its iteration count from
 `HYPERLATTICE_ALLOCATION_ITERATIONS` (unset or empty means 128).
 
 The process-global allocator wrapper counts successful allocations/reallocations
 and observed frees. Requested-byte traffic includes each realloc's full new size.
-Live balance begins at zero and saturates on subtraction, so freeing pre-window
-storage can hide a negative delta or offset newly retained storage. The printed
-"end live delta" is this nonnegative balance. Peak/end columns cover the whole
-window; only call and traffic columns are averaged per iteration. Counters omit
-allocator overhead, pre-existing live storage, and temporary storage inside
-realloc; they are not RSS or complete-lifetime memory evidence. Relaxed independent
-loads, unchecked counter growth, and overlapping/concurrent windows impose further
-limits described in the example's private Rustdoc. No independent geometry or
-certainty oracle qualifies these allocation rows.
+The live balance starts at zero. A free or shrink of pre-existing storage
+reduces it by the full amount. The peak includes the initial zero and the end
+reading can be negative. Both cover the whole window. Call and traffic columns
+are averaged per operation. Earlier runs clamped the live balance at zero on
+subtraction. The observations exclude resident pages, allocator overhead and
+temporary storage inside a resize. Counters assume totals fit in 64 bits and
+workers are quiescent at the window boundaries. The profiler supplies no
+independent check of the resulting geometry.
 
 `scripts/coverage.sh` uses Rust's LLVM tools to merge profiles from selected
 no-default/all-feature lib and integration tests, then all-feature Cargo test
