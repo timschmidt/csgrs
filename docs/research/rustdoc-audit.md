@@ -49922,6 +49922,50 @@ All 20 remaining entries are derived trait methods. Workspace formatting,
 focused Clippy and all 18 audit-tool tests passed. The tracked-file
 inventory found 1,395 of 3,144 Rust paths still lack an exact ledger reference.
 
+## Hypercurve circular fragments after a Boolean split (2026-12-11)
+
+On `0c028cc7d`, a circular chart from (3, 4) to (3, −4) with middle
+control (25/3, 0) and weight −3/5 reproduced a P19 failure in the
+Boolean splitter. Its value at t = 1/2 is (−5, 0). After cutting at
+a = √2/16 and 1 − a, native recovery excluded that point. Compaction
+had selected the minor complement. Both representations had the same
+endpoints, center and radius.
+
+The partial review of `crates/hypercurve/src/curve_region_boolean.rs`
+covered event dispatch, traversal reversal, endpoint recovery and the
+conditions for compacting a circular fragment. A circular quadratic with
+finite controls of like-signed weights selects a minor sweep on its unit
+domain. For other rational charts the splitter uses the directed source arc,
+when certified, and classifies the selected sweep under strict predicates.
+An unavailable proof leaves the source interval in the fragment.
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+retains the failing case and its degree-four elevation, a minor cut of the
+same major chart, both traversal directions and both policies. A second
+fixture uses s = 4t(1 − t) on a quarter circle and checks that equal cut
+endpoints retain the intervening turn. These are partial source reviews.
+
+Whole-file reviews for this batch covered the following development targets.
+
+| Source | Contract reviewed |
+| --- | --- |
+| `crates/hypercurve/benches/curve_region_boolean_batch.rs` | Construction of straight, circular, analytic-parallel and reparameterized operands. The timed paths consume all four operations and count fragments. Setup, warm-up and the optional report precede measurement. |
+| `crates/hypercurve/tests/native_linear_stroke.rs` | Analytic round and butt cap area, bounds and membership, tangent and nested capsules, strict equality, exhausted work scopes and post-failure reuse. |
+| `crates/hypercurve/tests/svg_sampled_primitive_admission.rs` | Exact sign of authored radii, paint and visibility selection, sampling underflow, empty SVG replay and subsequent union with a native square. |
+
+All 73 Boolean successor unit tests and all 39 public curved-region Boolean
+tests passed. The eight linear stroke tests, five SVG admission tests and
+13 downstream Hyperdrc native aggregation tests passed. At one iteration, the elevated-circle benchmark's independent and
+shared paths each reported 8, 4, 6 and 12 boundary fragments for union,
+intersection, difference and XOR under both policies.
+
+Private HTML and JSON built with warnings denied for the SVG-enabled library
+and the three development targets above. In the selected source files the
+inventories found local prose on 19/19 benchmark items, 4/4 stroke items and
+1/1 SVG items. The test harness expansion separately retained documentation
+on all 13 test functions. Workspace formatting, focused Clippy with warnings
+denied and all 18 documentation tooling tests passed. The index inventory
+found 1,392 of 3,144 tracked Rust paths still lack an exact ledger reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -49966,7 +50010,7 @@ observation and explicit replay of inherited qualification. Trace fallback from 
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
-Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records. Check retained circular fragment compaction in the Boolean splitter. Admission of a subrange of the unit chart alone does not establish that its image has sweep below a half-turn. Exercise interior cuts of mixed-weight major charts and reversed retained fragments through arrangement reconstruction.
+Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

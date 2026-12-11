@@ -1,3 +1,10 @@
+//! Time four regularized Boolean operations on the same two regions, either
+//! independently or through the shared arrangement. Fixture construction,
+//! optional per-operation reporting and one warm-up of each path precede timing.
+//! The reported checksum consumes boundary fragment counts. Geometric equality
+//! and the certainty of each result require separate checks.
+
+/// Run the principal modeling operations under the benchmark's selected policy.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -9,10 +16,12 @@ use hypercurve::{
     LineSeg2, Point2, PredicatePolicy, QuadraticBezier2, RationalBezier2, Real,
 };
 
+/// Lift integer fixture coordinates to an exact planar point.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Extract a classified fixture value. An undecided predicate aborts setup.
 fn decided<T>(classification: Classification<T>) -> T {
     match classification {
         Classification::Decided(value) => value,
@@ -22,6 +31,7 @@ fn decided<T>(classification: Classification<T>) -> T {
     }
 }
 
+/// Build a counterclockwise, straight-sided contour from strictly ordered bounds.
 fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(point(min_x, min_y), Real::zero()),
@@ -32,6 +42,7 @@ fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Join two positive semicircular bulges to form a circle of radius two on the x-axis.
 fn circle(center_x: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(point(center_x - 2, 0), Real::one()),
@@ -40,6 +51,7 @@ fn circle(center_x: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Join horizontal sides of length six with radius-two semicircles at their ends.
 fn capsule(center_x: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(point(center_x - 3, -2), Real::zero()),
@@ -50,6 +62,8 @@ fn capsule(center_x: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Construct a radius-two disk with four rational circular spans elevated to cubic degree.
+/// Admit their closed path with the even-odd fill rule under the supplied policy.
 fn elevated_circle(center_x: i32, policy: &PredicatePolicy) -> CurveRegion2 {
     let left = point(center_x - 2, 0);
     let right = point(center_x + 2, 0);
@@ -85,6 +99,7 @@ fn elevated_circle(center_x: i32, policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
+/// Close the four directed line segments of an axis-aligned clipping rectangle.
 fn rectangle_path(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> CurvePath2 {
     let points = [
         point(min_x, min_y),
@@ -108,6 +123,8 @@ fn rectangle_path(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> CurvePath2 
     .unwrap()
 }
 
+/// Construct the signed left parallel of a quadratic and select its unit interval in the
+/// requested traversal direction. The middle point is a Bézier control.
 fn analytic_parallel_curve(
     start: Point2,
     midpoint: Point2,
@@ -134,6 +151,8 @@ fn analytic_parallel_curve(
         .into_value()
 }
 
+/// Build one nonzero-fill material loop of height four using zero-distance analytic
+/// parallels on all four sides.
 fn analytic_square(min_x: i32, max_x: i32, policy: &PredicatePolicy) -> CurveRegion2 {
     let midpoint_x = (min_x + max_x) / 2;
     let edges = [
@@ -163,11 +182,14 @@ fn analytic_square(min_x: i32, max_x: i32, policy: &PredicatePolicy) -> CurveReg
     .into_value()
 }
 
+/// Place the middle control halfway between the endpoints for linear traversal.
 fn quadratic_line(start: Point2, end: Point2) -> Curve2 {
     let midpoint = start.lerp(&end, (Real::one() / Real::from(2_u8)).unwrap());
     QuadraticBezier2::new(start, midpoint, end).into()
 }
 
+/// Close the reversed unit-distance parallel of a bowed quadratic with three straight
+/// quadratics reaching y = −2. Admit the cap as a nonzero-fill material loop.
 fn curved_parallel_cap(policy: &PredicatePolicy) -> CurveRegion2 {
     let parallel = QuadraticBezier2::new(point(0, 0), point(2, 2), point(4, 0))
         .parallel_left(Real::one())
@@ -202,6 +224,8 @@ fn curved_parallel_cap(policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
+/// Admit both closed paths as even-odd material boundaries and return their regularized
+/// intersection under the chosen policy.
 fn clipped_region(path: &CurvePath2, clip: CurvePath2, policy: &PredicatePolicy) -> CurveRegion2 {
     let promote = |path: &CurvePath2| {
         crate::support::under(policy, || {
@@ -221,6 +245,8 @@ fn clipped_region(path: &CurvePath2, clip: CurvePath2, policy: &PredicatePolicy)
     .into_value()
 }
 
+/// Clip two copies of the same parabolic cap at different heights. Optionally give the
+/// second boundary weights 1, 2, 4 to change its parameterization.
 fn conic_overlap_regions(
     reparameterize: bool,
     policy: &PredicatePolicy,
@@ -259,6 +285,9 @@ fn conic_overlap_regions(
     )
 }
 
+/// Clip two rectangles with collinear rational bottom edges at different x coordinates.
+/// The interior controls induce different nonlinear parameterizations of their common
+/// line.
 fn nonlinear_line_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, CurveRegion2) {
     let line_region = |control_x| {
         CurvePath2::try_new(vec![
@@ -281,6 +310,8 @@ fn nonlinear_line_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, Cu
     )
 }
 
+/// Clip a cubic loop and its Möbius reparameterization at different heights to retain
+/// partially overlapping pieces of the same cubic.
 fn cubic_mobius_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, CurveRegion2) {
     let controls = [point(0, 0), point(7, -5), point(8, -4), point(3, 3)];
     let polynomial = CurvePath2::try_new(vec![
@@ -315,6 +346,7 @@ fn cubic_mobius_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, Curv
     )
 }
 
+/// Count boundary fragments across all loops, yielding zero for an empty boundary.
 fn region_weight(region: &CurveRegion2) -> usize {
     region
         .boundary_loops()
@@ -323,6 +355,8 @@ fn region_weight(region: &CurveRegion2) -> usize {
         .sum()
 }
 
+/// Return total elapsed nanoseconds and the XOR of all observed fragment counts. Repeated
+/// equal counts cancel in pairs.
 fn measure(operation: &mut impl FnMut() -> usize, iterations: u32) -> (u128, usize) {
     let started = Instant::now();
     let mut checksum = 0;
@@ -332,6 +366,10 @@ fn measure(operation: &mut impl FnMut() -> usize, iterations: u32) -> (u128, usi
     (started.elapsed().as_nanos(), checksum)
 }
 
+/// Select the fixture, policy and timing mode via the HYPERCURVE_CURVE_REGION_BATCH
+/// environment variables. Iterations default to 1000 and must be positive for per-
+/// iteration reporting. Unknown modes, fixtures, policies and failed geometry operations
+/// abort the run.
 fn main() {
     let policy = match std::env::var("HYPERCURVE_CURVE_REGION_BATCH_POLICY").as_deref() {
         Ok("approximate-512") => PredicatePolicy::APPROXIMATE_512,

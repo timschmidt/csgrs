@@ -536,10 +536,15 @@ struct TransitionContactCandidate {
     self_parameters: Option<[CurveParameter2; 2]>,
 }
 
+/// Directed piece between consecutive split events, with any known incident
+/// vertices in arrangement traversal order.
 #[derive(Clone, Debug)]
 struct SplitCarrierFragment {
+    /// Retained or materialized geometry for the selected interval.
     fragment: BezierSplitFragment2,
+    /// Shared topology vertex at the traversal start, when an event supplied one.
     start_topology_vertex: Option<usize>,
+    /// Shared topology vertex at the traversal end, when an event supplied one.
     end_topology_vertex: Option<usize>,
 }
 
@@ -5132,6 +5137,9 @@ fn split_polynomial_carrier(
     Ok(output)
 }
 
+/// Split one carrier at admitted events, dispatching selected fibers, chords and
+/// cusp semicircles to their own splitters. Other carriers retry refinement up
+/// to eight steps and return the final error if no attempt completes.
 fn split_carrier(
     carrier: &RegionCarrier,
     events: &[CarrierEvent],
@@ -5177,6 +5185,9 @@ fn split_carrier(
     )
 }
 
+/// Use at most the supplied isolator refinement depth for this split attempt.
+/// Preserve incident vertices on materialized or retained pieces and order
+/// the result along the carrier's traversal.
 fn split_carrier_with_refinement(
     carrier: &RegionCarrier,
     events: &[CarrierEvent],
@@ -5997,6 +6008,9 @@ fn compact_retained_line_fragment(
     })
 }
 
+/// Reduce an exactly quadratic chart, or rebuild a proved minor subarc from
+/// its ordered split vertices. Keep the parameterization when the selected
+/// sweep or its traversal cannot be certified.
 fn compact_retained_circular_fragment(
     fragment: &BezierSplitFragment2,
     carrier: &RegionCarrier,
@@ -6006,13 +6020,14 @@ fn compact_retained_circular_fragment(
     exact_contact_point_index_by_vertex: &[usize],
     policy: &CurveContext,
 ) -> BezierSplitFragment2 {
+    let strict = &policy.strict_counterpart();
     if let BezierSplitFragment2::Materialized {
         start,
         end,
         curve: BezierSubcurve2::Rational(curve),
     } = fragment
         && curve.retained_circular_conic().is_some()
-        && let Some(curve) = retained_circular_quadratic(curve, policy)
+        && let Some(curve) = retained_circular_quadratic(curve, strict)
     {
         return BezierSplitFragment2::Materialized {
             start: start.clone(),
@@ -6020,7 +6035,13 @@ fn compact_retained_circular_fragment(
             curve: BezierSubcurve2::RationalQuadratic(curve),
         };
     }
-    let BezierSplitFragment2::RetainedBezier { start, end, .. } = fragment else {
+    let BezierSplitFragment2::RetainedBezier {
+        start,
+        end,
+        reversed: false,
+        ..
+    } = fragment
+    else {
         return fragment.clone();
     };
     let CurveSupport2::Bezier(carrier_curve) = &carrier.geometry else {
@@ -6036,7 +6057,7 @@ fn compact_retained_circular_fragment(
     if !matches!(
         CurveParameterDomain2::new(&CurveParameterRange2::unit(), None).contains_finite_range(
             &CurveParameterRange2::new_validated(start.clone().into(), end.clone().into()),
-            &policy.strict_counterpart(),
+            strict,
         ),
         Ok(Classification::Decided(true))
     ) {
@@ -6048,7 +6069,7 @@ fn compact_retained_circular_fragment(
         carrier,
         contact_points,
         exact_contact_point_index_by_vertex,
-        policy,
+        strict,
     ) else {
         return fragment.clone();
     };
@@ -6058,10 +6079,56 @@ fn compact_retained_circular_fragment(
         carrier,
         contact_points,
         exact_contact_point_index_by_vertex,
-        policy,
+        strict,
     ) else {
         return fragment.clone();
     };
+    // A circular quadratic with finite controls of like-signed weights has
+    // sweep below pi on its unit chart. Higher-degree positive weights alone
+    // only bound the denominator: the parameterization can double back.
+    let minor_chart = match carrier_curve {
+        BezierSubcurve2::RationalQuadratic(curve) => {
+            curve.common_nonzero_weight_sign(strict).is_some()
+        }
+        BezierSubcurve2::Rational(curve) => {
+            curve.degree() == 2
+                && matches!(
+                    curve.control_weight_sign(),
+                    Classification::Decided(RealSign::Positive | RealSign::Negative)
+                )
+        }
+        _ => false,
+    };
+    if !minor_chart {
+        let source_arc = match carrier_curve {
+            BezierSubcurve2::RationalQuadratic(curve) => {
+                crate::arc_bezier::rational_quadratic_circular_arc(curve, strict)
+            }
+            BezierSubcurve2::Rational(curve) => {
+                crate::arc_bezier::rational_bezier_circular_arc(curve, strict)
+            }
+            _ => return fragment.clone(),
+        };
+        let Ok(Classification::Decided(Some(source_arc))) = source_arc else {
+            return fragment.clone();
+        };
+        let selected = crate::CircularArc2::new_with_certified_radius(
+            start_point.clone(),
+            end_point.clone(),
+            circular_conic.center.clone(),
+            circular_conic.radius_squared.clone(),
+            source_arc.is_clockwise(),
+            None,
+        );
+        if !matches!(
+            crate::arc_bezier::classify_sweep_with_policy(&selected, strict),
+            Ok(Classification::Decided(
+                crate::arc_bezier::ArcSweepKind::Minor
+            ))
+        ) {
+            return fragment.clone();
+        }
+    }
     let endpoints = [start_point, end_point];
     let Ok(curve) =
         crate::arc_bezier::rational_minor_arc_span(implicit_conic, circular_conic, &endpoints)
@@ -6075,6 +6142,8 @@ fn compact_retained_circular_fragment(
     }
 }
 
+/// Recover finite quadratic controls carrying both the implicit equation and
+/// circle provenance. An unavailable reduction leaves the original chart in use.
 fn retained_circular_quadratic(
     curve: &RationalBezier2,
     policy: &CurveContext,
@@ -6150,6 +6219,8 @@ fn adjacent_axis_algebraic_chord_circular_curve_is_endpoint_only(
     ))
 }
 
+/// Reuse the exact contact vertex when present, otherwise evaluate a scalar
+/// cut on the carrier. A cut without either Cartesian witness stays retained.
 fn exact_split_endpoint_point(
     parameter: &BezierParameter2,
     topology_vertex: Option<usize>,

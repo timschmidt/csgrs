@@ -1,3 +1,7 @@
+//! SVG admission for sampled circles and ellipses. Exercise scalar validation,
+//! visibility, representability and reuse of the resulting empty region under both
+//! predicate policies.
+
 #![cfg(feature = "svg")]
 
 mod support;
@@ -7,6 +11,7 @@ use hypercurve::{
     export_svg_document, import_svg_document,
 };
 
+/// Hidden circles and ellipses with a zero radius yield certified empty documents.
 #[test]
 fn svg_hidden_zero_radius_primitives_preserve_existing_empty_selection() {
     for policy in [
@@ -33,6 +38,8 @@ fn svg_hidden_zero_radius_primitives_preserve_existing_empty_selection() {
     }
 }
 
+/// Malformed, missing, negative and out-of-range primitive fields must retain their
+/// input diagnostic across paint and visibility settings.
 #[test]
 fn svg_hidden_circles_and_ellipses_validate_their_authored_fields() {
     for policy in [
@@ -78,6 +85,8 @@ fn svg_hidden_circles_and_ellipses_validate_their_authored_fields() {
     }
 }
 
+/// Skip sampling unpainted valid primitives at extreme scales. Export and reimport the
+/// empty document and verify its union with an independently built unit square.
 #[test]
 fn svg_unpainted_positive_circles_and_ellipses_do_not_require_sampling() {
     for policy in [
@@ -142,6 +151,8 @@ fn svg_unpainted_positive_circles_and_ellipses_do_not_require_sampling() {
     }
 }
 
+/// Visible positive radii that underflow the sampler must produce an unsupported
+/// diagnostic.
 #[test]
 fn svg_visible_positive_circle_sampler_underflow_is_unsupported() {
     for policy in [
@@ -165,6 +176,8 @@ fn svg_visible_positive_circle_sampler_underflow_is_unsupported() {
     }
 }
 
+/// Use a billion-place exponent to exercise sign and visibility selection. Check
+/// certified empty, unsupported and malformed outcomes for the respective inputs.
 #[test]
 fn svg_scientific_radius_selection_does_not_materialize_large_scales() {
     for policy in [

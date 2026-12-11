@@ -11,6 +11,7 @@ use crate::{
 };
 use num::bigint::{BigInt, BigUint};
 
+/// Extract a decided fixture predicate or fail with its uncertainty reason.
 fn decided<T>(classification: Classification<T>) -> T {
     match classification {
         Classification::Decided(value) => value,
@@ -20,14 +21,17 @@ fn decided<T>(classification: Classification<T>) -> T {
     }
 }
 
+/// Lift a Bézier cut into the arrangement parameter carrier.
 fn carrier_parameter(parameter: BezierParameter2) -> CurveParameter2 {
     CurveParameter2::from(parameter)
 }
 
+/// Preserve a fixture’s selected endpoints in the arrangement range type.
 fn carrier_range(range: &BezierParameterRange2) -> CurveParameterRange2 {
     CurveParameterRange2::from_bezier_range(range.clone())
 }
 
+/// Isolate the positive root of 2t² − 1 in the interval [1/2, 1].
 fn sqrt_half_parameter(policy: &CurveContext) -> BezierAlgebraicParameter2 {
     let polynomial = decided(
         crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -50,6 +54,8 @@ fn sqrt_half_parameter(policy: &CurveContext) -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Restrict the quarter-circle chart beyond its unit domain and check the
+/// selected major image and the vertex order for both traversals.
 #[test]
 fn exterior_circular_split_preserves_major_arc_and_algebraic_endpoints() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -133,6 +139,140 @@ fn exterior_circular_split_preserves_major_arc_and_algebraic_endpoints() {
             assert_eq!(representative, pt!(1, 0));
             assert_eq!(split.start_topology_vertex, Some(usize::from(reversed)));
             assert_eq!(split.end_topology_vertex, Some(usize::from(!reversed)));
+        }
+    }
+}
+
+/// Send a selected interval through the Boolean event splitter with both cuts
+/// evaluated on the source chart and no precomputed contact coordinates.
+fn split_circle_interval(
+    source: &BezierSubcurve2,
+    start: &Real,
+    end: &Real,
+    reversed: bool,
+    policy: &CurveContext,
+) -> SplitCarrierFragment {
+    let range = CurveParameterRange2::new_validated(start.clone().into(), end.clone().into());
+    let events = [range.start(), range.end()].map(|parameter| CarrierEvent {
+        parameter: parameter.clone(),
+        topology_vertex: None,
+    });
+    let fragment = CurveSupport2::Bezier(source.clone())
+        .restrict_certified(range, None, reversed, policy)
+        .unwrap();
+    let carrier =
+        build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true);
+    let [split] = split_carrier(&carrier, &events, &[], &[], policy)
+        .unwrap()
+        .try_into()
+        .expect("two endpoint events select one interval");
+    split
+}
+
+/// A rational quadratic with a negative middle weight traverses the far side
+/// of its circle even though it has no pole. Both algebraic cuts are strictly
+/// inside the unit interval. Their shared radius does not select a sweep.
+#[test]
+fn interior_circular_split_preserves_major_sweep_through_native_recovery() {
+    let arc =
+        crate::CircularArc2::try_from_center(pt!(3, 4), pt!(3, -4), pt!(0, 0), false).unwrap();
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let quadratic = crate::RationalQuadraticBezier2::try_unit_end_weights(
+        pt!(3, 4),
+        Point2::new(r!(25 / 3), Real::zero()),
+        pt!(3, -4),
+        r!(-3 / 5),
+    )
+    .unwrap()
+    .with_retained_conic_provenance(Some(implicit), Some(circle));
+    // At t=1/2 the homogeneous numerator is (-1, 0) and W=1/5.
+    assert_eq!(quadratic.point_at(r!(1 / 2)).unwrap(), pt!(-5, 0));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for source in [
+            BezierSubcurve2::RationalQuadratic(quadratic.clone()),
+            BezierSubcurve2::Rational(
+                RationalBezier2::from(quadratic.clone())
+                    .elevated_to_degree(4)
+                    .unwrap(),
+            ),
+        ] {
+            let start = (Real::from(2).sqrt().unwrap() / Real::from(16)).unwrap();
+            let end = Real::one() - &start;
+            for reversed in [false, true] {
+                // [a,1-a] contains the far intercept. [a,2a] is a minor
+                // subarc of that same major source and contains t=1/8.
+                let near = decided(source.point_at_with_policy(&r!(1 / 8), &policy));
+                for (cut, inside, outside) in [
+                    (end.clone(), pt!(-5, 0), pt!(5, 0)),
+                    (&start + &start, near, pt!(-5, 0)),
+                ] {
+                    let split = split_circle_interval(&source, &start, &cut, reversed, &policy);
+                    let Segment2::Arc(recovered) = decided(
+                        crate::bezier_region::retained_native_fragment_segment(
+                            &split.fragment,
+                            &policy,
+                        )
+                        .unwrap(),
+                    ) else {
+                        panic!("the split has a native circle");
+                    };
+                    assert_eq!(
+                        recovered.contains_point_with_policy(&inside, &policy),
+                        Classification::Decided(true)
+                    );
+                    assert_eq!(
+                        recovered.contains_point_with_policy(&outside, &policy),
+                        Classification::Decided(false)
+                    );
+                    assert_eq!(recovered.is_clockwise(), reversed);
+                }
+            }
+        }
+    }
+}
+
+/// The positive-weight quartic traces the unit-circle chart at s=4t(1-t).
+/// The cuts select equal endpoints on opposite traversals of the top point.
+#[test]
+fn retraced_circular_split_preserves_the_turn_between_equal_endpoints() {
+    let arc = crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let source = BezierSubcurve2::Rational(
+        RationalBezier2::try_new(
+            vec![
+                pt!(1, 0),
+                pt!(1, 2),
+                Point2::new(r!(-5 / 11), r!(8 / 11)),
+                pt!(1, 2),
+                pt!(1, 0),
+            ],
+            vec![r!(1), r!(1), r!(11 / 3), r!(1), r!(1)],
+        )
+        .unwrap()
+        .with_implicit_quadratic_conic(implicit, Some(circle)),
+    );
+    let start = (Real::from(2).sqrt().unwrap() / Real::from(16)).unwrap();
+    let end = Real::one() - &start;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reversed in [false, true] {
+            let split = split_circle_interval(&source, &start, &end, reversed, &policy);
+            let BezierSplitFragment2::RetainedBezier {
+                start: a,
+                end: b,
+                source_curve,
+                reversed: traversal,
+                ..
+            } = split.fragment
+            else {
+                panic!("the two traversals need their source chart");
+            };
+            assert_eq!(a.scalar(), Some(&start));
+            assert_eq!(b.scalar(), Some(&end));
+            assert_eq!(traversal, reversed);
+            assert_eq!(
+                decided(source_curve.point_at_with_policy(&r!(1 / 2), &policy)),
+                pt!(0, 1)
+            );
         }
     }
 }

@@ -1,3 +1,6 @@
+//! Analytic single-line strokes, their reconstructed regions and the work receipts for
+//! direct construction and warm measurements.
+
 mod support;
 
 use hypercurve::{
@@ -6,6 +9,7 @@ use hypercurve::{
     UncertaintyReason, WorkBudget, WorkUsage, evaluate_under, evaluate_with_budget,
 };
 
+/// Require a strict proof of equality of two exact scalar expressions.
 fn equal(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(actual, expected, PredicatePolicy::STRICT).value(),
@@ -13,6 +17,7 @@ fn equal(actual: &Real, expected: &Real) {
     );
 }
 
+/// Build one directed line from the origin to a distinct integer endpoint.
 fn path(end: [i32; 2]) -> CurvePath2 {
     CurvePath2::try_new(vec![
         LineSeg2::try_new(
@@ -25,10 +30,13 @@ fn path(end: [i32; 2]) -> CurvePath2 {
     .unwrap()
 }
 
+/// Stroke at unit radius with the supplied end caps and round joins.
 fn stroke(path: &CurvePath2, cap: OffsetCap) -> CurveRegion2 {
     CurveRegion2::stroke_path(path, Real::one(), &OffsetCornerStyle2::Round, cap).unwrap()
 }
 
+/// For six directed segments check the capsule area and extremal coordinates, then
+/// rebuild from its boundary and classify the starting center.
 #[test]
 fn diagonal_capsules_preserve_analytic_area_bounds_and_reusable_boundaries() {
     for end in [[1, 1], [-1, 1], [1, -1], [-1, -1], [3, 4], [0, -2]] {
@@ -65,6 +73,8 @@ fn diagonal_capsules_preserve_analytic_area_bounds_and_reusable_boundaries() {
     }
 }
 
+/// A butt cap ends on the origin. The unit-radius rectangle on each unit diagonal has
+/// area twice the square root of two.
 #[test]
 fn butt_diagonal_area_keeps_the_exact_surd() {
     for end in [[1, 1], [-1, 1], [1, -1], [-1, -1]] {
@@ -82,6 +92,7 @@ fn butt_diagonal_area_keeps_the_exact_surd() {
     }
 }
 
+/// An unresolved displacement must propagate the real-sign blocker for both cap styles.
 #[test]
 fn unresolved_single_line_closure_keeps_the_strict_blocker() {
     let line = LineSeg2::try_new(
@@ -97,6 +108,8 @@ fn unresolved_single_line_closure_keeps_the_strict_blocker() {
     }
 }
 
+/// Rebuild 32 tangent capsules, classify every contact and check the filled area before
+/// and after adding an enclosing capsule boundary.
 #[test]
 fn many_capsules_preserve_tangent_contacts_and_nested_union_area() {
     let mut paths = Vec::new();
@@ -140,6 +153,8 @@ fn many_capsules_preserve_tangent_contacts_and_nested_union_area() {
     );
 }
 
+/// Check the sum of two disjoint capsule areas translated to an x coordinate beyond
+/// finite binary64 range.
 #[test]
 fn capsule_aggregation_keeps_the_exact_path_without_finite_enclosures() {
     let center: Real = "1e400".parse().unwrap();
@@ -163,6 +178,8 @@ fn capsule_aggregation_keeps_the_exact_path_without_finite_enclosures() {
     );
 }
 
+/// Compare 40 disjoint capsules translated by pi with the analytic sum of their areas.
+/// Also check positivity and overlap of narrow certified intervals.
 #[test]
 fn independent_diagonal_capsules_preserve_exact_total_area() {
     let mut boundaries = Vec::new();
@@ -193,6 +210,8 @@ fn independent_diagonal_capsules_preserve_exact_total_area() {
     assert!(actual[0] <= expected[1] && expected[0] <= actual[1]);
 }
 
+/// Direct strokes of a length-five segment under a zero work budget must report zero
+/// metered usage and certified results with the expected cap areas.
 #[test]
 fn native_stroke_construction_retains_zero_budget_direct_certificates() {
     for cap in [OffsetCap::Butt, OffsetCap::Round] {
@@ -210,6 +229,9 @@ fn native_stroke_construction_retains_zero_budget_direct_certificates() {
     }
 }
 
+/// Force a denied root isolation, require the next stroke to report exhaustion, and
+/// verify that cached measurements cannot escape the failed outer scope. Recheck the
+/// area after leaving that scope.
 #[test]
 fn native_stroke_and_warm_measurements_cannot_publish_an_exhausted_budget_result() {
     let path = path([3, 4]);
