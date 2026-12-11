@@ -255,6 +255,8 @@ pub fn voxelize_exact_box(
             predicate_boundary_cells,
             predicate_unknown_cells,
         ),
+        #[cfg(feature = "hypermesh-adapter")]
+        hypermesh_construction: None,
         legacy_adapter: None,
     };
     Ok((grid, report))

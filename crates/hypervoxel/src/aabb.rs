@@ -10,7 +10,8 @@ use hyperreal::Real;
 
 use crate::{CellBounds, GridFrame, HypervoxelResult, VoxelAddress};
 
-/// Exact three-dimensional axis-aligned bounding box.
+/// Exact coordinate endpoints of a three-dimensional axis-aligned box. Direct
+/// construction leaves coordinate ordering to the producer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactAabb3 {
     /// Minimum exact corner.
@@ -20,6 +21,7 @@ pub struct ExactAabb3 {
 }
 
 impl From<CellBounds> for ExactAabb3 {
+    /// Move both exact corner triples out of the cell bounds without reordering them.
     fn from(bounds: CellBounds) -> Self {
         Self {
             min: bounds.min,
@@ -29,6 +31,7 @@ impl From<CellBounds> for ExactAabb3 {
 }
 
 impl From<&CellBounds> for ExactAabb3 {
+    /// Clone both corners so that the original cell bounds remain available.
     fn from(bounds: &CellBounds) -> Self {
         Self {
             min: bounds.min.clone(),
@@ -64,7 +67,10 @@ impl ExactAabb3 {
         .center()
     }
 
-    /// Returns the exact extent along one axis.
+    /// Subtract the supplied lower endpoint from the upper endpoint.
+    ///
+    /// # Panics
+    /// Panics if `axis` is outside `0..3`.
     pub fn extent(&self, axis: usize) -> Real {
         self.max[axis].clone() - self.min[axis].clone()
     }
@@ -120,6 +126,7 @@ impl GridAabbHandoff {
 }
 
 impl From<GridAabbHandoff> for LatticeAabbHandoff {
+    /// Extract the metric corners into lattice vectors. The address stays outside this record.
     fn from(handoff: GridAabbHandoff) -> Self {
         Self {
             min: handoff.bounds.min_vector(),

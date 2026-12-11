@@ -34,7 +34,9 @@ impl SignedAxis {
 /// Exact signed-axis permutation plus translation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AxisPermutationTransform {
+    /// For each output coordinate, its unique source dimension and sign.
     axes: [SignedAxis; 3],
+    /// Coordinate offsets in output-axis order, applied after permutation and sign.
     translation: [Real; 3],
 }
 
@@ -91,7 +93,8 @@ impl AxisPermutationTransform {
         ]
     }
 
-    /// Maps exact cell bounds to an exact AABB from their two opposed corners.
+    /// Order each pair of source endpoints before applying its sign and translation.
+    /// Reversed endpoints are accepted; an undecided comparison fails the whole transform.
     pub fn map_bounds(&self, bounds: &CellBounds) -> HypervoxelResult<ExactAabb3> {
         let mut min = self.translation.clone();
         let mut max = self.translation.clone();
@@ -124,6 +127,7 @@ impl AxisPermutationTransform {
         self.map_bounds(&address.bounds(frame)?)
     }
 
+    /// Evaluate one validated coordinate as translation plus the signed source value.
     fn map_axis(&self, output_axis: usize, point: &[Real; 3]) -> Real {
         let axis = self.axes[output_axis];
         let value = point[axis.source_axis].clone();
@@ -135,6 +139,7 @@ impl AxisPermutationTransform {
     }
 }
 
+/// Order source endpoints with refinement floor −128, propagating an unresolved comparison.
 fn certified_cmp(left: &Real, right: &Real, field: &'static str) -> HypervoxelResult<Ordering> {
     match left.certified_cmp_until(right, -128) {
         CertifiedRealOrdering::Known { ordering, .. } => Ok(ordering),

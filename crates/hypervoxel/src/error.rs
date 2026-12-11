@@ -8,6 +8,12 @@ pub type HypervoxelResult<T> = Result<T, HypervoxelError>;
 /// Validation failures surfaced before a grid can be treated as exact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HypervoxelError {
+    /// Hypermesh rejected the source during validation or triangle lookup.
+    #[cfg(feature = "hypermesh-adapter")]
+    Hypermesh(
+        /// Original error, including the source predicate or invalid indices.
+        hypermesh::HypermeshError,
+    ),
     /// Native transformed-box enclosure failure with the original scalar cause.
     #[cfg(feature = "interval-enclosure")]
     IntervalEnclosure(
@@ -124,6 +130,8 @@ impl fmt::Display for HypervoxelError {
     /// Formats the failed bound, axis, source, or resource limit for diagnostics.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "hypermesh-adapter")]
+            Self::Hypermesh(error) => write!(f, "hypermesh source: {error}"),
             #[cfg(feature = "interval-enclosure")]
             Self::IntervalEnclosure(error) => write!(f, "affine enclosure: {error}"),
             Self::DepthTooLarge {
@@ -210,8 +218,12 @@ impl fmt::Display for HypervoxelError {
 }
 
 impl std::error::Error for HypervoxelError {
-    /// Exposes the underlying lattice error for enclosure failures.
+    /// Expose the owning kernel’s diagnostic for mesh intake or enclosure failures.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        #[cfg(feature = "hypermesh-adapter")]
+        if let Self::Hypermesh(error) = self {
+            return Some(error);
+        }
         #[cfg(feature = "interval-enclosure")]
         if let Self::IntervalEnclosure(error) = self {
             return Some(error);

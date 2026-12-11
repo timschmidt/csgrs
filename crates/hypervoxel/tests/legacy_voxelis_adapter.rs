@@ -1,3 +1,4 @@
+//! Legacy byte cells as exact material IDs on a caller-supplied frame.
 #![cfg(feature = "legacy-voxelis")]
 
 use glam::IVec3;
@@ -12,6 +13,7 @@ use voxelis::{
     spatial::{VoxOpsWrite, VoxTree},
 };
 
+/// Recover three distinct byte values at their input integer coordinates.
 #[test]
 fn legacy_storage_materializes_directly_into_chunk_pages() {
     let frame = GridFrame::unit(3).unwrap();
@@ -36,6 +38,7 @@ fn legacy_storage_materializes_directly_into_chunk_pages() {
     }
 }
 
+/// Reject an empty tree before traversal when the target depth differs.
 #[test]
 fn legacy_storage_rejects_depth_mismatch() {
     let frame = GridFrame::unit(3).unwrap();
@@ -52,6 +55,7 @@ fn legacy_storage_rejects_depth_mismatch() {
     );
 }
 
+/// One material cell has eight lattice vertices and twelve indexed triangles.
 #[test]
 fn legacy_storage_builds_a_direct_exact_surface_mesh() {
     let frame = GridFrame::unit(2).unwrap();
@@ -71,6 +75,7 @@ fn legacy_storage_builds_a_direct_exact_surface_mesh() {
     assert_eq!(surface.triangles.len(), 12);
 }
 
+/// Propagate the mesh constructor’s empty-surface refusal.
 #[test]
 fn empty_legacy_storage_has_no_surface_mesh() {
     let frame = GridFrame::unit(2).unwrap();
@@ -88,6 +93,7 @@ fn empty_legacy_storage_has_no_surface_mesh() {
 }
 
 proptest! {
+    /// Read a generated nonzero byte at a generated level-two coordinate.
     #[test]
     fn generated_leaf_values_round_trip_through_direct_materialization(
         x in 0_i32..4,

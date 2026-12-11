@@ -55,19 +55,15 @@ impl ExactTriangleSolid {
     /// AABBs. These broad-phase facts schedule, but never replace, the later
     /// triangle/cell predicates.
     pub fn new(mesh: ExactTriangleSolidMesh) -> HypervoxelResult<Self> {
-        if mesh.surface.triangles.is_empty() {
+        if mesh.surface().triangles().is_empty() {
             return Err(HypervoxelError::InvalidSourceGeometry {
                 reason: "triangle surface mesh has no triangles",
             });
         }
-        if !mesh.exact_closed_solid_replay_available {
-            return Err(HypervoxelError::InvalidSourceGeometry {
-                reason: "triangle solid mesh lacks exact closed-solid replay",
-            });
-        }
+        mesh.require_closed_replay()?;
 
-        let mut triangles = Vec::with_capacity(mesh.surface.triangles.len());
-        for (source_index, triangle) in mesh.surface.triangles.iter().enumerate() {
+        let mut triangles = Vec::with_capacity(mesh.surface().triangles().len());
+        for (source_index, triangle) in mesh.surface().triangles().iter().enumerate() {
             let (points, report) = triangle.points_and_report();
             if report.degenerate {
                 return Err(HypervoxelError::InvalidSourceGeometry {
@@ -205,7 +201,7 @@ fn classify_cell_boundary_against_exact_triangle_solid(
 
         boundary_triangle_tests += 1;
         match triangle_intersects_cell_after_aabb(
-            &solid.mesh.surface.triangles[triangle.source_index],
+            &solid.mesh.surface().triangles()[triangle.source_index],
             bounds,
         )? {
             TriangleCellIntersection::Intersects => {
@@ -358,6 +354,8 @@ pub fn voxelize_exact_triangle_solid(
             predicate_boundary_cells,
             predicate_unknown_cells,
         ),
+        #[cfg(feature = "hypermesh-adapter")]
+        hypermesh_construction: solid.mesh.surface().hypermesh_construction(),
         legacy_adapter: None,
     };
     Ok((grid, report, schedule_report))
@@ -511,7 +509,7 @@ fn voxelize_exact_triangle_solid_by_components_impl(
     }
 
     let (grid, report) =
-        materialize_triangle_solid_classifiers(frame, policy, material, &classifiers)?;
+        materialize_triangle_solid_classifiers(solid, frame, policy, material, &classifiers)?;
     Ok((grid, report, component_report))
 }
 
@@ -653,7 +651,7 @@ pub fn voxelize_exact_triangle_solid_by_axis_sweeps(
     sweep_report.exact_axis_sweep_ready = exact_axis_sweep_ready;
 
     let (grid, report) =
-        materialize_triangle_solid_classifiers(frame, policy, material, &classifiers)?;
+        materialize_triangle_solid_classifiers(solid, frame, policy, material, &classifiers)?;
     Ok((grid, report, sweep_report))
 }
 
@@ -806,7 +804,7 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_axis_sweeps(
         && adaptive_report.classified_cells > 0;
 
     let (grid, report) =
-        materialize_triangle_solid_classifiers(frame, policy, material, &classifiers)?;
+        materialize_triangle_solid_classifiers(solid, frame, policy, material, &classifiers)?;
     Ok((grid, report, adaptive_report))
 }
 
@@ -995,7 +993,7 @@ pub fn voxelize_exact_triangle_solid_by_consensus_axis_sweeps(
         && consensus_report.classified_cells > 0;
 
     let (grid, report) =
-        materialize_triangle_solid_classifiers(frame, policy, material, &classifiers)?;
+        materialize_triangle_solid_classifiers(solid, frame, policy, material, &classifiers)?;
     Ok((grid, report, consensus_report))
 }
 
@@ -1240,7 +1238,7 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
         && component_report.classified_cells > 0;
 
     let (grid, report) =
-        materialize_triangle_solid_classifiers(frame, policy, material, &classifiers)?;
+        materialize_triangle_solid_classifiers(solid, frame, policy, material, &classifiers)?;
     Ok((grid, report, component_report))
 }
 
@@ -1514,7 +1512,7 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
         && component_report.classified_cells > 0;
 
     let (grid, report) =
-        materialize_triangle_solid_classifiers(frame, policy, material, &classifiers)?;
+        materialize_triangle_solid_classifiers(solid, frame, policy, material, &classifiers)?;
     Ok((grid, report, component_report))
 }
 
@@ -1809,7 +1807,7 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
         && component_report.classified_cells > 0;
 
     let (grid, report) =
-        materialize_triangle_solid_classifiers(frame, policy, material, &classifiers)?;
+        materialize_triangle_solid_classifiers(solid, frame, policy, material, &classifiers)?;
     Ok((grid, report, component_report))
 }
 
@@ -2833,6 +2831,7 @@ fn axis_direction(axis: usize) -> hyperlimit::Point3 {
 }
 
 fn materialize_triangle_solid_classifiers(
+    _source: &ExactTriangleSolid,
     frame: GridFrame,
     policy: VoxelizationPolicy,
     material: MaterialRegionId,
@@ -2935,6 +2934,8 @@ fn materialize_triangle_solid_classifiers(
             predicate_boundary_cells,
             predicate_unknown_cells,
         ),
+        #[cfg(feature = "hypermesh-adapter")]
+        hypermesh_construction: _source.mesh.surface().hypermesh_construction(),
         legacy_adapter: None,
     };
     Ok((grid, report))

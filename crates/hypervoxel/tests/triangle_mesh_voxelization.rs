@@ -1,3 +1,4 @@
+//! Direct, prepared and row-based voxelization of exact triangle surfaces and solids.
 use hyperreal::{Rational, Real};
 use hypervoxel::{
     ExactTriangle3, ExactTriangleSolid, ExactTriangleSolidMesh, ExactTriangleSurfaceMesh,
@@ -16,22 +17,27 @@ use hypervoxel::{
 };
 use proptest::prelude::*;
 
+/// Embed a signed coordinate without floating-point conversion.
 fn r(value: i64) -> Real {
     value.into()
 }
 
+/// Construct the exact fraction used by the shear fixture.
 fn rf(numerator: i64, denominator: u64) -> Real {
     Rational::fraction(numerator, denominator).unwrap().into()
 }
 
+/// Build a unit-pitch test cube at the given finest level.
 fn frame(depth: u8) -> GridFrame {
     GridFrame::unit(depth).unwrap()
 }
 
+/// Attach face ID zero to a directed fixture triangle.
 fn tri(vertices: [[Real; 3]; 3]) -> ExactTriangle3 {
     ExactTriangle3::new(vertices, Some(0))
 }
 
+/// Split each oriented integer box face into two triangles.
 fn rectangular_box_triangles(min: [i64; 3], max: [i64; 3]) -> Vec<ExactTriangle3> {
     let p = |x, y, z| [r(x), r(y), r(z)];
     vec![
@@ -98,10 +104,12 @@ fn rectangular_box_triangles(min: [i64; 3], max: [i64; 3]) -> Vec<ExactTriangle3
     ]
 }
 
+/// Wrap the twelve triangles of a cube in a retained surface.
 fn cube_surface(min: i64, max: i64) -> ExactTriangleSurfaceMesh {
     ExactTriangleSurfaceMesh::new(rectangular_box_triangles([min, min, min], [max, max, max]))
 }
 
+/// Shear each cube vertex by adding half its z coordinate to x.
 fn sheared_box_surface(min: i64, max: i64) -> ExactTriangleSurfaceMesh {
     let p = |x: i64, y: i64, z: i64| [r(x) + rf(z, 2), r(y), r(z)];
     ExactTriangleSurfaceMesh::new(vec![
@@ -120,6 +128,7 @@ fn sheared_box_surface(min: i64, max: i64) -> ExactTriangleSurfaceMesh {
     ])
 }
 
+/// Prepare a cube with producer closure evidence and a unit-pitch frame.
 fn exact_cube(depth: u8, min: i64, max: i64) -> (GridFrame, ExactTriangleSolid) {
     let frame = frame(depth);
     let solid = ExactTriangleSolidMesh::new(cube_surface(min, max), true);
@@ -127,6 +136,7 @@ fn exact_cube(depth: u8, min: i64, max: i64) -> (GridFrame, ExactTriangleSolid) 
     (frame, solid)
 }
 
+/// Check closed-cell contact with a triangle on the zero-z plane.
 #[test]
 fn exact_triangle_surface_classifies_boundary_without_float_tolerances() {
     let frame = frame(1);
@@ -152,6 +162,7 @@ fn exact_triangle_surface_classifies_boundary_without_float_tolerances() {
     assert_eq!(report.unknown_cells, 0);
 }
 
+/// Reject missing surface rows and a collinear triple during whole-frame intake.
 #[test]
 fn exact_triangle_surface_rejects_empty_and_degenerate_sources() {
     let frame = frame(1);
@@ -182,6 +193,7 @@ fn exact_triangle_surface_rejects_empty_and_degenerate_sources() {
     );
 }
 
+/// Use three cells to check boundary, interior and exterior decisions.
 #[test]
 fn exact_triangle_solid_classifies_boundary_inside_and_outside() {
     let frame = frame(3);
@@ -203,6 +215,7 @@ fn exact_triangle_solid_classifies_boundary_inside_and_outside() {
     );
 }
 
+/// Compare stored cells and aggregate facts after exact bounding-box culling.
 #[test]
 fn scheduled_and_direct_solid_voxelization_match() {
     let (frame, solid) = exact_cube(3, 2, 6);
@@ -226,6 +239,7 @@ fn scheduled_and_direct_solid_voxelization_match() {
     assert!(schedule.boundary_aabb_rejections > 0);
 }
 
+/// Compare per-cell fill with component and axis-sweep schedules.
 #[test]
 fn component_and_sweep_accelerators_match_per_cell_classification() {
     let (frame, solid) = exact_cube(3, 2, 6);
@@ -268,6 +282,7 @@ fn component_and_sweep_accelerators_match_per_cell_classification() {
     assert!(consensus_schedule.exact_consensus_axis_sweep_ready);
 }
 
+/// Compare three component consensus paths on a rationally sheared solid.
 #[test]
 fn component_consensus_variants_match_per_cell_on_sheared_solid() {
     let frame = frame(3);
@@ -306,6 +321,7 @@ fn component_consensus_variants_match_per_cell_on_sheared_solid() {
     assert!(adaptive_schedule.exact_component_consensus_ready);
 }
 
+/// Classify an interior cell while counting rejected triangle bounds.
 #[test]
 fn classifier_reuses_exact_schedule() {
     let (frame, solid) = exact_cube(3, 2, 6);
@@ -318,6 +334,7 @@ fn classifier_reuses_exact_schedule() {
     assert!(report.boundary_aabb_rejections > 0);
 }
 
+/// Refuse preparation when the producer declines closed-solid replay.
 #[test]
 fn exact_triangle_solid_rejects_open_source() {
     let solid = ExactTriangleSolidMesh::new(cube_surface(1, 3), false);
@@ -330,6 +347,7 @@ fn exact_triangle_solid_rejects_open_source() {
 }
 
 proptest! {
+    /// Vary cube extent and frame depth and compare stored cells, counts and certainty.
     #[test]
     fn generated_cube_solids_match_direct_and_scheduled_paths(
         depth in 2_u8..4,
@@ -353,5 +371,43 @@ proptest! {
         prop_assert_eq!(cached_report.aggregate, direct_report.aggregate);
         prop_assert_eq!(cached_report.unknown_cells, 0);
         prop_assert!(!cached.iter().any(|(_, cell)| cell.occupancy == OccupancyState::Unknown));
+    }
+}
+
+/// All source rows of a single-cell classification must be admissible, even
+/// when a preceding triangle already intersects the cell.
+#[test]
+fn empty_and_partly_degenerate_sources_do_not_publish_cell_classifications() {
+    let frame = GridFrame::unit(0).unwrap();
+    let address = VoxelAddress::root();
+    let good = ExactTriangle3::new(
+        [[r(0), r(0), r(0)], [r(1), r(0), r(0)], [r(0), r(1), r(0)]],
+        Some(0),
+    );
+    let bad = ExactTriangle3::new(
+        [[r(0), r(0), r(0)], [r(0), r(0), r(0)], [r(0), r(0), r(0)]],
+        Some(1),
+    );
+    for (rows, reason) in [
+        (vec![], "triangle surface mesh has no triangles"),
+        (
+            vec![good.clone(), bad.clone()],
+            "triangle surface mesh contains degenerate triangles",
+        ),
+        (
+            vec![bad, good],
+            "triangle surface mesh contains degenerate triangles",
+        ),
+    ] {
+        let surface = ExactTriangleSurfaceMesh::new(rows);
+        assert_eq!(
+            classify_cell_against_triangle_surface_mesh(address, &frame, &surface),
+            Err(HypervoxelError::InvalidSourceGeometry { reason })
+        );
+        let solid = ExactTriangleSolidMesh::new(surface, true);
+        assert_eq!(
+            classify_cell_against_triangle_solid_mesh(address, &frame, &solid),
+            Err(HypervoxelError::InvalidSourceGeometry { reason })
+        );
     }
 }

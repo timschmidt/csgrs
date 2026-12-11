@@ -113,13 +113,13 @@ impl VoxelPredicateCertificateReport {
     }
 
     /// Returns the number of cells with certified predicate outcomes.
-    pub fn certified_cells(&self) -> usize {
-        self.inside_cells + self.outside_cells + self.boundary_cells
+    pub fn certified_cells(&self) -> u128 {
+        self.inside_cells as u128 + self.outside_cells as u128 + self.boundary_cells as u128
     }
 
     /// Returns the full number of classified cells, including unknowns.
-    pub fn classified_cells(&self) -> usize {
-        self.certified_cells() + self.unknown_cells
+    pub fn classified_cells(&self) -> u128 {
+        self.certified_cells() + self.unknown_cells as u128
     }
 
     /// Returns whether this report contains any classified predicate outcome.
@@ -157,19 +157,37 @@ pub struct VoxelizationReport {
     pub boundary_cells: usize,
     /// Predicate certificate accounting before output policy lowering.
     pub predicate_certificates: VoxelPredicateCertificateReport,
+    /// Construction history of adapted Hypermesh triangles and their intake validation.
+    /// Local voxel predicate counts concern the retained coordinates and cell policy.
+    #[cfg(feature = "hypermesh-adapter")]
+    pub hypermesh_construction: Option<hypermesh::ConstructionEvidence>,
     /// Optional lossy adapter status.
     pub legacy_adapter: Option<LegacyAdapterStatus>,
 }
 
 impl VoxelizationReport {
     /// Returns whether the voxelized topology is certified by exact predicates.
-    /// Topology is exact only when every combinatorial predicate was certified
-    /// and no lossy or unknown cell participates.
+    /// Check the finite frame population against classifier and aggregate counts.
+    /// This local claim concerns the chosen voxel policy and retained source;
+    /// any source construction qualifications remain separate.
     pub fn exact_topology_ready(&self) -> bool {
+        let population = self.frame.cells_per_axis().pow(3);
         self.policy.is_occupancy_policy()
             && self.policy.is_exact_semantic_role()
             && self.unknown_cells == 0
             && self.predicate_certificates.is_fully_certified()
+            && self.predicate_certificates.classified_cells() == u128::from(population)
+            && self.aggregate.child_count == population
+            && self.aggregate.occupancy_interval.total_cells == population
+            && self.boundary_cells == self.predicate_certificates.boundary_cells
+            && matches!(
+                self.aggregate.certainty,
+                crate::AggregateCertainty::Exact | crate::AggregateCertainty::Certified
+            )
+            && matches!(
+                self.aggregate.occupancy_interval.certainty,
+                crate::AggregateCertainty::Exact | crate::AggregateCertainty::Certified
+            )
             && !self.aggregate.has_unknown
             && !self.aggregate.has_lossy
             && self.legacy_adapter.is_none()

@@ -418,3 +418,36 @@ fn surface_mesh_rejects_a_reversed_boundary_face() {
         Err(HypervoxelError::InvalidSourceGeometry { .. })
     ));
 }
+
+/// Readiness requires classifier and aggregate populations covering the same complete frame.
+#[test]
+fn a_partial_classifier_packet_cannot_certify_a_whole_frame() {
+    let (_, mut report) = voxelize_exact_box(
+        frame(),
+        &ExactBox::new([r(1), r(1), r(1)], [r(3), r(3), r(3)]),
+        MaterialRegionId(7),
+        VoxelizationPolicy::conservative_cover(),
+    )
+    .unwrap();
+    assert!(report.exact_topology_ready());
+    let original = report.predicate_certificates.clone();
+    report.predicate_certificates.outside_cells -= 1;
+    assert!(!report.exact_topology_ready());
+    report.predicate_certificates = original;
+    report.aggregate.child_count -= 1;
+    assert!(!report.exact_topology_ready());
+}
+
+/// Four independent native counters can sum beyond the host's index range.
+#[test]
+fn classifier_totals_preserve_every_native_count() {
+    let counts = hypervoxel::VoxelPredicateCertificateReport::from_counts(
+        usize::MAX,
+        usize::MAX,
+        usize::MAX,
+        usize::MAX,
+    );
+    assert_eq!(counts.certified_cells(), 3 * usize::MAX as u128);
+    assert_eq!(counts.classified_cells(), 4 * usize::MAX as u128);
+    assert!(!counts.is_fully_certified());
+}

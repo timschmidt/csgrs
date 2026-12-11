@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypervoxel triangle intake and report counts (2026-12-11)
+
+Use `solid.surface()`, `surface.triangles()` and
+`solid.exact_closed_solid_replay_available()` to inspect retained inputs.
+Use `into_surface()` and `into_triangles()` to take ownership. After
+editing triangles, reconstruct the surface and supply a closure claim for
+those rows. An absent or degenerate source is invalid for a single-cell
+triangle query as well as whole-frame voxelization.
+
+Under `hypermesh-adapter`, match `HypervoxelError::Hypermesh` or follow
+`Error::source()` for the original Hypermesh diagnostic. A successful
+adapter call can retain surface geometry even when validation consumes the
+approximate terminal. Such a result has no exact closed-solid replay claim.
+Inspect `surface.hypermesh_construction()` or the resulting voxelization
+report’s `hypermesh_construction` field for input qualifications, including
+sampling or coordinate projection. The outer mesh outcome reports the
+certainty consumed by this validation.
+
+The predicate packet’s `certified_cells()` and `classified_cells()` return
+`u128` so sums of independently supplied native counts remain representable.
+Whole-frame topology readiness checks both the classifier population and the
+aggregate population against the frame volume.
+
 ## Hypervoxel occupancy evidence and lattice queries (2026-12-11)
 
 Use `VoxelCell::empty()` to erase a sparse address. A row with empty

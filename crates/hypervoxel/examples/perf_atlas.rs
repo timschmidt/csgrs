@@ -95,7 +95,7 @@ fn voxelized(
     let value = result.map_err(|e| format!("{e:?}")).and_then(|(grid, report)| {
         let counts = &report.predicate_certificates;
         let expected = grid.frame().cells_per_axis().pow(3);
-        if !report.exact_topology_ready() || counts.classified_cells() as u64 != expected {
+        if !report.exact_topology_ready() || counts.classified_cells() != u128::from(expected) {
             return Err(format!(
                 "uncertified cover: {counts:?}, expected {expected} cells, {} unknown output cells, lossy={}",
                 report.unknown_cells, report.aggregate.has_lossy

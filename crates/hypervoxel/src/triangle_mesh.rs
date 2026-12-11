@@ -50,6 +50,7 @@ impl ExactTriangle3 {
         self.points_and_report().1
     }
 
+    /// Convert the vertices once and classify the first point on its own triangle under strict policy.
     pub(crate) fn points_and_report(&self) -> ([hyperlimit::Point3; 3], ExactTriangle3Report) {
         let points = self.points();
         let location = classify_point_triangle3(
@@ -74,6 +75,7 @@ impl ExactTriangle3 {
         )
     }
 
+    /// Copy exact source coordinates into the predicate kernel in original winding order.
     pub(crate) fn points(&self) -> [hyperlimit::Point3; 3] {
         [
             point3(&self.vertices[0]),
@@ -98,13 +100,37 @@ pub struct ExactTriangle3Report {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactTriangleSurfaceMesh {
     /// Retained source triangles.
-    pub triangles: Vec<ExactTriangle3>,
+    triangles: Vec<ExactTriangle3>,
+    /// Qualifications of the source construction and validation performed on adapter intake.
+    #[cfg(feature = "hypermesh-adapter")]
+    pub(crate) hypermesh_construction: Option<hypermesh::ConstructionEvidence>,
 }
 
 impl ExactTriangleSurfaceMesh {
     /// Creates a retained exact triangle-surface handoff.
     pub fn new(triangles: Vec<ExactTriangle3>) -> Self {
-        Self { triangles }
+        Self {
+            triangles,
+            #[cfg(feature = "hypermesh-adapter")]
+            hypermesh_construction: None,
+        }
+    }
+
+    /// Borrow the source triangles in producer order, including their face IDs.
+    pub fn triangles(&self) -> &[ExactTriangle3] {
+        &self.triangles
+    }
+
+    /// Take ownership of the face rows for editing. The returned rows alone
+    /// carry face IDs; retain the surface receipt separately for derived data.
+    pub fn into_triangles(self) -> Vec<ExactTriangle3> {
+        self.triangles
+    }
+
+    /// Read inherited source qualifications and the intake’s consumed predicate certainty.
+    #[cfg(feature = "hypermesh-adapter")]
+    pub fn hypermesh_construction(&self) -> Option<hypermesh::ConstructionEvidence> {
+        self.hypermesh_construction
     }
 
     /// Reports whether this retained triangle set is an exact source handoff.
@@ -149,14 +175,15 @@ pub struct ExactTriangleSurfaceMeshReport {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExactTriangleSolidMesh {
     /// Retained source surface triangles.
-    pub surface: ExactTriangleSurfaceMesh,
+    surface: ExactTriangleSurfaceMesh,
     /// Whether the producer reported exact closed-solid replay for these
     /// triangles.
-    pub exact_closed_solid_replay_available: bool,
+    exact_closed_solid_replay_available: bool,
 }
 
 impl ExactTriangleSolidMesh {
-    /// Creates an exact closed triangle-solid handoff.
+    /// Associate a producer-supplied closed-solid replay claim with these immutable
+    /// rows. Triangle preflight runs separately when classifying or preparing the solid.
     pub const fn new(
         surface: ExactTriangleSurfaceMesh,
         exact_closed_solid_replay_available: bool,
@@ -164,6 +191,32 @@ impl ExactTriangleSolidMesh {
         Self {
             surface,
             exact_closed_solid_replay_available,
+        }
+    }
+
+    /// Borrow the immutable surface to which the producer attached the replay claim.
+    pub fn surface(&self) -> &ExactTriangleSurfaceMesh {
+        &self.surface
+    }
+
+    /// Transfer the surface and its construction history out of the closed-solid carrier.
+    pub fn into_surface(self) -> ExactTriangleSurfaceMesh {
+        self.surface
+    }
+
+    /// Whether the producer supplied exact closure evidence for this triangle set.
+    pub fn exact_closed_solid_replay_available(&self) -> bool {
+        self.exact_closed_solid_replay_available
+    }
+
+    /// Require producer closure evidence before any solid classification.
+    pub(crate) fn require_closed_replay(&self) -> HypervoxelResult<()> {
+        if self.exact_closed_solid_replay_available {
+            Ok(())
+        } else {
+            Err(HypervoxelError::InvalidSourceGeometry {
+                reason: "triangle solid mesh lacks exact closed-solid replay",
+            })
         }
     }
 
@@ -217,8 +270,20 @@ pub enum VoxelTriangleSolidClassification {
     Unknown,
 }
 
-/// Classifies one cell against an exact retained triangle surface.
+/// Check for empty or degenerate input before deciding contact with the closed cell.
+/// A certified contact can decide the result even if another row is unresolved.
 pub fn classify_cell_against_triangle_surface_mesh(
+    address: VoxelAddress,
+    frame: &GridFrame,
+    mesh: &ExactTriangleSurfaceMesh,
+) -> HypervoxelResult<VoxelTriangleMeshClassification> {
+    validate_surface_geometry(&mesh.report())?;
+    classify_surface_cell(address, frame, mesh)
+}
+
+/// Search an admitted set of rows for a closed cell contact. Qualified rows
+/// leave the answer unknown unless another row proves a boundary contact.
+fn classify_surface_cell(
     address: VoxelAddress,
     frame: &GridFrame,
     mesh: &ExactTriangleSurfaceMesh,
@@ -257,7 +322,18 @@ pub fn classify_cell_against_triangle_solid_mesh(
     frame: &GridFrame,
     mesh: &ExactTriangleSolidMesh,
 ) -> HypervoxelResult<VoxelTriangleSolidClassification> {
-    match classify_cell_against_triangle_surface_mesh(address, frame, &mesh.surface)? {
+    mesh.require_closed_replay()?;
+    validate_surface_geometry(&mesh.surface.report())?;
+    classify_solid_cell(address, frame, mesh)
+}
+
+/// Check surface contact first, then classify the exact center by ray parity.
+fn classify_solid_cell(
+    address: VoxelAddress,
+    frame: &GridFrame,
+    mesh: &ExactTriangleSolidMesh,
+) -> HypervoxelResult<VoxelTriangleSolidClassification> {
+    match classify_surface_cell(address, frame, &mesh.surface)? {
         VoxelTriangleMeshClassification::Boundary => {
             return Ok(VoxelTriangleSolidClassification::Boundary);
         }
@@ -282,22 +358,7 @@ pub fn voxelize_exact_triangle_surface_mesh(
     material: MaterialRegionId,
     policy: VoxelizationPolicy,
 ) -> HypervoxelResult<(SparseVoxelGrid, VoxelizationReport)> {
-    let source_report = mesh.report();
-    if source_report.empty_triangle_set {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "triangle surface mesh has no triangles",
-        });
-    }
-    if source_report.degenerate_triangle_count > 0 {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "triangle surface mesh contains degenerate triangles",
-        });
-    }
-    if source_report.unknown_triangle_count > 0 {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "triangle surface mesh has uncertified triangle predicates",
-        });
-    }
+    validate_surface_source_report(&mesh.report())?;
     let mut grid = SparseVoxelGrid::new(frame.clone());
     let mut boundary_cells = 0_usize;
     let mut unknown_cells = 0_usize;
@@ -311,15 +372,14 @@ pub fn voxelize_exact_triangle_surface_mesh(
         for y in 0..cells_per_axis {
             for x in 0..cells_per_axis {
                 let address = VoxelAddress::new(frame.depth(), [x, y, z])?;
-                let classifier =
-                    match classify_cell_against_triangle_surface_mesh(address, &frame, mesh) {
-                        Ok(classifier) => classifier,
-                        Err(HypervoxelError::UnknownOrdering { .. })
-                        | Err(HypervoxelError::UnknownScalarOrdering { .. }) => {
-                            VoxelTriangleMeshClassification::Unknown
-                        }
-                        Err(err) => return Err(err),
-                    };
+                let classifier = match classify_surface_cell(address, &frame, mesh) {
+                    Ok(classifier) => classifier,
+                    Err(HypervoxelError::UnknownOrdering { .. })
+                    | Err(HypervoxelError::UnknownScalarOrdering { .. }) => {
+                        VoxelTriangleMeshClassification::Unknown
+                    }
+                    Err(err) => return Err(err),
+                };
                 match classifier {
                     VoxelTriangleMeshClassification::Outside => outside_cells += 1,
                     VoxelTriangleMeshClassification::Boundary => predicate_boundary_cells += 1,
@@ -399,6 +459,8 @@ pub fn voxelize_exact_triangle_surface_mesh(
             predicate_boundary_cells,
             predicate_unknown_cells,
         ),
+        #[cfg(feature = "hypermesh-adapter")]
+        hypermesh_construction: mesh.hypermesh_construction(),
         legacy_adapter: None,
     };
     Ok((grid, report))
@@ -414,11 +476,7 @@ pub fn voxelize_exact_triangle_solid_mesh(
 ) -> HypervoxelResult<(SparseVoxelGrid, VoxelizationReport)> {
     let source_report = mesh.report();
     validate_surface_source_report(&source_report.surface)?;
-    if !source_report.exact_closed_solid_replay_available {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "triangle solid mesh lacks exact closed-solid replay",
-        });
-    }
+    mesh.require_closed_replay()?;
 
     let mut grid = SparseVoxelGrid::new(frame.clone());
     let mut inside_cells = 0_usize;
@@ -434,15 +492,14 @@ pub fn voxelize_exact_triangle_solid_mesh(
         for y in 0..cells_per_axis {
             for x in 0..cells_per_axis {
                 let address = VoxelAddress::new(frame.depth(), [x, y, z])?;
-                let classifier =
-                    match classify_cell_against_triangle_solid_mesh(address, &frame, mesh) {
-                        Ok(classifier) => classifier,
-                        Err(HypervoxelError::UnknownOrdering { .. })
-                        | Err(HypervoxelError::UnknownScalarOrdering { .. }) => {
-                            VoxelTriangleSolidClassification::Unknown
-                        }
-                        Err(err) => return Err(err),
-                    };
+                let classifier = match classify_solid_cell(address, &frame, mesh) {
+                    Ok(classifier) => classifier,
+                    Err(HypervoxelError::UnknownOrdering { .. })
+                    | Err(HypervoxelError::UnknownScalarOrdering { .. }) => {
+                        VoxelTriangleSolidClassification::Unknown
+                    }
+                    Err(err) => return Err(err),
+                };
                 match classifier {
                     VoxelTriangleSolidClassification::Inside => inside_cells += 1,
                     VoxelTriangleSolidClassification::Outside => outside_cells += 1,
@@ -526,12 +583,15 @@ pub fn voxelize_exact_triangle_solid_mesh(
             predicate_boundary_cells,
             predicate_unknown_cells,
         ),
+        #[cfg(feature = "hypermesh-adapter")]
+        hypermesh_construction: mesh.surface.hypermesh_construction(),
         legacy_adapter: None,
     };
     Ok((grid, report))
 }
 
-fn validate_surface_source_report(
+/// Reject absence and certified degeneracy before any row can decide a cell.
+fn validate_surface_geometry(
     source_report: &ExactTriangleSurfaceMeshReport,
 ) -> HypervoxelResult<()> {
     if source_report.empty_triangle_set {
@@ -544,6 +604,14 @@ fn validate_surface_source_report(
             reason: "triangle surface mesh contains degenerate triangles",
         });
     }
+    Ok(())
+}
+
+/// Whole-frame voxelization additionally requires certified triangle preflight.
+fn validate_surface_source_report(
+    source_report: &ExactTriangleSurfaceMeshReport,
+) -> HypervoxelResult<()> {
+    validate_surface_geometry(source_report)?;
     if source_report.unknown_triangle_count > 0 {
         return Err(HypervoxelError::InvalidSourceGeometry {
             reason: "triangle surface mesh has uncertified triangle predicates",
@@ -552,20 +620,29 @@ fn validate_surface_source_report(
     Ok(())
 }
 
+/// Result of testing a retained triangle against a closed metric cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TriangleCellIntersection {
+    /// An axis separates the closed sets.
     Disjoint,
+    /// Every tested nonzero axis has overlapping closed projections.
     Intersects,
+    /// A required triangle preflight predicate was undecided.
     Unknown,
 }
 
+/// Parity of distinct proper ray parameters for a non-boundary query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RayParityPointClassification {
+    /// Even number of distinct proper hits.
     Outside,
+    /// Odd number of distinct proper hits.
     Inside,
+    /// This ray has an ambiguous intersection event.
     Unknown,
 }
 
+/// Try the seven fixed directions in order until one gives a parity result.
 fn classify_point_against_triangle_solid_by_ray(
     point: &[Real; 3],
     mesh: &ExactTriangleSolidMesh,
@@ -584,6 +661,7 @@ fn classify_point_against_triangle_solid_by_ray(
     Ok(RayParityPointClassification::Unknown)
 }
 
+/// Count distinct proper parameters; a coplanar or boundary-touching triangle declines the ray.
 fn classify_point_against_triangle_solid_by_single_ray(
     point: &[Real; 3],
     mesh: &ExactTriangleSolidMesh,
@@ -627,6 +705,7 @@ fn classify_point_against_triangle_solid_by_single_ray(
     }
 }
 
+/// The seven integral forward directions shared by direct and scheduled ray queries.
 pub(crate) fn ray_parity_directions() -> [hyperlimit::Point3; 7] {
     [
         rational_direction([1, 2, 3], 1),
@@ -639,6 +718,7 @@ pub(crate) fn ray_parity_directions() -> [hyperlimit::Point3; 7] {
     ]
 }
 
+/// Build an exact direction from three numerators and a positive literal denominator.
 fn rational_direction(numerators: [i64; 3], denominator: u64) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(
         Rational::fraction(numerators[0], denominator)
@@ -653,6 +733,7 @@ fn rational_direction(numerators: [i64; 3], denominator: u64) -> hyperlimit::Poi
     )
 }
 
+/// Append only after proving inequality with every retained parameter under strict policy.
 pub(crate) fn insert_unique_parameter(
     parameters: &mut Vec<Real>,
     parameter: Real,
@@ -674,6 +755,7 @@ pub(crate) fn insert_unique_parameter(
     Ok(())
 }
 
+/// Preflight the triangle, cull disjoint coordinate bounds, then test the remaining separation axes.
 pub(crate) fn triangle_intersects_cell(
     triangle: &ExactTriangle3,
     bounds: &CellBounds,
@@ -705,6 +787,7 @@ pub(crate) fn triangle_intersects_cell(
     triangle_intersects_cell_after_aabb(triangle, bounds)
 }
 
+/// Test the triangle normal and nine edge/axis crosses after coordinate-axis overlap is known.
 pub(crate) fn triangle_intersects_cell_after_aabb(
     triangle: &ExactTriangle3,
     bounds: &CellBounds,
@@ -740,6 +823,7 @@ pub(crate) fn triangle_intersects_cell_after_aabb(
     Ok(TriangleCellIntersection::Intersects)
 }
 
+/// Compute the oriented exact cross product used for the triangle plane normal.
 fn cross3(left: &[Real; 3], right: &[Real; 3]) -> [Real; 3] {
     [
         &left[1] * &right[2] - &left[2] * &right[1],
@@ -748,6 +832,7 @@ fn cross3(left: &[Real; 3], right: &[Real; 3]) -> [Real; 3] {
     ]
 }
 
+/// Use doubled centered coordinates and compare projection extrema against the box support radius. A zero axis cannot separate.
 fn separates_triangle_cell_axis(
     triangle: &[[Real; 3]; 3],
     full_extents: &[Real; 3],
@@ -793,6 +878,7 @@ fn separates_triangle_cell_axis(
         || compare(&max, &(Real::zero() - &radius), 0)? == core::cmp::Ordering::Less)
 }
 
+/// Select all six extrema by strict comparisons; return the axis of an unresolved comparison.
 pub(crate) fn triangle_bounds(triangle: &ExactTriangle3) -> HypervoxelResult<crate::ExactAabb3> {
     let mut min = triangle.vertices[0].clone();
     let mut max = triangle.vertices[0].clone();
@@ -809,29 +895,25 @@ pub(crate) fn triangle_bounds(triangle: &ExactTriangle3) -> HypervoxelResult<cra
     Ok(crate::ExactAabb3 { min, max })
 }
 
+/// Require a strict scalar ordering for the named coordinate axis.
 fn compare(left: &Real, right: &Real, axis: usize) -> HypervoxelResult<core::cmp::Ordering> {
     hyperlimit::compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT)
         .value()
         .ok_or(HypervoxelError::UnknownOrdering { axis })
 }
 
+/// Project the strict AABB relation or identify the undecided triangle bound.
 fn decide_aabb(
     outcome: PredicateOutcome<Aabb3Intersection>,
 ) -> HypervoxelResult<Aabb3Intersection> {
-    outcome.ok_or_unknown("triangle-aabb")
+    outcome
+        .value()
+        .ok_or(HypervoxelError::UnknownScalarOrdering {
+            field: "triangle-aabb",
+        })
 }
 
-trait PredicateOutcomeExt<T> {
-    fn ok_or_unknown(self, field: &'static str) -> HypervoxelResult<T>;
-}
-
-impl<T> PredicateOutcomeExt<T> for PredicateOutcome<T> {
-    fn ok_or_unknown(self, field: &'static str) -> HypervoxelResult<T> {
-        self.value()
-            .ok_or(HypervoxelError::UnknownScalarOrdering { field })
-    }
-}
-
+/// Copy the three retained coordinates into a predicate point without numeric conversion.
 pub(crate) fn point3(values: &[Real; 3]) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(values[0].clone(), values[1].clone(), values[2].clone())
 }

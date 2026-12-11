@@ -1,3 +1,5 @@
+//! Exercise integer and exactly representable binary64 tetrahedron coordinates under
+//! approximate policy, testing both closed preparation and an open-face refusal.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;

@@ -164,7 +164,7 @@ successful storage conversion proves exact topology by itself.
 - `voxelize_exact_triangle_surface_mesh` and
   `classify_cell_against_triangle_surface_mesh` retain conservative
   surface-contact evidence.
-- `ExactTriangleSolid::new` validates a closed triangle solid.
+- `ExactTriangleSolid::new` checks the producer’s closure claim and validates each retained triangle.
   `classify_cell_against_exact_triangle_solid` and
   `voxelize_exact_triangle_solid` provide the general route.
 - Component, local-consensus, axis-sweep, consensus-axis-sweep, and adaptive
@@ -173,8 +173,10 @@ successful storage conversion proves exact topology by itself.
   schedule, predicate counts, accelerations, and fallbacks used.
 
 With `hypermesh-adapter`, `adapt_hypermesh_exact_solid` validates and imports a
-retained Hypermesh solid. It is a conversion boundary, not shared ownership of
-mesh topology.
+retained Hypermesh surface with its source face IDs and construction history.
+Certified validation enables solid filling. Validation that consumes the approximate
+terminal retains the surface for qualified use. Voxelization reports carry the
+source qualifications alongside local classifier counts.
 
 `FieldEnvelopeFacts::from_envelopes` checks component endpoint order and tensor
 shape before publishing certified aggregate bounds. Malformed records return

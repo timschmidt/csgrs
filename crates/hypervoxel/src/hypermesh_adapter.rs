@@ -5,58 +5,38 @@ use crate::{
     HypervoxelResult,
 };
 
-/// Adapts a validated `hypermesh` closed solid into a triangle-solid carrier.
+/// Validate with Hypermesh's polygon-soup rules and copy each indexed triangle
+/// with its zero-based source face ID. The outer certainty describes this validation.
+/// The retained surface also carries the input's construction qualifications.
+/// Only certified validation supplies the exact-closure flag for voxel filling.
+/// Hypervoxel classifies the resulting triangle set using its own fill rules.
 pub fn adapt_hypermesh_exact_solid(
     context: &hypermesh::MeshContext,
     mesh: &hypermesh::TriangleMesh,
 ) -> HypervoxelResult<hypermesh::MeshOutcome<ExactTriangleSolidMesh>> {
-    let validation = hypermesh::polygon_soup(context, &[mesh.as_ref()]).map_err(|_| {
-        HypervoxelError::InvalidSourceGeometry {
-            reason: "hypermesh input is not a validated closed solid",
-        }
-    })?;
-    let certainty = validation.certainty;
-    drop(validation);
-
+    let certainty = hypermesh::polygon_soup(context, &[mesh.as_ref()])
+        .map_err(HypervoxelError::Hypermesh)?
+        .certainty;
     let mut triangles = Vec::with_capacity(mesh.triangles.len());
-    for (face, triangle) in mesh.triangles.iter().enumerate() {
-        let [ia, ib, ic] = triangle.indices();
-        let a = mesh
-            .positions
-            .get(ia)
-            .ok_or(HypervoxelError::InvalidSourceGeometry {
-                reason: "triangle references a missing vertex",
-            })?;
-        let b = mesh
-            .positions
-            .get(ib)
-            .ok_or(HypervoxelError::InvalidSourceGeometry {
-                reason: "triangle references a missing vertex",
-            })?;
-        let c = mesh
-            .positions
-            .get(ic)
-            .ok_or(HypervoxelError::InvalidSourceGeometry {
-                reason: "triangle references a missing vertex",
-            })?;
+    for (face, &triangle) in mesh.triangles.iter().enumerate() {
+        let points = mesh
+            .triangle_points(triangle)
+            .map_err(HypervoxelError::Hypermesh)?;
         triangles.push(ExactTriangle3::new(
-            [
-                [a.x.clone(), a.y.clone(), a.z.clone()],
-                [b.x.clone(), b.y.clone(), b.z.clone()],
-                [c.x.clone(), c.y.clone(), c.z.clone()],
-            ],
+            points.map(|p| [p.x.clone(), p.y.clone(), p.z.clone()]),
             Some(face as u64),
         ));
     }
-
-    if triangles.is_empty() {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "hypermesh input contains no triangles",
-        });
-    }
-
+    let mut surface = ExactTriangleSurfaceMesh::new(triangles);
+    surface.hypermesh_construction = Some(
+        mesh.construction_evidence()
+            .with_predicate_certainty(certainty),
+    );
     Ok(hypermesh::MeshOutcome {
-        value: ExactTriangleSolidMesh::new(ExactTriangleSurfaceMesh::new(triangles), true),
+        value: ExactTriangleSolidMesh::new(
+            surface,
+            certainty == hypermesh::MeshCertainty::Certified,
+        ),
         certainty,
     })
 }

@@ -346,6 +346,18 @@ fn signed_axis_transform_maps_bounds_without_float_matrices() {
     assert_eq!(mapped.min, [r(12), r(18), r(33)]);
     assert_eq!(mapped.max, [r(13), r(19), r(34)]);
 
+    let address = VoxelAddress::new(3, [1, 2, 3]).unwrap();
+    let handoff = hypervoxel::GridAabbHandoff::from_address(&frame(), address).unwrap();
+    assert_eq!(handoff.address, address);
+    assert_eq!(handoff.bounds.extent(2), r(1));
+    assert_eq!(handoff.bounds.center(), [rf(3, 2), rf(5, 2), rf(7, 2)]);
+    let lattice = handoff.into_lattice();
+    assert_eq!(lattice.min.0, [r(1), r(2), r(3)]);
+    assert_eq!(lattice.max.0, [r(2), r(3), r(4)]);
+    assert_eq!(
+        transform.map_address_bounds(&frame(), address).unwrap(),
+        mapped
+    );
     let reversed = CellBounds {
         min: bounds.max,
         max: bounds.min,
