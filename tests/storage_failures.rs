@@ -494,3 +494,92 @@ fn gpu_buffer_reservations_keep_the_stage_and_retry() {
     });
     assert_eq!(hinted.unwrap(), exact);
 }
+
+/// Refuse the aggregate face table, per-input facts, vertex marks and one face's
+/// winding vector. Reusing a mesh in seven operand slots must preserve seven
+/// independent winding components and the original oriented triangle cycles.
+#[test]
+fn polygon_soup_reservations_keep_the_stage_and_retry() {
+    use hypermesh::{
+        ConvexPolygon, HypermeshError, MeshCertainty, MeshContext, Point3, PredicatePolicy,
+        Triangle, TriangleMesh, polygon_soup,
+    };
+    use std::alloc::Layout;
+    use std::error::Error;
+
+    let mesh = TriangleMesh::new(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+            .map(|[x, y, z]| Point3::new(x.into(), y.into(), z.into()))
+            .to_vec(),
+        [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+            .map(|[a, b, c]| Triangle::new(a, b, c))
+            .to_vec(),
+    );
+    let views = [mesh.as_ref(); 7];
+    let rows = views.len() * mesh.triangles.len();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let ctx = MeshContext::new(policy);
+        let run = || polygon_soup(&ctx, &views);
+        let marks = Layout::array::<bool>(mesh.positions.len()).unwrap();
+        let classes = Layout::array::<usize>(views.len()).unwrap();
+        let winding = Layout::array::<i32>(views.len()).unwrap();
+        // On 32-bit targets the earlier plane-class table can match the
+        // winding allocation. Refuse the actual winding row on either ABI.
+        let winding_skip = usize::from(classes == winding);
+        for (layout, skip, stage) in [
+            (
+                Layout::array::<ConvexPolygon>(rows).unwrap(),
+                0,
+                "source polygons",
+            ),
+            (
+                Layout::array::<bool>(views.len()).unwrap(),
+                0,
+                "source embedded-complex facts",
+            ),
+            (classes, 0, "source plane-class facts"),
+            (marks, 0, "source vertex usage"),
+            (marks, 1, "source vertex usage"), // first operand already assembled
+            (winding, winding_skip, "source polygon winding transition"),
+        ] {
+            let failure = refuse(Some(layout), skip, run).unwrap_err();
+            let error = ValidationError::from(failure);
+            assert!(
+                matches!(&error, ValidationError::Mesh(HypermeshError::ReservationFailed {
+                operation, ..
+            }) if *operation == stage),
+                "{stage}: {error}"
+            );
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            assert!(
+                error
+                    .source()
+                    .unwrap()
+                    .source()
+                    .unwrap()
+                    .is::<std::collections::TryReserveError>()
+            );
+
+            let soup = run().unwrap();
+            assert_eq!(soup.certainty, MeshCertainty::Certified);
+            assert_eq!(soup.value.num_meshes, views.len());
+            assert_eq!(soup.value.polygons.len(), rows);
+            for (index, face) in soup.value.polygons.iter().enumerate() {
+                let operand = index / mesh.triangles.len();
+                let source = mesh.triangles[index % mesh.triangles.len()];
+                assert_eq!(
+                    (face.mesh_index, face.polygon_index),
+                    (operand as isize, index as isize)
+                );
+                let winding: [_; 7] = std::array::from_fn(|slot| i32::from(slot == operand));
+                assert_eq!(face.delta_w, winding);
+                let vertices = face.vertices(&ctx).unwrap();
+                assert_eq!(vertices.certainty, MeshCertainty::Certified);
+                assert_eq!(
+                    vertices.value,
+                    source.indices().map(|i| mesh.positions[i].clone())
+                );
+            }
+        }
+    }
+}

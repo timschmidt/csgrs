@@ -2703,6 +2703,7 @@ dependencies = [
  "manifold-rust",
  "perf-atlas",
  "proptest",
+ "tempfile",
  "three-d-asset",
  "toml 0.8.23",
  "tri-mesh",

@@ -51792,6 +51792,69 @@ used the same library source with Proptest subprocess support disabled in
 a temporary manifest. The scope inventory now has 1,240 of 3,161 tracked
 Rust paths without an explicit ledger reference.
 
+## Hypermesh polygon preparation, heap probes and exact fixture export
+
+Reviewed the polygon-soup builder, source marks and winding construction in
+`crates/hypermesh/src/mesh.rs`, their Boolean and convexity consumers, and
+the retained source-face constructor in `crates/hypermesh/src/polygon.rs`.
+On `f79a38cad`, refusing the 3,584-byte face table for seven tetrahedral
+views aborted the process. Refusing seven bytes of embedded-complex facts
+reported capacity overflow. Both requests were addressable. Injected
+failures in `tests/storage_failures.rs` now verify the public modeling
+category, failing operation and allocator cause for five tables under both
+policies. A refusal on the second operand also exercises partial progress.
+Every retry checks all 28 oriented cycles, source indices, winding vectors
+and local certainty.
+
+In `crates/hypermesh/tests/boolean.rs`, 65,536 shared triangles per view
+make aggregate limits reachable on 32-bit WASI. Before the fix, exceeding
+the inline byte limit panicked and exceeding the aggregate element count
+returned `UnknownClassification`. Both public entry points now return
+`CapacityOverflow` for `source polygons`. The same allocator and overflow
+regression sources passed under Node WASI Preview 1 with a temporary
+manifest using their direct dependencies. Nested kernel allocations remain
+outside these table checks.
+
+Reviewed both complete example entry points,
+`crates/hypermesh/examples/large_mesh_heap_probe.rs` and
+`crates/hypermesh/examples/large_mesh_kernel_heap_probe.rs`, and their shared
+fixture selector in `crates/hypermesh/examples/support/large_mesh_probe.rs`.
+The kernel probe measures process-wide requested bytes during the Boolean.
+It takes separate samples after output and input drop. Interpreting the
+differences assumes a quiescent allocation schedule. The ordinary probe
+also exposes fixture preparation and priming to an external profiler.
+Both previously labeled a four-face external OBJ as the historical
+1,140-facet hull. Both now report `external_obj_subdivided_box`, with
+the same exact subdivision and box union. The two CLIs completed this
+28-triangle input under both policies. A permanent fixture test checks
+the label, operand sizes, priming and operation. The native and raw
+corpus cost comparison is in the [tradeoff ledger](feature-tradeoffs.md).
+
+Reviewed `crates/hypermesh/examples/export_cgal_exact_off.rs` and the
+exact scalar reader used by the CGAL adapter. Two successive exports at
+shifts 7 and 8 overwrote the same left and right files in both rational
+families. The default example tests now write and reread both pairs in a
+single directory, exercise a padded registered selector and check signed
+rational syntax. For shifts 7, 8, 64 and 2048, all 16 files matched the
+parent exporter’s bytes for the individual operand. Independent exact
+fraction parsing inverted the generator map and verified every boundary
+grid point, outward unit triangle, two triangles per cell and opposed edge
+incidence. The pinned CGAL 6.0.3 adapter completed all eight intersections
+with 682 vertices and 1,360 triangles each. Each result was valid and
+closed. Its binary64 volume summary underflowed at thin-dyadic shift 2048.
+
+The 247 all-feature library tests, 34 Boolean, intersection, policy and
+composition integration tests, 28 downstream storage and boundary tests,
+and all seven release mesh-and-hull target tests passed. Private Rustdoc
+and focused Clippy covered the library and the three examples. The heap
+probe JSON inventories contained prose on all authored named items in
+the two entry files and their fixture selector. Their two compiler-derived
+`clone` methods have no attached prose. Shared competitive generators
+outside the audited selector still require their own source review. The
+exporter JSON contained prose on all six named entries from its entry file.
+The inventory has 1,236 of 3,161 tracked Rust paths without an explicit
+ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51851,8 +51914,10 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Trace aggregate polygon count overflow and initial output reservation in the
-polygon-soup builder through the public storage diagnostic.
+Follow polygon-soup geometric closure into canonical position and edge storage.
+In the point interner, reproduce a storage refusal during exact-to-general
+promotion and during cell registration after a point has been appended.
+Check index consistency when the same interner and point vector are reused.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

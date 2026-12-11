@@ -1074,3 +1074,32 @@ fn construction_incidences_decide_a_near_coincident_rotated_prism() {
         assert_eq!(ordering(&volume), expected, "{operation:?}");
     }
 }
+
+/// On 32-bit systems, shared operand slices can describe a soup whose face
+/// table exceeds the byte limit or whose aggregate face count exceeds usize.
+/// Both errors must reach polygon-soup and Boolean callers before construction.
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn shared_operands_report_unaddressable_polygon_storage() {
+    use hypermesh::{ConvexPolygon, TriangleMeshRef, boolean, polygon_soup};
+
+    let tetra = integer_tetrahedron([0; 3], [1; 3]);
+    let triangles = tetra.triangles.repeat(1 << 14);
+    let view = TriangleMeshRef::new(&tetra.positions, &triangles);
+    let ctx = MeshContext::new(PredicatePolicy::STRICT);
+    let byte_limit = isize::MAX as usize / std::mem::size_of::<ConvexPolygon>();
+    for copies in [
+        byte_limit / triangles.len() + 1,
+        usize::MAX / triangles.len() + 1,
+    ] {
+        let views = vec![view; copies];
+        let expected = HypermeshError::CapacityOverflow {
+            operation: "source polygons",
+        };
+        assert_eq!(polygon_soup(&ctx, &views).unwrap_err(), expected);
+        assert_eq!(
+            boolean(&ctx, &views, BooleanProgram::Operation(BooleanOp::Union)).unwrap_err(),
+            expected
+        );
+    }
+}

@@ -3,7 +3,9 @@
 This benchmark-only adapter consumes two exact triangular OFF files, runs CGAL
 6.0.3 `Exact_predicates_exact_constructions_kernel`, and writes one JSON record
 per repetition. Coordinate tokens may be integers or exact `numerator/denominator`
-rationals; they are parsed through `CGAL::Gmpq`, not binary floating point.
+rationals. The reader extracts each complete token into the exact kernel’s
+`Kernel::FT`. The JSON summary converts the completed volume to binary64,
+so a nonempty thin result can report `volume_f64` equal to zero.
 
 Build:
 
@@ -59,6 +61,12 @@ It also accepts `thin_dyadic_boxes_64`, `thin_dyadic_boxes_512`, and
 the exact affine map `(x, y, z) -> (x + z, y, z / 2^shift)`, so the last member
 has an exact nonzero thin coordinate even though its binary64 approximation is
 zero.
+
+The two numeric shift selectors also accept positive `u32` values between
+the registered scales, subject to the generator's exact arithmetic limits.
+Both output names include the shift. For example, `wide_rational_boxes_7`
+writes `wide_rational_boxes_7-left.off` and `wide_rational_boxes_7-right.off`.
+Older exports for unregistered shifts shared a family-only filename stem.
 
 The exporter writes reduced `numerator/denominator` tokens from
 `Real::exact_rational`; it does not round through a display approximation.

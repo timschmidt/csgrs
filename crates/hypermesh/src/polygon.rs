@@ -1564,6 +1564,10 @@ impl ConvexPolygon {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Bind a validated source face to shared position and plane tables.
+    /// Check compact IDs, fetch the three indexed points and certify their
+    /// extrema under the active decisions. Soup construction supplies the
+    /// operand winding transition after this returns.
     pub(crate) fn from_source_triangle(
         decisions: &DecisionContext,
         source_planes: Arc<RetainedSourcePlanes>,

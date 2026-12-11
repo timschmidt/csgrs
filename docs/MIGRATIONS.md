@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Polygon-soup storage (2026-12-11)
+
+When the combined face count or its inline byte size exceeds the platform
+limit, `polygon_soup` and its Boolean consumer return
+`HypermeshError::CapacityOverflow` for `source polygons`. An addressable
+reservation refused for the face table, either operand-fact table, source
+vertex marks or a polygon winding vector now yields `ReservationFailed`
+with its operation and allocator cause. The modeling layer classifies
+these outcomes as `ResourceExhausted` and `ResourceUnavailable`,
+respectively. A caller may retry with the same inputs.
+
 ## GPU output buffer storage (2026-12-11)
 
 Exhaustive matches on `hypermesh::GpuMeshError` must handle

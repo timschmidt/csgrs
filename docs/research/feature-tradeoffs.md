@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polygon-soup reservations (11 December 2026)
+
+Retain fallible storage preparation for source polygons, operand facts,
+vertex marks and winding transitions. On a 32-bit target, repeated views
+can exceed the combined polygon storage limit with small input buffers.
+The public Boolean and standalone soup tests cover this case. Native
+fault injection exercises an addressable refusal and retry at each table.
+
+Compared with `f79a38cad`, the release heap probe produced the same
+certified 20 vertices and 36 triangles on the 6,144-triangle box union
+with both policies. All reported allocator counters matched. With primed
+native views the Boolean made 80,425 fresh allocations and peaked
+11,989,508 requested bytes above its input baseline. With raw views the
+figures were 99,601 and 12,688,812 bytes. These x86_64 Linux observations
+cover the measured Boolean interval. Recheck both ownership modes at
+the next coordinated release.
+
 ### GPU output reservations (11 December 2026)
 
 Retain lower-bound sizing for automatic exact triangle streams and fallible

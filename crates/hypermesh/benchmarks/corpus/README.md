@@ -149,3 +149,9 @@ The ordinary `large_mesh_heap_probe` remains allocator-uninstrumented for
 Heaptrack, Massif, RSS, and hardware-counter runs. The probes select fixtures,
 input ownership, policy, and requested operation only; neither can select a
 Boolean implementation or bypass a production path.
+
+When `YEAHRIGHT_HULL_OBJ` supplies the `yeahright` input, both probes print
+`external_obj_subdivided_box`. They parse the supplied OBJ and subdivide
+its triangles once. Previous probes printed
+`yeahright_retained_1140_facet_arrangement` for *any* supplied file.
+Use the recorded source digest when matching a historical corpus run.

@@ -2,6 +2,10 @@
 
 ## [0.1.0] - Unreleased
 
+- Polygon-soup preparation reports face-table overflow and preserves the
+  allocator cause on refused face, operand-fact, vertex-usage and winding
+  tables. See the [storage migration](../../docs/MIGRATIONS.md#polygon-soup-storage-2026-12-11).
+
 - GPU triangle assembly accepts loose size hints on short streams. Required
   exact and projected buffer reservations preserve native failure causes in
   [`GpuMeshError::BufferStorage`](../../docs/MIGRATIONS.md#gpu-output-buffer-storage-2026-12-11).

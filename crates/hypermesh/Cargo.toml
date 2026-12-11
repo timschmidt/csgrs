@@ -29,6 +29,7 @@ criterion = "0.5"
 manifold-rust = "=0.9.2"
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
 proptest = "1.7.0"
+tempfile = { version = "3", default-features = false }
 three-d-asset = "=0.4.0"
 toml = "=0.8.23"
 tri-mesh = "=0.6.1"
@@ -48,6 +49,14 @@ test = true
 
 [[example]]
 name = "perf_atlas"
+test = true
+
+[[example]]
+name = "large_mesh_heap_probe"
+test = true
+
+[[example]]
+name = "export_cgal_exact_off"
 test = true
 
 [[bench]]

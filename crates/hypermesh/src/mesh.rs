@@ -11,7 +11,7 @@ use hyperlattice::{Aabb as ExactAabb, HomogeneousPoint3, Matrix4, Point3, Real, 
 
 use crate::ConstructionEvidence;
 use crate::context::{CertaintyFact, DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
-use crate::error::{HypermeshError, HypermeshResult, reserved};
+use crate::error::{HypermeshError, HypermeshResult, add_capacity, reserve_exact, reserved};
 use crate::geometry::{
     Aabb, Classification, Plane, affine_projective_point_decision, axis_ref, compare_real_decision,
 };
@@ -1537,7 +1537,15 @@ impl PolygonSoup {
     }
 }
 
-/// Validates borrowed mesh views and returns their combined polygon soup.
+/// Validate nonempty mesh views as closed oriented triangle chains under
+/// the selected policy. Return one polygon per input face in operand order,
+/// with its source IDs and a unit winding transition for its operand.
+/// The initial bounds include unused positions. Operand views may share
+/// their storage and still contribute separate polygons and winding components.
+///
+/// Counting the combined polygon table checks its inline byte size. Checked
+/// output and source-fact reservations distinguish an unaddressable request
+/// from an allocator refusal. These checks do not bound total working memory.
 pub fn polygon_soup(
     context: &MeshContext,
     meshes: &[TriangleMeshRef<'_>],
@@ -1586,6 +1594,10 @@ pub(crate) fn certify_compact_convex_mesh(
     Ok(decisions.finish(()))
 }
 
+/// Prepare source polygons for Boolean arrangement or standalone validation.
+/// Check nonempty views and their combined bounds before reserving face and
+/// operand tables. Reuse compatible native facts under the active decisions.
+/// A failure publishes no soup. Completed facts may be reused on retry.
 pub(crate) fn build_polygon_soup_internal(
     decisions: &DecisionContext,
     meshes: &[TriangleMeshRef<'_>],
@@ -1599,26 +1611,13 @@ pub(crate) fn build_polygon_soup_internal(
     )?;
     crate::trace_dispatch!("build-polygon-soup", "bounds-computed");
 
-    let polygon_capacity = meshes
-        .iter()
-        .try_fold(0usize, |total, mesh| {
-            total.checked_add(mesh.triangles.len())
-        })
-        .ok_or(HypermeshError::UnknownClassification)?;
-    let mut polygons: Vec<ConvexPolygon> = Vec::with_capacity(polygon_capacity);
+    let polygon_capacity = meshes.iter().try_fold(0, |total, mesh| {
+        add_capacity::<ConvexPolygon>(total, mesh.triangles.len(), "source polygons")
+    })?;
+    let mut polygons = reserved(polygon_capacity, "source polygons")?;
     let mut source_vertex_count = 0_usize;
-    let mut certified_embedded_inputs = Vec::new();
-    certified_embedded_inputs
-        .try_reserve_exact(meshes.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "source embedded-complex facts",
-        })?;
-    let mut retained_plane_classes = Vec::new();
-    retained_plane_classes
-        .try_reserve_exact(meshes.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "source plane-class facts",
-        })?;
+    let mut certified_embedded_inputs = reserved(meshes.len(), "source embedded-complex facts")?;
+    let mut retained_plane_classes = reserved(meshes.len(), "source plane-class facts")?;
     for (mesh_index, mesh) in meshes.iter().enumerate() {
         let signed_mesh_index =
             isize::try_from(mesh_index).map_err(|_| HypermeshError::CapacityOverflow {
@@ -1723,7 +1722,7 @@ pub(crate) fn build_polygon_soup_internal(
                 signed_mesh_index,
                 polygon_index,
             )?;
-            polygons.push(finish_source_polygon(polygon, mesh_index, meshes.len()));
+            polygons.push(finish_source_polygon(polygon, mesh_index, meshes.len())?);
         }
     }
     crate::trace_dispatch!("build-polygon-soup", "complete");
@@ -1798,12 +1797,7 @@ fn validate_source_triangles(
     // Source IDs index one dense position owner. Count their referenced subset
     // while validation already has every checked index, so corefinement can
     // size its final identity table without cloning and hashing all IDs first.
-    let mut referenced = Vec::new();
-    referenced
-        .try_reserve_exact(mesh.positions.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "source vertex usage",
-        })?;
+    let mut referenced = reserved(mesh.positions.len(), "source vertex usage")?;
     referenced.resize(mesh.positions.len(), false);
     let mut referenced_count = 0_usize;
     for (triangle_index, triangle) in mesh.triangles.iter().enumerate() {
@@ -1867,15 +1861,22 @@ fn compact_source_polygons(
 }
 
 /// Assign a +1 winding jump for this face’s operand and zero for all others.
-/// The caller supplies a mesh index strictly below the operand count.
+/// The source triangle starts with an empty transition. The caller supplies
+/// a mesh index strictly below the operand count. Return a storage error
+/// before publishing the face if its transition cannot be allocated.
 fn finish_source_polygon(
     mut polygon: ConvexPolygon,
     mesh_index: usize,
     operand_count: usize,
-) -> ConvexPolygon {
-    polygon.delta_w = vec![0; operand_count];
+) -> HypermeshResult<ConvexPolygon> {
+    reserve_exact(
+        &mut polygon.delta_w,
+        operand_count,
+        "source polygon winding transition",
+    )?;
+    polygon.delta_w.resize(operand_count, 0);
     polygon.delta_w[mesh_index] = 1;
-    polygon
+    Ok(polygon)
 }
 
 /// Intern all source positions in input order under the active decision policy.
