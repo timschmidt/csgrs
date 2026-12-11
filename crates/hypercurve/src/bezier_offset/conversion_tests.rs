@@ -11207,10 +11207,10 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
                     };
                     for at_start in [true, false] {
                         let source = CurvePoint2::from(
-                            fragment
-                                .endpoint_point_image(at_start, &policy)
-                                .unwrap()
-                                .expect("a cardinal source endpoint must have one image"),
+                            crate::test_support::decided_ok(
+                                fragment.endpoint_point_image(at_start, &policy),
+                            )
+                            .expect("a cardinal source endpoint must have one image"),
                         );
                         let BezierAlgebraicCuspSemicircleParameter2::Exact(parameter) =
                             offset.endpoint_parameter(at_start)
@@ -11238,11 +11238,11 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
                             panic!("the translated selected endpoint must stay algebraic");
                         };
                         assert!(
-                            offset
-                                .endpoint_point_image(at_start, &policy)
-                                .unwrap()
-                                .expect("the translated endpoint must be cached")
-                                .shares_storage(&translated)
+                            crate::test_support::decided_ok(
+                                offset.endpoint_point_image(at_start, &policy)
+                            )
+                            .expect("the translated endpoint must be cached")
+                            .shares_storage(&translated)
                         );
                     }
                 }
@@ -11278,9 +11278,7 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
             panic!("the noncardinal circle offset must construct");
         };
         let source = CurvePoint2::from(
-            noncardinal
-                .endpoint_point_image(true, &policy)
-                .unwrap()
+            crate::test_support::decided_ok(noncardinal.endpoint_point_image(true, &policy))
                 .expect("the noncardinal source endpoint must have one image"),
         );
         assert!(matches!(
@@ -19739,11 +19737,11 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             panic!("the mapped overlap endpoint must bound a retained subfragment");
         };
         assert_eq!(
-            mapped_endpoint_fragment
-                .endpoint_point_image(true, &policy)
-                .unwrap()
-                .expect("the coincident endpoint must reuse its owning circle field")
-                .exact_point(&policy),
+            crate::test_support::decided_ok(
+                mapped_endpoint_fragment.endpoint_point_image(true, &policy)
+            )
+            .expect("the coincident endpoint must reuse its owning circle field")
+            .exact_point(&policy),
             Some(Point2::new(Real::zero(), Real::one())),
         );
         for (distance, expected_y) in [
@@ -19786,11 +19784,11 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
                 )
         ));
         assert_eq!(
-            translated_fragment
-                .endpoint_point_image(true, &policy)
-                .unwrap()
-                .expect("the transformed correlation must replay its endpoint")
-                .exact_point(&policy),
+            crate::test_support::decided_ok(
+                translated_fragment.endpoint_point_image(true, &policy)
+            )
+            .expect("the transformed correlation must replay its endpoint")
+            .exact_point(&policy),
             Some(Point2::new(Real::from(2_i8), Real::from(4_i8))),
         );
         let Classification::Decided(Some(translated_offset_fragment)) =
@@ -19828,9 +19826,7 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             let expected_source =
                 transform.transform_point(&Point2::new(Real::zero(), Real::one()));
             assert_eq!(
-                transformed
-                    .endpoint_point_image(true, &policy)
-                    .unwrap()
+                crate::test_support::decided_ok(transformed.endpoint_point_image(true, &policy))
                     .expect("similarity transport must retain the mapped endpoint")
                     .exact_point(&policy),
                 Some(expected_source),
@@ -19958,9 +19954,7 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             )
             .unwrap();
         assert_eq!(
-            translated_wrapped
-                .endpoint_point_image(true, &policy)
-                .unwrap()
+            crate::test_support::decided_ok(translated_wrapped.endpoint_point_image(true, &policy))
                 .expect("nested overlap transport must retain its endpoint")
                 .exact_point(&policy),
             Some(Point2::new(Real::from(2_i8), Real::from(4_i8))),
@@ -21998,6 +21992,45 @@ fn benchmark_independent_oblique_chord_cap_offset_driver() {
     );
 }
 
+/// A refused scope must also block a previously decided winding query. Only
+/// a fresh scope may publish the signed crossing of the positive horizontal ray.
+#[test]
+fn selected_circle_forward_winding_preserves_work_refusal() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
+        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let winding = || {
+            fragment
+                .forward_ray_winding_delta(&pt!(0, 0), &Real::one(), &Real::zero(), &policy)
+                .unwrap()
+        };
+        #[cfg(feature = "dispatch-trace")]
+        let _trace = hyperreal::dispatch_trace::recording_scope();
+        assert_eq!(winding(), Classification::Decided(1));
+        #[cfg(feature = "dispatch-trace")]
+        hyperreal::dispatch_trace::reset();
+        let refused = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                winding(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        #[cfg(feature = "dispatch-trace")]
+        assert_eq!(
+            hyperreal::dispatch_trace::take_trace().path_count(
+                "hypercurve",
+                "algebraic-circle-ray-winding",
+                "rational-intersection-fallback"
+            ),
+            0
+        );
+        assert_eq!(winding(), Classification::Decided(1));
+    }
+}
+
 #[test]
 fn algebraic_cusp_semicircle_forward_ray_obeys_half_open_winding() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -22898,6 +22931,93 @@ fn synthetic_selected_cusp_semicircle(
     }
 }
 
+/// A denied endpoint lookup must leave the shared image slot available for a
+/// fresh request. Reversing traversal still selects the same source endpoint.
+#[test]
+fn selected_circle_endpoint_image_retry_after_work_refusal() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                fragment.endpoint_point_image(true, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(
+                fragment.data.start_point_image.get().is_none(),
+                "refused lookup published an endpoint cache entry"
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let retry =
+            crate::test_support::decided_ok(fragment.endpoint_point_image(true, &policy)).unwrap();
+        assert_eq!(retry.exact_point(&policy), Some(pt!(1, 0)));
+        let reversed = fragment.reversed();
+        let warm =
+            crate::test_support::decided_ok(reversed.endpoint_point_image(false, &policy)).unwrap();
+        assert!(warm.shares_storage(&retry));
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                reversed.endpoint_point_image(false, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    }
+}
+
+/// A qualified endpoint query may return its local image. A strict fragment
+/// can later certify its own cached image. A qualified fragment must carry
+/// its original terminal receipt even when replay only reads shared storage.
+#[test]
+fn selected_circle_endpoint_image_replay_tracks_qualification() {
+    use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
+    let strict = CurveContext::STRICT;
+    let provisional = CurveContext::APPROXIMATE_512;
+    let circle = synthetic_independent_unit_cusp_semicircle(&strict);
+    let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), &strict);
+    let qualified_fragment = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        provisional.observe_approximate_512();
+        let local =
+            crate::test_support::decided_ok(fragment.endpoint_point_image(true, &provisional))
+                .unwrap();
+        assert_eq!(local.exact_point(&provisional), Some(pt!(1, 0)));
+        assert!(fragment.data.start_point_image.get().is_none());
+        BezierAlgebraicCuspSemicircleFragment2::full(circle, &provisional)
+    })
+    .into_unverified();
+    let strict_image =
+        crate::test_support::decided_ok(fragment.endpoint_point_image(true, &strict)).unwrap();
+    assert_eq!(strict_image.exact_point(&strict), Some(pt!(1, 0)));
+    let query = || {
+        crate::test_support::decided_ok(
+            qualified_fragment.endpoint_point_image(false, &provisional),
+        )
+        .unwrap()
+    };
+    for _ in 0..2 {
+        let observed = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
+        assert_eq!(observed.certainty(), CurveCertainty::Approximate512Consumed);
+        assert_eq!(
+            observed.into_unverified().exact_point(&provisional),
+            Some(pt!(-1, 0))
+        );
+    }
+    assert!(matches!(
+        qualified_fragment.endpoint_point_image(false, &strict),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    ));
+    assert!(matches!(
+        provisional
+            .strict_predicate_pass(|| qualified_fragment.endpoint_point_image(false, &provisional))
+            .unwrap(),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    ));
+}
+
 #[test]
 fn selected_circle_parameter_location_preserves_ascending_range_inclusions_when_reversed() {
     use BezierAlgebraicCuspSemicircleIncidentLocation2::{End, Interior, Start};
@@ -23767,9 +23887,7 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
             )
             .unwrap();
         assert!(
-            transformed_first
-                .endpoint_point_image(false, &policy)
-                .unwrap()
+            crate::test_support::decided_ok(transformed_first.endpoint_point_image(false, &policy))
                 .is_none(),
             "an unsupported transformed rational map must retain its stale-carrier guard",
         );

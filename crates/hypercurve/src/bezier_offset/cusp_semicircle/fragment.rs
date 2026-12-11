@@ -43,10 +43,14 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             })
     }
 
+    /// Check that the caller may use the construction policy retained with this range.
+    /// An incompatible context returns the typed policy error.
     pub(crate) fn validate_policy(&self, policy: &CurveContext) -> CurveResult<()> {
         policy.validate_retained_policy(self.data.policy)
     }
 
+    /// Select the complete forward unit chart and retain the frame’s construction
+    /// qualification. Both ends initially lack an authored tangency certificate.
     pub(crate) fn full(semicircle: BezierAlgebraicCuspSemicircle2, policy: &CurveContext) -> Self {
         let policy = policy
             .retained_object_policy_with_dependencies(semicircle.data.frame.evidence_policy());
@@ -64,6 +68,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }
     }
 
+    /// Prove `0 <= start < end <= 1` before selecting the range. Reversal changes
+    /// traversal through those ordered cuts. A proved violation is an invalid range,
+    /// and an unresolved comparison returns its uncertainty. Complementary cuts can
+    /// share the proof against one half and the lower unit bound.
     pub(crate) fn try_new(
         semicircle: BezierAlgebraicCuspSemicircle2,
         start: BezierAlgebraicCuspSemicircleParameter2,
@@ -183,16 +191,22 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         self
     }
 
+    /// Clear both authored-neighbor tangent claims on this copy. The geometric
+    /// range and its selected endpoints remain available to independent predicates.
     pub(crate) fn without_certified_tangent_endpoints(mut self) -> Self {
         Arc::make_mut(&mut self.data).certified_tangent_endpoints = 0;
         self
     }
 
+    /// Read the authored tangency bit for the requested traversal end, accounting
+    /// for reversal. An unset bit leaves tangency to a geometric predicate.
     pub(crate) fn certified_tangent_endpoint(&self, start_endpoint: bool) -> bool {
         let source_start = start_endpoint != self.data.reversed;
         self.data.certified_tangent_endpoints & if source_start { 1 } else { 2 } != 0
     }
 
+    /// Recognize a traversal endpoint constructed by the selected chord-normal
+    /// contact map. This inspects the retained construction variant.
     pub(crate) fn selected_chord_normal_contact_endpoint(&self, start_endpoint: bool) -> bool {
         matches!(
             self.endpoint_parameter(start_endpoint),
@@ -223,18 +237,22 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         self
     }
 
+    /// Borrow the untrimmed supporting half-circle shared by the two chart cuts.
     pub(crate) fn semicircle(&self) -> &BezierAlgebraicCuspSemicircle2 {
         &self.data.semicircle
     }
 
+    /// Borrow the lower cut in the ascending source chart, including on a reversed fragment.
     pub(crate) fn start_parameter(&self) -> &BezierAlgebraicCuspSemicircleParameter2 {
         &self.data.start
     }
 
+    /// Borrow the upper cut in the ascending source chart, including on a reversed fragment.
     pub(crate) fn end_parameter(&self) -> &BezierAlgebraicCuspSemicircleParameter2 {
         &self.data.end
     }
 
+    /// Whether traversal proceeds from the upper source cut toward the lower cut.
     pub(crate) fn is_reversed(&self) -> bool {
         self.data.reversed
     }
@@ -2705,6 +2723,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     ) -> CurveResult<Classification<Option<CurvePoint2>>> {
         self.validate_policy(policy)?;
         offset.validate_policy(policy)?;
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
+        decided!(policy.consume_retained_policy(offset.data.policy), Ok);
         if self.data.reversed != offset.data.reversed
             || self.data.semicircle.is_clockwise() != offset.data.semicircle.is_clockwise()
             || self.data.semicircle.data.frame != offset.data.semicircle.data.frame
@@ -2736,15 +2756,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             Ok
         );
         if let CurvePoint2(CurvePointData2::Algebraic(point)) = &translated {
-            let source_start = start_endpoint != offset.data.reversed;
-            let cache = if source_start {
-                &offset.data.start_point_image
-            } else {
-                &offset.data.end_point_image
-            };
-            let _ = cache.set(Some(point.clone()));
+            offset.retain_endpoint_image(start_endpoint, point, policy);
         }
-        Ok(Classification::Decided(Some(translated)))
+        Ok(crate::policy::decided_after_work(Some(translated)))
     }
 
     /// Replays an endpoint on an exact concentric offset using the general
@@ -2792,6 +2806,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         )
     }
 
+    /// Reverse traversal over the same two cuts. Carry source-indexed endpoint images,
+    /// tangent bits and the range qualification into the reversed fragment.
     pub(crate) fn reversed(&self) -> Self {
         Self {
             data: Arc::new(BezierAlgebraicCuspSemicircleFragmentData2 {
@@ -2807,6 +2823,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }
     }
 
+    /// Transport this test fragment using a fresh cache for the supplied similarity.
     #[cfg(test)]
     pub(crate) fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         self.transform_similarity_cached(
@@ -2815,6 +2832,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         )
     }
 
+    /// Transport the supporting half-circle and both selected cuts through one
+    /// similarity. The caller shares the cache only within that transform. Preserve
+    /// traversal and tangent incidence and recompute endpoint images in the new frame.
     pub(crate) fn transform_similarity_cached(
         &self,
         transform: &Similarity2,
@@ -2880,12 +2900,17 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         })))
     }
 
+    /// Find a represented scalar strictly between the two source cuts under the
+    /// retained policy. Refine their brackets until separated and take the midpoint
+    /// of the gap. An unresolved bracket or order propagates.
     pub(crate) fn representative_parameter(&self) -> CurveResult<Classification<Real>> {
         self.data
             .start
             .strict_scalar_between(&self.data.end, &self.data.policy)
     }
 
+    /// Evaluate an interior witness under a compatible policy. A rational frame
+    /// supplies an algebraic point image. Other frames retain their joint point evidence.
     pub(crate) fn representative_point_evidence(
         &self,
         policy: &CurveContext,
@@ -2898,6 +2923,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         self.data.semicircle.point_evidence_at(&parameter, policy)
     }
 
+    /// Evaluate the strict interior parameter as a single algebraic point image
+    /// under the fragment policy. A frame without that representation can decline.
     pub(crate) fn representative_point(
         &self,
     ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
@@ -2988,10 +3015,15 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         ))
     }
 
+    /// Enclose the entire supporting semicircle under the retained policy. The box
+    /// also covers this trim and can extend beyond its endpoints and extrema.
     pub(crate) fn conservative_bounds(&self) -> CurveResult<Classification<Aabb2>> {
         self.data.semicircle.conservative_bounds(&self.data.policy)
     }
 
+    /// Recover a source parallel and its parameter at an original chart end or
+    /// a mapped parallel contact with compatible carrier and policy evidence.
+    /// Other cuts supply no such correspondence.
     pub(crate) fn endpoint_analytic_source(
         &self,
         start_endpoint: bool,
@@ -3034,40 +3066,58 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }
     }
 
+    /// Look up the traversal endpoint in the single algebraic-field representation.
+    /// A joint point may still exist when this representation is unavailable.
     pub(crate) fn endpoint_point_image(
         &self,
         start_endpoint: bool,
         policy: &CurveContext,
-    ) -> CurveResult<Option<RationalBezierAlgebraicPointImage2>> {
+    ) -> CurveResult<Classification<Option<RationalBezierAlgebraicPointImage2>>> {
         self.validate_policy(policy)?;
-        let source_start = start_endpoint != self.data.reversed;
-        self.source_endpoint_point_image(source_start, policy)
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
+        let cache = self.endpoint_image_slot(start_endpoint);
+        if let Some(point) = cache.get() {
+            return Ok(crate::policy::decided_after_work(Some(point.clone())));
+        }
+        let result = self
+            .endpoint_parameter(start_endpoint)
+            .coincident_point_image(&self.data.semicircle, policy)?;
+        if let Classification::Decided(Some(point)) = &result {
+            self.retain_endpoint_image(start_endpoint, point, policy);
+        }
+        Ok(crate::policy::classification_after_work(result))
     }
 
-    pub(in crate::bezier_offset) fn source_endpoint_point_image(
+    /// Select the source-indexed cache for this traversal endpoint.
+    fn endpoint_image_slot(
         &self,
-        source_start: bool,
-        policy: &CurveContext,
-    ) -> CurveResult<Option<RationalBezierAlgebraicPointImage2>> {
-        let cache = if source_start {
+        start_endpoint: bool,
+    ) -> &OnceLock<RationalBezierAlgebraicPointImage2> {
+        if start_endpoint != self.data.reversed {
             &self.data.start_point_image
         } else {
             &self.data.end_point_image
-        };
-        if let Some(point) = cache.get() {
-            return Ok(point.clone());
         }
-        let parameter = if source_start {
-            &self.data.start
-        } else {
-            &self.data.end
-        };
-        let point = match parameter.coincident_point_image(&self.data.semicircle, policy)? {
-            Classification::Decided(point) => point,
-            Classification::Uncertain(_) => None,
-        };
-        let _ = cache.set(point.clone());
-        Ok(point)
+    }
+
+    /// Publish a completed image whose construction is covered by the fragment
+    /// policy. A preview or a weaker local decision can serve its current caller.
+    fn retain_endpoint_image(
+        &self,
+        start_endpoint: bool,
+        point: &RationalBezierAlgebraicPointImage2,
+        policy: &CurveContext,
+    ) {
+        if !policy.is_edge_preview()
+            && self
+                .data
+                .policy
+                .accepts_retained_policy(policy.retained_object_policy())
+            && hypersolve::work_budget::exhaustion().is_none()
+        {
+            let _ = self.endpoint_image_slot(start_endpoint).set(point.clone());
+        }
     }
 
     /// Returns exact endpoint evidence without forcing correlated selected
@@ -3170,6 +3220,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         self.endpoint_chord_setback_cut_internal(start_endpoint, setback, false, false, policy)
     }
 
+    /// Select a chord-distance cut on the support from the given traversal endpoint.
+    /// A clipped inward cut must be strictly inside the trim. Extensions may use the
+    /// complementary chart and the diameter antipode. A distance beyond the diameter
+    /// gives no cut. Unresolved signs or parameter order can block the construction.
     pub(in crate::bezier_offset) fn endpoint_chord_setback_cut_internal(
         &self,
         start_endpoint: bool,
@@ -3306,6 +3360,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Ok(Classification::Decided(Some((parameter, point, false))))
     }
 
+    /// Apply the signed tangent-half-angle rotation on the chosen chart. An absent
+    /// half-angle selects the antipode on the complementary half. Scalar endpoints
+    /// use the Möbius update. A mapped endpoint retains its rotated point and source
+    /// parameter. A missing source point blocks that construction.
     pub(in crate::bezier_offset) fn endpoint_chord_setback_parameter(
         &self,
         start_endpoint: bool,
@@ -3399,8 +3457,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         ))))
     }
 
-    /// Verifies one authored fragment endpoint against the circle equation,
-    /// then retains that exact endpoint image for all later topology replay.
+    /// Compare the supplied point with the selected traversal endpoint. When equality
+    /// is decided, its algebraic image can serve later topology queries.
     pub(crate) fn certify_and_cache_authored_endpoint(
         &self,
         start_endpoint: bool,
@@ -3408,7 +3466,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
         self.validate_policy(policy)?;
-        let source_start = start_endpoint != self.data.reversed;
+        decided!(policy.consume_retained_policy(self.data.policy), Ok);
         let actual = match self.endpoint_point_evidence(start_endpoint, policy)? {
             Classification::Decided(Some(point)) => point,
             Classification::Decided(None) => {
@@ -3420,19 +3478,11 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         };
         let equal = actual.same_point(expected, policy);
         if equal == Classification::Decided(true)
-            && let Some(cached) = expected
-                .as_algebraic()
-                .or_else(|| actual.as_algebraic())
-                .cloned()
+            && let Some(image) = expected.as_algebraic().or_else(|| actual.as_algebraic())
         {
-            let cache = if source_start {
-                &self.data.start_point_image
-            } else {
-                &self.data.end_point_image
-            };
-            let _ = cache.set(Some(cached));
+            self.retain_endpoint_image(start_endpoint, image, policy);
         }
-        Ok(equal)
+        Ok(crate::policy::classification_after_work(equal))
     }
 
     /// Recognizes only retained-provenance tangent adjacency. A miss must
@@ -3932,7 +3982,12 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 if tangent_axis != chord_axis {
                     continue;
                 }
-                let point = match self.endpoint_point_image(start_endpoint, policy)? {
+                let point = match decided!(
+                    crate::policy::optional_specialization(
+                        self.endpoint_point_image(start_endpoint, policy)?
+                    ),
+                    Ok
+                ) {
                     Some(point) => CurvePoint2::from(point),
                     None => continue,
                 };
@@ -4041,15 +4096,17 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Ok(Classification::Decided(false))
     }
 
+    /// Try to materialize a test endpoint directly, then from its source parallel at
+    /// a represented algebraic parameter. Missing coordinates give no Cartesian point.
     #[cfg(test)]
     pub(crate) fn endpoint_exact_point(
         &self,
         start_endpoint: bool,
         policy: &CurveContext,
     ) -> CurveResult<Option<Point2>> {
-        if let Some(point) = self
-            .endpoint_point_image(start_endpoint, policy)?
-            .and_then(|point| point.exact_point(policy))
+        if let Classification::Decided(Some(image)) =
+            self.endpoint_point_image(start_endpoint, policy)?
+            && let Some(point) = image.exact_point(policy)
         {
             return Ok(Some(point));
         }
@@ -4069,6 +4126,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         })
     }
 
+    /// Borrow the selected cut at the traversal start or end, swapping source cuts on reversal.
     pub(crate) fn endpoint_parameter(
         &self,
         start_endpoint: bool,
@@ -4192,6 +4250,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }))
     }
 
+    /// Recognize two traversal endpoints by shared parameter evidence on a common
+    /// carrier or by an exact overlap mapping. Other point equalities need a separate proof.
     pub(crate) fn shares_endpoint_evidence(
         &self,
         start_endpoint: bool,
@@ -4278,6 +4338,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Ok(self.endpoint_chord_side(point, policy)?.map(Some))
     }
 
+    /// Classify a point against the chord from traversal start to traversal end.
+    /// Missing endpoint evidence blocks orientation. Incidence on the circle is
+    /// a separate predicate.
     pub(in crate::bezier_offset) fn endpoint_chord_side(
         &self,
         point: &CurvePoint2,
@@ -4536,6 +4599,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }
     }
 
+    /// Classify a chart parameter from its comparisons with the lower and upper
+    /// cuts. Report an equal cut in traversal order, including after reversal.
     pub(in crate::bezier_offset) fn incident_location_from_orders(
         &self,
         start: std::cmp::Ordering,
@@ -4604,6 +4669,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             .map(|contains| contains.then_some(mapped)))
     }
 
+    /// Compare a parameter on this chart against both retained cuts by refinement.
+    /// An undecided order propagates. Endpoint labels follow traversal.
     pub(crate) fn parameter_location_by_order(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
@@ -4617,6 +4684,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         ))
     }
 
+    /// Test this chart parameter against the retained range. The inclusion flags
+    /// apply to the lower and upper source cuts respectively, for either traversal.
     pub(crate) fn contains_parameter(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
@@ -4969,6 +5038,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         ))
     }
 
+    /// Count signed transverse crossings on the forward ray with half-open endpoint
+    /// ownership. An origin contact normally yields boundary uncertainty. When the
+    /// caller requests its omission, other crossings still contribute. Rational
+    /// frames can resolve undecided retained predicates by intersecting the ray.
     pub(in crate::bezier_offset) fn forward_ray_winding_delta_with_origin_contact(
         &self,
         origin: &Point2,
@@ -4982,14 +5055,16 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<i32>> {
         self.validate_policy(policy)?;
-        let retained = self.retained_forward_ray_winding_delta(
-            origin,
-            direction_x,
-            direction_y,
-            skipped_origin,
-            skip_incident_origin,
-            policy,
-        )?;
+        decided!(crate::policy::decided_after_work(()), Ok);
+        let retained =
+            crate::policy::classification_after_work(self.retained_forward_ray_winding_delta(
+                origin,
+                direction_x,
+                direction_y,
+                skipped_origin,
+                skip_incident_origin,
+                policy,
+            )?);
         if let decided @ Classification::Decided(_) = retained {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -4999,7 +5074,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             );
             return Ok(decided);
         }
-        if self.data.semicircle.data.frame.rational().is_none() {
+        if retained.is_resource_failure() || self.data.semicircle.data.frame.rational().is_none() {
             return Ok(retained);
         }
         #[cfg(feature = "dispatch-trace")]
@@ -5124,6 +5199,6 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         if skip_incident_origin && !origin_was_skipped {
             return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
         }
-        Ok(Classification::Decided(winding))
+        Ok(crate::policy::decided_after_work(winding))
     }
 }

@@ -5870,11 +5870,11 @@ struct BezierAlgebraicCuspSemicircleFragmentData2 {
     start: BezierAlgebraicCuspSemicircleParameter2,
     /// Upper cut in the source chart.
     end: BezierAlgebraicCuspSemicircleParameter2,
-    /// Exact endpoint images are constructed at most once and shared by every
-    /// topology, validation, and adjacency consumer of this fragment.
-    start_point_image: OnceLock<Option<RationalBezierAlgebraicPointImage2>>,
-    /// Lazily retained image at the upper source cut, including an unavailable image.
-    end_point_image: OnceLock<Option<RationalBezierAlgebraicPointImage2>>,
+    /// First compatible single-field image of the lower source cut. A failed or
+    /// unavailable projection leaves the slot open for later evidence.
+    start_point_image: OnceLock<RationalBezierAlgebraicPointImage2>,
+    /// First compatible single-field image of the upper source cut.
+    end_point_image: OnceLock<RationalBezierAlgebraicPointImage2>,
     /// Source-parameter endpoint bits whose authored boundary neighbor is
     /// certified tangent. Bit zero names `start`; bit one names `end`.
     certified_tangent_endpoints: u8,

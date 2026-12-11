@@ -47933,12 +47933,68 @@ tool tests passed. The tracked inventory read 4,655 files, 3,058 Rust sources
 and 76 manifests. At this revision 1,569 Rust paths still lack an exact ledger
 reference. Repository-wide declaration and configuration review remains open.
 
+### Selected semicircle cuts, endpoint images and ray winding
+
+At `f05ee1883`, private Rustdoc with SVG and dispatch tracing found prose
+on 55 of 83 named items in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`. Reviewed
+the 28 missing methods against construction, curve restriction, reversal,
+similarity transport, chord setbacks, arc membership and signed ray counting.
+The two test-only methods have separate source documentation. The resulting
+library inventory has prose on all 84 named local items and one anonymous impl.
+The changed count reflects consolidation of source-endpoint lookup and the
+shared cache selection and publication methods. Inspected the rendered chart,
+setback, endpoint replay and winding documentation.
+
+The range stores ascending cuts independently of direction. Incident-location
+labels follow traversal. The inclusion flags for range membership select the
+lower and upper chart endpoints even on reversal. An inward chamfer has to fit
+strictly inside the finite trim. A diameter extension can reach the antipode in
+the complementary chart. Checked the representative-parameter implementation
+in `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs` and the
+corner-edit and ray consumers of the endpoint flags.
+
+The endpoint-image lookup previously published a cache entry after a work
+refusal on a rational-frame unit circle. Its single-field projection also
+collapsed uncertainty to an unavailable image and cached the miss. Under P19
+and P20 the image is optional, but the refusal is a distinct outcome and later
+evidence must be admissible. The repaired lookup returns the classification,
+shares successful images within the fragment’s qualification, and leaves its
+slot free on a miss. Authored and translated cardinal endpoint proofs use the
+same publication rule. Regression tests in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` check exhausted
+cold and warm calls, the exact retry at (1, 0), reversal, and replay under
+different policies. They exercise a qualified evaluation on a strict fragment,
+a qualified fragment in a fresh observation, and a strict pass over its cached
+endpoint.
+
+The ray witness counts one positive crossing through the semicircular
+boundary, forces a refusal and repeats the original query in a fresh scope.
+The pre-change function already returned the budget blocker on this input.
+Restoring that function body entered the rational-intersection fallback once
+after refusal. The repaired path records zero fallback calls and the fresh
+retry returns one positive crossing. Signed winding and traversal-relative
+origin handling remain covered by the independent half-open winding fixture.
+
+The three new library regressions and eight existing endpoint, overlap,
+similarity, winding and bounds tests passed in the native traced build. All
+39 selected-circle cases in `crates/hypercurve/tests/fiber_point_incidence.rs`
+passed, including fresh-process replay and subsequent offsets. All 11 SVG
+circle replay tests passed. The selected-circle crossing replay fixture
+also passed under WASI Preview 1 without optional features. Private Rustdoc
+and library/test Clippy passed with warnings denied. Workspace formatting and
+the 18 audit-tool tests passed under the owner’s focused-check waiver.
+
+The tracked inventory read all 4,655 paths. Of 3,058 Rust paths, 1,567 still
+lack an exact ledger reference. Declaration-level and configuration-level
+review across the repository remains open.
+
 ## Next work
 
-Review the cusp-semicircle offset fragment module separately. Its private
-Rustdoc inventory in this configuration identifies 28 undocumented functions,
-including chart endpoint selection, chord setbacks and winding. The two contour
-modules reviewed above do not cover those selected offset branches.
+Continue semantic review of the existing tangent and contact specializations in
+the selected semicircle fragment. The named-item count above establishes
+attached prose in the checked library configuration. It does not certify all
+of those predicates or their composition.
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each
@@ -47973,7 +48029,7 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. Check the lifetime of the selected-circle similarity cache against the transform and policy supplied by its consumers. Check retry of the cached diagonal predicate when its coefficient sign is undecided. Follow other consumers
+observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Check the coefficient test in `crates/hypercurve/src/bezier_offset/fiber_sign.rs` that fills `incidence_has_parameter_diagonal`. Its current `all` predicate maps both an undecided strict sign and a proved nonzero coefficient to false. Reproduce publication on an algebraic base and check retry across shared authority clones. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
