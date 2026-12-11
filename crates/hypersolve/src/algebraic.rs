@@ -1939,6 +1939,14 @@ fn divide_exact_scalar_by_root_report(
                 transform.message,
             )
         }
+        AlgebraicRootMobiusTransformStatus::BudgetExhausted => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::BudgetExhausted,
+            None,
+            None,
+            transform.message,
+        ),
+        AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator => zero_denominator_report(),
         AlgebraicRootMobiusTransformStatus::DenominatorMayVanish
             if admitted_root_is_zero(root, policy) == Some(true) =>
         {
@@ -2653,17 +2661,8 @@ fn finish_affine_transform(
         interval,
         validation: AlgebraicRootValidationReport::valid(),
     };
-    representation.validation = validate_algebraic_root_representation(&representation, policy);
+    validate_transported_root_image(&mut representation, policy);
     if representation.validation.status == AlgebraicRootValidationStatus::Undecided {
-        if let Some(selected) = isolate_enclosed_affine_image(&representation) {
-            return algebraic_affine_transform_report(
-                AlgebraicRootAffineTransformStatus::Transformed,
-                scale,
-                offset,
-                Some(selected),
-                None,
-            );
-        }
         return algebraic_affine_transform_report(
             AlgebraicRootAffineTransformStatus::Undecided,
             scale,
@@ -2690,11 +2689,26 @@ fn finish_affine_transform(
     )
 }
 
+/// Replay a polynomial and its transported isolator. On an undecided predicate,
+/// a new unique-root proof over an enclosing box can replace the original
+/// bounds. Otherwise leave the original candidate and its diagnostic intact.
+pub(super) fn validate_transported_root_image(
+    image: &mut AlgebraicRootRepresentation,
+    policy: PredicatePolicy,
+) {
+    image.validation = validate_algebraic_root_representation(image, policy);
+    if image.validation.status == AlgebraicRootValidationStatus::Undecided
+        && let Some(selected) = isolate_enclosed_root_image(image)
+    {
+        *image = selected;
+    }
+}
+
 /// Try one outward enclosure at binary precision −64. The univariate selector
 /// requires incidence on a singleton or strict monotonicity and a root bracket
 /// on the entire closed box. A nearby second root precludes that certificate.
 /// The precision controls the grid and does not bound total polynomial work.
-fn isolate_enclosed_affine_image(
+fn isolate_enclosed_root_image(
     image: &AlgebraicRootRepresentation,
 ) -> Option<AlgebraicRootRepresentation> {
     crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).ok()?;

@@ -10,8 +10,6 @@ use std::cmp::Ordering;
 
 use hyperlimit::{PredicatePolicy, compare_reals};
 
-use crate::RealInterval;
-
 use crate::algebraic::sort_reals_with_policy;
 use hyperreal::{Rational, Real};
 
@@ -20,7 +18,7 @@ use crate::algebraic::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
     canonical_linear_value_representation, refine_reversed_algebraic_root_ownership,
     reversing_interval_requires_refinement, transform_input_failure,
-    validate_algebraic_root_representation,
+    validate_algebraic_root_representation, validate_transported_root_image,
 };
 use crate::root_isolation::{
     ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IsolatedRootInterval,
@@ -31,21 +29,24 @@ use crate::root_isolation::{
 /// Status for constructing a linear-fractional image of an algebraic root.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AlgebraicRootMobiusTransformStatus {
-    /// The image was represented by exact transformed polynomial and interval
-    /// evidence.
+    /// A point witness or an isolating interval selects the exact image.
     Transformed,
     /// The input represented root failed structural validation.
     InvalidEvidence,
     /// The determinant vanishes. This also covers an identically zero
     /// denominator, for which the fraction has no finite domain.
     NonInvertible,
-    /// `c*alpha + d` vanishes at the selected root, or a conservative source
-    /// interval could not be separated from a possible pole within the bound.
+    /// The denominator vanishes at the selected root of an invertible map.
+    CertifiedZeroDenominator,
+    /// The available proofs did not separate the selected root from a possible
+    /// pole, or bounded refinement did not produce a pole-free source interval.
     DenominatorMayVanish,
-    /// The transformed polynomial or interval did not validate.
+    /// Local validation refuted the transformed polynomial or its isolator.
     InvalidTransformedEvidence,
     /// Exact comparisons or scalar divisions did not decide.
     Undecided,
+    /// The enclosing work scope denied a proof step or stopped publication.
+    BudgetExhausted,
 }
 
 /// Report for `beta = (a * alpha + b) / (c * alpha + d)`.
@@ -73,8 +74,8 @@ pub struct AlgebraicRootMobiusTransformReport {
     pub denominator_scale: Real,
     /// Denominator offset `d`.
     pub denominator_offset: Real,
-    /// Resulting represented root when construction succeeds or when failed
-    /// validation has useful evidence to inspect.
+    /// Selected image on success. An undecided or refuted final validation
+    /// can retain the candidate and its diagnostic. Budget exhaustion clears it.
     pub representation: Option<AlgebraicRootRepresentation>,
     /// Compact diagnostic reason.
     pub message: Option<String>,
@@ -91,6 +92,12 @@ pub struct AlgebraicRootMobiusTransformReport {
 /// With a negative determinant, a point maps directly and a proper interval
 /// may require refinement before exchanging endpoint ownership.
 /// Decisions use the certified part of `policy`, including on a warm cache.
+/// If validation cannot decide the mapped bounds, one additional
+/// root-refinement unit admits a strict isolation attempt on a closed
+/// dyadic enclosure. A second root in that enclosure precludes this proof.
+/// A proved pole, an unresolved pole and a stopped work scope have separate
+/// statuses. The scope counts instrumented work and observes cancellation at
+/// publication. Its unit limits do not bound scalar expression size.
 pub fn transform_algebraic_root_mobius(
     root: &AlgebraicRootRepresentation,
     numerator_scale: Real,
@@ -263,10 +270,14 @@ pub fn transform_algebraic_root_mobius(
             message: None,
         },
     };
-    representation.validation = validate_algebraic_root_representation(&representation, policy);
+    validate_transported_root_image(&mut representation, policy);
     if !representation.is_valid() {
         return mobius_report(
-            AlgebraicRootMobiusTransformStatus::InvalidTransformedEvidence,
+            if representation.validation.status == AlgebraicRootValidationStatus::Undecided {
+                AlgebraicRootMobiusTransformStatus::Undecided
+            } else {
+                AlgebraicRootMobiusTransformStatus::InvalidTransformedEvidence
+            },
             numerator_scale,
             numerator_offset,
             denominator_scale,
@@ -307,7 +318,7 @@ fn transform_mobius_after_denominator_refinement(
         policy,
     ) {
         Some(true) => mobius_report(
-            AlgebraicRootMobiusTransformStatus::DenominatorMayVanish,
+            AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator,
             numerator_scale,
             numerator_offset,
             denominator_scale,
@@ -359,7 +370,8 @@ fn transform_mobius_after_denominator_refinement(
 }
 
 /// Refine a boundary-root isolator before a decreasing map reverses endpoint
-/// ownership. An unsuccessful refinement produces an undecided report.
+/// ownership. Inconclusive refinement returns undecided, and a stopped
+/// work scope takes precedence when publishing the report.
 #[allow(clippy::too_many_arguments)]
 #[cold]
 fn transform_mobius_after_ownership_refinement(
@@ -417,7 +429,7 @@ fn transform_exact_point_mobius(
     ) {
         let Some(value) = eval_rational_mobius_values(witness, a, b, c, d) else {
             return mobius_report(
-                AlgebraicRootMobiusTransformStatus::DenominatorMayVanish,
+                AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator,
                 numerator_scale,
                 numerator_offset,
                 denominator_scale,
@@ -439,7 +451,7 @@ fn transform_exact_point_mobius(
     match compare_reals(&denominator, &Real::zero(), policy).value() {
         Some(Ordering::Equal) => {
             return mobius_report(
-                AlgebraicRootMobiusTransformStatus::DenominatorMayVanish,
+                AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator,
                 numerator_scale,
                 numerator_offset,
                 denominator_scale,
@@ -886,24 +898,6 @@ fn mobius_transformed_interval(
     })
 }
 
-/// Map both bounds by an affine function and order the images under policy.
-/// An undecided endpoint ordering gives None.
-fn linear_interval_image(
-    interval: &IsolatedRootInterval,
-    scale: &Real,
-    offset: &Real,
-    policy: PredicatePolicy,
-) -> Option<RealInterval> {
-    let first = scale.clone() * interval.lower.clone() + offset.clone();
-    let second = scale.clone() * interval.upper.clone() + offset.clone();
-    let mut endpoints = [first, second];
-    sort_reals_with_policy(&mut endpoints, policy)?;
-    Some(RealInterval {
-        lower: endpoints[0].clone(),
-        upper: endpoints[1].clone(),
-    })
-}
-
 /// Result of checking the denominator across both isolator bounds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DenominatorIntervalStatus {
@@ -911,7 +905,7 @@ enum DenominatorIntervalStatus {
     ExcludesZero,
     /// Zero occurs in the range or its exclusion could not be established.
     MayContainZero,
-    /// The affine endpoint images could not be ordered.
+    /// Neither ordering the endpoint values nor testing their signs decided the range.
     Undecided,
 }
 
@@ -958,13 +952,29 @@ fn denominator_interval_status(
             DenominatorIntervalStatus::MayContainZero
         };
     }
-    let Some(interval) = linear_interval_image(interval, scale, offset, policy) else {
-        return DenominatorIntervalStatus::Undecided;
-    };
-    if interval_contains_zero(&interval, policy).unwrap_or(true) {
-        DenominatorIntervalStatus::MayContainZero
-    } else {
-        DenominatorIntervalStatus::ExcludesZero
+    let mut endpoints = [
+        scale * &interval.lower + offset,
+        scale * &interval.upper + offset,
+    ];
+    let ordered = sort_reals_with_policy(&mut endpoints, policy).is_some();
+    let zero = Real::zero();
+    let first = compare_reals(&endpoints[0], &zero, policy).value();
+    if ordered && first.is_none() {
+        return DenominatorIntervalStatus::MayContainZero;
+    }
+    let second = compare_reals(&endpoints[1], &zero, policy).value();
+    // An affine denominator takes every value between its endpoint values.
+    // Two strict signs on the same side exclude a pole in either order.
+    match (first, second) {
+        (Some(Ordering::Less), Some(Ordering::Less))
+        | (Some(Ordering::Greater), Some(Ordering::Greater)) => {
+            DenominatorIntervalStatus::ExcludesZero
+        }
+        (Some(_), Some(_)) | (Some(Ordering::Equal), _) | (_, Some(Ordering::Equal)) => {
+            DenominatorIntervalStatus::MayContainZero
+        }
+        _ if ordered => DenominatorIntervalStatus::MayContainZero,
+        _ => DenominatorIntervalStatus::Undecided,
     }
 }
 
@@ -1038,14 +1048,6 @@ fn eval_mobius_policy_fallback(
     Some(numerator * denominator.inverse_ref_assuming_nonzero().ok()?)
 }
 
-/// Check the two inclusive zero comparisons on an ordered interval. An
-/// unavailable endpoint comparison leaves containment undecided.
-fn interval_contains_zero(value: &RealInterval, policy: PredicatePolicy) -> Option<bool> {
-    let lower = compare_reals(&value.lower, &Real::zero(), policy).value()?;
-    let upper = compare_reals(&value.upper, &Real::zero(), policy).value()?;
-    Some(lower != Ordering::Greater && upper != Ordering::Less)
-}
-
 /// Order an exact rational relative to zero using its stored sign.
 fn rational_order(value: &Rational) -> Ordering {
     if value.is_negative() {
@@ -1104,16 +1106,22 @@ fn polynomial_accumulate(target: &mut Vec<Real>, term: &[Real]) {
 }
 
 /// Retain all four supplied map coefficients with the terminal status, optional
-/// image evidence and diagnostic.
+/// image evidence and diagnostic. A stopped work scope clears the candidate
+/// and supplies the recorded resource failure.
 fn mobius_report(
-    status: AlgebraicRootMobiusTransformStatus,
+    mut status: AlgebraicRootMobiusTransformStatus,
     numerator_scale: Real,
     numerator_offset: Real,
     denominator_scale: Real,
     denominator_offset: Real,
-    representation: Option<AlgebraicRootRepresentation>,
-    message: Option<String>,
+    mut representation: Option<AlgebraicRootRepresentation>,
+    mut message: Option<String>,
 ) -> AlgebraicRootMobiusTransformReport {
+    if let Some(error) = crate::work_budget::exhaustion() {
+        status = AlgebraicRootMobiusTransformStatus::BudgetExhausted;
+        representation = None;
+        message = Some(error.to_string());
+    }
     AlgebraicRootMobiusTransformReport {
         status,
         numerator_scale,
@@ -1457,7 +1465,7 @@ mod tests {
 
         assert_eq!(
             report.status,
-            AlgebraicRootMobiusTransformStatus::DenominatorMayVanish
+            AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator
         );
         assert!(report.representation.is_none());
     }

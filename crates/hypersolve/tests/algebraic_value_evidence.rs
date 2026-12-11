@@ -311,6 +311,300 @@ fn affine_image_keeps_unresolved_translated_neighbors_distinct() {
     );
 }
 
+/// Select π ± 1/t at t = √(1/2). The two orientations have the same
+/// defining equation (y−π)² = 2 but select different roots.
+#[test]
+fn mobius_image_recovers_the_selected_reciprocal_branch() {
+    use hypersolve::{
+        AlgebraicRootMobiusTransformStatus as Status, transform_algebraic_root_mobius,
+    };
+    let source = tightly_selected_quadratic(false);
+    let offset = Real::pi();
+    let half = represented_roots::q(1, 2);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for sign in [-1, 1] {
+            let report = transform_algebraic_root_mobius(
+                &source,
+                offset.clone(),
+                Real::from(sign),
+                Real::one(),
+                Real::zero(),
+                policy,
+            );
+            assert_eq!(report.status, Status::Transformed, "{:?}", report.message);
+            let image = report.representation.unwrap();
+            assert!(image.has_valid_local_evidence());
+            assert_eq!(
+                (image.constraint_index, image.symbol, image.interval_index),
+                (
+                    source.constraint_index,
+                    source.symbol,
+                    source.interval_index
+                )
+            );
+            let expected = &offset + Real::from(sign) * Real::from(2).sqrt().unwrap();
+            represented_roots::assert_strictly_between(
+                &expected,
+                &image.interval.lower,
+                &image.interval.upper,
+            );
+            let coefficients = [
+                Real::one() - &half * &offset * &offset,
+                offset.clone(),
+                -&half,
+            ];
+            assert_eq!(image.polynomial_coefficients.len(), coefficients.len());
+            for (actual, expected) in image.polynomial_coefficients.iter().zip(coefficients) {
+                represented_roots::assert_equal(actual, &expected);
+            }
+            let inverse = transform_algebraic_root_mobius(
+                &image,
+                Real::zero(),
+                Real::from(sign),
+                Real::one(),
+                -&offset,
+                policy,
+            );
+            assert_eq!(inverse.status, Status::Transformed);
+            represented_roots::assert_selects(
+                &inverse.representation.unwrap(),
+                &half.clone().sqrt().unwrap(),
+            );
+        }
+        let pair = tightly_selected_quadratic(true);
+        let report = transform_algebraic_root_mobius(
+            &pair,
+            offset.clone(),
+            -Real::one(),
+            Real::one(),
+            Real::zero(),
+            policy,
+        );
+        assert_eq!(report.status, Status::Undecided);
+        assert_eq!(
+            report.representation.unwrap().validation.status,
+            hypersolve::AlgebraicRootValidationStatus::Undecided
+        );
+    }
+}
+
+/// Distinguish a selected pole from a pole in the outer interval, including
+/// an unwitnessed singleton and a shared endpoint owned by just one partition.
+#[test]
+fn mobius_reports_a_certified_selected_pole() {
+    use hypersolve::transform_algebraic_root_mobius;
+    let two = Real::from(2);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for root in [
+            AlgebraicRootRepresentation::from_exact_value(&two),
+            represented_roots::point_isolator(&[-2, 1], two.clone()),
+            represented_roots::root(&[6, -5, 1], Real::one(), two.clone()),
+        ] {
+            let report = transform_algebraic_root_mobius(
+                &root,
+                Real::zero(),
+                Real::one(),
+                Real::one(),
+                -&two,
+                policy,
+            );
+            assert_eq!(
+                report.status,
+                hypersolve::AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator
+            );
+            assert!(report.representation.is_none());
+        }
+        let other = represented_roots::root(&[6, -5, 1], two.clone(), Real::from(3));
+        let report = transform_algebraic_root_mobius(
+            &other,
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            -&two,
+            policy,
+        );
+        assert_eq!(
+            report.status,
+            hypersolve::AlgebraicRootMobiusTransformStatus::Transformed
+        );
+        represented_roots::assert_selects(&report.representation.unwrap(), &Real::one());
+        let radical = Real::from(2).sqrt().unwrap();
+        let at_radical = AlgebraicRootRepresentation::from_exact_value(&radical);
+        let report = transform_algebraic_root_mobius(
+            &at_radical,
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            -radical,
+            policy,
+        );
+        assert_eq!(
+            report.status,
+            hypersolve::AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator
+        );
+        assert!(report.representation.is_none());
+    }
+}
+
+/// Refusing the bisection that separates 3/2 from √2 says nothing about
+/// a pole at the selected root. A fresh scope can isolate the reciprocal.
+#[test]
+fn mobius_foreign_pole_refinement_can_retry() {
+    use hypersolve::{
+        transform_algebraic_root_mobius,
+        work_budget::{self, CancellationToken, WorkBudget, WorkKind},
+    };
+    let source = represented_roots::sqrt2();
+    let map = || {
+        transform_algebraic_root_mobius(
+            &source,
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            represented_roots::q(-3, 2),
+            PredicatePolicy::STRICT,
+        )
+    };
+    let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+        let report = map();
+        assert_eq!(
+            report.status,
+            hypersolve::AlgebraicRootMobiusTransformStatus::BudgetExhausted
+        );
+        assert!(report.representation.is_none());
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let token = CancellationToken::new();
+    let cancelled = work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        // Even a rational point needs permission to publish its exact witness.
+        let point = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+        let report = transform_algebraic_root_mobius(
+            &point,
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            Real::zero(),
+            PredicatePolicy::STRICT,
+        );
+        assert_eq!(
+            report.status,
+            hypersolve::AlgebraicRootMobiusTransformStatus::BudgetExhausted
+        );
+        assert!(report.representation.is_none());
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let retry = work_budget::with_budget(WorkBudget::UNLIMITED, map);
+    let report = retry.result.unwrap();
+    assert_eq!(
+        report.status,
+        hypersolve::AlgebraicRootMobiusTransformStatus::Transformed
+    );
+    represented_roots::assert_selects(
+        &report.representation.unwrap(),
+        &(Real::from(-6) - Real::from(4) * Real::from(2).sqrt().unwrap()),
+    );
+}
+
+/// A rational dyadic near √2 is a different point. The finite subdivision
+/// schedule can stop with that pole still inside the source interval.
+#[test]
+fn mobius_unseparated_foreign_pole_does_not_certify_zero() {
+    use hypersolve::{
+        AlgebraicRootMobiusTransformStatus as Status, transform_algebraic_root_mobius,
+    };
+    let [lower, _] = Real::from(2)
+        .sqrt()
+        .unwrap()
+        .certified_dyadic_interval(-2048)
+        .unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let report = transform_algebraic_root_mobius(
+            &represented_roots::sqrt2(),
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            -Real::new(lower.clone()),
+            policy,
+        );
+        assert_eq!(report.status, Status::DenominatorMayVanish);
+        assert!(report.representation.is_none());
+    }
+}
+
+/// Both t+π and t−π have constant nonzero sign on the selected positive
+/// branch. Their endpoint values can be too close to order after translation.
+#[test]
+fn mobius_accepts_a_same_sign_denominator_on_unordered_mapped_bounds() {
+    use hypersolve::{
+        AlgebraicRootMobiusTransformStatus as Status, transform_algebraic_root_mobius,
+    };
+    let source = tightly_selected_quadratic(false);
+    let alpha = represented_roots::q(1, 2).sqrt().unwrap();
+    for offset in [Real::pi(), -Real::pi()] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let report = transform_algebraic_root_mobius(
+                &source,
+                Real::zero(),
+                Real::one(),
+                Real::one(),
+                offset.clone(),
+                policy,
+            );
+            assert_eq!(report.status, Status::Transformed, "{:?}", report.message);
+            let root = report.representation.unwrap();
+            let expected = (Real::one() / (&alpha + &offset)).unwrap();
+            represented_roots::assert_strictly_between(
+                &expected,
+                &root.interval.lower,
+                &root.interval.upper,
+            );
+            // (1−offset*y)² − y²/2 = 0.
+            let coefficients = [
+                Real::one(),
+                Real::from(-2) * &offset,
+                &offset * &offset - represented_roots::q(1, 2),
+            ];
+            assert_eq!(root.polynomial_coefficients.len(), coefficients.len());
+            for (actual, expected) in root.polynomial_coefficients.iter().zip(coefficients) {
+                represented_roots::assert_equal(actual, &expected);
+            }
+        }
+    }
+}
+
+/// Feed the same source-pole relation through the one-axis tensor quotient.
+/// A foreign pole can be separated on retry; a selected pole is a boundary.
+#[test]
+fn mobius_tensor_ratio_preserves_pole_and_refinement_outcomes() {
+    use hypersolve::{
+        classification::{Classification, UncertaintyReason},
+        represented_tensor_ratio,
+        work_budget::{self, WorkBudget, WorkKind},
+    };
+    let num = represented_roots::tensor(&[1, 1], vec![Real::one()]);
+    let den = represented_roots::tensor(&[2, 1], vec![represented_roots::q(-3, 2), Real::one()]);
+    let pole = represented_roots::root(&[-3, 2], Real::one(), Real::from(2));
+    assert_eq!(
+        represented_tensor_ratio(&num, &den, &[pole]),
+        Classification::Uncertain(UncertaintyReason::Boundary)
+    );
+    let sources = [represented_roots::sqrt2()];
+    let ratio = || represented_tensor_ratio(&num, &den, &sources);
+    let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+        assert_eq!(
+            ratio(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let image = represented_roots::decided(ratio());
+    represented_roots::assert_selects(
+        &image,
+        &(Real::from(-6) - Real::from(4) * Real::from(2).sqrt().unwrap()),
+    );
+}
+
 /// Empty and all-real reports have no point witnesses. Reuse must bind their
 /// verdict to the current active equality, even when the row index survives an edit.
 #[test]

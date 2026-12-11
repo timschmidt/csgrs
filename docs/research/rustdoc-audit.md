@@ -47735,6 +47735,74 @@ warnings denied for the Hypersolve library and value-evidence target and for
 Hypercurve's SVG and dispatch-trace tests. Workspace formatting and all 18
 Rustdoc tooling tests passed. The session's full-check waiver applies.
 
+### Möbius image selection, denominator guards and singleton witnesses
+
+On `0f599ecd6`, Hypersolve returned `DenominatorMayVanish` both for the
+exact pole of 1/(t−2) at t=2 and for a denied bisection separating √2 from
+3/2. It returned `InvalidTransformedEvidence` for a valid image of the
+positive root t of t²=1/2 with bounds √(1/2 ± 2⁻²⁰⁴⁸). After image validation
+was repaired, 1/(t+π) still stopped before construction because the two positive
+denominator values could not be ordered. The pole, refusal and image cases now
+have executable regressions in `crates/hypersolve/tests/algebraic_value_evidence.rs`
+for P6, P18, P19 and P35.
+
+Reviewed the Möbius determinant, denominator, orientation, inverse
+substitution, point and interval construction, and report publication paths.
+An affine denominator whose endpoints have the same strict nonzero sign
+is pole-free throughout their interval, even if their relative order is
+unavailable. An undecided final image validation shares the affine solver's
+one-unit dyadic enclosure attempt. Strict polynomial replay must establish
+the selected root on the whole enclosure. Tests for π ± 1/t check the
+coefficients of 1−(y−π)²/2, both selected branches, source identifiers, and
+the inverse mapping back to √(1/2). A second positive root just outside the
+source bracket prevents publication on an enclosure containing both images.
+
+An owned pole now has the typed outcome `CertifiedZeroDenominator`.
+A foreign dyadic pole near √2 remains possible on the boundedly refined
+source interval. An actual refusal of work suppresses the image and reports
+`BudgetExhausted`. The tests exercise both endpoint ownership choices for
+(t−2)(t−3), a symbolic point pole, a cancelled point map, a zero-unit refusal,
+a successful retry and the one-axis tensor quotient. The six fixed integer
+inputs for the existing fuzz target exercise singular maps, a pole, and exact
+finite outputs. They demonstrate replay of those inputs.
+
+For a bare singleton, the shared vanishing query checks the defining equation
+at the common endpoint before using it for a denominator or coefficient. Its
+first implementation lost the point witness in the mutable algebraic field.
+The existing `local_field_zero_test_recognizes_an_uncached_singleton` regression
+caught that loss. The field now retains the point supplied by the proof.
+Refuted incidence and non-unit counts still decline the singleton proof.
+
+Reviewed the affected Hypercurve recursive-parameter methods for exact source
+recovery, fraction evaluation, orientation, transported bounds, scalar order,
+map composition and promotion. The source bracket and shared refinement state
+survive composition. These methods cover a selected monotone parameter on a
+pole-free branch. The root-refinement unit and dyadic grid specify parts of the
+cost model and give no bound on total scalar work, coefficient size or memory.
+
+The Hypersolve library filters `mobius`, `affine`, `root_isolation::`,
+`algebraic_fiber::` and `algebraic_rational_image::` passed 219 tests.
+The `algebraic_value_evidence`, `exact_value_root`, `fiber_interval_evidence`
+and `represented_roots` targets passed 118 tests. All 21 value-evidence
+tests passed on WASI Preview 1. The Hypercurve library filters
+`endpoint_image_tests`, `recursive_incidence_` and `monotone_contact_order`
+passed ten tests with SVG and dispatch tracing, followed by all 11 tests
+in `svg_chord_replay`, including fresh-process import and inverse translation.
+
+Private Rustdoc built for both crates with warnings denied. The Hypersolve
+JSON inventory for `algebraic_mobius.rs` contains prose for all 48 named
+authored declarations. Nine compiler-derived Clone, Debug and PartialEq
+methods have no attached prose. The expanded value-evidence target retains
+documentation on its 22 authored functions and registers all 21 tests.
+The Hypercurve private HTML includes all eight reviewed parameter methods.
+
+Focused Clippy checks passed for Hypersolve tests, the Möbius fuzz target
+and the Hypercurve library with SVG and dispatch tracing. All 16 affine and
+Möbius Criterion fixtures passed in test mode, which checks the fixtures
+without measuring performance. Workspace formatting and all 18 tests for the
+Rustdoc field and scope audit tools passed. Verification used the owner's
+session waiver for the full workflow matrix.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
@@ -47742,9 +47810,12 @@ represented-root polynomial and rational evaluation workloads. Check each
 expected success or refusal against the report before timing it. In
 `algebraic_chord_points_linear_order`, check when the second comparison of
 retained projections can gain a proof after the 32–512-step interval loop,
-including changes to cached evidence and the policy receipt. Trace final
-validation of Möbius images for the same distinction between refuted and
-undecided output evidence.
+including changes to cached evidence and the policy receipt. Check whether
+failed preparation of a monotone interval system after marking the attempt
+in the shared refinement cache affects a later retry. Check singleton witness
+replay through `AlgebraicField::finish` and `from_value`. Ordinary batch
+values initially share the source certificate, while `finish` can attach
+the batch's refined root to the returned value.
 Trace endpoint comparisons that have a shared source selection but lack
 independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean

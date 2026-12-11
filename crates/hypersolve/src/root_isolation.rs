@@ -2485,25 +2485,47 @@ pub(crate) fn polynomials_share_one_root_in_interval(
 /// This is narrower than a generic common-root query: callers must supply an
 /// interval whose `distinct_root_count` already certifies one defining root.
 /// The GCD can therefore own either that same root or no root in the interval.
-/// An exact point witness is replayed directly.
+/// An explicit witness is evaluated directly. Coincident bounds without a
+/// witness select their common value when it satisfies the defining polynomial.
 pub(crate) fn polynomial_vanishes_at_owned_root(
     defining_polynomial: &[Real],
     candidate: &[Real],
     interval: &IsolatedRootInterval,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    let (vanishes, _) =
+        owned_root_vanishing_evidence(defining_polynomial, candidate, interval, policy)?;
+    Some(vanishes)
+}
+
+/// Decide vanishing and return a newly verified point when a bare singleton
+/// proves its defining relation. A mutable field can retain the witness without
+/// re-evaluating that relation. Proper intervals use the owned GCD root count.
+pub(crate) fn owned_root_vanishing_evidence<'a>(
+    defining_polynomial: &[Real],
+    candidate: &[Real],
+    interval: &'a IsolatedRootInterval,
+    policy: PredicatePolicy,
+) -> Option<(bool, Option<&'a Real>)> {
     let policy = policy.certified_only();
     if interval.distinct_root_count != 1 {
         return None;
     }
     if let Some(root) = interval.exact_root.as_ref() {
-        return Some(
-            compare_reals(&Real::eval_poly(candidate, root), &Real::zero(), policy).value()?
-                == Ordering::Equal,
-        );
+        return Some((sign_at(candidate, root, policy)? == Ordering::Equal, None));
     }
-    if compare_reals(&interval.lower, &interval.upper, policy).value()? != Ordering::Less {
-        return None;
+    match compare_reals(&interval.lower, &interval.upper, policy).value()? {
+        Ordering::Greater => return None,
+        Ordering::Equal => {
+            if sign_at(defining_polynomial, &interval.lower, policy)? != Ordering::Equal {
+                return None;
+            }
+            return Some((
+                sign_at(candidate, &interval.lower, policy)? == Ordering::Equal,
+                Some(&interval.lower),
+            ));
+        }
+        Ordering::Less => {}
     }
     let gcd = if defining_polynomial == candidate {
         defining_polynomial.to_vec()
@@ -2511,16 +2533,17 @@ pub(crate) fn polynomial_vanishes_at_owned_root(
         polynomial_gcd(defining_polynomial.to_vec(), candidate.to_vec(), policy)?
     };
     if gcd.len() <= 1 {
-        return Some(false);
+        return Some((false, None));
     }
-    polynomial_has_one_distinct_root_with_ownership(
+    let vanishes = polynomial_has_one_distinct_root_with_ownership(
         &gcd,
         &interval.lower,
         &interval.upper,
         policy,
         false,
         true,
-    )
+    )?;
+    Some((vanishes, None))
 }
 
 /// Proves whether the polynomial with ascending power coefficients has
@@ -3876,6 +3899,41 @@ mod tests {
     /// Lift a small integer fixture exactly into the scalar field.
     fn real(value: i64) -> Real {
         Real::from(value)
+    }
+
+    /// A bare singleton selects its endpoint only with a valid defining
+    /// relation and unit count. Check both vanishing and nonvanishing queries.
+    #[test]
+    fn owned_root_vanishing_replays_a_bare_singleton() {
+        let mut point = IsolatedRootInterval {
+            lower: real(2),
+            upper: real(2),
+            exact_root: None,
+            distinct_root_count: 1,
+        };
+        let defining = [real(-4), real(0), real(1)];
+        let zero = [real(-2), real(1)];
+        let nonzero = [real(-3), real(1)];
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            point.distinct_root_count = 1;
+            assert_eq!(
+                polynomial_vanishes_at_owned_root(&defining, &zero, &point, policy),
+                Some(true)
+            );
+            assert_eq!(
+                polynomial_vanishes_at_owned_root(&defining, &nonzero, &point, policy),
+                Some(false)
+            );
+            assert_eq!(
+                polynomial_vanishes_at_owned_root(&nonzero, &zero, &point, policy),
+                None
+            );
+            point.distinct_root_count = 0;
+            assert_eq!(
+                polynomial_vanishes_at_owned_root(&defining, &zero, &point, policy),
+                None
+            );
+        }
     }
 
     /// Compare half-open counts, terminal GCDs and point classifications for scaled repeated-root relations.

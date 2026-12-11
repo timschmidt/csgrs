@@ -869,17 +869,23 @@ impl BezierRecursiveMonotoneParameter2 {
         }
     }
 
+    /// Borrow the source point after bisection collapsed both bracket ends
+    /// onto a certified zero of the incidence relation.
     pub(super) fn exact_source_value(&self) -> Option<&Real> {
         (self.source_lower_sign == RealSign::Zero && self.source_upper_sign == RealSign::Zero)
             .then_some(&self.source_lower)
     }
 
+    /// Evaluate the retained numerator and denominator at a source parameter.
+    /// Scalar division propagates its domain or nonzero-proof error.
     pub(super) fn map_value(&self, source: &Real) -> CurveResult<Real> {
         let numerator = &self.map_numerator[0] + &self.map_numerator[1] * source;
         let denominator = &self.map_denominator[0] + &self.map_denominator[1] * source;
         Ok((numerator / denominator)?)
     }
 
+    /// Sign the Möbius determinant under strict policy. On the pole-free
+    /// source bracket this also signs the derivative, whose denominator is squared.
     pub(super) fn map_derivative_sign(&self) -> Option<RealSign> {
         real_sign(
             &Real::diff_of_products(
@@ -892,6 +898,9 @@ impl BezierRecursiveMonotoneParameter2 {
         )
     }
 
+    /// Map a collapsed source to a singleton or order both mapped bounds
+    /// by the determinant sign. An unknown or zero sign on a proper bracket
+    /// leaves the bounds unavailable.
     pub(super) fn mapped_bounds(&self) -> CurveResult<Option<(Real, Real)>> {
         let first = self.map_value(&self.source_lower)?;
         if self.exact_source_value().is_some() {
@@ -1131,6 +1140,9 @@ impl BezierRecursiveMonotoneParameter2 {
         }))
     }
 
+    /// Compare the mapped parameter with a scalar using the positive denominator
+    /// established at composition. A constant difference needs only its sign;
+    /// otherwise compare the source parameter with the pulled-back threshold.
     pub(super) fn order_to_real(
         &self,
         value: &Real,
@@ -1160,6 +1172,10 @@ impl BezierRecursiveMonotoneParameter2 {
             }))
     }
 
+    /// Compose the new fraction in the original source chart, sharing its
+    /// incidence and refinement state. Require equal strict nonzero denominator
+    /// signs at the source bounds, normalize to positive denominator, and
+    /// certify a nonzero determinant. A zero endpoint gives a boundary refusal.
     pub(super) fn composed_map(
         &self,
         numerator: &[Real; 2],
@@ -1351,6 +1367,8 @@ impl BezierRecursiveMonotoneParameter2 {
         signed_coefficients_at_parameter(coefficients, &parameter, policy)
     }
 
+    /// Reuse a known scalar or select the source incidence root inside its
+    /// retained strict interval before applying the parameter map.
     pub(super) fn promoted_source_parameter(
         &self,
         policy: &CurveContext,
@@ -1367,6 +1385,9 @@ impl BezierRecursiveMonotoneParameter2 {
         )
     }
 
+    /// Map an exact scalar directly or transport an algebraic selection on its
+    /// pole-free branch. A certified pole, unresolved predicate and denied
+    /// refinement retain their distinct uncertainty reasons.
     pub(super) fn promoted_mapped_parameter(
         &self,
         policy: &CurveContext,
@@ -1395,10 +1416,21 @@ impl BezierRecursiveMonotoneParameter2 {
                             policy,
                         )
                     }
-                    AlgebraicRootMobiusTransformStatus::Undecided => {
+                    AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator => {
+                        Ok(Classification::Uncertain(UncertaintyReason::Boundary))
+                    }
+                    AlgebraicRootMobiusTransformStatus::BudgetExhausted => Ok(
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted),
+                    ),
+                    AlgebraicRootMobiusTransformStatus::Undecided
+                    | AlgebraicRootMobiusTransformStatus::DenominatorMayVanish => {
                         Ok(Classification::Uncertain(UncertaintyReason::Predicate))
                     }
-                    _ => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                    AlgebraicRootMobiusTransformStatus::NonInvertible
+                    | AlgebraicRootMobiusTransformStatus::InvalidEvidence
+                    | AlgebraicRootMobiusTransformStatus::InvalidTransformedEvidence => {
+                        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+                    }
                 }
             }),
         }

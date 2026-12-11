@@ -5215,6 +5215,21 @@ impl LocalAlgebraicField {
         Ok(sign)
     }
 
+    /// Test a coefficient at the owned root and retain any singleton witness
+    /// recovered by the same proof for subsequent field operations.
+    fn owned_root_vanishing(&mut self, polynomial: &[Real]) -> Option<bool> {
+        let (vanishes, witness) = crate::root_isolation::owned_root_vanishing_evidence(
+            self.modulus(),
+            polynomial,
+            &self.root.interval,
+            self.policy,
+        )?;
+        if let Some(point) = witness {
+            self.root.interval.exact_root = Some(point.clone());
+        }
+        Some(vanishes)
+    }
+
     /// Decide vanishing on the selected sheet using cached signs, enclosures and common-root evidence.
     fn is_zero_polynomial(&mut self, polynomial: &[Real]) -> Result<bool, LocalFieldError> {
         let polynomial = trim_structural_leading_zeros(polynomial);
@@ -5232,12 +5247,7 @@ impl LocalAlgebraicField {
             self.signed_polynomials.push((polynomial.to_vec(), sign));
             return Ok(sign == Ordering::Equal);
         }
-        match polynomial_vanishes_at_owned_root(
-            self.modulus(),
-            polynomial,
-            &self.root.interval,
-            self.policy,
-        ) {
+        match self.owned_root_vanishing(polynomial) {
             Some(true) => {
                 self.signed_polynomials
                     .push((polynomial.to_vec(), Ordering::Equal));
@@ -5259,12 +5269,7 @@ impl LocalAlgebraicField {
                 return Ok(sign == Ordering::Equal);
             }
         }
-        match polynomial_vanishes_at_owned_root(
-            self.modulus(),
-            polynomial,
-            &self.root.interval,
-            self.policy,
-        ) {
+        match self.owned_root_vanishing(polynomial) {
             Some(true) => {
                 self.signed_polynomials
                     .push((polynomial.to_vec(), Ordering::Equal));

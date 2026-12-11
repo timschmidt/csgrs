@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Möbius images and selected poles (2026-12-10)
+
+Exhaustive matches on `AlgebraicRootMobiusTransformStatus` must handle
+`CertifiedZeroDenominator` and `BudgetExhausted`. The first certifies a
+pole at the selected root of an invertible map. `DenominatorMayVanish`
+now describes an unresolved pole or a source interval that still contains
+a possible pole after bounded refinement. A singular coefficient matrix
+continues to return `NonInvertible`. A denied or cancelled scope returns
+`BudgetExhausted` and clears the candidate image.
+
+When the original mapped bounds cannot be validated, the solver can select
+the exact image on a dyadic enclosure using one additional refinement unit.
+The resulting bounds can differ in serialized root evidence. If this proof
+is inconclusive, the report retains the original candidate with `Undecided`.
+Consumers can still inspect its validation diagnostic.
+
 ## Affine images of tightly isolated roots (2026-12-10)
 
 Hypersolve can now return a validated affine image with dyadic isolating bounds

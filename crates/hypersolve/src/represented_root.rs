@@ -1994,6 +1994,8 @@ pub fn represented_tensor_nested_ratio(
 /// projective constructions such as a retained line-line intersection: first
 /// eliminating the two values independently can discard the cancellation
 /// which proves that the denominator is nonzero on the authored tuple.
+/// A proved pole of a reduced linear-fractional map returns boundary
+/// uncertainty. A denied refinement stops the quotient before tensor elimination.
 pub fn represented_tensor_ratio(
     numerator: &DenseTensorPolynomial,
     denominator: &DenseTensorPolynomial,
@@ -2055,6 +2057,15 @@ pub fn represented_tensor_ratio(
                 && let Some(representation) = report.representation
             {
                 return Classification::Decided(representation);
+            }
+            match report.status {
+                AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator => {
+                    return Classification::Uncertain(UncertaintyReason::Boundary);
+                }
+                AlgebraicRootMobiusTransformStatus::BudgetExhausted => {
+                    return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+                }
+                _ => {}
             }
         }
     }

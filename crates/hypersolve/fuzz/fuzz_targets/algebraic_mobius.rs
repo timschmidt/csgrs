@@ -52,7 +52,7 @@ fuzz_target!(|data: [i16; 5]| {
     let expected_status = if a * d - b * c == 0 {
         AlgebraicRootMobiusTransformStatus::NonInvertible
     } else if c * root + d == 0 {
-        AlgebraicRootMobiusTransformStatus::DenominatorMayVanish
+        AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator
     } else {
         AlgebraicRootMobiusTransformStatus::Transformed
     };
