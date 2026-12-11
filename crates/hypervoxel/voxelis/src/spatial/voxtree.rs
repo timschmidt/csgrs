@@ -1,3 +1,5 @@
+//! Fixed-depth material queries and copy-on-write edits of shared octree nodes.
+
 use std::marker::PhantomData;
 
 use glam::IVec3;
@@ -13,88 +15,24 @@ use super::{
     VoxOpsBatch, VoxOpsBulkWrite, VoxOpsConfig, VoxOpsDirty, VoxOpsRead, VoxOpsState, VoxOpsWrite,
 };
 
-// `PATH_MASKS[max_depth][level]` selects the Morton path groups from the root
-// through `level`. Batch traversal uses these prefixes to identify siblings
-// affected by a sorted run of voxel addresses.
-const PATH_MASKS: [[u32; MAX_ALLOWED_DEPTH - 1]; MAX_ALLOWED_DEPTH] = [
-    // max_depth == 0
-    [
-        0b00_000_000_000_000_000_000_000_000_000_000, // 0
-        0b00_000_000_000_000_000_000_000_000_000_000, // 1
-        0b00_000_000_000_000_000_000_000_000_000_000, // 2
-        0b00_000_000_000_000_000_000_000_000_000_000, // 3
-        0b00_000_000_000_000_000_000_000_000_000_000, // 4
-        0b00_000_000_000_000_000_000_000_000_000_000, // 5
-    ],
-    // max_depth == 1
-    [
-        0b00_000_000_000_000_000_000_000_000_000_111, // 0
-        0b00_000_000_000_000_000_000_000_000_000_000, // 1
-        0b00_000_000_000_000_000_000_000_000_000_000, // 2
-        0b00_000_000_000_000_000_000_000_000_000_000, // 3
-        0b00_000_000_000_000_000_000_000_000_000_000, // 4
-        0b00_000_000_000_000_000_000_000_000_000_000, // 5
-    ],
-    // max_depth == 2
-    [
-        0b00_000_000_000_000_000_000_000_000_111_000, // 0
-        0b00_000_000_000_000_000_000_000_000_111_111, // 1
-        0b00_000_000_000_000_000_000_000_000_000_000, // 2
-        0b00_000_000_000_000_000_000_000_000_000_000, // 3
-        0b00_000_000_000_000_000_000_000_000_000_000, // 4
-        0b00_000_000_000_000_000_000_000_000_000_000, // 5
-    ],
-    // max_depth == 3
-    [
-        0b00_000_000_000_000_000_000_000_111_000_000, // 0
-        0b00_000_000_000_000_000_000_000_111_111_000, // 1
-        0b00_000_000_000_000_000_000_000_111_111_111, // 2
-        0b00_000_000_000_000_000_000_000_000_000_000, // 3
-        0b00_000_000_000_000_000_000_000_000_000_000, // 4
-        0b00_000_000_000_000_000_000_000_000_000_000, // 5
-    ],
-    // max_depth == 4
-    [
-        0b00_000_000_000_000_000_000_111_000_000_000, // 0
-        0b00_000_000_000_000_000_000_111_111_000_000, // 1
-        0b00_000_000_000_000_000_000_111_111_111_000, // 2
-        0b00_000_000_000_000_000_000_111_111_111_111, // 3
-        0b00_000_000_000_000_000_000_000_000_000_000, // 4
-        0b00_000_000_000_000_000_000_000_000_000_000, // 5
-    ],
-    // max_depth == 5
-    [
-        0b00_000_000_000_000_000_111_000_000_000_000, // 0
-        0b00_000_000_000_000_000_111_111_000_000_000, // 1
-        0b00_000_000_000_000_000_111_111_111_000_000, // 2
-        0b00_000_000_000_000_000_111_111_111_111_000, // 3
-        0b00_000_000_000_000_000_111_111_111_111_111, // 4
-        0b00_000_000_000_000_000_000_000_000_000_000, // 5
-    ],
-    // max_depth == 6
-    [
-        0b00_000_000_000_000_111_000_000_000_000_000, // 0
-        0b00_000_000_000_000_111_111_000_000_000_000, // 1
-        0b00_000_000_000_000_111_111_111_000_000_000, // 2
-        0b00_000_000_000_000_111_111_111_111_000_000, // 3
-        0b00_000_000_000_000_111_111_111_111_111_000, // 4
-        0b00_000_000_000_000_111_111_111_111_111_111, // 5
-    ],
-];
-
 /// Root handle for one fixed-depth sparse voxel DAG.
 ///
 /// Nodes and values live in a [`VoxInterner`]; a tree must always be operated
 /// on with the interner that owns its [`BlockId`]. Edits path-copy shared nodes,
 /// allowing multiple trees to deduplicate identical subtrees.
 pub struct VoxTree<T: VoxelTrait> {
+    /// Finest level accepted by coordinate and batch operations.
     max_depth: MaxDepth,
+    /// One owned reference to a nonempty node, or the empty sentinel.
     root_id: BlockId,
+    /// Set by geometry edits for consumers that rebuild derived data.
     dirty: bool,
+    /// Bind this handle to its interner’s voxel type.
     _marker: PhantomData<T>,
 }
 
 impl<T: VoxelTrait> VoxTree<T> {
+    /// Create an empty, clean tree with a local cube of side `2^max_depth`.
     pub fn new(max_depth: MaxDepth) -> Self {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxTree::new");
@@ -107,6 +45,7 @@ impl<T: VoxelTrait> VoxTree<T> {
         }
     }
 
+    /// Copy the handle without acquiring another interner reference.
     pub fn get_root_id(&self) -> BlockId {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxTree::get_root_id");
@@ -114,16 +53,27 @@ impl<T: VoxelTrait> VoxTree<T> {
         self.root_id
     }
 
+    /// Install a borrowed live root from this interner, retaining it before
+    /// releasing the old root. The caller supplies a subtree compatible with
+    /// this depth. Used during deserialization, this preserves the dirty flag.
     pub fn set_root_id(&mut self, interner: &mut VoxInterner<T>, root_id: BlockId) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxTree::set_root_id");
 
-        self.root_id = root_id;
-        interner.inc_ref(&self.root_id);
+        if self.root_id != root_id {
+            if !root_id.is_empty() {
+                interner.inc_ref(&root_id);
+            }
+            if !self.root_id.is_empty() {
+                interner.dec_ref_recursive(&self.root_id);
+            }
+            self.root_id = root_id;
+        }
     }
 }
 
 impl<T: VoxelTrait> VoxOpsRead<T> for VoxTree<T> {
+    /// Read a local voxel. Each coordinate must be in the half-open cube of side 2^depth.
     fn get(&self, interner: &VoxInterner<T>, position: IVec3) -> Option<T> {
         assert!(position.x >= 0 && position.x < (1 << self.max_depth.max()));
         assert!(position.y >= 0 && position.y < (1 << self.max_depth.max()));
@@ -142,6 +92,7 @@ impl<T: VoxelTrait> VoxOpsRead<T> for VoxTree<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsWrite<T> for VoxTree<T> {
+    /// Set or clear one in-bounds voxel and report whether the root changed.
     fn set(&mut self, interner: &mut VoxInterner<T>, position: IVec3, voxel: T) -> bool {
         assert!(position.x >= 0 && position.x < (1 << self.max_depth.max()));
         assert!(position.y >= 0 && position.y < (1 << self.max_depth.max()));
@@ -242,6 +193,7 @@ impl<T: VoxelTrait> VoxOpsWrite<T> for VoxTree<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsBulkWrite<T> for VoxTree<T> {
+    /// Replace the root with a uniform material, clearing it when given the default.
     fn fill(&mut self, interner: &mut VoxInterner<T>, value: T) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxTree::fill");
@@ -257,6 +209,7 @@ impl<T: VoxelTrait> VoxOpsBulkWrite<T> for VoxTree<T> {
         }
     }
 
+    /// Release the root and mark a previously nonempty tree dirty.
     fn clear(&mut self, interner: &mut VoxInterner<T>) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxTree::clear");
@@ -274,6 +227,7 @@ impl<T: VoxelTrait> VoxOpsBulkWrite<T> for VoxTree<T> {
 }
 
 impl<T: VoxelTrait> VoxOpsBatch<T> for VoxTree<T> {
+    /// Allocate empty edit masks for this tree’s local coordinate cube.
     fn create_batch(&self) -> Batch<T> {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxTree::create_batch");
@@ -281,41 +235,57 @@ impl<T: VoxelTrait> VoxOpsBatch<T> for VoxTree<T> {
         Batch::new(self.max_depth)
     }
 
+    /// Apply fill and last-write-wins patches at matching depth. Return whether the root changed. A depth mismatch panics before editing.
     fn apply_batch(&mut self, interner: &mut VoxInterner<T>, batch: &Batch<T>) -> bool {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxTree::apply_batch");
 
-        let new_root_id = set_batch_at_root(interner, &self.root_id, self.max_depth.max(), batch);
-
-        if new_root_id != BlockId::INVALID {
-            if !self.root_id.is_empty() {
-                assert_ne!(new_root_id, self.root_id);
-
-                interner.dec_ref_recursive(&self.root_id);
-            }
-
-            assert!(
-                interner.is_valid_block_id(&new_root_id),
-                "Invalid new root id: {new_root_id:?}"
-            );
-
-            self.root_id = new_root_id;
-            self.dirty = true;
-
-            true
-        } else {
-            false
+        assert_eq!(
+            self.max_depth.max(),
+            batch.max_depth(Lod::new(0)).max(),
+            "batch depth must match tree depth"
+        );
+        if !batch.has_patches() && batch.to_fill().is_none() {
+            return false;
         }
+
+        let base = batch
+            .to_fill()
+            .map_or(BatchBase::Stored(self.root_id), BatchBase::Fill);
+        let depth = self.max_depth.max();
+        let new_root = if !batch.has_patches() {
+            base.retain(interner)
+        } else if depth == 0 {
+            batch_leaf(interner, batch.values()[0][0])
+        } else {
+            let groups: Vec<_> = batch
+                .masks()
+                .iter()
+                .enumerate()
+                .filter_map(|(group, &masks)| (masks != (0, 0)).then_some(group))
+                .collect();
+            apply_batch_groups(interner, base, batch, depth, &groups)
+        };
+
+        let changed = new_root != self.root_id;
+        if !self.root_id.is_empty() {
+            interner.dec_ref_recursive(&self.root_id);
+        }
+        self.root_id = new_root;
+        self.dirty |= changed;
+        changed
     }
 }
 
 impl<T: VoxelTrait> VoxOpsConfig for VoxTree<T> {
     #[inline(always)]
+    /// Reduce the finest level by the requested LOD, saturating at the root.
     fn max_depth(&self, lod: Lod) -> MaxDepth {
         self.max_depth.for_lod(lod)
     }
 
     #[inline(always)]
+    /// Return the side length of the reduced grid in cells.
     fn voxels_per_axis(&self, lod: Lod) -> u32 {
         1 << self.max_depth.for_lod(lod).max()
     }
@@ -323,11 +293,13 @@ impl<T: VoxelTrait> VoxOpsConfig for VoxTree<T> {
 
 impl<T: VoxelTrait> VoxOpsState for VoxTree<T> {
     #[inline(always)]
+    /// Check for the canonical empty root.
     fn is_empty(&self) -> bool {
         self.root_id.is_empty()
     }
 
     #[inline(always)]
+    /// Check whether one material covers the whole tree.
     fn is_leaf(&self) -> bool {
         self.root_id.is_leaf()
     }
@@ -335,22 +307,26 @@ impl<T: VoxelTrait> VoxOpsState for VoxTree<T> {
 
 impl<T: VoxelTrait> VoxOpsDirty for VoxTree<T> {
     #[inline(always)]
+    /// Read the pending derived-data update flag.
     fn is_dirty(&self) -> bool {
         self.dirty
     }
 
     #[inline(always)]
+    /// Request regeneration of derived data.
     fn mark_dirty(&mut self) {
         self.dirty = true;
     }
 
     #[inline(always)]
+    /// Acknowledge the pending update.
     fn clear_dirty(&mut self) {
         self.dirty = false;
     }
 }
 
 #[inline(always)]
+/// Route the default material to removal and all other writes to path copying.
 fn set_at_root<T: VoxelTrait>(
     interner: &mut VoxInterner<T>,
     node_id: &BlockId,
@@ -371,6 +347,7 @@ fn set_at_root<T: VoxelTrait>(
     }
 }
 
+/// Descend with a fixed ancestor stack and rebuild toward the root. Return the invalid sentinel for a redundant write.
 fn set_at_depth_iterative<T: VoxelTrait>(
     interner: &mut VoxInterner<T>,
     initial_node_id: &BlockId,
@@ -491,8 +468,8 @@ fn set_at_depth_iterative<T: VoxelTrait>(
                 }
             }
 
-            let types =
-                parent_node_id.types() | ((current_node_id.is_leaf() as u8) << parent_node_index);
+            let types = (parent_node_id.types() & !(1 << parent_node_index))
+                | ((current_node_id.is_leaf() as u8) << parent_node_index);
 
             let mut branch = interner.get_children(&parent_node_id);
             branch[parent_node_index as usize] = current_node_id;
@@ -541,6 +518,7 @@ fn set_at_depth_iterative<T: VoxelTrait>(
     current_node_id
 }
 
+/// Remove one voxel from a borrowed subtree. The empty sentinel represents a successful removal of the last material.
 fn remove_at_depth<T: VoxelTrait>(
     interner: &mut VoxInterner<T>,
     node_id: &BlockId,
@@ -559,6 +537,7 @@ fn remove_at_depth<T: VoxelTrait>(
     }
 }
 
+/// Follow a present octant and rebuild the branch with the remaining children. An absent octant leaves the root unchanged.
 fn remove_at_depth_branch<T: VoxelTrait>(
     interner: &mut VoxInterner<T>,
     node_id: &BlockId,
@@ -629,6 +608,7 @@ fn remove_at_depth_branch<T: VoxelTrait>(
     }
 }
 
+/// Split a uniform leaf along the target path, preserving seven siblings at each finer level.
 fn remove_at_depth_leaf<T: VoxelTrait>(
     interner: &mut VoxInterner<T>,
     node_id: &BlockId,
@@ -670,424 +650,165 @@ fn remove_at_depth_leaf<T: VoxelTrait>(
     }
 }
 
-#[inline(always)]
-fn set_batch_at_root<T: VoxelTrait>(
-    interner: &mut VoxInterner<T>,
-    node_id: &BlockId,
-    max_depth: u8,
-    batch: &Batch<T>,
-) -> BlockId {
-    assert!(*node_id != BlockId::INVALID);
-
-    #[cfg(feature = "tracy")]
-    let _span = tracy_client::span!("set_batch_at_root");
-
-    let depth = TraversalDepth::new(0, max_depth);
-
-    set_batch_at_depth_iterative(interner, node_id, &depth, batch)
+/// Subtree inherited by unedited octants. Materialize a uniform fill only where it survives.
+#[derive(Clone, Copy)]
+enum BatchBase<T> {
+    /// Borrow an existing subtree from the destination tree.
+    Stored(
+        /// Live handle held by the original tree, or the empty sentinel.
+        BlockId,
+    ),
+    /// Use this value throughout the subtree unless a patch overrides it.
+    Fill(
+        /// Uniform material to use where edits leave a cell unspecified.
+        T,
+    ),
 }
 
-fn set_batch_at_depth_iterative<T: VoxelTrait>(
-    interner: &mut VoxInterner<T>,
-    initial_node_id: &BlockId,
-    initial_depth: &TraversalDepth,
-    batch: &Batch<T>,
-) -> BlockId {
-    #[cfg(feature = "debug_trace_ref_counts")]
-    println!(
-        "set_batch_at_depth_iterative initial node: {initial_node_id:?} depth: {initial_depth:?} batch size: {}",
-        batch.size()
-    );
-
-    #[cfg(feature = "tracy")]
-    let _span = tracy_client::span!("set_batch_at_depth_iterative");
-
-    // Phase 0: handle fill
-    #[cfg(feature = "debug_trace_ref_counts")]
-    println!(" Phase 0 - Handle fill",);
-    let initial_node_id = if let Some(voxel) = batch.to_fill() {
-        let node_id = interner.get_or_create_leaf(voxel);
-
-        #[cfg(feature = "debug_trace_ref_counts")]
-        {
-            let ref_count = interner.get_ref(&node_id);
-            println!("  current: {node_id:?} value: {voxel:?} ref_count: {ref_count}");
+impl<T: VoxelTrait> BatchBase<T> {
+    /// Acquire the one reference needed by the resulting root or parent edge.
+    fn retain(self, interner: &mut VoxInterner<T>) -> BlockId {
+        match self {
+            Self::Fill(value) => batch_leaf(interner, value),
+            Self::Stored(id) => {
+                if !id.is_empty() {
+                    interner.inc_ref(&id);
+                }
+                id
+            }
         }
+    }
+}
 
-        node_id
+/// Return an owned leaf for a material, or the empty sentinel for a clear.
+fn batch_leaf<T: VoxelTrait>(interner: &mut VoxInterner<T>, value: T) -> BlockId {
+    if value == T::default() {
+        BlockId::EMPTY
     } else {
-        *initial_node_id
-    };
-
-    if !batch.has_patches() {
-        return initial_node_id;
+        interner.get_or_create_leaf(value)
     }
-
-    let max_depth = initial_depth.max() as usize;
-    let initial_depth = initial_depth.current() as usize;
-
-    // Phase 1: prepare the chain & build dangling branches
-    #[cfg(feature = "debug_trace_ref_counts")]
-    {
-        println!(" Phase 1 - Prepare the chain & build dangling branches",);
-        interner.dump_node(initial_node_id, 0, "  ");
-    }
-
-    let data_len = batch.masks().len();
-
-    let mut current_level_data = vec![BlockId::INVALID; data_len];
-    let mut next_level_data = vec![BlockId::INVALID; data_len];
-
-    let mut paths = Vec::with_capacity(data_len);
-    let mut next_paths = Vec::with_capacity(data_len);
-
-    for (path_index, (set_mask, _clear_mask)) in batch.masks().iter().enumerate() {
-        if *set_mask == 0 {
-            continue;
-        }
-
-        let path = path_index << 3;
-
-        let mut current_node_id = initial_node_id;
-
-        #[cfg(feature = "debug_trace_ref_counts")]
-        println!("  path: 0x{path:08X} {path:09b}");
-
-        let mut leaf_node_id = BlockId::EMPTY;
-
-        for current_depth in initial_depth..(max_depth - 1) {
-            if current_node_id.is_branch() {
-                let index = (path >> ((max_depth - current_depth - 1) * 3)) & 0b111;
-
-                #[cfg(feature = "debug_trace_ref_counts")]
-                println!(
-                    "   depth: {current_depth}/{max_depth} i: {index:2x} current: {current_node_id:?} leaf: {leaf_node_id:?} ref_count: {} [1a]",
-                    interner.get_ref(&current_node_id)
-                );
-
-                current_node_id = interner.get_child_id(&current_node_id, index);
-            } else {
-                // Split leaf node
-                leaf_node_id = current_node_id;
-                current_node_id = BlockId::EMPTY;
-
-                #[cfg(feature = "debug_trace_ref_counts")]
-                {
-                    let index = (path >> ((max_depth - current_depth - 1) * 3)) & 0b111;
-
-                    println!(
-                        "   depth: {current_depth}/{max_depth} i: {index:2x} current: {current_node_id:?} leaf: {leaf_node_id:?} ref_count: {} [2]",
-                        interner.get_ref(&current_node_id)
-                    );
-                }
-            }
-
-            if current_node_id.is_empty() {
-                break;
-            }
-        }
-
-        let values = &batch.values()[path_index];
-
-        let all_same = *set_mask == 0xFF && values.iter().all(|v| *v == values[0]);
-
-        if !all_same {
-            let (mut children, mut types, mut mask) = if !current_node_id.is_empty() {
-                (
-                    interner.get_children(&current_node_id),
-                    current_node_id.types(),
-                    current_node_id.mask(),
-                )
-            } else if leaf_node_id.is_leaf() {
-                let data_len = set_mask.count_ones() as usize;
-                interner.inc_ref_by(&leaf_node_id, (MAX_CHILDREN - data_len) as u32);
-
-                ([leaf_node_id; MAX_CHILDREN], 0xFF, 0xFF)
-            } else {
-                (EMPTY_CHILD, 0, 0)
-            };
-
-            let mut modified_childs: u8 = 0;
-
-            let mut set_mask_bits = *set_mask;
-            while set_mask_bits != 0 {
-                let idx = set_mask_bits.trailing_zeros() as usize;
-                set_mask_bits &= !(1 << idx);
-
-                let value = &values[idx];
-
-                if !children[idx].is_empty() && interner.get_value(&children[idx]) == value {
-                    continue;
-                }
-
-                children[idx] = interner.get_or_create_leaf(*value);
-
-                types |= 1 << idx;
-                mask |= 1 << idx;
-                modified_childs |= 1 << idx;
-            }
-
-            if modified_childs == 0 {
-                continue;
-            }
-
-            if leaf_node_id.is_empty() {
-                let mut non_modified_childs_bits = !modified_childs;
-                while non_modified_childs_bits != 0 {
-                    let idx = non_modified_childs_bits.trailing_zeros() as usize;
-                    non_modified_childs_bits &= !(1 << idx);
-
-                    if !children[idx].is_empty() {
-                        // Reused children gain one reference from the new branch.
-                        interner.inc_ref_by(&children[idx], 1);
-                    }
-                }
-            }
-
-            let branch_id = interner.get_or_create_branch(children, types, mask);
-
-            current_level_data[path_index] = branch_id;
-            paths.push(path);
-        } else {
-            #[cfg(feature = "memory_stats")]
-            interner.bump_collapsed_branches();
-
-            let first_value = values[set_mask.trailing_zeros() as usize];
-            let leaf_id = interner.get_or_create_leaf(first_value);
-
-            current_level_data[path_index] = leaf_id;
-            paths.push(path);
-        };
-    }
-
-    // Phase 2: Integrate dangling branches
-    #[cfg(feature = "debug_trace_ref_counts")]
-    {
-        println!(" Phase 2 - Integrate dangling branches");
-    }
-
-    if paths.is_empty() {
-        #[cfg(feature = "debug_trace_ref_counts")]
-        {
-            println!("  No paths to process");
-        }
-        return BlockId::INVALID;
-    }
-
-    let mut target_depth = max_depth - 1;
-
-    'main: while let Some(mut path) = paths.pop() {
-        #[cfg(feature = "debug_trace_ref_counts")]
-        println!(
-            "starting with path: {path:08X} {path:09b} target_depth: {target_depth} paths: {}",
-            paths.len(),
-        );
-
-        let path_mask_depth = if target_depth > 1 {
-            target_depth - 2
-        } else {
-            0
-        };
-
-        let path_mask = PATH_MASKS[max_depth][path_mask_depth] as usize;
-
-        let mut equivalent_id = initial_node_id;
-        let mut leaf_id = BlockId::EMPTY;
-
-        // Find equivalent node in the current tree
-        for current_depth in 0..(target_depth - 1) {
-            if equivalent_id.is_leaf() {
-                leaf_id = equivalent_id;
-                equivalent_id = BlockId::EMPTY;
-                break;
-            } else {
-                let index = (path >> ((max_depth - current_depth - 1) * 3)) & 0b111;
-                equivalent_id = interner.get_child_id(&equivalent_id, index);
-            }
-
-            if equivalent_id.is_empty() {
-                break;
-            }
-        }
-
-        if equivalent_id.is_leaf() {
-            leaf_id = equivalent_id;
-            equivalent_id = BlockId::EMPTY;
-        };
-
-        let mut children = EMPTY_CHILD;
-        let mut types = 0;
-        let mut mask = 0;
-        let mut has_next_sibling = true;
-
-        while has_next_sibling {
-            #[cfg(feature = "debug_trace_ref_counts")]
-            println!(" path: {path:08X} {path:09b}");
-
-            let target_index = (path >> ((max_depth - target_depth) * 3)) & 0b111;
-            let next_path = paths.last();
-
-            #[cfg(feature = "debug_trace_ref_counts")]
-            if let Some(next_path) = next_path {
-                println!("  next path: {next_path:08X} {next_path:09b}");
-            }
-
-            has_next_sibling = if target_depth == 1 {
-                next_path.is_some()
-            } else if let Some(next_path) = next_path {
-                (path & path_mask) == (*next_path & path_mask)
-            } else {
-                false
-            };
-
-            let current_path_index = path >> 3;
-            let current_level_id = current_level_data[current_path_index];
-            children[target_index] = current_level_id;
-            current_level_data[current_path_index] = BlockId::INVALID;
-
-            types |= (current_level_id.is_leaf() as u8) << target_index;
-            mask |= 1 << target_index;
-
-            #[cfg(feature = "debug_trace_ref_counts")]
-            println!(
-                "  new_path: {:08X} {:09b}",
-                path & path_mask,
-                path & path_mask
-            );
-
-            if has_next_sibling && !paths.is_empty() {
-                path = paths.pop().expect("No path found");
-            }
-
-            #[cfg(feature = "debug_trace_ref_counts")]
-            println!("     has_more_paths: {}", !paths.is_empty());
-        }
-
-        #[cfg(feature = "debug_trace_ref_counts")]
-        {
-            println!(
-                "     types: {types:08b} mask: {mask:08b} current_path: {:09b}",
-                path & path_mask
-            );
-            for (child_idx, child) in children.iter().enumerate() {
-                println!("     child[{child_idx}]: {child:?}");
-            }
-        }
-
-        let existing_mask = equivalent_id.mask();
-        let inv_mask = !mask;
-        let cloned_nodes = existing_mask & inv_mask;
-
-        if mask != 0xFF {
-            if cloned_nodes != 0 {
-                let existing_children = interner.get_children_ref(&equivalent_id);
-
-                let mut cloned_nodes_bits = cloned_nodes;
-
-                while cloned_nodes_bits != 0 {
-                    let idx = cloned_nodes_bits.trailing_zeros() as usize;
-                    cloned_nodes_bits &= !(1 << idx);
-
-                    children[idx] = existing_children[idx];
-
-                    types |= (children[idx].is_leaf() as u8) << idx;
-                    mask |= 1 << idx;
-                }
-            } else if !leaf_id.is_empty() {
-                let leafs_to_clone = inv_mask.count_ones();
-
-                let mut leafs_to_clone_bits = inv_mask;
-
-                types |= inv_mask;
-                mask |= inv_mask;
-
-                while leafs_to_clone_bits != 0 {
-                    let idx = leafs_to_clone_bits.trailing_zeros() as usize;
-                    children[idx] = leaf_id;
-                    leafs_to_clone_bits &= !(1 << idx);
-                }
-
-                interner.inc_ref_by(&leaf_id, leafs_to_clone);
-            }
-        }
-
-        let all_same = types == 0xFF && children.iter().all(|item| item == &children[0]);
-
-        let new_node_id = if !all_same {
-            let mut cloned_nodes_bits = cloned_nodes;
-            while cloned_nodes_bits != 0 {
-                let idx = cloned_nodes_bits.trailing_zeros() as usize;
-                cloned_nodes_bits &= !(1 << idx);
-
-                interner.inc_ref(&children[idx]);
-            }
-
-            interner.get_or_create_branch(children, types, mask)
-        } else {
-            #[cfg(feature = "memory_stats")]
-            interner.bump_collapsed_branches();
-
-            let dec_ref = if cloned_nodes != 0 {
-                cloned_nodes.count_ones().min(7)
-            } else {
-                7
-            };
-
-            interner.dec_ref_by(&children[0], dec_ref);
-
-            children[0]
-        };
-
-        #[cfg(feature = "debug_trace_ref_counts")]
-        println!(
-            "     new_node_id: {new_node_id:?} ref_count: {}",
-            interner.get_ref(&new_node_id)
-        );
-
-        let next_path = path & path_mask;
-        next_paths.push(next_path);
-        next_level_data[next_path >> 3] = new_node_id;
-
-        #[cfg(feature = "debug_trace_ref_counts")]
-        println!(
-            "     has_more_paths: {} target_depth: {target_depth}",
-            !paths.is_empty(),
-        );
-
-        if paths.is_empty() {
-            std::mem::swap(&mut current_level_data, &mut next_level_data);
-            std::mem::swap(&mut paths, &mut next_paths);
-            next_paths.clear();
-
-            #[cfg(feature = "debug_trace_ref_counts")]
-            println!("  paths: {paths:#?}");
-
-            target_depth -= 1;
-            if target_depth == 0 {
-                break 'main;
-            }
-        }
-    }
-
-    let final_node_id = current_level_data[paths[0] >> 3];
-
-    #[cfg(feature = "debug_trace_ref_counts")]
-    {
-        println!(" Phase 3 - Finalize");
-        println!("  new_root: {final_node_id:?}");
-        interner.dump_node(final_node_id, 0, "  ");
-    }
-
-    final_node_id
 }
 
-#[cfg(test)]
+/// Rebuild one edited subtree from its sorted, nonempty list of Morton leaf-parent
+/// indices. The base is borrowed. Each nonempty result owns one reference.
+/// Recursion visits only edited paths and is bounded by the tree's configured depth.
+fn apply_batch_groups<T: VoxelTrait>(
+    interner: &mut VoxInterner<T>,
+    base: BatchBase<T>,
+    batch: &Batch<T>,
+    levels: u8,
+    mut groups: &[usize],
+) -> BlockId {
+    let group = groups[0];
+    let (set, clear) = batch.masks()[group];
+    if levels == 1 {
+        if clear == u8::MAX {
+            return BlockId::EMPTY;
+        }
+        let values = &batch.values()[group];
+        if set == u8::MAX && values.iter().all(|value| *value == values[0]) {
+            #[cfg(feature = "memory_stats")]
+            interner.bump_collapsed_branches();
+            return batch_leaf(interner, values[0]);
+        }
+    }
+    let inherited = match base {
+        BatchBase::Stored(id) if id.is_branch() => {
+            interner.get_children(&id).map(BatchBase::Stored)
+        }
+        uniform => [uniform; MAX_CHILDREN],
+    };
+    let mut children = EMPTY_CHILD;
+    let mut mask = 0;
+    let mut types = 0;
+    for (i, child) in children.iter_mut().enumerate() {
+        let bit = 1 << i;
+        *child = if levels == 1 && (set | clear) & bit != 0 {
+            batch_leaf(interner, batch.values()[group][i])
+        } else if levels > 1 {
+            // Each octant is a contiguous run within this prefix.
+            let shift = 3 * (levels - 2);
+            let count = groups.partition_point(|index| ((index >> shift) & 7) <= i);
+            let (edits, rest) = groups.split_at(count);
+            groups = rest;
+            if edits.is_empty() {
+                inherited[i].retain(interner)
+            } else {
+                apply_batch_groups(interner, inherited[i], batch, levels - 1, edits)
+            }
+        } else {
+            inherited[i].retain(interner)
+        };
+        if !child.is_empty() {
+            mask |= bit;
+        }
+        if child.is_leaf() {
+            types |= bit;
+        }
+    }
+    if mask == 0 {
+        return BlockId::EMPTY;
+    }
+    if types == u8::MAX && children.iter().all(|id| *id == children[0]) {
+        #[cfg(feature = "memory_stats")]
+        interner.bump_collapsed_branches();
+        interner.dec_ref_by(&children[0], 7);
+        return children[0];
+    }
+    interner.get_or_create_branch(children, types, mask)
+}
+
+#[cfg(all(test, feature = "numeric_voxel_impls"))]
 mod tests {
     use rand::Rng;
 
     use crate::utils::common::child_index;
 
     use super::*;
+
+    /// Splitting two sibling leaves must clear both leaf bits and match the canonical batch root.
+    #[test]
+    fn direct_leaf_splits_preserve_child_types() {
+        let mut interner = VoxInterner::<u8>::with_memory_budget(16 * 1024);
+        let mut tree = VoxTree::new(MaxDepth::new(2));
+        let mut batched = VoxTree::new(MaxDepth::new(2));
+        tree.fill(&mut interner, 9);
+        let mut batch = batched.create_batch();
+        batch.just_fill(9);
+        for pos in [IVec3::ZERO, IVec3::new(2, 0, 0)] {
+            tree.set(&mut interner, pos, 3);
+            batch.just_set(pos, 3);
+        }
+        let root = tree.get_root_id();
+        assert_eq!(root.mask(), 0xff);
+        assert_eq!(root.types(), 0xfc);
+        assert!(batched.apply_batch(&mut interner, &batch));
+        assert_eq!(batched.get_root_id(), root);
+        tree.clear(&mut interner);
+        batched.clear(&mut interner);
+        assert!(interner.patterns_empty());
+    }
+
+    /// Installing borrowed roots retains exactly one tree reference, including on replay.
+    #[test]
+    fn replacing_borrowed_root_releases_previous_ownership() {
+        let mut interner = VoxInterner::<u8>::with_memory_budget(1024);
+        let mut tree = VoxTree::new(MaxDepth::new(1));
+        let first = interner.get_or_create_leaf(1);
+        let second = interner.get_or_create_leaf(2);
+        tree.set_root_id(&mut interner, first);
+        tree.set_root_id(&mut interner, first);
+        assert_eq!(interner.get_ref(&first), 2);
+        tree.set_root_id(&mut interner, second);
+        assert_eq!(interner.get_ref(&first), 1);
+        assert_eq!(interner.get_ref(&second), 2);
+        tree.set_root_id(&mut interner, BlockId::EMPTY);
+        assert_eq!(interner.get_ref(&second), 1);
+        assert_eq!(interner.get_ref(&BlockId::EMPTY), 0);
+        interner.dec_ref_recursive(&first);
+        interner.dec_ref_recursive(&second);
+        assert!(interner.patterns_empty());
+    }
 
     #[test]
     fn test_create() {

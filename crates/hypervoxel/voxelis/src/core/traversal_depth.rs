@@ -27,7 +27,10 @@ use crate::interner::MAX_ALLOWED_DEPTH;
 /// ```
 #[repr(transparent)]
 #[derive(Copy, Clone)]
-pub struct TraversalDepth(u16);
+pub struct TraversalDepth(
+    /// Current level in the high byte and inclusive traversal limit in the low byte.
+    u16,
+);
 
 impl TraversalDepth {
     /// Creates a new [`TraversalDepth`].
@@ -138,21 +141,25 @@ impl TraversalDepth {
 }
 
 impl std::fmt::Display for TraversalDepth {
+    /// Print the current level followed by the inclusive limit.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.current(), self.max())
     }
 }
 
 impl std::fmt::Debug for TraversalDepth {
+    /// Print the current level followed by the inclusive limit.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.current(), self.max())
     }
 }
 
+/// Packed-field validity, traversal steps and diagnostic formatting.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Recover both packed levels independently.
     #[test]
     fn test_new() {
         let depth = TraversalDepth::new(3, 6);
@@ -160,13 +167,14 @@ mod tests {
         assert_eq!(depth.max(), 6);
     }
 
+    /// Reject a maximum outside the tree representation.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Max depth exceeds allowed limit")]
     fn test_max_allowed_depth() {
         let _ = TraversalDepth::new(3, MAX_ALLOWED_DEPTH as u8);
     }
 
+    /// Advance one level while preserving the limit.
     #[test]
     fn test_increment() {
         let depth = TraversalDepth::new(3, 6);
@@ -175,6 +183,7 @@ mod tests {
         assert_eq!(incremented.max(), 6);
     }
 
+    /// Return to the parent without changing the limit.
     #[test]
     fn test_decrement() {
         let depth = TraversalDepth::new(3, 6);
@@ -183,6 +192,7 @@ mod tests {
         assert_eq!(decremented.max(), 6);
     }
 
+    /// Show the current level and its limit in both formatting modes.
     #[test]
     fn test_display_and_debug() {
         let depth = TraversalDepth::new(3, 6);
@@ -190,29 +200,30 @@ mod tests {
         assert_eq!(format!("{depth:?}"), "3/6");
     }
 
+    /// Reject a current level beyond the declared maximum.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Current depth cannot be greater than max depth")]
     fn test_new_current_greater_than_max() {
         let _ = TraversalDepth::new(10, 5);
     }
 
+    /// Reject a descent from the final level.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Current depth cannot be greater than max depth")]
     fn test_increment_overflow() {
         let depth = TraversalDepth::new(5, 5);
         let _ = depth.increment();
     }
 
+    /// Reject an ascent from the root.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Current depth cannot be less than zero")]
     fn test_decrement_underflow() {
         let depth = TraversalDepth::new(0, 5);
         let _ = depth.decrement();
     }
 
+    /// Reject an excluded maximum even when the current level matches.
     #[test]
     #[should_panic(expected = "Max depth exceeds allowed limit")]
     fn test_new_current_eq_max() {
@@ -221,6 +232,7 @@ mod tests {
         assert_eq!(depth.max(), 7);
     }
 
+    /// Represent the root of a single-cell tree.
     #[test]
     fn test_zero_zero_depth() {
         let depth = TraversalDepth::new(0, 0);
@@ -228,6 +240,7 @@ mod tests {
         assert_eq!(depth.max(), 0);
     }
 
+    /// Represent the final level of the deepest admitted tree.
     #[test]
     fn test_maximum_valid_depth() {
         let max = MAX_ALLOWED_DEPTH as u8 - 1;
@@ -236,6 +249,7 @@ mod tests {
         assert_eq!(depth.max(), max);
     }
 
+    /// Allow the final descent to a supported leaf level.
     #[test]
     fn test_increment_to_max() {
         let max = MAX_ALLOWED_DEPTH as u8 - 1;
@@ -244,6 +258,7 @@ mod tests {
         assert_eq!(inc.current(), max);
     }
 
+    /// Allow the final ascent to the root.
     #[test]
     fn test_decrement_to_zero() {
         let depth = TraversalDepth::new(1, 5);

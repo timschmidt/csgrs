@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis batched edits and sphere fixtures (2026-12-11)
+
+Create batches at the destination tree's depth. Out-of-frame local writes
+and mismatched batch depths panic before recording or applying an edit.
+A batch applies its uniform fill first and then the last patch at each site,
+including clears. Reapplying a batch with the same result returns `false`.
+Direct and batched edits both record a split leaf as a branch child. Packed
+root identifiers for affected edits can therefore differ from older runs.
+
+Use nonnegative radii for the integer lattice sphere fixture. Radius zero
+selects the center if it is in frame. Squared distances now cover the full
+signed 32-bit coordinate and radius domain for admitted radii.
+`utils::shapes` and the numeric tree benchmark require
+`numeric_voxel_impls`, which is enabled by default. Custom material stores
+can build with default features disabled.
+
 ## Hypervoxel triangle schedule totals (2026-12-11)
 
 Use `u128` for accumulated triangle predicate work, ray retries, and row

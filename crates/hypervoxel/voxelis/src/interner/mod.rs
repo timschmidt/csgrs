@@ -4,7 +4,7 @@
 //! equal leaves and branches, and recycles slots when reference counts reach
 //! zero. IDs are meaningful only with the interner that issued them.
 
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{HashMap, VecDeque, hash_map::Entry};
 
 use voxelis_memory::PoolAllocatorLite;
 
@@ -26,6 +26,7 @@ use hash::{
     compute_leaf_hash_for_value,
 };
 
+/// Eight child handles in octant order. Missing octants carry the empty sentinel.
 pub type Children = [BlockId; MAX_CHILDREN];
 
 /// Advances through a full-period probe sequence when two distinct node keys
@@ -50,7 +51,8 @@ pub struct VoxInterner<T> {
     capacity: usize,
     empty_branch_id: BlockId,
     empty_branch_hash: u64,
-    dec_ref_rec_stack: Vec<BlockId>,
+    /// Pending final-reference decrements in child insertion order.
+    release_queue: VecDeque<BlockId>,
     #[cfg(feature = "memory_stats")]
     stats: InternerStats,
 }
@@ -111,7 +113,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         *hashes.get_mut(empty_branch_index) = empty_branch_hash;
         branch_patterns.insert(empty_branch_hash, empty_branch_id);
 
-        let dec_ref_rec_stack = vec![BlockId::EMPTY; PREALLOCATED_STACK_SIZE];
+        let release_queue = VecDeque::with_capacity(PREALLOCATED_STACK_SIZE.min(nodes_capacity));
 
         let next_index = empty_branch_index + 1;
 
@@ -164,7 +166,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
             capacity: nodes_capacity,
             empty_branch_id,
             empty_branch_hash,
-            dec_ref_rec_stack,
+            release_queue,
             #[cfg(feature = "memory_stats")]
             stats,
         }
@@ -424,6 +426,9 @@ impl<T: VoxelTrait> VoxInterner<T> {
         }
     }
 
+    /// Release one owned nonempty root reference. When a node loses its last
+    /// reference, retire its outgoing edges and recycle its slot. The FIFO
+    /// work queue reuses processed entries and can grow with the pending frontier.
     pub fn dec_ref_recursive(&mut self, block_id: &BlockId) {
         debug_assert!(
             self.is_valid_block_id(block_id),
@@ -433,20 +438,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::dec_ref_recursive");
 
-        let stack_len = self.dec_ref_rec_stack.len();
-        assert!(stack_len > 0, "dec_ref_rec_stack must not be empty");
-
-        let stack_ptr = self.dec_ref_rec_stack.as_mut_ptr();
-
-        // SAFETY: the stack has at least one initialized element, and the raw
-        // pointer avoids holding a mutable Vec borrow while other `self`
-        // fields are accessed during traversal.
-        unsafe {
-            *stack_ptr.add(0) = *block_id;
-        }
-
-        let mut read_idx = 0;
-        let mut write_idx = 1;
+        self.release_queue.push_back(*block_id);
 
         #[cfg(feature = "debug_trace_ref_counts")]
         {
@@ -454,21 +446,13 @@ impl<T: VoxelTrait> VoxInterner<T> {
             self.dump_node(*block_id, 0, "  ");
         }
 
-        while read_idx < write_idx {
-            // SAFETY: entries below `write_idx` were initialized before the
-            // counter advanced, and every write is checked against `stack_len`.
-            let current_id = unsafe { *stack_ptr.add(read_idx) };
-            read_idx += 1;
-
+        while let Some(current_id) = self.release_queue.pop_front() {
             #[cfg(debug_assertions)]
             assert!(self.is_valid_block_id(&current_id));
 
             #[cfg(feature = "debug_trace_ref_counts")]
             {
-                println!(
-                    " {}/{write_idx}/{stack_len} Processing: {current_id:?}",
-                    read_idx - 1,
-                );
+                println!("Processing: {current_id:?}");
                 self.dump_node(current_id, 0, "  ");
             }
 
@@ -498,7 +482,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                         if *child_ref_count > 1 {
                             #[cfg(feature = "debug_trace_ref_counts")]
                             println!(
-                                "      handling child: {child:?} at {write_idx} ref_count: {} -> {} in place",
+                                "      handling child: {child:?} ref_count: {} -> {} in place",
                                 *child_ref_count,
                                 *child_ref_count - 1,
                             );
@@ -506,19 +490,9 @@ impl<T: VoxelTrait> VoxInterner<T> {
                         } else {
                             #[cfg(feature = "debug_trace_ref_counts")]
                             println!(
-                                "      adding child:   {child:?} at {write_idx} ref_count: {child_ref_count}",
+                                "      adding child:   {child:?} ref_count: {child_ref_count}",
                             );
-                            assert!(
-                                write_idx < stack_len,
-                                "dec_ref_rec_stack overflow: {write_idx}, length: {stack_len}"
-                            );
-                            // SAFETY: the preceding check places `write_idx`
-                            // within the initialized backing array. This entry
-                            // becomes readable only after `write_idx` advances.
-                            unsafe {
-                                *stack_ptr.add(write_idx) = *child;
-                            }
-                            write_idx += 1;
+                            self.release_queue.push_back(*child);
                         }
                     }
                 }
@@ -536,8 +510,8 @@ impl<T: VoxelTrait> VoxInterner<T> {
 
         #[cfg(feature = "debug_trace_ref_counts")]
         println!(
-            " ...done read_idx: {read_idx}, write_idx: {write_idx} capacity: {}",
-            self.dec_ref_rec_stack.capacity()
+            " ...done release queue capacity: {}",
+            self.release_queue.capacity()
         );
     }
 
@@ -1199,9 +1173,23 @@ impl<T: VoxelTrait> VoxInterner<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "numeric_voxel_impls"))]
 mod tests {
     use super::*;
+
+    /// A small initial release buffer must recycle all owned children and permit reuse.
+    #[test]
+    fn recursive_release_can_outgrow_initial_scratch() {
+        let mut interner = VoxInterner::<u8>::with_memory_budget(4096);
+        interner.release_queue = VecDeque::with_capacity(2);
+        for _ in 0..2 {
+            let children = std::array::from_fn(|i| interner.get_or_create_leaf(i as u8 + 1));
+            let root = interner.get_or_create_branch(children, 0xff, 0xff);
+            interner.dec_ref_recursive(&root);
+            assert!(interner.patterns_empty());
+            assert_eq!(interner.free_indices.len(), 9);
+        }
+    }
 
     #[test]
     fn colliding_leaf_fingerprints_preserve_identity_across_removal() {

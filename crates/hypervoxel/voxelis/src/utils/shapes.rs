@@ -1,7 +1,12 @@
+//! Integer-material fixtures for one local tree. Constructors start with an
+//! empty batch at full resolution. In-place generators overwrite selected
+//! cells and preserve edits elsewhere. Terrain and noise use sampled f32 values.
+
 use glam::{IVec3, Vec3};
 
 use crate::{Batch, Lod, spatial::VoxOpsConfig};
 
+/// Prepare the selected cube corners, optionally assigning distinct material IDs.
 pub fn generate_corners<T: VoxOpsConfig>(
     tree: &T,
     corners: [bool; 8],
@@ -77,6 +82,7 @@ pub fn generate_corners_batch(batch: &mut Batch<i32>, corners: [bool; 8], unique
     }
 }
 
+/// Prepare the in-frame lattice points within a closed Euclidean ball of nonnegative integer radius.
 pub fn generate_sphere<T: VoxOpsConfig>(
     tree: &T,
     center: IVec3,
@@ -93,14 +99,15 @@ pub fn generate_sphere<T: VoxOpsConfig>(
     batch
 }
 
+/// Write the supplied value at lattice points whose squared distance is at most the squared radius. A negative radius panics before editing.
 pub fn generate_sphere_batch(batch: &mut Batch<i32>, center: IVec3, radius: i32, value: i32) {
-    debug_assert!(radius > 0);
+    assert!(radius >= 0, "negative sphere radius");
 
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_sphere_batch");
 
     let (cx, cy, cz) = (center.x, center.y, center.z);
-    let radius_squared = radius * radius;
+    let radius_squared = i128::from(radius).pow(2);
 
     let voxels_per_axis = batch.voxels_per_axis(Lod::new(0)) as i32;
 
@@ -111,9 +118,9 @@ pub fn generate_sphere_batch(batch: &mut Batch<i32>, center: IVec3, radius: i32,
         for z in 0..voxels_per_axis {
             position.z = z;
             for x in 0..voxels_per_axis {
-                let dx = x - cx;
-                let dy = y - cy;
-                let dz = z - cz;
+                let dx = i128::from(x) - i128::from(cx);
+                let dy = i128::from(y) - i128::from(cy);
+                let dz = i128::from(z) - i128::from(cz);
 
                 let distance_squared = dx * dx + dy * dy + dz * dz;
 
@@ -126,6 +133,7 @@ pub fn generate_sphere_batch(batch: &mut Batch<i32>, center: IVec3, radius: i32,
     }
 }
 
+/// Prepare material one on the even parity class of the local grid.
 pub fn generate_checkerboard<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_checkerboard");
@@ -139,6 +147,7 @@ pub fn generate_checkerboard<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     batch
 }
 
+/// Write material one where the sum of the three coordinates is even.
 pub fn generate_checkerboard_batch(batch: &mut Batch<i32>) {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_checkerboard_batch");
@@ -157,6 +166,7 @@ pub fn generate_checkerboard_batch(batch: &mut Batch<i32>) {
     }
 }
 
+/// Prepare a Cartesian lattice with four-cell spacing starting at the origin.
 pub fn generate_sparse_fill<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_sparse_fill");
@@ -170,6 +180,7 @@ pub fn generate_sparse_fill<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     batch
 }
 
+/// Write material one at coordinates divisible by four on all axes.
 pub fn generate_sparse_fill_batch(batch: &mut Batch<i32>) {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_sparse_fill_batch");
@@ -186,6 +197,7 @@ pub fn generate_sparse_fill_batch(batch: &mut Batch<i32>) {
     }
 }
 
+/// Prepare a one-cell shell on the six faces of the tree cube.
 pub fn generate_hollow_cube<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_hollow_cube");
@@ -199,6 +211,7 @@ pub fn generate_hollow_cube<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     batch
 }
 
+/// Write material one wherever at least one coordinate is zero or the final index.
 pub fn generate_hollow_cube_batch(batch: &mut Batch<i32>) {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_hollow_cube_batch");
@@ -223,6 +236,7 @@ pub fn generate_hollow_cube_batch(batch: &mut Batch<i32>) {
     }
 }
 
+/// Prepare the main lattice diagonal with material one.
 pub fn generate_diagonal<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_diagonal");
@@ -236,6 +250,7 @@ pub fn generate_diagonal<T: VoxOpsConfig>(tree: &T) -> Batch<i32> {
     batch
 }
 
+/// Write material one where all three local coordinates coincide.
 pub fn generate_diagonal_batch(batch: &mut Batch<i32>) {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("generate_diagonal_batch");
@@ -254,6 +269,7 @@ pub fn generate_diagonal_batch(batch: &mut Batch<i32>) {
     }
 }
 
+/// Prepare columns or top sites from sampled horizontal OpenSimplex2 noise.
 pub fn generate_terrain<T: VoxOpsConfig>(
     tree: &T,
     voxel_size: f32,
@@ -271,6 +287,7 @@ pub fn generate_terrain<T: VoxOpsConfig>(
     batch
 }
 
+/// Sample the scaled, offset x/z plane and remap noise to a height modulo the grid side. Write material one at the top or from zero through the top.
 pub fn generate_terrain_batch(
     batch: &mut Batch<i32>,
     voxel_size: f32,
@@ -312,6 +329,7 @@ pub fn generate_terrain_batch(
     }
 }
 
+/// Use the same wrapped noise height as the single-material terrain. Filled columns have up to three top sites of material one, two of material two and material three below.
 pub fn generate_terrain_batch_3_mats(
     batch: &mut Batch<i32>,
     voxel_size: f32,
@@ -360,6 +378,7 @@ pub fn generate_terrain_batch_3_mats(
     }
 }
 
+/// Prepare material one at sites meeting the normalized OpenSimplex2 threshold.
 pub fn generate_perlin_3d<T: VoxOpsConfig>(
     tree: &T,
     voxel_size: f32,
@@ -379,6 +398,7 @@ pub fn generate_perlin_3d<T: VoxOpsConfig>(
     batch
 }
 
+/// Sample OpenSimplex2 at scaled, offset 3D coordinates. Include sites whose noise, mapped by (n+1)/2, meets or exceeds the threshold.
 pub fn generate_perlin_3d_batch(
     batch: &mut Batch<i32>,
     voxel_size: f32,
@@ -406,6 +426,54 @@ pub fn generate_perlin_3d_batch(
                 let noise_value = (noise_value + 1.0) / 2.0;
                 if noise_value >= threshold {
                     batch.just_set(IVec3::new(x, y, z), 1);
+                }
+            }
+        }
+    }
+}
+
+/// Check lattice-ball inclusion at integer range limits and at a point radius.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        MaxDepth, VoxInterner,
+        spatial::{VoxOpsBatch, VoxOpsRead, VoxTree},
+    };
+
+    /// A ball tangent to x=0 selects only the origin on that plane and the whole next plane.
+    #[test]
+    fn sphere_uses_wide_squared_distances() {
+        let mut interner = VoxInterner::with_memory_budget(4096);
+        let mut tree = VoxTree::new(MaxDepth::new(1));
+        let batch = generate_sphere(&tree, IVec3::new(i32::MAX, 0, 0), i32::MAX, 1);
+        assert!(tree.apply_batch(&mut interner, &batch));
+        for x in 0..2 {
+            for y in 0..2 {
+                for z in 0..2 {
+                    assert_eq!(
+                        tree.get(&interner, IVec3::new(x, y, z)),
+                        (x == 1 || y + z == 0).then_some(1)
+                    );
+                }
+            }
+        }
+        let distant = generate_sphere(&tree, IVec3::splat(i32::MIN), i32::MAX, 1);
+        assert!(!distant.has_patches());
+    }
+
+    /// A zero-radius lattice ball includes exactly its in-frame center.
+    #[test]
+    fn point_sphere_selects_one_lattice_site() {
+        let mut interner = VoxInterner::with_memory_budget(4096);
+        let mut tree = VoxTree::new(MaxDepth::new(1));
+        let batch = generate_sphere(&tree, IVec3::Y, 0, 3);
+        assert!(tree.apply_batch(&mut interner, &batch));
+        for x in 0..2 {
+            for y in 0..2 {
+                for z in 0..2 {
+                    let pos = IVec3::new(x, y, z);
+                    assert_eq!(tree.get(&interner, pos), (pos == IVec3::Y).then_some(3));
                 }
             }
         }

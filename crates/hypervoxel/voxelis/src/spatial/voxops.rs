@@ -1,3 +1,5 @@
+//! Operations used by trees, buffered edits and world-space chunk containers.
+
 use glam::{IVec2, IVec3, UVec3, Vec2, Vec3};
 
 use crate::{
@@ -30,7 +32,8 @@ pub trait VoxOpsBatch<T: VoxelTrait> {
     /// Creates a new batch for voxel operations.
     fn create_batch(&self) -> Batch<T>;
 
-    /// Applies a batch of voxel operations.
+    /// Apply the uniform fill, then the last edit at each addressed voxel.
+    /// A tree reports whether its root changed and requires a matching batch depth.
     fn apply_batch(&mut self, interner: &mut VoxInterner<T>, batch: &Batch<T>) -> bool;
 }
 

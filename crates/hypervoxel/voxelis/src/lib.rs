@@ -1,7 +1,8 @@
 //! Sparse voxel octree/DAG storage, editing, and meshing.
 //!
 //! Start with [`spatial::VoxTree`] for one fixed-depth volume or
-//! [`world::VoxModel`] for a chunked model. Shared nodes are owned by
+//! [`world::VoxChunk`] for a positioned chunk. The `vtm` feature also
+//! supplies `world::VoxModel` for chunked model interchange. Shared nodes are owned by
 //! [`VoxInterner`], and operations are exposed through the traits in
 //! [`spatial`].
 

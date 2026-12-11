@@ -16,19 +16,25 @@ use super::Lod;
 /// ```
 #[repr(transparent)]
 #[derive(Copy, Clone)]
-pub struct MaxDepth(u8);
+pub struct MaxDepth(
+    /// Level of the finest voxel, currently zero through six.
+    u8,
+);
 
 impl From<MaxDepth> for u8 {
     #[inline]
+    /// Recover the admitted level.
     fn from(id: MaxDepth) -> u8 {
         id.0
     }
 }
 
 impl TryFrom<u8> for MaxDepth {
+    /// Static diagnostic for an unsupported level count.
     type Error = &'static str;
 
     #[inline]
+    /// Admit zero through six and return an error for larger values.
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         if value < MAX_ALLOWED_DEPTH as u8 {
             Ok(Self(value))
@@ -114,34 +120,39 @@ impl MaxDepth {
 }
 
 impl std::fmt::Display for MaxDepth {
+    /// Print the finest level in decimal.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.max())
     }
 }
 
 impl std::fmt::Debug for MaxDepth {
+    /// Print the finest level in decimal.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.max())
     }
 }
 
+/// Bounds, conversions and saturating coarsening of a fixed tree depth.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Preserve a legal six-level tree depth.
     #[test]
     fn test_new() {
         let depth = MaxDepth::new(6);
         assert_eq!(depth.max(), 6);
     }
 
+    /// Enforce the exclusive implementation limit.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Max depth exceeds allowed limit")]
     fn test_max_allowed_depth() {
         let _ = MaxDepth::new(MAX_ALLOWED_DEPTH as u8);
     }
 
+    /// Render the validated number of levels in both formatting modes.
     #[test]
     fn test_display_and_debug() {
         let depth = MaxDepth::new(6);
@@ -149,18 +160,21 @@ mod tests {
         assert_eq!(format!("{depth:?}"), "6");
     }
 
+    /// Reject construction at the exclusive upper bound.
     #[test]
     #[should_panic(expected = "Max depth exceeds allowed limit")]
     fn test_new_current_eq_max() {
         let _ = MaxDepth::new(MAX_ALLOWED_DEPTH as u8);
     }
 
+    /// Admit a single-cell root.
     #[test]
     fn test_zero_zero_depth() {
         let depth = MaxDepth::new(0);
         assert_eq!(depth.max(), 0);
     }
 
+    /// Admit the deepest supported level.
     #[test]
     fn test_maximum_valid_depth() {
         let max = MAX_ALLOWED_DEPTH as u8 - 1;
@@ -168,6 +182,7 @@ mod tests {
         assert_eq!(depth.max(), max);
     }
 
+    /// Preserve an admitted byte through fallible conversion.
     #[test]
     fn test_try_from_ok() {
         let val: u8 = 5;
@@ -176,6 +191,7 @@ mod tests {
         assert_eq!(depth.unwrap().max(), 5);
     }
 
+    /// Return the validation error at the excluded limit.
     #[test]
     fn test_try_from_err() {
         let val: u8 = MAX_ALLOWED_DEPTH as u8;
@@ -183,6 +199,7 @@ mod tests {
         assert!(depth.is_err());
     }
 
+    /// Subtract an in-range coarsening offset.
     #[test]
     fn test_for_lod() {
         let max_depth = MaxDepth::new(6);
@@ -191,6 +208,7 @@ mod tests {
         assert_eq!(reduced.max(), 4);
     }
 
+    /// Map an oversized coarsening offset to the single root.
     #[test]
     fn test_for_lod_saturate() {
         let max_depth = MaxDepth::new(2);

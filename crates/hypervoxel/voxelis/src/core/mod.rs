@@ -1,3 +1,5 @@
+//! Shared voxel values, packed node handles, depth selectors and buffered edits.
+
 mod batch;
 mod block_id;
 mod lod;

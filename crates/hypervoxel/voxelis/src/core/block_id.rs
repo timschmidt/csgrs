@@ -2,11 +2,17 @@
 
 // Packed-field offsets and masks. The layout is part of serialized node IDs,
 // so changes require an explicit compatibility migration.
+/// Bit position of the node-kind flag.
 const LEAF_SHIFT: u64 = 63;
+/// Lowest bit of the child-kind byte.
 const TYPES_SHIFT: u32 = 55;
+/// Lowest bit of the child-presence byte.
 const MASK_SHIFT: u32 = 47;
+/// Lowest bit of the slot-generation field.
 const GENERATION_SHIFT: u32 = 32;
+/// Fifteen bits selected after shifting out the slot.
 const GENERATION_MASK: u64 = 0x7FFF;
+/// Low word identifying the storage slot.
 const INDEX_MASK: u64 = 0xFFFF_FFFF;
 
 /// Packed identity and branch metadata for a node owned by [`crate::VoxInterner`].
@@ -21,11 +27,10 @@ const INDEX_MASK: u64 = 0xFFFF_FFFF;
 ///
 /// The top bit distinguishes leaves from branches. For a branch, `types` marks
 /// leaf children and `mask` marks present children. The generation detects a
-/// stale index after the interner recycles its storage slot.
-///
-/// A value being different from [`Self::INVALID`] does not prove that it is
-/// live in a particular interner; use the interner's validity checks when
-/// validating externally retained IDs.
+/// stale index until the finite generation counter wraps. Slot and generation
+/// are local to the interner. Callers retain a live reference when a handle
+/// must survive other edits. Raw decoding performs no validation of the slot,
+/// generation, node kind or child masks.
 ///
 /// ```
 /// use voxelis::BlockId;
@@ -37,10 +42,14 @@ const INDEX_MASK: u64 = 0xFFFF_FFFF;
 /// ```
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BlockId(u64);
+pub struct BlockId(
+    /// Complete bit pattern, including the two sentinel encodings.
+    u64,
+);
 
 impl From<BlockId> for u64 {
     #[inline]
+    /// Preserve the complete packed word.
     fn from(id: BlockId) -> u64 {
         id.0
     }
@@ -48,12 +57,14 @@ impl From<BlockId> for u64 {
 
 impl From<u64> for BlockId {
     #[inline]
+    /// Accept any bit pattern, including reserved values.
     fn from(raw: u64) -> Self {
         Self(raw)
     }
 }
 
 impl Default for BlockId {
+    /// Initialize an unassigned handle to the invalid sentinel.
     fn default() -> Self {
         Self::INVALID
     }
@@ -359,6 +370,7 @@ impl BlockId {
 }
 
 impl std::fmt::Display for BlockId {
+    /// Render sentinels by name and occupied handles by their packed fields.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.is_invalid() {
             write!(f, "Id(INVALID)")
@@ -385,6 +397,7 @@ impl std::fmt::Display for BlockId {
 }
 
 impl std::fmt::Debug for BlockId {
+    /// Render sentinels by name and occupied handles by their packed fields.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.is_invalid() {
             write!(f, "Id(INVALID)")
@@ -410,16 +423,19 @@ impl std::fmt::Debug for BlockId {
     }
 }
 
+/// Packed fields, sentinels and the constructor and accessor preconditions.
 #[cfg(test)]
 mod tests {
     use crate::BlockId;
 
+    /// Recognize the all-ones sentinel through both validity predicates.
     #[test]
     fn test_invalid() {
         assert!(BlockId::INVALID.is_invalid());
         assert!(!BlockId::INVALID.is_valid());
     }
 
+    /// Decode all fields of the zero-valued empty branch.
     #[test]
     fn test_empty() {
         let id = BlockId::EMPTY;
@@ -433,6 +449,7 @@ mod tests {
         assert!(!id.is_invalid());
     }
 
+    /// Round-trip a leaf slot and generation.
     #[test]
     fn test_leaf() {
         let id = BlockId::new_leaf(123, 456);
@@ -442,6 +459,7 @@ mod tests {
         assert!(id.is_valid());
     }
 
+    /// Round-trip independent presence and type bits on a branch.
     #[test]
     fn test_branch() {
         let id = BlockId::new_branch(123, 456, 0xAB, 0xCD);
@@ -453,6 +471,7 @@ mod tests {
         assert!(id.is_valid());
     }
 
+    /// Check the largest admitted fields remain distinct from the invalid sentinel.
     #[test]
     fn test_max_values() {
         let id = BlockId::new_extended(
@@ -471,6 +490,7 @@ mod tests {
         );
     }
 
+    /// Preserve every packed bit through integer conversion.
     #[test]
     fn test_raw_roundtrip() {
         let branch = BlockId::new_branch(123, 456, 0xAA, 0x55);
@@ -479,6 +499,7 @@ mod tests {
         assert_eq!(BlockId::from_raw(raw), branch);
     }
 
+    /// Check sentinel spellings and matching display and debug forms for nodes.
     #[test]
     fn test_display_debug_variants() {
         let invalid = BlockId::INVALID;
@@ -498,45 +519,46 @@ mod tests {
         assert!(branch.is_branch());
     }
 
+    /// Reject the first generation outside the constructor domain.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Generation overflow")]
     fn test_generation_overflow() {
         let _ = BlockId::new_leaf(0, BlockId::MAX_GENERATION + 1);
     }
 
+    /// Require a branch for the type mask.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Cannot get types from a leaf node")]
     fn test_types_on_leaf_panic() {
         let leaf = BlockId::new_leaf(0, 0);
         let _ = leaf.types();
     }
 
+    /// Require a branch for the presence mask.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Cannot get mask from a leaf node")]
     fn test_mask_on_leaf_panic() {
         let leaf = BlockId::new_leaf(0, 0);
         let _ = leaf.mask();
     }
 
+    /// Reject child queries on leaves.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Cannot check child on a leaf node")]
     fn test_has_child_on_leaf_panic() {
         let leaf = BlockId::new_leaf(0, 0);
         let _ = leaf.has_child(0);
     }
 
+    /// Reject octant eight before shifting.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "Child index out of bounds (0-7)")]
     fn test_has_child_index_out_of_bounds() {
         let branch = BlockId::new_branch(0, 0, 0xFF, 0xFF);
         let _ = branch.has_child(8);
     }
 
+    /// Read alternating presence bits at their exact octant positions.
     #[test]
     fn test_has_child_logic() {
         let branch = BlockId::new_branch(0, 0, 0, 0b1010_1010);

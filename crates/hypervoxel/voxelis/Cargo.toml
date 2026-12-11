@@ -21,7 +21,7 @@ rust-version = "1.88"
 
 [features]
 default = ["numeric_voxel_impls"]
-numeric_voxel_impls = []
+numeric_voxel_impls = ["dep:fastnoise-lite"]
 vtm = ["dep:bitflags", "dep:byteorder", "dep:md-5", "dep:zstd"]
 memory_stats = []
 debug_trace_ref_counts = []
@@ -30,7 +30,7 @@ tracy = ["dep:tracy-client"]
 
 [dependencies]
 voxelis-memory = { version = "25.5.0", path = "../voxelis-memory" }
-fastnoise-lite.workspace = true
+fastnoise-lite = { workspace = true, optional = true }
 glam.workspace = true
 parking_lot.workspace = true
 rayon.workspace = true
@@ -48,4 +48,5 @@ rand.workspace = true
 
 [[bench]]
 name = "voxtree_bench"
+required-features = ["numeric_voxel_impls"]
 harness = false

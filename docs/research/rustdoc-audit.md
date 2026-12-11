@@ -48787,6 +48787,87 @@ executed on native and WASI. Private JSON for the scheduler and error module con
 There are 43 derived members without local prose. The repository inventory
 has 1,486 of 3,060 tracked Rust files without an exact ledger reference.
 
+### Voxelis core values, buffered edits and root ownership
+
+Reviewed the core module and its six source files, the shape generators and
+the interner constants. Traced their direct tree, batch, chunk, meshing and
+byte-stream consumers. P2, P6 and P37 apply to preservation of the discrete
+material field, explicit input domains and claims about these fixtures.
+
+- `crates/hypervoxel/voxelis/src/core/mod.rs` re-exports the voxel traits,
+  edit buffer and scalar handles. In
+  `crates/hypervoxel/voxelis/src/core/block_id.rs`, the low word selects a
+  slot and the next 15 bits store its recyclable generation. Child-kind and
+  presence bits are separate. Raw construction preserves every bit, including
+  sentinels. The kind and generation assertions also run in optimized builds.
+  `crates/hypervoxel/voxelis/src/interner/consts.rs` supplies arity, depth
+  limit, hash domains, empty children and release queue reservation.
+- `crates/hypervoxel/voxelis/src/core/lod.rs` preserves every byte as an
+  offset. `crates/hypervoxel/voxelis/src/core/max_depth.rs` admits levels
+  zero through six and saturates coarsening at the root.
+  `crates/hypervoxel/voxelis/src/core/traversal_depth.rs` additionally checks
+  the current level against that inclusive maximum on construction and steps.
+  Checked both bytes, formatters and boundary fixtures.
+- `crates/hypervoxel/voxelis/src/core/voxel.rs` owns fixed-width byte I/O,
+  integer implementations and the default branch representative. Ties in
+  frequency favor material over empty and then the earliest occurrence.
+  Nine distinct inputs previously indexed beyond the eight-slot array.
+  A map handles larger distinct sets. Regressions check ties, winner changes,
+  empty input, signed endian bytes, short input and insufficient output.
+- `crates/hypervoxel/voxelis/src/core/batch.rs` holds one fill and two
+  disjoint masks per leaf parent. A later patch replaces the earlier patch
+  at that address. The former debug-only bounds check let an out-of-frame
+  address alias the origin. Checked both assertion configurations.
+  `crates/hypervoxel/voxelis/src/spatial/voxops.rs` describes batch application.
+  In `crates/hypervoxel/voxelis/src/spatial/voxtree.rs` a clear was skipped,
+  a depth-zero patch underflowed, and a mismatched-depth batch could replace a
+  root. The traversal now groups edited leaf parents by Morton prefix and
+  rebuilds their ancestors. The uniform fill is materialized only where it
+  survives. A store holding only the sentinel accepts a fully cleared result.
+  A dense oracle verifies four rounds on a shared tree and its prior snapshot.
+  Direct writes previously retained a stale leaf bit after a split. Two
+  consecutive splits now give the expected 0xfc type byte and the same
+  interned root as the batch. Installing a borrowed root now retains exactly
+  one tree reference on replacement or replay.
+- In `crates/hypervoxel/voxelis/src/interner/mod.rs` the recursive-release
+  work list previously counted every retired node against a fixed array.
+  A two-entry initial buffer reproduces failure with eight distinct leaves.
+  The FIFO now reuses space as nodes retire and can grow with pending work.
+  Replayed two depth-five batches with all 32,768 distinct materials,
+  assigning material `1 + x + 32*y + 1024*z`. Checked every address and
+  recovered an empty pattern store after each release. General admission of
+  externally supplied handles and exhaustion of the node pool are outside
+  this ownership witness.
+- `crates/hypervoxel/voxelis/src/utils/shapes.rs` supplies integer lattice
+  masks, sampled height columns and thresholded OpenSimplex2, including the
+  historically named Perlin functions. The sphere fixture now checks squared
+  distance in i128. Tests include an i32::MAX tangent plane, an i32::MIN
+  center and a point ball. Reviewed the feature boundary in
+  `crates/hypervoxel/voxelis/src/utils/mod.rs`,
+  `crates/hypervoxel/voxelis/src/lib.rs` and the crate manifest.
+  The previous no-default build required an unavailable i32 voxel impl and
+  its crate-level link referred to a VTM-only type. The custom material in
+  `crates/hypervoxel/voxelis/tests/custom_material.rs` exercises downstream
+  byte conversion, sparse edits, replay and cleanup without primitive impls.
+
+Passed 119 native tests with VTM and memory statistics, 72 without default
+features, 88 library tests with Voxelis debug assertions disabled and
+49 selected core tests with all features. The custom material also passed
+with VTM alone. All five downstream Hypervoxel legacy adapter tests passed.
+WASI Preview 1 library checks passed with and without default features.
+A fresh 32-bit guest checked all 585 lattice sites across depths zero
+through three, batch replay, clear and cleanup, and a ten-material mode.
+All-target Voxelis Clippy, crate formatting and all 18 audit-tool tests passed.
+Cargo emitted existing workspace/package manifest warnings. The inventory
+now finds 1,472 of 3,061 Rust paths without exact ledger references.
+Private HTML built with Rustdoc warnings denied in the minimal and all-feature
+configurations. All-feature private JSON for core, interner constants, the
+shape generators and the tree contained prose on all 133 named declarations
+and all 81 manually implemented trait members. All seven re-exports resolve
+to documented targets. Eleven derived members lack local prose.
+Review of the rest of the spatial traits, interner and tree test corpus is
+still partial.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
