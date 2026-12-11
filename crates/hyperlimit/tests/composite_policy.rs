@@ -252,3 +252,63 @@ fn original_unit_circle_inputs_now_produce_certified_composite_reports() {
         ));
     }
 }
+
+/// Keep the receipt of the endpoint equality that reduces either spatial segment to a point.
+#[test]
+fn collapsed_segment_keeps_its_qualified_equality_in_either_operand_order() {
+    use hyperlimit::{Escalation, Segment3Intersection, classify_segment3_intersection};
+
+    let left = point(-1, 0, Real::zero());
+    let right = point(1, 0, Real::zero());
+    for (y, relation) in [
+        (0, Segment3Intersection::EndpointTouch),
+        (1, Segment3Intersection::CoplanarDisjoint),
+    ] {
+        let point_a = point(0, y, Real::zero());
+        let point_b = point(0, y, terminal_zero());
+        for (a, b, c, d) in [
+            (&point_a, &point_b, &left, &right),
+            (&left, &right, &point_a, &point_b),
+        ] {
+            let classify = |policy| classify_segment3_intersection(a, b, c, d, policy);
+            assert!(matches!(
+                classify(PredicatePolicy::STRICT),
+                PredicateOutcome::Unknown { .. }
+            ));
+            let expected =
+                PredicateOutcome::decided(relation, Certainty::Approximate, Escalation::Refined);
+            assert_eq!(classify(PredicatePolicy::APPROXIMATE_512), expected);
+            let cases = [(a.clone(), b.clone(), c.clone(), d.clone())];
+            assert_eq!(
+                hyperlimit::classify_segment3_intersection_batch(
+                    &cases,
+                    PredicatePolicy::APPROXIMATE_512
+                ),
+                [expected]
+            );
+            #[cfg(feature = "parallel")]
+            assert_eq!(
+                hyperlimit::classify_segment3_intersection_batch_parallel(
+                    &cases,
+                    PredicatePolicy::APPROXIMATE_512
+                ),
+                [expected]
+            );
+            assert!(matches!(
+                classify(PredicatePolicy::STRICT),
+                PredicateOutcome::Unknown { .. }
+            ));
+        }
+        let recognized = point(0, y, original_unit_circle_zero());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            assert!(matches!(
+                classify_segment3_intersection(&point_a, &recognized, &left, &right, policy),
+                PredicateOutcome::Decided {
+                    value,
+                    certainty: Certainty::Exact | Certainty::Filtered,
+                    ..
+                } if value == relation
+            ));
+        }
+    }
+}

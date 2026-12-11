@@ -50532,6 +50532,45 @@ separate prose. The repository-wide strict pedantic zizmor scan reported
 no findings in offline mode. There are 1,308 of 3,149 Rust paths without an
 exact ledger reference.
 
+### Hyperlimit spatial segment collapse and its differential oracle (2026-12-11)
+
+Revisited the receipt gap identified in the November review of
+`crates/hyperlimit/src/predicates/segment.rs` (P8, P9, P35). On
+`36aeeb57e`, reducing a segment to an interior point of another segment
+using an approximate endpoint equality produced an `EndpointTouch` with
+`Exact/Exact`. The delegated point-membership test used exact coordinates,
+but the choice to make that test depended on the earlier equality.
+The classifier now joins the membership receipt with the two endpoint-pair
+comparisons. An unresolved membership test retains its reason and stage.
+
+In `crates/hyperlimit/tests/composite_policy.rs` the differing endpoint
+coordinate is the exact angle-addition residual for sin(e + 1). Strict
+classification is unresolved before and after the approximate call. The
+qualified call returns the expected touch or disjoint relation with
+`Approximate/Refined`, in both operand orders. Sequential and parallel
+batches carry the same receipts. A recognized squared-sine/cosine identity
+gives certified collapse under both policies.
+
+Reviewed `crates/comparisons/tests/geometry_3d.rs` against the native
+adapter. It compares discrete spatial relations on integer sites, and finite
+binary64 views of distances and the signed tetrahedral determinant. Plane
+queries now use the authored integer coordinates on both sides. Boolean
+comparisons require native status 0 or 1 and segment intersection dimensions
+must equal the expected integer. Previously, injecting the adapter’s −2
+exception code into the transverse-line parallelism check passed as false.
+The updated test rejected −2 against the expected 0 in the same experiment.
+Strict orientation and projection order must also succeed before the test
+uses them to classify skew lines or select a segment endpoint.
+
+The serialized native suite passed all seven enabled tests, including the
+256-case orientation property. Running the four ignored cases separately
+reproduced the existing exactCorelib plane and triangle failures. All 85
+oracle source and header hashes matched the comparison import inventory at
+external revision `e9b4e4af404e657d74741d0e1e6fb18ab19e0838`. Focused
+Clippy and private Hyperlimit library documentation passed. Private Rustdoc
+JSON with test functions retained had prose on all 23 named records in
+the native fixture source and all 11 in the composite-policy test source.
+
 ## Next work
 
 Check the Hyperlimit and Hyperlattice allocation profilers for the same

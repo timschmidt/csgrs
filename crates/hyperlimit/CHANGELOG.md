@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Spatial segment intersection now includes endpoint-equality decisions in
+  the receipt when one segment collapses to a point. Previously an exact
+  point-membership test could hide an approximate collapse decision.
+
 - Carry each axis comparison's certainty and stage into AABB-sphere
   intersection outcomes. An approximate axis selection was previously dropped,
   so a downstream SDF cell report could claim exact evidence.

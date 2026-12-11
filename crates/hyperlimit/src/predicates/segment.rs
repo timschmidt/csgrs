@@ -3,9 +3,9 @@
 //! Orientation, cross-product, and scalar interval decisions follow the selected
 //! policy; exact coordinate storage does not make every decision exact. Retained
 //! orientation/fact entrypoints require matching current sources and do not
-//! independently validate that association. Most classifiers accumulate local
-//! receipts, with the one-collapsed-spatial-segment delegation exception documented
-//! below. Line construction instead returns an Option and drops decision metadata.
+//! independently validate that association. Spatial intersection receipts include
+//! the endpoint comparisons used to reduce a segment to a point. Supporting-line
+//! construction returns an Option and drops decision metadata.
 //! Geometry storage, rings, and sweep state remain in consuming crates.
 
 use crate::classify::{PointSegmentLocation, Segment3Intersection, SegmentIntersection};
@@ -481,10 +481,10 @@ pub fn construct_line_intersection_point_with_policy(
 /// `u = ((c-a)x(b-a))_k / ((b-a)x(d-c))_k`. Parameter membership in `[0, 1]` is
 /// compared without division. Parallel collinear segments use endpoint incidence.
 ///
-/// Most branches accumulate consumed receipts and propagate Unknown. The
-/// one-collapsed-segment branches return a fresh point-classifier outcome without
-/// combining the preceding collapse-test trace; their receipt omits that earlier
-/// qualification. Classification constructs no intersection point or overlap arc.
+/// Decided branches retain the weakest certainty and highest-ranked stage from
+/// all consumed decisions, including endpoint equality when one segment collapses
+/// to a point. An unresolved comparison propagates its own reason and stage.
+/// The result describes the relation between the segments.
 pub fn classify_segment3_intersection_with_policy(
     a: &Point3,
     b: &Point3,
@@ -519,14 +519,16 @@ pub fn classify_segment3_intersection_with_policy(
         };
     }
     if first_degenerate {
-        return point_segment3_intersection_from_classifier(classify_point_segment3_with_policy(
-            c, d, a, policy,
-        ));
+        return point_segment3_intersection_from_classifier(
+            classify_point_segment3_with_policy(c, d, a, policy),
+            trace,
+        );
     }
     if second_degenerate {
-        return point_segment3_intersection_from_classifier(classify_point_segment3_with_policy(
-            a, b, c, policy,
-        ));
+        return point_segment3_intersection_from_classifier(
+            classify_point_segment3_with_policy(a, b, c, policy),
+            trace,
+        );
     }
 
     let ab = vector3_between(a, b);
@@ -837,25 +839,23 @@ fn point_segment_intersection_from_classifier(
     }
 }
 
-/// Map point membership to EndpointTouch or CoplanarDisjoint, forwarding only the supplied outcome metadata.
+/// Map point membership to the spatial relation, including the endpoint-equality decisions
+/// that selected this branch. An unresolved membership test retains its own reason and stage.
 fn point_segment3_intersection_from_classifier(
     outcome: PredicateOutcome<PointSegmentLocation>,
+    mut trace: DecisionTrace,
 ) -> PredicateOutcome<Segment3Intersection> {
-    match outcome {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(
-            if value.is_on_segment() {
+    match decided(outcome, &mut trace) {
+        Ok(location) => PredicateOutcome::decided(
+            if location.is_on_segment() {
                 Segment3Intersection::EndpointTouch
             } else {
                 Segment3Intersection::CoplanarDisjoint
             },
-            certainty,
-            stage,
+            trace.certainty,
+            trace.stage,
         ),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
+        Err(unknown) => unknown.into_outcome(),
     }
 }
 
@@ -2291,10 +2291,10 @@ mod tests {
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            point_segment3_intersection_from_classifier(PredicateOutcome::unknown(
-                RefinementNeed::RealRefinement,
-                Escalation::Undecided,
-            )),
+            point_segment3_intersection_from_classifier(
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided),
+                DecisionTrace::default()
+            ),
             PredicateOutcome::Unknown { .. }
         ));
 
@@ -2308,11 +2308,14 @@ mod tests {
             Some(SegmentIntersection::Disjoint)
         );
         assert_eq!(
-            point_segment3_intersection_from_classifier(PredicateOutcome::decided(
-                PointSegmentLocation::CollinearOutside,
-                Certainty::Exact,
-                Escalation::Exact,
-            ))
+            point_segment3_intersection_from_classifier(
+                PredicateOutcome::decided(
+                    PointSegmentLocation::CollinearOutside,
+                    Certainty::Exact,
+                    Escalation::Exact,
+                ),
+                DecisionTrace::default()
+            )
             .value(),
             Some(Segment3Intersection::CoplanarDisjoint)
         );

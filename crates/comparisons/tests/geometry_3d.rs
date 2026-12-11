@@ -1,3 +1,8 @@
+//! Compare spatial predicates on small integer fixtures with the external exactCorelib oracle.
+//! The Hyper calls use strict decisions. Distance and determinant comparisons use finite
+//! binary64 views, while the incidence and orientation checks compare discrete relations.
+//! The ignored cases retain independent expectations for known external-oracle failures.
+
 use std::cmp::Ordering;
 
 use exactcore_hyper_comparison::{
@@ -16,12 +21,15 @@ use hyperlimit::{
 };
 use proptest::prelude::*;
 
+/// Require certified predicate decisions for the authored rational coordinates.
 const POLICY: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Lift three signed integer fixture coordinates exactly.
 fn p(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Unpack four consecutive Cartesian triples in the order consumed by the native oracle.
 fn points4(coordinates: [i64; 12]) -> [Point3; 4] {
     [
         p(coordinates[0], coordinates[1], coordinates[2]),
@@ -31,6 +39,7 @@ fn points4(coordinates: [i64; 12]) -> [Point3; 4] {
     ]
 }
 
+/// Encode the three Hyper signs using the native orientation convention.
 fn sign_number(sign: Sign) -> i32 {
     match sign {
         Sign::Negative => -1,
@@ -39,6 +48,7 @@ fn sign_number(sign: Sign) -> i32 {
     }
 }
 
+/// Encode below, on and above as the signed native plane-side result.
 fn plane_side_number(side: PlaneSide) -> i32 {
     match side {
         PlaneSide::Below => -1,
@@ -47,6 +57,7 @@ fn plane_side_number(side: PlaneSide) -> i32 {
     }
 }
 
+/// Require finite binary64 views within 3e-12 times the larger magnitude or one.
 fn assert_close(left: f64, right: f64, context: &str) {
     let scale = 1.0_f64.max(left.abs()).max(right.abs());
     assert!(
@@ -55,6 +66,8 @@ fn assert_close(left: f64, right: f64, context: &str) {
     );
 }
 
+/// Construct the oriented plane through a, b and c using the unnormalized cross product.
+/// The distance fixtures supply noncollinear sites.
 fn plane_from_points(a: &Point3, b: &Point3, c: &Point3) -> Plane3 {
     let normal = (b - a).cross(&(c - a));
     let offset = -normal.dot(&a.to_vector());
@@ -68,10 +81,12 @@ fn plane_from_points(a: &Point3, b: &Point3, c: &Point3) -> Plane3 {
     }
 }
 
+/// Return a lossy binary64 view of the norm of the exact displacement for oracle comparison.
 fn point_distance_hyper(a: &Point3, b: &Point3) -> f64 {
     (a - b).norm().to_f64_lossy().unwrap()
 }
 
+/// Divide the parallelogram area by the length of the nonzero line direction, then convert to binary64.
 fn line_distance_hyper(a: &Point3, b: &Point3, query: &Point3) -> f64 {
     let direction = b - a;
     let offset = query - a;
@@ -82,20 +97,31 @@ fn line_distance_hyper(a: &Point3, b: &Point3, query: &Point3) -> f64 {
         .unwrap()
 }
 
+/// Use an endpoint distance outside the open projection interval and the line distance inside.
+/// The integer fixtures have decidable projection order. A collapsed segment selects its first endpoint.
 fn segment_distance_hyper(a: &Point3, b: &Point3, query: &Point3) -> f64 {
     let direction = b - a;
     let offset = query - a;
     let projection = direction.dot(&offset);
     let length_squared = direction.norm_squared();
-    if projection.partial_cmp(&Real::zero()) != Some(Ordering::Greater) {
+    if projection
+        .partial_cmp(&Real::zero())
+        .expect("integer projection sign")
+        != Ordering::Greater
+    {
         return point_distance_hyper(a, query);
     }
-    if projection.partial_cmp(&length_squared) != Some(Ordering::Less) {
+    if projection
+        .partial_cmp(&length_squared)
+        .expect("integer projection extent")
+        != Ordering::Less
+    {
         return point_distance_hyper(b, query);
     }
     line_distance_hyper(a, b, query)
 }
 
+/// Divide the absolute plane equation by the length of its nonzero normal and convert to binary64.
 fn plane_distance_hyper(plane: &Plane3, query: &Point3) -> f64 {
     let numerator = point_plane_value(plane, query).abs();
     let denominator = plane.normal.to_vector().norm();
@@ -103,6 +129,7 @@ fn plane_distance_hyper(plane: &Plane3, query: &Point3) -> f64 {
 }
 
 #[test]
+/// Check orientation and the signed determinant (six times oriented volume) on four tetrahedra.
 fn orientation_and_signed_tetrahedral_volume_match() {
     let cases = [
         [0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6],
@@ -130,6 +157,7 @@ fn orientation_and_signed_tetrahedral_volume_match() {
 }
 
 #[test]
+/// Compare supporting lines for a point intersection, distinct parallel lines, coincidence and skew.
 fn line3_incidence_parallel_skew_and_intersection_dimension_match() {
     let cases = [
         ([0, 0, 0, 4, 0, 0, 0, -2, 0, 0, 2, 0], 0),
@@ -147,11 +175,14 @@ fn line3_incidence_parallel_skew_and_intersection_dimension_match() {
         let d_on_first = classify_point_segment3(&a, &b, &d, POLICY).value().unwrap()
             != PointSegmentLocation::OffLine;
         let coincident = c_on_first && d_on_first;
-        let skew = orient3(&a, &b, &c, &d, POLICY).value() != Some(Sign::Zero);
+        let skew = orient3(&a, &b, &c, &d, POLICY)
+            .value()
+            .expect("integer line coplanarity")
+            != Sign::Zero;
 
-        assert_eq!(line3_relation(1, &coordinates) == 1, parallel);
-        assert_eq!(line3_relation(2, &coordinates) == 1, skew);
-        assert_eq!(line3_relation(4, &coordinates) == 1, coincident);
+        assert_eq!(line3_relation(1, &coordinates), i32::from(parallel));
+        assert_eq!(line3_relation(2, &coordinates), i32::from(skew));
+        assert_eq!(line3_relation(4, &coordinates), i32::from(coincident));
         assert_eq!(line3_relation(3, &coordinates), expected_dimension);
 
         assert_eq!(
@@ -171,6 +202,7 @@ fn line3_incidence_parallel_skew_and_intersection_dimension_match() {
 }
 
 #[test]
+/// Compare closed membership, intersection dimension, equality and coplanarity with six spatial segment relations.
 fn segment3_point_and_intersection_topology_match() {
     let point_cases = [
         ([0, 0, 0, 6, 6, 6, 3, 3, 3], PointSegmentLocation::OnSegment),
@@ -207,8 +239,8 @@ fn segment3_point_and_intersection_topology_match() {
             0,
         ];
         assert_eq!(
-            segment3_relation(0, &padded) == 1,
-            point_on_segment3(&a, &b, &query, POLICY).value().unwrap(),
+            segment3_relation(0, &padded),
+            i32::from(point_on_segment3(&a, &b, &query, POLICY).value().unwrap()),
         );
     }
 
@@ -244,63 +276,37 @@ fn segment3_point_and_intersection_topology_match() {
             .value()
             .unwrap();
         assert_eq!(hyper, expected);
-        let core = segment3_relation(1, &coordinates);
+        let dimension = match hyper {
+            Segment3Intersection::SkewDisjoint | Segment3Intersection::CoplanarDisjoint => -1,
+            Segment3Intersection::Proper | Segment3Intersection::EndpointTouch => 0,
+            Segment3Intersection::CollinearOverlap | Segment3Intersection::Identical => 1,
+        };
+        assert_eq!(segment3_relation(1, &coordinates), dimension);
         assert_eq!(
-            core != -1,
-            !matches!(
-                hyper,
-                Segment3Intersection::SkewDisjoint | Segment3Intersection::CoplanarDisjoint
-            )
+            segment3_relation(2, &coordinates),
+            i32::from(hyper == Segment3Intersection::Identical)
         );
         assert_eq!(
-            core == 1,
-            matches!(
-                hyper,
-                Segment3Intersection::CollinearOverlap | Segment3Intersection::Identical
-            )
-        );
-        assert_eq!(
-            segment3_relation(2, &coordinates) == 1,
-            hyper == Segment3Intersection::Identical
-        );
-        assert_eq!(
-            segment3_relation(3, &coordinates) == 1,
-            hyper != Segment3Intersection::SkewDisjoint
+            segment3_relation(3, &coordinates),
+            i32::from(hyper != Segment3Intersection::SkewDisjoint)
         );
     }
 }
 
 #[test]
+/// Check side, incidence and intersection dimensions against a coordinate plane for points, lines, segments and other planes.
 fn plane_point_line_segment_and_plane_relations_match() {
     let plane_points = [p(0, 0, 0), p(4, 0, 0), p(0, 4, 0)];
     let plane = plane_from_points(&plane_points[0], &plane_points[1], &plane_points[2]);
-    for query in [p(1, 1, -3), p(2, 2, 0), p(1, 1, 5)] {
-        let coordinates = [
-            0,
-            0,
-            0,
-            4,
-            0,
-            0,
-            0,
-            4,
-            0,
-            query.x.to_f64_lossy().unwrap() as i64,
-            query.y.to_f64_lossy().unwrap() as i64,
-            query.z.to_f64_lossy().unwrap() as i64,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ];
+    for [x, y, z] in [[1, 1, -3], [2, 2, 0], [1, 1, 5]] {
+        let query = p(x, y, z);
+        let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, x, y, z, 0, 0, 0, 0, 0, 0];
         let hyper = classify_point_plane(&query, &plane, POLICY)
             .value()
             .unwrap();
         assert_eq!(
-            plane3_relation(0, &coordinates) == 1,
-            hyper == PlaneSide::On
+            plane3_relation(0, &coordinates),
+            i32::from(hyper == PlaneSide::On)
         );
         assert_eq!(plane3_relation(1, &coordinates), plane_side_number(hyper));
 
@@ -336,8 +342,8 @@ fn plane_point_line_segment_and_plane_relations_match() {
             .unwrap();
         assert_eq!(hyper, expected);
         assert_eq!(
-            plane3_relation(2, &coordinates) == 1,
-            hyper == PlaneSegmentRelation::Coplanar,
+            plane3_relation(2, &coordinates),
+            i32::from(hyper == PlaneSegmentRelation::Coplanar),
         );
         assert_eq!(plane3_relation(3, &coordinates), core_dimension);
     }
@@ -360,8 +366,8 @@ fn plane_point_line_segment_and_plane_relations_match() {
             .unwrap();
         assert_eq!(hyper, expected);
         assert_eq!(
-            plane3_relation(4, &coordinates) == 1,
-            hyper == PlaneSegmentRelation::Coplanar
+            plane3_relation(4, &coordinates),
+            i32::from(hyper == PlaneSegmentRelation::Coplanar)
         );
         assert_eq!(plane3_relation(5, &coordinates), core_dimension);
     }
@@ -376,6 +382,7 @@ fn plane_point_line_segment_and_plane_relations_match() {
 }
 
 #[test]
+/// Compare four finite distance views and independently check squared distances 25, 25 and 49 under strict policy.
 fn point_line_segment_and_plane_distances_match_with_predicates() {
     let point_coordinates = [0, 0, 0, 3, 4, 12];
     assert_close(
@@ -439,6 +446,7 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
 }
 
 #[test]
+/// Check planar location and three transverse segment cases, then a noncoplanar triangle pair with nonempty intersection.
 fn triangle3_point_and_noncoplanar_intersections_match() {
     let base = [0, 0, 0, 6, 0, 0, 0, 6, 0];
     let point_cases = [
@@ -462,27 +470,27 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
             query[0], query[1], query[2], 0, 0, 0, 0, 0, 0,
         ];
         assert_eq!(
-            triangle3_relation(0, &coordinates) == 1,
-            hyper != Triangle3Location::OffPlane
+            triangle3_relation(0, &coordinates),
+            i32::from(hyper != Triangle3Location::OffPlane)
         );
         if hyper != Triangle3Location::OffPlane {
             assert_eq!(
-                triangle3_relation(1, &coordinates) == 1,
-                !matches!(
+                triangle3_relation(1, &coordinates),
+                i32::from(!matches!(
                     hyper,
                     Triangle3Location::Outside | Triangle3Location::Degenerate
-                ),
+                )),
             );
             assert_eq!(
-                triangle3_relation(2, &coordinates) == 1,
-                matches!(
+                triangle3_relation(2, &coordinates),
+                i32::from(matches!(
                     hyper,
                     Triangle3Location::OnEdge | Triangle3Location::OnVertex
-                ),
+                )),
             );
             assert_eq!(
-                triangle3_relation(3, &coordinates) == 1,
-                hyper == Triangle3Location::Inside
+                triangle3_relation(3, &coordinates),
+                i32::from(hyper == Triangle3Location::Inside)
             );
         }
     }
@@ -516,10 +524,10 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
             0, 0, 0, 6, 0, 0, 0, 6, 0, segment[0], segment[1], segment[2], segment[3], segment[4],
             segment[5], 0, 0, 0,
         ];
-        assert_eq!(triangle3_relation(4, &coordinates) == 1, intersects);
+        assert_eq!(triangle3_relation(4, &coordinates), i32::from(intersects));
         assert_eq!(
-            triangle3_relation(5, &coordinates) == 1,
-            intersects,
+            triangle3_relation(5, &coordinates),
+            i32::from(intersects),
             "for these noncoplanar cases the spanning segment contains the line/triangle event",
         );
     }
@@ -544,6 +552,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
+    /// Compare orientation signs for four integer sites with each coordinate in the inclusive range −1000 to 1000.
     fn integer_orientation3_properties_match(coordinates in prop::array::uniform12(-1_000_i64..=1_000)) {
         let [a, b, c, d] = points4(coordinates);
         let hyper = orient3(&a, &b, &c, &d, POLICY).value().unwrap();
@@ -553,6 +562,7 @@ proptest! {
 
 #[test]
 #[ignore = "known exactCorelib Plane3d::isCoincident predicate is inverted"]
+/// Retain the expected two-dimensional intersection of identical coordinate planes.
 fn exactcore_identical_planes_do_not_report_coincidence() {
     let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0];
     assert_eq!(plane3_relation(7, &coordinates), 2);
@@ -560,6 +570,7 @@ fn exactcore_identical_planes_do_not_report_coincidence() {
 
 #[test]
 #[ignore = "known exactCorelib Plane3d::isCoincident can label transverse planes coincident"]
+/// Retain the expected line intersection of transverse planes through the origin.
 fn exactcore_transverse_origin_planes_report_wrong_dimension() {
     let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4];
     assert_eq!(plane3_relation(7, &coordinates), 1);
@@ -567,6 +578,7 @@ fn exactcore_transverse_origin_planes_report_wrong_dimension() {
 
 #[test]
 #[ignore = "known exactCorelib coplanar Triangle3d intersection treats -1 as true"]
+/// Require an empty intersection for a coplanar segment wholly outside the triangle.
 fn exactcore_disjoint_coplanar_triangle_and_segment_report_intersection() {
     let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 8, 8, 0, 9, 8, 0, 0, 0, 0];
     assert_eq!(triangle3_relation(4, &coordinates), 0);
@@ -574,6 +586,7 @@ fn exactcore_disjoint_coplanar_triangle_and_segment_report_intersection() {
 
 #[test]
 #[ignore = "known exactCorelib Triangle3d::do_intersect uses dimensions as booleans"]
+/// Require two disjoint triangles in parallel planes to have empty intersection.
 fn exactcore_disjoint_triangles_report_intersection() {
     let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 10, 10, 3, 16, 10, 3, 10, 16, 3];
     assert_eq!(triangle3_relation(6, &coordinates), 0);
