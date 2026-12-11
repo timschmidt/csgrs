@@ -1,4 +1,5 @@
-//! Convex polygon clipping.
+//! Clip an ordered convex polygon by oriented half-spaces, preserving the
+//! support plane and reconstructing the edge cycles of any split pieces.
 
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
 use crate::error::HypermeshResult;
@@ -9,26 +10,73 @@ use crate::predicate::classify_projective_point_decision;
 /// Result side from clipping a polygon against a plane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClipSide {
-    /// Entirely on the negative side.
+    /// The negative output holds the input, including wholly coplanar or short cycles.
     Left,
-    /// Entirely on the positive side.
+    /// A positive vertex and no negative vertex put the input in the positive output.
     Right,
-    /// Straddles the plane.
+    /// Both strict signs occur and the outputs carry separate edge cycles.
     Both,
 }
 
 /// Polygon clipping result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipResult {
-    /// Negative-side polygon.
+    /// Polygon in the closed negative half-space, empty for a right-only result.
     pub left: ConvexPolygon,
-    /// Positive-side polygon.
+    /// Polygon in the closed positive half-space, empty for a left-only result.
     pub right: ConvexPolygon,
     /// Which side was produced.
     pub side: ClipSide,
 }
 
-/// Clips a convex polygon against a plane.
+/// Edge supports emitted by one boundary segment into a split piece.
+#[derive(Clone, Copy)]
+pub(crate) enum ClippedEdge {
+    /// No positive-length part of this segment or closing cut is emitted.
+    Omit,
+    /// Retain a portion or all of the source support.
+    Source,
+    /// Start the closing cut at an existing on-plane corner.
+    Cut,
+    /// Retain up to the crossing and continue along the closing cut.
+    SourceThenCut,
+}
+
+impl ClippedEdge {
+    /// Does the source segment contribute a boundary interval?
+    pub(crate) fn keeps_source(self) -> bool {
+        matches!(self, Self::Source | Self::SourceThenCut)
+    }
+
+    /// Is a closing support inserted after the retained source portion?
+    pub(crate) fn adds_cut(self) -> bool {
+        matches!(self, Self::Cut | Self::SourceThenCut)
+    }
+}
+
+/// Select supports for the negative and positive pieces of a straddling
+/// convex cycle. A segment touching a piece at just one endpoint contributes
+/// no source edge to that piece. Preserve traversal order at strict crossings.
+pub(crate) fn split_segment(
+    start: Classification,
+    end: Classification,
+) -> (ClippedEdge, ClippedEdge) {
+    use Classification::{Negative, On, Positive};
+    use ClippedEdge::{Cut, Omit, Source, SourceThenCut};
+    match (start, end) {
+        (Negative, Positive) => (SourceThenCut, Source),
+        (Positive, Negative) => (Source, SourceThenCut),
+        (On, Positive) => (Cut, Source),
+        (Positive, On) => (Omit, SourceThenCut),
+        (Positive, Positive) => (Omit, Source),
+        (Negative | On, Negative | On) => (Source, Omit),
+    }
+}
+
+/// Classifies the projective vertices of a convex edge cycle against a plane.
+/// A wholly coplanar polygon goes to the left output. A split invalidates
+/// the source vertex and bounds caches on both fragments. Required undecided
+/// signs are errors and successful classifications share one certainty receipt.
 pub fn clip_polygon(
     context: &MeshContext,
     poly: &ConvexPolygon,
@@ -39,6 +87,8 @@ pub fn clip_polygon(
     Ok(decisions.finish(result))
 }
 
+/// Preserve the untouched polygon on one-sided input, or walk cyclic edge
+/// transitions and add opposite orientations of the clipping support.
 pub(crate) fn clip_polygon_decision(
     decisions: &DecisionContext,
     poly: &ConvexPolygon,
@@ -85,34 +135,25 @@ pub(crate) fn clip_polygon_decision(
 
     for index in 0..n {
         let next = (index + 1) % n;
-        let seg_edge = poly.edge_planes()[next].clone();
-        match (
-            classifications[index].is_non_positive(),
-            classifications[next].is_non_positive(),
-        ) {
-            (true, true) => left_edges.push(seg_edge),
-            (true, false) => {
-                left_edges.push(seg_edge.clone());
-                left_edges.push(split_plane.clone());
-                right_edges.push(seg_edge);
+        let segment = &poly.edge_planes()[next];
+        let (negative, positive) = split_segment(classifications[index], classifications[next]);
+        for (piece, edges, closing_plane) in [
+            (negative, &mut left_edges, split_plane),
+            (positive, &mut right_edges, &q_inv),
+        ] {
+            if piece.keeps_source() {
+                edges.push(segment.clone());
             }
-            (false, true) => {
-                right_edges.push(seg_edge.clone());
-                right_edges.push(q_inv.clone());
-                left_edges.push(seg_edge);
+            if piece.adds_cut() {
+                edges.push(closing_plane.clone());
             }
-            (false, false) => right_edges.push(seg_edge),
         }
     }
 
     let mut left = poly.clone();
     left.replace_edge_planes(left_edges);
-    left.clear_known_vertices();
-    left.known_identities = None;
     let mut right = poly.clone();
     right.replace_edge_planes(right_edges);
-    right.clear_known_vertices();
-    right.known_identities = None;
 
     Ok(ClipResult {
         left,
@@ -121,7 +162,9 @@ pub(crate) fn clip_polygon_decision(
     })
 }
 
-/// Clips a polygon to an AABB, returning an empty polygon if outside.
+/// Clip against the six faces of an ordered, closed box. A polygon on a box
+/// face survives that face’s test. A disjoint polygon has an empty edge cycle.
+/// All required vertex classifications use the supplied policy.
 pub fn clip_polygon_to_aabb(
     context: &MeshContext,
     poly: &ConvexPolygon,
@@ -132,6 +175,7 @@ pub fn clip_polygon_to_aabb(
     Ok(decisions.finish(polygon))
 }
 
+/// Apply lower and upper axis cuts in xyz order, stopping on an empty cycle.
 pub(crate) fn clip_polygon_to_aabb_decision(
     decisions: &DecisionContext,
     poly: &ConvexPolygon,
@@ -152,8 +196,6 @@ pub(crate) fn clip_polygon_to_aabb_decision(
                 ClipSide::Left => {
                     let mut empty = current;
                     empty.clear_edge_planes();
-                    empty.clear_known_vertices();
-                    empty.known_identities = None;
                     empty
                 }
                 ClipSide::Right => current,
@@ -173,8 +215,6 @@ pub(crate) fn clip_polygon_to_aabb_decision(
                 ClipSide::Right => {
                     let mut empty = current;
                     empty.clear_edge_planes();
-                    empty.clear_known_vertices();
-                    empty.known_identities = None;
                     empty
                 }
                 ClipSide::Left => current,
@@ -186,6 +226,7 @@ pub(crate) fn clip_polygon_to_aabb_decision(
     Ok(current)
 }
 
+/// Return false on the first off-plane vertex and propagate an undecided sign.
 fn polygon_lies_on_plane(
     decisions: &DecisionContext,
     poly: &ConvexPolygon,
@@ -202,6 +243,7 @@ fn polygon_lies_on_plane(
 }
 
 #[cfg(test)]
+/// Regression fixtures for contact with closed box faces.
 mod tests {
     use hyperlattice::{Point3, Real};
 
@@ -209,11 +251,13 @@ mod tests {
     use crate::geometry::Aabb;
     use crate::test_support::{approximate_convex_triangle, approximate_decisions};
 
+    /// Exact Cartesian fixture coordinates.
     fn p(x: i64, y: i64, z: i64) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
     #[test]
+    /// Both x-aligned box faces retain the complete triangle on their boundary.
     fn clip_polygon_to_aabb_preserves_closed_boundary_faces() {
         let bounds = Aabb::new(p(0, -2, -2), p(2, 2, 2));
         for x in [0, 2] {

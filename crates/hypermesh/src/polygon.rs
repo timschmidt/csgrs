@@ -4,7 +4,7 @@ use hyperlattice::{HomogeneousPoint3, Point3, Rational, Real, intersect_three_pl
 use hyperreal::RationalLinearForm4Query;
 use std::sync::{Arc, OnceLock};
 
-use crate::context::{DecisionContext, MeshContext, MeshOutcome};
+use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult};
 use crate::geometry::{
     Classification, Plane, affine_projective_point_decision, axis_ref, cross_arrays,
@@ -72,7 +72,9 @@ fn compact_construction_index(value: usize, operation: &'static str) -> Hypermes
     u32::try_from(value).map_err(|_| crate::error::HypermeshError::CapacityOverflow { operation })
 }
 
-/// Approximate exact-coordinate bounds for fast spatial rejection.
+/// Axis-aligned box with exact scalar endpoints. As a spatial extent it
+/// requires componentwise ordered minima and maxima. Extrema computed by a
+/// predicate-bearing operation carry that operation’s certainty.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ApproxBounds {
     /// Minimum coordinate by axis.
@@ -547,59 +549,117 @@ impl RetainedSourcePlanes {
     }
 }
 
+/// A triangle or quad with immutable coordinates and policy-bound extremum indices.
 #[derive(Clone, Debug)]
 pub(crate) enum RetainedVertexCycle {
-    /// Standalone polygon vertices owned by this cycle.
-    Owned(Arc<[Point3]>),
+    /// Standalone triangle or quad in traversal order.
+    Owned {
+        /// Immutable authored coordinates.
+        vertices: Arc<[Point3]>,
+        /// Local indices selecting the six axis extrema.
+        extrema: VertexExtrema,
+    },
     /// One indexed triangle in a shared source-mesh position owner.
     SourceTriangle {
+        /// Shared immutable source coordinates.
         positions: Arc<RetainedSourcePositions>,
+        /// Triangle indices into the shared positions.
         vertices: [u32; 3],
-        extrema: SourceTriangleExtrema,
+        /// Local indices into the three triangle vertices.
+        extrema: VertexExtrema,
     },
 }
 
+/// Six two-bit vertex indices and the qualification of their ordering proofs.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SourceTriangleExtrema(u16);
+pub(crate) struct VertexExtrema(
+    /// Low twelve bits select vertices, with the terminal receipt in bit twelve.
+    u16,
+);
 
-impl SourceTriangleExtrema {
-    fn new(vertices: [u8; 6]) -> Self {
-        let mut packed = 0_u16;
+impl VertexExtrema {
+    /// Bit above the six vertex indices recording use of the approximate terminal.
+    const QUALIFIED: u16 = 1 << 12;
+
+    /// Pack minima in xyz order followed by maxima in xyz order.
+    fn new(vertices: [usize; 6], certainty: MeshCertainty) -> Self {
+        let mut packed = if certainty == MeshCertainty::Certified {
+            0
+        } else {
+            Self::QUALIFIED
+        };
         for (slot, vertex) in vertices.into_iter().enumerate() {
-            debug_assert!(vertex < 3);
-            packed |= u16::from(vertex) << (slot * 2);
+            debug_assert!(vertex < 4);
+            packed |= (vertex as u16) << (slot * 2);
         }
         Self(packed)
     }
 
+    /// Construct indices on a triangle or quad and isolate the certainty of this selection.
+    fn for_points(decisions: &DecisionContext, points: &[&Point3]) -> HypermeshResult<Self> {
+        let indices = decisions.with_local_receipt(|| bounds_indices(decisions, points))?;
+        Ok(Self::new(indices.value, indices.certainty))
+    }
+
+    /// Read the local vertex index for an axis minimum or maximum.
     fn get(self, slot: usize) -> usize {
         usize::from((self.0 >> (slot * 2)) & 3)
     }
 
-    fn reversed(self) -> Self {
-        Self::new(std::array::from_fn(|slot| 2 - self.get(slot) as u8))
+    /// Recover the weakest ordering decision consumed by extrema selection.
+    fn certainty(self) -> MeshCertainty {
+        if self.0 & Self::QUALIFIED == 0 {
+            MeshCertainty::Certified
+        } else {
+            MeshCertainty::Approximate512Consumed
+        }
+    }
+
+    /// Reverse all six vertex indices while preserving the ordering receipt.
+    fn reversed(self, len: usize) -> Self {
+        Self::new(
+            std::array::from_fn(|slot| len - 1 - self.get(slot)),
+            self.certainty(),
+        )
     }
 }
 
 impl RetainedVertexCycle {
+    /// Build a small immutable cycle and the initial caller-visible box from one selection.
+    fn owned<const N: usize>(
+        decisions: &DecisionContext,
+        points: [&Point3; N],
+    ) -> HypermeshResult<(Self, Box<ApproxBounds>)> {
+        let extrema = VertexExtrema::for_points(decisions, &points)?;
+        let cycle = Self::Owned {
+            vertices: Arc::new(points.map(Clone::clone)),
+            extrema,
+        };
+        let bounds = Box::new(cycle.bounds().to_owned());
+        Ok((cycle, bounds))
+    }
+
+    /// Number of vertices in traversal order.
     pub(crate) fn len(&self) -> usize {
         match self {
-            Self::Owned(vertices) => vertices.len(),
+            Self::Owned { vertices, .. } => vertices.len(),
             Self::SourceTriangle { .. } => 3,
         }
     }
 
+    /// Resolve a local vertex index against the immutable coordinate owner.
     pub(crate) fn get(&self, index: usize) -> Option<&Point3> {
         match self {
-            Self::Owned(vertices) => vertices.get(index),
+            Self::Owned { vertices, .. } => vertices.get(index),
             Self::SourceTriangle {
                 positions,
                 vertices,
                 ..
-            } => positions.get(usize::try_from(*vertices.get(index)?).ok()?),
+            } => positions.get(*vertices.get(index)? as usize),
         }
     }
 
+    /// Iterate the validated cycle in either traversal direction.
     pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &Point3> + ExactSizeIterator {
         (0..self.len()).map(|index| {
             self.get(index)
@@ -607,58 +667,53 @@ impl RetainedVertexCycle {
         })
     }
 
+    /// Materialize owned coordinates in local order.
     fn to_vec(&self) -> Vec<Point3> {
         self.iter().cloned().collect()
     }
 
+    /// Reverse traversal and transport extremum indices to that order.
     fn reversed(&self) -> Self {
+        let extrema = self.extrema().reversed(self.len());
         match self {
-            Self::Owned(vertices) => Self::Owned(Arc::from(
-                vertices.iter().rev().cloned().collect::<Vec<_>>(),
-            )),
+            Self::Owned { vertices, .. } => Self::Owned {
+                vertices: Arc::from(vertices.iter().rev().cloned().collect::<Vec<_>>()),
+                extrema,
+            },
             Self::SourceTriangle {
                 positions,
                 vertices: [first, second, third],
-                extrema,
+                ..
             } => Self::SourceTriangle {
                 positions: Arc::clone(positions),
                 vertices: [*third, *second, *first],
-                extrema: extrema.reversed(),
+                extrema,
             },
         }
     }
 
-    fn source_bounds(&self) -> Option<ApproxBoundsRef<'_>> {
-        let Self::SourceTriangle { .. } = self else {
-            return None;
-        };
-        Some(ApproxBoundsRef {
-            min: std::array::from_fn(|axis| {
-                self.source_bound(axis, false)
-                    .expect("source triangles retain every minimum extremum")
-            }),
-            max: std::array::from_fn(|axis| {
-                self.source_bound(axis, true)
-                    .expect("source triangles retain every maximum extremum")
-            }),
-        })
+    /// Read the same compact selector from either coordinate owner.
+    fn extrema(&self) -> VertexExtrema {
+        match self {
+            Self::Owned { extrema, .. } | Self::SourceTriangle { extrema, .. } => *extrema,
+        }
     }
 
-    fn source_bound(&self, axis: usize, maximum: bool) -> Option<&Real> {
-        let Self::SourceTriangle {
-            positions,
-            vertices,
-            extrema,
-        } = self
-        else {
-            return None;
-        };
-        let slot = axis + usize::from(maximum) * 3;
-        let triangle_vertex = extrema.get(slot);
-        let source_vertex = *vertices.get(triangle_vertex)? as usize;
-        positions
-            .get(source_vertex)
-            .map(|point| axis_ref(point, axis))
+    /// Borrow six selected coordinates without a separate box allocation.
+    fn bounds(&self) -> ApproxBoundsRef<'_> {
+        ApproxBoundsRef {
+            min: std::array::from_fn(|axis| self.bound(axis, false)),
+            max: std::array::from_fn(|axis| self.bound(axis, true)),
+        }
+    }
+
+    /// Resolve the selected minimum or maximum on one Cartesian axis.
+    fn bound(&self, axis: usize, maximum: bool) -> &Real {
+        let index = self.extrema().get(axis + usize::from(maximum) * 3);
+        axis_ref(
+            self.get(index).expect("validated local extremum index"),
+            axis,
+        )
     }
 }
 
@@ -826,11 +881,12 @@ impl RetainedIdentityCycles {
 }
 
 impl ApproxBounds {
-    /// Constructs bounds from min/max points.
+    /// Store the supplied coordinate endpoints without checking their order.
     pub const fn new(min: Point3, max: Point3) -> Self {
         Self { min, max }
     }
 
+    /// Borrow each endpoint from its owning point without materializing coordinates.
     pub(crate) fn borrowed(&self) -> ApproxBoundsRef<'_> {
         ApproxBoundsRef {
             min: [&self.min.x, &self.min.y, &self.min.z],
@@ -838,7 +894,9 @@ impl ApproxBounds {
         }
     }
 
-    /// Computes bounds for a non-empty borrowed point slice.
+    /// Select minima and maxima under the supplied policy. Empty input returns
+    /// [`HypermeshError::EmptyInput`]. A required undecided comparison returns
+    /// a predicate error. The successful receipt covers all three axes.
     pub fn for_points(
         context: &MeshContext,
         points: &[&Point3],
@@ -848,11 +906,17 @@ impl ApproxBounds {
         Ok(decisions.finish(bounds))
     }
 
+    /// Select and copy the six coordinates in an enclosing decision context.
     pub(crate) fn for_points_decision(
         decisions: &DecisionContext,
         points: &[&Point3],
     ) -> HypermeshResult<Self> {
-        bounds_for_points(decisions, points)
+        let indices = bounds_indices(decisions, points)?;
+        Ok(ApproxBoundsRef {
+            min: std::array::from_fn(|axis| axis_ref(points[indices[axis]], axis)),
+            max: std::array::from_fn(|axis| axis_ref(points[indices[axis + 3]], axis)),
+        }
+        .to_owned())
     }
 }
 
@@ -887,7 +951,9 @@ pub struct ConvexPolygon {
     pub polygon_index: isize,
     /// Winding transition vector.
     pub delta_w: WindingNumberTransitionVector,
-    /// Optional approximate bounds.
+    /// Optional caller-visible bounds hint. Editing coordinates here does not
+    /// change the polygon or its indexed extent. Clearing an owned polygon’s
+    /// hint requests fresh bounds during hierarchy construction.
     pub approx_bounds: Option<Box<ApproxBounds>>,
     /// Exact vertices retained when supplied directly by the input owner.
     ///
@@ -904,7 +970,16 @@ impl PartialEq for ConvexPolygon {
             && self.mesh_index == other.mesh_index
             && self.polygon_index == other.polygon_index
             && self.delta_w == other.delta_w
-            && self.retained_bounds() == other.retained_bounds()
+            && self
+                .approx_bounds
+                .as_deref()
+                .map(ApproxBounds::borrowed)
+                .or_else(|| self.retained_bounds())
+                == other
+                    .approx_bounds
+                    .as_deref()
+                    .map(ApproxBounds::borrowed)
+                    .or_else(|| other.retained_bounds())
     }
 }
 
@@ -973,8 +1048,12 @@ impl ConvexPolygon {
         self.planes = PolygonPlanes::owned(support, edges);
     }
 
+    /// Install a new boundary cycle and release every vertex, identity and box
+    /// selected for the old edges. The support plane is preserved.
     pub(crate) fn replace_edge_planes(&mut self, edges: Vec<Plane>) {
         self.replace_planes(self.support_plane().clone(), edges);
+        self.clear_known_vertices();
+        self.known_identities = None;
     }
 
     pub(crate) fn clear_edge_planes(&mut self) {
@@ -989,28 +1068,32 @@ impl ConvexPolygon {
             debug_assert!(owner.face_is_materialized(*face as usize));
         }
         self.known_vertices = None;
+        self.approx_bounds = None;
     }
 
+    /// Coordinate owner available for compact traversal. Clearing the optional
+    /// box on an owned polygon requests separately materialized bounds.
+    fn bounds_cycle(&self) -> Option<&RetainedVertexCycle> {
+        let cycle = self.known_vertices.as_ref()?;
+        if matches!(cycle, RetainedVertexCycle::Owned { .. }) && self.approx_bounds.is_none() {
+            return None;
+        }
+        Some(cycle)
+    }
+
+    /// Borrow extrema from the immutable geometry behind the optional bounds hint.
     pub(crate) fn retained_bounds(&self) -> Option<ApproxBoundsRef<'_>> {
-        self.approx_bounds
-            .as_deref()
-            .map(ApproxBounds::borrowed)
-            .or_else(|| {
-                self.known_vertices
-                    .as_ref()
-                    .and_then(RetainedVertexCycle::source_bounds)
-            })
+        Some(self.bounds_cycle()?.bounds())
     }
 
+    /// Borrow a selected coordinate for compact node overlap tests.
     pub(crate) fn retained_bound(&self, axis: usize, maximum: bool) -> Option<&Real> {
-        self.approx_bounds
-            .as_deref()
-            .map(|bounds| axis_ref(if maximum { &bounds.max } else { &bounds.min }, axis))
-            .or_else(|| {
-                self.known_vertices
-                    .as_ref()
-                    .and_then(|vertices| vertices.source_bound(axis, maximum))
-            })
+        Some(self.bounds_cycle()?.bound(axis, maximum))
+    }
+
+    /// Weakest predicate used to select the retained extrema, when available.
+    pub(crate) fn bounds_certainty(&self) -> Option<MeshCertainty> {
+        Some(self.bounds_cycle()?.extrema().certainty())
     }
 
     /// Constructs an empty polygon carrier.
@@ -1311,17 +1394,14 @@ impl ConvexPolygon {
         polygon_index: isize,
     ) -> HypermeshResult<Self> {
         debug_assert_eq!(edges.len(), 3);
+        let (vertices, bounds) = RetainedVertexCycle::owned(decisions, [p0, p1, p2])?;
         Ok(Self {
             planes: PolygonPlanes::owned(support, edges),
             mesh_index,
             polygon_index,
             delta_w: Vec::new(),
-            approx_bounds: Some(Box::new(bounds_for_points(decisions, &[p0, p1, p2])?)),
-            known_vertices: Some(RetainedVertexCycle::Owned(Arc::new([
-                p0.clone(),
-                p1.clone(),
-                p2.clone(),
-            ]))),
+            approx_bounds: Some(bounds),
+            known_vertices: Some(vertices),
             known_identities: None,
         })
     }
@@ -1354,7 +1434,7 @@ impl ConvexPolygon {
         });
         let [p0, p1, p2] = points;
         let [p0, p1, p2] = [p0?, p1?, p2?];
-        let extrema = bounds_extrema_for_triangle(decisions, [p0, p1, p2])?;
+        let extrema = VertexExtrema::for_points(decisions, &[p0, p1, p2])?;
         Ok(Self {
             planes: PolygonPlanes::SourceTriangle {
                 owner: Arc::clone(&source_planes),
@@ -1411,18 +1491,14 @@ pub(crate) fn convex_quad_decision(
         edge_plane(decisions, p3, p0, p1, &support, normalize_wide_dyadic)?,
     ]);
 
+    let (vertices, bounds) = RetainedVertexCycle::owned(decisions, [p0, p1, p2, p3])?;
     Ok(ConvexPolygon {
         planes: PolygonPlanes::owned(support, edges),
         mesh_index,
         polygon_index,
         delta_w: Vec::new(),
-        approx_bounds: Some(Box::new(bounds_for_points(decisions, &[p0, p1, p2, p3])?)),
-        known_vertices: Some(RetainedVertexCycle::Owned(Arc::new([
-            p0.clone(),
-            p1.clone(),
-            p2.clone(),
-            p3.clone(),
-        ]))),
+        approx_bounds: Some(bounds),
+        known_vertices: Some(vertices),
         known_identities: None,
     })
 }
@@ -1533,103 +1609,51 @@ pub(crate) fn points_require_wide_dyadic_plane_normalization<'a>(
     content.is_some()
 }
 
-fn bounds_extrema_for_triangle(
-    decisions: &DecisionContext,
-    points: [&Point3; 3],
-) -> HypermeshResult<SourceTriangleExtrema> {
-    let mut extrema = [0_u8; 6];
+/// Select six source indices with pairwise comparisons in traversal order.
+/// Empty input has no extrema. Unresolved required comparisons propagate.
+fn bounds_indices(decisions: &DecisionContext, points: &[&Point3]) -> HypermeshResult<[usize; 6]> {
+    if points.is_empty() {
+        return Err(HypermeshError::EmptyInput);
+    }
+    let mut result = [0; 6];
     for axis in 0..3 {
-        let values = points.map(|point| axis_ref(point, axis));
-        let (mut minimum, maximum) = match compare_real_decision(decisions, values[1], values[0])? {
-            std::cmp::Ordering::Less => (1, 0),
-            std::cmp::Ordering::Greater => (0, 1),
-            std::cmp::Ordering::Equal => (0, 0),
+        let compare = |left: usize, right: usize| {
+            compare_real_decision(
+                decisions,
+                axis_ref(points[left], axis),
+                axis_ref(points[right], axis),
+            )
         };
-        if compare_real_decision(decisions, values[2], values[minimum])?.is_lt() {
-            minimum = 2;
-        }
-        let mut maximum = maximum;
-        if compare_real_decision(decisions, values[2], values[maximum])?.is_gt() {
-            maximum = 2;
-        }
-        extrema[axis] = minimum as u8;
-        extrema[axis + 3] = maximum as u8;
-    }
-    Ok(SourceTriangleExtrema::new(extrema))
-}
-
-fn bounds_for_points(
-    decisions: &DecisionContext,
-    points: &[&Point3],
-) -> HypermeshResult<ApproxBounds> {
-    let (min_x, max_x) = min_max_real(decisions, points.iter().map(|point| &point.x))?;
-    let (min_y, max_y) = min_max_real(decisions, points.iter().map(|point| &point.y))?;
-    let (min_z, max_z) = min_max_real(decisions, points.iter().map(|point| &point.z))?;
-    let min = Point3::new(min_x, min_y, min_z);
-    let max = Point3::new(max_x, max_y, max_z);
-    Ok(ApproxBounds::new(min, max))
-}
-
-fn min_max_real<'a>(
-    decisions: &DecisionContext,
-    mut values: impl Iterator<Item = &'a Real>,
-) -> HypermeshResult<(Real, Real)> {
-    let first = values
-        .next()
-        .expect("bounds need at least one point")
-        .clone();
-    let Some(second) = values.next() else {
-        return Ok((first.clone(), first));
-    };
-    let (mut min, mut max) = match compare_real_decision(decisions, second, &first)? {
-        std::cmp::Ordering::Less => (second.clone(), first),
-        std::cmp::Ordering::Greater => (first, second.clone()),
-        std::cmp::Ordering::Equal => (first.clone(), first),
-    };
-    while let Some(left) = values.next() {
-        let Some(right) = values.next() else {
-            update_min_max(decisions, left, &mut min, &mut max)?;
-            break;
-        };
-        match compare_real_decision(decisions, right, left)? {
-            std::cmp::Ordering::Less => {
-                update_min(decisions, right, &mut min)?;
-                update_max(decisions, left, &mut max)?;
-            }
-            std::cmp::Ordering::Greater => {
-                update_min(decisions, left, &mut min)?;
-                update_max(decisions, right, &mut max)?;
-            }
-            std::cmp::Ordering::Equal => {
-                update_min_max(decisions, left, &mut min, &mut max)?;
+        let (mut min, mut max) = (0, 0);
+        if points.len() > 1 {
+            match compare(1, 0)? {
+                std::cmp::Ordering::Less => min = 1,
+                std::cmp::Ordering::Greater => max = 1,
+                std::cmp::Ordering::Equal => {}
             }
         }
+        for left in (2..points.len()).step_by(2) {
+            let right = left + 1;
+            let (small, large) = if right == points.len() {
+                (left, left)
+            } else {
+                match compare(right, left)? {
+                    std::cmp::Ordering::Less => (right, left),
+                    std::cmp::Ordering::Greater => (left, right),
+                    std::cmp::Ordering::Equal => (left, left),
+                }
+            };
+            if compare(small, min)?.is_lt() {
+                min = small;
+            }
+            if compare(large, max)?.is_gt() {
+                max = large;
+            }
+        }
+        result[axis] = min;
+        result[axis + 3] = max;
     }
-    Ok((min, max))
-}
-
-fn update_min(decisions: &DecisionContext, value: &Real, min: &mut Real) -> HypermeshResult<()> {
-    if compare_real_decision(decisions, value, min)?.is_lt() {
-        *min = value.clone();
-    }
-    Ok(())
-}
-
-fn update_max(decisions: &DecisionContext, value: &Real, max: &mut Real) -> HypermeshResult<()> {
-    if compare_real_decision(decisions, value, max)?.is_gt() {
-        *max = value.clone();
-    }
-    Ok(())
-}
-
-fn update_min_max(
-    decisions: &DecisionContext,
-    value: &Real,
-    min: &mut Real,
-    max: &mut Real,
-) -> HypermeshResult<()> {
-    update_min(decisions, value, min)?;
-    update_max(decisions, value, max)
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -1652,7 +1676,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<ConstructionEdgeIdentity>(), 20);
         assert_eq!(std::mem::size_of::<ConstructionVertexIdentity>(), 28);
         assert_eq!(std::mem::size_of::<RetainedIdentityCycles>(), 32);
-        assert_eq!(std::mem::size_of::<SourceTriangleExtrema>(), 2);
+        assert_eq!(std::mem::size_of::<VertexExtrema>(), 2);
         assert_eq!(std::mem::size_of::<RetainedVertexCycle>(), 24);
         #[cfg(target_pointer_width = "64")]
         {

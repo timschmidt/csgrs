@@ -50981,14 +50981,87 @@ the enclosing box under the approximate policy returns both indices with a
 certified receipt. The polygon hierarchy and its compact consumers still
 need a source and policy audit.
 
+## Polygon hierarchy, projection witnesses and clipped corners (2026-12-11)
+
+Read the full polygon and point broad-phase implementation in
+`crates/hypermesh/src/bvh.rs`, the strict overlap fallback in
+`crates/hypermesh/src/bvh/extent.rs`, the clipping implementation in
+`crates/hypermesh/src/clip.rs` and receipt storage in
+`crates/hypermesh/src/context.rs`. Reviewed the affected vertex-cycle,
+selection, invalidation and reversal implementations in
+`crates/hypermesh/src/polygon.rs`, prepared hierarchy consumers in
+`crates/hypermesh/src/intersection.rs`, and the compact lookup, identified
+clipping and arena identity paths in
+`crates/hypermesh/src/surface_arrangement.rs`. The reviews of these last
+three large modules cover the named paths. P4, P8, P9, P17 and P19 govern
+source reuse, classification policy, boundary reconstruction and incidence.
+
+At `7decd9984`, both polygon hierarchy reproductions above failed as
+public regressions. Direct clipping of a square at x=0 also left the
+original unsplit box on its left fragment. A triangle with vertices
+(0,2), (−2,−1), (2,−1) split at x=0 retained four vertices on a triangular
+piece. The coplanar overlap with the triangle (0,−8), (0,8), (−8,0)
+also returned four vertices for the three-corner intersection. These
+failures were reproduced in an isolated checkout of the parent revision.
+
+Six local indices and a qualification bit now select the extrema on
+immutable owned or indexed vertex cycles. Inversion reverses those indices.
+The public hint remains editable. A hierarchy holds qualified primitive
+sources for replay and records its own aggregate. A strict query can
+establish interval overlap without deciding the order of two candidate
+extrema: each axis needs a pair of coordinates witnessing lower ≤ upper
+in each direction. One proved separating axis settles
+disjointness even after an unresolved comparison on an earlier axis.
+A remaining undecided direction fails explicitly. Compact conversion
+retains the original polygon borrow and validates source identity before
+pruning. A fresh local receipt shares predicate caches with its caller and
+rejoins the enclosing certainty even on error or unwind.
+
+Replacing polygon edges invalidates their identities, vertices and old box.
+Both clippers omit a source edge that touches a piece only at the corner.
+Coplanar overlays carry prior corner constructions through subsequent cuts,
+bind their aliases to the arena index and propagate source-edge membership.
+`crates/hypermesh/tests/polygon_bvh.rs` checks original and inverted cycles,
+changed hints, empty geometry, both operand positions, closed contacts,
+ambiguous extrema, refusal, retry and clipping output as subsequent input.
+The private overlay regression checks the three vertices and their outgoing
+supports in both operand orders, plus an authored corner identity and its
+clipping-edge membership. `tests/storage_failures.rs` refuses the first box
+reservation, checks its native and modeling causes, and retries successfully.
+The pairwise scan’s exact-rational dispatch counts for one to seven points
+matched the parent and child on both policies.
+
+Validation used the all-feature Hypermesh library, polygon and point BVH,
+Boolean, output reduction, predicate policy, intersection corpus, repeated
+operations and symbolic-plane-normal tests. Downstream checks covered
+`storage_failures`, `mesh_boolean_context`, `adapter_boolean_failures` and
+`strict_boolean_workflows`. The eleven public regressions also ran on
+wasm32-wasip1 in an isolated manifest with dispatch tracing. All sixteen
+fixed BVH fuzz inputs replayed. Private Rustdoc, focused Clippy, formatting
+and the audit-script checks covered the affected targets. Release resource
+measurements against the parent are recorded in the
+[feature tradeoff ledger](feature-tradeoffs.md#hypermesh-polygon-bounds-and-clipping-11-december-2026).
+Box and pair query overlap assumes ordered endpoints. The measured atlas
+envelope covers the listed workloads and does not establish a general
+resource bound on symbolic replay.
+
+The final native run passed 227 Hypermesh library tests, 60 Hypermesh
+integration tests and 61 modeling tests. The private all-feature library
+JSON attributes 109 named records to the BVH module, 12 to its strict
+extent module, 29 to clipping and 48 to the decision context. The records
+lacking separate descriptions are derived methods. The inventory finds
+1,277 of 3,154 tracked Rust paths without an exact ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.
-Repair the polygon hierarchy’s use of publicly replaceable bounds and
-qualified extrema. Preserve source-specific bounds proofs through compact
-queries, self-candidate traversal and pair queries. Retain the two public
-reproductions above as regression tests.
+Continue checking source-edge membership when an overlay lies entirely on
+one side of a clip and only touches its support. Trace retained overlapping
+edge correspondences when multiple faces supply coincident supports.
+Trace unordered public box inputs at adapters to the ordered AABB predicate.
+Continue the resource classification audit at arrangement arena identity
+links, non-vector tables and overlay working buffers.
 Check how triangulation errors carry lower-level refinement reasons. Continue
 the reservation audit at the arena, point interner, pairwise intersection,
 surface reduction and Boolean output buffers. Some sites still discard the

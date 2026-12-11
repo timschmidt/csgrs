@@ -4,12 +4,14 @@
 //! disjoint boxes. Extrema selection and overlap predicates use the caller’s
 //! policy. Conservative candidates can include false positives.
 
+mod extent;
+use extent::Extent;
 pub(crate) mod point;
 pub use point::ExactPointBvh;
 
 use crate::Point3;
-use crate::context::{DecisionContext, MeshContext, MeshOutcome};
-use crate::error::{HypermeshError, HypermeshResult};
+use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
+use crate::error::{HypermeshError, HypermeshResult, reserve_more, reserved};
 use crate::geometry::axis_ref;
 use crate::polygon::{ApproxBounds, ApproxBoundsRef, ConvexPolygon};
 use crate::predicate::compare_real_decision;
@@ -24,11 +26,14 @@ const LEAF_SIZE: usize = 8;
 /// exact intersection; they only decline to the ordinary exact predicate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CertifiedAabbFilter {
+    /// Lower enclosure endpoints. The default x interval is empty.
     min: [f32; 3],
+    /// Upper enclosure endpoints, rounded toward positive infinity.
     max: [f32; 3],
 }
 
 impl Default for CertifiedAabbFilter {
+    /// Mark the filter unavailable with inverted infinite endpoints.
     fn default() -> Self {
         Self {
             min: [f32::INFINITY; 3],
@@ -38,10 +43,12 @@ impl Default for CertifiedAabbFilter {
 }
 
 impl CertifiedAabbFilter {
+    /// Build an outward rejection filter from the six selected coordinates.
     fn from_bounds(bounds: &ApproxBounds) -> Self {
         Self::from_bounds_ref(bounds.borrowed())
     }
 
+    /// Decline unrepresentable or subnormal-scale endpoints and enclose all other axes.
     fn from_bounds_ref(bounds: ApproxBoundsRef<'_>) -> Self {
         let mut filter = Self::default();
         for axis in 0..3 {
@@ -70,6 +77,7 @@ impl CertifiedAabbFilter {
         filter
     }
 
+    /// Bound one axis using the two primitives that supply its extrema.
     fn from_axis_filters(minimum: Self, maximum: Self, axis: usize) -> Self {
         if !minimum.is_available() || !maximum.is_available() {
             return Self::default();
@@ -83,14 +91,17 @@ impl CertifiedAabbFilter {
         filter
     }
 
+    /// Test the x-axis sentinel shared by all unavailable filters.
     fn is_available(self) -> bool {
         self.min[0] <= self.max[0]
     }
 
+    /// Return true only if the enclosures separate along at least one axis.
     fn definitely_disjoint(self, other: Self) -> bool {
         matches!(self.may_overlap(other), Some(false))
     }
 
+    /// Return possible contact or proved separation, or None if either filter is unavailable.
     fn may_overlap(self, other: Self) -> Option<bool> {
         (self.is_available() && other.is_available()).then(|| {
             !(0..3).any(|axis| self.max[axis] < other.min[axis] || other.max[axis] < self.min[axis])
@@ -98,6 +109,7 @@ impl CertifiedAabbFilter {
     }
 }
 
+/// Narrow a binary64 lower endpoint and correct an upward rounding by one ULP.
 fn outward_f32_lower(value: f64) -> f32 {
     let narrowed = value as f32;
     if f64::from(narrowed) > value {
@@ -107,6 +119,7 @@ fn outward_f32_lower(value: f64) -> f32 {
     }
 }
 
+/// Narrow a binary64 upper endpoint and correct a downward rounding by one ULP.
 fn outward_f32_upper(value: f64) -> f32 {
     let narrowed = value as f32;
     if f64::from(narrowed) < value {
@@ -116,6 +129,7 @@ fn outward_f32_upper(value: f64) -> f32 {
     }
 }
 
+/// Return an exact binary64 dyadic singleton or a rational enclosure when available.
 fn certified_coordinate_enclosure(value: &crate::Real) -> Option<[f64; 2]> {
     if let Some(exact) = value.to_f64_exact_dyadic() {
         return Some([exact, exact]);
@@ -123,6 +137,7 @@ fn certified_coordinate_enclosure(value: &crate::Real) -> Option<[f64; 2]> {
     value.exact_rational_ref()?.to_f64_enclosure()
 }
 
+/// Convert a node, range or polygon index to u32 and name the operation on overflow.
 fn compact_bvh_index(value: usize, operation: &'static str) -> HypermeshResult<u32> {
     u32::try_from(value).map_err(|_| HypermeshError::CapacityOverflow { operation })
 }
@@ -132,7 +147,7 @@ fn compact_bvh_index(value: usize, operation: &'static str) -> HypermeshResult<u
 pub struct PolygonBounds {
     /// Source polygon index in the slice used to build the structure.
     pub polygon_index: usize,
-    /// Exact bounds.
+    /// Selected coordinate extrema, qualified by the hierarchy’s build receipt.
     pub bounds: ApproxBounds,
 }
 
@@ -163,6 +178,7 @@ struct BoundsBvh {
 }
 
 impl BoundsBvh {
+    /// Build the polygon tree with optional per-node source extremum indices.
     fn build(
         decisions: &DecisionContext,
         primitives: &[PolygonBounds],
@@ -236,14 +252,16 @@ impl BoundsBvh {
         Ok(tree)
     }
 
-    fn build_node(
+    /// Materialize a polygon node and its split axis before descending. Keep
+    /// full coordinate boxes off the chain of recursive partition frames.
+    #[inline(never)]
+    fn push_polygon_node(
         &mut self,
         decisions: &DecisionContext,
         primitives: &[PolygonBounds],
-        approximate_centers: &[[f64; 3]],
         start: usize,
         end: usize,
-    ) -> HypermeshResult<usize> {
+    ) -> HypermeshResult<(usize, Option<usize>)> {
         let (bounds, extrema) = union_bounds(
             decisions,
             self.order[start..end]
@@ -262,6 +280,20 @@ impl BoundsBvh {
         if let Some(retained) = &mut self.primitive_extrema {
             retained.push(extrema.expect("requested primitive extrema are returned"));
         }
+        Ok((node_index, children_axis))
+    }
+
+    /// Select union extrema for a nonempty permutation range and recursively median-split large nodes.
+    fn build_node(
+        &mut self,
+        decisions: &DecisionContext,
+        primitives: &[PolygonBounds],
+        approximate_centers: &[[f64; 3]],
+        start: usize,
+        end: usize,
+    ) -> HypermeshResult<usize> {
+        let (node_index, children_axis) =
+            self.push_polygon_node(decisions, primitives, start, end)?;
         let Some(axis) = children_axis else {
             return Ok(node_index);
         };
@@ -312,6 +344,7 @@ impl BoundsBvh {
         Ok(node_index)
     }
 
+    /// Visit primitive boxes that pass outward rejection and the policy-aware overlap predicate.
     fn query<F>(
         &self,
         decisions: &DecisionContext,
@@ -339,6 +372,7 @@ impl BoundsBvh {
         })
     }
 
+    /// Traverse surviving nodes left first and offer every primitive in each candidate leaf.
     fn query_leaf_candidates<F>(
         &self,
         decisions: &DecisionContext,
@@ -376,6 +410,7 @@ impl BoundsBvh {
     }
 }
 
+/// Reserve for a complete binary tree covering the upper power-of-two leaf count.
 fn bvh_node_capacity(item_count: usize) -> usize {
     item_count
         .div_ceil(LEAF_SIZE)
@@ -384,29 +419,79 @@ fn bvh_node_capacity(item_count: usize) -> usize {
         .saturating_sub(1)
 }
 
-/// Exact broad-phase acceleration structure for polygon bounds.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Polygon box hierarchy carrying the certainty of its extremum selections.
+/// A strict query on a qualified hierarchy scans primitive extents and
+/// consults original vertices wherever the primitive box itself was qualified.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ExactBvh {
+    /// Source-order boxes selected under the construction policy.
     primitives: Vec<PolygonBounds>,
+    /// Median partitions and union boxes for pruning.
     tree: BoundsBvh,
+    /// Aggregate receipt for the primitive and node extrema.
+    certainty: MeshCertainty,
+    /// Source snapshots only for primitive boxes that consumed a terminal.
+    qualified_sources: Vec<(usize, ConvexPolygon)>,
+}
+
+impl Default for ExactBvh {
+    /// An empty hierarchy requires no ordering evidence.
+    fn default() -> Self {
+        Self {
+            primitives: Vec::new(),
+            tree: BoundsBvh::default(),
+            certainty: MeshCertainty::Certified,
+            qualified_sources: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
+/// Preorder node encoded by a permutation range and one child offset.
 struct CompactBvhNode {
+    /// Half-open range of face indices in the compact order array.
     range: [u32; 2],
+    /// Right child offset, or zero for a leaf. The left child follows its parent.
     right_child: u32,
 }
 
-pub(crate) struct ExactBvhQueryHierarchy {
+/// Source-relative query tree retaining face selectors and separately materialized boxes.
+pub(crate) struct ExactBvhQueryHierarchy<'a> {
+    /// Borrow fixes the lifetime and identity of all source-relative indices.
+    polygons: &'a [ConvexPolygon],
+    /// Weakest primitive or node extremum used for this hierarchy.
+    certainty: MeshCertainty,
+    /// Source polygon indices grouped by tree partition.
     order: Box<[u32]>,
+    /// Preorder tree addressed by the compact child offsets.
     nodes: Box<[CompactBvhNode]>,
+    /// Six source polygon indices per node, minima followed by maxima.
     extrema: Box<[[u32; 6]]>,
+    /// Outward coordinate filters in source polygon order.
     primitive_filters: Box<[CertifiedAabbFilter]>,
+    /// Sorted exceptions for polygons whose selected boxes require separate storage.
     missing_bounds: Box<[(u32, ApproxBounds)]>,
 }
 
+/// Full hierarchy and immutable source slice held together until compaction.
+pub(crate) struct PreparedPolygonHierarchy<'a> {
+    /// Polygon order used by every extremum index.
+    polygons: &'a [ConvexPolygon],
+    /// Full bounds used by the initial pairwise intersection pass.
+    pub(crate) hierarchy: ExactBvh,
+}
+
+impl<'a> PreparedPolygonHierarchy<'a> {
+    /// Release the full tree and bind the compact indices to the same slice.
+    pub(crate) fn compact(self) -> HypermeshResult<ExactBvhQueryHierarchy<'a>> {
+        self.hierarchy.into_query_hierarchy(self.polygons)
+    }
+}
+
 impl ExactBvh {
-    /// Builds an exact broad-phase from borrowed polygons.
+    /// Indexes the coordinate boxes of the supplied polygons in source order.
+    /// Empty slices succeed. A polygon with no vertices has no box. Required
+    /// vertex reconstruction, ordering or reservation failures propagate.
     pub fn build(
         context: &MeshContext,
         polygons: &[ConvexPolygon],
@@ -416,6 +501,7 @@ impl ExactBvh {
         Ok(decisions.finish(tree))
     }
 
+    /// Build under an enclosing operation and propagate any consumed build qualification.
     pub(crate) fn build_decision(
         decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
@@ -423,34 +509,57 @@ impl ExactBvh {
         Self::build_decision_with_extrema(decisions, polygons, false)
     }
 
-    pub(crate) fn build_for_query_hierarchy_decision(
+    /// Retain node extremum provenance and borrow the input for later compaction.
+    pub(crate) fn build_for_query_hierarchy_decision<'a>(
         decisions: &DecisionContext,
-        polygons: &[ConvexPolygon],
-    ) -> HypermeshResult<Self> {
-        Self::build_decision_with_extrema(decisions, polygons, true)
+        polygons: &'a [ConvexPolygon],
+    ) -> HypermeshResult<PreparedPolygonHierarchy<'a>> {
+        let hierarchy = Self::build_decision_with_extrema(decisions, polygons, true)?;
+        Ok(PreparedPolygonHierarchy {
+            polygons,
+            hierarchy,
+        })
     }
 
+    /// Isolate each primitive’s receipt to retain source geometry only for qualified boxes.
     fn build_decision_with_extrema(
         decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
         retain_primitive_extrema: bool,
     ) -> HypermeshResult<Self> {
-        let mut primitives = Vec::with_capacity(polygons.len());
-        for (polygon_index, polygon) in polygons.iter().enumerate() {
-            let polygon_bounds = polygon_bounds(decisions, polygon)?;
-            primitives.push(PolygonBounds {
-                polygon_index,
-                bounds: polygon_bounds,
-            });
-        }
-        let tree = BoundsBvh::build(decisions, &primitives, retain_primitive_extrema)?;
-        Ok(Self { primitives, tree })
+        let mut primitives = reserved(polygons.len(), "polygon hierarchy primitive boxes")?;
+        let mut qualified_sources = Vec::new();
+        let built = decisions.with_local_receipt(|| {
+            for (polygon_index, polygon) in polygons.iter().enumerate() {
+                let bounds = polygon_bounds(decisions, polygon)?;
+                if bounds.certainty == MeshCertainty::Approximate512Consumed {
+                    reserve_more(
+                        &mut qualified_sources,
+                        1,
+                        "polygon hierarchy qualified sources",
+                    )?;
+                    qualified_sources.push((polygon_index, polygon.clone()));
+                }
+                primitives.push(PolygonBounds {
+                    polygon_index,
+                    bounds: bounds.value,
+                });
+            }
+            BoundsBvh::build(decisions, &primitives, retain_primitive_extrema)
+        })?;
+        Ok(Self {
+            primitives,
+            tree: built.value,
+            certainty: built.certainty,
+            qualified_sources,
+        })
     }
 
-    pub(crate) fn into_query_hierarchy(
+    /// Convert full nodes to checked compact offsets, retaining exceptional boxes in face order.
+    fn into_query_hierarchy(
         mut self,
         polygons: &[ConvexPolygon],
-    ) -> HypermeshResult<ExactBvhQueryHierarchy> {
+    ) -> HypermeshResult<ExactBvhQueryHierarchy<'_>> {
         let mut extrema =
             self.tree
                 .primitive_extrema
@@ -476,12 +585,7 @@ impl ExactBvh {
                 )?;
             }
         }
-        let mut order = Vec::new();
-        order
-            .try_reserve_exact(self.tree.order.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "compact source hierarchy face order",
-            })?;
+        let mut order = reserved(self.tree.order.len(), "compact source hierarchy face order")?;
         for item_index in self.tree.order {
             let polygon = self
                 .primitives
@@ -495,12 +599,7 @@ impl ExactBvh {
                 "compact source hierarchy polygon IDs",
             )?);
         }
-        let mut nodes = Vec::new();
-        nodes
-            .try_reserve_exact(self.tree.nodes.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "compact source hierarchy nodes",
-            })?;
+        let mut nodes = reserved(self.tree.nodes.len(), "compact source hierarchy nodes")?;
         for (index, node) in self.tree.nodes.into_iter().enumerate() {
             let right_child = match node.children {
                 Some([left, right]) => {
@@ -528,12 +627,19 @@ impl ExactBvh {
                     reason: "compact source hierarchy references an absent polygon",
                 },
             )?;
-            if polygon.retained_bounds().is_none() {
-                missing_bounds
-                    .try_reserve(1)
-                    .map_err(|_| HypermeshError::CapacityOverflow {
-                        operation: "compact source hierarchy sparse bounds",
-                    })?;
+            let keep_box = match polygon.bounds_certainty() {
+                Some(MeshCertainty::Certified) => false,
+                Some(MeshCertainty::Approximate512Consumed) => {
+                    polygon.retained_bounds() != Some(primitive.bounds.borrowed())
+                }
+                None => true,
+            };
+            if keep_box {
+                reserve_more(
+                    &mut missing_bounds,
+                    1,
+                    "compact source hierarchy sparse bounds",
+                )?;
                 missing_bounds.push((
                     compact_bvh_index(
                         primitive.polygon_index,
@@ -549,6 +655,8 @@ impl ExactBvh {
             });
         }
         Ok(ExactBvhQueryHierarchy {
+            polygons,
+            certainty: self.certainty,
             order: order.into_boxed_slice(),
             nodes: nodes.into_boxed_slice(),
             extrema: extrema.into_boxed_slice(),
@@ -567,7 +675,13 @@ impl ExactBvh {
         self.primitives.is_empty()
     }
 
-    /// Returns all primitive bounds.
+    /// Weakest certainty used to select any primitive or node bound.
+    pub const fn certainty(&self) -> MeshCertainty {
+        self.certainty
+    }
+
+    /// Returns all primitive bounds in source order under the build receipt.
+    /// Use [`Self::certainty`] when consuming them outside a hierarchy query.
     pub fn primitives(&self) -> &[PolygonBounds] {
         &self.primitives
     }
@@ -577,7 +691,9 @@ impl ExactBvh {
         self.tree.nodes.len()
     }
 
-    /// Calls `callback` for every primitive whose bounds overlap `bounds`.
+    /// Reports indices whose closed boxes overlap the ordered query bounds.
+    /// Hits arrive in source order after the whole query succeeds. Strict
+    /// replay may scan all polygons when the node extrema were qualified.
     pub fn query_bounds<F>(
         &self,
         context: &MeshContext,
@@ -592,6 +708,7 @@ impl ExactBvh {
         Ok(decisions.finish(()))
     }
 
+    /// Collect and sort matching indices before publishing any callbacks.
     pub(crate) fn query_bounds_decision<F>(
         &self,
         decisions: &DecisionContext,
@@ -601,6 +718,22 @@ impl ExactBvh {
     where
         F: FnMut(usize),
     {
+        if !decisions.consume_fact(self.certainty) {
+            let query = Extent::Bounds(bounds.borrowed());
+            let mut hits = Vec::new();
+            for (i, primitive) in self.primitives.iter().enumerate() {
+                if self
+                    .strict_extent(decisions, i)?
+                    .overlaps(decisions, &query)?
+                {
+                    hits.push(primitive.polygon_index);
+                }
+            }
+            for i in hits {
+                callback(i);
+            }
+            return Ok(());
+        }
         let mut matches = Vec::new();
         self.tree.query(
             decisions,
@@ -618,8 +751,21 @@ impl ExactBvh {
         Ok(())
     }
 
-    /// Calls `callback` for every overlapping primitive pair between two
-    /// broad-phase structures.
+    /// Reuse certified primitive boxes and re-evaluate only qualified sources.
+    fn strict_extent(&self, decisions: &DecisionContext, i: usize) -> HypermeshResult<Extent<'_>> {
+        match self
+            .qualified_sources
+            .binary_search_by_key(&i, |(index, _)| *index)
+        {
+            Ok(j) => Extent::polygon(decisions, &self.qualified_sources[j].1),
+            Err(_) => Ok(Extent::Bounds(self.primitives[i].bounds.borrowed())),
+        }
+    }
+
+    /// Reports ordered index pairs whose closed primitive boxes overlap.
+    /// Callbacks are ordered by left and then right index. Earlier left rows
+    /// may have been emitted when a later row fails. Strict replay can test
+    /// the Cartesian product when a required build receipt is inadmissible.
     pub fn intersect_pairs<F>(
         &self,
         context: &MeshContext,
@@ -634,6 +780,7 @@ impl ExactBvh {
         Ok(decisions.finish(()))
     }
 
+    /// Use left primitive boxes and the right tree according to their separate receipts.
     pub(crate) fn intersect_pairs_decision<F>(
         &self,
         decisions: &DecisionContext,
@@ -643,6 +790,27 @@ impl ExactBvh {
     where
         F: FnMut(usize, usize),
     {
+        if self.is_empty() || other.is_empty() {
+            return Ok(());
+        }
+        // Only the right tree is traversed. The left contributes primitive boxes.
+        let left_ok = self.qualified_sources.is_empty()
+            || decisions.consume_fact(MeshCertainty::Approximate512Consumed);
+        if !left_ok || !decisions.consume_fact(other.certainty) {
+            for (i, left) in self.primitives.iter().enumerate() {
+                let extent = self.strict_extent(decisions, i)?;
+                let mut hits = Vec::new();
+                for (j, right) in other.primitives.iter().enumerate() {
+                    if extent.overlaps(decisions, &other.strict_extent(decisions, j)?)? {
+                        hits.push(right.polygon_index);
+                    }
+                }
+                for j in hits {
+                    callback(left.polygon_index, j);
+                }
+            }
+            return Ok(());
+        }
         for (primitive_index, primitive) in self.primitives.iter().enumerate() {
             let primitive_filter = self.tree.primitive_filters.get(primitive_index).ok_or(
                 HypermeshError::SurfaceArrangementFailed {
@@ -726,6 +894,24 @@ impl ExactBvh {
                 },
             )
         };
+        if !decisions.consume_fact(self.certainty) {
+            for i in 0..self.len() {
+                let group = group_of(i)?;
+                let left = self.strict_extent(decisions, i)?;
+                for j in i + 1..self.len() {
+                    if group != NO_EXCLUSION_GROUP && group == group_of(j)? {
+                        continue;
+                    }
+                    if left.overlaps(decisions, &self.strict_extent(decisions, j)?)? {
+                        callback(
+                            self.primitives[i].polygon_index,
+                            self.primitives[j].polygon_index,
+                        );
+                    }
+                }
+            }
+            return Ok(());
+        }
         let node_groups = match groups {
             Some(_) => Some(self.uniform_node_groups(&group_of)?),
             None => None,
@@ -909,7 +1095,8 @@ impl ExactBvh {
 /// Marks a polygon outside every exclusion group.
 pub(crate) const NO_EXCLUSION_GROUP: u32 = u32::MAX;
 
-impl ExactBvhQueryHierarchy {
+impl ExactBvhQueryHierarchy<'_> {
+    /// Validate source identity before pruning, then publish hits in source order.
     pub(crate) fn query_bounds_decision<F>(
         &self,
         decisions: &DecisionContext,
@@ -920,7 +1107,29 @@ impl ExactBvhQueryHierarchy {
     where
         F: FnMut(usize),
     {
+        if !std::ptr::eq(self.polygons, polygons) {
+            return Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "compact source hierarchy requires its original polygon slice",
+            });
+        }
         if self.nodes.is_empty() {
+            return Ok(());
+        }
+        if !decisions.consume_fact(self.certainty) {
+            let query = Extent::Bounds(bounds.borrowed());
+            let mut hits = Vec::new();
+            for (i, polygon) in polygons.iter().enumerate() {
+                let extent = match (polygon.bounds_certainty(), polygon.retained_bounds()) {
+                    (Some(MeshCertainty::Certified), Some(bounds)) => Extent::Bounds(bounds),
+                    _ => Extent::polygon(decisions, polygon)?,
+                };
+                if extent.overlaps(decisions, &query)? {
+                    hits.push(i);
+                }
+            }
+            for i in hits {
+                callback(i);
+            }
             return Ok(());
         }
         let query_filter = CertifiedAabbFilter::from_bounds(bounds);
@@ -983,6 +1192,7 @@ impl ExactBvhQueryHierarchy {
         Ok(())
     }
 
+    /// Reject a node by a separating axis filter or compare its source extrema under policy.
     fn compact_bounds_overlap(
         &self,
         decisions: &DecisionContext,
@@ -1013,6 +1223,7 @@ impl ExactBvhQueryHierarchy {
         Ok(true)
     }
 
+    /// Look up a face filter and diagnose an invalid compact source index.
     fn primitive_filter(&self, polygon: u32) -> HypermeshResult<CertifiedAabbFilter> {
         self.primitive_filters.get(polygon as usize).copied().ok_or(
             HypermeshError::SurfaceArrangementFailed {
@@ -1021,6 +1232,7 @@ impl ExactBvhQueryHierarchy {
         )
     }
 
+    /// Resolve a single axis endpoint, giving separately materialized extrema priority.
     fn primitive_bound<'a>(
         &'a self,
         polygons: &'a [ConvexPolygon],
@@ -1034,9 +1246,6 @@ impl ExactBvhQueryHierarchy {
                 .ok_or(HypermeshError::SurfaceArrangementFailed {
                     reason: "compact source hierarchy references an absent polygon",
                 })?;
-        if let Some(bound) = source_polygon.retained_bound(axis, maximum) {
-            return Ok(bound);
-        }
         self.missing_bounds
             .binary_search_by_key(&polygon, |(face, _)| *face)
             .ok()
@@ -1044,11 +1253,13 @@ impl ExactBvhQueryHierarchy {
                 let bounds = &self.missing_bounds[index].1;
                 axis_ref(if maximum { &bounds.max } else { &bounds.min }, axis)
             })
+            .or_else(|| source_polygon.retained_bound(axis, maximum))
             .ok_or(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy has no exact primitive bounds",
             })
     }
 
+    /// Resolve the whole primitive box from sparse storage or the bound source cycle.
     fn primitive_bounds<'a>(
         &'a self,
         polygons: &'a [ConvexPolygon],
@@ -1060,20 +1271,20 @@ impl ExactBvhQueryHierarchy {
                 .ok_or(HypermeshError::SurfaceArrangementFailed {
                     reason: "compact source hierarchy references an absent polygon",
                 })?;
-        if let Some(bounds) = source_polygon.retained_bounds() {
-            return Ok(bounds);
-        }
         self.missing_bounds
             .binary_search_by_key(&polygon, |(face, _)| *face)
             .ok()
             .map(|index| self.missing_bounds[index].1.borrowed())
+            .or_else(|| source_polygon.retained_bounds())
             .ok_or(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy has no exact primitive bounds",
             })
     }
 }
 
-/// Returns true when two exact AABBs overlap.
+/// Tests two closed boxes with ordered minima and maxima under the supplied
+/// predicate policy. Touching counts as overlap. An undecided required
+/// comparison returns the predicate error.
 pub fn bounds_overlap(
     context: &MeshContext,
     left: &ApproxBounds,
@@ -1084,6 +1295,7 @@ pub fn bounds_overlap(
     Ok(decisions.finish(overlaps))
 }
 
+/// Borrow the two ordered closed boxes and accumulate the overlap receipt in the caller.
 pub(crate) fn bounds_overlap_decision(
     decisions: &DecisionContext,
     left: &ApproxBounds,
@@ -1092,6 +1304,7 @@ pub(crate) fn bounds_overlap_decision(
     bounds_refs_overlap_decision(decisions, left.borrowed(), right.borrowed())
 }
 
+/// Dispatch the six borrowed intervals to Hyperlimit and report an unresolved overlap.
 fn bounds_refs_overlap_decision(
     decisions: &DecisionContext,
     left: ApproxBoundsRef<'_>,
@@ -1109,6 +1322,7 @@ fn bounds_refs_overlap_decision(
     )
 }
 
+/// Select a nonempty range’s union box, optionally carrying the index of each extremum supplier.
 fn union_bounds<'a>(
     decisions: &DecisionContext,
     mut bounds: impl Iterator<Item = (usize, &'a PolygonBounds)>,
@@ -1218,6 +1432,7 @@ fn longest_approximate_axis(bounds: &ApproxBounds) -> usize {
     axis
 }
 
+/// Average approximate axis endpoints for partition scheduling, substituting available values on conversion failure.
 fn approximate_center(bounds: &ApproxBounds, axis: usize) -> f64 {
     let min = axis_ref(&bounds.min, axis).to_f64_lossy().unwrap_or(0.0);
     let max = axis_ref(&bounds.max, axis).to_f64_lossy().unwrap_or(min);
@@ -1239,31 +1454,43 @@ fn axis_mut(point: &mut Point3, axis: usize) -> &mut crate::Real {
     }
 }
 
+/// Reuse admissible source extrema or select a fresh box from reconstructed polygon vertices.
 fn polygon_bounds(
     decisions: &DecisionContext,
     polygon: &ConvexPolygon,
-) -> HypermeshResult<ApproxBounds> {
-    if let Some(bounds) = polygon.retained_bounds() {
-        return Ok(bounds.to_owned());
+) -> HypermeshResult<MeshOutcome<ApproxBounds>> {
+    if let Some(certainty) = polygon.bounds_certainty()
+        && decisions.consume_fact(certainty)
+        && let Some(bounds) = polygon.retained_bounds()
+    {
+        return Ok(MeshOutcome {
+            value: bounds.to_owned(),
+            certainty,
+        });
     }
 
-    let vertices = polygon.vertices_decision(decisions)?;
-    let refs = vertices.iter().collect::<Vec<_>>();
-    ApproxBounds::for_points_decision(decisions, &refs)
+    decisions.with_local_receipt(|| {
+        let vertices = polygon.vertices_decision(decisions)?;
+        let refs = vertices.iter().collect::<Vec<_>>();
+        ApproxBounds::for_points_decision(decisions, &refs)
+    })
 }
 
 #[cfg(test)]
+/// Broad-phase filter, permutation, policy and compact-source regression fixtures.
 mod tests {
     use super::*;
     use crate::Real;
     use crate::context::MeshCertainty;
     use crate::test_support::approximate_convex_triangle;
 
+    /// Lift three integer coordinates exactly for box and polygon fixtures.
     fn point(x: i64, y: i64, z: i64) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
     #[test]
+    /// Check longest span, stable tie selection and fallback on an unavailable large coordinate.
     fn approximate_split_axis_uses_finite_span_and_stable_ties() {
         assert_eq!(
             longest_approximate_axis(&ApproxBounds::new(point(0, 0, 0), point(4, 14, 2))),
@@ -1283,6 +1510,7 @@ mod tests {
     }
 
     #[test]
+    /// Check that narrowing encloses signed zeros, subnormals, fractions and extreme finite values.
     fn outward_binary32_conversion_contains_every_finite_binary64_input() {
         for value in [
             -f64::MAX,
@@ -1302,6 +1530,7 @@ mod tests {
     }
 
     #[test]
+    /// Distinguish a small rational gap hidden by binary32 rounding from a directly separable gap.
     fn certified_filter_only_rejects_exactly_disjoint_rational_bounds() {
         let third = Real::new(hyperlattice::Rational::fraction(1, 3).unwrap());
         let tiny = Real::new(hyperlattice::Rational::fraction(1, 1_000_000_000).unwrap());
@@ -1344,6 +1573,7 @@ mod tests {
     }
 
     #[test]
+    /// Prove disjoint tiny boxes under both policies after the compact filter declines.
     fn subnormal_binary32_filter_declines_to_exact_policy_aware_overlap() {
         let tiny = Real::try_from(f64::from_bits((1023_u64 - 512) << 52)).unwrap();
         let twice_tiny = &tiny + &tiny;
@@ -1372,6 +1602,7 @@ mod tests {
     }
 
     #[test]
+    /// Check the symbolic fallback on two separated pi-translated boxes.
     fn unavailable_symbolic_filter_declines_to_exact_policy_aware_overlap() {
         let pi = Real::pi();
         let left = ApproxBounds::new(
@@ -1401,6 +1632,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep exact separation when large rational endpoints exceed the binary64 range.
     fn out_of_binary64_rational_filter_declines_to_exact_policy_aware_overlap() {
         let huge = (0..1_100).fold(Real::one(), |value, _| &value + &value);
         let left = ApproxBounds::new(
@@ -1429,6 +1661,7 @@ mod tests {
         }
     }
 
+    /// Build twenty integer triangles with an x gap between neighboring faces.
     fn separated_triangles() -> Vec<ConvexPolygon> {
         (0_i64..20)
             .map(|index| {
@@ -1444,6 +1677,7 @@ mod tests {
             .collect()
     }
 
+    /// Compare sorted full-tree and compact-tree callback sequences for the same polygons.
     fn query_matches(
         decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
@@ -1462,6 +1696,7 @@ mod tests {
     }
 
     #[test]
+    /// Check sparse bounds, compact node size and exact callback order over a sweep of integer boxes.
     fn compact_query_hierarchy_matches_full_bvh_under_both_policies() {
         assert_eq!(std::mem::size_of::<CompactBvhNode>(), 12);
         let mut polygons = separated_triangles();
@@ -1484,7 +1719,7 @@ mod tests {
             let retained =
                 ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons).unwrap();
             let before_compaction = decisions.certainty();
-            let compact = retained.into_query_hierarchy(&polygons).unwrap();
+            let compact = retained.compact().unwrap();
             assert_eq!(decisions.certainty(), before_compaction);
             assert_eq!(compact.nodes.len(), compact.extrema.len());
             assert_eq!(compact.missing_bounds.len(), 1);
@@ -1501,7 +1736,75 @@ mod tests {
         }
     }
 
+    /// Replay touching primitive projections under strict policy using the
+    /// source vertices. Both compact and self-pair queries must inherit an
+    /// approximate receipt if they subsequently reuse the qualified boxes.
     #[test]
+    fn compact_and_self_queries_replay_qualified_extrema() {
+        let approximate = MeshContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
+        let strict = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let vertex = Point3::new(
+            crate::test_uncertainty::terminal_zero(Real::zero()),
+            0.into(),
+            0.into(),
+        );
+        let polygon = crate::convex_triangle(
+            &approximate,
+            &vertex,
+            &point(0, 1, 0),
+            &point(0, 0, 1),
+            0,
+            0,
+        )
+        .unwrap()
+        .value;
+        let polygons = [polygon.clone(), polygon.inverted()];
+        let prepared = ExactBvh::build_for_query_hierarchy_decision(
+            &DecisionContext::new(&approximate),
+            &polygons,
+        )
+        .unwrap();
+        for (ctx, expected) in [
+            (strict, MeshCertainty::Certified),
+            (approximate, MeshCertainty::Approximate512Consumed),
+        ] {
+            let decisions = DecisionContext::new(&ctx);
+            let mut pairs = Vec::new();
+            prepared
+                .hierarchy
+                .intersect_self_candidates_decision(&decisions, |a, b| pairs.push((a, b)))
+                .unwrap();
+            assert_eq!(pairs, [(0, 1)]);
+            assert_eq!(decisions.certainty(), expected);
+            prepared
+                .hierarchy
+                .intersect_self_candidates_excluding_decision(&decisions, Some(&[0, 0]), |_, _| {
+                    panic!("excluded pair")
+                })
+                .unwrap();
+        }
+        let compact = prepared.compact().unwrap();
+        for (ctx, expected) in [
+            (strict, MeshCertainty::Certified),
+            (approximate, MeshCertainty::Approximate512Consumed),
+        ] {
+            let decisions = DecisionContext::new(&ctx);
+            let mut hits = Vec::new();
+            compact
+                .query_bounds_decision(
+                    &decisions,
+                    &polygons,
+                    &ApproxBounds::new(point(0, 0, 0), point(0, 0, 0)),
+                    |i| hits.push(i),
+                )
+                .unwrap();
+            assert_eq!(hits, [0, 1]);
+            assert_eq!(decisions.certainty(), expected);
+        }
+    }
+
+    #[test]
+    /// Require a certified empty callback sequence for an empty compact hierarchy.
     fn compact_query_hierarchy_handles_empty_input() {
         for policy in [
             hyperlimit::PredicatePolicy::STRICT,
@@ -1511,7 +1814,7 @@ mod tests {
             let decisions = DecisionContext::new(&context);
             let compact = ExactBvh::build_for_query_hierarchy_decision(&decisions, &[])
                 .unwrap()
-                .into_query_hierarchy(&[])
+                .compact()
                 .unwrap();
             let mut matches = Vec::new();
             compact
@@ -1528,6 +1831,7 @@ mod tests {
     }
 
     #[test]
+    /// Compare candidate coverage and pair uniqueness with a quadratic exact-box scan.
     fn canonical_self_candidates_cover_exact_brute_force_under_both_policies() {
         let mut polygons = separated_triangles();
         polygons.extend((0_i64..12).map(|index| {
@@ -1584,6 +1888,7 @@ mod tests {
     }
 
     #[test]
+    /// Check that excluded groups remove precisely their pairs and preserve traversal order.
     fn grouped_self_candidates_are_the_ungrouped_ones_outside_shared_groups() {
         // Overlapping triangles in runs along x, so the hierarchy has leaves
         // and internal nodes inside one run and across runs.
@@ -1667,6 +1972,7 @@ mod tests {
     }
 
     #[test]
+    /// Require the large-coordinate binary32 false positive to reach the exact consumer.
     fn canonical_self_candidates_retain_binary32_false_positives_for_exact_consumers() {
         let base = 1_i64 << 30;
         let polygons = vec![
@@ -1707,6 +2013,7 @@ mod tests {
     }
 
     #[test]
+    /// Ensure empty and singleton inputs emit no self-pair under strict policy.
     fn canonical_self_candidates_handle_empty_and_singleton_hierarchies() {
         let context = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
         let decisions = DecisionContext::new(&context);
@@ -1721,6 +2028,7 @@ mod tests {
     }
 
     #[test]
+    /// Inject invalid nodes, leaf ranges, permutations and filters and check typed errors.
     fn canonical_self_candidates_reject_malformed_hierarchy_storage() {
         let polygons = separated_triangles();
         let context = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
@@ -1764,6 +2072,7 @@ mod tests {
     }
 
     #[test]
+    /// Exercise absent extrema, invalid source indices, malformed child order and compact length checks.
     fn compact_query_hierarchy_rejects_missing_or_malformed_provenance() {
         let polygons = separated_triangles();
         let context = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
@@ -1781,9 +2090,15 @@ mod tests {
 
         let mut missing_node =
             ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons).unwrap();
-        missing_node.tree.primitive_extrema.as_mut().unwrap().pop();
+        missing_node
+            .hierarchy
+            .tree
+            .primitive_extrema
+            .as_mut()
+            .unwrap()
+            .pop();
         assert!(matches!(
-            missing_node.into_query_hierarchy(&polygons),
+            missing_node.compact(),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "exact source hierarchy extrema and node counts differ"
             })
@@ -1791,9 +2106,14 @@ mod tests {
 
         let mut absent_primitive =
             ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons).unwrap();
-        absent_primitive.tree.primitive_extrema.as_mut().unwrap()[0][0] = u32::MAX;
+        absent_primitive
+            .hierarchy
+            .tree
+            .primitive_extrema
+            .as_mut()
+            .unwrap()[0][0] = u32::MAX;
         assert!(matches!(
-            absent_primitive.into_query_hierarchy(&polygons),
+            absent_primitive.compact(),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy references an absent primitive"
             })
@@ -1801,9 +2121,12 @@ mod tests {
 
         let mut non_preorder =
             ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons).unwrap();
-        non_preorder.tree.nodes[0].children.as_mut().unwrap()[0] += 1;
+        non_preorder.hierarchy.tree.nodes[0]
+            .children
+            .as_mut()
+            .unwrap()[0] += 1;
         assert!(matches!(
-            non_preorder.into_query_hierarchy(&polygons),
+            non_preorder.compact(),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "exact source hierarchy is not in preorder"
             })
@@ -1811,9 +2134,9 @@ mod tests {
 
         let mut missing_filter =
             ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons).unwrap();
-        missing_filter.tree.primitive_filters.pop();
+        missing_filter.hierarchy.tree.primitive_filters.pop();
         assert!(matches!(
-            missing_filter.into_query_hierarchy(&polygons),
+            missing_filter.compact(),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy filter and polygon counts differ"
             })
@@ -1822,6 +2145,7 @@ mod tests {
         assert!(matches!(
             ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
                 .unwrap()
+                .hierarchy
                 .into_query_hierarchy(&polygons[..polygons.len() - 1]),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy references an absent polygon"
@@ -1830,13 +2154,14 @@ mod tests {
     }
 
     #[test]
+    /// Reject substituted polygon storage and corrupted compact nodes, filters, sparse boxes or ranges.
     fn compact_query_hierarchy_rejects_stale_polygon_storage() {
         let polygons = separated_triangles();
         let context = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
         let decisions = DecisionContext::new(&context);
         let mut compact = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
             .unwrap()
-            .into_query_hierarchy(&polygons)
+            .compact()
             .unwrap();
         let bounds = ApproxBounds::new(point(-1, -1, -1), point(80, 3, 1));
 
@@ -1850,7 +2175,7 @@ mod tests {
 
         let mut compact = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
             .unwrap()
-            .into_query_hierarchy(&polygons)
+            .compact()
             .unwrap();
         compact.primitive_filters = Box::new([]);
         assert!(matches!(
@@ -1862,23 +2187,37 @@ mod tests {
 
         let compact = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
             .unwrap()
-            .into_query_hierarchy(&polygons)
+            .compact()
             .unwrap();
         assert!(matches!(
             compact.query_bounds_decision(&decisions, &polygons[..1], &bounds, |_| {}),
             Err(HypermeshError::SurfaceArrangementFailed {
-                reason: "compact source hierarchy references an absent polygon"
+                reason: "compact source hierarchy requires its original polygon slice"
             })
         ));
 
         let compact = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
             .unwrap()
-            .into_query_hierarchy(&polygons)
+            .compact()
             .unwrap();
         let mut stale_polygons = polygons.clone();
         stale_polygons[0].approx_bounds = None;
         assert!(matches!(
             compact.query_bounds_decision(&decisions, &stale_polygons, &bounds, |_| {}),
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "compact source hierarchy requires its original polygon slice"
+            })
+        ));
+
+        let mut sparse = polygons.clone();
+        sparse[0].approx_bounds = None;
+        let mut broken = ExactBvh::build_for_query_hierarchy_decision(&decisions, &sparse)
+            .unwrap()
+            .compact()
+            .unwrap();
+        broken.missing_bounds = Box::new([]);
+        assert!(matches!(
+            broken.query_bounds_decision(&decisions, &sparse, &bounds, |_| {}),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy has no exact primitive bounds"
             })
@@ -1886,7 +2225,7 @@ mod tests {
 
         let mut compact = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
             .unwrap()
-            .into_query_hierarchy(&polygons)
+            .compact()
             .unwrap();
         compact.nodes[0].right_child = u32::MAX;
         assert!(matches!(
@@ -1898,7 +2237,7 @@ mod tests {
 
         let mut compact = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
             .unwrap()
-            .into_query_hierarchy(&polygons)
+            .compact()
             .unwrap();
         compact.nodes[0].right_child = 0;
         compact.nodes[0].range = [0, u32::MAX];

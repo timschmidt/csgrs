@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh polygon bounds and clipped corners (2026-12-11)
+
+Editing `ConvexPolygon::approx_bounds` no longer changes which polygons
+a hierarchy reports. To change the geometry, construct a polygon with the
+new boundary. A split clears the old box on both fragments. Clipping through
+an existing corner emits that corner once on each piece that contains it.
+
+Use `ExactBvh::certainty()` when reading `primitives()` directly. Public
+box and pair queries carry the certainty of the bounds they use. Strict
+queries on qualified hierarchies can scan the primitives and test overlap
+from vertices. An unresolved required comparison remains a predicate error.
+`ApproxBounds::for_points` and hierarchy construction on a polygon with
+an empty boundary return `HypermeshError::EmptyInput`. Building a hierarchy
+over an empty slice of polygons still succeeds.
+
 ## Hypermesh point hierarchy queries (2026-12-11)
 
 Pass `bvh.points()` to query the immutable coordinates retained by

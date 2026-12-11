@@ -209,3 +209,43 @@ fn addressable_mesh_reservations_keep_the_operation_and_retry() {
     assert_eq!(&*joined.positions, &positions[..]);
     assert_eq!(&*joined.triangles, &triangles[..]);
 }
+
+/// Refuse the first polygon box reservation, inspect the original cause,
+/// then retry the same hierarchy build and query its original mesh.
+#[test]
+fn polygon_hierarchy_reservation_can_be_retried() {
+    use hypermesh::{
+        ApproxBounds, ExactBvh, HypermeshError, MeshCertainty, MeshContext, Point3,
+        PredicatePolicy, convex_triangle,
+    };
+    let strict = MeshContext::new(PredicatePolicy::STRICT);
+    let point = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    let polygons = [
+        convex_triangle(&strict, &point(0, 0), &point(1, 0), &point(0, 1), 0, 0)
+            .unwrap()
+            .value,
+    ];
+    REFUSE_NEXT.set(true);
+    let failure = ExactBvh::build(&strict, &polygons).unwrap_err();
+    assert!(matches!(
+        failure,
+        HypermeshError::ReservationFailed {
+            operation: "polygon hierarchy primitive boxes",
+            ..
+        }
+    ));
+    assert!(std::error::Error::source(&failure).is_some());
+    assert_eq!(
+        ValidationError::from(failure).kind(),
+        ValidationErrorKind::ResourceUnavailable
+    );
+    let tree = ExactBvh::build(&strict, &polygons).unwrap().value;
+    let mut hits = Vec::new();
+    let result = tree
+        .query_bounds(&strict, &ApproxBounds::new(point(0, 0), point(0, 0)), |i| {
+            hits.push(i)
+        })
+        .unwrap();
+    assert_eq!(hits, [0]);
+    assert_eq!(result.certainty, MeshCertainty::Certified);
+}

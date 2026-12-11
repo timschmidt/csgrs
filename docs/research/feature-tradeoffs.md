@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh polygon bounds and clipping (11 December 2026)
+
+Keep source-relative polygon extrema and their selection receipt. The
+public hierarchy once accepted a replaced box and promoted approximate
+union extrema to certified query results. Six local vertex indices and a
+receipt bit fit in two bytes for triangles and quads. Strict replay scans
+immutable source geometry when a primitive selection was qualified. A
+cross-policy pair query can visit the Cartesian product. Only qualified
+primitive boxes require polygon snapshots. Clipping at an existing corner
+now preserves its source identity and its new incident lines without
+publishing a duplicate vertex.
+
+Compared with `7decd9984` on x86_64 Linux, release builds of the
+`hypermesh` atlas with `--quick --resources` completed the same ten sphere
+sizes from 24 to 16,128 triangles for `polygon bvh build`, `bvh pair query`
+and `bvh box query`. The polygon build made five allocations at each size
+on both revisions. Peak and retained heap, node counts and cleanup residue
+matched throughout. Moving node materialization out of recursive partition
+frames reduced the build’s maximum page-measured stack from 16,384 to
+4,096 bytes. The pair and box query heap and stack measurements matched.
+The 34 `near-coincident faces` union sweep rows retained the same output
+shape, retained heap and stack. X-only offsets took 32–56 fewer allocations
+and four fewer reallocations per row. Three-axis offsets kept the same
+allocation counts. These measurements cover the ordinary rational sphere
+and cube workloads; the symbolic regressions establish completion and
+certainty on their own fixtures. Revisit strict replay cost when a workload
+requires many qualified primitive boxes. The focused raw samples were
+temporary under the workspace retention policy.
+
 ### Hypermesh convex certification of shared Boolean rows (30 November 2026)
 
 Keep referenced-position compaction in the public convexity check. At

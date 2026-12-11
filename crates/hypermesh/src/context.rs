@@ -11,6 +11,7 @@ use crate::error::{HypermeshError, HypermeshResult};
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct MeshContext {
+    /// Policy used for each predicate required by this operation.
     predicates: PredicatePolicy,
 }
 
@@ -48,6 +49,7 @@ pub struct MeshOutcome<T> {
 }
 
 impl<T> MeshOutcome<T> {
+    /// Pair a successful value with the weakest decision used to obtain it.
     const fn new(value: T, certainty: MeshCertainty) -> Self {
         Self { value, certainty }
     }
@@ -65,13 +67,17 @@ impl<T> MeshOutcome<T> {
 
 /// Operation-local owner of policy and aggregate predicate certainty.
 pub(crate) struct DecisionContext {
+    /// Policy for all decisions recorded by this owner.
     policy: PredicatePolicy,
+    /// Weakest consumed decision in the active operation or local receipt scope.
     certainty: Cell<MeshCertainty>,
+    /// Reusable rational plane filters shared within the current context.
     pub(crate) rational_linear_form4_filters:
         RefCell<crate::predicate::RationalLinearForm4FilterCache>,
 }
 
 impl DecisionContext {
+    /// Start an operation with certified initial certainty and an empty filter cache.
     pub(crate) const fn new(context: &MeshContext) -> Self {
         Self {
             policy: context.predicate_policy(),
@@ -82,14 +88,17 @@ impl DecisionContext {
         }
     }
 
+    /// Return the caller-selected policy without changing the receipt.
     pub(crate) const fn policy(&self) -> PredicatePolicy {
         self.policy
     }
 
+    /// Read the aggregate certainty consumed in the current scope.
     pub(crate) fn certainty(&self) -> MeshCertainty {
         self.certainty.get()
     }
 
+    /// Start independent predicate storage and certainty under the same policy.
     pub(crate) const fn isolated(&self) -> Self {
         Self {
             policy: self.policy,
@@ -100,16 +109,45 @@ impl DecisionContext {
         }
     }
 
+    /// Record the receipt for a new independent fact using the current policy
+    /// and predicate caches. Restore the enclosing aggregate on every exit.
+    pub(crate) fn with_local_receipt<T>(
+        &self,
+        operation: impl FnOnce() -> HypermeshResult<T>,
+    ) -> HypermeshResult<MeshOutcome<T>> {
+        /// Rejoin the previous certainty with any decisions the operation consumed.
+        struct Restore<'a> {
+            /// Shared decision owner whose active receipt is scoped.
+            context: &'a DecisionContext,
+            /// Aggregate recorded before the local proof began.
+            previous: MeshCertainty,
+        }
+        impl Drop for Restore<'_> {
+            /// Also restore the outer scope if a caller unwinds.
+            fn drop(&mut self) {
+                self.context.absorb(self.previous);
+            }
+        }
+        let _restore = Restore {
+            context: self,
+            previous: self.certainty.replace(MeshCertainty::Certified),
+        };
+        operation().map(|value| self.finish(value))
+    }
+
+    /// Attach the current aggregate to a completed value.
     pub(crate) fn finish<T>(&self, value: T) -> MeshOutcome<T> {
         MeshOutcome::new(value, self.certainty.get())
     }
 
+    /// Join an already admitted receipt into the aggregate.
     pub(crate) fn absorb(&self, certainty: MeshCertainty) {
         if certainty == MeshCertainty::Approximate512Consumed {
             self.certainty.set(certainty);
         }
     }
 
+    /// Record reusable evidence only when the current policy admits it.
     pub(crate) fn consume_fact(&self, certainty: MeshCertainty) -> bool {
         match certainty {
             MeshCertainty::Certified => true,
@@ -150,15 +188,21 @@ impl DecisionContext {
     }
 }
 
+/// Bit set after certification of this immutable fact.
 const CERTIFIED_FACT: u8 = 1;
+/// Bit set after a policy-authorized terminal decision.
 const APPROXIMATE_512_FACT: u8 = 2;
 
 /// Monotonic reusable proof state that can be upgraded from approximate to
 /// certified when a later strict operation proves the same immutable fact.
 #[derive(Debug, Default)]
-pub(crate) struct CertaintyFact(AtomicU8);
+pub(crate) struct CertaintyFact(
+    /// Monotone union of independent proof bits, initially zero.
+    AtomicU8,
+);
 
 impl CertaintyFact {
+    /// Publish a proof bit without erasing a stronger or concurrent proof.
     pub(crate) fn record(&self, certainty: MeshCertainty) {
         let bit = match certainty {
             MeshCertainty::Certified => CERTIFIED_FACT,
@@ -167,11 +211,13 @@ impl CertaintyFact {
         self.0.fetch_or(bit, Ordering::Relaxed);
     }
 
+    /// Replay the strongest recorded proof if the requesting policy admits it.
     pub(crate) fn consume(&self, decisions: &DecisionContext) -> bool {
         self.certainty()
             .is_some_and(|certainty| decisions.consume_fact(certainty))
     }
 
+    /// Prefer certification to the terminal bit and return None for an unproved fact.
     pub(crate) fn certainty(&self) -> Option<MeshCertainty> {
         let facts = self.0.load(Ordering::Relaxed);
         if facts & CERTIFIED_FACT != 0 {
@@ -185,10 +231,43 @@ impl CertaintyFact {
 }
 
 #[cfg(test)]
+/// Receipt-scope and compact storage regressions.
 mod tests {
     use super::*;
 
+    /// Nested evidence is local to each result and the enclosing aggregate
+    /// survives a typed error or, on unwind-enabled targets, a panic.
     #[test]
+    fn scoped_receipts_rejoin_outer_evidence_on_exit() {
+        let ctx = DecisionContext::new(&MeshContext::new(PredicatePolicy::APPROXIMATE_512));
+        let result = ctx
+            .with_local_receipt(|| {
+                assert!(ctx.consume_fact(MeshCertainty::Approximate512Consumed));
+                let inner = ctx.with_local_receipt(|| Ok(3))?;
+                assert_eq!(inner.certainty, MeshCertainty::Certified);
+                Ok(inner.value)
+            })
+            .unwrap();
+        assert_eq!(result.value, 3);
+        assert_eq!(result.certainty, MeshCertainty::Approximate512Consumed);
+        let error = ctx.with_local_receipt::<()>(|| {
+            assert_eq!(ctx.certainty(), MeshCertainty::Certified);
+            Err(HypermeshError::EmptyInput)
+        });
+        assert_eq!(error, Err(HypermeshError::EmptyInput));
+        assert_eq!(ctx.certainty(), MeshCertainty::Approximate512Consumed);
+        #[cfg(panic = "unwind")]
+        {
+            let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                ctx.with_local_receipt::<()>(|| panic!("leave proof scope"))
+            }));
+            assert!(unwind.is_err());
+            assert_eq!(ctx.certainty(), MeshCertainty::Approximate512Consumed);
+        }
+    }
+
+    #[test]
+    /// Keep the policy, receipt and reusable proof bit set in one byte each.
     fn policy_context_and_certainty_are_one_byte() {
         assert_eq!(core::mem::size_of::<MeshContext>(), 1);
         assert_eq!(core::mem::size_of::<MeshCertainty>(), 1);

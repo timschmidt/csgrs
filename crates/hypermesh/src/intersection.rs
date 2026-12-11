@@ -4684,22 +4684,23 @@ mod tests {
         let vertices = PolygonVertexArena::build(decisions, polygons).unwrap();
         let mut scratch = PairwiseIntersectionScratch::default();
         let mut failure = None;
-        bvh.intersect_self_candidates_excluding_decision(decisions, None, |first, second| {
-            if failure.is_none() {
-                failure = super::append_pairwise_intersection(
-                    decisions,
-                    polygons,
-                    &vertices,
-                    certified_embedded_inputs,
-                    &mut graph,
-                    &mut scratch,
-                    first,
-                    second,
-                )
-                .err();
-            }
-        })
-        .unwrap();
+        bvh.hierarchy
+            .intersect_self_candidates_excluding_decision(decisions, None, |first, second| {
+                if failure.is_none() {
+                    failure = super::append_pairwise_intersection(
+                        decisions,
+                        polygons,
+                        &vertices,
+                        certified_embedded_inputs,
+                        &mut graph,
+                        &mut scratch,
+                        first,
+                        second,
+                    )
+                    .err();
+                }
+            })
+            .unwrap();
         assert!(failure.is_none(), "{failure:?}");
         graph.finish().unwrap()
     }
@@ -4784,7 +4785,10 @@ mod tests {
                     ExactBvh::build_for_query_hierarchy_decision(&decisions, polygons).unwrap();
                 assert_eq!(
                     pairwise_intersections_by_polygon_from_bvh(
-                        &decisions, polygons, &certified, &bvh
+                        &decisions,
+                        polygons,
+                        &certified,
+                        &bvh.hierarchy
                     )
                     .unwrap(),
                     ungrouped_pairwise_graph(&decisions, polygons, &certified),
@@ -4861,7 +4865,7 @@ mod tests {
                 &decisions,
                 &soup.polygons,
                 &soup.certified_embedded_inputs,
-                &bvh,
+                &bvh.hierarchy,
             )
             .unwrap();
             (
