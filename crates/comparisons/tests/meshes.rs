@@ -1,3 +1,6 @@
+//! Strict Hypermesh triangle and plane comparisons against integer geometry
+//! and the exactCorelib C++ adapter. Ignored cases retain known oracle differences.
+
 use exactcore_hyper_comparison::{plane3_relation, triangle3_relation};
 use hyperlattice::HomogeneousPoint3;
 use hypermesh::{
@@ -7,16 +10,20 @@ use hypermesh::{
 use proptest::prelude::*;
 use std::cmp::Ordering;
 
+/// Require certified decisions on the integer comparison domain.
 const CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
 
+/// Embed a signed fixture integer exactly.
 fn r(value: i64) -> Real {
     value.into()
 }
 
+/// Build Cartesian coordinates for the Hypermesh side of a comparison.
 fn p(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
 
+/// Lift the affine query into the unit-weight chart.
 fn homogeneous(point: &Point3) -> HomogeneousPoint3 {
     HomogeneousPoint3::new(
         point.x.clone(),
@@ -26,12 +33,14 @@ fn homogeneous(point: &Point3) -> HomogeneousPoint3 {
     )
 }
 
+/// Construct a triangular face and require a certified receipt.
 fn triangle(a: Point3, b: Point3, c: Point3, polygon_index: isize) -> ConvexPolygon {
     let outcome = convex_triangle(&CONTEXT, &a, &b, &c, 0, polygon_index).unwrap();
     assert_eq!(outcome.certainty, MeshCertainty::Certified);
     outcome.into_value()
 }
 
+/// Flatten two xyz triples of vertices into the adapter’s two-triangle argument.
 fn core_triangle_coordinates(first: [[i64; 3]; 3], second: [[i64; 3]; 3]) -> [i64; 18] {
     [
         first[0][0],
@@ -55,6 +64,7 @@ fn core_triangle_coordinates(first: [[i64; 3]; 3], second: [[i64; 3]; 3]) -> [i6
     ]
 }
 
+/// Map the three decided classifications to the adapter’s signed convention.
 fn classification_sign(classification: Classification) -> i32 {
     match classification {
         Classification::Negative => -1,
@@ -64,6 +74,7 @@ fn classification_sign(classification: Classification) -> i32 {
 }
 
 #[test]
+/// Check two off-plane points and three defining points against the C++ side and incidence predicates.
 fn plane_construction_expression_and_classification_match() {
     let a = p(1, -2, 3);
     let b = p(7, 1, 4);
@@ -71,27 +82,9 @@ fn plane_construction_expression_and_classification_match() {
     let plane = Plane::from_points(&a, &b, &c);
     assert!(plane.is_valid(&CONTEXT).unwrap().into_value());
 
-    for query in [a.clone(), b.clone(), c.clone(), p(2, 3, 11), p(-5, 0, -7)] {
-        let coordinates = [
-            1,
-            -2,
-            3,
-            7,
-            1,
-            4,
-            -3,
-            6,
-            2,
-            query.x.to_f64_lossy().unwrap() as i64,
-            query.y.to_f64_lossy().unwrap() as i64,
-            query.z.to_f64_lossy().unwrap() as i64,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ];
+    for [x, y, z] in [[1, -2, 3], [7, 1, 4], [-3, 6, 2], [2, 3, 11], [-5, 0, -7]] {
+        let query = p(x, y, z);
+        let coordinates = [1, -2, 3, 7, 1, 4, -3, 6, 2, x, y, z, 0, 0, 0, 0, 0, 0];
         let classification = hypermesh::classify_point(&CONTEXT, &query, &plane)
             .unwrap()
             .into_value();
@@ -117,6 +110,7 @@ fn plane_construction_expression_and_classification_match() {
 }
 
 #[test]
+/// Reversing the defining triple in C++ and the oriented Hypermesh normal reverses the side.
 fn inverted_plane_matches_reversed_core_support_orientation() {
     let a = p(0, 0, 0);
     let b = p(6, 0, 0);
@@ -140,6 +134,7 @@ fn inverted_plane_matches_reversed_core_support_orientation() {
 }
 
 #[test]
+/// Compare triangle vertices, support incidence, boundary and relative interior on five fixed queries.
 fn convex_triangle_structure_and_point_topology_match() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     assert_eq!(polygon.vertex_count(), 3);
@@ -196,6 +191,7 @@ fn convex_triangle_structure_and_point_topology_match() {
 }
 
 #[test]
+/// Check four affine queries on both traversals and a strict sign on opposite normals.
 fn convex_triangle_inversion_preserves_closed_set_and_reverses_support() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     let inverted = polygon.inverted();
@@ -223,6 +219,7 @@ fn convex_triangle_inversion_preserves_closed_set_and_reverses_support() {
 }
 
 #[test]
+/// Compare nonempty contact for a transverse intersection of two triangles.
 fn pairwise_triangle_intersection_topology_matches_for_contacts() {
     let base_points = [[0, 0, 0], [6, 0, 0], [0, 6, 0]];
     let base = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
@@ -258,12 +255,20 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 
     #[test]
+    /// Compare closed and strict membership with integer half-spaces at positive and negative scales.
     fn integer_triangle_point_classification_matches(x in -4_i64..=10, y in -4_i64..=10, z in -2_i64..=2) {
         let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
         let query = p(x, y, z);
         let projective = homogeneous(&query);
         let hyper_contains = polygon.contains_point(&CONTEXT, &projective).unwrap().into_value();
         let hyper_inside = polygon.contains_point_strictly(&CONTEXT, &projective).unwrap().into_value();
+        let closed = z == 0 && x >= 0 && y >= 0 && x + y <= 6;
+        let interior = z == 0 && x > 0 && y > 0 && x + y < 6;
+        prop_assert_eq!(hyper_contains, closed);
+        prop_assert_eq!(hyper_inside, interior);
+        let negative = HomogeneousPoint3::new(r(-3*x),r(-3*y),r(-3*z),r(-3));
+        prop_assert_eq!(polygon.contains_point(&CONTEXT,&negative).unwrap().value, closed);
+        prop_assert_eq!(polygon.contains_point_strictly(&CONTEXT,&negative).unwrap().value, interior);
         let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z, 0, 0, 0, 0, 0, 0];
         prop_assert_eq!(triangle3_relation(0, &coordinates) == 1, z == 0);
         if z == 0 {
@@ -279,6 +284,7 @@ proptest! {
 
 #[test]
 #[ignore = "known exactCorelib Triangle3d::contains omits its documented coplanarity precondition"]
+/// Retain the off-plane counterexample to the external oracle’s membership rule.
 fn off_plane_triangle_point_containment_matches() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     let query = p(1, 1, 2);
@@ -296,6 +302,7 @@ fn off_plane_triangle_point_containment_matches() {
 
 #[test]
 #[ignore = "known exactCorelib Triangle3d::contains accepts extensions of finite edges"]
+/// Retain an exterior point on the infinite extension of an actual edge.
 fn outside_point_on_edge_support_line_is_not_contained() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     let query = p(-3, 9, 0);
@@ -313,6 +320,7 @@ fn outside_point_on_edge_support_line_is_not_contained() {
 
 #[test]
 #[ignore = "known exactCorelib Triangle3d do_intersect converts disjoint dimension -1 to true"]
+/// Retain disjoint coplanar triangles whose reported intersection dimension is negative.
 fn disjoint_triangle_boolean_intersection_matches() {
     let base_points = [[0, 0, 0], [6, 0, 0], [0, 6, 0]];
     let other_points = [[10, 10, 0], [14, 10, 0], [10, 14, 0]];

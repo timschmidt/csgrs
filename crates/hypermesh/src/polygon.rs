@@ -1286,62 +1286,60 @@ impl ConvexPolygon {
         Ok(())
     }
 
-    /// Returns true if a homogeneous point lies on or inside the polygon.
+    /// Test membership in the closed polygon for a finite homogeneous point.
+    /// Positive and negative nonzero scales represent the same affine query.
+    /// An empty boundary contains no points. A weight classified as zero
+    /// returns [`HypermeshError::PointAtInfinity`], including for the all-zero
+    /// tuple. Required undecided signs return a predicate error.
     pub fn contains_point(
         &self,
         context: &MeshContext,
         point: &HomogeneousPoint3,
     ) -> HypermeshResult<MeshOutcome<bool>> {
-        let decisions = DecisionContext::new(context);
-        let contains = self.contains_point_decision(&decisions, point)?;
-        Ok(decisions.finish(contains))
+        self.point_membership(context, point, true)
     }
 
-    pub(crate) fn contains_point_decision(
-        &self,
-        decisions: &DecisionContext,
-        point: &HomogeneousPoint3,
-    ) -> HypermeshResult<bool> {
-        let support = self.support_plane();
-        if classify_projective_point_decision(decisions, point, support)? != Classification::On {
-            return Ok(false);
-        }
-        let edges = self.edge_planes();
-        for edge in edges {
-            if classify_projective_point_decision(decisions, point, edge)?.is_positive() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Returns true if a homogeneous point lies strictly inside the polygon.
+    /// Test membership in the polygon’s relative interior, excluding its
+    /// edges and vertices. Finite-weight validation and certainty follow
+    /// [`Self::contains_point`].
     pub fn contains_point_strictly(
         &self,
         context: &MeshContext,
         point: &HomogeneousPoint3,
     ) -> HypermeshResult<MeshOutcome<bool>> {
-        let decisions = DecisionContext::new(context);
-        let contains = self.contains_point_strictly_decision(&decisions, point)?;
-        Ok(decisions.finish(contains))
+        self.point_membership(context, point, false)
     }
 
-    pub(crate) fn contains_point_strictly_decision(
+    /// An edge excludes a finite point when its homogeneous expression has
+    /// the same nonzero sign as the weight. This gives affine sidedness
+    /// without division. Support incidence needs only the numerator zero.
+    fn point_membership(
         &self,
-        decisions: &DecisionContext,
+        context: &MeshContext,
         point: &HomogeneousPoint3,
-    ) -> HypermeshResult<bool> {
-        let support = self.support_plane();
-        if classify_projective_point_decision(decisions, point, support)? != Classification::On {
-            return Ok(false);
+        include_boundary: bool,
+    ) -> HypermeshResult<MeshOutcome<bool>> {
+        let decisions = DecisionContext::new(context);
+        let weight = match point.w.immediate_sign() {
+            Some(sign) => Classification::from_real_sign(sign),
+            None => crate::predicate::classify_real(&decisions, &point.w)?,
+        };
+        if weight == Classification::On {
+            return Err(HypermeshError::PointAtInfinity);
         }
-        let edges = self.edge_planes();
-        for edge in edges {
-            if classify_projective_point_decision(decisions, point, edge)?.is_non_negative() {
-                return Ok(false);
+        if self.vertex_count() == 0
+            || classify_projective_point_decision(&decisions, point, self.support_plane())?
+                != Classification::On
+        {
+            return Ok(decisions.finish(false));
+        }
+        for edge in self.edge_planes() {
+            let sign = classify_projective_point_decision(&decisions, point, edge)?;
+            if sign == weight || (sign == Classification::On && !include_boundary) {
+                return Ok(decisions.finish(false));
             }
         }
-        Ok(true)
+        Ok(decisions.finish(true))
     }
 }
 

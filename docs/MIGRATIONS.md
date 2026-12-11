@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh finite polygon point queries (2026-12-11)
+
+Callers can pass either sign of homogeneous scale to
+`ConvexPolygon::contains_point` and `contains_point_strictly`. Both now
+return the same membership for equivalent finite representatives. The closed
+query includes edges and vertices. The strict query tests the relative
+interior. An empty polygon returns false for every finite point.
+
+The queries decide the weight before inspecting the polygon. A weight
+classified as zero, including the all-zero tuple, returns
+`HypermeshError::PointAtInfinity`. A required sign that the policy cannot
+decide returns a predicate error. Successful outcomes carry the qualification
+of the decisions consumed. Callers using `classify_projective_point` directly
+still receive the sign of the homogeneous plane expression, which reverses
+under negative rescaling.
+
 ## Hypermesh reversed polygon edges and coplanar contacts (2026-12-11)
 
 For an authored polygon with reversed traversal, `inverted().edge_planes()[i]`

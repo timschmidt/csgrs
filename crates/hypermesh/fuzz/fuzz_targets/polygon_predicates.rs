@@ -175,7 +175,21 @@ fuzz_target!(|data: [u8; 8]| {
 
     let vertex = triangle.vertex(usize::from(data[6] % 3));
     assert!(value(triangle.contains_point(&CONTEXT, &vertex)).unwrap());
-    let _ = value(triangle.contains_point_strictly(&CONTEXT, &vertex)).unwrap();
+    assert!(!value(triangle.contains_point_strictly(&CONTEXT, &vertex)).unwrap());
+    let magnitude = 1 + i64::from(data[6] % 4);
+    let scale = if data[7] & 1 == 0 {
+        magnitude
+    } else {
+        -magnitude
+    };
+    let point =
+        hyperlattice::HomogeneousPoint3::new(r(x * scale), r(y * scale), r(z * scale), r(scale));
+    let closed = triangle.contains_point(&CONTEXT, &point).unwrap();
+    let interior = triangle.contains_point_strictly(&CONTEXT, &point).unwrap();
+    assert_eq!(closed.value, z == 0 && x >= -4 && y >= -3 && x + y <= 2);
+    assert_eq!(interior.value, z == 0 && x > -4 && y > -3 && x + y < 2);
+    assert_eq!(closed.certainty, MeshCertainty::Certified);
+    assert_eq!(interior.certainty, MeshCertainty::Certified);
     let inverted = triangle.inverted();
     assert!(value(inverted.is_valid(&CONTEXT)).unwrap());
     assert_eq!(

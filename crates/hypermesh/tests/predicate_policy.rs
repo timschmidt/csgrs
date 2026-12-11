@@ -248,3 +248,163 @@ fn dihedral_normal_domain_obeys_the_selected_policy() {
         Err(HypermeshError::DegeneratePointSet)
     );
 }
+
+/// Closed and relative-interior membership use the affine point represented
+/// by every nonzero scale. The raw homogeneous plane form retains its own sign.
+#[test]
+fn polygon_membership_is_invariant_under_nonzero_homogeneous_scale() {
+    use hyperlattice::HomogeneousPoint3;
+    use hypermesh::classify_projective_point;
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    for context in [STRICT, APPROXIMATE] {
+        let triangle = convex_triangle(&context, &p(0, 0), &p(4, 0), &p(0, 4), 0, 0)
+            .unwrap()
+            .value;
+        for polygon in [&triangle, &triangle.inverted()] {
+            for (xyz, closed, interior) in [
+                ([1, 1, 0], true, true),
+                ([2, 0, 0], true, false),
+                ([0, 0, 0], true, false),
+                ([4, 4, 0], false, false),
+                ([1, 1, 1], false, false),
+            ] {
+                for scale in [
+                    Real::from(2),
+                    Real::from(-3),
+                    -Real::from(2).sqrt().unwrap(),
+                ] {
+                    let [x, y, z] = xyz.map(|n| &scale * Real::from(n));
+                    let point = HomogeneousPoint3::new(x, y, z, scale);
+                    let boundary = polygon.contains_point(&context, &point).unwrap();
+                    let strict = polygon.contains_point_strictly(&context, &point).unwrap();
+                    assert_eq!((boundary.value, strict.value), (closed, interior));
+                    assert_eq!(
+                        (boundary.certainty, strict.certainty),
+                        (MeshCertainty::Certified, MeshCertainty::Certified)
+                    );
+                }
+            }
+        }
+        let plane = Plane::axis_aligned(0, Real::zero());
+        let point = HomogeneousPoint3::new((-1).into(), (-1).into(), 0.into(), (-1).into());
+        assert_eq!(
+            classify_projective_point(&context, &point, &plane)
+                .unwrap()
+                .value,
+            Classification::Negative
+        );
+    }
+}
+
+/// Check weight validity before empty or off-plane shortcuts, preserve typed
+/// refusal on an unresolved weight and retry on a finite representative.
+#[test]
+fn empty_and_invalid_projective_polygon_queries_remain_distinct() {
+    use hyperlattice::HomogeneousPoint3;
+    use hypermesh::ConvexPolygon;
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    let triangle = convex_triangle(&STRICT, &p(0, 0), &p(4, 0), &p(0, 4), 0, 0)
+        .unwrap()
+        .value;
+    let clipped =
+        hypermesh::clip::clip_polygon(&STRICT, &triangle, &Plane::axis_aligned(0, 10.into()))
+            .unwrap();
+    let empty = ConvexPolygon::empty();
+    for polygon in [&empty, &clipped.value.right, &triangle] {
+        for query in [
+            ConvexPolygon::contains_point,
+            ConvexPolygon::contains_point_strictly,
+        ] {
+            for context in [STRICT, APPROXIMATE] {
+                for z in [0, 1] {
+                    let point = HomogeneousPoint3::new(0.into(), 0.into(), z.into(), 0.into());
+                    assert_eq!(
+                        query(polygon, &context, &point),
+                        Err(HypermeshError::PointAtInfinity)
+                    );
+                }
+            }
+            let (a, b) = terminal_equality();
+            let invalid = HomogeneousPoint3::new(0.into(), 0.into(), 1.into(), a - b);
+            assert!(matches!(
+                query(polygon, &STRICT, &invalid),
+                Err(HypermeshError::PredicateUndecided { .. })
+            ));
+            assert_eq!(
+                query(polygon, &APPROXIMATE, &invalid),
+                Err(HypermeshError::PointAtInfinity)
+            );
+            let finite = HomogeneousPoint3::new(1.into(), 1.into(), 0.into(), 1.into());
+            assert_eq!(
+                query(polygon, &STRICT, &finite).unwrap().value,
+                polygon.vertex_count() != 0
+            );
+        }
+    }
+}
+
+/// An unresolved boundary sign qualifies closed inclusion and strict exclusion
+/// for both signs of a finite weight.
+#[test]
+fn symbolic_boundary_preserves_membership_certainty_under_rescaling() {
+    use hyperlattice::HomogeneousPoint3;
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    let triangle = convex_triangle(&STRICT, &p(0, 0), &p(4, 0), &p(0, 4), 0, 0)
+        .unwrap()
+        .value;
+    let zero = test_uncertainty::terminal_zero(Real::zero());
+    for weight in [Real::one(), -Real::one()] {
+        let point = HomogeneousPoint3::new(&weight * &zero, weight.clone(), Real::zero(), weight);
+        for (query, expected) in [
+            hypermesh::ConvexPolygon::contains_point,
+            hypermesh::ConvexPolygon::contains_point_strictly,
+        ]
+        .into_iter()
+        .zip([true, false])
+        {
+            assert!(matches!(
+                query(&triangle, &STRICT, &point),
+                Err(HypermeshError::PredicateUndecided { .. })
+            ));
+            let outcome = query(&triangle, &APPROXIMATE, &point).unwrap();
+            assert_eq!(outcome.value, expected);
+            assert_eq!(outcome.certainty, MeshCertainty::Approximate512Consumed);
+        }
+    }
+}
+
+/// Stored rational weights need no extra sign predicate. Both signs still
+/// classify the support and all three edges of this interior query.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn signed_rational_membership_dispatch() {
+    use hyperlattice::HomogeneousPoint3;
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
+    for context in [STRICT, APPROXIMATE] {
+        let triangle = convex_triangle(&context, &p(0, 0), &p(4, 0), &p(0, 4), 0, 0)
+            .unwrap()
+            .value;
+        for weight in [1, -1, 2, -2] {
+            let point =
+                HomogeneousPoint3::new(weight.into(), weight.into(), 0.into(), weight.into());
+            reset();
+            let outcome = with_recording(|| triangle.contains_point(&context, &point)).unwrap();
+            assert!(outcome.value);
+            assert_eq!(outcome.certainty, MeshCertainty::Certified);
+            let trace = take_trace();
+            assert_eq!(
+                trace.path_count("hypermesh", "classify-point", "projective-exact-rational"),
+                4
+            );
+            assert_eq!(
+                trace.path_count("hypermesh", "classify-real", "exact-rational"),
+                0
+            );
+            assert_eq!(
+                trace.path_count("hypermesh", "classify-real", "hyperlimit"),
+                0
+            );
+        }
+    }
+}

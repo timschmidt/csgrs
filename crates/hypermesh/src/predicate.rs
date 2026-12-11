@@ -321,6 +321,15 @@ pub enum Classification {
 }
 
 impl Classification {
+    /// Translate a sign supplied by a scalar certificate or enclosure filter.
+    pub(crate) fn from_real_sign(sign: RealSign) -> Self {
+        match sign {
+            RealSign::Negative => Self::Negative,
+            RealSign::Zero => Self::On,
+            RealSign::Positive => Self::Positive,
+        }
+    }
+
     /// Returns true when the classification is positive.
     pub const fn is_positive(self) -> bool {
         matches!(self, Self::Positive)
@@ -523,11 +532,7 @@ fn classify_exact_rational_coordinates_with_filter(
                 "projective-rational-floating-filter"
             }
         );
-        return match sign {
-            RealSign::Negative => Classification::Negative,
-            RealSign::Zero => Classification::On,
-            RealSign::Positive => Classification::Positive,
-        };
+        return Classification::from_real_sign(sign);
     }
 
     match Rational::signed_product_sum_ordering(

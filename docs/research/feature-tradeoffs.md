@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh signed homogeneous polygon membership (11 December 2026)
+
+Keep the stored weight sign fast path. Comparing that sign with each edge
+numerator decides finite affine sidedness without a division. The integer
+triangle dispatch fixture requires four rational plane classifications and
+zero scalar sign fallbacks for an interior point at each tested scale.
+
+Compared release builds against `370568f56` using the same positive-weight
+queries on the triangle (0,0), (13,2), (3,17). Each process warmed up once
+and ran 4,096 queries per case. Fifteen runs per revision alternated on one
+pinned CPU. Every run returned the expected certified result.
+
+| Query | Parent median [range], ns/query | Revised median [range], ns/query |
+| --- | ---: | ---: |
+| Closed, interior point (4,4) | 860 [854–921] | 862 [855–948] |
+| Strict, interior point (4,4) | 859 [854–919] | 863 [854–946] |
+| Strict, vertex (13,2) | 483 [481–525] | 485 [483–526] |
+
+The median changes were 2–4 ns on these stored integer weights. Symbolic
+weight refinement and larger polygons fall outside this measurement.
+
 ### Hypermesh one-sided coplanar contacts (11 December 2026)
 
 Keep the source names of isolated contacts and coincident intervals through
