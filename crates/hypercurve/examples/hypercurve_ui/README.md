@@ -50,7 +50,15 @@ The display offset samples each complete wire before buffering it. A rational
 quadratic needs a finite chart across the full parameter interval. Invalid
 weights, unresolved chart bounds and nonfinite samples produce diagnostics.
 For a single closed wire, positive distance is to the left of its original
-sampled traversal. For a compound shape, positive distance erodes material.
+sampled traversal. The signed-area estimate uses coordinates relative to the
+sample bounds to reduce cancellation far from the origin.
+
+For a compound preview, each wire first selects its even-odd interior on a
+common overlay grid. Each material wire contributes +1 there and each hole
+contributes −1. Positive total depth selects the region, so an island inside
+a hole survives and overlapping material wires each count. The editor uses
+the hole marker or clockwise display traversal to place a source wire in the
+hole list. Positive offset distance erodes the resulting material.
 Each repeated step buffers the entire preceding polygon set, including holes
 and disconnected components. The plot draws the loops of each generation
 together and stops at the first empty result. Its straight chords and

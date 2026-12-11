@@ -47113,13 +47113,56 @@ solutions across those representations. Workspace formatting, diff whitespace an
 all 18 inventory-tool tests passed. No performance comparison is claimed.
 Review of the rest of the certification callback remains open.
 
+### Hypercurve demo compound preview import and translated area
+
+On `f9e56137a`, importing two nested square annuli into the Geo preview
+returned one component. The importer first joined all material and then
+subtracted every hole, erasing the inner island. A second fixture translated
+a 16-by-16 square by 2³⁴ along both axes. Its sampled area fell from 256
+to zero when the world-coordinate cross products rounded. A regression on
+the projected wires also caught an interior ring published without its hole
+marker.
+
+The editor now resolves even-odd occupancy per sampled wire on one overlay
+grid, adds one for each occupied material wire and subtracts one for each
+occupied hole wire. Positive depth selects the compound region. This uses
+the integer overlay already in Geo's locked dependency graph. Sampling,
+grid resolution and display cleanup still limit the result (P29).
+The shared binary64 shoelace sum uses the midpoint of the sample bounds as
+its origin. This preserves the signed area on the translated-square fixture.
+It gives no general sign certificate for nearly degenerate samples.
+
+Four tests in the standalone demo's `src/geometry.rs` cover the changes.
+The nested fixture checks both components, their individual holes, boundary
+motion and membership through two erosions and fresh use of the first
+display as an operand. Both generated shapes decline exact region reuse.
+Crossing, coincident and reversed square wires are checked against integer
+depth on all 160 cell centers in the fixture, in both input orders.
+A twice-traversed wire cancels in either role, and an isolated hole yields
+an empty display. The translated square retains areas ±256 and its expected
+boundary motion for two traversal-left offsets.
+
+Private Rustdoc inventories for `src/geometry.rs` recorded prose on all
+152 declarations and five explicit trait members in both the native and
+browser binaries. A private inspection copy retaining the native test bodies
+had prose on all 202 declarations, including the four new fixtures and their
+square constructor. Each build emitted 27 compiler-derived members without
+separate prose. Browser all-target Clippy also attempted to compile the
+native property-test harness. Its locked `getrandom` and `wait-timeout`
+dependencies failed on `wasm32-unknown-unknown`. Browser application
+Clippy passed with warnings denied.
+
+All 81 native demo tests passed. Native all-target Clippy and private
+Rustdoc for the native and browser binaries passed with warnings denied.
+The locked browser release build, workspace and standalone formatting,
+diff whitespace and all 18 inventory-tool tests passed. Browser interaction
+and Trunk packaging were outside this run.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
 root timing bodies. Reconcile their expected success or refusal with the
 actual reports before admitting measurements.
-Check nested material islands on initial import into the compound Geo preview,
-and cancellation in the sampled traversal-area sum at large translations.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

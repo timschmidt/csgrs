@@ -17,7 +17,13 @@ use hypercurve::{
     LineSeg2, OffsetCap, OffsetCornerStyle2, Point2, QuadraticBezier2, RationalQuadraticBezier2,
     Real, Segment2,
 };
-use i_float::{adapter::FloatPointAdapter, float::rect::FloatRect};
+use i_overlay::core::{
+    fill_rule::FillRule as GridFill,
+    overlay::{ContourDirection, Overlay, ShapeType},
+    overlay_rule::OverlayRule,
+};
+use i_overlay::i_float::{adapter::FloatPointAdapter, float::rect::FloatRect};
+use i_overlay::i_shape::float::adapter::PathToFloat;
 use serde::{Deserialize, Serialize};
 
 /// Exact kernel point used at the UI projection boundary.
@@ -706,14 +712,16 @@ impl Polyline {
         Ok(points)
     }
 
-    /// Apply the polygon shoelace formula to sampled display coordinates. Open or underspecified records give zero.
+    /// Estimate signed area from the Geo preview samples in a local coordinate frame.
+    /// Open paths and paths with fewer than two handles give zero. Sampling failures
+    /// and nonfinite sums return an error. Near degeneracy, rounding can affect the sign.
     pub fn signed_area_estimate(&self) -> Result<f64, String> {
         if !self.is_closed || self.handles().len() < 2 {
             return Ok(0.0);
         }
 
-        let points = self.sample_points(0.04)?;
-        let area = signed_area_of_points(&points);
+        let points = self.sample_points(SAMPLE_ANGLE_STEP_FOR_GEO)?;
+        let area = sampled_signed_area(&points);
         validate_finite(area, "sampled signed area")?;
         Ok(area)
     }
@@ -829,8 +837,8 @@ impl Polyline {
         if self.is_closed
             && let Some(polygon) = polyline_to_geo_polygon(self)?
         {
-            let ccw = signed_area_of_coords(&polygon.exterior().0) >= 0.0;
-            validate_overlay_bounds(std::iter::once(&polygon), 0.0)?;
+            let ccw = sampled_signed_area(&polygon.exterior().0) >= 0.0;
+            overlay_adapter(std::iter::once(&polygon), 0.0)?;
             let region = polygon.union(&MultiPolygon(Vec::new()));
             return buffered_displays(region, if ccw { -distance } else { distance }, count);
         }
@@ -1527,46 +1535,48 @@ fn source_contour_fragments(contour: &HContour) -> Result<ContourFragmentSet, St
     .map_err(|error| error.to_string())
 }
 
-/// Compute a cyclic shoelace area for display samples. Fewer than three points give zero.
-fn signed_area_of_points(points: &[[f64; 2]]) -> f64 {
+/// Sum the signed binary64 area of the cyclic sample edges in a local frame.
+/// Centering the bounds removes the world-coordinate translation from the products.
+/// The midpoint also keeps local coordinates finite for bounds spanning ±f64::MAX.
+/// Fewer than three points give zero. Callers check for nonfinite area.
+fn sampled_signed_area<T: Copy + Into<Coord<f64>>>(points: &[T]) -> f64 {
     if points.len() < 3 {
         return 0.0;
     }
-
+    let first = points[0].into();
+    let mut min = first;
+    let mut max = first;
+    for &point in &points[1..] {
+        let point = point.into();
+        min.x = min.x.min(point.x);
+        min.y = min.y.min(point.y);
+        max.x = max.x.max(point.x);
+        max.y = max.y.max(point.y);
+    }
+    let origin = Coord {
+        x: min.x.midpoint(max.x),
+        y: min.y.midpoint(max.y),
+    };
+    let mut previous = points[points.len() - 1].into() - origin;
     let mut twice_area = 0.0;
-    for index in 0..points.len() {
-        let current = points[index];
-        let next = points[(index + 1) % points.len()];
-        twice_area += current[0] * next[1] - next[0] * current[1];
+    for &point in points {
+        let current = point.into() - origin;
+        twice_area += previous.x * current.y - previous.y * current.x;
+        previous = current;
     }
     0.5 * twice_area
 }
 
-/// Compute a binary64 shoelace area for a Geo ring before applying the display area threshold.
-fn signed_area_of_coords(coords: &[Coord<f64>]) -> f64 {
-    if coords.len() < 3 {
-        return 0.0;
-    }
-
-    let mut twice_area = 0.0;
-    for index in 0..coords.len() {
-        let current = coords[index];
-        let next = coords[(index + 1) % coords.len()];
-        twice_area += current.x * next.y - next.x * current.y;
-    }
-    0.5 * twice_area
-}
-
-/// Check the common coordinate frame before Geo converts the operands to its integer grid.
+/// Construct and validate the common coordinate frame before Geo converts the operands to its integer grid.
 /// Geo's round buffer pads its bounds by 110% of each inner and outer radius.
 /// Unpadded bounds apply to ordinary overlays. Empty input needs no coordinate frame.
-fn validate_overlay_bounds<'a>(
+fn overlay_adapter<'a>(
     polygons: impl Iterator<Item = &'a Polygon<f64>>,
     distance: f64,
-) -> Result<(), String> {
+) -> Result<Option<FloatPointAdapter<[f64; 2], f64>>, String> {
     let mut bounds = polygons.filter_map(BoundingRect::bounding_rect);
     let Some(first) = bounds.next() else {
-        return Ok(());
+        return Ok(None);
     };
     let mut rect = FloatRect::new(first.min().x, first.max().x, first.min().y, first.max().y);
     for bounds in bounds {
@@ -1579,7 +1589,8 @@ fn validate_overlay_bounds<'a>(
     validate_finite(rect.height(), "overlay vertical span")?;
     let adapter = FloatPointAdapter::<[f64; 2], f64>::new(rect);
     validate_finite(adapter.dir_scale, "overlay grid scale")?;
-    validate_finite(adapter.inv_scale, "inverse overlay grid scale")
+    validate_finite(adapter.inv_scale, "inverse overlay grid scale")?;
+    Ok(Some(adapter))
 }
 
 /// Keep complete binary64 polygons as the buffer operands, projecting a separate
@@ -1592,7 +1603,7 @@ fn buffered_displays(
     let mut displays = Vec::new();
     for _ in 0..count {
         if !region.0.is_empty() {
-            validate_overlay_bounds(region.0.iter(), distance)?;
+            overlay_adapter(region.0.iter(), distance)?;
             region = region.buffer(distance);
         }
         displays.push(shape_from_geo(&region)?);
@@ -1603,27 +1614,51 @@ fn buffered_displays(
     Ok(displays)
 }
 
-/// Union sampled material polygons and subtract sampled hole polygons. Loops without a drawable ring are skipped.
+/// Resolve each sampled wire's even-odd interior, including any holes created by
+/// retracing. Each occupied material contributes +1 and each occupied hole −1.
+/// Select positive total depth, using one grid for all wires and both fill steps.
+/// Rings that collapse on this grid contribute nothing. Invalid samples or
+/// unrepresentable grid bounds fail the preview.
 fn shape_to_geo(shape: &Shape) -> Result<MultiPolygon<f64>, String> {
-    let mut region = MultiPolygon(Vec::new());
-
-    for material in &shape.materials {
-        let Some(polygon) = polyline_to_geo_polygon(material)? else {
-            continue;
-        };
-        validate_overlay_bounds(region.0.iter().chain([&polygon]), 0.0)?;
-        region = region.union(&polygon);
+    let mut rings = Vec::new();
+    for (loops, direction) in [
+        (&shape.materials, ContourDirection::CounterClockwise),
+        (&shape.holes, ContourDirection::Clockwise),
+    ] {
+        for wire in loops {
+            if let Some(polygon) = polyline_to_geo_polygon(wire)? {
+                rings.push((polygon, direction));
+            }
+        }
     }
+    let Some(adapter) = overlay_adapter(rings.iter().map(|(polygon, _)| polygon), 0.0)? else {
+        return Ok(MultiPolygon(Vec::new()));
+    };
 
-    for hole in &shape.holes {
-        let Some(polygon) = polyline_to_geo_polygon(hole)? else {
-            continue;
-        };
-        validate_overlay_bounds(region.0.iter().chain([&polygon]), 0.0)?;
-        region = region.difference(&polygon);
+    let mut normalize = Overlay::new(0);
+    let mut combined = Overlay::new(0);
+    for (polygon, direction) in rings {
+        let ring = &polygon.exterior().0;
+        let contour: Vec<_> = ring[..ring.len() - 1]
+            .iter()
+            .map(|p| adapter.float_to_int(&[p.x, p.y]))
+            .collect();
+        normalize.options.output_direction = direction;
+        // A simple ring already oriented for its role needs no replacement.
+        match normalize.simplify_contour(&contour, GridFill::EvenOdd) {
+            Some(shapes) => combined.add_shapes(&shapes, ShapeType::Subject),
+            None => combined.add_contour(&contour, ShapeType::Subject),
+        }
     }
-
-    Ok(region)
+    let mut polygons = Vec::new();
+    for shape in combined.overlay(OverlayRule::Subject, GridFill::Positive) {
+        let mut rings = shape
+            .iter()
+            .map(|ring| LineString::from(ring.to_float(&adapter)));
+        let exterior = rings.next().ok_or("overlay component has no exterior")?;
+        polygons.push(Polygon::new(exterior, rings.collect()));
+    }
+    Ok(MultiPolygon(polygons))
 }
 
 /// Sample a path at the Geo angle step and build an exterior-only polygon if a ring can be closed.
@@ -1642,12 +1677,12 @@ fn polyline_to_geo_polygon(polyline: &Polyline) -> Result<Option<Polygon<f64>>, 
     if close_geo_ring(&mut coords).is_none() {
         return Ok(None);
     }
-    validate_finite(signed_area_of_coords(&coords), "sampled ring area")?;
+    validate_finite(sampled_signed_area(&coords), "sampled ring area")?;
     Ok(Some(Polygon::new(LineString::new(coords), Vec::new())))
 }
 
-/// Publish sampled Geo rings with display-only markers. Skip holes belonging to
-/// a collapsed exterior and retain the provenance of an empty projection.
+/// Publish display-only wires, marking each surviving interior ring as a hole.
+/// Skip holes belonging to a collapsed exterior and retain the provenance of an empty projection.
 fn shape_from_geo(polygons: &MultiPolygon<f64>) -> Result<Shape, String> {
     let mut materials = Vec::new();
     let mut holes = Vec::new();
@@ -1658,7 +1693,7 @@ fn shape_from_geo(polygons: &MultiPolygon<f64>) -> Result<Shape, String> {
         materials.push(material);
         for interior in polygon.interiors() {
             if let Some(hole) = polyline_from_geo_ring(interior)? {
-                holes.push(hole);
+                holes.push(hole.marked_hole());
             }
         }
     }
@@ -1737,7 +1772,7 @@ fn polyline_from_geo_ring(ring: &LineString<f64>) -> Result<Option<Polyline>, St
     if coords.len() < 3 {
         return Ok(None);
     }
-    let area = signed_area_of_coords(&coords);
+    let area = sampled_signed_area(&coords);
     validate_finite(area, "buffer ring area")?;
     if area.abs() <= MIN_DISPLAY_LOOP_AREA {
         return Ok(None);
@@ -2462,6 +2497,184 @@ mod tests {
         for source in cases {
             assert_valid_offset_set(&source.offsets_for_display(0.25).unwrap(), true);
             assert_valid_offset_set(&source.offsets_for_display(-0.25).unwrap(), true);
+        }
+    }
+
+    /// Author an axis-aligned square in the requested traversal for sampled overlay tests.
+    fn preview_square(left: f64, bottom: f64, size: f64, clockwise: bool) -> Polyline {
+        let mut vertices = [
+            (left, bottom, 0.0),
+            (left + size, bottom, 0.0),
+            (left + size, bottom + size, 0.0),
+            (left, bottom + size, 0.0),
+        ];
+        if clockwise {
+            vertices.reverse();
+        }
+        Polyline::closed(&vertices)
+    }
+
+    /// Each nested loop alternates the occupied band. Both annuli and their holes
+    /// survive two erosions and importing the sampled output into another operation.
+    #[test]
+    fn compound_preview_retains_nested_material_and_its_hole() {
+        let source = Shape::from_display_winding(vec![
+            preview_square(6.0, 6.0, 8.0, false),
+            preview_square(8.0, 8.0, 4.0, true),
+            preview_square(0.0, 0.0, 20.0, false),
+            preview_square(3.0, 3.0, 14.0, true),
+        ])
+        .unwrap();
+        let generations = source.display_offsets(0.25, 2).unwrap();
+        assert_eq!(generations.len(), 2);
+        for shape in &generations {
+            assert!(shape.holes.iter().all(|wire| wire.is_hole));
+            assert!(
+                shape
+                    .to_curve_region()
+                    .unwrap_err()
+                    .contains("no reusable exact path")
+            );
+        }
+        let resumed = generations[0].offset_once(0.25).unwrap();
+        for (step, shape) in [
+            (0, &source),
+            (1, &generations[0]),
+            (2, &generations[1]),
+            (2, &resumed),
+        ] {
+            let region = shape_to_geo(shape).unwrap();
+            assert_eq!(region.0.len(), 2);
+            assert!(
+                region
+                    .0
+                    .iter()
+                    .all(|polygon| polygon.interiors().len() == 1)
+            );
+            let mut bands: Vec<_> = region
+                .0
+                .iter()
+                .map(|p| {
+                    (
+                        p.exterior().bounding_rect().unwrap().min().x,
+                        p.interiors()[0].bounding_rect().unwrap().min().x,
+                    )
+                })
+                .collect();
+            bands.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let inset = f64::from(step) * 0.25;
+            for ((exterior, hole), (left, hole_left)) in
+                bands.into_iter().zip([(0.0, 3.0), (6.0, 8.0)])
+            {
+                assert!((exterior - left - inset).abs() < 1e-6);
+                assert!((hole - hole_left + inset).abs() < 1e-6);
+            }
+            for (x, inside) in [
+                (1.0, true),
+                (4.0, false),
+                (7.0, true),
+                (10.0, false),
+                (21.0, false),
+            ] {
+                assert_eq!(
+                    geo::Contains::contains(&region, &geo::Point::new(x, 10.0)),
+                    inside,
+                    "x={x}"
+                );
+            }
+        }
+    }
+
+    /// Crossing and coincident rings contribute once per filled wire. Check
+    /// every open cell of the rectangle arrangement in both input orders.
+    #[test]
+    fn compound_preview_counts_material_and_hole_roles_independently() {
+        let squares = [
+            (0, 0, 6, 1),
+            (3, 0, 6, 1),
+            (4, -1, 4, -1),
+            (4, 1, 2, -1),
+            (10, 1, 2, -1),
+            (12, 0, 2, 1),
+            (12, 0, 2, -1),
+        ];
+        for reverse in [false, true] {
+            let mut loops = Vec::new();
+            for (left, bottom, size, role) in squares {
+                let wire = preview_square(left.into(), bottom.into(), size.into(), reverse);
+                loops.push(if role > 0 { wire } else { wire.marked_hole() });
+            }
+            if reverse {
+                loops.reverse();
+            }
+            let region = shape_to_geo(&Shape::from_marked_loops(loops)).unwrap();
+            for x in -1..15 {
+                for y in -2..8 {
+                    let depth: i32 = squares
+                        .iter()
+                        .filter(|&&(left, bottom, size, _)| {
+                            (left..left + size).contains(&x) && (bottom..bottom + size).contains(&y)
+                        })
+                        .map(|square| square.3)
+                        .sum();
+                    let point = geo::Point::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                    assert_eq!(
+                        geo::Contains::contains(&region, &point),
+                        depth > 0,
+                        "{point:?}, depth={depth}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Walking the same square twice cancels under the sampled wire's even-odd
+    /// rule. Such a hole leaves the occupied material underneath it intact.
+    #[test]
+    fn compound_preview_resolves_even_odd_fill_before_counting_roles() {
+        let single = preview_square(0., 0., 4., false);
+        let mut twice = single.clone();
+        twice.vertex_data.extend_from_slice(&single.vertex_data);
+        let cancelled = shape_to_geo(&Shape::from_materials(vec![twice.clone()])).unwrap();
+        assert!(cancelled.0.is_empty());
+        let material = shape_to_geo(&Shape::from_marked_loops(vec![
+            single.clone(),
+            twice.marked_hole(),
+        ]))
+        .unwrap();
+        assert_eq!(material.0.len(), 1);
+        assert!(material.0[0].interiors().is_empty());
+        assert!(geo::Contains::contains(
+            &material,
+            &geo::Point::new(2.0, 2.0)
+        ));
+        let lone_hole = Shape::from_marked_loops(vec![single.marked_hole()]);
+        let empty = lone_hole.display_offsets(0., 2).unwrap();
+        assert_eq!(empty.len(), 1);
+        assert!(empty[0].materials.is_empty() && empty[0].holes.is_empty());
+        assert!(empty[0].to_curve_region().is_err());
+    }
+
+    /// Translation by an exactly representable distance leaves the sampled area
+    /// and traversal-left offset direction unchanged for squares in either traversal.
+    #[test]
+    fn translated_preview_preserves_area_and_offset_direction() {
+        let origin = 2.0_f64.powi(34);
+        for clockwise in [false, true] {
+            let wire = preview_square(origin, origin, 16.0, clockwise);
+            assert_eq!(
+                wire.signed_area_estimate().unwrap(),
+                if clockwise { -256.0 } else { 256.0 }
+            );
+            let shapes = wire.display_offsets(1.0, 2).unwrap();
+            assert_eq!(shapes.len(), 2);
+            for (i, shape) in shapes.iter().enumerate() {
+                assert_eq!((shape.materials.len(), shape.holes.len()), (1, 0));
+                let bounds = shape_to_geo(shape).unwrap().bounding_rect().unwrap();
+                let inset = (i + 1) as f64 * if clockwise { -1.0 } else { 1.0 };
+                assert!((bounds.min().x - origin - inset).abs() < 1e-5);
+                assert!((bounds.max().x - origin - 16.0 + inset).abs() < 1e-5);
+            }
         }
     }
 
