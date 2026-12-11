@@ -2,6 +2,12 @@
 
 ## [0.1.0] - Unreleased
 
+- Preserve closed horizontal sections when a walk encounters an attached open
+  branch. The unused segments remain available as wires.
+- Keep point indices consistent across allocation failure and retry. Preserve
+  allocator errors in point interning, geometric canonicalization and directed
+  edge counting. See the [migration](../../docs/MIGRATIONS.md#mesh-point-storage-and-branched-horizontal-sections-2026-12-11).
+
 - Polygon-soup preparation reports face-table overflow and preserves the
   allocator cause on refused face, operand-fact, vertex-usage and winding
   tables. See the [storage migration](../../docs/MIGRATIONS.md#polygon-soup-storage-2026-12-11).

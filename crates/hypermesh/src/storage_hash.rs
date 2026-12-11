@@ -1,7 +1,7 @@
 //! Operation-local hash tables for exact construction and storage identities.
 
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 use crate::error::{HypermeshError, HypermeshResult, add_capacity};
 
@@ -12,7 +12,7 @@ pub(crate) type StorageHashMap<K, V> = HashMap<K, V, BuildHasherDefault<StorageI
 /// the logical count or the inline key/value bytes alone prove overflow.
 /// Bucket layout and control-byte limits belong to the standard library.
 pub(crate) fn reserve_entries<K: Eq + Hash, V>(
-    table: &mut StorageHashMap<K, V>,
+    table: &mut HashMap<K, V, impl BuildHasher>,
     additional: usize,
     operation: &'static str,
 ) -> HypermeshResult<()> {

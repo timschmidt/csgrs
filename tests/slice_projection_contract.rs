@@ -507,3 +507,62 @@ fn shuffled_coincident_shell_faces_preserve_signed_set() {
         assert!(region.is_empty() && strings.is_empty() && paths.is_empty());
     }
 }
+
+/// An open sheet attached at a corner cannot consume the closed one-sided
+/// section of the four walls. Rotate the triangle order to vary the first
+/// visited endpoint and the order in which the outgoing edges are tried.
+#[test]
+fn an_open_branch_retains_the_closed_square_and_the_single_wire() {
+    let mut positions = [
+        (0, 0, 0),
+        (2, 0, 0),
+        (2, 2, 0),
+        (0, 2, 0),
+        (3, 0, 0),
+        (1, 1, 1),
+    ]
+    .map(|(x, y, z)| Point3::new(x.into(), y.into(), z.into()));
+    let mut faces = [[0, 1, 5], [1, 2, 5], [2, 3, 5], [3, 0, 5], [1, 4, 5]]
+        .map(|[a, b, c]| hypermesh::Triangle::new(a, b, c));
+    for (height, [start, end]) in [(1, [1, 4]), (-1, [4, 1])] {
+        positions[5].z = height.into();
+        for _ in 0..faces.len() {
+            let mesh = TriangleMesh::new(positions.to_vec(), faces.to_vec());
+            for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+                let outcome =
+                    solid::slice_z_with_context(&mesh, Real::zero(), context).unwrap();
+                assert_eq!(outcome.certainty, GeometryCertainty::Certified);
+                let (region, wires, paths) = outcome.value;
+                let profiles = region.boundary_profiles().unwrap();
+                assert_eq!(profiles.len(), 1);
+                let (boundary, holes) = profiles[0].linear_contours().unwrap().unwrap();
+                assert!(holes.is_empty());
+                assert_eq!(boundary.segments().len(), 4);
+                for i in 0..4 {
+                    let a = [&positions[i].x, &positions[i].y];
+                    let b = [&positions[(i + 1) % 4].x, &positions[(i + 1) % 4].y];
+                    assert!(boundary.segments().iter().any(|edge| {
+                        let from = [edge.start().x(), edge.start().y()];
+                        let to = [edge.end().x(), edge.end().y()];
+                        (from == a && to == b) || (from == b && to == a)
+                    }));
+                }
+                assert_eq!(region.filled_area().unwrap(), Some(4.into()));
+                assert_eq!(curve::contains_xy(&region, 1, 1).unwrap(), Some(true));
+                assert!(paths.is_empty());
+                assert_eq!(wires.len(), 1);
+                assert_eq!(wires[0].segments().len(), 1);
+                let segment = &wires[0].segments()[0];
+                assert_eq!(
+                    [segment.start().x(), segment.start().y()],
+                    [&positions[start].x, &positions[start].y]
+                );
+                assert_eq!(
+                    [segment.end().x(), segment.end().y()],
+                    [&positions[end].x, &positions[end].y]
+                );
+            }
+            faces.rotate_left(1);
+        }
+    }
+}

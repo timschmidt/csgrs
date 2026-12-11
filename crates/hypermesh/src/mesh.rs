@@ -22,7 +22,7 @@ use crate::polygon::{
     source_triangle_planes,
 };
 use crate::predicate::classify_point_decision;
-use crate::storage_hash::StorageHashMap;
+use crate::storage_hash::{StorageHashMap, reserve_entries};
 use crate::surface_reduction::RetainedPlaneClasses;
 use crate::winding::mesh_winding_number_decision;
 
@@ -385,6 +385,8 @@ impl TriangleMesh {
     /// geometry still belongs to the modeling layer's empty-set bridge.
     /// Qualified facts are reused only for matching position/index storage and
     /// an admissible policy. A stronger fact requires new native validation.
+    /// The directed edge table and geometric position index report native
+    /// storage failures if their required reservations are refused.
     pub fn validate_closed_pwn(&self, context: &MeshContext) -> HypermeshResult<MeshOutcome<()>> {
         let decisions = DecisionContext::new(context);
         self.validate_closed_pwn_decision(&decisions, 0)?;
@@ -517,18 +519,11 @@ impl TriangleMesh {
             return Ok(false);
         }
         let canonical_indices = canonical_position_indices(decisions, &self.positions)?;
-        let mut edges = HashMap::<[usize; 2], [usize; 2]>::new();
-        for triangle in self.triangles.iter() {
-            let [a, b, c] = triangle.indices().map(|index| canonical_indices[index]);
-            for [start, end] in [[a, b], [b, c], [c, a]] {
-                let (key, direction) = if start < end {
-                    ([start, end], 0)
-                } else {
-                    ([end, start], 1)
-                };
-                edges.entry(key).or_default()[direction] += 1;
-            }
-        }
+        let edges = directed_edge_uses(
+            self.triangles
+                .iter()
+                .map(|triangle| triangle.indices().map(|index| canonical_indices[index])),
+        )?;
         Ok(edges.values().all(|uses| *uses == [1, 1]))
     }
 
@@ -1880,7 +1875,8 @@ fn finish_source_polygon(
 }
 
 /// Intern all source positions in input order under the active decision policy.
-/// Return one canonical ID per position, propagating interning failures.
+/// Return one canonical ID per position. The borrowed coordinate table and
+/// ID output are reserved separately and propagate their own storage causes.
 fn canonical_position_indices(
     decisions: &DecisionContext,
     positions: &[Point3],
@@ -1889,8 +1885,8 @@ fn canonical_position_indices(
         .iter()
         .all(PointCoordinates::has_exact_rational_coordinates);
     let mut interner = PointInterner::<()>::try_with_capacity(positions.len(), exact_only, false)?;
-    let mut canonical_positions: Vec<&Point3> = Vec::with_capacity(positions.len());
-    let mut canonical_indices = Vec::with_capacity(positions.len());
+    let mut canonical_positions = reserved(positions.len(), "canonical positions")?;
+    let mut canonical_indices = reserved(positions.len(), "canonical position indices")?;
     for position in positions {
         canonical_indices.push(interner.intern_cloned(
             decisions,
@@ -1914,7 +1910,7 @@ fn classify_indexed_edge_balance(
     // even when distinct indices represent coincident points. Nondegeneracy
     // and index validity are checked by validate_source_triangles first.
     // This proves PWN closure, not embeddedness or manifoldness.
-    let indexed = edge_balance(mesh.triangles.iter().map(|triangle| triangle.indices()));
+    let indexed = edge_balance(mesh.triangles.iter().map(|triangle| triangle.indices()))?;
     if indexed == EdgeBalance::default() {
         crate::trace_dispatch!("pwn-closure", "indexed");
         return Ok(indexed);
@@ -1923,14 +1919,19 @@ fn classify_indexed_edge_balance(
     // separately indexed copies of the vertices of adjacent faces.
     crate::trace_dispatch!("pwn-closure", "geometric");
     let canonical_indices = canonical_position_indices(decisions, mesh.positions)?;
-    Ok(edge_balance(mesh.triangles.iter().map(|triangle| {
-        triangle.indices().map(|index| canonical_indices[index])
-    })))
+    edge_balance(
+        mesh.triangles
+            .iter()
+            .map(|triangle| triangle.indices().map(|index| canonical_indices[index])),
+    )
 }
 
-/// Count single-use edges and mismatched traversal counts by unordered vertex
-/// pair. Balanced multiplicities may include more than two incident triangles.
-fn edge_balance(triangles: impl Iterator<Item = [usize; 3]>) -> EdgeBalance {
+/// Count both traversal directions for each unordered vertex pair. Grow
+/// only when an unseen edge needs a slot, preserving the allocator cause
+/// when the table cannot grow.
+fn directed_edge_uses(
+    triangles: impl Iterator<Item = [usize; 3]>,
+) -> HypermeshResult<StorageHashMap<[usize; 2], [usize; 2]>> {
     let mut edge_uses: StorageHashMap<[usize; 2], [usize; 2]> = StorageHashMap::default();
     for [a, b, c] in triangles {
         for [start, end] in [[a, b], [b, c], [c, a]] {
@@ -1939,11 +1940,24 @@ fn edge_balance(triangles: impl Iterator<Item = [usize; 3]>) -> EdgeBalance {
             } else {
                 ([end, start], 1)
             };
+            if edge_uses.len() == edge_uses.capacity() {
+                if let Some(uses) = edge_uses.get_mut(&key) {
+                    uses[direction] += 1;
+                    continue;
+                }
+                reserve_entries(&mut edge_uses, 1, "directed mesh edge uses")?;
+            }
             edge_uses.entry(key).or_default()[direction] += 1;
         }
     }
 
-    edge_uses
+    Ok(edge_uses)
+}
+
+/// Count single-use edges and mismatched traversal counts by unordered vertex
+/// pair. Balanced multiplicities may include more than two incident triangles.
+fn edge_balance(triangles: impl Iterator<Item = [usize; 3]>) -> HypermeshResult<EdgeBalance> {
+    Ok(directed_edge_uses(triangles)?
         .values()
         .fold(EdgeBalance::default(), |mut balance, uses| {
             if uses[0] + uses[1] == 1 {
@@ -1953,7 +1967,7 @@ fn edge_balance(triangles: impl Iterator<Item = [usize; 3]>) -> EdgeBalance {
                 balance.unbalanced_edges += 1;
             }
             balance
-        })
+        }))
 }
 
 /// Require an operand and at least one position and triangle per mesh. Report
@@ -2377,6 +2391,56 @@ mod tests {
             triangles.push(Triangle::new(base, base + 1, base + 2));
         }
         TriangleMesh::new(positions, triangles)
+    }
+
+    /// Refuse the initial edge table and its first resize. The shared diagonal of
+    /// the two triangles cancels and the four boundary edges survive on retry.
+    #[test]
+    fn edge_count_reservation_can_be_retried() {
+        let triangles = [[0, 1, 2], [0, 2, 3]];
+        for skip in [0, 1] {
+            let error =
+                crate::test_allocation::refuse(None, skip, || edge_balance(triangles.into_iter()))
+                    .unwrap_err();
+            assert!(matches!(
+                error,
+                HypermeshError::ReservationFailed {
+                    operation: "directed mesh edge uses",
+                    ..
+                }
+            ));
+            assert_eq!(
+                edge_balance(triangles.into_iter()).unwrap(),
+                EdgeBalance {
+                    boundary_edges: 4,
+                    unbalanced_edges: 4
+                }
+            );
+        }
+    }
+
+    /// Both canonical position tables must report an addressable allocation
+    /// refusal. Retry geometric closure on the same separately indexed faces.
+    #[test]
+    fn canonical_position_reservations_preserve_the_geometric_query() {
+        let mesh = tetrahedron_with_independent_face_indices();
+        let ctx = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let layout = std::alloc::Layout::array::<usize>(mesh.positions.len()).unwrap();
+        for (skip, stage) in ["canonical positions", "canonical position indices"]
+            .into_iter()
+            .enumerate()
+        {
+            let error = crate::test_allocation::refuse(Some(layout), skip, || {
+                mesh.is_closed_manifold_geometry(&ctx)
+            })
+            .unwrap_err();
+            assert!(
+                matches!(error, HypermeshError::ReservationFailed {operation, ..} if operation == stage)
+            );
+            let closed = mesh.is_closed_manifold_geometry(&ctx).unwrap();
+            assert!(closed.value);
+            assert_eq!(closed.certainty, MeshCertainty::Certified);
+        }
     }
 
     /// Check geometric closure across private face indices, then add a duplicate

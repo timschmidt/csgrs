@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mesh point storage and branched horizontal sections (2026-12-11)
+
+A refused addressable allocation during point interning now yields
+`HypermeshError::ReservationFailed` with operation `point interning` and
+the original allocator error. Geometric position canonicalization and
+directed edge counting also report refused table reservations. At the
+modeling boundary these errors have kind `ResourceUnavailable`. Continue
+to handle `CapacityOverflow` for unaddressable counts or layouts.
+A failed point insertion leaves the retained rows available for retry.
+
+A horizontal section with an open branch attached to a directed cycle
+can now return both a filled limit and a wire where it previously returned
+only wires. The wire follows the remaining directed segments. Callers
+that consume mixed-dimensional sections should inspect both outputs.
+
 ## Polygon-soup storage (2026-12-11)
 
 When the combined face count or its inline byte size exceeds the platform

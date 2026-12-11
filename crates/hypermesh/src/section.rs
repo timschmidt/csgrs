@@ -14,8 +14,11 @@ use crate::{
 /// Source of a horizontal-section endpoint in the input mesh.
 #[derive(Clone, Debug)]
 pub enum SectionPointSource {
-    /// An original vertex on the section plane.
-    Vertex(usize),
+    /// An original vertex classified on the section plane.
+    Vertex(
+        /// Index in the input mesh's position table.
+        usize,
+    ),
     /// A point interpolated on a source edge in increasing vertex-index order.
     Edge {
         /// Source edge endpoints.
@@ -85,19 +88,31 @@ pub struct MeshSectionZ {
     pub above: Vec<SectionChain3>,
     /// Closed chains approached from smaller Z values.
     pub below: Vec<SectionChain3>,
-    /// Remaining one-dimensional geometry, not used in a closed section.
+    /// Remaining directed chains after removing segments used in either filled
+    /// limit. A residual wire can itself be closed.
     pub wires: Vec<SectionChain3>,
     /// Triangles lying entirely in the plane, in input order.
     pub coplanar_triangles: Vec<usize>,
 }
 
+/// Source name within a single horizontal slice. Each edge has at most one
+/// transverse crossing at the selected height.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum PointIdentity {
-    Vertex(usize),
-    Edge([usize; 2]),
+    /// Point classified on the plane at an original vertex.
+    Vertex(
+        /// Input position index.
+        usize,
+    ),
+    /// Point interpolated between source vertices on opposite sides.
+    Edge(
+        /// Input position indices in increasing order.
+        [usize; 2],
+    ),
 }
 
 impl SectionPoint3 {
+    /// Recover the source lookup key without re-evaluating an edge parameter.
     fn identity(&self) -> PointIdentity {
         match self.source {
             SectionPointSource::Vertex(index) => PointIdentity::Vertex(index),
@@ -112,7 +127,8 @@ impl TriangleMesh {
     ///
     /// Closed chains are decomposed without reversing any directed segment;
     /// therefore duplicate and opposite traversals retain their signed winding.
-    /// On-plane edges are assigned to the appropriate one-sided limit. Invalid
+    /// At an attached open branch, extract directed cycles before returning the
+    /// remaining wires. On-plane edges belong to their one-sided limit. Invalid
     /// indices and unresolved predicates fail before publishing a section.
     pub fn slice_z(
         &self,
@@ -263,9 +279,13 @@ impl TriangleMesh {
     }
 }
 
-// Directed cycle decomposition preserves the signed edge multiset, even at
-// touching vertices and with duplicated shells. Repeated vertices split a
-// closed cycle out of a walk instead of hiding it inside an open string.
+/// Partition selected directed edges with distinct endpoints into simple
+/// cycles and open trails. Consume outgoing edges in reverse input order,
+/// preserving direction, multiplicity and original segment indices. A repeated
+/// vertex closes the suffix of the current walk. At a dead end, return only
+/// the exhausted suffix as a wire and resume at the nearest pending branch.
+/// The remaining open edges contain no directed cycle. Branching can admit
+/// several valid decompositions.
 fn chains(
     edges: &[[usize; 2]],
     points: usize,
@@ -279,11 +299,14 @@ fn chains(
     }
     let mut chains = Vec::new();
     for start in 0..points {
-        while !outgoing[start].is_empty() {
-            let mut vertices = vec![start];
-            let mut path = Vec::new();
-            let mut visits = HashMap::from([(start, 0)]);
-            let mut current = start;
+        if outgoing[start].is_empty() {
+            continue;
+        }
+        let mut vertices = vec![start];
+        let mut path = Vec::new();
+        let mut visits = HashMap::from([(start, 0)]);
+        let mut current = start;
+        loop {
             while let Some(segment) = outgoing[current].pop() {
                 let next = edges[segment][1];
                 path.push(segment);
@@ -301,22 +324,91 @@ fn chains(
                 }
                 current = next;
             }
-            if !path.is_empty() {
-                chains.push(SectionChain3 {
-                    segments: path,
-                    closed: false,
-                });
+            // At a dead end an earlier vertex may still close a cycle through
+            // the prefix. Release only the suffix beyond that branch.
+            let Some(at) = vertices.iter().rposition(|&v| !outgoing[v].is_empty()) else {
+                if !path.is_empty() {
+                    chains.push(SectionChain3 {
+                        segments: path,
+                        closed: false,
+                    });
+                }
+                break;
+            };
+            chains.push(SectionChain3 {
+                segments: path.split_off(at),
+                closed: false,
+            });
+            for vertex in vertices.drain(at + 1..) {
+                visits.remove(&vertex);
             }
+            current = vertices[at];
         }
     }
     chains
 }
 
+/// Directed section topology, source parameters and one-sided incidence regressions.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{MeshCertainty, PredicatePolicy, Triangle};
 
+    /// Enumerate every subgraph of the four-vertex complete digraph and
+    /// every submultigraph selected from two copies of each three-vertex arc.
+    /// Verify conservation, directed continuity and that the residual open
+    /// edges have no cycle by computing their transitive closure.
+    #[test]
+    fn directed_chains_conserve_edges_and_extract_cycles_before_wires() {
+        for (points, copies) in [(4, 1), (3, 2)] {
+            let mut edges = Vec::new();
+            for a in 0..points {
+                for b in 0..points {
+                    if a != b {
+                        edges.extend(std::iter::repeat_n([a, b], copies));
+                    }
+                }
+            }
+            for mask in 0..(1 << edges.len()) {
+                let selected = |i: usize| mask & (1usize << i) != 0;
+                let mut seen = vec![false; edges.len()];
+                let mut reaches = [[false; 4]; 4];
+                for chain in chains(&edges, points, selected) {
+                    let start = edges[chain.segments[0]][0];
+                    let mut current = start;
+                    for i in chain.segments {
+                        let [a, b] = edges[i];
+                        assert_eq!(current, a);
+                        assert!(selected(i) && !seen[i]);
+                        seen[i] = true;
+                        if !chain.closed {
+                            reaches[a][b] = true;
+                        }
+                        current = b;
+                    }
+                    assert_eq!(chain.closed, current == start);
+                }
+                assert!(
+                    seen.into_iter()
+                        .enumerate()
+                        .all(|(i, used)| used == selected(i))
+                );
+                for k in 0..points {
+                    for i in 0..points {
+                        for j in 0..points {
+                            reaches[i][j] |= reaches[i][k] && reaches[k][j];
+                        }
+                    }
+                }
+                assert!(
+                    (0..points).all(|i| !reaches[i][i]),
+                    "open edges still contain a cycle, mask {mask}"
+                );
+            }
+        }
+    }
+
+    /// Verify directed endpoints, exact source-edge interpolation and open wire classification.
     #[test]
     fn transverse_section_retains_exact_source_parameters_and_direction() {
         let context = MeshContext::new(PredicatePolicy::STRICT);
@@ -361,6 +453,7 @@ mod tests {
         }
     }
 
+    /// Flip the off-plane vertex and require the assigned side and traversal to flip together.
     #[test]
     fn on_plane_edge_has_one_sided_incidence() {
         let context = MeshContext::new(PredicatePolicy::STRICT);

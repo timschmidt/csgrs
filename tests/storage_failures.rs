@@ -116,8 +116,8 @@ fn collinear_reservations_preserve_the_cause_and_retry() {
     assert_eq!(triangles, [[0, 1, 3], [1, 2, 3]]);
 }
 
-/// Refuse addressable storage at three public mesh entry points. The unchanged
-/// tetrahedron must still certify, translate by zero and concatenate on retry.
+/// Refuse storage during convex certification, numeric point interning, vertex
+/// sums and concatenation. Retry each operation on the original tetrahedron.
 #[test]
 fn addressable_mesh_reservations_keep_the_operation_and_retry() {
     use hypermesh::{
@@ -136,6 +136,11 @@ fn addressable_mesh_reservations_keep_the_operation_and_retry() {
         certify_convex_mesh(&context, tetrahedron.as_ref())
     })
     .unwrap_err();
+    let links = std::alloc::Layout::array::<Option<usize>>(positions.len()).unwrap();
+    let intern = refuse(Some(links), 0, || {
+        hypermesh::convex_hull(&context, &positions)
+    })
+    .unwrap_err();
     let hull =
         refuse(None, 0, || csgrs::solid::minkowski_hull(&tetrahedron, &zero)).unwrap_err();
     let joined = refuse(None, 0, || {
@@ -144,6 +149,7 @@ fn addressable_mesh_reservations_keep_the_operation_and_retry() {
     .unwrap_err();
     for (error, stage) in [
         (ValidationError::from(compact), "surface position indices"),
+        (ValidationError::from(intern), "point interning"),
         (hull, "Minkowski vertex sums"),
         (
             ValidationError::from(joined),
@@ -172,6 +178,17 @@ fn addressable_mesh_reservations_keep_the_operation_and_retry() {
         );
     }
     certify_convex_mesh(&context, tetrahedron.as_ref()).unwrap();
+    let retry = hypermesh::convex_hull(&context, &positions).unwrap();
+    assert_eq!(retry.certainty, hypermesh::MeshCertainty::Certified);
+    assert_eq!(retry.value.positions.len(), 4);
+    assert!(
+        positions
+            .iter()
+            .all(|point| retry.value.positions.contains(point))
+    );
+    assert_eq!(retry.value.triangles.len(), 4);
+    assert!(retry.value.is_closed_manifold());
+    certify_convex_mesh(&context, retry.value.as_ref()).unwrap();
     let hull = csgrs::solid::minkowski_hull(&tetrahedron, &zero).unwrap();
     hull.validate_closed_pwn(&context).unwrap();
     assert_eq!(hull.positions.len(), 4);

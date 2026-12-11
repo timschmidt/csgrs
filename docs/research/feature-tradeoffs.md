@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mesh point retry and branched sections (11 December 2026)
+
+Retain the point-index rollback and fallible closure tables for retry after
+storage refusal. Retain the directed walk that preserves a filled section
+when an attached open branch ends. The 6,144-triangle release box union
+matched `4cea6261e` in every heap-probe counter under both policies, with
+20 vertices, 36 triangles and certified results in both input modes.
+Incremental peaks were 11,989,508 bytes with primed views and 12,688,812
+bytes with raw views.
+
+A separate x86_64 release probe built 64 disjoint square pyramid sides and
+sliced through their base vertices. Every run checked the 256 directed
+segments, original triangle indices, exact endpoints, 64 closed cycles,
+empty remaining outputs and certified receipt. Times below are median
+milliseconds for 25 complete sections over seven alternating, core-pinned
+observations per revision. The radical fixture translated every x coordinate
+by the same exact square root of two. These observations cover closed cycles
+without branches. Recheck section costs on the mixed open and closed case at
+the next coordinated release.
+
+| Coordinates | Policy | Parent (ms) | Updated (ms) |
+| --- | --- | ---: | ---: |
+| Integer | STRICT | 20.994 | 21.158 |
+| Integer | APPROXIMATE_512 | 20.994 | 21.121 |
+| Translated | STRICT | 29.104 | 30.127 |
+| Translated | APPROXIMATE_512 | 29.420 | 30.099 |
+
 ### Polygon-soup reservations (11 December 2026)
 
 Retain fallible storage preparation for source polygons, operand facts,

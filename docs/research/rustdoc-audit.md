@@ -51855,6 +51855,57 @@ exporter JSON contained prose on all six named entries from its entry file.
 The inventory has 1,236 of 3,161 tracked Rust paths without an explicit
 ledger reference.
 
+### Hypermesh point indices, directed sections and closure storage (11 December 2026)
+
+Reviewed all of `crates/hypermesh/src/point_interner.rs`, including
+rational storage and value lookup, optional construction names, certified
+spatial rejection, undecided comparison order, and the intersection
+arena's single and paired endpoint paths. On `4cea6261e`, refusing early
+promotion changed the lookup mode, a failed bucket resize retained a
+nonexistent point index, and a refused insertion exposed a 129th point
+without its name row. A later named lookup could also panic after an
+unnamed rational insertion in a name-retaining index. Permanent tests
+exercise early and late promotion refusal, multi-cell rollback, retry on
+the original buffers, and both owned and borrowed unnamed insertion.
+The generalized reservation helper in `crates/hypermesh/src/storage_hash.rs`
+preserves the hasher selected by each caller. At the modeling boundary
+`tests/storage_failures.rs` checks the allocator cause and the certified
+tetrahedron on retry. These checks cover the index reservations (P20, P24,
+P35). Scalar evaluation has its own resource costs.
+
+Reviewed all of `crates/hypermesh/src/section.rs`, including source
+indices, one-sided membership, plane intersections and wire assembly.
+A walk visiting an attached branch before closing a square had returned
+area zero. It now keeps the prefix available when it exhausts a branch.
+The permanent graph test independently checks edge conservation, directed
+continuity and acyclicity of the open remainder for 8,192 subgraphs,
+including repeated edges. The public `tests/slice_projection_contract.rs`
+regression checks all four square edges, area four, material membership
+and the separate wire in 20 combinations of triangle order, side and
+policy. Branching can admit several valid decompositions.
+
+In `crates/hypermesh/src/mesh.rs` reviewed the canonical-position tables
+and directed edge counts used by geometric manifold and PWN closure.
+The parent process aborted when the canonical coordinate table or initial
+edge table was refused. Tests now exercise each canonical vector, initial
+edge allocation and first resize. They retry the same tetrahedral mesh
+or two-triangle patch and check the certified closure or the four single
+and directionally unbalanced edges (P20, P22, P35).
+
+All 255 all-feature Hypermesh library tests, 40 kernel integration tests,
+54 downstream tests and seven release mesh-and-hull target tests passed.
+Formatting, focused Clippy and all-feature private Rustdoc passed. The
+private library JSON had prose for all 61 named point-index entries and
+35 of 52 named section entries. The other 17 section entries are
+compiler-derived methods. Checked the generated test registrations for the
+new regressions. Under Node WASI Preview 1, temporary manifests built the
+repository sources directly. All 63 selected kernel tests, 10 public
+storage tests and 25 single-threaded slice tests passed. The slice cache
+test using `std::thread::spawn` requires thread support and passed natively.
+The release heap and section measurements are in the
+[tradeoff ledger](feature-tradeoffs.md). The inventory has 1,234 of 3,161
+tracked Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51914,10 +51965,9 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Follow polygon-soup geometric closure into canonical position and edge storage.
-In the point interner, reproduce a storage refusal during exact-to-general
-promotion and during cell registration after a point has been appended.
-Check index consistency when the same interner and point vector are reused.
+Follow section storage through segment construction, coplanar faces and
+chain assembly. Trace reciprocal failures at section edge interpolation.
+Review face uniqueness storage in geometric manifold validation.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain
