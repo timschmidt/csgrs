@@ -50920,15 +50920,75 @@ wasm32-wasip1. Both private documentation builds, the focused Clippy targets,
 workspace formatting and 18 audit-script tests passed. The inventory finds
 1,285 of 3,150 tracked Rust paths still lacking an exact ledger reference.
 
+## Hypermesh point hierarchy source and certainty (2026-12-11)
+
+Reviewed the point hierarchy in `crates/hypermesh/src/bvh/point.rs`,
+the point tree builder and bounds selection in `crates/hypermesh/src/bvh.rs`,
+and their consumers in `crates/hypermesh/src/convex_hull.rs`,
+`crates/hypermesh/examples/perf_atlas.rs` and
+`crates/hypermesh/tests/common/mod.rs`. P4, P8 and P9 apply when a query
+uses extrema selected on an earlier point set or under another policy.
+
+Two tests failed at `6d15d4f09`. Moving a point from x=1 to −1 in place
+left it in the strict positive half-space of x=0. With two points at y=2
+and y=3, comparing zero with an unresolved sine identity along x required
+the approximate terminal during construction. A later y>0 query pruned on
+the resulting box and reported certified success. The public hierarchy now
+owns its indexed coordinates and retains the build receipt. Unmatched
+coordinates and inadmissible receipts trigger pointwise classification in
+the original tree permutation. The hull borrows its immutable point buffer.
+The public atlas uses the hierarchy’s own snapshot.
+
+Read every regression in `crates/hypermesh/tests/point_bvh.rs`. The cases
+check all three sign conventions, movement across and onto the plane,
+reordering across multiple leaves, independent snapshot lifetime, empty
+input, length mismatch before callbacks, policy retry and fresh certainty
+for replacement points. Read `crates/hypermesh/fuzz/fuzz_targets/bvh_queries.rs`
+and `crates/hypermesh/fuzz/fuzz_targets/support/mod.rs`, including the
+integer decoder’s saturation and zero padding, mesh construction and
+subdivision, determinant sums and the checks that discard successful receipts.
+Moving the original coplanar fuzz points vertically gives independent expected
+sets for both oriented signs. Replayed all sixteen input sizes directly.
+The shared polygon pair assertion only checks index ranges. The typed
+libFuzzer entry point decodes a fixed 33-byte input before running the
+geometry assertions. Macro-generated entry points are outside the private
+Rustdoc inventory of the binary.
+
+The all-feature private library JSON includes 36 named records originating
+in the point module. All authored items have prose. The nine records without
+separate prose implement derived formatting, clone and equality. Private
+binary JSON includes prose for all 23 named shared-support records. Native
+tests passed for the 224 all-feature library cases, three hull determinism
+tests, four Minkowski tests and all three new point query tests. The point
+tests also passed on wasm32-wasip1 through an isolated manifest. The
+focused Clippy targets and all Hypermesh fuzz binaries passed. The quick
+debug resource atlas completed the point build and query for 16 through
+8,192 dyadic points. The 16,384-point warm-up crossed the configured
+time ceiling and 32,768 was skipped. This measures the combined workload.
+The nine downstream modeling Minkowski tests passed, including the full
+example. The 18 audit-script tests and workspace formatting passed. The
+inventory finds 1,281 of 3,152 tracked Rust paths without an exact ledger
+reference. A reference alone does not establish a whole-file review.
+
+A separate public polygon probe exposes two open issues. For the triangle
+with vertices (0,0,0), (0,1,0), (0,0,1), replacing its public
+`approx_bounds` with [9,10] on every axis yields no hit against [−2,2]
+on every axis under strict policy. The query reports certified success.
+For two yz triangles translated in x by exact zero and the unresolved
+sine identity respectively, both triangles construct under strict policy.
+Building their common hierarchy consumes the approximate terminal. Querying
+the enclosing box under the approximate policy returns both indices with a
+certified receipt. The polygon hierarchy and its compact consumers still
+need a source and policy audit.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
 when independent denominator ordering or inversion still declines.
-Fix stale spatial bounds in the public point BVH. On the strict half-space
-fixture recorded above, rebuilding or reclassifying is required after point
-coordinates change. Exercise reversed signs, both oriented-plane queries,
-unchanged data, allocation reuse and policy changes after a qualified build.
-Trace the corresponding build receipts and source binding for polygon queries.
+Repair the polygon hierarchy’s use of publicly replaceable bounds and
+qualified extrema. Preserve source-specific bounds proofs through compact
+queries, self-candidate traversal and pair queries. Retain the two public
+reproductions above as regression tests.
 Check how triangulation errors carry lower-level refinement reasons. Continue
 the reservation audit at the arena, point interner, pairwise intersection,
 surface reduction and Boolean output buffers. Some sites still discard the

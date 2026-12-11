@@ -1,24 +1,19 @@
+//! Checks polygon box queries and point half-spaces on integer triangle clouds.
+//! Each 33-byte input selects one to sixteen triangles. The queries compare
+//! point callbacks with direct classification and exercise source mutation.
 #![no_main]
 
+/// Shared integer constructors and approximate-policy outcome projection.
 mod support;
 
 use std::collections::BTreeSet;
 
 use hypermesh::bvh::bounds_overlap;
 use hypermesh::{
-    ApproxBounds, Classification, ExactBvh, ExactPointBvh, Plane, Point3, Real, classify_point,
-    convex_triangle,
+    ApproxBounds, Classification, ExactBvh, ExactPointBvh, Plane, classify_point, convex_triangle,
 };
 use libfuzzer_sys::fuzz_target;
-use support::{CONTEXT, value};
-
-fn r(value: i64) -> Real {
-    Real::from(value)
-}
-
-fn p(x: i64, y: i64, z: i64) -> Point3 {
-    Point3::new(r(x), r(y), r(z))
-}
+use support::{CONTEXT, p, r, value};
 
 fuzz_target!(|data: [u8; 33]| {
     let count = usize::from(data[0] % 16) + 1;
@@ -67,7 +62,7 @@ fuzz_target!(|data: [u8; 33]| {
             .all(|(left, right)| *left < count && *right < count)
     );
 
-    let points = polygons
+    let mut points = polygons
         .iter()
         .map(|polygon| polygon.vertices(&CONTEXT).unwrap().into_value()[0].clone())
         .collect::<Vec<_>>();
@@ -109,5 +104,32 @@ fuzz_target!(|data: [u8; 33]| {
         }),
     )
     .unwrap();
-    assert!(oriented_positive.is_disjoint(&oriented_negative));
+    assert!(oriented_positive.is_empty() && oriented_negative.is_empty());
+
+    // Move points to either side of the indexed plane without reallocating.
+    let mut expected_positive = BTreeSet::new();
+    let mut expected_negative = BTreeSet::new();
+    for (i, point) in points.iter_mut().enumerate() {
+        let z = i64::from(data[1 + 2 * i] % 3) - 1;
+        point.z = r(z);
+        if z < 0 {
+            expected_positive.insert(i);
+        } else if z > 0 {
+            expected_negative.insert(i);
+        }
+    }
+    value(
+        point_bvh.query_positive_oriented_plane(&CONTEXT, &points, &a, &b, &c, |index| {
+            assert!(oriented_positive.insert(index));
+        }),
+    )
+    .unwrap();
+    value(
+        point_bvh.query_negative_oriented_plane(&CONTEXT, &points, &a, &b, &c, |index| {
+            assert!(oriented_negative.insert(index));
+        }),
+    )
+    .unwrap();
+    assert_eq!(oriented_positive, expected_positive);
+    assert_eq!(oriented_negative, expected_negative);
 });

@@ -6,11 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::bvh::point::PointHierarchy;
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult};
 use crate::geometry::Classification;
 use crate::point_interner::{PointCoordinates, PointInterner};
-use crate::{ExactPointBvh, Point3, Real, Triangle, TriangleMesh};
+use crate::{Point3, Real, Triangle, TriangleMesh};
 
 #[derive(Clone, Debug)]
 struct HullFace {
@@ -111,7 +112,7 @@ pub(crate) fn convex_hull_impl(
         .all(PointCoordinates::has_exact_rational_coordinates)
         .then_some(approximate_points.as_slice());
     let point_bvh =
-        match ExactPointBvh::build_with_approximate(decisions, &points, &approximate_points) {
+        match PointHierarchy::build_with_approximate(decisions, &points, &approximate_points) {
             Ok(point_bvh) => Some(point_bvh),
             Err(HypermeshError::PredicateUndecided { .. }) => None,
             Err(error) => return Err(error),
@@ -397,7 +398,7 @@ fn make_face(
     points: &[Point3],
     memberships: Option<&[BTreeSet<usize>]>,
     coordinate_ids: Option<&[[u64; 5]]>,
-    point_bvh: Option<&ExactPointBvh>,
+    point_bvh: Option<&PointHierarchy<&[Point3]>>,
     interior: &Point3,
     processed: &[bool],
 ) -> HypermeshResult<HullFace> {

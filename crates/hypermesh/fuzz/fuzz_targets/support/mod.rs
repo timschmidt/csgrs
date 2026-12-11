@@ -1,3 +1,6 @@
+//! Deterministic fixtures and assertions shared by the Hypermesh fuzz binaries.
+//! Mesh generators operate on small integer inputs. Individual targets choose
+//! which geometry, provenance and policy properties to assert.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -8,42 +11,56 @@ use hypermesh::{
 };
 use hyperreal::{Rational, StructuralKind};
 
+/// Policy used by the approximate-terminal campaigns, including their validation predicates.
 pub const CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Extract a fixture value or propagate its error. Successful predicate certainty is discarded.
 pub fn value<T>(result: HypermeshResult<MeshOutcome<T>>) -> HypermeshResult<T> {
     result.map(MeshOutcome::into_value)
 }
 
+/// Sequential byte decoder with deterministic zero padding at end of input.
 pub struct Bytes<'a> {
+    /// Borrowed fuzzer input, consumed in its original order.
     data: &'a [u8],
+    /// Position for the next read, saturating at the largest representable index.
     offset: usize,
 }
 
 impl<'a> Bytes<'a> {
+    /// Start at the first byte of the supplied input.
     pub const fn new(data: &'a [u8]) -> Self {
         Self { data, offset: 0 }
     }
 
+    /// Read one byte and advance. Reads past the end return zero.
     pub fn next(&mut self) -> u8 {
         let value = self.data.get(self.offset).copied().unwrap_or(0);
         self.offset = self.offset.saturating_add(1);
         value
     }
 
+    /// Map a byte into the inclusive symmetric range for magnitudes up to 127.
+    /// For larger magnitudes the modulus saturates at 255, yielding values from
+    /// `-magnitude` through `254 - magnitude`.
     pub fn bounded_i64(&mut self, magnitude: u8) -> i64 {
         i64::from(self.next() % (magnitude.saturating_mul(2).saturating_add(1)))
             - i64::from(magnitude)
     }
 
+    /// Map a byte into `1..=maximum`. A zero maximum panics at the remainder.
     pub fn positive_i64(&mut self, maximum: u8) -> i64 {
         i64::from(self.next() % maximum) + 1
     }
 }
 
+/// Embed an integer exactly for use in fixture coordinates or arithmetic.
 pub fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct eight scalar representations and assert their structural tags in order.
+/// A change to the chosen expressions’ classifications fails the fixture.
 pub fn representative_hyperreal_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![
@@ -76,10 +93,12 @@ pub fn representative_hyperreal_values() -> Vec<Real> {
     values
 }
 
+/// Construct a point from three exact integer coordinates.
 pub fn p(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
 
+/// Select union, intersection, left difference or symmetric difference from the low two bits.
 pub fn operation(value: u8) -> BooleanOp {
     match value % 4 {
         0 => BooleanOp::Union,
@@ -89,6 +108,8 @@ pub fn operation(value: u8) -> BooleanOp {
     }
 }
 
+/// Triangulate six outward box faces from strictly ordered integer corners.
+/// The fixture assumes the caller supplies positive extents along all three axes.
 pub fn box_mesh(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
     TriangleMesh::new(
         vec![
@@ -118,6 +139,8 @@ pub fn box_mesh(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
     )
 }
 
+/// Build an outward-wound right tetrahedron with three positive axial extents.
+/// The origin plus each extent must fit in an i64.
 pub fn tetrahedron(origin: [i64; 3], extent: [i64; 3]) -> TriangleMesh {
     let [x, y, z] = origin;
     TriangleMesh::new(
@@ -136,6 +159,8 @@ pub fn tetrahedron(origin: [i64; 3], extent: [i64; 3]) -> TriangleMesh {
     )
 }
 
+/// Join the six axial tips around the center into eight outward triangles.
+/// Radii must be positive and center coordinates plus or minus radii must fit in i64.
 pub fn octahedron(center: [i64; 3], radius: [i64; 3]) -> TriangleMesh {
     let [x, y, z] = center;
     TriangleMesh::new(
@@ -160,6 +185,8 @@ pub fn octahedron(center: [i64; 3], radius: [i64; 3]) -> TriangleMesh {
     )
 }
 
+/// Decode a box, tetrahedron or octahedron with origin in −5..=5 per axis
+/// and lengths in 1..=4. Rotate the triangle list by a final byte.
 pub fn convex_mesh(bytes: &mut Bytes<'_>) -> TriangleMesh {
     let kind = bytes.next() % 3;
     let origin = [
@@ -193,6 +220,9 @@ pub fn convex_mesh(bytes: &mut Bytes<'_>) -> TriangleMesh {
     mesh
 }
 
+/// Concatenate fixture positions and rebase triangle indices without welding.
+/// Assumes valid indices and representable aggregate vector sizes. The new
+/// mesh carries only the assembled positions and triangles.
 pub fn combine_meshes(meshes: &[TriangleMesh]) -> TriangleMesh {
     let position_count = meshes.iter().map(|mesh| mesh.positions.len()).sum();
     let triangle_count = meshes.iter().map(|mesh| mesh.triangles.len()).sum();
@@ -208,6 +238,9 @@ pub fn combine_meshes(meshes: &[TriangleMesh]) -> TriangleMesh {
     TriangleMesh::new(positions, triangles)
 }
 
+/// Split each oriented triangle into four, sharing an exact midpoint per
+/// unordered index pair. Requires valid indices and room for four faces per
+/// input triangle. Reconstructs geometry from positions and triangle indices.
 pub fn subdivide_once(mesh: TriangleMesh) -> TriangleMesh {
     let mut positions = mesh.positions.to_vec();
     let mut edge_midpoints = BTreeMap::new();
@@ -243,6 +276,9 @@ pub fn subdivide_once(mesh: TriangleMesh) -> TriangleMesh {
     TriangleMesh::new(positions, triangles)
 }
 
+/// Sum oriented origin-based tetrahedral determinants. For a closed outward
+/// triangle surface this gives six times its signed volume. Indices must
+/// refer to the supplied batch vertex array.
 pub fn signed_volume_numerator(vertices: &[Point3], result: &BooleanMeshResult) -> Real {
     let mut volume = Real::zero();
     for triangle in &result.triangles {
@@ -256,10 +292,14 @@ pub fn signed_volume_numerator(vertices: &[Point3], result: &BooleanMeshResult) 
     volume
 }
 
+/// Return the absolute value of the determinant sum after signed cancellation.
 pub fn volume_numerator(vertices: &[Point3], result: &BooleanMeshResult) -> Real {
     signed_volume_numerator(vertices, result).abs()
 }
 
+/// Assert batch validity, unit source orientation signs, absence of boundary
+/// edges and unique nondegenerate triangles in each result. The final mesh
+/// check uses the campaign policy and discards the successful receipt.
 pub fn validate_batch(batch: &BooleanMeshBatch) {
     batch.validate().unwrap();
     for result in batch.results.iter() {

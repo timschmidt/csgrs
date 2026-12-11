@@ -1370,8 +1370,8 @@ fn queries(atlas: &mut Atlas) {
             let plane = Plane::from_coefficients(r(1), r(2), r(3), ratio(-1, 7));
             ExactPointBvh::build(&STRICT, points).and_then(|bvh| {
                 let mut hits = 0u64;
-                bvh.into_value()
-                    .query_positive_halfspace(&STRICT, points, &plane, |_| hits += 1)
+                let bvh = bvh.into_value();
+                bvh.query_positive_halfspace(&STRICT, bvh.points(), &plane, |_| hits += 1)
                     .map(|_| hits)
             })
         },

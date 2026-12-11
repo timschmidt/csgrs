@@ -148,7 +148,7 @@ pub fn approximate_exact_point_bvh_build(points: &[Point3]) -> HypermeshResult<E
     value(ExactPointBvh::build(&APPROXIMATE_CONTEXT, points))
 }
 
-/// Visit indices strictly on the positive side of the plane using the indexed points in build order.
+/// Visit indices strictly on the positive side of the plane in the supplied equal-length point slice.
 pub fn approximate_query_positive_halfspace<F>(
     bvh: &ExactPointBvh,
     points: &[Point3],
@@ -161,7 +161,7 @@ where
     value(bvh.query_positive_halfspace(&APPROXIMATE_CONTEXT, points, plane, callback))
 }
 
-/// Visit indices with positive orient3 sign for the ordered triple using the original point sequence.
+/// Visit indices with positive orient3 sign for the ordered triple in the supplied equal-length point slice.
 pub fn approximate_query_positive_oriented_plane<F>(
     bvh: &ExactPointBvh,
     points: &[Point3],
@@ -176,7 +176,7 @@ where
     value(bvh.query_positive_oriented_plane(&APPROXIMATE_CONTEXT, points, a, b, c, callback))
 }
 
-/// Visit indices with negative orient3 sign for the ordered triple using the original point sequence.
+/// Visit indices with negative orient3 sign for the ordered triple in the supplied equal-length point slice.
 pub fn approximate_query_negative_oriented_plane<F>(
     bvh: &ExactPointBvh,
     points: &[Point3],

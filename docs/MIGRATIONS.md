@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh point hierarchy queries (2026-12-11)
+
+Pass `bvh.points()` to query the immutable coordinates retained by
+`ExactPointBvh::build`. Existing callers can still supply an equal-length
+slice. If the coordinates have changed, queries classify the supplied points
+individually. Reusing qualified extrema carries the build certainty into the
+query outcome. A strict query on such a hierarchy classifies the supplied
+points directly and can report an undecided predicate.
+
 ## Hypermesh working-buffer reservations (2026-12-11)
 
 When handling mesh concatenation, surface compaction, Minkowski sums and

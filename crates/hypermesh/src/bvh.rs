@@ -1,18 +1,20 @@
 //! Hierarchical exact broad-phase bounds queries.
 //!
-//! Tree partitions and outward primitive filters are performance hints only.
-//! Every rejection is certified; conservative candidates are classified by
-//! the consuming exact geometry predicate and may include false positives.
+//! Tree partitions schedule traversal. Outward primitive filters can reject
+//! disjoint boxes. Extrema selection and overlap predicates use the caller’s
+//! policy. Conservative candidates can include false positives.
 
-use std::cmp::Ordering;
+pub(crate) mod point;
+pub use point::ExactPointBvh;
 
 use crate::Point3;
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult};
-use crate::geometry::{Classification, Plane, axis_ref};
+use crate::geometry::axis_ref;
 use crate::polygon::{ApproxBounds, ApproxBoundsRef, ConvexPolygon};
-use crate::predicate::{classify_point_decision, compare_real_decision};
+use crate::predicate::compare_real_decision;
 
+/// Maximum number of primitives visited together before a median split.
 const LEAF_SIZE: usize = 8;
 
 /// Outward binary32 bounds used only to certify broad-phase rejection.
@@ -134,19 +136,29 @@ pub struct PolygonBounds {
     pub bounds: ApproxBounds,
 }
 
+/// A contiguous range in the tree permutation and the extrema of that range.
 #[derive(Clone, Debug, PartialEq)]
 struct BvhNode {
+    /// Coordinates selected as minima and maxima under the build policy.
     bounds: ApproxBounds,
+    /// Outward binary32 enclosure of the selected box, when representable.
     certified_filter: CertifiedAabbFilter,
+    /// Half-open indices into the tree permutation.
     range: std::ops::Range<usize>,
+    /// Child node indices in traversal order, or a leaf.
     children: Option<[usize; 2]>,
 }
 
+/// Median-partitioned box hierarchy used by point and polygon queries.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct BoundsBvh {
+    /// Source indices grouped by the median partitions.
     order: Vec<usize>,
+    /// Preorder storage with the root at index zero for nonempty input.
     nodes: Vec<BvhNode>,
+    /// Polygon filters in source order. Point queries use the node bounds.
     primitive_filters: Vec<CertifiedAabbFilter>,
+    /// Optional per-node polygon indices supplying the six extrema for compaction.
     primitive_extrema: Option<Vec<[u32; 6]>>,
 }
 
@@ -190,6 +202,7 @@ impl BoundsBvh {
         Ok(tree)
     }
 
+    /// Converts coordinates to partition keys once and indexes the source points.
     fn build_points(decisions: &DecisionContext, points: &[Point3]) -> HypermeshResult<Self> {
         let approximate_points = points
             .iter()
@@ -198,6 +211,7 @@ impl BoundsBvh {
         Self::build_points_with_approximate(decisions, points, &approximate_points)
     }
 
+    /// Requires a key triple per point. Empty input produces an empty tree.
     fn build_points_with_approximate(
         decisions: &DecisionContext,
         points: &[Point3],
@@ -264,6 +278,7 @@ impl BoundsBvh {
         Ok(node_index)
     }
 
+    /// Computes policy-selected bounds before median partitioning a nonempty range.
     fn build_point_node(
         &mut self,
         decisions: &DecisionContext,
@@ -1058,324 +1073,6 @@ impl ExactBvhQueryHierarchy {
     }
 }
 
-/// Exact point hierarchy used for certified half-space candidate queries.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ExactPointBvh {
-    point_count: usize,
-    tree: BoundsBvh,
-}
-
-impl ExactPointBvh {
-    /// Builds a hierarchy over borrowed exact points.
-    pub fn build(context: &MeshContext, points: &[Point3]) -> HypermeshResult<MeshOutcome<Self>> {
-        let decisions = DecisionContext::new(context);
-        let tree = Self::build_decision(&decisions, points)?;
-        Ok(decisions.finish(tree))
-    }
-
-    pub(crate) fn build_decision(
-        decisions: &DecisionContext,
-        points: &[Point3],
-    ) -> HypermeshResult<Self> {
-        let tree = BoundsBvh::build_points(decisions, points)?;
-        Ok(Self {
-            point_count: points.len(),
-            tree,
-        })
-    }
-
-    pub(crate) fn build_with_approximate(
-        decisions: &DecisionContext,
-        points: &[Point3],
-        approximate_points: &[[f64; 3]],
-    ) -> HypermeshResult<Self> {
-        let tree = BoundsBvh::build_points_with_approximate(decisions, points, approximate_points)?;
-        Ok(Self {
-            point_count: points.len(),
-            tree,
-        })
-    }
-
-    /// Returns the number of indexed points.
-    pub const fn len(&self) -> usize {
-        self.point_count
-    }
-
-    /// Returns whether no points are indexed.
-    pub const fn is_empty(&self) -> bool {
-        self.point_count == 0
-    }
-
-    /// Returns the number of hierarchy nodes retained by the broad phase.
-    pub fn node_count(&self) -> usize {
-        self.tree.nodes.len()
-    }
-
-    /// Reports every point strictly on the positive side of `plane`.
-    ///
-    /// Nodes wholly outside the positive half-space are rejected, and nodes
-    /// wholly inside it are accepted, using certified classifications of the
-    /// exact AABB extrema for the plane expression.
-    pub fn query_positive_halfspace<F>(
-        &self,
-        context: &MeshContext,
-        points: &[Point3],
-        plane: &Plane,
-        callback: F,
-    ) -> HypermeshResult<MeshOutcome<()>>
-    where
-        F: FnMut(usize),
-    {
-        let decisions = DecisionContext::new(context);
-        self.query_positive_halfspace_decision(&decisions, points, plane, callback)?;
-        Ok(decisions.finish(()))
-    }
-
-    pub(crate) fn query_positive_halfspace_decision<F>(
-        &self,
-        decisions: &DecisionContext,
-        points: &[Point3],
-        plane: &Plane,
-        callback: F,
-    ) -> HypermeshResult<()>
-    where
-        F: FnMut(usize),
-    {
-        self.query_positive_with(
-            decisions,
-            points,
-            plane,
-            |point| classify_point_decision(decisions, point, plane),
-            callback,
-        )
-    }
-
-    /// Reports every point strictly on the positive side of the oriented plane
-    /// through `a`, `b`, and `c` using the specialized exact `orient3`
-    /// predicate.
-    ///
-    /// Generic plane/AABB classification is used only for pruning. If that
-    /// proposal is undecidable, the query descends and certifies points with
-    /// `orient3` instead.
-    pub fn query_positive_oriented_plane<F>(
-        &self,
-        context: &MeshContext,
-        points: &[Point3],
-        a: &Point3,
-        b: &Point3,
-        c: &Point3,
-        callback: F,
-    ) -> HypermeshResult<MeshOutcome<()>>
-    where
-        F: FnMut(usize),
-    {
-        let decisions = DecisionContext::new(context);
-        self.query_positive_oriented_plane_decision(&decisions, points, a, b, c, callback)?;
-        Ok(decisions.finish(()))
-    }
-
-    pub(crate) fn query_positive_oriented_plane_decision<F>(
-        &self,
-        decisions: &DecisionContext,
-        points: &[Point3],
-        a: &Point3,
-        b: &Point3,
-        c: &Point3,
-        callback: F,
-    ) -> HypermeshResult<()>
-    where
-        F: FnMut(usize),
-    {
-        // hyperlimit::orient3 uses the opposite sign convention from the
-        // cross-product expression returned by Plane::from_points.
-        let plane = Plane::from_points(a, b, c).inverted();
-        self.query_positive_with(
-            decisions,
-            points,
-            &plane,
-            |point| match classify_point_decision(decisions, point, &plane) {
-                Ok(classification) => Ok(classification),
-                Err(HypermeshError::PredicateUndecided { .. }) => {
-                    orient3(decisions, a, b, c, point)
-                }
-                Err(error) => Err(error),
-            },
-            callback,
-        )
-    }
-
-    /// Reports every point strictly on the negative `orient3` side of the
-    /// plane through `a`, `b`, and `c`.
-    ///
-    /// This is the positive side of [`Plane::from_points`], so its exact AABB
-    /// expression can accelerate the query without changing predicate
-    /// semantics.
-    pub fn query_negative_oriented_plane<F>(
-        &self,
-        context: &MeshContext,
-        points: &[Point3],
-        a: &Point3,
-        b: &Point3,
-        c: &Point3,
-        callback: F,
-    ) -> HypermeshResult<MeshOutcome<()>>
-    where
-        F: FnMut(usize),
-    {
-        let decisions = DecisionContext::new(context);
-        self.query_negative_oriented_plane_decision(&decisions, points, a, b, c, callback)?;
-        Ok(decisions.finish(()))
-    }
-
-    pub(crate) fn query_negative_oriented_plane_decision<F>(
-        &self,
-        decisions: &DecisionContext,
-        points: &[Point3],
-        a: &Point3,
-        b: &Point3,
-        c: &Point3,
-        callback: F,
-    ) -> HypermeshResult<()>
-    where
-        F: FnMut(usize),
-    {
-        let plane = Plane::from_points(a, b, c);
-        self.query_positive_with(
-            decisions,
-            points,
-            &plane,
-            |point| match classify_point_decision(decisions, point, &plane) {
-                Ok(classification) => Ok(classification),
-                Err(HypermeshError::PredicateUndecided { .. }) => {
-                    Ok(match orient3(decisions, a, b, c, point)? {
-                        Classification::Negative => Classification::Positive,
-                        Classification::On => Classification::On,
-                        Classification::Positive => Classification::Negative,
-                    })
-                }
-                Err(error) => Err(error),
-            },
-            callback,
-        )
-    }
-
-    fn query_positive_with<F, C>(
-        &self,
-        decisions: &DecisionContext,
-        points: &[Point3],
-        plane: &Plane,
-        mut classify: C,
-        mut callback: F,
-    ) -> HypermeshResult<()>
-    where
-        F: FnMut(usize),
-        C: FnMut(&Point3) -> HypermeshResult<Classification>,
-    {
-        if points.len() != self.point_count {
-            return Err(HypermeshError::PointCountMismatch {
-                expected: self.point_count,
-                actual: points.len(),
-            });
-        }
-        if self.tree.nodes.is_empty() {
-            return Ok(());
-        }
-
-        let mut stack = [0; usize::BITS as usize];
-        let mut stack_len = 1;
-        while stack_len != 0 {
-            stack_len -= 1;
-            let node_index = stack[stack_len];
-            let node = &self.tree.nodes[node_index];
-            let bounds_classification =
-                match classify_bounds_against_plane(decisions, &node.bounds, plane) {
-                    Ok(classification) => classification,
-                    Err(HypermeshError::PredicateUndecided { .. }) => {
-                        BoundsPlaneClassification::Crossing
-                    }
-                    Err(error) => return Err(error),
-                };
-            match bounds_classification {
-                BoundsPlaneClassification::NonPositive => continue,
-                BoundsPlaneClassification::Positive => {
-                    for &point_index in &self.tree.order[node.range.clone()] {
-                        callback(point_index);
-                    }
-                }
-                BoundsPlaneClassification::Crossing => {
-                    if let Some([left, right]) = node.children {
-                        stack[stack_len] = right;
-                        stack[stack_len + 1] = left;
-                        stack_len += 2;
-                    } else {
-                        for &point_index in &self.tree.order[node.range.clone()] {
-                            if classify(&points[point_index])? == Classification::Positive {
-                                callback(point_index);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-fn orient3(
-    decisions: &DecisionContext,
-    a: &Point3,
-    b: &Point3,
-    c: &Point3,
-    point: &Point3,
-) -> HypermeshResult<Classification> {
-    decisions
-        .decide(
-            hyperlimit::orient3(a, b, c, point, decisions.policy()),
-            "oriented-plane point classification",
-        )
-        .map(|sign| match sign {
-            hyperlimit::Sign::Negative => Classification::Negative,
-            hyperlimit::Sign::Zero => Classification::On,
-            hyperlimit::Sign::Positive => Classification::Positive,
-        })
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BoundsPlaneClassification {
-    NonPositive,
-    Crossing,
-    Positive,
-}
-
-fn classify_bounds_against_plane(
-    decisions: &DecisionContext,
-    bounds: &ApproxBounds,
-    plane: &Plane,
-) -> HypermeshResult<BoundsPlaneClassification> {
-    let mut minimum = bounds.min.clone();
-    let mut maximum = bounds.max.clone();
-    for axis in 0..3 {
-        match compare_real_decision(
-            decisions,
-            axis_ref(&plane.normal, axis),
-            &crate::Real::zero(),
-        )? {
-            Ordering::Less => {
-                *axis_mut(&mut minimum, axis) = axis_ref(&bounds.max, axis).clone();
-                *axis_mut(&mut maximum, axis) = axis_ref(&bounds.min, axis).clone();
-            }
-            Ordering::Equal | Ordering::Greater => {}
-        }
-    }
-    if classify_point_decision(decisions, &maximum, plane)? != Classification::Positive {
-        Ok(BoundsPlaneClassification::NonPositive)
-    } else if classify_point_decision(decisions, &minimum, plane)? == Classification::Positive {
-        Ok(BoundsPlaneClassification::Positive)
-    } else {
-        Ok(BoundsPlaneClassification::Crossing)
-    }
-}
-
 /// Returns true when two exact AABBs overlap.
 pub fn bounds_overlap(
     context: &MeshContext,
@@ -1458,6 +1155,8 @@ fn union_bounds<'a>(
     Ok((result, extrema))
 }
 
+/// Scans source indices for the six extrema. Empty ranges and undecided
+/// coordinate comparisons fail before any bounds are returned.
 fn bounds_for_ordered_points(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -1525,10 +1224,12 @@ fn approximate_center(bounds: &ApproxBounds, axis: usize) -> f64 {
     min + (max - min) * 0.5
 }
 
+/// Supplies a lossy partition key, using zero when conversion is unavailable.
 fn approximate_coordinate(point: &Point3, axis: usize) -> f64 {
     axis_ref(point, axis).to_f64_lossy().unwrap_or(0.0)
 }
 
+/// Borrows a mutable Cartesian coordinate. An axis outside 0..3 is a caller error.
 fn axis_mut(point: &mut Point3, axis: usize) -> &mut crate::Real {
     match axis {
         0 => &mut point.x,
