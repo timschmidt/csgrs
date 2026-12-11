@@ -49859,7 +49859,8 @@ of the displacement is positive near the endpoint. If all coefficients
 vanish, the entire connected chart lies on a diameter of the circle and
 its image is a point. Ordinary uncertainty from the starting endpoint
 allows the opposite endpoint to supply the orientation before terminal
-approximation. A recorded work denial terminates the query. Contact
+approximation. Work denial observed during either endpoint proof terminates
+that proof. Contact
 evidence remains available on the recovered circle.
 
 The new witnesses require certified quarter-circle membership under both
@@ -49868,6 +49869,58 @@ the rational quartic obtained by substituting t² in a unit quarter-circle
 chart. Nine arc unit tests, seven circle incidence and transport tests,
 twelve public arc integration tests and both selected algebraic round-join
 region promotion tests passed.
+
+## Hypercurve sample reconstruction and directed runs (2026-12-11)
+
+Reviewed every item and its consumers in the following sources.
+
+| Source | Contract reviewed |
+| --- | --- |
+| `crates/hypercurve/src/reconstruct.rs` | Exact line import, binary64 projection for fitting, coalescing, ordered line and arc candidates, fill rules, and region admission after finite-profile recovery. |
+| `crates/hypercurve/tests/hypercurve_reconstruct.rs` | Open and closed walks, import failure cases, sample ordering, separate policies, regularization, nested holes and subsequent offsets. |
+| `crates/hypercurve/tests/hypercurve_adversarial_polygons.rs` | Shape generators, duplicate samples, self-contact, signed offsets, Boolean clipping, and replay of the adjacent persisted seed corpus. |
+| `crates/hypercurve/benches/reconstruction.rs` | Construction of finite lines and rings and fitting of straight runs, a semicircle and a rounded rectangle. Input generation occurs outside timing. |
+
+At zero fitting tolerance, samples at x = 0, 4, 1 produced just the
+segment from 0 to 1. Perpendicular distance to the supporting line
+could not detect the missing extent or reversal. Line fits now check
+successive projections along the chord. The regression also covers
+a reversal inside the endpoint interval and rotated and reversed inputs.
+Arc extension previously compared the fourth sample with the second
+sweep. Angles 0, 0.7, 0.95 and 0.86 radians reproduced loss of the
+return leg. Each extension now advances from the last accepted sweep.
+
+A second three-sample circular fit failed under uniform scaling because
+the circumcircle test compared an area with a duplicate distance. The
+regression scales both the input radius and the length tolerances by
+powers of two. Duplicate filtering uses distances, and the circumcircle
+turn test compares like area units. Empty profile lists also used to
+bypass invalid reconstruction options. Both policies now require valid
+options for empty and nonempty recovery. These fixes concern the fitted
+model. Reconstruction still uses finite arithmetic and supplies no
+source-fidelity certificate.
+
+The polygon tests preserve all four recorded shrinking results and the
+existing four-tooth comb. The three- and four-tooth regressions require
+successful offset and distinguish material, slot, boundary and exterior.
+The semicircle reconstruction test checks both directed seams and the
+radial direction of each intermediate sample.
+
+All 19 reconstruction tests and eight adversarial tests passed, including
+the three 96-case properties with persisted-seed replay. The benchmark
+smoke completed all five rows at one iteration with unchanged sample sizes.
+Both selected round-join regressions also passed with dispatch tracing.
+Private documentation built for the two integration targets and benchmark
+with Cargo's test-profile dependencies. Their inventories contained prose
+on 6 of 6, 27 of 29, and 11 of 11 named items respectively. The two missing
+local comments belong to derived trait members. Compiler-expanded output
+retained the documentation on all 27 integration test functions, including
+the three emitted by the property-test macro. The default-feature private
+library HTML and JSON builds passed with warnings denied. The arc source
+had local prose on 38 of 47 named items and reconstruction on 67 of 78.
+All 20 remaining entries are derived trait methods. Workspace formatting,
+focused Clippy and all 18 audit-tool tests passed. The tracked-file
+inventory found 1,395 of 3,144 Rust paths still lack an exact ledger reference.
 
 ## Next work
 
