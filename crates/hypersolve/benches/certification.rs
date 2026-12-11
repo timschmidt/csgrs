@@ -91,6 +91,8 @@ use hypersolve::{
     transform_algebraic_roots_binary,
 };
 
+include!("../tests/support/hidden_positive.rs");
+
 /// Time one invocation and require the advertised outcome and number of accepted bisections.
 /// The step cap can also produce a direct point, a validated bracket, or an ownership rejection.
 fn bench_root_refinement(
@@ -5949,37 +5951,42 @@ fn certification(c: &mut Criterion) {
     let root_presence_lower = Real::zero();
     let root_presence_upper = Real::one();
     let root_presence_two = r(2);
-    let root_presence_policy = hyperlimit::PredicatePolicy::STRICT;
+    let mut bench_presence =
+        |name: &str, polynomial: &[Real], lower: &Real, upper: &Real, expected: bool| {
+            c.bench_function(
+                &format!("polynomial_has_one_distinct_root_in_open_interval/{name}"),
+                |b| {
+                    b.iter(|| {
+                        let unique = polynomial_has_one_distinct_root_in_open_interval(
+                            polynomial,
+                            lower,
+                            upper,
+                            hyperlimit::PredicatePolicy::STRICT,
+                        );
+                        assert_eq!(unique, Some(expected));
+                        unique
+                    });
+                },
+            );
+        };
     let root_presence_quadratic = [r(-1), Real::zero(), r(2)];
-    c.bench_function(
-        "polynomial_has_one_distinct_root_in_open_interval/quadratic_sign",
-        |b| {
-            b.iter(|| {
-                polynomial_has_one_distinct_root_in_open_interval(
-                    &root_presence_quadratic,
-                    &root_presence_lower,
-                    &root_presence_upper,
-                    root_presence_policy,
-                )
-            })
-        },
+    bench_presence(
+        "quadratic_sign",
+        &root_presence_quadratic,
+        &root_presence_lower,
+        &root_presence_upper,
+        true,
     );
     let mut monotone_degree_16 = vec![Real::zero(); 17];
     monotone_degree_16[0] = (r(-1) / r(2)).unwrap();
     monotone_degree_16[1] = Real::one();
     monotone_degree_16[16] = Real::one();
-    c.bench_function(
-        "polynomial_has_one_distinct_root_in_open_interval/monotone_degree_16",
-        |b| {
-            b.iter(|| {
-                polynomial_has_one_distinct_root_in_open_interval(
-                    &monotone_degree_16,
-                    &root_presence_lower,
-                    &root_presence_upper,
-                    root_presence_policy,
-                )
-            })
-        },
+    bench_presence(
+        "monotone_degree_16",
+        &monotone_degree_16,
+        &root_presence_lower,
+        &root_presence_upper,
+        true,
     );
     let half_root = [r(-1), r(2)];
     let outside_root = [r(2), Real::one()];
@@ -5987,75 +5994,61 @@ fn certification(c: &mut Criterion) {
     for _ in 0..15 {
         bernstein_degree_16 = benchmark_polynomial_product(&bernstein_degree_16, &outside_root);
     }
-    c.bench_function(
-        "polynomial_has_one_distinct_root_in_open_interval/bernstein_degree_16",
-        |b| {
-            b.iter(|| {
-                polynomial_has_one_distinct_root_in_open_interval(
-                    &bernstein_degree_16,
-                    &root_presence_lower,
-                    &root_presence_upper,
-                    root_presence_policy,
-                )
-            })
-        },
+    bench_presence(
+        "bernstein_degree_16",
+        &bernstein_degree_16,
+        &root_presence_lower,
+        &root_presence_upper,
+        true,
     );
     let repeated_quadratic_presence = [r(1), r(-4), r(4)];
-    c.bench_function(
-        "polynomial_has_one_distinct_root_in_open_interval/repeated_quadratic",
-        |b| {
-            b.iter(|| {
-                polynomial_has_one_distinct_root_in_open_interval(
-                    &repeated_quadratic_presence,
-                    &root_presence_lower,
-                    &root_presence_upper,
-                    root_presence_policy,
-                )
-            })
-        },
+    bench_presence(
+        "repeated_quadratic",
+        &repeated_quadratic_presence,
+        &root_presence_lower,
+        &root_presence_upper,
+        true,
     );
     let exact_real_presence_root = r(2).sqrt().unwrap();
     let repeated_exact_real_presence = [r(2), r(-2) * &exact_real_presence_root, Real::one()];
-    c.bench_function(
-        "polynomial_has_one_distinct_root_in_open_interval/repeated_exact_real",
-        |b| {
-            b.iter(|| {
-                polynomial_has_one_distinct_root_in_open_interval(
-                    &repeated_exact_real_presence,
-                    &root_presence_upper,
-                    &root_presence_two,
-                    root_presence_policy,
-                )
-            })
-        },
+    bench_presence(
+        "repeated_exact_real",
+        &repeated_exact_real_presence,
+        &root_presence_upper,
+        &root_presence_two,
+        true,
     );
     let sturm_fallback_cubic = [r(-2), r(9), r(-15), r(10)];
-    c.bench_function(
-        "polynomial_has_one_distinct_root_in_open_interval/sturm_fallback_cubic",
-        |b| {
-            b.iter(|| {
-                polynomial_has_one_distinct_root_in_open_interval(
-                    &sturm_fallback_cubic,
-                    &root_presence_lower,
-                    &root_presence_upper,
-                    root_presence_policy,
-                )
-            })
-        },
+    bench_presence(
+        "sturm_fallback_cubic",
+        &sturm_fallback_cubic,
+        &root_presence_lower,
+        &root_presence_upper,
+        true,
     );
     let endpoint_and_interior_quadratic = [Real::zero(), r(-1), r(2)];
-    c.bench_function(
-        "polynomial_has_one_distinct_root_in_open_interval/endpoint_and_interior",
-        |b| {
-            b.iter(|| {
-                polynomial_has_one_distinct_root_in_open_interval(
-                    &endpoint_and_interior_quadratic,
-                    &root_presence_lower,
-                    &root_presence_upper,
-                    root_presence_policy,
-                )
-            })
-        },
+    bench_presence(
+        "endpoint_and_interior",
+        &endpoint_and_interior_quadratic,
+        &root_presence_lower,
+        &root_presence_upper,
+        true,
+    );
+    let positive_quadratic = [Real::one(), r(-2) + hidden_positive(), r(2)];
+    bench_presence(
+        "positive_quadratic_unresolved_control",
+        &positive_quadratic,
+        &root_presence_lower,
+        &root_presence_upper,
+        false,
+    );
+    let repeated_root_with_positive_cofactor = [1, -5, 11, -16, 12].map(r);
+    bench_presence(
+        "repeated_root_shifted_lower_bound",
+        &repeated_root_with_positive_cofactor,
+        &hidden_positive(),
+        &root_presence_upper,
+        true,
     );
     c.bench_function("compare_algebraic_root_representations", |b| {
         b.iter(|| {

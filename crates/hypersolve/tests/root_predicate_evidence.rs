@@ -11,6 +11,116 @@ use std::cmp::Ordering;
 
 include!("support/hidden_positive.rs");
 
+/// With ε = 2⁻²⁰⁴⁸, the Bernstein filter can leave an interior control
+/// unresolved. The quadratic equals 2(x − 1/2)² + 1/2 + εx on `[0, 1]`.
+/// The cubic has opposite endpoint signs and derivative 15(x − 2/5)² + 3/5 + ε.
+#[test]
+fn open_root_count_survives_an_unresolved_bernstein_control() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (polynomial, expected) in [
+            (
+                vec![1.into(), Real::from(-2) + hidden_positive(), 2.into()],
+                false,
+            ),
+            (
+                vec![
+                    (-1).into(),
+                    Real::from(3) + hidden_positive(),
+                    (-6).into(),
+                    5.into(),
+                ],
+                true,
+            ),
+        ] {
+            assert_eq!(
+                polynomial_has_one_distinct_root_in_open_interval(
+                    &polynomial,
+                    &Real::zero(),
+                    &Real::one(),
+                    policy
+                ),
+                Some(expected)
+            );
+        }
+    }
+}
+
+/// For x(1 + (−2 + ε)x + ax²), ε = 2⁻²⁰⁴⁸ and a = 2 leave only the endpoint root
+/// at zero, while a = −1 adds one interior root because the quadratic
+/// decreases from 1 to −2 + ε. Reflection exchanges the owned Sturm endpoint.
+#[test]
+fn sturm_fallback_excludes_the_open_endpoint_in_both_orientations() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (a, interior) in [(2, false), (-1, true)] {
+            for reflected in [false, true] {
+                let direction = if reflected { -1 } else { 1 };
+                let polynomial = [
+                    Real::zero(),
+                    Real::from(direction),
+                    Real::from(-2) + hidden_positive(),
+                    Real::from(a * direction),
+                ];
+                let (lower, upper) = if reflected { (-1, 0) } else { (0, 1) };
+                let (lower, upper) = (Real::from(lower), Real::from(upper));
+                assert_eq!(
+                    polynomial_has_one_distinct_root_in_open_interval(
+                        &polynomial,
+                        &lower,
+                        &upper,
+                        policy
+                    ),
+                    Some(interior)
+                );
+                let sturm = UnivariateSturmSequence::new(&polynomial, policy).unwrap();
+                assert_eq!(
+                    sturm.count_distinct_roots(&lower, &upper, policy),
+                    Some(usize::from(interior) + usize::from(reflected))
+                );
+            }
+        }
+    }
+}
+
+/// On (2⁻²⁰⁴⁸, 1), (2x − 1)²(1 − x + 3x²) owns only 1/2. The cofactor
+/// is positive by its negative discriminant. Square-free reduction exposes
+/// a near-zero Bernstein control, while its endpoint Sturm variations decide.
+#[test]
+fn unresolved_square_free_control_preserves_the_repeated_interior_root() {
+    let polynomial = [1, -5, 11, -16, 12].map(Real::from);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert_eq!(
+            polynomial_has_one_distinct_root_in_open_interval(
+                &polynomial,
+                &hidden_positive(),
+                &Real::one(),
+                policy,
+            ),
+            Some(true)
+        );
+    }
+}
+
+/// The minimum of (2x − 1)²(x + 1) on the unit interval is zero.
+/// Shifting up removes the double root and shifting down splits it in two.
+/// A failed control or remainder sign must preserve that distinction.
+#[test]
+fn unresolved_sturm_sign_never_turns_nearby_roots_into_a_double_root() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let unique = |constant| {
+            polynomial_has_one_distinct_root_in_open_interval(
+                &[constant, Real::from(-3), Real::zero(), Real::from(4)],
+                &Real::zero(),
+                &Real::one(),
+                policy,
+            )
+        };
+        assert_eq!(unique(Real::one()), Some(true));
+        for shift in [hidden_positive(), -hidden_positive()] {
+            assert!(matches!(unique(Real::one() + shift), Some(false) | None));
+        }
+    }
+}
+
 /// For P(x)=x the variations at a negative point and at one differ by one.
 /// A terminal rounded zero at the negative point would move the root to an excluded endpoint.
 #[test]

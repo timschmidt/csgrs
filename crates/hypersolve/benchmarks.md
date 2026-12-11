@@ -71,6 +71,15 @@ candidate is the excluded point 1, so the row now runs as
 refinement workloads check both the report status and the accepted step
 count inside the measured call. The archived timings predate these checks.
 
+## Open-interval root counts
+
+The seven historical open-interval workloads each have one distinct interior
+root. Their current timings include an assertion that the predicate returns
+`Some(true)`. Two additional rows exercise undecided Bernstein control
+signs. `positive_quadratic_unresolved_control` requires a certified negative
+answer on (0, 1). `repeated_root_shifted_lower_bound` requires a certified
+positive answer for a double root at 1/2 after square-free reduction.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

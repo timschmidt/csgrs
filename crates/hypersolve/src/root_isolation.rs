@@ -2523,14 +2523,16 @@ pub(crate) fn polynomial_vanishes_at_owned_root(
     )
 }
 
-/// Proves whether `(lower, upper)` contains exactly one distinct root.
+/// Proves whether the polynomial with ascending power coefficients has
+/// exactly one distinct real root in `(lower, upper)`.
 ///
-/// Endpoint roots are excluded. `Some(false)` is an exact proof that the open
-/// interval does not contain exactly one distinct root (and also covers
-/// non-increasing bounds); `None` means a required predicate or exact field
-/// operation did not decide under `policy`. The proof schedule uses endpoint
-/// signs, monotonicity, Bernstein variation, a complete repeated-quadratic
-/// discriminant rule, square-free reduction, and finally a Sturm count.
+/// Endpoint roots are excluded. An interior root counts once at any multiplicity.
+/// `Some(false)` covers zero, multiple or infinitely many roots and proved
+/// non-increasing bounds. Both policies require certified comparisons.
+/// If a Bernstein control sign is unresolved, a Sturm count can still decide
+/// the question. This can require a full polynomial remainder sequence and
+/// endpoint sign evaluations. The policy sets no bound on coefficient growth.
+/// `None` means the available proofs did not decide the result.
 pub fn polynomial_has_one_distinct_root_in_open_interval(
     polynomial: &[Real],
     lower: &Real,
@@ -2543,7 +2545,9 @@ pub fn polynomial_has_one_distinct_root_in_open_interval(
 /// Decide uniqueness on an increasing interval with independently owned endpoints.
 ///
 /// Count endpoint roots separately from interior roots. An identically zero
-/// polynomial has infinitely many roots for every ownership choice.
+/// polynomial has infinitely many roots on an increasing interval for every
+/// ownership choice. The Sturm fallback uses the same endpoint convention
+/// whether it receives the original polynomial or its square-free part.
 pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     polynomial: &[Real],
     lower: &Real,
@@ -2583,7 +2587,17 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
         let root_count = open_root_count.checked_add(endpoint_roots)?;
         return Some(root_count == 1);
     }
-    let variations = polynomial_interval_bernstein_variations(
+    // Sturm counts (lower, upper] even on a polynomial with repeated factors.
+    // The source and its square-free part vanish at the same endpoints.
+    let sturm_has_one = |coefficients: &[Real]| {
+        let sturm = UnivariateSturmSequence::new(coefficients, policy)?;
+        let half_open_count = sturm_count(&sturm, lower, upper, policy)?;
+        let owned_count = half_open_count
+            .checked_sub(usize::from(!upper_included && root_at_upper))?
+            .checked_add(usize::from(lower_included && root_at_lower))?;
+        Some(owned_count == 1)
+    };
+    let Some(variations) = polynomial_interval_bernstein_variations(
         polynomial,
         lower,
         upper,
@@ -2591,7 +2605,9 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
         upper_value,
         Some((lower_sign, upper_sign)),
         policy,
-    )?;
+    ) else {
+        return sturm_has_one(polynomial);
+    };
     if variations == 0 && root_at_lower && root_at_upper && endpoint_roots == 1 {
         // Zero variation bounds the open roots only for a nonzero polynomial.
         // Both endpoints vanish, so neither can serve as a nonzero witness.
@@ -2619,14 +2635,10 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
         return Some(has_one_root);
     }
     let square_free = square_free_part(polynomial.to_vec(), policy)?;
-    // Equal storage length proves that square-free reduction returned the
-    // already-trimmed source unchanged: a nonconstant gcd would reduce the
-    // quotient degree. Reuse the first Bernstein bound instead of repeating
-    // the same quadratic basis conversion.
-    let variations = if square_free.len() == polynomial.len() {
-        variations
-    } else {
-        polynomial_interval_bernstein_variations(
+    // Equal length leaves the degree unchanged. Removing rational content
+    // preserves variations, so a new bound is useful only if the degree fell.
+    if square_free.len() != polynomial.len()
+        && let Some(variations @ 0..=1) = polynomial_interval_bernstein_variations(
             &square_free,
             lower,
             upper,
@@ -2634,18 +2646,12 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
             Real::eval_poly(&square_free, upper),
             None,
             policy,
-        )?
-    };
-    if variations <= 1 {
+        )
+    {
         let root_count = variations.checked_add(endpoint_roots)?;
         return Some(root_count == 1);
     }
-    let sturm = UnivariateSturmSequence::new(&square_free, policy)?;
-    let half_open_root_count = sturm_count(&sturm, lower, upper, policy)?;
-    let root_count = half_open_root_count
-        .checked_sub(usize::from(!upper_included && root_at_upper))?
-        .checked_add(usize::from(lower_included && root_at_lower))?;
-    Some(root_count == 1)
+    sturm_has_one(&square_free)
 }
 
 /// Resolve the only degree-two case that a multiple Bernstein variation can
@@ -2990,7 +2996,11 @@ where
     None
 }
 
-/// Count sign changes in the Bernstein controls, reusing endpoint evaluations for linear and quadratic inputs.
+/// Count changes between nonzero Bernstein control signs on the interval.
+/// For a nonzero polynomial, zero or one variation determines the number of
+/// interior roots. Larger counts bound roots with multiplicity. Reuse supplied
+/// endpoint signs for the linear and quadratic formulas. An undecided control
+/// comparison can leave the variation unknown even when the root count is decidable.
 fn polynomial_interval_bernstein_variations(
     polynomial: &[Real],
     lower: &Real,

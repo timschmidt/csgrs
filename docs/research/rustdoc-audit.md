@@ -47206,10 +47206,63 @@ denied. Workspace formatting, diff whitespace and all 18 inventory-tool
 tests passed. This run establishes the reported outcomes and step counts.
 It supplies no before-and-after speed comparison.
 
+### Hypersolve open-interval root counts and unresolved Bernstein controls
+
+On `69897c78d`, three exact root queries stopped at an unresolved Bernstein
+control. With ε = 2⁻²⁰⁴⁸ represented by the shared trigonometric identity,
+1 + (−2 + ε)x + 2x² has no root on (0, 1). The cubic
+−1 + (3 + ε)x − 6x² + 5x³ changes sign there and has strictly positive
+derivative. Both policies returned `None` for both queries, although direct
+Sturm counts gave zero and one. The third input, (2x − 1)²(1 − x + 3x²)
+on (ε, 1), gave four Bernstein variations. Removing the repeated factor
+then exposed an unresolved control. The positive quadratic cofactor proves
+that 1/2 is the sole distinct root.
+
+The ownership predicate in `src/root_isolation.rs` now uses the existing
+Sturm counter when the initial or reduced control signs cannot decide the
+variation (P6, P8, P39). It counts on (lower, upper] and adjusts for the
+requested endpoints using the original polynomial's certified vanishing
+tests. The remainder sequence can cost more than the filter. The predicate
+still requires certified endpoint order and signs. It can return `None`.
+
+Four tests in `tests/root_predicate_evidence.rs` exercise the recovered
+counts, both endpoint orientations, repeated factors and unresolved final
+signs. For (2x − 1)²(x + 1) the unshifted double root counts once.
+Adding or subtracting ε left the tested shifts undecided under both policies.
+The regression also accepts a future proof that either shift has a distinct
+root count different from one.
+
+Replayed the seven historical Criterion workloads in instrumented copies of
+the predicate. The sign-changing quadratic used its endpoint signs. The
+monotone degree-16 input used its derivative bound, while the second
+degree-16 input and the endpoint-plus-interior quadratic each used a single
+Bernstein variation. Both repeated quadratics used the discriminant. The
+cubic reached Sturm after three variations. All seven returned `Some(true)`.
+Nine timing rows now check their answer on every call, including the
+recovered negative and repeated-root cases. The timing note in
+`crates/hypersolve/benchmarks.md` preserves both historical tables.
+
+For all seven original inputs, the complete arithmetic dispatch snapshots
+and rational counters matched the preceding revision under both policies.
+All 422 native certification rows passed test mode and the nine affected
+rows completed short optimized Criterion measurements. The 700 Hypersolve
+library tests with dispatch tracing, 87 exact-core and represented-root
+integration tests, and both downstream Hypercurve selected-norm carrier
+tests passed. All eleven root-predicate evidence tests passed natively
+and on WASI Preview 1. No comparative speed measurement was made.
+
+Clippy and private Rustdoc passed with warnings denied. The hidden-item
+inventory recorded prose on 248 declarations and both explicit trait
+members in `root_isolation.rs`, with 69 separately counted compiler-derived
+members. The benchmark and its support files had prose on 122 declarations
+and one named re-export. A private inspection copy retaining the evidence
+tests had prose on all 13 declarations. Workspace formatting, diff whitespace
+and all 18 inventory-tool tests passed.
+
 ## Next work
 
-Continue the certification callback at the remaining fiber, resultant, open
-interval root-presence and represented-root comparison workloads. Reconcile
+Continue the certification callback at the remaining fiber, resultant and
+represented-root comparison workloads. Reconcile
 their expected success or refusal with the actual reports before admitting
 measurements.
 The generated residual and smoke harness source reviews are recorded above.
