@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque, hash_map::Entry};
 
 use voxelis_memory::PoolAllocatorLite;
 
-use crate::{BlockId, VoxelTrait, get_next_index_macro};
+use crate::{BlockId, VoxelTrait};
 
 mod consts;
 mod hash;
@@ -28,6 +28,23 @@ use hash::{
     IdentityHasherBuilder, compute_branch_hash_for_children, compute_empty_branch_hash,
     compute_leaf_hash_for_value,
 };
+
+/// Allocate a node index and initialize its metadata on first issue. A recycled
+/// node retains its generation and cleared columns. Keeping the column borrows
+/// separate allows a pattern-table entry to remain borrowed during allocation.
+macro_rules! allocate_node_slot {
+    ($store:ident, $exhausted:expr) => {{
+        let fresh = $store.next_index;
+        let index = crate::get_next_index_macro!($store, $exhausted);
+        if index == fresh {
+            $store.ref_counts.allocate(0, None);
+            $store.generations.allocate(0, None);
+            $store.children.allocate(EMPTY_CHILD, None);
+            $store.hashes.allocate(0, None);
+        }
+        index
+    }};
+}
 
 /// Eight child handles in octant order. Missing octants carry the empty sentinel.
 pub type Children = [BlockId; MAX_CHILDREN];
@@ -143,11 +160,11 @@ impl<T: VoxelTrait> VoxInterner<T> {
             BlockId::new_branch(empty_branch_index, empty_branch_generation, 0, 0);
         assert_eq!(empty_branch_id, BlockId::EMPTY, "Empty branch id mismatch");
 
-        *ref_counts.get_mut(empty_branch_index) = 0;
-        *generations.get_mut(empty_branch_index) = empty_branch_generation;
-        *children.get_mut(empty_branch_index) = EMPTY_CHILD;
+        ref_counts.allocate(0, None);
+        generations.allocate(empty_branch_generation, None);
+        children.allocate(EMPTY_CHILD, None);
         values.push(T::default());
-        *hashes.get_mut(empty_branch_index) = empty_branch_hash;
+        hashes.allocate(empty_branch_hash, None);
         branch_patterns.insert(empty_branch_hash, empty_branch_id);
 
         let release_queue = VecDeque::with_capacity(PREALLOCATED_STACK_SIZE.min(nodes_capacity));
@@ -684,7 +701,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                     if pattern_key != fingerprint {
                         self.has_pattern_collisions[PATTERNS_TYPE_LEAF] = true;
                     }
-                    let index = get_next_index_macro!(self, return Err(InternError::PoolFull));
+                    let index = allocate_node_slot!(self, return Err(InternError::PoolFull));
 
                     let generation = *self.generations.get(index);
 
@@ -797,7 +814,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
                     if pattern_key != fingerprint {
                         self.has_pattern_collisions[PATTERNS_TYPE_BRANCH] = true;
                     }
-                    let index = get_next_index_macro!(self, return Err(InternError::PoolFull));
+                    let index = allocate_node_slot!(self, return Err(InternError::PoolFull));
 
                     let generation = *self.generations.get(index);
 
@@ -852,7 +869,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
     /// Allocate an unregistered, empty construction branch with one owned reference.
     /// Panics when the pool has no available slot.
     pub fn create_empty_branch(&mut self) -> BlockId {
-        let index = get_next_index_macro!(self);
+        let index = allocate_node_slot!(self, panic!("Out of memory"));
 
         let generation = *self.generations.get(index);
 
@@ -886,7 +903,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
     /// octants. Supply consistent masks and transfer one reference for each occupied edge.
     /// This constructor does not compute the aggregate material. A full pool panics.
     pub fn create_branch(&mut self, children: Children, types: u8, mask: u8) -> BlockId {
-        let index = get_next_index_macro!(self);
+        let index = allocate_node_slot!(self, panic!("Out of memory"));
 
         let generation = *self.generations.get(index);
 
@@ -1065,8 +1082,10 @@ impl<T: VoxelTrait> VoxInterner<T> {
         let next = self.free_indices.last().copied().unwrap_or(self.next_index);
         assert!((next as usize) < self.capacity, "Out of memory");
         assert_eq!(next, expected, "Invalid block id");
-        assert_eq!(*self.generations.get(next), 0, "Invalid generation");
-        get_next_index_macro!(self);
+        if next != self.next_index {
+            assert_eq!(*self.generations.get(next), 0, "Invalid generation");
+        }
+        allocate_node_slot!(self, panic!("Out of memory"));
     }
 
     #[inline]

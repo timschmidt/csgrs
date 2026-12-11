@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis pool layout and index lifetimes (2026-12-11)
+
+Both memory pools require an issued, occupied index for access and
+deallocation. Invalid indices panic before any value is borrowed or retired.
+Pass `PoolAllocatorLite::allocate` a vacant index from the same pool for
+explicit reuse. A stale numeric index identifies the current occupant once
+reallocated. Code using unissued slots as preinitialized storage must now
+allocate those slots with their intended values.
+
+`PoolAllocator::block_size()` now includes trailing padding needed for the
+free-list link. For a nine-byte value on a target with eight-byte words, the
+stride is 16 bytes. Use the reported stride when budgeting capacity. The
+optional `stats()` method reports reserved payload bytes, occupied slots
+and issued slots available for reuse. The vacancy bitmap uses additional
+storage. Zero-sized lightweight slots require zero payload bytes.
+
 ## Voxelis interner slots and imported references (2026-12-11)
 
 `VoxInterner::is_valid_block_id` checks whether the index is occupied in

@@ -1,55 +1,47 @@
-use std::alloc::Layout;
+//! Fixed-capacity value storage with caller-selected reuse order.
+
+use std::mem::MaybeUninit;
 
 #[cfg(feature = "memory_stats")]
 use super::AllocatorStats;
 
-/// Fixed-capacity pool whose caller owns the free-index data structure.
+/// Fixed-capacity pool whose caller selects the next recycled index.
+/// Passing `None` to [`Self::allocate`] issues a new index. Passing
+/// `Some(index)` reuses a previously deallocated slot. Each live slot can
+/// be borrowed or deallocated. After reuse, its index identifies the new value.
 ///
-/// Passing `None` to [`Self::allocate`] consumes a fresh bump slot. Passing
-/// `Some(index)` reuses that exact slot; the caller must previously have
-/// deallocated it and must not offer the same index twice. Likewise, only live
-/// initialized indices may be read, mutated, or deallocated.
-///
-/// Live values are not dropped when the pool itself is dropped. Deallocate
-/// them explicitly when `T` owns resources. Zero-sized marker types are
-/// supported; their indices are logical rather than distinct addresses.
+/// Explicit deallocation runs the value's destructor. Dropping the pool
+/// releases its storage without running destructors for remaining live values.
+/// Zero-sized values have logical indices and need no payload allocation.
 pub struct PoolAllocatorLite<T> {
-    memory: *mut T,
-    layout: Layout,
+    /// Stable storage reserved at construction. Length counts indices ever issued.
+    slots: Vec<MaybeUninit<T>>,
+    /// One set bit per currently deallocated index. Grows on demand up to
+    /// the highest word containing a retired slot and stays empty for dense columns.
+    vacant: Vec<u64>,
+    /// Logical capacity, including for zero-sized elements.
     capacity: usize,
-    next: usize,
     #[cfg(feature = "memory_stats")]
+    /// Current live/free counts and the reserved payload layout.
     stats: AllocatorStats,
 }
 
-// SAFETY: moving the pool transfers unique ownership of its allocation. No
-// value is accessed without borrowing the pool, so this is sound when `T` can
-// itself be transferred between threads.
-unsafe impl<T: Send> Send for PoolAllocatorLite<T> {}
-
-// SAFETY: shared access exposes only `&T`; mutation requires `&mut self`.
-// Sharing is therefore sound when shared references to `T` are thread-safe.
-unsafe impl<T: Sync> Sync for PoolAllocatorLite<T> {}
-
 impl<T> PoolAllocatorLite<T> {
-    /// Returns the bytes reserved per slot.
+    /// Payload bytes per slot, zero for a zero-sized type.
     #[inline(always)]
     pub const fn block_size() -> usize {
-        std::mem::size_of::<T>()
+        size_of::<T>()
     }
 
-    /// Returns the alignment required by `T`.
+    /// Alignment of each stored value.
     #[inline(always)]
     pub const fn align() -> usize {
-        std::mem::align_of::<T>()
+        align_of::<T>()
     }
 
-    /// Reserves storage for exactly `capacity` values.
-    ///
-    /// # Panics
-    ///
-    /// Panics for zero capacity, a capacity that does not fit in `u32`, layout
-    /// overflow, or allocation failure.
+    /// Reserve payload storage for `1..u32::MAX` slots. Zero capacity,
+    /// an excessive slot count or an unrepresentable layout panics. A host
+    /// allocation failure follows the standard vector allocation policy.
     pub fn new(capacity: usize) -> Self {
         assert!(capacity > 0, "Capacity must be greater than 0");
         assert!(
@@ -60,192 +52,143 @@ impl<T> PoolAllocatorLite<T> {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("PoolAllocatorLite::new");
 
-        let block_size = Self::block_size();
-        let block_align = Self::align();
-        let actual_size = if block_size == 0 {
-            // GlobalAlloc requires a nonzero layout. One alignment-sized
-            // allocation provides a suitably aligned address for every ZST.
-            block_align
-        } else {
-            block_size
-                .checked_mul(capacity)
-                .expect("Pool allocation size overflow")
-        };
-
-        let layout = Layout::from_size_align(actual_size, block_align).expect("Invalid layout");
-
-        #[cfg(feature = "memory_stats")]
-        let stats = AllocatorStats {
-            block_size,
-            block_align,
-            memory_budget: actual_size,
-            ..Default::default()
-        };
-
-        let memory = unsafe {
-            // SAFETY: `layout` has nonzero size and valid alignment. The raw
-            // allocation is not interpreted as `T` until a slot is initialized.
-            let ptr = std::alloc::alloc_zeroed(layout) as *mut T;
-
-            if ptr.is_null() {
-                std::alloc::handle_alloc_error(layout);
-            }
-
-            ptr
-        };
-
-        debug_assert!(
-            (memory as usize).is_multiple_of(block_align),
-            "Memory not properly aligned"
-        );
-
-        debug_assert!(
-            memory.align_offset(Self::align()) == 0,
-            "Memory not properly aligned"
-        );
-
         Self {
-            memory,
-            layout,
+            slots: Vec::with_capacity(capacity),
+            vacant: Vec::new(),
             capacity,
-            next: 0,
             #[cfg(feature = "memory_stats")]
-            stats,
+            stats: AllocatorStats {
+                block_size: Self::block_size(),
+                block_align: Self::align(),
+                memory_budget: capacity * Self::block_size(),
+                ..Default::default()
+            },
         }
     }
 
-    /// Returns the value in a live initialized slot.
+    /// Return the bit for a logical index within its 64-slot vacancy word.
+    fn bit(index: usize) -> u64 {
+        1 << (index % 64)
+    }
+
+    /// Test whether a previously issued index is available for reuse.
+    fn is_vacant(&self, index: usize) -> bool {
+        self.vacant
+            .get(index / 64)
+            .is_some_and(|word| word & Self::bit(index) != 0)
+    }
+
+    /// Borrow the current occupant. A never-issued or vacant index panics.
     #[inline(always)]
     pub fn get(&self, index: u32) -> &T {
-        assert!(
-            index < self.capacity as u32,
-            "Block index out of bounds index: {index} capacity: {}",
-            self.capacity
-        );
-
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("PoolAllocatorLite::get");
 
-        // SAFETY: the bounds check keeps the pointer within the allocation;
-        // the caller-managed index contract requires this slot to hold a `T`.
-        unsafe { &*self.memory.add(index as usize) }
+        let index = index as usize;
+        assert!(!self.is_vacant(index), "Vacant slot");
+        // SAFETY: indexing checks issuance, and every issued, nonvacant slot holds a T.
+        unsafe { self.slots[index].assume_init_ref() }
     }
 
-    /// Returns the value in a live initialized slot mutably.
+    /// Mutably borrow the current occupant. A never-issued or vacant index panics.
     #[inline(always)]
     pub fn get_mut(&mut self, index: u32) -> &mut T {
-        assert!(
-            index < self.capacity as u32,
-            "Block index out of bounds index: {index} capacity: {}",
-            self.capacity
-        );
-
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("PoolAllocatorLite::get_mut");
 
-        // SAFETY: the bounds check keeps the pointer within the allocation;
-        // the unique pool borrow prevents aliases through this API, and the
-        // caller-managed index contract requires a live `T`.
-        unsafe { &mut *self.memory.add(index as usize) }
+        let index = index as usize;
+        assert!(!self.is_vacant(index), "Vacant slot");
+        // SAFETY: issuance and occupancy establish initialization; the pool is exclusively borrowed.
+        unsafe { self.slots[index].assume_init_mut() }
     }
 
-    /// Stores `value` in a fresh slot or caller-supplied free slot.
-    ///
-    /// # Panics
-    ///
-    /// Panics when no fresh slot remains and `next_free` is `None`, or when a
-    /// supplied index is out of range.
+    /// Store a value at the next fresh index or at the supplied vacant index.
+    /// Exhaustion and invalid reuse panic before changing the pool.
     pub fn allocate(&mut self, value: T, next_free: Option<u32>) -> u32 {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("PoolAllocatorLite::allocate");
 
-        let index = match next_free {
-            Some(index) => {
-                #[cfg(feature = "memory_stats")]
-                {
-                    self.stats.free_blocks -= 1;
-                    self.stats.allocated_blocks += 1;
-                }
+        self.insert_with(next_free, || value)
+    }
 
-                index
+    /// Validate the destination before transferring ownership into its storage
+    /// representation. A rejected insertion still drops the caller's input.
+    pub(super) fn insert_with(&mut self, next_free: Option<u32>, make: impl FnOnce() -> T) -> u32 {
+        let index = if let Some(index) = next_free {
+            let i = index as usize;
+            assert!(
+                self.is_vacant(i),
+                "Reuse requires a previously deallocated slot"
+            );
+            self.slots[i].write(make());
+            self.vacant[i / 64] &= !Self::bit(i);
+            #[cfg(feature = "memory_stats")]
+            {
+                self.stats.free_blocks -= 1;
             }
-            None => {
-                #[cfg(feature = "memory_stats")]
-                {
-                    self.stats.allocated_blocks += 1;
-                }
-
-                if self.next < self.capacity {
-                    let index = self.next;
-                    self.next += 1;
-                    index as u32
-                } else {
-                    panic!("Out of memory");
-                }
-            }
+            index
+        } else {
+            let index = self.slots.len();
+            assert!(index < self.capacity, "Out of memory");
+            self.slots.push(MaybeUninit::new(make()));
+            index as u32
         };
-
-        assert!(
-            index < self.capacity as u32,
-            "Block index out of bounds index: {index} capacity: {}",
-            self.capacity
-        );
-
-        // SAFETY: the checked index is within this allocation.
-        let ptr = unsafe { self.memory.add(index as usize) };
-        // SAFETY: the caller contract requires a supplied index to be free; a
-        // bump index has never been initialized. `write` initializes the slot.
-        unsafe { std::ptr::write(ptr, value) };
-
+        #[cfg(feature = "memory_stats")]
+        {
+            self.stats.allocated_blocks += 1;
+        }
         index
     }
 
-    /// Drops a live value so its index can be returned to the caller's free list.
-    ///
-    /// The caller must record the index and pass it at most once to a future
-    /// allocation.
-    pub fn deallocate(&mut self, index: u32) {
-        assert!(
-            index < self.capacity as u32,
-            "Block index out of bounds index: {index} capacity: {}",
-            self.capacity
-        );
+    /// Mark one live slot vacant and move out its value. Completing the state
+    /// transition first keeps the slot reusable if the value's destructor panics.
+    pub(super) fn take(&mut self, index: u32) -> T {
+        let index = index as usize;
+        assert!(index < self.slots.len(), "Unissued slot");
+        assert!(!self.is_vacant(index), "Double free detected");
+        let word = index / 64;
+        if word >= self.vacant.len() {
+            self.vacant.resize(word + 1, 0);
+        }
+        self.vacant[word] |= Self::bit(index);
+        #[cfg(feature = "memory_stats")]
+        {
+            self.stats.allocated_blocks -= 1;
+            self.stats.free_blocks += 1;
+        }
+        // SAFETY: the slot held a live T on entry and is now inaccessible through get/get_mut.
+        unsafe { self.slots[index].assume_init_read() }
+    }
 
+    /// Borrow vacant backing storage for the managed pool's intrusive free-list link.
+    pub(super) fn vacant_storage(&mut self, index: u32) -> &mut MaybeUninit<T> {
+        let i = index as usize;
+        assert!(self.is_vacant(i), "Expected a vacant slot");
+        &mut self.slots[i]
+    }
+
+    /// Drop a live value and make its index available to a future explicit reuse.
+    /// A never-issued or already vacant index panics.
+    pub fn deallocate(&mut self, index: u32) {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("PoolAllocatorLite::deallocate");
 
-        // SAFETY: the checked index is within this allocation.
-        let ptr = unsafe { self.memory.add(index as usize) };
-        // SAFETY: the caller-managed index contract requires this slot to
-        // contain one live value and forbids duplicate deallocation.
-        unsafe { std::ptr::drop_in_place(ptr) };
+        drop(self.take(index));
+    }
 
-        #[cfg(feature = "memory_stats")]
-        {
-            self.stats.free_blocks += 1;
-            self.stats.allocated_blocks -= 1;
-        }
+    /// Borrow the current counters and reserved payload layout.
+    #[cfg(feature = "memory_stats")]
+    pub fn stats(&self) -> &AllocatorStats {
+        &self.stats
     }
 }
-
-impl<T> Drop for PoolAllocatorLite<T> {
-    fn drop(&mut self) {
-        #[cfg(feature = "tracy")]
-        let _span = tracy_client::span!("PoolAllocatorLite::drop");
-
-        unsafe {
-            // SAFETY: `memory` was allocated with this exact layout and has
-            // not been deallocated. Live values are intentionally not dropped.
-            std::alloc::dealloc(self.memory as *mut u8, self.layout);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    //! Capacity, layout and slot reuse through the public operations.
     use super::*;
 
     #[test]
+    /// Reusing a retired slot preserves distinct initial allocations.
     fn test_pool_allocator_basic() {
         let mut allocator: PoolAllocatorLite<u32> = PoolAllocatorLite::new(4);
         let mut free_list = Vec::new();
@@ -266,6 +209,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "Out of memory")]
+    /// A fresh request beyond capacity panics.
     fn test_pool_allocator_out_of_memory() {
         let mut allocator: PoolAllocatorLite<u32> = PoolAllocatorLite::new(2);
 
@@ -275,15 +219,18 @@ mod tests {
     }
 
     #[repr(align(16))]
+    /// Zero-sized marker with a stronger alignment than its payload requires.
     struct Aligned16;
 
     #[test]
+    /// Slot layout respects the alignment of an over-aligned value.
     fn test_pool_allocator_alignment() {
         let _allocator: PoolAllocatorLite<Aligned16> = PoolAllocatorLite::new(4);
         assert_eq!(PoolAllocatorLite::<Aligned16>::align(), 16);
     }
 
     #[test]
+    /// Retired indices are reused in the order supplied by the free list.
     fn test_pool_allocator_reuse_order() {
         let mut allocator: PoolAllocatorLite<u32> = PoolAllocatorLite::new(4);
         let mut free_list = Vec::new();
@@ -305,6 +252,7 @@ mod tests {
     }
 
     #[test]
+    /// A single-slot pool can be filled, retired and filled again.
     fn test_pool_allocator_capacity_edge() {
         let mut allocator: PoolAllocatorLite<u32> = PoolAllocatorLite::new(1);
         let mut free_list = Vec::new();
@@ -317,5 +265,19 @@ mod tests {
 
         let new_id = allocator.allocate(24, free_list.pop());
         assert_eq!(new_id, 0);
+    }
+    /// A refused fresh allocation leaves both counts and the live value intact.
+    #[cfg(feature = "memory_stats")]
+    #[test]
+    fn full_pool_retains_original_accounting() {
+        let mut pool = PoolAllocatorLite::new(1);
+        let first = pool.allocate(7_u8, None);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.allocate(9, None)))
+                .is_err()
+        );
+        assert_eq!(pool.stats.allocated_blocks, 1);
+        assert_eq!(pool.stats.free_blocks, 0);
+        assert_eq!(*pool.get(first), 7);
     }
 }

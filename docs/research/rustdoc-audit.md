@@ -49124,6 +49124,68 @@ and back to OBJ with eight distinct unit cube corners and two outward
 triangles on each face. The refreshed inventory lists 1,453 of 3,068 Rust
 files without an exact ledger reference.
 
+### Voxelis fixed-capacity memory pools (11 December 2026)
+
+Reviewed P5, P6 and P35 for issued, occupied and retired indices in the
+two allocators. At `6b22523e6` a nine-byte native test value had a reported
+stride of nine despite an eight-byte link alignment. A refused fresh
+allocation in a one-slot lightweight pool reported two allocated values.
+These two baseline witnesses used a layout query and ordinary exhaustion.
+Source inspection also found that access checked capacity without checking
+whether the slot held a value. Index rejection tests exercise the repaired
+implementation.
+
+- `crates/hypervoxel/voxelis-memory/src/pool_allocator_lite.rs` owns the
+  common slot lifecycle. Reviewed issuance, explicit reuse, borrowed values,
+  deallocation, failure order and feature-specific counters. Vector length
+  delimits issued slots. Vacancy words grow on demand at retirement. They
+  remain absent for an issued column whose slots stay initialized. Value
+  storage is reserved at construction. A zero-sized value uses logical
+  indices with no payload allocation.
+- `crates/hypervoxel/voxelis-memory/src/pool_allocator.rs` stores a live
+  value or a machine-word free link in an aligned union. Checked each
+  union access against occupancy, list publication and destruction. A
+  rejected owned input runs its destructor. A value whose destructor
+  unwinds has already been retired and its index is available for reuse.
+  As documented before this change, dropping a pool releases the storage
+  without running destructors on remaining live values.
+- `crates/hypervoxel/voxelis-memory/src/lib.rs` exposes both allocators and
+  the feature-gated statistics type. In
+  `crates/hypervoxel/voxelis-memory/src/allocator_stats.rs` checked live and
+  retired counts, payload stride, alignment and requested payload bytes.
+  Bitmap storage and allocator overhead are outside that byte count.
+  `crates/hypervoxel/voxelis-memory/tests/lifetimes.rs` checks both sides
+  of a bitmap-word boundary, explicit reuse, LIFO order, unissued and vacant
+  indices, destructor counts and retry. Reviewed the original module tests
+  alongside the new fixtures.
+- `crates/hypervoxel/voxelis/src/interner/mod.rs` now initializes all four
+  metadata columns at the sentinel and on first issue. Recycled indices
+  retain their generation. Checked ordinary interning and indexed imports
+  against the existing model, custom-material and lifetime regressions.
+  `crates/hypervoxel/voxelis-memory/README.md` documents the index and
+  destruction contracts and the scope of the byte counter. Checked its local
+  links and both features in `crates/hypervoxel/voxelis-memory/Cargo.toml`.
+
+Passed all 18 allocator tests with all features in debug and release, 16
+with default features disabled, and 18 under native AddressSanitizer with
+memory statistics. Ten layout, accounting and reuse cases ran on 32-bit
+WASI. The minimal Voxelis library compiled for WASI. Native Voxelis passed
+168 tests with VTM and memory statistics, 83 with default features disabled,
+and 25 all-feature consumer regressions. All-target all-feature Clippy
+passed for both crates, along with the voxelizer and CLI suites and five
+Hypervoxel legacy-adapter tests. An OBJ triangle passed through both CLIs
+and produced eight cube corners and two outward triangles per face.
+
+Private Rustdoc HTML built in minimal and all-feature configurations for
+both crates. The complete all-feature allocator library JSON contains prose
+for 42 declarations and three named re-exports. The two derived statistics
+methods have no locally attached prose. Inspected both rendered paths for
+the type and confirmed that each method displays its trait documentation.
+Pool performance and general exhaustion of the host heap were not measured.
+Workspace and affected-package formatting and all 18 audit-tool tests
+passed. The inventory lists 1,449 of 3,069 Rust paths without an exact
+ledger reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

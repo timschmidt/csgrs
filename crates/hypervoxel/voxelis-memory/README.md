@@ -8,8 +8,8 @@ SVO-DAG interner.
 - `PoolAllocator<T>` owns its free list and reuses deallocated indices.
 - `PoolAllocatorLite<T>` accepts a caller-managed free index, avoiding an
   internal free-list pointer.
-- `AllocatorStats` is available with `memory_stats` and reports capacity,
-  allocation, and free-block counters.
+- With `memory_stats`, either pool’s `stats()` reports live and retired
+  slot counts, slot layout and reserved payload bytes.
 
 ```rust
 use voxelis_memory::PoolAllocator;
@@ -20,11 +20,15 @@ assert_eq!(*pool.get(index), 42);
 pool.deallocate(index);
 ```
 
-Both allocators reserve their full capacity at construction and panic when the
-pool is exhausted. Indices are valid only while allocated; callers must not
-read an uninitialized or deallocated slot, deallocate a slot twice, or reuse a
-`PoolAllocatorLite` index that is still live. Values must be deallocated before
-the allocator is dropped when their destructors matter.
+Both allocators reserve payload capacity at construction and panic on
+exhaustion. A read, write or deallocation checks that the index currently
+holds a value. The lightweight pool also checks each supplied reuse index.
+A recycled index refers to its new occupant. The pools track retired indices
+in an auxiliary bitmap that grows on first deallocation in a higher word.
+
+Deallocate live values before dropping the pool when their destructors
+matter. Deallocation makes the index available for reuse even if the value’s
+destructor panics.
 
 ## Features
 
