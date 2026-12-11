@@ -1,10 +1,12 @@
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
 
+/// Construct an exact ratio for the nonzero denominators used by these fixtures.
 fn fraction(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Select the root of x² = 1/d in the supplied positive rational bracket.
 fn source(square_denominator: i32, lower: Real, upper: Real) -> AlgebraicRootRepresentation {
     let parameter = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -19,6 +21,24 @@ fn source(square_denominator: i32, lower: Real, upper: Real) -> AlgebraicRootRep
     parameter_representation(&parameter, &CurveContext::STRICT)
 }
 
+/// Compare ascending rational coefficients up to a nonzero factor using
+/// independent integer coefficients with a nonzero constant term. Dense
+/// storage can retain zero coefficients above the mathematical degree.
+fn assert_equation(actual: &[Real], expected: &[i32]) {
+    assert!(actual.len() >= expected.len());
+    assert_ne!(actual[0], Real::zero());
+    for (power, coefficient) in actual.iter().enumerate() {
+        let reference = expected.get(power).copied().unwrap_or(0);
+        assert_eq!(
+            coefficient * Real::from(expected[0]),
+            &actual[0] * Real::from(reference)
+        );
+    }
+}
+
+/// The sum of the two quadratic roots needs two eliminations. The product
+/// needs one because its squared value is already rational. Check both
+/// eliminants, exact promotion charges and the retry after each smaller budget.
 #[test]
 fn dense_projection_charges_only_needed_selected_axis_resultants_and_retries_exactly() {
     let sources = [
@@ -27,7 +47,10 @@ fn dense_projection_charges_only_needed_selected_axis_resultants_and_retries_exa
     ];
     // The sum needs two norms. For the product, the first norm contains only
     // y^2, so reduction by y^2=1/3 removes the other source axis exactly.
-    for (source_terms, required_promotions) in [(vec![4, 2], 2), (vec![6], 1)] {
+    for (source_terms, required_promotions, eliminant) in [
+        (vec![4, 2], 2, &[1, 0, -60, 0, 36][..]),
+        (vec![6], 1, &[-1, 0, 6][..]),
+    ] {
         let mut coefficients = vec![Real::zero(); 8];
         coefficients[1] = Real::one();
         for index in source_terms {
@@ -36,7 +59,12 @@ fn dense_projection_charges_only_needed_selected_axis_resultants_and_retries_exa
         let relation = DenseTensorPolynomial::try_new(vec![2, 2, 2], coefficients).unwrap();
         let project = || selected_dense_last_axis_projection(&relation, &sources).unwrap();
         let expected = project();
-        assert!(matches!(expected, Classification::Decided(_)));
+        let Classification::Decided(projected) = &expected else {
+            panic!("expected a univariate projection")
+        };
+        assert_eq!(projected.dimensions().len(), 1);
+        // (t² − 5/6)² = 2/3 for the sum. For the product, t² = 1/6.
+        assert_equation(projected.coefficients(), eliminant);
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for promotions in 0..required_promotions {
                 let denied = evaluate_with_budget(
@@ -72,6 +100,8 @@ fn dense_projection_charges_only_needed_selected_axis_resultants_and_retries_exa
     }
 }
 
+/// Eliminating one coordinate from x = y and x² = 1/2 gives 2t² − 1.
+/// Preserve a denied continuation at the adapter and recover with one promotion.
 #[test]
 fn bivariate_projection_adapter_preserves_budget_failure_through_degree_continuation() {
     let first = BivariatePolynomial::new(vec![vec![Real::zero(), -Real::one()], vec![Real::one()]]);
@@ -119,6 +149,7 @@ fn bivariate_projection_adapter_preserves_budget_failure_through_degree_continua
         else {
             panic!("the larger budget must retain the exact polynomial");
         };
+        assert_equation(actual.coefficients(), &[-1, 0, 2]);
         assert_eq!(actual.coefficients(), expected.coefficients());
         assert_eq!(retry.usage.promotions, 1);
     }

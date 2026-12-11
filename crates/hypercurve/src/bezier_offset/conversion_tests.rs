@@ -26749,6 +26749,20 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
             decided_ok(system.incidence_sign_at_real(&Real::one(), &policy)),
             RealSign::Negative
         );
+        let denied = with_budget(WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                system
+                    .select_incidence_parameter_in_strict_interval(
+                        &Real::zero(),
+                        &Real::one(),
+                        &policy
+                    )
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
         let root = decided_ok(BezierRecursiveProjectiveParameter2::new_monotone(
             Arc::new(system),
             chord,
@@ -26808,6 +26822,16 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
         assert_eq!(warm.data.lower, r!(3 / 4));
         assert_eq!(warm.data.upper, r!(7 / 8));
         assert!(cache.lock().unwrap().interval_system.is_some());
+        let native = decided_ok(root.promoted_bezier_parameter_complete(&policy));
+        assert_eq!(
+            signed_coefficients_at_parameter(
+                &[-Real::one(), Real::zero(), Real::zero(), Real::from(2_i8)],
+                &native,
+                &CurveContext::STRICT
+            )
+            .unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
     }
 }
 
@@ -49148,6 +49172,87 @@ fn recursive_local_isolation_reuses_exact_signs_below_interval_precision() {
                     .get()
                     .is_none()
             );
+        }
+    }
+}
+
+/// The positive root of 2t² − 1 and its complement remain distinct through
+/// cold, retried and cached promotion. A denied query must report the refusal
+/// even when a prior scope already proved the selected value.
+#[test]
+fn recursive_parameter_projection_preserves_refusal_before_cache_publication_and_reuse() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let unit = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
+    let field = RecursiveQuadraticField::base(vec![], unit.clone(), unit).unwrap();
+    let polynomial = recursive_quadratic_real_polynomial(
+        &field,
+        &[Real::from(-1_i8), Real::zero(), Real::from(2_i8)],
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let roots = recursive_quadratic_polynomial_local_parameters(
+            &field,
+            &polynomial,
+            [&Real::zero(), &Real::one()],
+            &policy,
+        )
+        .map(crate::tests::decided)
+        .unwrap()
+        .unwrap();
+        let [root] = roots.as_slice() else {
+            panic!("one positive root in (0, 1)")
+        };
+        let root = root.as_recursive_projective().unwrap();
+        let chart = root.unit_complement();
+        let cold_chart = with_budget(WorkBudget::ZERO, || {
+            let result = chart.promoted_bezier_parameter_complete(&policy).unwrap();
+            assert!(matches!(
+                result,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(
+            cold_chart.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        for (parameter, expected, equation) in [
+            (root, std::cmp::Ordering::Greater, [-1, 0, 2]),
+            (&chart, std::cmp::Ordering::Less, [1, -4, 2]),
+        ] {
+            assert!(parameter.data.projection.parameter.get().is_none());
+            for warm in [false, true] {
+                let refused = with_budget(WorkBudget::ZERO, || {
+                    consume(WorkKind::RootRefinement, 1).unwrap_err();
+                    let result = parameter
+                        .promoted_bezier_parameter_complete(&policy)
+                        .unwrap();
+                    assert!(matches!(
+                        result,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ));
+                });
+                assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                assert_eq!(parameter.data.projection.parameter.get().is_some(), warm);
+                let native = crate::tests::decided(
+                    parameter
+                        .promoted_bezier_parameter_complete(&policy)
+                        .unwrap(),
+                );
+                let order = native
+                    .cmp_by_refinement_with_policy(&BezierParameter2::Exact(r!(1 / 2)), &policy)
+                    .unwrap();
+                assert_eq!(order, Classification::Decided(expected));
+                assert_eq!(
+                    signed_coefficients_at_parameter(
+                        &equation.map(Real::from),
+                        &native,
+                        &CurveContext::STRICT
+                    )
+                    .unwrap(),
+                    Classification::Decided(RealSign::Zero)
+                );
+            }
         }
     }
 }

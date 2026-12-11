@@ -2618,7 +2618,9 @@ impl BezierParameter2 {
     /// singleton isolators. Strict comparison can also certify their difference
     /// or locate a represented scalar inside a refined isolator by Sturm count.
     /// A remaining strict ambiguity returns an ordering blocker. The approximate
-    /// policy may consume its 512-step equality terminal.
+    /// policy may consume its 512-step equality terminal. A resource refusal
+    /// blocks either policy, including when the order is already known. An
+    /// intact budget of zero units can still serve a comparison that needs no charge.
     pub fn cmp_by_refinement(&self, other: &Self) -> crate::ExactCurveResult<Ordering> {
         self.cmp_by_refinement_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -2632,21 +2634,26 @@ impl BezierParameter2 {
             })
     }
 
-    /// [`Self::cmp_by_refinement`] under an explicit predicate policy.
+    /// Compare under an explicit policy. Check the work scope before reusing a scalar
+    /// or identity proof. A resource refusal from the strict pass ends the query.
     pub(crate) fn cmp_by_refinement_with_policy(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Ordering>> {
+        use crate::policy::{classification_after_work, decided_after_work};
+        decided!(decided_after_work(()), Ok);
+        let compare = |attempt: &CurveContext| {
+            self.cmp_by_refinement_once(other, attempt)
+                .map(classification_after_work)
+        };
         if policy.permits_approximate_512() {
-            match self.cmp_by_refinement_once(other, &policy.strict_counterpart())? {
-                Classification::Decided(ordering) => {
-                    return Ok(Classification::Decided(ordering));
-                }
-                Classification::Uncertain(_) => {}
+            let strict = compare(&policy.strict_counterpart())?;
+            if strict.is_decided() || strict.is_resource_failure() {
+                return Ok(strict);
             }
         }
-        self.cmp_by_refinement_once(other, policy)
+        compare(policy)
     }
 
     /// Attempt one policy pass, preferring scalar and disjoint-interval proofs
@@ -2656,6 +2663,7 @@ impl BezierParameter2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Ordering>> {
+        use crate::policy::{classification_after_work, optional_predicate};
         if self == other {
             return Ok(Classification::Decided(Ordering::Equal));
         }
@@ -2690,21 +2698,28 @@ impl BezierParameter2 {
             {
                 return Ok(Classification::Decided(ordering));
             }
-            let left = match refined_left.known_interval_with_policy(policy)? {
-                Classification::Decided(interval) => interval,
-                Classification::Uncertain(_) => continue,
+            let Some(left) = decided!(
+                optional_predicate(refined_left.known_interval_with_policy(policy)?),
+                Ok
+            ) else {
+                continue;
             };
-            let right = match refined_right.known_interval_with_policy(policy)? {
-                Classification::Decided(interval) => interval,
-                Classification::Uncertain(_) => continue,
+            let Some(right) = decided!(
+                optional_predicate(refined_right.known_interval_with_policy(policy)?),
+                Ok
+            ) else {
+                continue;
             };
             if let Some(ordering) = parameter_interval_order(&left, &right, policy) {
                 return Ok(Classification::Decided(ordering));
             }
         }
-        match self.same_value(other, policy)? {
+        match classification_after_work(self.same_value(other, policy)?) {
             Classification::Decided(true) => Ok(Classification::Decided(Ordering::Equal)),
             Classification::Decided(false) => compare_distinct_parameters(self, other, policy),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                Ok(Classification::Uncertain(reason))
+            }
             Classification::Uncertain(reason) => {
                 if let Some(ordering) =
                     compare_parameters_by_exact_difference(self, other, None, None, policy)
@@ -2721,6 +2736,19 @@ impl BezierParameter2 {
     /// polynomial incidence or a common root in the overlapping brackets.
     /// A certified scalar witness is retained on its algebraic owner.
     pub(crate) fn same_value(
+        &self,
+        other: &Self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<bool>> {
+        use crate::policy::{classification_after_work, decided_after_work};
+        decided!(decided_after_work(()), Ok);
+        self.same_value_in_scope(other, policy)
+            .map(classification_after_work)
+    }
+
+    /// Compare selected values within an admitted scope. Only strict equality
+    /// of an exact scalar with the selected polynomial root can install its witness.
+    fn same_value_in_scope(
         &self,
         other: &Self,
         policy: &CurveContext,
@@ -2763,7 +2791,8 @@ impl BezierParameter2 {
                         _ => Classification::Uncertain(UncertaintyReason::Ordering),
                     }
                 };
-                let certified = compare(&policy.strict_counterpart());
+                let certified =
+                    crate::policy::classification_after_work(compare(&policy.strict_counterpart()));
                 if certified == Classification::Decided(true) {
                     let _ = algebraic
                         .data
@@ -2771,7 +2800,10 @@ impl BezierParameter2 {
                         .represented_exact_point
                         .set(exact.clone());
                 }
-                if certified.is_decided() || !policy.permits_approximate_512() {
+                if certified.is_decided()
+                    || certified.is_resource_failure()
+                    || !policy.permits_approximate_512()
+                {
                     Ok(certified)
                 } else {
                     Ok(compare(policy))
@@ -2829,6 +2861,10 @@ impl BezierParameter2 {
     }
 }
 
+/// Compare two point witnesses directly or order selected roots by separated
+/// brackets. A proper isolator selects an interior root, so a shared bracket
+/// endpoint also suffices when at least one bracket is proper. Overlap or an
+/// unresolved bound comparison can leave the order unknown.
 fn parameter_interval_order(
     left: &BezierParameterInterval,
     right: &BezierParameterInterval,
@@ -6025,6 +6061,70 @@ mod conversion_tests {
                         Err(CurveError::InvalidBezierParameter)
                     ));
                 }
+            }
+        }
+    }
+
+    /// An already refused scope cannot publish cheap equality or inequality.
+    /// In a fresh scope both exact scalar comparisons need zero refinements.
+    #[test]
+    fn parameter_order_preserves_refusal_even_for_known_scalars() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let first = BezierParameter2::Exact(rational(1, 3));
+        let second = BezierParameter2::Exact(rational(1, 2));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (other, expected) in [(&first, Ordering::Equal), (&second, Ordering::Less)] {
+                let refused = with_budget(WorkBudget::ZERO, || {
+                    consume(WorkKind::RootRefinement, 1).unwrap_err();
+                    assert!(matches!(first.cmp_by_refinement(other),
+                        Err(crate::ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::BudgetExhausted));
+                    assert_eq!(
+                        first.cmp_by_refinement_with_policy(other, &policy).unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                let retry = with_budget(WorkBudget::ZERO, || {
+                    first.cmp_by_refinement_with_policy(other, &policy).unwrap()
+                });
+                assert_eq!(retry.result.unwrap(), Classification::Decided(expected));
+            }
+        }
+    }
+
+    /// Comparing the root of (2t − 3)(t + 1) in (1, 2) with 3/2 may
+    /// publish a shared scalar witness only after a completed strict proof.
+    #[test]
+    fn parameter_equality_keeps_a_denied_witness_retryable() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let interval = decided(
+                BezierParameterInterval::try_new_with_policy(Real::one(), Real::from(2), &policy)
+                    .unwrap(),
+                "proper bracket",
+            );
+            let selected =
+                BezierParameter2::Algebraic(BezierAlgebraicParameter2::from_certified_singleton(
+                    polynomial(&[-3, -1, 2]),
+                    interval,
+                ));
+            let exact = BezierParameter2::Exact(rational(3, 2));
+            assert!(selected.scalar().is_none());
+            for warm in [false, true] {
+                let refused = with_budget(WorkBudget::ZERO, || {
+                    consume(WorkKind::RootRefinement, 1).unwrap_err();
+                    assert_eq!(
+                        selected.same_value(&exact, &policy).unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                assert_eq!(selected.scalar().is_some(), warm);
+                assert_eq!(
+                    selected.same_value(&exact, &policy).unwrap(),
+                    Classification::Decided(true)
+                );
+                assert_eq!(selected.scalar(), exact.scalar());
             }
         }
     }

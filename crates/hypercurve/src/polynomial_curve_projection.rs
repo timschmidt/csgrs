@@ -3,15 +3,25 @@
 use super::*;
 use hypersolve::RealInterval;
 
+/// Order two bounds under the caller's predicate policy. An undecided scalar
+/// comparison blocks the projection with a predicate diagnostic.
 fn compare(a: &Real, b: &Real, policy: &CurveContext) -> ExactCurveResult<Ordering> {
     crate::classify::compare_reals(a, b, policy)
         .ok_or_else(|| blocked(UncertaintyReason::Predicate))
 }
 
 impl PolynomialCurveBranch2 {
-    /// Bounds the connected source subarc inside the supplied abscissa interval.
-    /// The anchor must lie strictly inside this branch. A missing box means
-    /// subdivision is needed, not that the curve is absent or unbounded.
+    /// Enclose the selected graph over the supplied abscissa interval, clipped
+    /// to the topology domain. The anchor must lie strictly inside both the
+    /// branch range and the interval, and the ordinate margin must be positive.
+    ///
+    /// Charge one refinement on entry. Refine the source anchor's ordinate
+    /// enclosure through at most 512 requested steps. This search reports
+    /// budget exhaustion if it cannot reach the requested width. Interval
+    /// signs on the horizontal edges then certify a strip containing the
+    /// connected graph. Edges clamped to the topology domain use its bounds.
+    /// Return the mapped box and exact image anchor, or the anchor alone
+    /// when subdivision must try a smaller interval.
     pub(crate) fn projection_enclosure(
         &self,
         first: [&Real; 2],

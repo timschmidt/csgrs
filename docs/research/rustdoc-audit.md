@@ -48184,7 +48184,83 @@ The inventory read 4,655 tracked paths, including 3,058 Rust files. Of
 those Rust files, 1,557 still lack an exact ledger reference. The owner's
 session waiver applies to the full workflow matrix.
 
+### Recursive parameter promotion, brackets and homogeneous point operations
+
+At revision `e609947b9` the all-feature private Rustdoc inventory found
+32 undocumented methods among 159 named items in
+`crates/hypercurve/src/bezier_offset/recursive_field.rs`. Reviewed those
+methods against their callers in local root isolation, chord/parallel contact
+selection, tangent ordering, chart transport and point bounds. The method
+descriptions distinguish the norm equation from the selected sheet, source
+identity from coordinate order, and a bracket midpoint from a certified
+point root. They also record when an optional embedding can fail and which
+coordinate operations rely on a strictly positive homogeneous denominator.
+The source review also found and documented the two function-local constants
+for the shared monotone coefficient enclosure.
+
+For P6, P10 and P20 the relevant state is a selected parameter, its shared
+native projection or scalar witness, and the current work receipt. Before
+the repair, an already refused scope could return a cached native parameter,
+order two equal exact scalars, or establish equality between a scalar and a
+selected polynomial root. Strict and approximate comparisons now propagate a
+resource refusal before fallback. Projection checks the scope before cache
+reuse and again before publishing a native value. The polynomial and monotone
+promotion paths retain refusals during comparison and candidate replay.
+
+In `crates/hypercurve/src/bezier_offset/conversion_tests.rs`, the two
+native projections satisfy 2t² − 1 = 0 and 2t² − 4t + 1 = 0 respectively.
+Ordering them on opposite sides of 1/2 distinguishes the desired branches.
+A refused promotion through the complement chart leaves the selection
+retryable. Both cold and cached queries exercise a pre-existing denial.
+The monotone chord fixture also checks direct selection under denial and
+the retried contact equation 2t³ − 1 = 0.
+
+In `crates/hypercurve/src/bezier_parameter.rs`, the public order query
+retains its typed blocker even for identical scalars. An intact zero-unit
+budget can still compare 1/3 with itself and with 1/2. Comparing the root of
+(2t − 3)(t + 1) in (1, 2) with 3/2 exercises the shared scalar cache before
+and after certification. A denied comparison leaves the cold cache empty.
+
+Reviewed all of `crates/hypercurve/src/polynomial_curve_projection.rs`
+and its use by the finite projection sampler. The mapped anchor accompanies
+both a proved box and a request to subdivide. Horizontal-edge interval signs
+and the topology domain bound the connected graph between samples. The
+ordinate-width search requests through 512 refinements and reports exhaustion
+when it cannot establish the requested width.
+
+Reviewed all of `crates/hypercurve/src/bezier_offset/selected_dense/budget_tests.rs`.
+For positive x² = 1/2 and y² = 1/3, the eliminated sum t = x + y satisfies
+36t⁴ − 60t² + 1 = 0, and the product satisfies 6t² − 1 = 0. The fixtures
+now compare all coefficients up to nonzero scale and retain the original
+promotion-count and retry checks. The bivariate adapter independently
+checks 2t² − 1 after degree continuation.
+
+Reviewed `crates/hypercurve/examples/interval_ranges.rs` in full. Its
+quadratic has coordinates (2t, t²) and tangent (2, 2t). The four exact
+quarter-cell assertions check both coordinate and tangent enclosures and
+the source controls retained by each report.
+
+The final private inventory found attached documentation on all 159 named
+items emitted from the recursive field module and all three from the
+polynomial graph enclosure module. The expanded test harness registers the
+three new refusal regressions and the two dense elimination tests, with
+their descriptions retained. These counts apply to the checked build.
+
+Focused validation passed 91 native Hypercurve tests and eight on WASI
+Preview 1. The interval range example ran all four cells. All-feature private
+Rustdoc and library/test Clippy passed with warnings denied. Workspace
+formatting and all 18 audit-tool tests passed. The inventory still contains
+4,655 tracked paths and 3,058 Rust files. Of these Rust files, 1,554 lack
+an exact ledger reference. The full workflow matrix remains waived for this
+session.
+
 ## Next work
+
+Check storage refusal from an anchor enclosure and a mapped box in polynomial
+graph projection. The subdivision adapter currently singles out budget
+exhaustion at both boundaries. Trace the recursive ordered-field coefficient
+sign through the unit uncertainty variant before local polynomial sign replay.
+Check direct calls to monotone coefficient preparation in already-denied scopes.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes
