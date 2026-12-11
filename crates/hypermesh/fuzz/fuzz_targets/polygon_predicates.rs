@@ -1,24 +1,20 @@
+//! Eight input bytes choose an axial clip, a query point, box extents and two
+//! positively sized rectangles. Check closed box membership and distinguish
+//! empty, point, segment and area contact in either polygon order.
 #![no_main]
 
 mod support;
 
 use hypermesh::clip::{clip_polygon, clip_polygon_to_aabb};
 use hypermesh::{
-    Aabb, Classification, ConvexPolygon, MeshCertainty, MeshContext, PairwiseIntersection, Plane,
-    Point3, PredicatePolicy, Real, classify_point, convex_quad, convex_triangle,
-    intersect_polygons,
+    Aabb, Classification, ConvexPolygon, HypermeshError, MeshCertainty, MeshContext,
+    PairwiseIntersection, Plane, Point3, PredicatePolicy, classify_point, convex_quad,
+    convex_triangle, intersect_polygons,
 };
 use libfuzzer_sys::fuzz_target;
-use support::{CONTEXT, value};
+use support::{CONTEXT, p, r, value};
 
-fn r(value: i64) -> Real {
-    Real::from(value)
-}
-
-fn p(x: i64, y: i64, z: i64) -> Point3 {
-    Point3::new(r(x), r(y), r(z))
-}
-
+/// Construct a nonempty xy rectangle and optionally reverse its boundary.
 fn rectangle(context: &MeshContext, bounds: [i64; 4], reverse: bool) -> ConvexPolygon {
     let [x0, x1, y0, y1] = bounds;
     let polygon = convex_quad(
@@ -35,11 +31,13 @@ fn rectangle(context: &MeshContext, bounds: [i64; 4], reverse: bool) -> ConvexPo
     if reverse { polygon.inverted() } else { polygon }
 }
 
+/// Compare the two exact endpoints independently of reported traversal.
 fn unordered_segment_matches(actual: [&Point3; 2], expected: [Point3; 2]) -> bool {
     (actual[0] == &expected[0] && actual[1] == &expected[1])
         || (actual[0] == &expected[1] && actual[1] == &expected[0])
 }
 
+/// Verify the reported dimension, contact coordinates and source index against integer intervals.
 fn assert_rectangle_intersection(
     context: &MeshContext,
     left: &ConvexPolygon,
@@ -47,6 +45,7 @@ fn assert_rectangle_intersection(
     left_bounds: [i64; 4],
     right_bounds: [i64; 4],
 ) {
+    /// Distinct source tag that every nonempty contact must retain.
     const OTHER_POLYGON: usize = 73;
     let outcome = intersect_polygons(context, left, right, OTHER_POLYGON).unwrap();
     assert_eq!(outcome.certainty, MeshCertainty::Certified);
@@ -66,20 +65,23 @@ fn assert_rectangle_intersection(
         }
         PairwiseIntersection::CoplanarSegment(segment) => {
             assert_eq!(segment.other_polygon_idx, OTHER_POLYGON);
+            assert!((x0 == x1 && y0 < y1) || (y0 == y1 && x0 < x1));
             let expected = if x0 == x1 {
                 [p(x0, y0, 0), p(x0, y1, 0)]
             } else {
                 assert_eq!(y0, y1);
                 [p(x0, y0, 0), p(x1, y0, 0)]
             };
-            assert!(unordered_segment_matches([&segment.v0, &segment.v1], expected));
+            assert!(unordered_segment_matches(
+                [&segment.v0, &segment.v1],
+                expected
+            ));
         }
         PairwiseIntersection::CoplanarOverlap(overlap) => {
             assert_eq!(overlap.other_polygon_idx, OTHER_POLYGON);
             assert!(x0 < x1 && y0 < y1);
         }
-        PairwiseIntersection::NonCoplanarPoint(_)
-        | PairwiseIntersection::NonCoplanarSegment(_) => {
+        PairwiseIntersection::NonCoplanarPoint(_) | PairwiseIntersection::NonCoplanarSegment(_) => {
             panic!("coplanar rectangles produced a non-coplanar intersection")
         }
     }
@@ -88,11 +90,8 @@ fn assert_rectangle_intersection(
 fuzz_target!(|data: [u8; 8]| {
     let split_axis = usize::from(data[0] % 3);
     let split_value = i64::from(data[1] % 7) - 3;
-    let query = p(
-        i64::from(data[2] % 9) - 4,
-        i64::from(data[3] % 9) - 4,
-        i64::from(data[4] % 9) - 4,
-    );
+    let [x, y, z] = [data[2], data[3], data[4]].map(|byte| i64::from(byte % 9) - 4);
+    let query = p(x, y, z);
     let triangle = value(convex_triangle(
         &CONTEXT,
         &p(-4, -3, 0),
@@ -137,11 +136,31 @@ fuzz_target!(|data: [u8; 8]| {
 
     let extent = i64::from(data[5] % 4) + 1;
     let bounds = Aabb::new(p(-extent, -extent, -1), p(extent, extent, 1));
-    let _ = bounds.extent(split_axis);
-    let _ = bounds.midpoint(split_axis);
-    let _ = bounds.splitting_plane(split_axis);
-    let _ = value(bounds.longest_axis(&CONTEXT)).unwrap();
-    let _ = value(bounds.contains_point(&CONTEXT, &query)).unwrap();
+    let half_extent = if split_axis == 2 { 1 } else { extent };
+    assert_eq!(bounds.extent(split_axis), r(2 * half_extent));
+    assert_eq!(bounds.midpoint(split_axis), r(0));
+    assert_eq!(
+        bounds.splitting_plane(split_axis),
+        Plane::axis_aligned(split_axis, r(0))
+    );
+    assert_eq!(value(bounds.longest_axis(&CONTEXT)).unwrap(), 0);
+    assert_eq!(
+        value(bounds.contains_point(&CONTEXT, &query)).unwrap(),
+        x.abs() <= extent && y.abs() <= extent && z.abs() <= 1
+    );
+    let cut = bounds.left_half(split_axis, r(split_value));
+    let clipped = clip_polygon_to_aabb(&CONTEXT, &quad, &cut);
+    if split_value < -half_extent {
+        assert_eq!(
+            clipped.unwrap_err(),
+            HypermeshError::InvertedBounds {
+                axis: split_axis,
+                certainty: MeshCertainty::Certified
+            }
+        );
+    } else {
+        assert_eq!(clipped.unwrap().certainty, MeshCertainty::Certified);
+    }
     let left = bounds.left_half(split_axis, r(0));
     let right = bounds.right_half(split_axis, r(0));
     let left_boundary = [&left.max.x, &left.max.y, &left.max.z][split_axis];

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh box query inputs (2026-12-11)
+
+Supply componentwise ordered minima and maxima to polygon hierarchy queries,
+box overlap, polygon clipping, point containment and longest-axis selection.
+Equal coordinates are valid. These operations check the supplied endpoints
+even for empty or disjoint geometry. Constructors and coordinate replacement
+methods still store the supplied values directly.
+
+Handle `HypermeshError::InvertedBounds { axis, certainty }` in exhaustive
+matches. The axis is zero-based and the certainty covers the endpoint
+decisions consumed before rejection. The modeling category is `InvalidInput`.
+An unresolved required ordering gives `PredicateUndecided`. Successful
+queries include the ordering decisions in their certainty receipt.
+
 ## Hypermesh polygon bounds and clipped corners (2026-12-11)
 
 Editing `ConvexPolygon::approx_bounds` no longer changes which polygons

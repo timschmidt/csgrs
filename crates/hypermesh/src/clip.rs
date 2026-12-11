@@ -164,13 +164,15 @@ pub(crate) fn clip_polygon_decision(
 
 /// Clip against the six faces of an ordered, closed box. A polygon on a box
 /// face survives that face’s test. A disjoint polygon has an empty edge cycle.
-/// All required vertex classifications use the supplied policy.
+/// Endpoint order is checked even for an empty polygon. The receipt includes
+/// endpoint comparisons and vertex classifications under the supplied policy.
 pub fn clip_polygon_to_aabb(
     context: &MeshContext,
     poly: &ConvexPolygon,
     aabb: &Aabb,
 ) -> HypermeshResult<MeshOutcome<ConvexPolygon>> {
     let decisions = DecisionContext::new(context);
+    crate::geometry::validate_bounds_order(&decisions, [(&aabb.min, &aabb.max)])?;
     let polygon = clip_polygon_to_aabb_decision(&decisions, poly, aabb)?;
     Ok(decisions.finish(polygon))
 }

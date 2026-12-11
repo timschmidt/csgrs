@@ -6,7 +6,6 @@
 /// Shared proved-zero control and strictly unresolved scalar witness.
 mod uncertainty;
 
-#[cfg(feature = "sdf")]
 use csgrs::errors::ValidationError;
 use csgrs::{
     Real, TriangleMesh,
@@ -120,6 +119,24 @@ fn placement_preserves_exact_box_geometry_and_empty_composition() {
             .unwrap();
         assert!(removed.positions.is_empty() && removed.triangles.is_empty());
     }
+}
+
+/// An inverted native endpoint keeps its axis and receipt through error conversion.
+#[test]
+fn inverted_box_order_retains_its_native_diagnostic() {
+    use hypermesh::{Aabb, HypermeshError, MeshCertainty};
+    let context = csgrs::GeometryContext::STRICT.mesh_context();
+    let box3 = Aabb::new(Point3::new(1.into(), 0.into(), 0.into()), Point3::origin());
+    let error =
+        ValidationError::from(box3.contains_point(&context, &Point3::origin()).unwrap_err());
+    assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
+    assert_eq!(
+        error.source().unwrap().downcast_ref::<HypermeshError>(),
+        Some(&HypermeshError::InvertedBounds {
+            axis: 0,
+            certainty: MeshCertainty::Certified
+        })
+    );
 }
 
 #[test]

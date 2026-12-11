@@ -12,7 +12,7 @@ pub use point::ExactPointBvh;
 use crate::Point3;
 use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult, reserve_more, reserved};
-use crate::geometry::axis_ref;
+use crate::geometry::{axis_ref, validate_bounds_order};
 use crate::polygon::{ApproxBounds, ApproxBoundsRef, ConvexPolygon};
 use crate::predicate::compare_real_decision;
 
@@ -692,6 +692,7 @@ impl ExactBvh {
     }
 
     /// Reports indices whose closed boxes overlap the ordered query bounds.
+    /// Checks query endpoint order even for an empty tree.
     /// Hits arrive in source order after the whole query succeeds. Strict
     /// replay may scan all polygons when the node extrema were qualified.
     pub fn query_bounds<F>(
@@ -704,6 +705,7 @@ impl ExactBvh {
         F: FnMut(usize),
     {
         let decisions = DecisionContext::new(context);
+        validate_bounds_order(&decisions, [(&bounds.min, &bounds.max)])?;
         self.query_bounds_decision(&decisions, bounds, callback)?;
         Ok(decisions.finish(()))
     }
@@ -1284,13 +1286,18 @@ impl ExactBvhQueryHierarchy<'_> {
 
 /// Tests two closed boxes with ordered minima and maxima under the supplied
 /// predicate policy. Touching counts as overlap. An undecided required
-/// comparison returns the predicate error.
+/// comparison returns the predicate error. Both operands are validated before
+/// testing for separation. An inverted interval reports its axis.
 pub fn bounds_overlap(
     context: &MeshContext,
     left: &ApproxBounds,
     right: &ApproxBounds,
 ) -> HypermeshResult<MeshOutcome<bool>> {
     let decisions = DecisionContext::new(context);
+    validate_bounds_order(
+        &decisions,
+        [(&left.min, &left.max), (&right.min, &right.max)],
+    )?;
     let overlaps = bounds_overlap_decision(&decisions, left, right)?;
     Ok(decisions.finish(overlaps))
 }

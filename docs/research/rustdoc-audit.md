@@ -51052,6 +51052,53 @@ extent module, 29 to clipping and 48 to the decision context. The records
 lacking separate descriptions are derived methods. The inventory finds
 1,277 of 3,154 tracked Rust paths without an exact ledger reference.
 
+## Hypermesh caller-supplied closed boxes (2026-12-11)
+
+Reviewed `crates/hypermesh/src/geometry.rs` from homogeneous projection
+through the rational nondegeneracy generator, including the plane and AABB
+methods, coefficient accessors and coordinate compaction. Reviewed the
+public box admission paths in `crates/hypermesh/src/bvh.rs` and
+`crates/hypermesh/src/clip.rs`, the error in `crates/hypermesh/src/error.rs`
+and the modeling conversion in `src/errors.rs`. P6 requires malformed
+operands to remain distinguishable from empty or disjoint geometry. P8 and
+P9 apply to the comparisons that admit a box under the caller's policy.
+
+At `9a88b47eb`, a box with z interval [2, 1] overlapped an enclosing cube
+with a certified true result. An empty hierarchy also returned certified
+success on a query whose z endpoint order strict policy could not decide.
+Both failures reproduced through public entry points. Public overlap, tree
+query, clipping, containment and longest-axis selection now validate endpoint
+order before using a spatial shortcut. A later inversion can settle
+invalidity after an unresolved comparison. The native error records the
+axis and the certainty consumed so far. Internal traversal uses the ordering
+established for its stored extrema.
+
+`crates/hypermesh/tests/polygon_bvh.rs` exercises empty and disjoint
+geometry, inversion in either operand, a later decisive axis, qualified
+rejection, zero-width retry, strict refusal and qualified empty traversal.
+`tests/bounds_failures.rs` checks the modeling category and downcasts its
+source to the original diagnostic. Reviewed
+`crates/hypermesh/fuzz/fuzz_targets/polygon_predicates.rs` and its shared
+integer helpers. Its closed-box oracle now checks signed extent, midpoint,
+splitting plane, tie preference and membership. The rectangle contact oracle
+requires a positive segment length. Replayed 84 inputs covering each axis,
+all seven cut coordinates and four half-width selections.
+
+Native validation passed 227 Hypermesh library tests and 42 integration
+tests across the polygon BVH, Boolean, predicate policy, repeated operation
+and symbolic plane-normal targets. The modeling bounds and storage suites
+passed 17 tests. All 14 polygon BVH tests also passed on wasm32-wasip1 with
+dispatch tracing.
+
+The all-feature private library Rustdoc inventory attributes 57 named items
+to the geometry module. All 51 authored declarations and bindings have
+attached prose. Six derived trait methods inherit their trait contract.
+Private HTML builds covered the library and the separate fuzz binary.
+Focused Clippy passed for the library, polygon BVH and modeling bounds
+tests and fuzz binary. Formatting and both audit-script suites passed.
+The file inventory finds 1,275 of 3,154 tracked Rust paths without an
+exact ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51059,7 +51106,6 @@ when independent denominator ordering or inversion still declines.
 Continue checking source-edge membership when an overlay lies entirely on
 one side of a clip and only touches its support. Trace retained overlapping
 edge correspondences when multiple faces supply coincident supports.
-Trace unordered public box inputs at adapters to the ordered AABB predicate.
 Continue the resource classification audit at arrangement arena identity
 links, non-vector tables and overlay working buffers.
 Check how triangulation errors carry lower-level refinement reasons. Continue

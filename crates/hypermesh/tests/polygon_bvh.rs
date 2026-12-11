@@ -366,3 +366,101 @@ fn split_at_corner_has_two_triangular_cycles() {
         }
     }
 }
+
+/// An inverted final axis must be diagnosed before clipping, pruning or publishing hits.
+#[test]
+fn inverted_query_bounds_are_invalid_even_when_geometry_is_empty_or_disjoint() {
+    use hypermesh::{Aabb, HypermeshError, bvh::bounds_overlap, clip::clip_polygon_to_aabb};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        let expected = HypermeshError::InvertedBounds {
+            axis: 2,
+            certainty: MeshCertainty::Certified,
+        };
+        let outer = cube(-4, 4);
+        let mut raw = cube(0, 1);
+        raw.min.z = 2.into();
+        let box3 = Aabb::new(raw.min.clone(), raw.max.clone());
+        for (left, right) in [(&outer, &raw), (&raw, &outer)] {
+            assert_eq!(bounds_overlap(&context, left, right).unwrap_err(), expected);
+        }
+        for tree in [
+            ExactBvh::default(),
+            ExactBvh::build(&context, &[triangle(3.into())])
+                .unwrap()
+                .value,
+        ] {
+            assert_eq!(
+                tree.query_bounds(&context, &raw, |_| panic!("invalid query published a hit"))
+                    .unwrap_err(),
+                expected
+            );
+        }
+        assert_eq!(
+            box3.contains_point(&context, &outer.max).unwrap_err(),
+            expected
+        );
+        assert_eq!(box3.longest_axis(&context).unwrap_err(), expected);
+        for polygon in [ConvexPolygon::empty(), triangle(3.into())] {
+            assert_eq!(
+                clip_polygon_to_aabb(&context, &polygon, &box3).unwrap_err(),
+                expected
+            );
+        }
+        raw.min.z = raw.max.z.clone();
+        assert!(bounds_overlap(&context, &outer, &raw).unwrap().value);
+        let face = Aabb::new(raw.min.clone(), raw.max.clone());
+        assert!(face.contains_point(&context, &raw.max).unwrap().value);
+        assert_eq!(face.longest_axis(&context).unwrap().value, 0);
+    }
+}
+
+/// A proved inversion in another operand or a later axis resolves input invalidity.
+#[test]
+fn invalid_bounds_supersede_an_undecided_order() {
+    use hypermesh::{HypermeshError, bvh::bounds_overlap};
+    let context = MeshContext::new(PredicatePolicy::STRICT);
+    let mut unresolved = cube(0, 0);
+    unresolved.min.x = terminal_zero(Real::zero());
+    let mut invalid = cube(0, 0);
+    invalid.min.y = 1.into();
+    let expected = HypermeshError::InvertedBounds {
+        axis: 1,
+        certainty: MeshCertainty::Certified,
+    };
+    assert_eq!(
+        bounds_overlap(&context, &unresolved, &invalid).unwrap_err(),
+        expected
+    );
+    unresolved.min.y = 1.into();
+    assert_eq!(
+        bounds_overlap(&context, &unresolved, &cube(3, 4)).unwrap_err(),
+        expected
+    );
+    let approximate = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
+    assert_eq!(
+        bounds_overlap(&approximate, &unresolved, &invalid).unwrap_err(),
+        HypermeshError::InvertedBounds {
+            axis: 1,
+            certainty: MeshCertainty::Approximate512Consumed
+        }
+    );
+}
+
+/// An empty tree still consumes the order decision for a symbolic collapsed interval.
+#[test]
+fn empty_tree_preserves_query_order_certainty() {
+    let mut raw = cube(0, 0);
+    raw.min.z = terminal_zero(Real::zero());
+    let tree = ExactBvh::default();
+    let query =
+        |policy| tree.query_bounds(&MeshContext::new(policy), &raw, |_| panic!("empty tree"));
+    assert!(matches!(
+        query(PredicatePolicy::STRICT),
+        Err(hypermesh::HypermeshError::PredicateUndecided { .. })
+    ));
+    assert_eq!(
+        query(PredicatePolicy::APPROXIMATE_512).unwrap().certainty,
+        MeshCertainty::Approximate512Consumed
+    );
+}

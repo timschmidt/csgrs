@@ -8,11 +8,19 @@ use hyperlattice::{
 
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult};
+/// Sign of an oriented plane expression under the selected policy.
+pub use crate::predicate::Classification;
+/// Classify an affine point relative to an oriented plane.
+pub use crate::predicate::classify_point;
+/// Classify homogeneous coordinates against an oriented plane.
+pub use crate::predicate::classify_projective_point;
+/// Compare scalar values under the mesh policy and return the decision receipt.
+pub use crate::predicate::compare_real;
 pub(crate) use crate::predicate::compare_real_decision;
-pub use crate::predicate::{
-    Classification, classify_point, classify_projective_point, compare_real,
-};
 
+/// Divide xyz by the homogeneous scale. Unit scale shares the coordinates.
+/// An unresolved reciprocal returns a predicate error. Scalar division
+/// failures map to `PointAtInfinity` under the selected policy.
 pub(crate) fn affine_projective_point_decision(
     decisions: &DecisionContext,
     point: &HomogeneousPoint3,
@@ -49,7 +57,7 @@ pub struct Plane {
 }
 
 impl Plane {
-    /// Constructs a plane from exact coefficients.
+    /// Stores the oriented coefficients as supplied, including a zero normal.
     pub const fn new(normal: Point3, offset: Real) -> Self {
         Self { normal, offset }
     }
@@ -126,7 +134,8 @@ impl Plane {
     /// For `n · x + d = 0`, reflection is
     /// `x' = x - 2 (n · x + d) n / (n · n)`. Keeping this operation beside
     /// Hypermesh's native plane prevents modeling layers from introducing a
-    /// second plane carrier solely to mirror triangle geometry.
+    /// second plane carrier solely to mirror triangle geometry. A refused reciprocal
+    /// gives `DegeneratePointSet`, and an undecided sign gives a predicate error.
     pub fn reflection_matrix(
         &self,
         context: &MeshContext,
@@ -136,6 +145,7 @@ impl Plane {
         Ok(decisions.finish(matrix))
     }
 
+    /// Assemble the affine reflection using a policy-decided reciprocal squared norm.
     pub(crate) fn reflection_matrix_decision(
         &self,
         decisions: &DecisionContext,
@@ -170,7 +180,7 @@ impl Plane {
         ]))
     }
 
-    /// Constructs the oriented plane through three affine points.
+    /// Uses the cross product in input order. Collinear points yield a zero normal.
     pub fn from_points(p0: &Point3, p1: &Point3, p2: &Point3) -> Self {
         if let [
             Some(x0),
@@ -250,9 +260,9 @@ impl Plane {
     /// configured exact predicate policy.
     ///
     /// This is the allocation-reduced validation counterpart of
-    /// `Plane::from_points(...).is_valid()`: it evaluates cross-product
-    /// components only until one is not structurally zero and does not build
-    /// the unused plane offset.
+    /// `Plane::from_points(...).is_valid()`: it classifies triangle
+    /// degeneracy through Hyperlimit without constructing a plane offset.
+    /// Unresolved degeneracy returns a predicate error.
     #[inline]
     pub fn points_are_nondegenerate(
         context: &MeshContext,
@@ -282,6 +292,8 @@ impl Plane {
             .map(|degeneracy| matches!(degeneracy, hyperlimit::TriangleDegeneracy::NonDegenerate))
     }
 
+    /// For three points known to lie on this plane, use a rational projection
+    /// along a nonzero normal component or classify the original 3D triangle.
     pub(crate) fn points_are_collinear_on_support(
         &self,
         decisions: &DecisionContext,
@@ -346,8 +358,8 @@ impl Plane {
         )
     }
 
-    /// Returns true when the configured exact predicate policy certifies a
-    /// non-zero normal component.
+    /// Returns true when the policy finds a nonzero component. A later
+    /// nonzero component can settle validity after an unresolved one.
     pub fn is_valid(&self, context: &MeshContext) -> HypermeshResult<MeshOutcome<bool>> {
         let decisions = DecisionContext::new(context);
         let valid = self.decide_is_valid(&decisions)?;
@@ -386,7 +398,9 @@ impl Plane {
         ProjectivePlane3::new(self.normal.clone(), self.offset.clone())
     }
 
-    /// Returns `(axis, value)` for planes of form `normal[axis] * x + d = 0`.
+    /// Recognizes a coordinate plane when both other components are structurally
+    /// zero and the split coordinate can be constructed. `None` includes a
+    /// candidate whose remaining coefficient could not be decided.
     pub fn axis_split_value(
         &self,
         context: &MeshContext,
@@ -396,6 +410,7 @@ impl Plane {
         Ok(decisions.finish(split))
     }
 
+    /// Probe each candidate axis and carry any consumed decision into the caller.
     pub(crate) fn axis_split_value_decision(
         &self,
         decisions: &DecisionContext,
@@ -422,16 +437,19 @@ impl Plane {
 }
 
 impl Plane3Coefficients for Plane {
+    /// Borrow the three oriented coefficients for a Hyperlattice predicate.
     fn normal(&self) -> &Point3 {
         &self.normal
     }
 
+    /// Borrow the constant term in the same scale as the normal.
     fn offset(&self) -> &Real {
         &self.offset
     }
 }
 
-/// Hyperreal axis-aligned bounding box.
+/// Endpoints of a closed axis-aligned box. Equal endpoints on an axis are valid.
+/// Policy-bearing operations check the current endpoints before using the box.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Aabb {
     /// Minimum coordinate.
@@ -441,23 +459,28 @@ pub struct Aabb {
 }
 
 impl Aabb {
-    /// Constructs an AABB from exact endpoints.
+    /// Stores the supplied endpoints in order without comparing them.
     pub const fn new(min: Point3, max: Point3) -> Self {
         Self { min, max }
     }
 
-    /// Returns the extent along one axis.
+    /// Returns the signed difference between upper and lower coordinates.
+    /// Panics for an axis outside 0..3.
     pub fn extent(&self, axis: usize) -> Real {
         axis_ref(&self.max, axis) - axis_ref(&self.min, axis)
     }
 
-    /// Returns the longest axis when exact comparisons can certify an order.
+    /// Selects the largest extent, preferring x, then y, then z on ties.
+    /// Endpoint and extent comparisons contribute to the returned certainty.
+    /// Inverted bounds or an unresolved required comparison return an error.
     pub fn longest_axis(&self, context: &MeshContext) -> HypermeshResult<MeshOutcome<usize>> {
         let decisions = DecisionContext::new(context);
+        validate_bounds_order(&decisions, [(&self.min, &self.max)])?;
         let axis = self.longest_axis_decision(&decisions)?;
         Ok(decisions.finish(axis))
     }
 
+    /// Compare extents of an admitted box within the enclosing receipt.
     pub(crate) fn longest_axis_decision(
         &self,
         decisions: &DecisionContext,
@@ -476,28 +499,31 @@ impl Aabb {
         }
     }
 
-    /// Returns the midpoint along one axis.
+    /// Averages the two coordinates on the given axis. Panics for an axis outside 0..3.
     pub fn midpoint(&self, axis: usize) -> Real {
         ((axis_ref(&self.min, axis) + axis_ref(&self.max, axis)) / Real::from(2))
             .expect("division by literal two is always valid")
     }
 
-    /// Creates a splitting plane at the midpoint of the selected axis.
+    /// Constructs a positive-axis plane at the midpoint. Panics for an axis outside 0..3.
     pub fn splitting_plane(&self, axis: usize) -> Plane {
         Plane::axis_aligned(axis, self.midpoint(axis))
     }
 
-    /// Returns true when `point` lies inside the closed AABB.
+    /// Includes points on the boundary. Checks endpoint order before testing
+    /// membership, including when an earlier axis alone would exclude the point.
     pub fn contains_point(
         &self,
         context: &MeshContext,
         point: &Point3,
     ) -> HypermeshResult<MeshOutcome<bool>> {
         let decisions = DecisionContext::new(context);
+        validate_bounds_order(&decisions, [(&self.min, &self.max)])?;
         let contains = self.contains_point_decision(&decisions, point)?;
         Ok(decisions.finish(contains))
     }
 
+    /// Test lower and upper bounds on each axis of an admitted box.
     pub(crate) fn contains_point_decision(
         &self,
         decisions: &DecisionContext,
@@ -519,14 +545,16 @@ impl Aabb {
         Ok(true)
     }
 
-    /// Returns the left half, with `max[axis]` clamped to `value`.
+    /// Replaces the upper coordinate with `value`. A sub-box requires a
+    /// value in the original closed interval. Panics for an axis outside 0..3.
     pub fn left_half(&self, axis: usize, value: Real) -> Self {
         let mut max = self.max.clone();
         *axis_mut(&mut max, axis) = value;
         Self::new(self.min.clone(), max)
     }
 
-    /// Returns the right half, with `min[axis]` clamped to `value`.
+    /// Replaces the lower coordinate with `value`. A sub-box requires a
+    /// value in the original closed interval. Panics for an axis outside 0..3.
     pub fn right_half(&self, axis: usize, value: Real) -> Self {
         let mut min = self.min.clone();
         *axis_mut(&mut min, axis) = value;
@@ -534,6 +562,33 @@ impl Aabb {
     }
 }
 
+/// Validate caller-owned endpoints once before any spatial shortcut. An inversion
+/// on any axis settles invalidity even after an earlier undecided comparison.
+/// A successful receipt covers each box, including zero-width intervals.
+pub(crate) fn validate_bounds_order<'a>(
+    decisions: &DecisionContext,
+    bounds: impl IntoIterator<Item = (&'a Point3, &'a Point3)>,
+) -> HypermeshResult<()> {
+    let mut unresolved = None;
+    for (min, max) in bounds {
+        for axis in 0..3 {
+            match compare_real_decision(decisions, axis_ref(min, axis), axis_ref(max, axis)) {
+                Ok(Ordering::Greater) => {
+                    return Err(HypermeshError::InvertedBounds {
+                        axis,
+                        certainty: decisions.certainty(),
+                    });
+                }
+                Ok(_) => {}
+                Err(error @ HypermeshError::PredicateUndecided { .. }) => unresolved = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    unresolved.map_or(Ok(()), Err)
+}
+
+/// Borrow an xyz coordinate by its zero-based index. Panics outside 0..3.
 pub(crate) fn axis_ref(point: &Point3, axis: usize) -> &Real {
     match axis {
         0 => &point.x,
@@ -543,6 +598,7 @@ pub(crate) fn axis_ref(point: &Point3, axis: usize) -> &Real {
     }
 }
 
+/// Borrow the selected xyz coordinate for replacement. Panics outside 0..3.
 pub(crate) fn axis_mut(point: &mut Point3, axis: usize) -> &mut Real {
     match axis {
         0 => &mut point.x,
@@ -613,6 +669,7 @@ pub(crate) fn compact_derived_coordinates(point: &mut Point3, start: &Point3, en
     }
 }
 
+/// Form the Euclidean inner product as a three-term signed product sum.
 pub(crate) fn dot_point(left: &Point3, right: &Point3) -> Real {
     Real::signed_product_sum(
         [true, true, true],
@@ -624,10 +681,12 @@ pub(crate) fn dot_point(left: &Point3, right: &Point3) -> Real {
     )
 }
 
+/// Subtract corresponding xyz coordinates to construct the displacement.
 pub(crate) fn sub_points(left: &Point3, right: &Point3) -> [Real; 3] {
     [&left.x - &right.x, &left.y - &right.y, &left.z - &right.z]
 }
 
+/// Construct the oriented cross product from three differences of products.
 pub(crate) fn cross_arrays(left: &[Real; 3], right: &[Real; 3]) -> Point3 {
     Point3::new(
         Real::diff_of_products(&left[1], &right[2], &left[2], &right[1]),
@@ -637,10 +696,12 @@ pub(crate) fn cross_arrays(left: &[Real; 3], right: &[Real; 3]) -> Point3 {
 }
 
 #[cfg(test)]
+/// Plane construction, coordinate compaction and predicate equivalence controls.
 mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Compare the old structural-zero rule on the rational generator domain.
     fn previous_points_are_nondegenerate(p0: &Point3, p1: &Point3, p2: &Point3) -> bool {
         let u = sub_points(p1, p0);
         let v = sub_points(p2, p0);
@@ -652,6 +713,7 @@ mod tests {
     }
 
     #[test]
+    /// Check graph size and exact equality while preserving shared or unrecognized coordinates.
     fn derived_coordinates_take_their_smaller_exact_normal_form() {
         let root = Real::from(3).sqrt().unwrap();
         // (1 + sqrt 3)(2 + sqrt 3)...(6 + sqrt 3), built factor by factor:
@@ -686,6 +748,7 @@ mod tests {
     }
 
     #[test]
+    /// Recover y = 3 from a normal scaled by two.
     fn axis_split_value_handles_non_unit_normal_exactly() {
         let plane =
             Plane::from_coefficients(Real::from(0), Real::from(2), Real::from(0), Real::from(-6));
@@ -699,6 +762,7 @@ mod tests {
     }
 
     #[test]
+    /// Compare direct and materialized tests on a triangle and a collinear triple.
     fn point_nondegeneracy_matches_materialized_plane_validation() {
         let point = |x, y, z| Point3::new(Real::from(x), Real::from(y), Real::from(z));
         let cases = [
@@ -723,6 +787,7 @@ mod tests {
     }
 
     #[test]
+    /// Check positive scale removal and certified incidence for axial and oblique triples.
     fn wide_dyadic_plane_uses_primitive_normal_before_offset_construction() {
         let denominator = Rational::new(2)
             .powi(2048_i64.into())
@@ -769,6 +834,7 @@ mod tests {
 
     proptest! {
         #[test]
+        /// Compare generated finite rational triples with the original cross-product rule.
         fn optimized_point_nondegeneracy_matches_previous_exact_rational_path(
             coordinates in proptest::array::uniform9((-50_i32..=50, 1_u32..=11))
         ) {

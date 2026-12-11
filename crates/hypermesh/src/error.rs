@@ -90,6 +90,13 @@ pub enum HypermeshError {
     },
     /// A mesh operation needs at least one point.
     EmptyInput,
+    /// The selected policy classified a lower box endpoint above its upper endpoint.
+    InvertedBounds {
+        /// Coordinate index, with x, y and z numbered from zero.
+        axis: usize,
+        /// Weakest decision consumed while validating endpoints up to this axis.
+        certainty: crate::MeshCertainty,
+    },
     /// A query supplied a point slice different from the one used to build an
     /// acceleration structure.
     PointCountMismatch {
@@ -247,6 +254,10 @@ impl fmt::Display for HypermeshError {
             } => write!(
                 f,
                 "vertex index {index} is out of bounds for {vertex_count} vertices"
+            ),
+            Self::InvertedBounds { axis, certainty } => write!(
+                f,
+                "box minimum exceeds maximum on axis {axis} ({certainty:?})"
             ),
             Self::EmptyInput => f.write_str("input mesh set is empty"),
             Self::PointCountMismatch { expected, actual } => write!(
