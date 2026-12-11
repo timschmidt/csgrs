@@ -40,13 +40,16 @@ pub struct ProcessStateRecord {
 /// Side tables for compact voxel payload references.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VoxelSideTables {
+    /// Material metadata keyed by the handle carried in a cell.
     materials: BTreeMap<MaterialRegionId, MaterialRegionRecord>,
+    /// Sample metadata including any bounds supplied by the producer.
     field_samples: BTreeMap<FieldSampleId, FieldSampleRecord>,
+    /// Process labels indexed independently of material and sample handles.
     process_states: BTreeMap<ProcessStateId, ProcessStateRecord>,
 }
 
 impl VoxelSideTables {
-    /// Inserts a material-region record.
+    /// Store the material-region record, returning the previous value for this ID.
     pub fn insert_material(
         &mut self,
         id: MaterialRegionId,
@@ -60,7 +63,7 @@ impl VoxelSideTables {
         self.materials.get(&id)
     }
 
-    /// Inserts a field-sample record.
+    /// Store the field-sample record, returning the previous value for this ID.
     pub fn insert_field_sample(
         &mut self,
         id: FieldSampleId,
@@ -74,7 +77,7 @@ impl VoxelSideTables {
         self.field_samples.get(&id)
     }
 
-    /// Inserts a process-state record.
+    /// Store the process-state record, returning the previous value for this ID.
     pub fn insert_process_state(
         &mut self,
         id: ProcessStateId,

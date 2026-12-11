@@ -29,7 +29,7 @@ impl MaterialRegionQuery {
         !self.referenced.is_empty()
     }
 
-    /// Returns whether every referenced material region has side-table metadata.
+    /// Returns whether the reference set is nonempty and every region has side-table metadata.
     pub fn is_fully_resolved(&self) -> bool {
         self.has_references() && self.missing_records.is_empty()
     }
@@ -72,11 +72,12 @@ pub struct MaterialDisplayColor {
 /// Material display palette for preview/export adapters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MaterialDisplayPalette {
+    /// Preview colors keyed by material handle independently of the physical metadata.
     colors: BTreeMap<MaterialRegionId, MaterialDisplayColor>,
 }
 
 impl MaterialDisplayPalette {
-    /// Inserts a display color for a material region.
+    /// Store the display color and return any previous color for the same region.
     pub fn insert(
         &mut self,
         id: MaterialRegionId,

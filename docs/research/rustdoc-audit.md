@@ -48379,6 +48379,65 @@ tests. The existing ignored test for a query axis absent from a retained
 root's base remains an open field-joining case. The owner's waiver covers
 the full workflow matrix.
 
+### Hypervoxel address capacity, payload qualification and field intake
+
+Reviewed the following authored sources and traced their callers through the
+sparse map, chunk replay, octree and field adapter.
+
+- `crates/hypervoxel/src/address.rs` and `crates/hypervoxel/src/chunk.rs`
+  encode depth-specific integer keys. Reproduced a one-slot root page reported
+  as 2⁶³ slots and a 256-octant path reported as depth zero. A shape validated
+  at construction now bounds the shift. Each distinct page contributes
+  8^min(depth, shape exponent) slots. Summing every level through 21 fits in
+  u64. The raw-address entry points for page summaries and path emission
+  reject malformed coordinates. The chunk split tests bit reconstruction.
+- `crates/hypervoxel/src/storage.rs` and `crates/hypervoxel/src/batch.rs`
+  index cells at their own depth. An absent key reads as empty. An empty
+  occupancy edit erases that key. Batch edits validate addresses before
+  applying any replacements in insertion order.
+- `crates/hypervoxel/src/cell.rs` and `crates/hypervoxel/src/continuous.rs`
+  distinguish compatible tags from producer certification. Reproduced exact
+  intake silently accepting an empty-tagged material row and losing its payload.
+  Exact intake checks both tags, complete unique finest-depth coverage and
+  address validity. The cell report also detects a lossy occupancy carried
+  inside a payload.
+- `crates/hypervoxel/src/side_table.rs`, `crates/hypervoxel/src/material.rs`
+  and `crates/hypervoxel/src/legacy.rs` separate compact handles, optional
+  metadata and preview colors. A nonempty palette can resolve every display
+  color even when physical metadata is absent.
+- `crates/hypervoxel/src/differential.rs` compares raw stored cells, including
+  their qualifications. `crates/hypervoxel/src/chunk_diff.rs` additionally
+  requires compatible page shape and qualified replay for a positive match.
+  Both require a nonempty comparison. `crates/hypervoxel/src/path.rs`
+  samples integer segments with displacement ties rounded away from zero.
+  For axis rays, the boundary wins a tie with the step limit.
+- `crates/hypervoxel/tests/grid_semantics.rs`,
+  `crates/hypervoxel/tests/antagonistic_inputs.rs` and
+  `crates/hypervoxel/tests/continuous_field_materialization.rs` exercise
+  depth limits, rational cell bounds, storage replay and exact cover
+  admission. Verified the four generated property-test functions in the
+  expanded native harnesses. Fixed-input runs exercised address replay in
+  `crates/hypervoxel/fuzz/fuzz_targets/grid_address.rs` and the open and
+  closed cube cases in
+  `crates/hypervoxel/fuzz/fuzz_targets/triangle_solid_voxelization.rs`.
+
+All-feature private HTML and JSON documentation built. For the twelve
+library sources above, 245 named declarations and one authored trait member
+have attached prose. The 132 derived trait members lack locally attached
+prose. The Hypervoxel suite passed 124 native tests including its doctest.
+On WASI Preview 1, 27 address and field-intake tests passed, including reading
+the root and a fine cell from pages with 2⁶³ + 1 combined slots. The two
+Hypersdf voxel adapter suites passed 22 tests. Library/test Clippy passed
+with warnings denied. The crate and fuzz manifests passed formatting.
+The fuzz executables ran three fixed inputs without sanitizer instrumentation.
+All 18 audit-tool tests passed. The inventory lists 1,527 of 3,058 Rust
+files without an exact ledger reference after this review.
+
+Follow up on raw occupancy and payload disagreements in the sparse and SVO
+aggregate constructors. The outer occupancy still drives several counts in
+those paths. Also trace empty-tagged payloads through permissive storage and
+octree expansion. This batch covers the stricter continuous-field entry point.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

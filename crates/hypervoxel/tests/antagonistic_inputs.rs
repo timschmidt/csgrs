@@ -1,3 +1,5 @@
+//! Address limits, rational box boundaries and generated layout round trips.
+
 use hyperreal::{Rational, Real};
 use hypervoxel::{
     ExactBox, GridFrame, HypervoxelError, LengthUnit, MaterialRegionId, OccupancyState,
@@ -5,10 +7,12 @@ use hypervoxel::{
 };
 use proptest::prelude::*;
 
+/// Construct a fixture coordinate without binary floating-point rounding.
 fn real_fraction(n: i64, d: u64) -> Real {
     Rational::fraction(n, d).unwrap().into()
 }
 
+/// Reject a frame one level beyond the 63-bit Morton address limit.
 #[test]
 fn rejects_depths_that_would_overflow_octree_address_arithmetic() {
     let err = GridFrame::new(
@@ -28,6 +32,7 @@ fn rejects_depths_that_would_overflow_octree_address_arithmetic() {
     );
 }
 
+/// Reject coordinates beyond the last cell on an axis.
 #[test]
 fn rejects_addresses_outside_their_depth_cube() {
     assert!(VoxelAddress::new(3, [7, 7, 7]).is_ok());
@@ -37,6 +42,7 @@ fn rejects_addresses_outside_their_depth_cube() {
     );
 }
 
+/// Translate and scale the cell with exact rational arithmetic.
 #[test]
 fn exact_bounds_survive_large_negative_origin_and_prime_denominator_pitch() {
     let frame = GridFrame::new(
@@ -60,6 +66,7 @@ fn exact_bounds_survive_large_negative_origin_and_prime_denominator_pitch() {
     assert_eq!(bounds.max[2], real_fraction(5 * 97 + 62 * 3, 97));
 }
 
+/// Check that cells adjoining an aligned box do not add occupied volume.
 #[test]
 fn integer_aligned_exact_box_uses_half_open_cell_volume() {
     let frame = GridFrame::unit(2).unwrap();
@@ -99,6 +106,7 @@ fn integer_aligned_exact_box_uses_half_open_cell_volume() {
     assert_eq!(grid.get(inside).unwrap().occupancy, OccupancyState::Filled);
 }
 
+/// Retain partially covered cells at a fractional box face.
 #[test]
 fn fractional_exact_box_keeps_conservative_boundary_cells() {
     let frame = GridFrame::unit(2).unwrap();
@@ -132,6 +140,7 @@ fn fractional_exact_box_keeps_conservative_boundary_cells() {
 }
 
 proptest! {
+    /// Deinterleave each generated Morton key at its original depth.
     #[test]
     fn generated_addresses_round_trip_through_morton_codes(
         depth in 0_u8..=21,
@@ -147,6 +156,7 @@ proptest! {
         );
     }
 
+    /// Recover the original address from its parent and low coordinate bits.
     #[test]
     fn generated_addresses_round_trip_through_parent_child(depth in 1_u8..10, x in 0_u64..1024, y in 0_u64..1024, z in 0_u64..1024) {
         let cells = 1_u64 << depth;
@@ -161,6 +171,7 @@ proptest! {
         prop_assert_eq!(parent.child(child_index).unwrap(), address);
     }
 
+    /// Verify unit finest-cell extent across generated positions and levels.
     #[test]
     fn generated_exact_bounds_have_positive_unit_extent(depth in 0_u8..8, x in 0_u64..512, y in 0_u64..512, z in 0_u64..512) {
         let frame = GridFrame::unit(depth).unwrap();

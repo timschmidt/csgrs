@@ -41,7 +41,7 @@ pub struct ChunkPagedSparseGridDiffReport {
     pub only_right: Vec<VoxelAddress>,
     /// Addresses present in both grids but carrying different cells.
     pub differing_cells: Vec<VoxelAddress>,
-    /// Total semantic or structural mismatch count.
+    /// Count unmatched addresses and differing cells, plus one each for unequal frames and shapes.
     pub mismatch_count: usize,
     /// Whether the page-level audit itself can be consumed as exact evidence.
     pub exact_page_diff_ready: bool,
@@ -50,7 +50,7 @@ pub struct ChunkPagedSparseGridDiffReport {
 }
 
 impl ChunkPagedSparseGridDiffReport {
-    /// Returns whether the compared paged grids are semantically identical.
+    /// Require a nonempty match with compatible frame and shape and exact address and payload replay.
     pub fn is_equal(&self) -> bool {
         self.semantic_equivalence_ready
     }

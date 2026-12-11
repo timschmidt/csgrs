@@ -1,13 +1,17 @@
+//! Complete finest-level covers and rejection of incompatible field evidence.
+
 use hypervoxel::{
     ContinuousFieldVoxelBatch, ContinuousFieldVoxelCell, GridFrame, HypervoxelError,
     MaterialRegionId, VoxelAddress, VoxelCell, continuous_field_address,
 };
 use proptest::prelude::*;
 
+/// Build a unit-pitch cube at the requested test depth.
 fn frame(depth: u8) -> GridFrame {
     GridFrame::unit(depth).unwrap()
 }
 
+/// Enumerate every finest-level address exactly once with material seven.
 fn full_rows(frame: &GridFrame) -> Vec<ContinuousFieldVoxelCell> {
     let cells_per_axis = frame.cells_per_axis();
     let mut rows = Vec::new();
@@ -24,10 +28,12 @@ fn full_rows(frame: &GridFrame) -> Vec<ContinuousFieldVoxelCell> {
     rows
 }
 
+/// Pair fixture rows with their destination frame without prevalidating them.
 fn batch(frame: GridFrame, cells: Vec<ContinuousFieldVoxelCell>) -> ContinuousFieldVoxelBatch {
     ContinuousFieldVoxelBatch { frame, cells }
 }
 
+/// A depth-two material cube retains all 64 explicitly supplied cells.
 #[test]
 fn exact_continuous_field_rows_materialize_a_complete_cover() {
     let frame = frame(2);
@@ -39,6 +45,7 @@ fn exact_continuous_field_rows_materialize_a_complete_cover() {
     assert_eq!(grid.len(), 64);
 }
 
+/// Distinguish repeated addresses, missing rows and qualified evidence.
 #[test]
 fn strict_materialization_rejects_duplicate_incomplete_unknown_and_lossy_rows() {
     let frame = frame(1);
@@ -79,6 +86,7 @@ fn strict_materialization_rejects_duplicate_incomplete_unknown_and_lossy_rows() 
     );
 }
 
+/// A parent row cannot replace a missing finest-depth classification.
 #[test]
 fn strict_materialization_rejects_parent_depth_rows() {
     let frame = frame(2);
@@ -97,6 +105,7 @@ fn strict_materialization_rejects_parent_depth_rows() {
 }
 
 proptest! {
+    /// Perturb a dense cover by deletion, duplication and unknown evidence independently.
     #[test]
     fn generated_strict_materialization_requires_full_unique_exact_finest_cover(
         depth in 1_u8..4,
@@ -120,6 +129,44 @@ proptest! {
         prop_assert_eq!(
             batch(frame, rows).materialize_exact_sparse_grid().is_ok(),
             should_admit
+        );
+    }
+}
+
+/// A complete one-cell cover must retain both the occupancy and its qualification.
+#[test]
+fn strict_intake_checks_the_payload_before_sparse_empty_elision() {
+    use hypervoxel::{OccupancyState, VoxelPayload};
+
+    for (occupancy, payload, expected_reason) in [
+        (
+            OccupancyState::Empty,
+            VoxelPayload::MaterialRegion(MaterialRegionId(7)),
+            "supplied cell payload disagrees with its occupancy",
+        ),
+        (
+            OccupancyState::Filled,
+            VoxelPayload::Occupancy(OccupancyState::Unknown),
+            "supplied cell contains unknown or lossy evidence",
+        ),
+        (
+            OccupancyState::Filled,
+            VoxelPayload::Occupancy(OccupancyState::LossyAdapterValue),
+            "supplied cell contains unknown or lossy evidence",
+        ),
+        (
+            OccupancyState::Boundary,
+            VoxelPayload::LossyAdapterValue(99),
+            "supplied cell contains unknown or lossy evidence",
+        ),
+    ] {
+        let row =
+            ContinuousFieldVoxelCell::new(VoxelAddress::root(), VoxelCell { occupancy, payload });
+        assert_eq!(
+            batch(frame(0), vec![row]).materialize_exact_sparse_grid(),
+            Err(HypervoxelError::InvalidContinuousFieldMaterialization {
+                reason: expected_reason
+            })
         );
     }
 }

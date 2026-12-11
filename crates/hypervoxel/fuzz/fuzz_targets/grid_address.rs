@@ -7,10 +7,9 @@ use hyperreal::Real;
 use hypervoxel::{
     ChunkPagedSparseGrid, ChunkShape, ContinuousFieldVoxelBatch, ContinuousFieldVoxelCell,
     ExactBox, GridFrame, MaterialRegionId, SparseVoxelGrid, SvoVoxelGrid, VoxelAddress, VoxelCell,
-    VoxelEditBatch, VoxelizationPolicy,
-    continuous_field_address, exact_voxel_surface_triangle_mesh_from_faces,
-    extract_chunk_paged_exposed_faces, extract_exposed_faces, greedy_face_patches,
-    lossy_quad_mesh_from_faces, voxelize_exact_box,
+    VoxelEditBatch, VoxelizationPolicy, continuous_field_address,
+    exact_voxel_surface_triangle_mesh_from_faces, extract_chunk_paged_exposed_faces,
+    extract_exposed_faces, greedy_face_patches, lossy_quad_mesh_from_faces, voxelize_exact_box,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -26,7 +25,7 @@ fuzz_target!(|data: (u8, u64, u64, u64)| {
         address
     );
     assert_eq!(
-        VoxelAddress::from_child_path(&address.child_path()).unwrap(),
+        VoxelAddress::from_child_path(&address.child_path().unwrap()).unwrap(),
         address
     );
     let bounds = address.bounds(&frame).unwrap();

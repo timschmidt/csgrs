@@ -6,15 +6,24 @@
 
 /// Compact material-region handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct MaterialRegionId(pub u32);
+pub struct MaterialRegionId(
+    /// Key used to look up the material record in the owning side table.
+    pub u32,
+);
 
 /// Compact field-sample handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FieldSampleId(pub u32);
+pub struct FieldSampleId(
+    /// Key used to look up the field sample record in the owning side table.
+    pub u32,
+);
 
 /// Compact process-state handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ProcessStateId(pub u32);
+pub struct ProcessStateId(
+    /// Key used to look up the process state record in the owning side table.
+    pub u32,
+);
 
 /// Conservative occupancy state for a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -37,15 +46,30 @@ pub enum OccupancyState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum VoxelPayload {
     /// Pure occupancy state.
-    Occupancy(OccupancyState),
+    Occupancy(
+        /// Classification repeated alongside the outer cell tag.
+        OccupancyState,
+    ),
     /// Material-region reference.
-    MaterialRegion(MaterialRegionId),
+    MaterialRegion(
+        /// Key for material metadata shared by cells.
+        MaterialRegionId,
+    ),
     /// Field-sample reference.
-    FieldSample(FieldSampleId),
+    FieldSample(
+        /// Key for externally supplied field sample metadata.
+        FieldSampleId,
+    ),
     /// Process-state reference.
-    ProcessState(ProcessStateId),
+    ProcessState(
+        /// Key for the process record associated with this cell.
+        ProcessStateId,
+    ),
     /// Lossy adapter value carried for preview or compatibility only.
-    LossyAdapterValue(u32),
+    LossyAdapterValue(
+        /// Opaque adapter code retained for preview or interchange.
+        u32,
+    ),
 }
 
 /// Cell payload plus occupancy classification.
@@ -112,7 +136,8 @@ impl VoxelCell {
         }
     }
 
-    /// Creates a boundary cell.
+    /// Keeps the supplied payload verbatim. Use [`Self::report`] to check
+    /// its compatibility with a boundary classification.
     pub fn boundary(payload: VoxelPayload) -> Self {
         Self {
             occupancy: OccupancyState::Boundary,
@@ -136,7 +161,8 @@ impl VoxelCell {
         }
     }
 
-    /// Reports whether this cell's payload and occupancy are exact-ready.
+    /// Checks the two tags for compatibility and records uncertainty carried by
+    /// either. Resolving an ID or certifying source geometry requires its owner.
     pub fn report(&self) -> VoxelCellReport {
         let payload_matches_occupancy = matches!(
             (self.occupancy, self.payload),
@@ -175,7 +201,11 @@ impl VoxelCell {
                 VoxelPayload::Occupancy(OccupancyState::Unknown)
             );
         let has_lossy = self.occupancy == OccupancyState::LossyAdapterValue
-            || matches!(self.payload, VoxelPayload::LossyAdapterValue(_));
+            || matches!(
+                self.payload,
+                VoxelPayload::LossyAdapterValue(_)
+                    | VoxelPayload::Occupancy(OccupancyState::LossyAdapterValue)
+            );
         VoxelCellReport {
             occupancy: self.occupancy,
             payload_matches_occupancy,
@@ -187,6 +217,7 @@ impl VoxelCell {
 }
 
 impl Default for VoxelCell {
+    /// Use the canonical empty cell returned for absent sparse entries.
     fn default() -> Self {
         Self::empty()
     }

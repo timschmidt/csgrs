@@ -32,13 +32,15 @@ impl SparseVoxelGrid {
         &self.frame
     }
 
-    /// Returns a cell, defaulting to exact empty when absent.
+    /// Look up the exact address key. Absent entries return empty even if an
+    /// ancestor at another depth has an explicit value.
     pub fn get(&self, address: VoxelAddress) -> HypervoxelResult<VoxelCell> {
         address.validate_in_frame(&self.frame)?;
         Ok(*self.cells.get(&address).unwrap_or(&VoxelCell::empty()))
     }
 
-    /// Sets a cell after validating the address belongs to the frame.
+    /// Validate the address, then replace its value. Empty occupancy removes
+    /// the key regardless of payload. Other cells are retained verbatim.
     pub fn set(&mut self, address: VoxelAddress, cell: VoxelCell) -> HypervoxelResult<()> {
         address.validate_in_frame(&self.frame)?;
         if cell.occupancy == OccupancyState::Empty {

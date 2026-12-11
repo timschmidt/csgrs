@@ -31,7 +31,7 @@ pub struct SparseGridDiffReport {
     pub only_right: Vec<VoxelAddress>,
     /// Addresses present in both grids but carrying different cells.
     pub differing_cells: Vec<VoxelAddress>,
-    /// Total number of address or payload mismatches.
+    /// Count each unmatched address or differing cell once and add one for unequal frames.
     pub mismatch_count: usize,
     /// Whether the two grids are non-vacuously semantically identical.
     ///
@@ -42,7 +42,7 @@ pub struct SparseGridDiffReport {
 }
 
 impl SparseGridDiffReport {
-    /// Returns whether the compared grids are semantically identical.
+    /// Require equal frames and identical nonempty maps, including any unknown or lossy tags.
     pub fn is_equal(&self) -> bool {
         self.semantic_equivalence_ready
     }

@@ -142,6 +142,9 @@ pub fn sweep_address_segment(
 
 /// Traces an axis-aligned address-space ray until boundary or step limit.
 ///
+/// An invalid axis or direction returns [`HypervoxelError::AddressOverflow`].
+/// Reaching the boundary on the last allowed step records a boundary stop.
+///
 /// This is an integer-grid query helper, not continuous ray casting. Exact
 /// shape/ray predicates belong in the geometry crates; this function provides
 /// deterministic voxel-address traces for process fixtures and broad-phase
@@ -195,7 +198,7 @@ pub fn trace_address_ray(ray: AddressRay) -> HypervoxelResult<AddressRayTrace> {
 }
 
 /// Round the signed displacement at `step / steps` and add it to the starting coordinate.
-/// The caller supplies a positive step count. Products and output conversion are checked.
+/// Halfway displacements round away from zero. The caller supplies a positive step count. Products and output conversion are checked.
 fn rounded_step(start: u64, delta: i128, step: u64, steps: u64) -> HypervoxelResult<u64> {
     let numerator = delta
         .checked_mul(step as i128)

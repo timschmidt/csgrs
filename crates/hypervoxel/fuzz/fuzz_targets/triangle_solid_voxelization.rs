@@ -1,20 +1,24 @@
+//! Build a triangulated axis-aligned cube on a depth-two through depth-four grid.
+//! Exercise open-solid refusal and compare five closed-solid voxelizers on the
+//! same material, cells and predicate certification requirements.
 #![no_main]
 
 use hyperreal::Real;
 use hypervoxel::{
-    ExactTriangle3, ExactTriangleSolidMesh, ExactTriangleSurfaceMesh, GridFrame, MaterialRegionId,
-    ExactTriangleSolid, VoxelizationPolicy, voxelize_exact_triangle_solid_mesh,
-    voxelize_exact_triangle_solid,
+    ExactTriangle3, ExactTriangleSolid, ExactTriangleSolidMesh, ExactTriangleSurfaceMesh,
+    GridFrame, MaterialRegionId, VoxelizationPolicy, voxelize_exact_triangle_solid,
     voxelize_exact_triangle_solid_by_adaptive_local_component_consensus,
     voxelize_exact_triangle_solid_by_axis_sweeps,
-    voxelize_exact_triangle_solid_by_component_consensus,
+    voxelize_exact_triangle_solid_by_component_consensus, voxelize_exact_triangle_solid_mesh,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Lift a bounded integer grid coordinate to the exact scalar domain.
 fn r(value: u64) -> Real {
     Real::from(value)
 }
 
+/// Construct one directed face triangle with the shared source index zero.
 fn tri(vertices: [[Real; 3]; 3]) -> ExactTriangle3 {
     ExactTriangle3::new(vertices, Some(0))
 }
@@ -57,13 +61,9 @@ fuzz_target!(|data: (u8, u8, u8, bool)| {
         policy.clone(),
     )
     .unwrap();
-    let (direct, direct_report, _) = voxelize_exact_triangle_solid(
-        frame.clone(),
-        &solid,
-        MaterialRegionId(1),
-        policy.clone(),
-    )
-    .unwrap();
+    let (direct, direct_report, _) =
+        voxelize_exact_triangle_solid(frame.clone(), &solid, MaterialRegionId(1), policy.clone())
+            .unwrap();
     let (sweep, sweep_report, _) = voxelize_exact_triangle_solid_by_axis_sweeps(
         frame.clone(),
         &solid,
@@ -71,14 +71,13 @@ fuzz_target!(|data: (u8, u8, u8, bool)| {
         policy.clone(),
     )
     .unwrap();
-    let (components, component_report, _) =
-        voxelize_exact_triangle_solid_by_component_consensus(
-            frame.clone(),
-            &solid,
-            MaterialRegionId(1),
-            policy.clone(),
-        )
-        .unwrap();
+    let (components, component_report, _) = voxelize_exact_triangle_solid_by_component_consensus(
+        frame.clone(),
+        &solid,
+        MaterialRegionId(1),
+        policy.clone(),
+    )
+    .unwrap();
     let (adaptive, adaptive_report, _) =
         voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
             frame,

@@ -8,8 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    GridFrame, HypervoxelError, HypervoxelResult, OccupancyState, SparseVoxelGrid, VoxelAddress,
-    VoxelCell,
+    GridFrame, HypervoxelError, HypervoxelResult, SparseVoxelGrid, VoxelAddress, VoxelCell,
 };
 
 /// One externally classified continuous-field cell.
@@ -38,7 +37,8 @@ pub struct ContinuousFieldVoxelBatch {
 }
 
 impl ContinuousFieldVoxelBatch {
-    /// Materializes supplied cells without imposing a dense-cover requirement.
+    /// Apply rows in order. Repeated addresses take the last value and empty
+    /// occupancy removes an entry. Any invalid address fails the entire import.
     pub fn materialize_sparse_grid(&self) -> HypervoxelResult<SparseVoxelGrid> {
         let mut grid = SparseVoxelGrid::new(self.frame.clone());
         for row in &self.cells {
@@ -47,7 +47,9 @@ impl ContinuousFieldVoxelBatch {
         Ok(grid)
     }
 
-    /// Materializes only a complete, unique, exact finest-depth frame cover.
+    /// Require one compatible, known, lossless cell at every finest-depth address.
+    /// Counts must fit in `usize`. This checks the supplied classifications;
+    /// the field producer owns their geometric justification.
     pub fn materialize_exact_sparse_grid(&self) -> HypervoxelResult<SparseVoxelGrid> {
         let expected = frame_cell_count(&self.frame).ok_or(
             HypervoxelError::InvalidContinuousFieldMaterialization {
@@ -72,12 +74,15 @@ impl ContinuousFieldVoxelBatch {
                     reason: "supplied cells contain duplicate addresses",
                 });
             }
-            if matches!(
-                row.cell.occupancy,
-                OccupancyState::Unknown | OccupancyState::LossyAdapterValue
-            ) {
+            let report = row.cell.report();
+            if report.has_unknown || report.has_lossy {
                 return Err(HypervoxelError::InvalidContinuousFieldMaterialization {
                     reason: "supplied cell contains unknown or lossy evidence",
+                });
+            }
+            if !report.payload_matches_occupancy {
+                return Err(HypervoxelError::InvalidContinuousFieldMaterialization {
+                    reason: "supplied cell payload disagrees with its occupancy",
                 });
             }
         }
@@ -94,6 +99,7 @@ pub fn continuous_field_address(
     VoxelAddress::new(frame.depth(), xyz)
 }
 
+/// Cube the finest-level width, declining counts that exceed the host index range.
 fn frame_cell_count(frame: &GridFrame) -> Option<usize> {
     let cells_per_axis = frame.cells_per_axis();
     cells_per_axis

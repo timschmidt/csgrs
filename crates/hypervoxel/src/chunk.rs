@@ -12,7 +12,7 @@ use crate::{HypervoxelError, HypervoxelResult, VoxelAddress};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChunkShape {
     /// Base-2 log of the number of cells along each chunk axis.
-    pub log2_cells: u8,
+    log2_cells: u8,
 }
 
 impl ChunkShape {
@@ -20,14 +20,20 @@ impl ChunkShape {
     pub fn new(log2_cells: u8) -> HypervoxelResult<Self> {
         if log2_cells > crate::frame::MAX_ADDRESS_DEPTH {
             return Err(HypervoxelError::DepthTooLarge {
-                depth: log2_cells,
+                depth: usize::from(log2_cells),
                 max_supported: crate::frame::MAX_ADDRESS_DEPTH,
             });
         }
         Ok(Self { log2_cells })
     }
 
-    /// Returns the number of finest cells along one chunk axis.
+    /// Read the validated base-two exponent of the nominal chunk width.
+    pub const fn log2_cells(self) -> u8 {
+        self.log2_cells
+    }
+
+    /// Returns the nominal width. At shallower address levels a page spans only
+    /// the cells available at that level.
     pub fn cells_per_axis(self) -> u64 {
         1_u64 << self.log2_cells
     }
@@ -55,11 +61,12 @@ pub struct ChunkLocalAddress {
     pub chunk: ChunkAddress,
     /// Local coordinates inside the chunk.
     pub local_xyz: [u64; 3],
-    /// Number of finest cells along one chunk axis at this address depth.
+    /// Width measured in address slots at this page’s own depth.
     pub local_extent: u64,
     /// Whether local coordinates are inside the chunk extent.
     pub local_in_bounds: bool,
-    /// Whether recombining chunk and local coordinates reproduces the address.
+    /// Whether recombining the coordinate bits reproduces the input.
+    /// Validating a raw address against its depth is a separate check.
     pub exact_recompose_ready: bool,
 }
 
@@ -127,30 +134,51 @@ pub struct ChunkPageSummary {
     /// page summary is an exact integer partition, keeping storage facts
     /// separate from floating-world coordinates.
     pub exact_integer_partition: bool,
-    /// Maximum number of finest cells represented by the occupied pages.
-    pub page_capacity_cells: usize,
-    /// Whether at least one stored address exists and every stored address is covered by an occupied page.
+    /// Sum of address slots in distinct pages at their respective depths.
+    /// A coarse cell counts once, even when finer addresses overlap its volume.
+    pub page_capacity_cells: u64,
+    /// True when the nonzero record count fits within the combined page capacity.
+    /// Repeated address records contribute separately to the count.
     pub exact_page_cover_ready: bool,
     /// Chunk addresses in deterministic order.
     pub pages: Vec<ChunkAddress>,
 }
 
 impl ChunkPageSummary {
-    /// Builds a summary from explicit sparse-grid addresses.
+    /// Partition valid address records by depth and chunk coordinate. Invalid
+    /// records fail before publication. Repeated records count toward
+    /// `stored_cells`; each page contributes capacity only once.
     pub fn from_addresses(
         shape: ChunkShape,
         addresses: impl IntoIterator<Item = VoxelAddress>,
-    ) -> Self {
+    ) -> HypervoxelResult<Self> {
         let mut pages = std::collections::BTreeSet::new();
         let mut stored_cells = 0_usize;
         for address in addresses {
-            stored_cells += 1;
+            VoxelAddress::new(address.depth, address.xyz)?;
+            stored_cells = stored_cells
+                .checked_add(1)
+                .ok_or(HypervoxelError::AggregateCountOverflow)?;
             pages.insert(ChunkAddress::containing(address, shape));
         }
-        let pages = pages.into_iter().collect::<Vec<_>>();
-        let cells_per_chunk_axis = shape.cells_per_axis() as usize;
-        let page_capacity_cells =
-            pages.len() * cells_per_chunk_axis * cells_per_chunk_axis * cells_per_chunk_axis;
+        Ok(Self::from_pages(
+            shape,
+            stored_cells,
+            pages.into_iter().collect(),
+        ))
+    }
+
+    /// Summarize sorted, distinct pages derived from validated addresses.
+    /// Across depths 0 through 21 there are at most Σ 8ᵈ < 2⁶⁴ address slots.
+    pub(crate) fn from_pages(
+        shape: ChunkShape,
+        stored_cells: usize,
+        pages: Vec<ChunkAddress>,
+    ) -> Self {
+        let page_capacity_cells = pages
+            .iter()
+            .map(|page| 1_u64 << (3 * shape.log2_cells.min(page.depth)))
+            .sum();
         Self {
             shape,
             page_count: pages.len(),
@@ -158,7 +186,7 @@ impl ChunkPageSummary {
             has_stored_cells: stored_cells > 0,
             exact_integer_partition: true,
             page_capacity_cells,
-            exact_page_cover_ready: stored_cells > 0 && stored_cells <= page_capacity_cells,
+            exact_page_cover_ready: stored_cells > 0 && stored_cells as u64 <= page_capacity_cells,
             pages,
         }
     }

@@ -51,7 +51,7 @@ impl GridFrame {
     ) -> HypervoxelResult<Self> {
         if depth > MAX_ADDRESS_DEPTH {
             return Err(HypervoxelError::DepthTooLarge {
-                depth,
+                depth: usize::from(depth),
                 max_supported: MAX_ADDRESS_DEPTH,
             });
         }

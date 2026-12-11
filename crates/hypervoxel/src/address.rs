@@ -18,7 +18,7 @@ impl VoxelAddress {
     pub fn new(depth: u8, xyz: [u64; 3]) -> HypervoxelResult<Self> {
         if depth > crate::frame::MAX_ADDRESS_DEPTH {
             return Err(HypervoxelError::DepthTooLarge {
-                depth,
+                depth: usize::from(depth),
                 max_supported: crate::frame::MAX_ADDRESS_DEPTH,
             });
         }
@@ -94,9 +94,11 @@ impl VoxelAddress {
         )
     }
 
-    /// Returns the octree child-index path from the root to this address.
-    pub fn child_path(self) -> Vec<u8> {
-        (0..self.depth)
+    /// Validate the depth and coordinates, then return one octant per level,
+    /// starting at the root. Within an octant, x, y and z use bits 0, 1 and 2.
+    pub fn child_path(self) -> HypervoxelResult<Vec<u8>> {
+        Self::new(self.depth, self.xyz)?;
+        Ok((0..self.depth)
             .rev()
             .map(|level| {
                 let x = ((self.xyz[0] >> level) & 1) as u8;
@@ -104,14 +106,15 @@ impl VoxelAddress {
                 let z = ((self.xyz[2] >> level) & 1) as u8;
                 x | (y << 1) | (z << 2)
             })
-            .collect()
+            .collect())
     }
 
-    /// Reconstructs an address from an octree child-index path.
+    /// Reject an excessive path length before decoding. Otherwise append each
+    /// octant in root-to-leaf order, rejecting the first index above seven.
     pub fn from_child_path(path: &[u8]) -> HypervoxelResult<Self> {
         if path.len() > usize::from(crate::frame::MAX_ADDRESS_DEPTH) {
             return Err(HypervoxelError::DepthTooLarge {
-                depth: path.len() as u8,
+                depth: path.len(),
                 max_supported: crate::frame::MAX_ADDRESS_DEPTH,
             });
         }
@@ -189,6 +192,10 @@ pub struct CellBounds {
 
 impl CellBounds {
     /// Returns the exact extent along one axis.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `axis` is outside `0..3`.
     pub fn extent(&self, axis: usize) -> Real {
         self.max[axis].clone() - self.min[axis].clone()
     }

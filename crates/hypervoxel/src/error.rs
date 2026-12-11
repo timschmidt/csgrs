@@ -16,8 +16,8 @@ pub enum HypervoxelError {
     ),
     /// A grid depth exceeded the current bounded integer address model.
     DepthTooLarge {
-        /// Requested depth.
-        depth: u8,
+        /// Requested level or full child-path length, even when it exceeds 255.
+        depth: usize,
         /// Maximum depth whose Morton code fits the address representation.
         max_supported: u8,
     },

@@ -49,7 +49,8 @@ impl VoxelEditBatch {
     }
 
     /// Validate every address before applying replacements in insertion order.
-    /// On an address error the destination retains its pre-batch contents.
+    /// The last edit to a repeated address wins. An address error preserves
+    /// the pre-batch contents.
     pub fn apply_to(&self, grid: &mut SparseVoxelGrid) -> HypervoxelResult<()> {
         for edit in &self.edits {
             edit.address.validate_in_frame(grid.frame())?;

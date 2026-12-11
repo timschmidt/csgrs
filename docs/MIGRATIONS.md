@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypervoxel page capacity and exact field intake (2026-12-11)
+
+Construct a page shape with `ChunkShape::new` and read its exponent with
+`log2_cells()`. Handle the `HypervoxelResult` from
+`ChunkPageSummary::from_addresses` and `VoxelAddress::child_path` when
+passing raw public addresses. `DepthTooLarge.depth` now holds a `usize` so
+it can report the full length of a rejected octant path.
+
+Use `u64` for `page_capacity_cells`. Each occupied page contributes its
+address capacity at its own level. A root page holds one slot and a single
+full-width page at depth 21 holds 2⁶³, including on 32-bit targets.
+
+Exact continuous-field intake now rejects a payload that conflicts with its
+occupancy or carries unknown or lossy evidence. Producers should supply
+consistent cell tags before requesting an exact finest-depth cover.
+
 ## Recursive ordered-field coefficient signs (2026-12-11)
 
 Match `RecursiveQuadraticOrderedFieldError::Uncertain(reason)` to read the

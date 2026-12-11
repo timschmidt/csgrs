@@ -248,7 +248,7 @@ impl ChunkPagedSparseGrid {
         }
 
         let summary =
-            ChunkPageSummary::from_addresses(shape, grid.iter().map(|(address, _)| *address));
+            ChunkPageSummary::from_pages(shape, grid.len(), pages.keys().copied().collect());
         let aggregate = grid.stored_aggregate();
         let exact_chunk_storage_ready = summary.exact_integer_partition
             && summary.exact_page_cover_ready
@@ -796,7 +796,7 @@ fn page_aabb(
             frame_depth: frame.depth(),
         });
     }
-    let shift = shape.log2_cells.min(chunk.depth);
+    let shift = shape.log2_cells().min(chunk.depth);
     let extent = 1_u64 << shift;
     let min_xyz = [
         chunk.xyz[0] << shift,
@@ -843,7 +843,7 @@ fn page_relation_to_region(
         return PageRegionRelation::Candidate { cross_depth: true };
     }
 
-    let shift = shape.log2_cells.min(chunk.depth);
+    let shift = shape.log2_cells().min(chunk.depth);
     let extent = 1_u64 << shift;
     let page_min = [
         chunk.xyz[0] << shift,

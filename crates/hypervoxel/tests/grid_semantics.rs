@@ -1,3 +1,5 @@
+//! Exact voxel address, storage, replay and occupancy contracts.
+
 use hyperreal::{Rational, Real};
 use hypervoxel::{
     AggregateCertainty, ChunkAddress, ChunkPageSummary, ChunkPagedSparseGrid, ChunkShape,
@@ -9,14 +11,17 @@ use hypervoxel::{
 
 use hypervoxel::SvoVoxelGrid;
 
+/// Lift small integer fixture coordinates exactly.
 fn r(n: i32) -> Real {
     n.into()
 }
 
+/// Build a fixture coordinate from an explicit numerator and denominator.
 fn rf(n: i64, d: u64) -> Real {
     Rational::fraction(n, d).unwrap().into()
 }
 
+/// Construct the translated anisotropic millimetre frame used by the address fixtures.
 fn frame(depth: u8) -> GridFrame {
     GridFrame::new(
         [r(-1), r(2), r(3)],
@@ -31,6 +36,7 @@ fn frame(depth: u8) -> GridFrame {
     .unwrap()
 }
 
+/// Scale the anisotropic pitch by the number of finest cells along the coarse cell.
 #[test]
 fn exact_cell_bounds_use_grid_depth_not_float_chunk_size() {
     let frame = frame(4);
@@ -44,6 +50,7 @@ fn exact_cell_bounds_use_grid_depth_not_float_chunk_size() {
     assert_eq!(bounds.extent(2), r(2));
 }
 
+/// Check the origin, units and pitch supplied by the unit-frame constructor.
 #[test]
 fn unit_frame_is_immediate_and_explicit() {
     let frame = GridFrame::unit(3).unwrap();
@@ -54,6 +61,7 @@ fn unit_frame_is_immediate_and_explicit() {
     assert_eq!(frame.units(), LengthUnit::Unitless);
 }
 
+/// Check frame construction against the pitch-sign precondition.
 #[test]
 fn frame_rejects_non_positive_or_unknown_cell_axes() {
     let zero = GridFrame::new(
@@ -75,6 +83,7 @@ fn frame_rejects_non_positive_or_unknown_cell_axes() {
     assert_eq!(negative, HypervoxelError::NonPositiveCellAxis { axis: 2 });
 }
 
+/// Check the axis bits of an octant and reject an index beyond seven.
 #[test]
 fn child_index_mapping_is_stable_and_checked() {
     let root = VoxelAddress::root();
@@ -84,6 +93,7 @@ fn child_index_mapping_is_stable_and_checked() {
     assert_eq!(root.child(8), Err(HypervoxelError::InvalidChildIndex(8)));
 }
 
+/// Recover the same level and coordinates from both integer encodings.
 #[test]
 fn morton_codes_and_child_paths_round_trip_exact_addresses() {
     let address = VoxelAddress::new(5, [17, 3, 29]).unwrap();
@@ -92,11 +102,30 @@ fn morton_codes_and_child_paths_round_trip_exact_addresses() {
         address
     );
     assert_eq!(
-        VoxelAddress::from_child_path(&address.child_path()).unwrap(),
+        VoxelAddress::from_child_path(&address.child_path().unwrap()).unwrap(),
         address
     );
 }
 
+/// A path can be longer than a byte-sized depth. Report the full requested
+/// length before reading its child indices, even when the first octant is invalid.
+#[test]
+fn overlong_child_paths_keep_the_requested_depth() {
+    for length in [22_usize, 255, 256, 257] {
+        let error = VoxelAddress::from_child_path(&vec![8; length]).unwrap_err();
+        let HypervoxelError::DepthTooLarge {
+            depth,
+            max_supported,
+        } = error
+        else {
+            panic!("the length check precedes child decoding");
+        };
+        assert_eq!(depth, length);
+        assert_eq!(max_supported, 21);
+    }
+}
+
+/// Check coarse and fine local widths, page counts, capacity and empty input.
 #[test]
 fn chunk_page_summary_partitions_addresses_without_world_coordinates() {
     let shape = ChunkShape::new(2).unwrap();
@@ -105,7 +134,7 @@ fn chunk_page_summary_partitions_addresses_without_world_coordinates() {
         VoxelAddress::new(4, [3, 3, 3]).unwrap(),
         VoxelAddress::new(4, [4, 0, 0]).unwrap(),
     ];
-    let summary = ChunkPageSummary::from_addresses(shape, addresses);
+    let summary = ChunkPageSummary::from_addresses(shape, addresses).unwrap();
 
     assert_eq!(shape.cells_per_axis(), 4);
     assert_eq!(summary.stored_cells, 3);
@@ -114,12 +143,14 @@ fn chunk_page_summary_partitions_addresses_without_world_coordinates() {
     assert!(summary.exact_integer_partition);
     assert_eq!(summary.page_capacity_cells, 128);
     assert!(summary.exact_page_cover_ready);
-    let empty = ChunkPageSummary::from_addresses(shape, std::iter::empty::<VoxelAddress>());
+    let empty =
+        ChunkPageSummary::from_addresses(shape, std::iter::empty::<VoxelAddress>()).unwrap();
     assert_eq!(empty.stored_cells, 0);
     assert!(!empty.has_stored_cells);
     assert_eq!(empty.page_count, 0);
     assert_eq!(empty.page_capacity_cells, 0);
     assert!(!empty.exact_page_cover_ready);
+    assert_eq!(shape.log2_cells(), 2);
     let split = ChunkAddress::split(VoxelAddress::new(4, [6, 7, 8]).unwrap(), shape);
     assert_eq!(split.chunk.xyz, [1, 1, 2]);
     assert_eq!(split.local_xyz, [2, 3, 0]);
@@ -139,6 +170,70 @@ fn chunk_page_summary_partitions_addresses_without_world_coordinates() {
     );
 }
 
+/// A page at the root holds one address. At depth 21 the full page holds
+/// 2⁶³. Both remain logical capacities even when only one cell is stored.
+#[test]
+fn chunk_capacity_follows_the_address_depth_and_survives_sparse_replay() {
+    let shape = ChunkShape::new(21).unwrap();
+    let root = VoxelAddress::root();
+    let fine = VoxelAddress::new(21, [(1 << 21) - 1, 3, 1]).unwrap();
+    let mut grid = SparseVoxelGrid::new(frame(21));
+    let cell = VoxelCell::material(MaterialRegionId(19));
+    grid.set(root, cell).unwrap();
+    let coarse = ChunkPagedSparseGrid::from_sparse_grid(&grid, shape).unwrap();
+    assert_eq!(coarse.report().summary.page_capacity_cells, 1);
+    let repeated = ChunkPageSummary::from_addresses(shape, [root, root]).unwrap();
+    assert_eq!(repeated.stored_cells, 2);
+    assert_eq!(repeated.page_capacity_cells, 1);
+    assert!(!repeated.exact_page_cover_ready);
+    grid.set(fine, cell).unwrap();
+    let paged = ChunkPagedSparseGrid::from_sparse_grid(&grid, shape).unwrap();
+    let summary = &paged.report().summary;
+    assert_eq!(summary.page_count, 2);
+    assert_eq!(summary.stored_cells, 2);
+    assert_eq!(summary.page_capacity_cells, (1_u64 << 63) + 1);
+    assert!(summary.exact_page_cover_ready);
+    assert_eq!(
+        *summary,
+        ChunkPageSummary::from_addresses(shape, [fine, root]).unwrap()
+    );
+    assert_eq!(paged.get(root).unwrap(), cell);
+    assert_eq!(paged.get(fine).unwrap(), cell);
+}
+
+/// Reject raw addresses whose depth or coordinates cannot name an octree
+/// cell. A valid prefix must not produce a partial page summary.
+#[test]
+fn page_summaries_and_child_paths_reject_malformed_addresses() {
+    let shape = ChunkShape::new(3).unwrap();
+    for (address, expected) in [
+        (
+            VoxelAddress {
+                depth: 1,
+                xyz: [2, 0, 0],
+            },
+            HypervoxelError::AddressOverflow,
+        ),
+        (
+            VoxelAddress {
+                depth: 65,
+                xyz: [0; 3],
+            },
+            HypervoxelError::DepthTooLarge {
+                depth: 65,
+                max_supported: 21,
+            },
+        ),
+    ] {
+        assert_eq!(address.child_path(), Err(expected.clone()));
+        assert_eq!(
+            ChunkPageSummary::from_addresses(shape, [VoxelAddress::root(), address]),
+            Err(expected)
+        );
+    }
+}
+
+/// Exercise page lookup, surface extraction and the replay flags for qualified payloads.
 #[test]
 fn chunk_paged_sparse_storage_replays_exact_addresses_and_payload_blockers() {
     let frame = frame(4);
@@ -323,6 +418,7 @@ fn chunk_paged_sparse_storage_replays_exact_addresses_and_payload_blockers() {
     assert!(chunk_paged_greedy_face_patches(&blocked_component_pages).is_err());
 }
 
+/// Keep uncertainty visible when combining heterogeneous cell classifications.
 #[test]
 fn aggregate_preserves_unknown_boundary_and_lossy_states() {
     let cells = [
@@ -360,6 +456,7 @@ fn aggregate_preserves_unknown_boundary_and_lossy_states() {
     );
 }
 
+/// Check paired tags and distinguish uncertainty from a payload mismatch.
 #[test]
 fn voxel_cell_report_rejects_incoherent_payload_occupancy_pairs() {
     let exact = VoxelCell::material(MaterialRegionId(7)).report();
@@ -387,6 +484,7 @@ fn voxel_cell_report_rejects_incoherent_payload_occupancy_pairs() {
     assert!(!incoherent.exact_cell_evidence_ready);
 }
 
+/// Compare fully occupied volume with the bounds allowed by a boundary cell.
 #[test]
 fn occupancy_interval_distinguishes_exact_filled_from_certified_boundary_range() {
     let exact = VoxelAggregateFacts::from_cells([
@@ -414,6 +512,7 @@ fn occupancy_interval_distinguishes_exact_filled_from_certified_boundary_range()
     );
 }
 
+/// Require a denominator before qualifying an occupancy fraction.
 #[test]
 fn empty_aggregate_interval_stays_unknown_not_zero_occupancy() {
     let empty = VoxelAggregateFacts::from_cells(std::iter::empty::<&VoxelCell>());
@@ -444,6 +543,7 @@ fn empty_aggregate_interval_stays_unknown_not_zero_occupancy() {
     );
 }
 
+/// Include implied empty cells and reject an explicit population larger than the frame.
 #[test]
 fn finite_frame_aggregate_counts_implied_empty_cells_and_rejects_overflow() {
     let cells = [VoxelCell::material(MaterialRegionId(1))];
@@ -464,6 +564,7 @@ fn finite_frame_aggregate_counts_implied_empty_cells_and_rejects_overflow() {
     );
 }
 
+/// Read absent keys as empty and reject keys deeper than the frame.
 #[test]
 fn sparse_grid_validates_frame_depth_and_empty_absence() {
     let frame = frame(3);
@@ -486,6 +587,7 @@ fn sparse_grid_validates_frame_depth_and_empty_absence() {
     );
 }
 
+/// Compare occupied counts and subtree reuse as the octree collapses.
 #[test]
 fn svo_dag_reuses_collapsed_subtrees_and_preserves_aggregates() {
     let mut grid = SvoVoxelGrid::new(frame(3));
@@ -517,6 +619,7 @@ fn svo_dag_reuses_collapsed_subtrees_and_preserves_aggregates() {
     assert!(grid.aggregate().has_lossy);
 }
 
+/// Recover finest-level material cells from a compressed occupied leaf.
 #[test]
 fn svo_to_sparse_grid_expands_collapsed_non_empty_leaves() {
     let frame = frame(3);
@@ -548,6 +651,7 @@ fn svo_to_sparse_grid_expands_collapsed_non_empty_leaves() {
     );
 }
 
+/// Replay explicit sparse cells through tree compression and expansion.
 #[test]
 fn sparse_to_svo_compaction_round_trips_finest_depth_cells() {
     let frame = frame(6);
@@ -571,6 +675,7 @@ fn sparse_to_svo_compaction_round_trips_finest_depth_cells() {
     );
 }
 
+/// Check the logical volume after equal child subtrees coalesce.
 #[test]
 fn uniform_child_collapse_preserves_parent_logical_depth() {
     let mut svo = SvoVoxelGrid::new(frame(2));
@@ -588,6 +693,7 @@ fn uniform_child_collapse_preserves_parent_logical_depth() {
     assert_eq!(svo.aggregate().occupancy_interval.total_cells, 64);
 }
 
+/// Compare the tree surface with explicit faces and exercise empty and lossy inputs.
 #[test]
 fn svo_surface_and_triangle_mesh_are_direct_computations() {
     let frame = frame(2);
@@ -624,6 +730,7 @@ fn svo_surface_and_triangle_mesh_are_direct_computations() {
     assert!(hypervoxel::svo_exact_surface_triangle_mesh(&lossy).is_err());
 }
 
+/// Recover the outer bounds and occupied octants from two opposite fine cells.
 #[test]
 fn spatial_aggregate_reports_exact_bounds_and_child_mask() {
     let frame = frame(2);
