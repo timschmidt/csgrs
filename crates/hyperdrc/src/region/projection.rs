@@ -8,6 +8,7 @@ use crate::geometry::{Coord, LineString, MultiPolygon, Polygon, Rect};
 use crate::operations::evaluate;
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
+/// Enclose a scalar outward in binary64. Exact rationals convert directly. Other scalars require a certified rational interval at precision −64. Missing or unrepresentable bounds yield None.
 pub(crate) fn finite_enclosure(value: &Scalar) -> Option<[f64; 2]> {
     if let Some(value) = value.exact_rational_ref() {
         return value.to_f64_enclosure();
@@ -16,6 +17,7 @@ pub(crate) fn finite_enclosure(value: &Scalar) -> Option<[f64; 2]> {
     Some([lower.to_f64_enclosure()?[0], upper.to_f64_enclosure()?[1]])
 }
 
+/// Attach the layer and operation to a projection or component diagnostic.
 fn failure(
     operation: &str,
     source: Option<&str>,
@@ -28,6 +30,7 @@ fn failure(
     }
 }
 
+/// Extract all regularized material components in a strict scope and give each a shared native owner.
 pub(super) fn components(
     region: &CurveRegion2,
     source: Option<&str>,
@@ -40,6 +43,7 @@ pub(super) fn components(
     })
 }
 
+/// Project each component to one finite material ring and its holes while retaining the exact component on the polygon.
 pub(super) fn finite_polygons(
     components: &[Arc<CurveRegion2>],
     source: Option<&str>,
@@ -76,6 +80,7 @@ pub(super) fn finite_polygons(
     })
 }
 
+/// Require at least four finite positions and equal closing coordinates before copying a report ring.
 fn finite_ring(
     points: &[[f64; 2]],
     source: Option<&str>,
@@ -105,6 +110,7 @@ fn finite_ring(
 }
 
 impl PcbRegion {
+    /// Check source validity before reusing retained extrema or asking the native region for its XY bounds.
     pub(crate) fn try_native_bounds(&self) -> Result<Option<[Scalar; 4]>, PcbGeometryUncertainty> {
         let source = self
             .metadata()
@@ -196,6 +202,7 @@ pub trait PcbRegionExt {
 }
 
 impl PcbRegionExt for PcbRegion {
+    /// Reuse a retained report or project all source owners or exact components before caching the result.
     fn try_to_multipolygon(&self) -> Result<MultiPolygon<f64>, PcbGeometryUncertainty> {
         let source = self
             .metadata()
@@ -226,6 +233,7 @@ impl PcbRegionExt for PcbRegion {
 }
 
 impl PcbRegionExt for CurveRegion2 {
+    /// Project the native material components afresh, propagating extraction and finite-ring failures.
     fn try_to_multipolygon(&self) -> Result<MultiPolygon<f64>, PcbGeometryUncertainty> {
         finite_polygons(&components(self, None)?, None)
     }

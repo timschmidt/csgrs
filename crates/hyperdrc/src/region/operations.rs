@@ -4,6 +4,7 @@ use crate::{PREDICATE_POLICY, PcbGeometryUncertainty, PcbRegion, Scalar};
 use hypercurve::{BooleanOp, OffsetCornerStyle2, Point2, RegionPointLocation};
 use hyperlattice::{Aabb, Point3};
 
+/// Require a strict receipt and reject work denial before or during the callback, attaching its source name.
 pub(super) fn evaluate<T>(
     operation: &str,
     source: Option<&str>,
@@ -17,6 +18,7 @@ pub(super) fn evaluate<T>(
         .ok_or_else(|| failure(operation, source, "missing STRICT receipt"))?
 }
 
+/// Report any existing shared solver exhaustion against the operation and optional PCB layer.
 fn check_budget(operation: &str, source: Option<&str>) -> Result<(), PcbGeometryUncertainty> {
     match hypersolve::work_budget::exhaustion() {
         Some(exhaustion) => Err(failure(
@@ -28,6 +30,7 @@ fn check_budget(operation: &str, source: Option<&str>) -> Result<(), PcbGeometry
     }
 }
 
+/// Preserve the operation, optional source name and displayed diagnostic detail.
 pub(crate) fn failure(
     operation: &str,
     source: Option<&str>,
@@ -41,6 +44,7 @@ pub(crate) fn failure(
 }
 
 impl PcbRegion {
+    /// Validate retained construction status before lending the native region to a strict operation.
     pub(crate) fn evaluate_native<T>(
         &self,
         operation: &str,
@@ -126,6 +130,7 @@ impl PcbRegion {
         self.try_boolean(other, BooleanOp::Xor, "profile-xor")
     }
 
+    /// Validate both sources and regularize the native result. Carry the left layer metadata and both input flags.
     fn try_boolean(
         &self,
         other: &Self,

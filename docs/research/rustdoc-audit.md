@@ -49790,6 +49790,57 @@ passed. At this revision 1,408 of 3,144 tracked Rust paths lack an exact
 ledger reference. All tracked Hypersolve Rust paths now have a reference,
 including partial and historical reviews.
 
+## Hypercurve arc reversal, segment distance and PCB boundary queries (2026-12-11)
+
+On `8b3e54f70`, reversing an arc with a certified half-turn discarded
+its sweep classification. Strict rational decomposition of the reversed
+arc then stopped at the sign of an angle-addition identity. The original
+construction supplies exact antipodal incidence. The reversal in
+`crates/hypercurve/src/segment.rs` now transports the certified class
+and positive angular magnitude. Its directional charts are built from
+the new start. The tests exercise two reversals, both predicate policies,
+a qualified-only half-turn, and a major arc whose first quarter-turn
+seam moves from (0, −5) to (−4, 3).
+
+On the same revision the native metric returned a center distance for an
+arc with unresolved endpoint incidence under STRICT. Singleton and
+intersection shortcuts also accepted malformed support. Both public
+metric entries now check the stored circle under the active policy
+before choosing a candidate. Tests retain zero and negative squared
+radii, unequal endpoint radii, deferred incidence, both operand orders
+and a strict retry after permissive completion. The downstream boundary
+test pairs an invalid region with an empty region in both orders,
+including a negative clearance threshold.
+
+| Whole-file review | Contract traced |
+| --- | --- |
+| `crates/hypercurve/src/segment_metric.rs` | Admission, endpoint projection, stationary normal directions, concentric circles, comparison and work denial. |
+| `crates/hypercurve/src/segment_metric/tests.rs` | Analytic squared distances, degenerate lines, reversal, transformed inputs, budget retry and policy receipts. |
+| `crates/hypercurve/benches/segment_metric.rs` | Six independent distance oracles, with separate reused-input and construction-plus-query timings. |
+| `crates/hypercurve/benches/arc.rs` | Directed sweeps, chart promotion, inverse replay, sparse chains and material classification. The previous center calculation overflowed on the last legal diameter. A boundary fixture now constructs it before timing. |
+| `crates/hyperdrc/src/checks/distance/native.rs` | Strict material and hole boundaries, outward candidate bounds, inclusive thresholds, absent measurements and shared solver denial. |
+| `crates/hyperdrc/src/checks/distance/native_regressions.rs` | Circle-gap and point oracles, regularization, unsupported carriers, missing finite bounds, replay and readiness receipts. |
+| `crates/hyperdrc/src/region/operations.rs` | Checked native handoff and replacement, source validation before Booleans, area and emptiness, metadata and work scopes. |
+| `crates/hyperdrc/src/region/projection.rs` | Outward scalar enclosures, report ring requirements, native component ownership, successful cache publication and retry. |
+| `crates/hyperdrc/src/region/handoff_regressions.rs` | Exact cap and rectangle areas, aggregation against deliberately moved report coordinates, failed sources and concurrent scope isolation. |
+
+All 102 selected Hyperdrc tests passed across the native regressions,
+region handoff, operations and report projection.
+The 53 focused Hypercurve tests passed across the policy cache, native
+segment metrics, circular Bézier conversion and public stroke consumers.
+All 12 rows of the arc smoke run completed with three-arc chains, and all
+12 metric benchmark rows passed their distance oracles at one iteration.
+These smoke runs establish fixture completion only. Private HTML and JSON
+built with warnings denied for both libraries and both benchmarks. The
+inventory found local prose on all 19 named items in the Hypercurve metric
+source, all 55 in the three Hyperdrc production sources above, and all
+11 and 8 in the arc and metric benchmark sources respectively. The
+test-harness functions were reviewed in source and exercised separately.
+Workspace formatting, Clippy for both libraries and both Hypercurve benchmarks,
+and all 18 documentation audit tooling tests passed.
+The scope inventory found 1,399 of 3,144 tracked Rust paths still lack
+an exact ledger reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -49834,7 +49885,7 @@ observation and explicit replay of inherited qualification. Trace fallback from 
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
-Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records. Check transport of retained native sweep classifications during arc reversal and subsequent span conversion.
+Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records. Trace traversal correspondence when a rational chart with a retained circle and tangent contact is reversed before conversion to a native arc. Check whether that contact determines traversal on the selected chart.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

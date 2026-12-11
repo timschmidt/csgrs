@@ -1,26 +1,33 @@
+//! Exact squared-distance oracles, admission failures, policy replay and bounded retry for native segments.
 use super::*;
 use crate::{CurveCertainty, PredicatePolicy, WorkBudget, evaluate_under, evaluate_with_budget};
 
+/// Embed exact integer Cartesian coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     pt!(x, y)
 }
 
+/// Build a fixture ratio with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Allow coincident endpoints for singleton-line fixtures.
 fn line(start: Point2, end: Point2) -> Segment2 {
     Segment2::Line(LineSeg2::new_unchecked(start, end))
 }
 
+/// Select the counterclockwise sweep between two points on the supplied circle.
 fn arc(start: Point2, end: Point2, center: Point2) -> Segment2 {
     Segment2::Arc(CircularArc2::try_from_center(start, end, center, false).unwrap())
 }
 
+/// Return the upper closed semicircle about the origin.
 fn upper_unit_arc() -> Segment2 {
     arc(p(1, 0), p(-1, 0), p(0, 0))
 }
 
+/// Require certified equality under both policies for all operand orders and traversal reversals.
 fn assert_distance(left: &Segment2, right: &Segment2, expected: &Real) {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (left, right) in [(left, right), (right, left)] {
@@ -41,6 +48,7 @@ fn assert_distance(left: &Segment2, right: &Segment2, expected: &Real) {
     }
 }
 
+/// Check the exact point distance under each policy and both segment orientations.
 fn assert_point_distance(segment: &Segment2, point: &Point2, expected: &Real) {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for segment in [segment.clone(), segment.reversed()] {
@@ -59,6 +67,7 @@ fn assert_point_distance(segment: &Segment2, point: &Point2, expected: &Real) {
     }
 }
 
+/// Exercise projections, intersections, shared endpoints and coincident line endpoints.
 #[test]
 fn line_metrics_cover_interior_endpoints_crossings_and_singletons() {
     let horizontal = line(p(0, 0), p(2, 0));
@@ -80,6 +89,7 @@ fn line_metrics_cover_interior_endpoints_crossings_and_singletons() {
     }
 }
 
+/// Compare radial and endpoint distances on semicircular and major sweeps.
 #[test]
 fn point_arc_metrics_retain_radial_and_endpoint_domains() {
     let upper = upper_unit_arc();
@@ -101,6 +111,7 @@ fn point_arc_metrics_retain_radial_and_endpoint_domains() {
     assert_point_distance(&major, &Point2::new(q(3, 5), -q(4, 5)), &q(2, 5));
 }
 
+/// Check admitted line normals, rejected feet and endpoint minima independently.
 #[test]
 fn line_arc_metrics_include_stationary_feet_and_reject_outside_feet() {
     let upper = upper_unit_arc();
@@ -129,6 +140,7 @@ fn line_arc_metrics_include_stationary_feet_and_reject_outside_feet() {
     assert_distance(&lower, &line(p(-2, 3), p(2, 3)), &9.into());
 }
 
+/// Exercise center-line candidates, concentric containment, disjoint sectors and contact.
 #[test]
 fn arc_arc_metrics_cover_stationary_concentric_nested_and_contact_pairs() {
     let facing_right = arc(p(0, -1), p(0, 1), p(0, 0));
@@ -160,6 +172,7 @@ fn arc_arc_metrics_cover_stationary_concentric_nested_and_contact_pairs() {
     assert_distance(&arc(p(2, 0), p(0, 2), p(0, 0)), &third_quadrant, &5.into());
 }
 
+/// Rotate by the rational 3–4–5 rotation, scale uniformly and translate on opposite axes.
 fn transformed_point(point: &Point2, scale: &Real, translation: &Real) -> Point2 {
     let cosine = q(3, 5);
     let sine = q(4, 5);
@@ -169,6 +182,7 @@ fn transformed_point(point: &Point2, scale: &Real, translation: &Real) -> Point2
     )
 }
 
+/// Carry line endpoints or all three defining arc points through the same direct similarity.
 fn transformed(segment: &Segment2, scale: &Real, translation: &Real) -> Segment2 {
     let point = |point| transformed_point(point, scale, translation);
     match segment {
@@ -185,6 +199,7 @@ fn transformed(segment: &Segment2, scale: &Real, translation: &Real) -> Segment2
     }
 }
 
+/// Verify the square-of-scale distance law under an exact rotation and a large translation.
 #[test]
 fn exact_rotation_large_translation_and_tiny_separation_preserve_distances() {
     let translation = Real::from(10_i64).powi_i64(20).unwrap();
@@ -211,6 +226,7 @@ fn exact_rotation_large_translation_and_tiny_separation_preserve_distances() {
     );
 }
 
+/// Retain the strict blocker and qualified fallback for an unresolved candidate comparison.
 #[test]
 fn uncertain_candidate_order_is_not_replaced_with_an_endpoint_or_zero() {
     let unresolved = crate::test_support::terminally_unresolved_zero();
@@ -235,6 +251,7 @@ fn uncertain_candidate_order_is_not_replaced_with_an_endpoint_or_zero() {
     }
 }
 
+/// Cover a circle with two opposite half turns whose seam lies on the 3–4–5 direction.
 fn circle_halves(x: i32, y: i32, radius: i32) -> [Segment2; 2] {
     // An oblique rational seam keeps axis extrema strictly inside the arcs.
     let dx = Real::from(radius) * q(3, 5);
@@ -247,6 +264,7 @@ fn circle_halves(x: i32, y: i32, radius: i32) -> [Segment2; 2] {
     ]
 }
 
+/// Strictly order a nonempty set of fixture distances and return the least value.
 fn minimum(values: impl IntoIterator<Item = Real>) -> Real {
     values
         .into_iter()
@@ -264,6 +282,7 @@ fn minimum(values: impl IntoIterator<Item = Real>) -> Real {
         .unwrap()
 }
 
+/// Compare all four half-arc distances with the whole-circle gap for radii one and two.
 #[test]
 fn split_circle_pairs_match_independent_full_circle_distance_oracle() {
     for (x, y) in [
@@ -303,6 +322,7 @@ fn split_circle_pairs_match_independent_full_circle_distance_oracle() {
     }
 }
 
+/// Compare both half-arc minima with exact radial reach from a horizontal segment.
 #[test]
 fn split_circles_match_independent_horizontal_segment_distance_oracle() {
     let segment = line(p(-2, 0), p(2, 0));
@@ -334,6 +354,7 @@ fn split_circles_match_independent_horizontal_segment_distance_oracle() {
     }
 }
 
+/// Check preexisting work denial and retry on the same operands with fresh counters.
 #[test]
 fn exhausted_scope_blocks_queries_without_poisoning_retry() {
     let left = upper_unit_arc();
@@ -363,6 +384,7 @@ fn exhausted_scope_blocks_queries_without_poisoning_retry() {
     }
 }
 
+/// Preserve the recorded budget failure after nested success or a scalar error.
 #[test]
 fn nested_exhaustion_survives_success_and_numeric_error_adapters() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -391,6 +413,7 @@ fn nested_exhaustion_survives_success_and_numeric_error_adapters() {
     }
 }
 
+/// Suspend an enclosing display preview for a near-tangent exact metric, then restore it.
 #[test]
 fn explicit_metric_policy_suspends_enclosing_display_preview() {
     let gap = q(1, 1_000_000_000_000);
@@ -414,5 +437,66 @@ fn explicit_metric_policy_suspends_enclosing_display_preview() {
             );
             assert_eq!(crate::policy::principal_context(), before);
         });
+    }
+}
+
+/// Validate circle incidence before center, singleton or intersection shortcuts
+/// can publish a distance for a point outside the claimed supporting circle.
+#[test]
+fn metrics_reject_invalid_radius_before_geometric_shortcuts() {
+    let center = p(0, 0);
+    let singleton = line(center.clone(), center.clone());
+    let crossing = line(p(1, -1), p(1, 1));
+    for (radius_squared, cause) in [
+        (0, CurveError::ZeroRadiusArc),
+        (1, CurveError::RadiusMismatch),
+        (-1, CurveError::RadiusMismatch),
+    ] {
+        let malformed = Segment2::Arc(CircularArc2::new_unchecked_with_radius(
+            p(1, 0),
+            p(0, 2),
+            center.clone(),
+            radius_squared.into(),
+            false,
+            None,
+        ));
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            evaluate_under(policy, || {
+                for result in [
+                    malformed.point_distance_squared(&center),
+                    malformed.distance_squared(&singleton), singleton.distance_squared(&malformed),
+                    crossing.distance_squared(&malformed), malformed.distance_squared(&crossing),
+                    upper_unit_arc().distance_squared(&malformed),
+                ] {
+                    assert!(matches!(&result, Err(ExactCurveError::Invalid {cause: got, ..}) if got == &cause), "{result:?}");
+                }
+            }).certified().unwrap();
+        }
+    }
+}
+
+/// The center has the stored squared radius as its distance only once the
+/// original endpoint incidence has been admitted under the caller's policy.
+#[test]
+fn center_distance_observes_uncertain_endpoint_incidence() {
+    let end = Point2::new(
+        Real::zero(),
+        Real::one() + crate::test_support::terminally_unresolved_zero(),
+    );
+    let arc = arc(p(1, 0), end, p(0, 0));
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        let result = evaluate_under(policy, || arc.point_distance_squared(&p(0, 0)));
+        if policy == PredicatePolicy::STRICT {
+            assert!(
+                matches!(result.certified().unwrap(), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::RealSign)
+            );
+        } else {
+            assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+            assert_eq!(result.into_unverified().unwrap(), Real::one());
+        }
     }
 }

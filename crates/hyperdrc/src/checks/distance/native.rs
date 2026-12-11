@@ -6,6 +6,7 @@ use hypercurve::{Aabb2, Classification, Point2, Segment2};
 
 use crate::{PREDICATE_POLICY, PcbGeometryUncertainty, PcbRegion, Scalar};
 
+/// An exact boundary query or its operation-specific PCB uncertainty.
 type MetricResult<T> = Result<T, PcbGeometryUncertainty>;
 
 /// An immutable prepared boundary, including material and hole contours.
@@ -14,16 +15,22 @@ type MetricResult<T> = Result<T, PcbGeometryUncertainty>;
 /// finite bounds only schedule candidates; absent bounds keep a segment in
 /// every query. Neither a report ring nor a failed metric becomes a proof.
 pub(in crate::checks) struct PreparedRegionBoundary {
+    /// Unbounded index entries first, then finite boxes ordered by minimum x.
     segments: Vec<NativeSegment>,
 }
 
+/// One directed boundary span and its optional broad-phase enclosures.
 struct NativeSegment {
+    /// Authoritative material or hole edge used by the exact narrow phase.
     segment: Segment2,
+    /// Closed coordinate bounds when the native extrema were decided.
     bounds: Option<Aabb2>,
+    /// Outward floating-point box in minimum-x, minimum-y, maximum-x, maximum-y order.
     finite: Option<[f64; 4]>,
 }
 
 impl PreparedRegionBoundary {
+    /// Extract native line and arc contours after validating the source. Empty regions have no edges.
     pub(in crate::checks) fn new(region: &PcbRegion) -> MetricResult<Self> {
         region.evaluate_native("boundary-preparation", |native| {
             if native.is_empty() {
@@ -66,6 +73,7 @@ impl PreparedRegionBoundary {
         })
     }
 
+    /// Return the minimum boundary-to-boundary distance, or None when either boundary is empty.
     pub(in crate::checks) fn distance_to(&self, other: &Self) -> MetricResult<Option<Scalar>> {
         evaluate("boundary-distance", || {
             let (outer, indexed) = if self.segments.len() <= other.segments.len() {
@@ -125,6 +133,7 @@ impl PreparedRegionBoundary {
         })
     }
 
+    /// Test inclusive boundary clearance. A negative threshold or empty boundary yields false.
     pub(in crate::checks) fn within(&self, other: &Self, threshold: &Scalar) -> MetricResult<bool> {
         evaluate("boundary-clearance", || {
             if compare(threshold, &Scalar::zero(), "boundary-clearance")?.is_lt() {
@@ -155,6 +164,7 @@ impl PreparedRegionBoundary {
         })
     }
 
+    /// Test inclusive point-to-boundary distance, considering both material and hole edges.
     pub(in crate::checks) fn point_within(
         &self,
         point: &[Scalar; 2],
@@ -190,6 +200,7 @@ impl PreparedRegionBoundary {
         })
     }
 
+    /// Visit segments whose outward boxes may be within the supplied radius. Missing bounds keep a candidate.
     fn candidates<'a>(
         &'a self,
         query: Option<&'a [f64; 4]>,
@@ -217,6 +228,7 @@ impl PreparedRegionBoundary {
     }
 }
 
+/// Prepare both regions and measure the shortest connector between their boundaries.
 pub(in crate::checks) fn region_boundary_distance(
     left: &PcbRegion,
     right: &PcbRegion,
@@ -224,6 +236,7 @@ pub(in crate::checks) fn region_boundary_distance(
     PreparedRegionBoundary::new(left)?.distance_to(&PreparedRegionBoundary::new(right)?)
 }
 
+/// Prepare both boundaries before testing the inclusive Euclidean threshold.
 pub(in crate::checks) fn region_boundaries_within(
     left: &PcbRegion,
     right: &PcbRegion,
@@ -232,6 +245,7 @@ pub(in crate::checks) fn region_boundaries_within(
     PreparedRegionBoundary::new(left)?.within(&PreparedRegionBoundary::new(right)?, threshold)
 }
 
+/// Prepare the region and test whether any boundary edge is within the threshold of the supplied point.
 pub(in crate::checks) fn point_region_boundary_within(
     point: &[Scalar; 2],
     region: &PcbRegion,
@@ -270,6 +284,7 @@ pub(in crate::checks) fn minimum_metric<T>(
     })
 }
 
+/// Attach the operation name and diagnostic detail to a native metric failure.
 fn failure(operation: &str, detail: impl std::fmt::Display) -> PcbGeometryUncertainty {
     PcbGeometryUncertainty {
         operation: operation.to_owned(),
@@ -278,6 +293,7 @@ fn failure(operation: &str, detail: impl std::fmt::Display) -> PcbGeometryUncert
     }
 }
 
+/// Run a strict query outside any preview and preserve work denial before accepting its receipt.
 fn evaluate<T>(operation: &str, body: impl FnOnce() -> MetricResult<T>) -> MetricResult<T> {
     check_budget(operation)?;
     let result = hypercurve::evaluate_under(PREDICATE_POLICY, body);
@@ -287,6 +303,7 @@ fn evaluate<T>(operation: &str, body: impl FnOnce() -> MetricResult<T>) -> Metri
         .ok_or_else(|| failure(operation, "native metric lacks a STRICT receipt"))?
 }
 
+/// Convert an existing solver work denial into an uncertainty attributed to this query.
 fn check_budget(operation: &str) -> MetricResult<()> {
     match hypersolve::work_budget::exhaustion() {
         Some(exhaustion) => Err(failure(
@@ -297,6 +314,7 @@ fn check_budget(operation: &str) -> MetricResult<()> {
     }
 }
 
+/// Order native measurements under the PCB predicate policy and retain unresolved or exhausted outcomes.
 fn compare(left: &Scalar, right: &Scalar, operation: &str) -> MetricResult<Ordering> {
     check_budget(operation)?;
     let value = crate::scalar::compare(left, right);
@@ -304,8 +322,10 @@ fn compare(left: &Scalar, right: &Scalar, operation: &str) -> MetricResult<Order
     value.ok_or_else(|| failure(operation, "native metric comparison is unresolved"))
 }
 
+/// Reuse the PCB scalar enclosure for native boundary scheduling.
 pub(in crate::checks) use crate::projection::finite_enclosure;
 
+/// Enclose both corners outward when all four exact bounds have finite projections.
 fn finite_bounds(bounds: &Aabb2) -> Option<[f64; 4]> {
     Some([
         finite_enclosure(bounds.min_x())?[0],
@@ -315,6 +335,7 @@ fn finite_bounds(bounds: &Aabb2) -> Option<[f64; 4]> {
     ])
 }
 
+/// Sum squared separations on provably disjoint axes. An unresolved axis contributes zero.
 fn lower_bound_squared(left: Option<&Aabb2>, right: Option<&Aabb2>) -> Option<Scalar> {
     let (left, right) = (left?, right?);
     let gap = |left_min: &Scalar, left_max: &Scalar, right_min: &Scalar, right_max: &Scalar| {
@@ -331,6 +352,7 @@ fn lower_bound_squared(left: Option<&Aabb2>, right: Option<&Aabb2>) -> Option<Sc
     Some(&dx * &dx + &dy * &dy)
 }
 
+/// Round the computed coordinate gap downward before rejecting a pair against the outward radius.
 fn axis_gap_exceeds(
     left_min: f64,
     left_max: f64,

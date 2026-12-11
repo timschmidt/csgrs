@@ -1,13 +1,18 @@
+//! Exercise checked PCB-to-native handoff, regularized aggregation and source error propagation.
+
 use crate::geometry::{Coord, LineString, Polygon, polygons_to_profile, rect_polygon};
 use crate::{PREDICATE_POLICY, PcbRegion, PcbRegionExt, Scalar};
 
-fn square() -> PcbRegion {
+/// Build a two-by-one rectangular copper feature centered at the origin.
+fn rectangle() -> PcbRegion {
     polygons_to_profile(vec![rect_polygon([0.0, 0.0], [2.0, 1.0], 0.0)], None)
 }
+/// Attach a retained source failure to an otherwise empty native region.
 fn failed_empty() -> PcbRegion {
     crate::geometry::empty_profile(None)
         .with_exact_construction_error("retained empty placeholder failure")
 }
+/// Request isolation of a quintic under an already installed zero-work budget.
 fn deny_refinement() {
     let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
         [-36, 1368, -11034, 31728, -38280, 16620]
@@ -18,6 +23,7 @@ fn deny_refinement() {
     .unwrap();
     assert!(polynomial.isolate_unit_interval_roots().is_err());
 }
+/// Pair an exact parabolic cap of area 4/3 with its triangular report view.
 fn quadratic() -> Polygon<f64> {
     use hypercurve::{
         Curve2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
@@ -52,24 +58,29 @@ fn quadratic() -> Polygon<f64> {
     )
 }
 
+/// Require an area error for an invalid source carrying an empty placeholder.
 #[test]
 fn failed_native_area_cannot_publish_a_placeholder_value() {
     assert!(failed_empty().try_area().is_err());
 }
+/// Distinguish invalid bounds from the absent bounds of a valid empty region.
 #[test]
 fn failed_native_bounds_cannot_publish_placeholder_bounds() {
     assert!(failed_empty().try_bounding_box().is_err());
 }
+/// An empty placeholder cannot answer a failed source’s emptiness query.
 #[test]
 fn failed_region_cannot_claim_to_be_empty() {
     assert!(failed_empty().try_is_empty().is_err());
 }
+/// Check construction status before granting access to a polygon’s native region.
 #[test]
 fn failed_polygon_cannot_expose_unchecked_native_geometry() {
     let polygon = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0)
         .with_exact_construction_error("retained polygon failure");
     assert!(polygon.try_exact_region().is_err());
 }
+/// Check shared native ownership, report availability and the analytic cap area after import.
 #[test]
 fn single_quadratic_profile_keeps_its_native_geometry() {
     let polygon = quadratic();
@@ -82,6 +93,7 @@ fn single_quadratic_profile_keeps_its_native_geometry() {
         (Scalar::from(4) / Scalar::from(3)).unwrap()
     );
 }
+/// Aggregate a disjoint rectangle and quadratic cap and measure the sum of their areas.
 #[test]
 fn mixed_native_profile_aggregation_retains_supported_curve_families() {
     let profile = polygons_to_profile(
@@ -94,6 +106,7 @@ fn mixed_native_profile_aggregation_retains_supported_curve_families() {
         (Scalar::from(7) / Scalar::from(3)).unwrap()
     );
 }
+/// Require a denied construction to retain its failure and a fresh construction to succeed.
 #[test]
 fn exhausted_profile_construction_cannot_escape_as_success() {
     let polygon = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
@@ -111,6 +124,7 @@ fn exhausted_profile_construction_cannot_escape_as_success() {
             .is_ok()
     );
 }
+/// Propagate a failed copper segment into the net-length rule as geometry uncertainty.
 #[test]
 fn source_failure_is_not_an_ordinary_net_length_measurement() {
     use crate::constraint_policy::NetClassConfig;
@@ -121,7 +135,7 @@ fn source_failure_is_not_an_ordinary_net_length_measurement() {
             layer: "F.Cu".into(),
             net: Some("SIGNAL".into()),
             kind: CopperKind::Segment,
-            region: square().with_exact_construction_error("retained length failure"),
+            region: rectangle().with_exact_construction_error("retained length failure"),
             location: [Scalar::zero(), Scalar::zero()],
         }],
         drills: vec![],
@@ -143,6 +157,7 @@ fn source_failure_is_not_an_ordinary_net_length_measurement() {
     );
 }
 
+/// Compare exported geometry with the authored cap and retain the failed layer name on every error.
 #[test]
 fn native_handoff_preserves_geometry_and_rejects_failed_sources() {
     let polygon = quadratic();
@@ -166,6 +181,7 @@ fn native_handoff_preserves_geometry_and_rejects_failed_sources() {
     }
 }
 
+/// Replace a cached rectangle with a unit disk and inspect the new owner and both older clones.
 #[test]
 fn native_replacement_clears_old_facts_without_changing_clones_or_metadata() {
     let mut region = polygons_to_profile(
@@ -200,6 +216,7 @@ fn native_replacement_clears_old_facts_without_changing_clones_or_metadata() {
     assert!(failed_clone.try_area().is_err());
 }
 
+/// Verify empty import, area, classification as empty and export consume no solver work.
 #[test]
 fn genuine_empty_queries_and_handoff_need_no_refinement() {
     let result =
@@ -213,6 +230,7 @@ fn genuine_empty_queries_and_handoff_need_no_refinement() {
     assert_eq!(result.usage, hypercurve::WorkUsage::default());
 }
 
+/// Deny both fresh and previously inspected geometry, then reuse each source after the budget scope.
 #[test]
 fn cold_and_warm_handoffs_reject_exhaustion_and_allow_retry() {
     for warm in [false, true] {
@@ -253,6 +271,7 @@ fn cold_and_warm_handoffs_reject_exhaustion_and_allow_retry() {
     }
 }
 
+/// Check exact union areas for duplicate caps, partial overlap and containment while keeping authored reports.
 #[test]
 fn mixed_aggregation_regularizes_overlap_duplicates_and_containment() {
     let cap = quadratic();
@@ -271,6 +290,7 @@ fn mixed_aggregation_regularizes_overlap_duplicates_and_containment() {
     assert_eq!(contained.try_area().unwrap(), Scalar::from(2));
 }
 
+/// Move only the finite report far from its native cap and compare union area and point locations.
 #[test]
 fn aggregation_is_independent_of_report_coordinates() {
     let cap = quadratic();
@@ -303,6 +323,7 @@ fn aggregation_is_independent_of_report_coordinates() {
     }
 }
 
+/// Retain a construction error for singleton and mixed-family inputs in either order.
 #[test]
 fn aggregation_does_not_skip_invalid_inputs_on_any_family_path() {
     let failed = rect_polygon([9.0, 0.0], [1.0, 1.0], 0.0)
@@ -325,6 +346,7 @@ fn aggregation_does_not_skip_invalid_inputs_on_any_family_path() {
     }
 }
 
+/// Share the source across four workers and check that preview and work denial stay thread-local.
 #[test]
 fn preview_and_exhausted_threads_cannot_change_handoff_or_aggregation_policy() {
     let polygon = quadratic();
@@ -381,6 +403,7 @@ fn preview_and_exhausted_threads_cannot_change_handoff_or_aggregation_policy() {
     });
 }
 
+/// A failed positive-net segment blocks both aggregate length and differential-pair skew findings.
 #[test]
 fn failed_contributions_do_not_publish_partial_net_or_pair_lengths() {
     use crate::constraint_policy::{DifferentialRole, NetClassConfig};
@@ -395,10 +418,10 @@ fn failed_contributions_do_not_publish_partial_net_or_pair_lengths() {
     let board = BoardModel {
         source: "partial lengths".into(),
         copper: vec![
-            feature("P", square()),
+            feature("P", rectangle()),
             feature("P", failed_empty()),
-            feature("N", square()),
-            feature("N", square()),
+            feature("N", rectangle()),
+            feature("N", rectangle()),
         ],
         drills: vec![],
         board_outline: None,

@@ -10,20 +10,25 @@ use std::{hint::black_box, time::Instant};
 
 use hypercurve::{CircularArc2, LineSeg2, Point2, Real, Segment2};
 
+/// Construct an integer-coordinate fixture point.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Admit a nondegenerate directed segment for a measured pair.
 fn line(start: Point2, end: Point2) -> Segment2 {
     Segment2::Line(LineSeg2::try_new(start, end).unwrap())
 }
 
+/// Select the counterclockwise arc about the given center.
 fn arc(start: Point2, end: Point2, center: Point2) -> Segment2 {
     Segment2::Arc(CircularArc2::try_from_center(start, end, center, false).unwrap())
 }
 
+/// Factory for fresh closed segments and an independently constructed squared-distance oracle.
 type Fixture = fn() -> (Segment2, Segment2, Real);
 
+/// Six pairs isolate endpoint, stationary, concentric, disjoint-sector and independent radical cases.
 const FIXTURES: [(&str, Fixture); 6] = [
     ("line_line", || {
         (line(p(0, 0), p(2, 0)), line(p(3, 1), p(3, 3)), 2.into())
@@ -76,6 +81,7 @@ const FIXTURES: [(&str, Fixture); 6] = [
     }),
 ];
 
+/// Require strict equality with the expected squared distance outside the timed loop.
 fn assert_oracle(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(actual, expected, hyperlimit::PredicatePolicy::STRICT).value(),
@@ -83,6 +89,7 @@ fn assert_oracle(actual: &Real, expected: &Real) {
     );
 }
 
+/// Time repeated and freshly constructed pairs and print elapsed nanoseconds for each successful row.
 fn main() {
     let iterations = if std::env::args().any(|arg| arg == "--test") {
         1

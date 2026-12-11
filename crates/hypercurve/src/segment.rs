@@ -1690,7 +1690,7 @@ impl CircularArc2 {
     ///
     /// Counterclockwise and clockwise arcs both report a positive magnitude;
     /// orientation remains available through [`CircularArc2::is_clockwise`].
-    /// Full circles report `tau`. The result is retained with the arc and is
+    /// Semicircles report `pi` and full circles report `tau`. The result is retained with the arc and is
     /// the angular measure used by [`CircularArc2::sweep_fraction`].
     #[inline(always)]
     pub fn directed_sweep_angle(&self) -> crate::ExactCurveResult<&Real> {
@@ -1778,8 +1778,8 @@ impl CircularArc2 {
         });
     }
 
-    /// Return a full turn for a full circle, otherwise determine the traversal angle
-    /// between the endpoint radii.
+    /// Half and full turns have known magnitudes once the sweep class is decided.
+    /// For other arcs the endpoint radii determine the positive traversal angle.
     fn compute_directed_sweep_angle(
         &self,
         policy: &CurveContext,
@@ -1794,10 +1794,14 @@ impl CircularArc2 {
                 return Ok(Classification::Uncertain(blocker.reason()));
             }
         };
-        if sweep_kind == crate::arc_bezier::ArcSweepKind::FullCircle {
-            return Ok(Classification::Decided(Real::tau()));
+        use crate::arc_bezier::ArcSweepKind;
+        match sweep_kind {
+            ArcSweepKind::Semicircle => Ok(Classification::Decided(Real::pi())),
+            ArcSweepKind::FullCircle => Ok(Classification::Decided(Real::tau())),
+            ArcSweepKind::Minor | ArcSweepKind::Major => {
+                directed_radial_angle(self, self.end(), policy)
+            }
         }
-        directed_radial_angle(self, self.end(), policy)
     }
 
     /// Restrict to supplied incident endpoints on a parent sweep interval, composing its
@@ -1961,9 +1965,11 @@ impl CircularArc2 {
         Ok(Classification::Decided(parameter))
     }
 
-    /// Returns this arc with traversal direction reversed.
+    /// Exchange the endpoints and toggle clockwise traversal along the same arc.
+    /// A certified sweep class or positive angular magnitude applies in either
+    /// direction. Rational charts and local parameters follow the new traversal.
     pub fn reversed(&self) -> Self {
-        Self::from_geometry(
+        let reversed = Self::from_geometry(
             self.end().clone(),
             self.start().clone(),
             self.center().clone(),
@@ -1972,7 +1978,17 @@ impl CircularArc2 {
             !self.is_clockwise(),
             self.bulge().map(|bulge| -bulge.clone()),
         )
-        .with_retained_circular_conic(self.retained_circular_conic().cloned())
+        .with_retained_circular_conic(self.retained_circular_conic().cloned());
+        if let Some(&kind) = self.retained_facts.sweep_kind.certified() {
+            reversed.retained_facts.sweep_kind.seed_certified(kind);
+        }
+        if let Some(angle) = self.retained_facts.directed_sweep_angle.certified() {
+            reversed
+                .retained_facts
+                .directed_sweep_angle
+                .seed_certified(angle.clone());
+        }
+        reversed
     }
 }
 
@@ -2677,6 +2693,112 @@ mod policy_cache_tests {
                     });
                 }
             }
+        }
+    }
+
+    /// The angle-addition identity makes these endpoint radii antipodal even
+    /// though the strict radial cross predicate cannot rediscover that proof.
+    /// Reversal and conversion must consume the construction's half-turn.
+    #[test]
+    fn certified_semicircle_reversal_keeps_usable_sweep() {
+        use crate::arc_bezier::ArcSweepKind;
+        let center = Point2::new(
+            Real::from(3) + crate::test_support::terminally_unresolved_zero(),
+            Real::one(),
+        );
+        let start = point(3, 0);
+        let end = point(3, 2);
+        let radius = Real::one();
+        let source = CircularArc2::new_with_certified_radius_and_sweep(
+            start.clone(),
+            end.clone(),
+            center.clone(),
+            radius.clone(),
+            false,
+            ArcSweepKind::Semicircle,
+        );
+        let unseeded =
+            CircularArc2::new_with_certified_radius(start, end, center, radius, false, None);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for arc in [source.reversed(), source.reversed().reversed()] {
+                let charts = arc
+                    .rational_bezier_decomposition_with_policy(&policy)
+                    .unwrap();
+                assert_eq!(charts.certainty, crate::CurveCertainty::Certified);
+                let spans = charts.value.spans();
+                assert_eq!(spans.len(), 2);
+                assert_eq!(spans[0].curve().start(), arc.start());
+                assert_eq!(spans[1].curve().end(), arc.end());
+                assert_eq!(spans[0].curve().end(), spans[1].curve().start());
+                let angle = arc.directed_sweep_angle_with_policy(&policy).unwrap();
+                assert_eq!(angle.certainty, crate::CurveCertainty::Certified);
+                assert_eq!(angle.value, Classification::Decided(&Real::pi()));
+            }
+        }
+        let approximate = unseeded
+            .directed_sweep_angle_with_policy(&CurveContext::APPROXIMATE_512)
+            .unwrap();
+        assert_eq!(
+            approximate.certainty,
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        let reversed = unseeded.reversed();
+        assert!(
+            reversed
+                .directed_sweep_angle_with_policy(&CurveContext::STRICT)
+                .unwrap()
+                .value
+                .is_uncertain()
+        );
+        assert_eq!(
+            reversed
+                .directed_sweep_angle_with_policy(&CurveContext::APPROXIMATE_512)
+                .unwrap()
+                .certainty,
+            crate::CurveCertainty::Approximate512Consumed
+        );
+    }
+
+    /// Reversing a warm major arc keeps its positive angle but places the first
+    /// quarter-turn seam relative to the new start and direction of traversal.
+    #[test]
+    fn major_arc_reversal_transports_angle_and_rebuilds_charts() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let arc =
+                CircularArc2::try_from_center(point(5, 0), point(3, 4), point(0, 0), true).unwrap();
+            let angle = arc.directed_sweep_angle_with_policy(&policy).unwrap();
+            let Classification::Decided(angle) = angle.value else {
+                panic!("expected a major arc angle")
+            };
+            let charts = arc
+                .rational_bezier_decomposition_with_policy(&policy)
+                .unwrap();
+            assert_eq!(charts.value.spans()[0].curve().end(), &point(0, -5));
+            let reversed = arc.reversed();
+            assert_eq!(
+                reversed.retained_facts.directed_sweep_angle.certified(),
+                Some(angle)
+            );
+            assert_eq!(
+                reversed.retained_facts.sweep_kind.certified(),
+                Some(&crate::arc_bezier::ArcSweepKind::Major)
+            );
+            assert!(
+                reversed
+                    .retained_facts
+                    .bezier_decomposition
+                    .certified()
+                    .is_none()
+            );
+            let charts = reversed
+                .rational_bezier_decomposition_with_policy(&policy)
+                .unwrap();
+            assert_eq!(charts.certainty, crate::CurveCertainty::Certified);
+            assert_eq!(charts.value.spans()[0].curve().end(), &point(-4, 3));
+            assert_eq!(
+                charts.value.spans().last().unwrap().curve().end(),
+                arc.start()
+            );
         }
     }
 

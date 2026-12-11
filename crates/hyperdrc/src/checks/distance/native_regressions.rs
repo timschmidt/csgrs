@@ -1,3 +1,5 @@
+//! Independent geometry, resource and readiness oracles for native boundary distances.
+
 use super::native::{
     PreparedRegionBoundary, point_region_boundary_within, region_boundaries_within,
     region_boundary_distance,
@@ -9,6 +11,7 @@ use crate::scalar::scalar;
 use crate::{PREDICATE_POLICY, Scalar};
 use crate::{PcbRegion, PcbRegionExt};
 
+/// Compare the circle gap with the center distance minus two radii at four report resolutions.
 #[test]
 fn native_circle_distance_is_independent_of_report_resolution() {
     let expected = scalar("4.015625").sqrt().unwrap() - Scalar::from(2);
@@ -29,6 +32,7 @@ fn native_circle_distance_is_independent_of_report_resolution() {
     }
 }
 
+/// Bound the query radius between the unit circle and its inward threshold circle.
 #[test]
 fn point_clearance_uses_the_authored_circle() {
     let polygons = MultiPolygon(vec![circle_polygon([0.0, 0.0], 1.0, 48)]);
@@ -44,6 +48,7 @@ fn point_clearance_uses_the_authored_circle() {
     );
 }
 
+/// The regularized union removes the shared interior edge from point-clearance candidates.
 #[test]
 fn overlapping_profiles_do_not_publish_internal_seams_as_boundaries() {
     let polygons = MultiPolygon(vec![
@@ -62,6 +67,7 @@ fn overlapping_profiles_do_not_publish_internal_seams_as_boundaries() {
     );
 }
 
+/// Reimport a projected annulus and test a threshold just below its hole radius.
 #[test]
 fn native_hole_boundary_retains_its_radius() {
     let origin = [Scalar::zero(), Scalar::zero()];
@@ -85,6 +91,7 @@ fn native_hole_boundary_retains_its_radius() {
     );
 }
 
+/// Close a positive-weight quintic cap with a chord and retain its exact source beside the report ring.
 fn unsupported_native_region() -> PcbRegion {
     use hypercurve::{
         Curve2, CurvePath2, CurveRegionLoopRole, FillRule, LineSeg2, RationalBezier2,
@@ -130,6 +137,7 @@ fn unsupported_native_region() -> PcbRegion {
     PcbRegion::new_shared(polygon.shared_exact_region(), None)
 }
 
+/// Require an explicit measurement error for the quintic cap despite its available report polygon.
 #[test]
 fn unsupported_native_boundary_cannot_borrow_report_segments() {
     let query = MultiPolygon(vec![rect_polygon([8.0, 0.0], [1.0, 1.0], 0.0)]);
@@ -142,6 +150,7 @@ fn unsupported_native_boundary_cannot_borrow_report_segments() {
     );
 }
 
+/// Deny root-isolation work, check all prepared queries respect the denial, then retry the same inputs.
 #[test]
 fn exhausted_prepared_metric_does_not_publish_a_cached_distance() {
     let left = MultiPolygon(vec![rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0)]);
@@ -179,6 +188,7 @@ fn exhausted_prepared_metric_does_not_publish_a_cached_distance() {
     assert_eq!(left.distance_to(&right).unwrap(), Some(Scalar::one()));
 }
 
+/// Close a counterclockwise axis-aligned positive-size fixture square at its lower left corner.
 fn square(x: f64, y: f64, size: f64) -> Polygon<f64> {
     Polygon::new(
         LineString(vec![
@@ -195,6 +205,7 @@ fn square(x: f64, y: f64, size: f64) -> Polygon<f64> {
     )
 }
 
+/// Two unit squares three units apart at their origins have a boundary gap of two.
 #[test]
 fn native_boundary_distance_retains_exact_line_coordinates() {
     let left = MultiPolygon(vec![square(0.0, 0.0, 1.0)]);
@@ -210,6 +221,7 @@ fn native_boundary_distance_retains_exact_line_coordinates() {
     );
 }
 
+/// Reuse one index of 2,000 squares for 64 unit-gap probes and enforce the existing query-time limit.
 #[test]
 fn prepared_boundary_reuses_large_exact_segment_field() {
     let field = MultiPolygon(
@@ -253,6 +265,7 @@ fn prepared_boundary_reuses_large_exact_segment_field() {
     );
 }
 
+/// Check inclusive contact and nested boundary gaps alongside negative thresholds and empty boundaries.
 #[test]
 fn native_thresholds_preserve_empty_contact_and_nested_boundary_semantics() {
     let empty = crate::geometry::empty_profile(None);
@@ -267,6 +280,7 @@ fn native_thresholds_preserve_empty_contact_and_nested_boundary_semantics() {
     assert!(!region_boundaries_within(&left, &outer, &scalar("0.999999999999")).unwrap());
 }
 
+/// Retain an authored construction failure even when another operand is empty.
 #[test]
 fn invalid_construction_is_distinct_from_empty_geometry() {
     let invalid = polygons_to_profile(
@@ -280,8 +294,18 @@ fn invalid_construction_is_distinct_from_empty_geometry() {
             .detail
             .contains("retained source failure")
     );
+    let empty = crate::geometry::empty_profile(None);
+    for (left, right) in [(&invalid, &empty), (&empty, &invalid)] {
+        for error in [
+            region_boundary_distance(left, right).unwrap_err(),
+            region_boundaries_within(left, right, &(-Scalar::one())).unwrap_err(),
+        ] {
+            assert!(error.detail.contains("retained source failure"));
+        }
+    }
 }
 
+/// Check the exact threshold at a small radial gap inside each enclosing display preview.
 #[test]
 fn native_metrics_suspend_enclosing_display_preview() {
     let circle = PcbRegion::new(
@@ -304,6 +328,7 @@ fn native_metrics_suspend_enclosing_display_preview() {
     }
 }
 
+/// Compare native distances near 10⁴⁰⁰ where binary64 candidate bounds are unavailable.
 #[test]
 fn missing_finite_enclosures_keep_native_candidates() {
     let huge = scalar("1e400");
@@ -332,6 +357,7 @@ fn missing_finite_enclosures_keep_native_candidates() {
     );
 }
 
+/// Propagate the unsupported cap through the edge check, its finding and the serialized readiness status.
 #[test]
 fn unsupported_native_metric_reaches_readiness_receipt() {
     use crate::kicad::{BoardModel, CopperFeature, CopperKind};
