@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Closed-edge check after a terminal sample sign (11 December 2026)
+
+Retain a local indication of sign certainty in each Surface Nets sample
+row. Certified opposite membership proves the raw zero lies on the edge.
+Only edges incident to a qualified sign need another predicate. The four
+membership states occupy the same one-byte row as the previous Boolean on
+the tested native target. The existing sign table owns those rows.
+
+Compared against `482bfc4d6` on positive unit grids of 17³ samples under
+both policies. With x, y and z ranging from −8 to 8, the scalar fields were
+3x−5 and 4(x²+y²+z²)−101. Both revisions emitted identical exact coordinate
+and triangle rows, certified receipts and sampled provenance. The plane had
+256 positions and 450 triangles, the sphere 488 and 972. Each timing sums
+five complete extractions after one warm-up. Nine paired release observations
+alternated revision order on one x86_64 core. Fixture comparisons ran
+outside the timer.
+
+| Field | Policy | Parent median (ms) | Updated median (ms) |
+| --- | --- | ---: | ---: |
+| Plane | STRICT | 12.963 | 12.378 |
+| Plane | APPROXIMATE_512 | 12.895 | 12.450 |
+| Sphere | STRICT | 31.567 | 31.163 |
+| Sphere | APPROXIMATE_512 | 30.991 | 30.418 |
+
+These timings cover the certified-sign path. A terminal sign can require
+closed-interval comparisons and their scalar refinement before the next
+cell mean can be emitted.
+
 ### Surface Nets placement and table reservations (11 December 2026)
 
 Retain the signed world-orientation check, typed table reservations and

@@ -52077,6 +52077,79 @@ with warnings denied. Both Rustdoc inventory test suites passed.
 The inventory has 1,217 of 3,163 tracked Rust paths without an explicit
 ledger reference.
 
+### Surface Nets edge bounds and Hypersdf contour evidence (11 December 2026)
+
+At `482bfc4d6`, Surface Nets returned a cell mean with x greater than one
+for a unit cell. Reversing the sample pair gave x below zero. Independent
+strict comparisons certified both failures. One endpoint was −2⁻⁴⁵⁰ and
+the other a sine addition identity minus 2⁻⁶⁰⁰. The terminal sign of the
+second sample selected a crossing although both values were negative.
+
+Reviewed sample qualification through both ownership modes in
+`crates/hypermesh/src/surface_nets.rs`. A division failure preserves the
+original native error. After successful division, a certified parameter
+bound is required when either endpoint supplied only qualified membership.
+With the perturbation reversed, the computed mean lies inside the cell,
+at distance 1/(2¹⁵⁰+1) from the terminal endpoint. The regression checks
+a certified enclosure of that value in both edge directions, both transverse
+coordinates and the inherited mesh receipt. The public regression in
+`tests/sdf_tpms_diagnostics.rs` distinguishes an exterior parameter from a
+bound that strict comparison cannot resolve (P6, P8, P19, P35).
+`src/solid.rs` documents both outcomes. See the
+[paired release comparison](feature-tradeoffs.md).
+
+Reviewed every arm and the common consumers of the three Hypersdf fuzz
+targets. In `crates/hypersdf/fuzz/fuzz_targets/dual_contouring.rs`, the
+shifted plane meets four or eight X edges at a single endpoint and contains
+four transverse edges. The fixture checks their distinct root evidence.
+In `crates/hypersdf/fuzz/fuzz_targets/gradient_contouring.rs`, both linear
+fields must return the unit X gradient at each sample. Every kept projection
+for the coordinate field has x = 0. The sampled-only path retains its
+lossy blocker. In `crates/hypersdf/src/dual_contour.rs`, corrected the two
+public field descriptions for a retained endpoint without uniqueness. The
+x(x−1) regression in `crates/hypersdf/tests/contour_evidence.rs` checks the
+parameter, point, root evidence and resulting Hermite readiness.
+
+`crates/hypersdf/fuzz/fuzz_targets/hyperreal_representations.rs` replays
+a fixed matrix of eight structural kinds. Every ordered pair exercises six
+expressions. Each fixture now requires a certified cell interval and a
+finite, internally consistent preview. The point classification, batch
+agreement and structure tags are checked independently of those outcomes.
+
+Reviewed the complete traversal and domain, gradient, Lipschitz and
+scalar scheduling metadata in `crates/hypersdf/src/facts.rs`. Counts
+include repeated parameter occurrences and both stored affine matrices.
+The domain summary checks primitive dimensions. A point derivative or
+local Lipschitz bound requires a separate evaluation. For example the
+affine wrapper has a piecewise gradient label while the point gradient
+evaluator currently declines the affine pullback. In
+`crates/hypersdf/src/lib.rs` the regression distinguishes a coordinate
+with no parameters, unequal dyadics, repeated halves and a single third.
+
+Reconciled the earlier crate-relative review of `crates/hypersdf/src/shader.rs`
+against the current expression and primitive arms, inverse-coordinate emitter
+and host constant projections. The public report describes short-circuit
+projection counts, lexical name checks and target precision. The regression in
+`crates/hypersdf/tests/shader_preview.rs` rejects the binary32 host projection
+of 2²⁰⁰ and checks the binary64 literal in the emitted GLSL float function.
+
+All 263 all-feature Hypermesh library tests and the 31 selected Boolean,
+policy and composition tests passed. The modeling SDF, storage and scalar
+failure targets passed 25 tests. The nine Surface Nets tests and nine
+modeling SDF tests also passed on 32-bit WASI using temporary manifests
+pointing to the repository sources. Hypersdf passed 58 library, seven
+contour evidence and three shader tests with all features and again with
+default features disabled. Each contour fuzz target replayed 40 fixed
+inputs. One input exercised the entire structural-kind matrix.
+
+Formatting, focused Clippy and private documentation builds passed.
+Inspected the three macro-expanded fuzz entry points. Private library
+Rustdoc JSON had prose for 74 of 85 named Surface Nets entries, 26 of 30
+facts entries and 27 of 33 shader entries. The remaining entries in those
+files were derived methods. The scope and field inventory tests passed.
+The inventory has 1,212 of 3,163 tracked Rust paths without an explicit
+ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52136,10 +52209,9 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Review face uniqueness storage in geometric manifold validation. Check
-the relation between policy-qualified sample membership and raw-scalar edge
-parameters in Surface Nets, including membership choices that do not prove a
-crossing in the closed edge interval.
+Review face uniqueness storage in geometric manifold validation. Follow
+the Hypersdf structural gradient labels through the unsupported affine and
+unary point derivative rules and the consumers of those labels.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

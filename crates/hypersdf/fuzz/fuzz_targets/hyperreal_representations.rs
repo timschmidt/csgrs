@@ -1,4 +1,6 @@
-//! SDF expression and transform dispatch over every Hyperreal representation pair.
+//! Fixed matrix of all 64 ordered pairs of the eight structural kinds. Each
+//! input replays six expressions per pair at the origin and over [−1, 1]³.
+//! Input bytes do not vary the expressions or sample points.
 
 #![no_main]
 
@@ -28,14 +30,18 @@ fuzz_target!(|_data: &[u8]| {
                 let scalar = sdf.classify_point(&origin);
                 assert!(scalar.scalar_value.is_some());
                 assert_eq!(sdf.classify_points([&origin])[0].location, scalar.location);
-                let _ = sdf.interval_cell(&min, &max);
+                let interval = sdf.interval_cell(&min, &max);
+                assert!(interval.is_certified());
                 let preview = sdf.sample_points_preview([&origin], SdfSamplingPrecision::F64);
                 assert_eq!(preview.samples.len(), 1);
+                assert!(preview.is_self_consistent());
+                assert!(preview.samples[0].value.is_some_and(f64::is_finite));
             }
         }
     }
 });
 
+/// One native value per public structural kind, with a checked representation before use.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![

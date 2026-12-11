@@ -443,3 +443,56 @@ fn descending_sdf_bounds_preserve_the_oriented_sampled_cube() {
         }
     }
 }
+
+/// Opaque zero used to distinguish an approximate sign from a closed-edge proof.
+#[path = "support/uncertainty.rs"]
+mod uncertainty;
+
+/// The modeling boundary preserves an exterior affine zero as a geometric
+/// failure and an unresolved parameter as a predicate failure.
+#[test]
+fn sdf_reports_exterior_and_unresolved_edge_parameters_separately() {
+    use csgrs::errors::{ValidationError, ValidationErrorKind};
+    use hypermesh::SurfaceNetsError;
+    for (left, right, expected, kind) in [
+        (
+            -450,
+            -600,
+            SurfaceNetsError::CrossingOutsideEdge {
+                cell: [0; 3],
+                samples: [0, 1],
+            },
+            ValidationErrorKind::Geometry,
+        ),
+        (
+            0,
+            -1536,
+            SurfaceNetsError::PredicateUndecided {
+                operation: "closed edge parameter",
+            },
+            ValidationErrorKind::Undecided,
+        ),
+    ] {
+        let inside = -Real::from(2).powi_i64(left).unwrap();
+        let terminal =
+            uncertainty::terminal_zero(Real::zero()) - Real::from(2).powi_i64(right).unwrap();
+        let error = solid::sdf_with_context(
+            |p| {
+                if p.x == Real::zero() {
+                    inside.clone()
+                } else {
+                    terminal.clone()
+                }
+            },
+            (2, 2, 2),
+            Point3::origin(),
+            p3(1., 1., 1.),
+            Real::zero(),
+            csgrs::GeometryContext::APPROXIMATE_512,
+            Default::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), kind);
+        assert!(matches!(error, ValidationError::SurfaceNets(source) if source == expected));
+    }
+}

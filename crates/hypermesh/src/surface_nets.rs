@@ -12,7 +12,7 @@ use std::error::Error;
 use std::fmt;
 
 use hyperlattice::{Point3, Real, Vector3};
-use hyperlimit::{Sign, TriangleDegeneracy};
+use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, Sign, TriangleDegeneracy};
 
 use crate::HypermeshError;
 use crate::context::{DecisionContext, MeshContext, MeshOutcome};
@@ -131,6 +131,13 @@ pub enum SurfaceNetsError {
         /// Native arithmetic failure from dividing by the sample difference.
         source: hyperreal::Problem,
     },
+    /// The affine zero selected by qualified endpoint signs lies outside the closed edge.
+    CrossingOutsideEdge {
+        /// Lower grid corner of the cell containing the edge.
+        cell: [u32; 3],
+        /// X-fast sample indices of the edge endpoints in interpolation order.
+        samples: [usize; 2],
+    },
     /// A required grid, active-cell or output table could not grow.
     BufferStorage(
         /// Table-specific size or allocator diagnostic.
@@ -186,6 +193,10 @@ impl fmt::Display for SurfaceNetsError {
                 formatter,
                 "Surface Nets cell {cell:?} edge {samples:?} interpolation failed: {source}"
             ),
+            Self::CrossingOutsideEdge { cell, samples } => write!(
+                formatter,
+                "Surface Nets cell {cell:?} has an affine zero outside edge {samples:?}"
+            ),
             Self::BufferStorage(source) => {
                 write!(formatter, "Surface Nets storage failed: {source}")
             }
@@ -231,12 +242,37 @@ struct ActiveCell {
     sample_index: usize,
 }
 
+/// Sample membership used for topology and the evidence available for edge interpolation.
+#[derive(Clone, Copy)]
+enum SampleSide {
+    /// A certified negative sample.
+    Inside,
+    /// A certified positive or zero sample.
+    Outside,
+    /// Negative membership selected by the terminal policy.
+    QualifiedInside,
+    /// Positive or zero membership selected by the terminal policy.
+    QualifiedOutside,
+}
+
+impl SampleSide {
+    /// Membership selected for active cells, crossing candidates and winding.
+    fn inside(self) -> bool {
+        matches!(self, Self::Inside | Self::QualifiedInside)
+    }
+
+    /// Whether the raw scalar crossing requires an independent closed-edge check.
+    fn qualified(self) -> bool {
+        matches!(self, Self::QualifiedInside | Self::QualifiedOutside)
+    }
+}
+
 /// Operation-local working tables shared by vertex estimation, face assembly and validation.
 struct SurfaceNetsBuilder<'a> {
     /// Borrowed source samples and world placement.
     grid: SurfaceNetsGrid<'a>,
-    /// One policy-selected negative membership flag per sample.
-    negative: Vec<bool>,
+    /// One classified side and its local sign qualification per sample.
+    sides: Vec<SampleSide>,
     /// Cell means in grid coordinates until face diagonals have been selected, then world positions.
     positions: Vec<Point3>,
     /// Two triangles per emitted crossing quad, in construction order.
@@ -261,6 +297,10 @@ struct SurfaceNetsBuilder<'a> {
 /// grid spacing. For an invertible placement, winding follows the negative to
 /// non-negative transition in world coordinates. A singular placement retains
 /// grid traversal for surviving faces and rejects degenerate triangles.
+/// With certified endpoint signs, opposite membership bounds the affine crossing
+/// to its edge. If either sign used a terminal approximation, the raw parameter
+/// must independently pass a certified closed-edge check before contributing
+/// to a cell mean. An exterior zero or an unresolved bound fails extraction.
 /// Required table reservations return typed errors. Scalar arithmetic and
 /// immutable mesh publication allocate separately. There
 /// is no total-work or byte budget. Callers requiring a closed solid must
@@ -295,19 +335,19 @@ fn surface_nets_impl(
 ) -> Result<MeshOutcome<SurfaceNetsOutput>, SurfaceNetsError> {
     validate_grid(&grid)?;
     let decisions = DecisionContext::new(context);
-    let negative = classify_samples(&decisions, grid.values)?;
+    let sides = classify_samples(&decisions, grid.values)?;
     let mut cell_to_vertex = reserved(grid.values.len(), "Surface Nets cell index")
         .map_err(SurfaceNetsError::BufferStorage)?;
     cell_to_vertex.resize(grid.values.len(), NO_VERTEX);
     let mut builder = SurfaceNetsBuilder {
         grid,
-        negative,
+        sides,
         positions: Vec::new(),
         triangles: Vec::new(),
         cell_to_vertex,
         active_cells: Vec::new(),
     };
-    builder.estimate_vertices()?;
+    builder.estimate_vertices(decisions.policy())?;
     builder.build_faces(&decisions, include_final_layer)?;
     builder.transform_positions_to_world();
     builder.validate_triangles(&decisions)?;
@@ -357,22 +397,35 @@ fn validate_grid(grid: &SurfaceNetsGrid<'_>) -> Result<(), SurfaceNetsError> {
 fn classify_samples(
     decisions: &DecisionContext,
     values: &[Real],
-) -> Result<Vec<bool>, SurfaceNetsError> {
-    let mut negative = reserved(values.len(), "Surface Nets sample signs")
+) -> Result<Vec<SampleSide>, SurfaceNetsError> {
+    let mut sides = reserved(values.len(), "Surface Nets sample signs")
         .map_err(SurfaceNetsError::BufferStorage)?;
     for (sample_index, value) in values.iter().enumerate() {
+        let outcome = hyperlimit::classify_real_sign(value, decisions.policy());
+        let qualified = matches!(
+            outcome,
+            PredicateOutcome::Decided {
+                certainty: Certainty::Approximate,
+                ..
+            }
+        );
         let sign = decisions
-            .probe(hyperlimit::classify_real_sign(value, decisions.policy()))
+            .probe(outcome)
             .ok_or(SurfaceNetsError::UnknownSampleSign { sample_index })?;
-        negative.push(sign == Sign::Negative);
+        sides.push(match (sign == Sign::Negative, qualified) {
+            (true, false) => SampleSide::Inside,
+            (false, false) => SampleSide::Outside,
+            (true, true) => SampleSide::QualifiedInside,
+            (false, true) => SampleSide::QualifiedOutside,
+        });
     }
-    Ok(negative)
+    Ok(sides)
 }
 
 impl SurfaceNetsBuilder<'_> {
     /// Visit cells X-fast. For each cell with mixed membership, store one crossing
     /// mean and bind its lower corner to the corresponding position index.
-    fn estimate_vertices(&mut self) -> Result<(), SurfaceNetsError> {
+    fn estimate_vertices(&mut self, policy: PredicatePolicy) -> Result<(), SurfaceNetsError> {
         let [nx, ny, nz] = self.grid.dimensions;
         for z in 0..(nz - 1) {
             for y in 0..(ny - 1) {
@@ -383,12 +436,12 @@ impl SurfaceNetsBuilder<'_> {
                     });
                     let negative_count = corner_indices
                         .iter()
-                        .filter(|index| self.negative[**index])
+                        .filter(|index| self.sides[**index].inside())
                         .count();
                     if negative_count == 0 || negative_count == CUBE_CORNERS.len() {
                         continue;
                     }
-                    let position = self.cell_vertex(cell, corner_indices)?;
+                    let position = self.cell_vertex(cell, corner_indices, policy)?;
                     let sample_index = self.sample_index(x, y, z);
                     reserve_more(&mut self.positions, 1, "Surface Nets positions")
                         .map_err(SurfaceNetsError::BufferStorage)?;
@@ -409,17 +462,22 @@ impl SurfaceNetsBuilder<'_> {
     /// Average the affine edge intersections in grid coordinates. Classified
     /// membership chooses edge pairs. The division uses their original scalar values
     /// and can fail even when the policy has chosen different memberships.
+    /// Certified opposite memberships already prove the parameter bound.
+    /// A qualified pair must independently establish containment before interpolation.
     fn cell_vertex(
         &self,
         cell: [u32; 3],
         corner_indices: [usize; 8],
+        policy: PredicatePolicy,
     ) -> Result<Point3, SurfaceNetsError> {
         let mut intersections = reserved(CUBE_EDGES.len(), "Surface Nets cell crossings")
             .map_err(SurfaceNetsError::BufferStorage)?;
         for [first_corner, second_corner] in CUBE_EDGES {
             let first_index = corner_indices[first_corner];
             let second_index = corner_indices[second_corner];
-            if self.negative[first_index] == self.negative[second_index] {
+            let first_side = self.sides[first_index];
+            let second_side = self.sides[second_index];
+            if first_side.inside() == second_side.inside() {
                 continue;
             }
             let first_value = &self.grid.values[first_index];
@@ -432,6 +490,29 @@ impl SurfaceNetsBuilder<'_> {
                     source,
                 }
             })?;
+            if first_side.qualified() || second_side.qualified() {
+                match hyperlimit::real_in_closed_interval(
+                    &parameter,
+                    &Real::zero(),
+                    &Real::one(),
+                    policy.certified_only(),
+                )
+                .value()
+                {
+                    Some(true) => {}
+                    Some(false) => {
+                        return Err(SurfaceNetsError::CrossingOutsideEdge {
+                            cell,
+                            samples: [first_index, second_index],
+                        });
+                    }
+                    None => {
+                        return Err(SurfaceNetsError::PredicateUndecided {
+                            operation: "closed edge parameter",
+                        });
+                    }
+                }
+            }
             let first = grid_corner(cell, CUBE_CORNERS[first_corner]);
             let second = grid_corner(cell, CUBE_CORNERS[second_corner]);
             intersections.push(Vector3::from(first.lerp(&second, &parameter)));
@@ -501,7 +582,10 @@ impl SurfaceNetsBuilder<'_> {
         third_axis_stride: usize,
     ) -> Result<(), SurfaceNetsError> {
         let second_sample = first_sample + axis_stride;
-        let negative_face = match (self.negative[first_sample], self.negative[second_sample]) {
+        let negative_face = match (
+            self.sides[first_sample].inside(),
+            self.sides[second_sample].inside(),
+        ) {
             (true, false) => false,
             (false, true) => true,
             _ => return Ok(()),
@@ -775,6 +859,71 @@ mod tests {
             error.source().and_then(|e| e.downcast_ref()),
             Some(&hyperreal::Problem::UnknownZero)
         );
+    }
+
+    /// With endpoints −2⁻⁴⁵⁰ and ±2⁻⁶⁰⁰ the raw zero is either exterior
+    /// or interior. A terminal sign cannot distinguish these inputs. Check
+    /// both edge orders, the receipt and the scaled distance to the endpoint.
+    #[test]
+    fn qualified_candidates_require_a_closed_edge_crossing() {
+        let origin = Point3::origin();
+        let step = Vector3::new([1.into(), 1.into(), 1.into()]);
+        let context = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
+        for reversed in [false, true] {
+            for sign in [-1, 1] {
+                let inside = -Real::from(2).powi_i64(-450).unwrap();
+                let terminal = crate::test_uncertainty::terminal_zero(Real::zero())
+                    + Real::from(sign) * Real::from(2).powi_i64(-600).unwrap();
+                let values: Vec<_> = (0..8)
+                    .map(|i| {
+                        if (i % 2 == 0) != reversed {
+                            inside.clone()
+                        } else {
+                            terminal.clone()
+                        }
+                    })
+                    .collect();
+                let grid = SurfaceNetsGrid::new(&origin, &step, [2; 3], &values);
+                let outcome = surface_nets_standalone(&context, grid);
+                if sign < 0 {
+                    assert_eq!(
+                        outcome.unwrap_err(),
+                        SurfaceNetsError::CrossingOutsideEdge {
+                            cell: [0; 3],
+                            samples: [0, 1],
+                        }
+                    );
+                } else {
+                    let outcome = outcome.unwrap();
+                    let mesh = outcome.value.mesh;
+                    assert_eq!(
+                        outcome.certainty,
+                        crate::MeshCertainty::Approximate512Consumed
+                    );
+                    assert_eq!(
+                        mesh.construction_evidence().predicate_certainty(),
+                        Some(outcome.certainty)
+                    );
+                    assert_eq!(mesh.positions.len(), 1);
+                    let point = &mesh.positions[0];
+                    assert_eq!((&point.y, &point.z), (&rational(1, 2), &rational(1, 2)));
+                    // The exact distance to the terminal endpoint is 1/(2¹⁵⁰+1).
+                    let distance = if reversed {
+                        point.x.clone()
+                    } else {
+                        Real::one() - &point.x
+                    };
+                    let expected = (Real::one()
+                        / (Real::from(2).powi_i64(150).unwrap() + Real::one()))
+                    .unwrap();
+                    let [lo, hi] = distance.certified_rational_interval(-200).unwrap();
+                    let exact = expected.exact_rational_ref().unwrap();
+                    assert!(lo > Rational::zero() && lo <= *exact && *exact <= hi);
+                    let width_limit = Rational::new(2).powi((-180).into()).unwrap();
+                    assert!(hi - lo < width_limit);
+                }
+            }
+        }
     }
 
     /// Refuse the grid-sized cell index, then retry the homogeneous grid and

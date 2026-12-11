@@ -1072,6 +1072,26 @@ mod tests {
         );
     }
 
+    /// Coordinate leaves carry no scalar parameters. Unequal dyadic
+    /// denominators permit dyadic scheduling without a common-denominator row.
+    #[test]
+    fn parameter_schedules_distinguish_empty_dyadic_and_equal_denominators() {
+        let half = SdfExpr::constant((r(1) / r(2)).unwrap());
+        let quarter = SdfExpr::constant((r(1) / r(4)).unwrap());
+        for (expression, len, dyadic, shared) in [
+            (SdfExpr::x(), 0, false, false),
+            (half.clone().add_expr(quarter), 2, true, false),
+            (half.clone().add_expr(half), 2, true, true),
+            (SdfExpr::constant((r(1) / r(3)).unwrap()), 1, false, true),
+        ] {
+            let facts = SdfFacts::from_expr(&expression);
+            assert_eq!(facts.parameter_exact.len, len);
+            assert_eq!(facts.all_parameters_exact, len != 0);
+            assert_eq!(facts.has_dyadic_schedule, dyadic);
+            assert_eq!(facts.has_shared_denominator_schedule, shared);
+        }
+    }
+
     /// Checks structural counts and differential metadata for a complemented translated sphere.
     #[test]
     fn structural_facts_count_nodes_and_transform_parameters() {

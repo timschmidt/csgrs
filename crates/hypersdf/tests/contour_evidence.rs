@@ -27,6 +27,8 @@ fn a_zero_endpoint_does_not_prove_uniqueness() {
         .find(|r| r.axis == SdfDualGridEdgeAxis::X)
         .unwrap();
     assert_eq!(edge.point, Some(grid().origin));
+    assert_eq!(edge.root_t, Some(0.into()));
+    assert!(!edge.exact_hermite_ready());
     assert_eq!(
         edge.root_evidence,
         SdfDualEdgeRootEvidence::ExactEndpointWithoutUniqueness

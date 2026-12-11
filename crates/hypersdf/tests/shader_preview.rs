@@ -51,3 +51,22 @@ fn torus_shader_squares_signed_terms() {
     assert!(!source.contains("pow("), "{source}");
     assert!(source.contains("p.z - 0.0"));
 }
+
+/// The same constant can fail binary32 lowering and still emit a binary64
+/// host literal. In both modes the generated function uses GLSL float.
+#[test]
+fn shader_constant_range_follows_the_requested_host_projection() {
+    let field = Sdf::new(SdfExpr::constant(Real::from(2).powi_i64(200).unwrap()));
+    let narrow = field.export_glsl_preview("field", SdfSamplingPrecision::F32);
+    assert_eq!(narrow.non_finite_constant_count, 1);
+    assert!(narrow.source.is_none());
+    let wide = field.export_glsl_preview("field", SdfSamplingPrecision::F64);
+    assert!(wide.is_complete());
+    assert_eq!(
+        wide.topology_status,
+        hypersdf::SdfSampleTopologyStatus::PreviewOnly
+    );
+    let text = wide.source.unwrap();
+    assert!(text.starts_with("float field(vec3 p)"));
+    assert!(text.contains(&format!("return {:?};", 2_f64.powi(200))));
+}

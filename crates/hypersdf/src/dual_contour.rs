@@ -177,9 +177,11 @@ pub struct SdfDualEdgeCrossingRecord {
     pub crossing_kind: SdfDualEdgeCrossingKind,
     /// Root construction evidence.
     pub root_evidence: SdfDualEdgeRootEvidence,
-    /// Exact edge parameter when a unique exact root exists.
+    /// Parameter of the retained root, including a certified endpoint whose
+    /// uniqueness remains open. See `root_evidence` for the edge-wide claim.
     pub root_t: Option<Real>,
-    /// Exact root point when a unique exact root exists.
+    /// Exact point at the retained parameter. A known endpoint can coexist
+    /// with additional roots on a nonlinear edge.
     pub point: Option<Point3>,
     /// Exact unnormalized Hermite normal when certified.
     pub normal: Option<Vector3>,

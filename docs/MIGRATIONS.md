@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Qualified Surface Nets edge crossings (2026-12-11)
+
+Both native Surface Nets entry points and their SDF modeling consumers now
+check the raw affine zero against the closed edge when either endpoint sign
+used an approximate terminal. A certified interior or endpoint parameter
+retains its original scalar value and the approximate sampling receipt.
+Certified opposite memberships already bound the parameter.
+
+Exhaustive matches on `SurfaceNetsError` must handle `CrossingOutsideEdge`.
+It carries the cell and both sample indices when the parameter is provably
+exterior. If containment is undecided, extraction returns
+`PredicateUndecided` at the stage `closed edge parameter`. A construction
+that previously published a vertex on the strength of a terminal sign alone
+can now report either error. Division failures still carry the scalar cause.
+
 ## Sampled grid orientation and extraction failures (2026-12-11)
 
 Native Surface Nets and SDF sampling with descending bounds now reverse

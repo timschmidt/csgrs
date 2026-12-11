@@ -1856,7 +1856,9 @@ pub fn sdf_expr(
 /// generated for callbacks. Reported errors return no partial mesh or diagnostics.
 /// Descending bounds reverse sampling along the corresponding axes. For a
 /// nonsingular grid, world-space face winding still points out of the negative
-/// sampled region. A collapsed axis can yield degenerate geometry.
+/// sampled region. A collapsed axis can yield degenerate geometry. A crossing
+/// selected by an approximate sample sign still requires a certified parameter
+/// on the closed grid edge. Exterior and unresolved parameters fail extraction.
 #[cfg(feature = "sdf")]
 pub fn sdf_with_context(
     field: impl Fn(&Point3) -> Real,

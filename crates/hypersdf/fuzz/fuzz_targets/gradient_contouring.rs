@@ -1,7 +1,9 @@
+//! Check finite-difference gradients, projected points and sampled connectivity
+//! blockers for integer grids carrying primitive, polynomial or tangent fields.
+
 #![no_main]
 
 use hyperlimit::Point3;
-use hyperreal::Real;
 use hypersdf::{
     Sdf, SdfExpr, SdfGradientContourBlocker, SdfGradientContourReport, SdfPreviewGrid,
     SdfSamplingPrecision,
@@ -23,19 +25,19 @@ fuzz_target!(|data: &[u8]| {
     let ny = u32::from(data[8] % 4) + 2;
 
     let sdf = match mode {
-        0 => Sdf::new(SdfExpr::x().sub_expr(SdfExpr::constant(r(origin_x + step_x)))),
+        0 => Sdf::new(SdfExpr::x().sub_expr(SdfExpr::constant((origin_x + step_x).into()))),
         1 => Sdf::new(SdfExpr::x()),
-        2 => Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(25))),
+        2 => Sdf::new(SdfExpr::sphere(Point3::origin(), 25.into())),
         3 => Sdf::new(SdfExpr::x().tan()),
         _ => Sdf::new(
             SdfExpr::x()
                 .mul_expr(SdfExpr::x())
-                .sub_expr(SdfExpr::constant(r(4))),
+                .sub_expr(SdfExpr::constant(4.into())),
         ),
     };
     let grid = SdfPreviewGrid::new(
-        p(origin_x, origin_y, origin_z),
-        p(step_x, step_y, step_z),
+        Point3::new(origin_x.into(), origin_y.into(), origin_z.into()),
+        Point3::new(step_x.into(), step_y.into(), step_z.into()),
         [nx, ny, 2],
     );
     let report = sdf
@@ -55,9 +57,18 @@ fuzz_target!(|data: &[u8]| {
             .active_cell_count()
             .saturating_sub(report.kept_projection_count())
     );
+    if mode <= 1 {
+        assert_eq!(report.gradients.len(), (nx * ny * 2) as usize);
+        for row in &report.gradients {
+            assert_eq!(row.gradient, Some([1., 0., 0.]));
+        }
+    }
     for projection in &report.projections {
         if projection.is_kept() {
             let point = projection.projected_point.expect("kept projection point");
+            if mode == 1 {
+                assert_eq!(point, [0., projection.center[1], projection.center[2]]);
+            }
             for (axis, coordinate) in point.into_iter().enumerate() {
                 assert!(coordinate >= projection.cell_bounds[0][axis]);
                 assert!(coordinate <= projection.cell_bounds[1][axis]);
@@ -74,11 +85,3 @@ fuzz_target!(|data: &[u8]| {
             .contains(&SdfGradientContourBlocker::LossyGradientApproximation)
     );
 });
-
-fn r(value: i32) -> Real {
-    Real::from(value)
-}
-
-fn p(x: i32, y: i32, z: i32) -> Point3 {
-    Point3::new(r(x), r(y), r(z))
-}

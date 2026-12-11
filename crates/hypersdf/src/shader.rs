@@ -26,17 +26,20 @@ pub enum SdfShaderLanguage {
 pub struct SdfShaderExportReport {
     /// Target shader language.
     pub language: SdfShaderLanguage,
-    /// Primitive scalar precision used when lowering constants.
+    /// Host precision used to project constants. Both options emit a GLSL
+    /// `float` function over `vec3`. The shader target controls execution precision.
     pub precision: SdfSamplingPrecision,
     /// Metric claim of the source expression before shader lowering.
     pub metric_status: SdfMetricStatus,
     /// Whether the generated source may be consumed as topology evidence.
     pub topology_status: SdfSampleTopologyStatus,
-    /// Number of exact constants that could not be lowered to finite floats.
+    /// Failed host projections encountered while emitting the body. A failed
+    /// operand stops emission before later operands are visited.
     pub non_finite_constant_count: usize,
-    /// Unsupported node descriptions encountered during export.
+    /// Export diagnostics, including a function name with invalid ASCII spelling.
     pub unsupported_nodes: Vec<String>,
-    /// Generated shader source when every node and constant is supported.
+    /// Function text after lexical name validation and successful body emission.
+    /// The caller compiles and links it in the target shader environment.
     pub source: Option<String>,
 }
 

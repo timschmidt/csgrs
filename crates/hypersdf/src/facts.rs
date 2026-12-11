@@ -14,27 +14,34 @@ use crate::status::{SdfDomainStatus, SdfGradientStatus, SdfLipschitzStatus, SdfM
 /// Structural facts for an SDF expression.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SdfFacts {
-    /// Number of retained expression nodes.
+    /// Number of node occurrences, counting each appearance of a repeated subtree.
     pub node_count: usize,
     /// Number of analytic primitive nodes.
     pub primitive_count: usize,
     /// Number of transform nodes.
     pub transform_count: usize,
-    /// Exact-set facts for retained scalar parameters.
+    /// Structural snapshot of all retained parameter occurrences, including
+    /// the forward and inverse matrix entries of each affine transform.
     pub parameter_exact: RealExactSetFacts,
     /// Metric claim implied by expression structure.
     pub metric_status: SdfMetricStatus,
-    /// Certified domain validity for checked primitive parameters.
+    /// Combined strict primitive-parameter status. Square root and tangent
+    /// add a query-dependent domain requirement. Transform nodes inherit
+    /// their child’s status without validating a caller-supplied matrix pair.
     pub domain_status: SdfDomainStatus,
-    /// Gradient availability and provenance.
+    /// Structural gradient classification. For example, an affine wrapper
+    /// receives a piecewise label even when the point evaluator has no rule.
     pub gradient_status: SdfGradientStatus,
     /// Lipschitz evidence exposed by expression structure.
     pub lipschitz_status: SdfLipschitzStatus,
-    /// Whether all retained parameters are exact rationals.
+    /// True for a nonempty parameter list when every occurrence exposes a
+    /// native rational directly, without symbolic normalization.
     pub all_parameters_exact: bool,
-    /// Whether all retained parameters support a dyadic schedule.
+    /// True for a nonempty list of native rationals with power-of-two
+    /// denominators. Their exponents may differ.
     pub has_dyadic_schedule: bool,
-    /// Whether all retained parameters share a denominator schedule.
+    /// True for a nonempty list of native rationals with equal reduced
+    /// denominators. Computing a common multiple is a separate operation.
     pub has_shared_denominator_schedule: bool,
 }
 
@@ -42,6 +49,9 @@ impl SdfFacts {
     /// Count expression nodes and collect borrowed parameter occurrences, then
     /// inspect domain, gradient, Lipschitz and metric structure. A local bound
     /// or derivative still requires a query at the requested point or cell.
+    /// Traversals recurse on expression depth. The parameter table grows with
+    /// the number of scalar occurrences and has no caller-supplied work or
+    /// storage limit.
     pub fn from_expr(expr: &SdfExpr) -> Self {
         let mut params = Vec::new();
         let mut counts = FactCounts::default();
