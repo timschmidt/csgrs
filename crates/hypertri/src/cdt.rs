@@ -8,6 +8,7 @@
 //! topology implementation and have no external triangulation dependency.
 
 use crate::cdt_constraints;
+/// Caller-supplied line memberships for constrained triangulation of the indexed point slice.
 pub use crate::collinear::CollinearPointFacts;
 use crate::context::{TriangulationContext, TriangulationOutcome};
 use crate::error::{Error, Result};

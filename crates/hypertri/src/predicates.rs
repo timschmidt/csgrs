@@ -11,9 +11,11 @@ use crate::error::Result;
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::types::Point2;
 use crate::types::{Sign, TriangleLocation};
+/// Closed-segment relations used by constraint recovery and visibility checks.
 pub use hyperlimit::SegmentIntersection;
 
-/// Decide the orientation of three points.
+/// Return the ordered turn of `(a,b,c)`, consulting admissible CDT facts when available.
+/// A decision updates the evaluator's certainty, and an unresolved turn returns an error.
 pub(crate) fn orient2(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -23,7 +25,8 @@ pub(crate) fn orient2(
     evaluator.orient2(a, b, c)
 }
 
-/// Decide whether `point` lies inside or on the boundary of `abc`.
+/// Include the interior, edges and vertices of a nondegenerate triangle in either winding.
+/// A zero triangle turn gives false. Unresolved turns propagate as predicate errors.
 pub(crate) fn point_in_or_on_triangle(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -38,7 +41,8 @@ pub(crate) fn point_in_or_on_triangle(
 }
 
 /// Decide triangle containment using an orientation already consumed by the
-/// same operation-local predicate evaluator.
+/// same operation-local predicate evaluator. The sign must belong to this ordering
+/// of `abc`. A zero sign gives false, otherwise the three edge turns locate the query.
 pub(crate) fn point_in_or_on_triangle_with_orientation(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -53,7 +57,8 @@ pub(crate) fn point_in_or_on_triangle_with_orientation(
     ))
 }
 
-/// Decide whether a point lies on a closed segment.
+/// Include both endpoints of the segment, which may coincide. An admissible CDT
+/// collinearity fact supplies the turn while Hyperlimit decides position along the line.
 pub(crate) fn point_on_segment(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -85,7 +90,8 @@ pub(crate) fn point_on_segment(
     )
 }
 
-/// Decide whether two points have equal exact coordinates.
+/// Compare rational coordinates directly when possible, then check structural
+/// identity before asking Hyperlimit for coordinate equality under the active policy.
 #[inline]
 pub(crate) fn points_equal(
     evaluator: &PredicateEvaluator,
@@ -114,7 +120,8 @@ pub(crate) fn points_equal(
     )
 }
 
-/// Decide whether a point is inside a closed indexed ring by even-odd parity.
+/// Include the boundary when deciding even-odd containment of an indexed ring.
+/// An unresolved Hyperlimit classification, including an invalid index, is a predicate error.
 pub(crate) fn point_in_ring_even_odd(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -129,7 +136,9 @@ pub(crate) fn point_in_ring_even_odd(
     )
 }
 
-/// Classify two closed line segments.
+/// Classify crossing, contact, overlap, identity or disjointness of two closed segments.
+/// CDT facts can establish any subset of the four turns. Hyperlimit resolves the
+/// remaining turns and interval comparisons and the evaluator consumes the resulting receipt.
 pub(crate) fn segment_intersection(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -172,22 +181,27 @@ pub(crate) fn segment_intersection(
 }
 
 #[cfg(test)]
+/// Boundary degeneracies and distinct scalar representations in topology queries.
 mod tests {
     use super::*;
     use crate::context::TriangulationContext;
     use crate::types::Real;
 
+    /// Permit terminal decisions in the predicate delegation fixtures.
     const APPROX: TriangulationContext =
         TriangulationContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
 
+    /// Start each fixture with a fresh certainty receipt.
     fn evaluator() -> PredicateEvaluator {
         PredicateEvaluator::new(&APPROX)
     }
 
+    /// Construct a site whose two coordinates are exact integers.
     fn p(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Reversing a closed segment preserves its image and the identical-segment relation.
     #[test]
     fn segment_intersection_delegates_identical_segments_to_hyperlimit() {
         assert_eq!(
@@ -196,12 +210,14 @@ mod tests {
         );
     }
 
+    /// A segment collapsed to one site contains exactly that site.
     #[test]
     fn point_on_segment_delegates_degenerate_segments_to_hyperlimit() {
         assert!(point_on_segment(&evaluator(), &p(2, 3), &p(2, 3), &p(2, 3)).unwrap());
         assert!(!point_on_segment(&evaluator(), &p(2, 3), &p(2, 3), &p(2, 4)).unwrap());
     }
 
+    /// Require equal coordinates for commuted sums with distinct representations.
     #[test]
     fn point_equality_uses_numeric_not_representation_equality() {
         let left = Point2::new(Real::pi() + Real::e(), Real::zero());
@@ -211,6 +227,7 @@ mod tests {
         assert_eq!(points_equal(&evaluator(), &left, &right), Ok(true));
     }
 
+    /// Accept an opaque coordinate shared by both operands.
     #[test]
     fn point_equality_short_circuits_identical_opaque_representations() {
         let point = Point2::new(Real::e().sin(), Real::zero());

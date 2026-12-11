@@ -50319,6 +50319,42 @@ The repository index now contains 3,149 Rust paths. Of these, 1,323 lack an
 exact ledger reference, including 33 of Hypertri’s 48 Rust paths. File
 references and build-specific item counts track different aspects of review.
 
+### Hypertri collinearity after a refused insertion (2026-12-11)
+
+Read `crates/hypertri/src/collinear.rs` and `crates/hypertri/src/predicates.rs`
+in full, including their inline test modules. Traced face line memberships from
+Hypermesh through the constrained hull entry point, the operation-local
+evaluator and Hyperlimit's segment classifiers. Hypermesh maps point IDs to
+indices in its sorted triangulation table and supplies the weakest certainty
+consumed so far. Hypertri checks index bounds when binding the facts to that
+point slice. The caller supplies the geometric proof. A fact lookup preserves
+its qualification until a predicate consumes it. A point on a known line can
+still fall outside the closed segment.
+
+At `d757024ad`, two insertions rejected at the line-count limit retained their
+memberships with the same line ID. The lookup then certified zero orientation
+for the points (0,1), (1,1), (0,2), whose signed determinant is +1. The fix
+removes the attempted memberships before returning the existing error. The
+regression sets the private count one below its limit, accepts the final line,
+ignores an input containing only two distinct indices and rejects two distinct
+horizontal lines.
+Under both policies it checks the accepted certificate, each rejected triple,
+the mixed triple and the resulting fact collection. The test failed on the
+parent at the mixed triple and passed after rollback. It exercises the count
+boundary without allocating billions of entries (P4, P6, P8).
+
+For these two library sources, all-feature private Rustdoc JSON contains prose
+on 28 of 28 named authored declarations and re-exports. Four derived trait
+members have no separately attached prose. The private HTML build passed with
+warnings denied.
+
+All 232 all-feature Hypertri tests, including four doctests, passed on rerun.
+An earlier doctest invocation during the private documentation build failed to
+load three dependency crates. All 43 downstream surface-arrangement tests
+passed, as did workspace formatting, all-feature Hypertri Clippy for the
+library and tests, and all 18 documentation-tool tests. The scope inventory
+counts 1,321 of 3,149 Rust paths still lacking an exact ledger reference.
+
 ## Next work
 
 Check other validation paths for nonadjacent intersections and coincident
@@ -50326,8 +50362,8 @@ sites in manually assembled triangulations. Trace the rational coordinate
 broad-phase ordering guarantee through conversion caches and interruption.
 Review general Earcut’s normalization of degenerate exteriors paired with
 invalid holes, and the constraints path’s published point table for new sites.
-Check rollback of collinear fact memberships at the line-count limit and
-preservation of lower-level refinement reasons in triangulation errors.
+Check how triangulation errors carry lower-level refinement reasons and how
+collinearity storage/count limits propagate to callers as resource failures.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

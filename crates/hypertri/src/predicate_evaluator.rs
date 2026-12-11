@@ -61,8 +61,9 @@ impl PredicateEvaluator {
         Ok(evaluator)
     }
 
-    /// The zero orientation of three points that recorded facts place on one
-    /// line, consumed under this operation's policy.
+    /// Look up a zero orientation admissible under this operation's policy.
+    /// Lookup alone leaves the aggregate certainty untouched. The caller carries
+    /// the receipt into the predicate that consumes the orientation.
     #[cfg(feature = "cdt")]
     pub(crate) fn known_zero(
         &self,

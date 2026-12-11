@@ -19,11 +19,14 @@ use hyperlimit::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, Sign}
 /// The certainty is that of the weakest evidence behind the facts. Facts that
 /// consumed the approximate terminal are used only under `APPROXIMATE_512`,
 /// and using one makes the outcome approximate; under `STRICT` they are
-/// ignored and every determinant is evaluated.
+/// ignored and the ordinary predicate paths decide orientation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CollinearPointFacts {
+    /// Pairs of point index and line ID, grouped by insertion and distinct within each line.
     memberships: Vec<(usize, u32)>,
+    /// Number of accepted lines, also the next line ID while capacity remains.
     lines: u32,
+    /// Weakest evidence supplied by the caller for the entire collection.
     certainty: TriangulationCertainty,
 }
 
@@ -40,7 +43,12 @@ impl CollinearPointFacts {
     /// Record that the points with these indices lie on one line.
     ///
     /// Repeated indices are ignored, as is a line of fewer than three distinct
-    /// points.
+    /// points. Indices are checked against the point slice when triangulation starts.
+    /// The caller is responsible for proving that the indexed points are collinear.
+    ///
+    /// Returns an input error if membership storage cannot be reserved or adding
+    /// the line would exceed `u32::MAX` recorded lines. Previously recorded facts
+    /// remain usable after either error.
     pub fn push_line(&mut self, points: &[usize]) -> Result<()> {
         if points.len() < 3 {
             return Ok(());
@@ -67,9 +75,13 @@ impl CollinearPointFacts {
             self.memberships.truncate(start);
             return Ok(());
         }
-        self.lines = line.checked_add(1).ok_or(Error::InvalidInput {
-            reason: "too many collinear point facts",
-        })?;
+        let Some(next) = line.checked_add(1) else {
+            self.memberships.truncate(start);
+            return Err(Error::InvalidInput {
+                reason: "too many collinear point facts",
+            });
+        };
+        self.lines = next;
         Ok(())
     }
 
@@ -95,13 +107,19 @@ impl CollinearPointFacts {
 /// no index and no facts.
 #[derive(Debug)]
 pub(crate) struct CollinearIndex {
+    /// Address of the first element in the source slice, valid for this operation.
     base: usize,
+    /// Number of points addressable from the base.
     len: usize,
+    /// Accepted memberships sorted by point index, then line ID, for range lookup.
     memberships: Vec<(usize, u32)>,
+    /// Receipt attached to any zero orientation inferred from these memberships.
     certainty: Certainty,
 }
 
 impl CollinearIndex {
+    /// Copy and sort the memberships, rejecting allocation failure or an out-of-range index.
+    /// The caller must keep the source slice live in place throughout lookup.
     pub(crate) fn new(points: &[Point2], facts: &CollinearPointFacts) -> Result<Self> {
         let mut memberships = Vec::new();
         memberships
@@ -127,6 +145,7 @@ impl CollinearIndex {
         })
     }
 
+    /// Recover an index only for an element address in the operation's source slice.
     fn index_of(&self, point: &Point2) -> Option<usize> {
         let offset = (point as *const Point2 as usize).checked_sub(self.base)?;
         let size = core::mem::size_of::<Point2>();
@@ -137,6 +156,7 @@ impl CollinearIndex {
         (index < self.len).then_some(index)
     }
 
+    /// Borrow the contiguous memberships for a point, possibly an empty slice.
     fn lines_of(&self, point: usize) -> &[(usize, u32)] {
         let start = self
             .memberships
@@ -160,7 +180,7 @@ impl CollinearIndex {
         })
     }
 
-    /// The certified zero orientation of three points of one recorded line,
+    /// The zero orientation, with inherited certainty, of three points of one recorded line,
     /// when `policy` accepts the facts.
     pub(crate) fn known_zero(
         &self,
@@ -176,18 +196,21 @@ impl CollinearIndex {
 }
 
 #[cfg(test)]
+/// Source identity, policy, insertion failure and constrained-topology regressions.
 mod tests {
     use super::*;
     use crate::cdt::constrained_triangulation_convex_hull_with_collinear_facts as triangulate;
     use crate::context::TriangulationContext;
     use crate::types::{Constraint, Real};
 
+    /// Build a trigonometric zero that reaches the policy terminal in this fixture.
     fn unresolved_zero() -> Real {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
         crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
     }
 
+    /// Accept a recorded triple only for its borrowed source points under an admissible policy.
     #[test]
     fn collinearity_lookup_requires_the_original_point_buffer_and_admissible_policy() {
         // The exact integer determinant is 1*4 - 2*2 = 0. The copied
@@ -242,6 +265,47 @@ mod tests {
         }
     }
 
+    /// Two refused horizontal lines must never certify a noncollinear mixed triple.
+    #[test]
+    fn refused_lines_leave_only_previously_accepted_memberships() {
+        let points: Vec<_> = (0..9)
+            .map(|i| Point2::new(Real::from(i % 3), Real::from(i / 3)))
+            .collect();
+        let mut facts = CollinearPointFacts::new(TriangulationCertainty::Certified);
+        // Enter the final available line slot without constructing billions of facts.
+        facts.lines = u32::MAX - 1;
+        facts.push_line(&[2, 1, 0, 1]).unwrap();
+        let accepted = facts.clone();
+        facts.push_line(&[3, 4, 4]).unwrap();
+        for line in [[3, 4, 5], [6, 7, 8]] {
+            assert!(matches!(
+                facts.push_line(&line),
+                Err(Error::InvalidInput {
+                    reason: "too many collinear point facts"
+                })
+            ));
+        }
+        let index = CollinearIndex::new(&points, &facts).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let known = |a: usize, b: usize, c: usize| {
+                index.known_zero(&points[a], &points[b], &points[c], policy)
+            };
+            // (0,1), (1,1), (0,2) have determinant +1.
+            assert!(known(3, 4, 6).is_none());
+            assert!(known(3, 4, 5).is_none());
+            assert!(known(6, 7, 8).is_none());
+            assert!(matches!(
+                known(0, 1, 2),
+                Some(PredicateOutcome::Decided {
+                    value: Sign::Zero,
+                    certainty: Certainty::Exact,
+                    ..
+                })
+            ));
+        }
+        assert_eq!(facts, accepted);
+    }
+
     /// A square crossed by a constrained chain on the line `y = x / 2 + 2`,
     /// whose middle point is on it only by an identity no proof decides. No
     /// other three points are collinear.
@@ -262,6 +326,7 @@ mod tests {
         (points, constraints)
     }
 
+    /// Recover both constrained edges with exact evidence and exercise qualified replay.
     #[test]
     fn recorded_collinearity_completes_a_triangulation_the_determinant_cannot() {
         let (points, constraints) = diagonal_chain();
@@ -320,6 +385,7 @@ mod tests {
         ));
     }
 
+    /// Recognize an overlapping constraint pair once its unresolved collinearity is supplied.
     #[test]
     fn recorded_collinearity_decides_overlapping_constraints() {
         // Constraints 4-6 and 5-7 overlap on the line `y = x / 2 + 2`, from
