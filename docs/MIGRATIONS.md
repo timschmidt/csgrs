@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Connectivity at partially labelled Bézier endpoints (2026-12-10)
+
+Retained traversal can now join chains that previously split when the graph
+reached 16 fragments. A labelled end with an algebraic coordinate or another
+native coordinate lacking a rational hash key can still meet an unlabelled
+start by coordinate equality. Two supplied vertex IDs continue to decide
+their own incidence.
+
+Coordinate equality used by retained endpoints and rational Bézier candidate
+replay now checks the local selection evidence before trusting a stored
+point witness. Matching copies of a malformed endpoint no longer establish
+a connection. Candidate replay also checks the evidence before using an
+axis interval to exclude a contact.
+
 ## Retained tangent comparisons with stale evidence (2026-12-10)
 
 A retained Bézier tangent comparison can now report `ArithmeticFailed`

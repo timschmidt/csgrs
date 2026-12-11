@@ -1,21 +1,10 @@
-//! Retained traversal graph for split Bezier and conic fragments.
+//! Connect oriented split fragments into open chains and closed boundary walks.
 //!
-//! Higher-order booleans need an arrangement graph before they can emit
-//! concrete regions. This module is a deliberately small, testable traversal
-//! substrate for the fragments produced by [`crate::bezier_split::BezierSplitMaterialization2`]: it
-//! connects materialized Bezier/conic fragments by exact endpoint equality,
-//! follows branch-free chains, and can optionally resolve simple branch
-//! vertices by exact tangent angle order. A retained traversal variant also
-//! consumes algebraic endpoint-image fragments with certified connectivity and
-//! exact tangent evidence, including retained source expressions. Unresolved
-//! overlaps and branches whose local order is uncertified remain classified.
-//!
-//! That boundary is exact-computation discipline: topology code may retain unresolved exact objects, but it must
-//! not invent a floating successor. The branch-free chain walk mirrors the
-//! regularized graph assumption in polygon clipping traversal
-//! while multi-successor handling follows the degenerate-intersection clipping
-//! model: when local
-//! order is not certified, traversal stops instead of guessing.
+//! Two labelled endpoints use their arrangement vertex IDs. Otherwise traversal
+//! can compare native coordinates or represented roots under the curve policy.
+//! A branch can use a certified successor or compare outgoing derivatives,
+//! including higher-order contact at a common tangent. The result refers back
+//! to the supplied fragments. Missing evidence can leave traversal uncertain.
 
 use crate::CurvePointData2;
 use std::{borrow::Cow, cmp::Ordering, collections::HashMap};
@@ -41,28 +30,37 @@ use hypersolve::AlgebraicRootRepresentation;
 /// One retained Bezier arrangement fragment with source provenance.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierArrangementFragment2 {
+    /// Index of the input curve from which this span was split.
     source_curve_index: usize,
+    /// Position assigned to this split piece by the source-curve producer.
     source_fragment_index: usize,
+    /// Arrangement vertex at the oriented start, when supplied by topology.
     start_topology_vertex: Option<usize>,
+    /// Arrangement vertex at the oriented end, when supplied by topology.
     end_topology_vertex: Option<usize>,
+    /// Original geometry and parameter selection for this piece.
     fragment: BezierSplitFragment2,
 }
 
-/// Branch-free retained Bezier arrangement graph.
+/// Oriented split fragments with endpoint and provenance data for boundary traversal.
 pub(crate) struct BezierArrangementGraph2 {
+    /// Input order defines the fragment indices used in successor lists and output chains.
     fragments: Vec<BezierArrangementFragment2>,
 }
 
 /// One endpoint-connected traversal chain through retained Bezier fragments.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierArrangementChain2 {
+    /// Ordered positions in the graph’s fragment storage.
     fragment_indices: Vec<usize>,
+    /// Closure recorded by traversal or supplied by the chain constructor.
     closed: bool,
 }
 
-/// Traversal result for a branch-free retained Bezier arrangement graph.
+/// Chains with disjoint fragment indices produced by retained boundary traversal.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct BezierArrangementTraversal2 {
+    /// Open or closed walks sharing no fragment index.
     chains: Vec<BezierArrangementChain2>,
 }
 
@@ -82,6 +80,8 @@ impl BezierArrangementFragment2 {
         }
     }
 
+    /// Attach the optional vertex IDs for the current fragment orientation. Traversal trusts two
+    /// supplied IDs to decide incidence.
     pub(crate) const fn with_topology_vertices(
         mut self,
         start_topology_vertex: Option<usize>,
@@ -92,10 +92,12 @@ impl BezierArrangementFragment2 {
         self
     }
 
+    /// Return the vertex ID assigned to the outgoing start, if the producer supplied one.
     pub(crate) const fn start_topology_vertex(&self) -> Option<usize> {
         self.start_topology_vertex
     }
 
+    /// Return the vertex ID assigned to the arriving end, if supplied.
     pub(crate) const fn end_topology_vertex(&self) -> Option<usize> {
         self.end_topology_vertex
     }
@@ -117,6 +119,8 @@ impl BezierArrangementFragment2 {
 }
 
 impl BezierArrangementGraph2 {
+    /// Keep the producer’s fragment order and topology evidence for subsequent walks.
+    /// Construction performs no adjacency or degree checks.
     pub(crate) fn from_certified_fragments(fragments: Vec<BezierArrangementFragment2>) -> Self {
         Self { fragments }
     }
@@ -131,21 +135,10 @@ impl BezierArrangementGraph2 {
         self.fragments.len()
     }
 
-    /// Traverses retained fragments using native and algebraic endpoint evidence.
-    ///
-    /// This is the first traversal consumer for
-    /// [`BezierSplitFragment2::RetainedBezier`]. It connects endpoints
-    /// only when the retained point evidence is exact and structurally equal
-    /// (or when a represented coordinate has an exact point witness matching
-    /// a native point). At a branch vertex it compares outgoing tangents with
-    /// either the native exact cross/dot predicate or
-    /// the sign of the cross and dot products of algebraic tangents.
-    ///
-    /// The method deliberately does not materialize concrete Bezier regions
-    /// from algebraic fragments. It only proves traversal order over retained
-    /// evidence, preserving the exactness model's construction/decision boundary from
-    /// exact-computation discipline, and matching the arrangement local-order discipline in de
-    /// standard arrangement algorithms.
+    /// Connect retained endpoints and follow the earliest outgoing turn from each
+    /// incoming tangent. Shared vertex IDs take precedence over coordinates.
+    /// Equal tangent directions can require curvature or third derivatives.
+    /// A missing or unresolved branch choice leaves the traversal uncertain.
     pub fn traverse_retained_with_tangent_order(
         &self,
         policy: &CurveContext,
@@ -153,6 +146,8 @@ impl BezierArrangementGraph2 {
         self.traverse_retained_with_certified_successors(&[], policy)
     }
 
+    /// Use a supplied successor when it belongs to the current adjacency list. Resolve uncovered
+    /// branches in base-relative turn order.
     pub(crate) fn traverse_retained_with_certified_successors(
         &self,
         certified_successors: &[Option<usize>],
@@ -161,6 +156,7 @@ impl BezierArrangementGraph2 {
         self.traverse_retained_with_successor_rule(certified_successors, false, policy)
     }
 
+    /// Follow supplied successors with the filled-left face convention at uncovered branches.
     pub(crate) fn traverse_retained_filled_left_faces_with_certified_successors(
         &self,
         certified_successors: &[Option<usize>],
@@ -169,6 +165,9 @@ impl BezierArrangementGraph2 {
         self.traverse_retained_with_successor_rule(certified_successors, true, policy)
     }
 
+    /// Build adjacency before walking chains. With successor evidence, defer tangent
+    /// construction until an uncovered branch needs ordering. Walk predecessor-free starts first
+    /// and then remaining cycles.
     fn traverse_retained_with_successor_rule(
         &self,
         certified_successors: &[Option<usize>],
@@ -292,7 +291,8 @@ impl BezierArrangementGraph2 {
 }
 
 impl BezierArrangementChain2 {
-    /// Constructs a traversal chain from retained fragment indices.
+    /// Record a walk with its supplied closure flag. An empty or repeated index
+    /// is a topology error. The caller supplies the graph and closure evidence.
     pub fn new(fragment_indices: Vec<usize>, closed: bool) -> CurveResult<Self> {
         validate_arrangement_chain_indices(&fragment_indices)?;
         Ok(Self {
@@ -306,7 +306,7 @@ impl BezierArrangementChain2 {
         &self.fragment_indices
     }
 
-    /// Returns true when the chain's last endpoint equals its first endpoint.
+    /// Return the closure flag recorded for the walk.
     pub const fn is_closed(&self) -> bool {
         self.closed
     }
@@ -318,7 +318,8 @@ impl BezierArrangementChain2 {
 }
 
 impl BezierArrangementTraversal2 {
-    /// Constructs a traversal result from chains.
+    /// Collect walks after checking that each index occurs at most once across
+    /// all chains. An empty collection represents a traversal with no fragments.
     pub fn new(chains: Vec<BezierArrangementChain2>) -> CurveResult<Self> {
         validate_arrangement_traversal_indices(&chains)?;
         Ok(Self { chains })
@@ -330,6 +331,8 @@ impl BezierArrangementTraversal2 {
     }
 }
 
+/// Reject empty chains and repeated indices within a chain with a topology error. This check
+/// needs no graph and cannot check endpoint incidence.
 fn validate_arrangement_chain_indices(fragment_indices: &[usize]) -> CurveResult<()> {
     if fragment_indices.is_empty() {
         return Err(CurveError::Topology(
@@ -349,6 +352,8 @@ fn validate_arrangement_chain_indices(fragment_indices: &[usize]) -> CurveResult
     Ok(())
 }
 
+/// Validate each chain and reject any shared fragment index across chains. An empty set of
+/// chains is valid.
 fn validate_arrangement_traversal_indices(chains: &[BezierArrangementChain2]) -> CurveResult<()> {
     let mut indices = Vec::new();
     for chain in chains {
@@ -365,6 +370,8 @@ fn validate_arrangement_traversal_indices(chains: &[BezierArrangementChain2]) ->
     Ok(())
 }
 
+/// Package a walk and its closure flag, mapping rejected index sequences to an unsupported
+/// classification.
 fn decided_arrangement_chain(
     fragment_indices: Vec<usize>,
     closed: bool,
@@ -375,6 +382,8 @@ fn decided_arrangement_chain(
     }
 }
 
+/// Publish the chains after validating index uniqueness, or return an unsupported
+/// classification.
 fn decided_arrangement_traversal(
     chains: Vec<BezierArrangementChain2>,
 ) -> Classification<BezierArrangementTraversal2> {
@@ -385,19 +394,33 @@ fn decided_arrangement_traversal(
 }
 
 #[derive(Clone, Debug)]
+/// Native endpoint positions and first derivatives, with optional higher derivatives at the
+/// start.
 struct EndpointData {
+    /// First point in the oriented span.
     start: Point2,
+    /// Last point in the oriented span.
     end: Point2,
+    /// Velocity at the outgoing start.
     start_tangent: TangentVector,
+    /// Velocity arriving at the end.
     end_tangent: TangentVector,
+    /// Acceleration for a first-order tie at the start.
     start_second_derivative: Option<TangentVector>,
+    /// Jerk for a higher-order tie at the start.
     start_third_derivative: Option<TangentVector>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct ExactRationalPointKey([Rational; 2]);
+/// Hash key for a point whose two scalar coordinates already store rational values.
+struct ExactRationalPointKey(
+    /// Horizontal and vertical coordinates in that order.
+    [Rational; 2],
+);
 
 impl ExactRationalPointKey {
+    /// Extract stored rational coordinates for hashing. A point with either coordinate in
+    /// another scalar representation has no key.
     fn from_point(point: &Point2) -> Option<Self> {
         Some(Self([
             point.x().exact_rational_ref()?.clone(),
@@ -406,18 +429,26 @@ impl ExactRationalPointKey {
     }
 }
 
+/// Minimum fragment count at which adjacency builds an index instead of scanning every start.
 const EXACT_ENDPOINT_BUCKET_MIN_COUNT: usize = 16;
 
 #[derive(Debug, Default)]
+/// Candidate start indices grouped by topology identity and exact rational coordinate key.
 struct RetainedEndpointStartIndex {
+    /// All labelled starts grouped by arrangement vertex.
     by_vertex: HashMap<usize, Vec<usize>>,
+    /// Rational-coordinate buckets for starts carrying a vertex ID.
     with_vertex_exact: HashMap<ExactRationalPointKey, Vec<usize>>,
+    /// Labelled starts whose coordinates lack a rational hash key.
     with_vertex_unkeyed: Vec<usize>,
+    /// Rational-coordinate buckets for starts without a vertex ID.
     without_vertex_exact: HashMap<ExactRationalPointKey, Vec<usize>>,
+    /// Unlabelled starts requiring a coordinate comparison or lacking a position.
     without_vertex_unkeyed: Vec<usize>,
 }
 
 impl RetainedEndpointStartIndex {
+    /// Partition starts in fragment order, recording labelled starts in the vertex map as well.
     fn new(endpoints: &[RetainedEndpointData]) -> Self {
         let mut index = Self::default();
         for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
@@ -460,15 +491,26 @@ impl RetainedEndpointStartIndex {
         index
     }
 
+    /// Visit plausible starts until the callback returns an error. Two vertex IDs decide
+    /// connectivity. A coordinate-bearing end without a rational key may still match any
+    /// unlabelled start.
     fn try_for_each_candidate<E>(
         &self,
         vertex: Option<usize>,
-        key: Option<&ExactRationalPointKey>,
+        endpoint: Option<&RetainedEndpointKey>,
         endpoint_count: usize,
         mut visit: impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
+        let key = endpoint.and_then(exact_retained_endpoint_key);
         if let Some(vertex) = vertex {
-            let Some(key) = key else {
+            let Some(key) = key.as_ref() else {
+                if endpoint.is_some()
+                    && (!self.without_vertex_exact.is_empty()
+                        || !self.without_vertex_unkeyed.is_empty())
+                {
+                    // An unlabelled start can match this end by coordinates alone.
+                    return (0..endpoint_count).try_for_each(visit);
+                }
                 return self
                     .by_vertex
                     .get(&vertex)
@@ -492,7 +534,7 @@ impl RetainedEndpointStartIndex {
                 .copied()
                 .try_for_each(visit);
         }
-        let Some(key) = key else {
+        let Some(key) = key.as_ref() else {
             return (0..endpoint_count).try_for_each(visit);
         };
         self.with_vertex_exact
@@ -507,6 +549,8 @@ impl RetainedEndpointStartIndex {
     }
 }
 
+/// Index native points with two stored rational coordinates. Represented roots take the
+/// comparison path even when a point witness is available.
 fn exact_retained_endpoint_key(endpoint: &RetainedEndpointKey) -> Option<ExactRationalPointKey> {
     match endpoint {
         RetainedEndpointKey::Exact(point) => ExactRationalPointKey::from_point(point),
@@ -515,62 +559,108 @@ fn exact_retained_endpoint_key(endpoint: &RetainedEndpointKey) -> Option<ExactRa
 }
 
 #[derive(Clone, Debug)]
+/// Cartesian derivative components in the current traversal direction.
 struct TangentVector {
+    /// Horizontal component, before normalization.
     dx: Real,
+    /// Vertical component in the same parameterization.
     dy: Real,
 }
 
 #[derive(Clone, Debug)]
+/// Both oriented endpoints and the evidence available for a successor comparison.
 struct RetainedEndpointData {
+    /// Coordinate evidence for the outgoing start, when materialized.
     start: Option<RetainedEndpointKey>,
+    /// Coordinate evidence for the arriving end, when materialized.
     end: Option<RetainedEndpointKey>,
+    /// Identity supplied by topology for the oriented start.
     start_topology_vertex: Option<usize>,
+    /// Identity supplied by topology for the oriented end.
     end_topology_vertex: Option<usize>,
+    /// Outgoing first derivative, when already available.
     start_tangent: Option<RetainedTangentVector>,
+    /// Arriving first derivative, when already available.
     end_tangent: Option<RetainedTangentVector>,
+    /// Outgoing acceleration for comparing curvature.
     start_second_derivative: Option<RetainedTangentVector>,
+    /// Outgoing jerk for resolving higher contact.
     start_third_derivative: Option<RetainedTangentVector>,
+    /// Original selected source for deferred start derivatives.
     start_derivative_source: Option<RetainedAlgebraicDerivativeSource>,
+    /// Original selected source for a deferred incoming tangent.
     end_derivative_source: Option<RetainedAlgebraicDerivativeSource>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Select the evidence requested during endpoint setup.
 enum RetainedEndpointScope {
+    /// Request the positions or vertex IDs used to join fragments.
     Connectivity,
+    /// Also request the directions used to resolve branches.
     TangentOrder,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// Cartesian position available for comparing endpoints without a pair of vertex IDs.
 enum RetainedEndpointKey {
-    Exact(Box<Point2>),
+    /// A native point, possibly with nonrational exact coordinates.
+    Exact(
+        /// Position retained by the fragment.
+        Box<Point2>,
+    ),
+    /// Two selected scalar roots for an algebraic image.
     Algebraic {
+        /// Horizontal coordinate with its polynomial and isolator.
         x: Box<AlgebraicRootRepresentation>,
+        /// Vertical coordinate with its polynomial and isolator.
         y: Box<AlgebraicRootRepresentation>,
     },
 }
 
 #[derive(Clone, Debug)]
+/// Direction or higher derivative used at an arrangement vertex.
 enum RetainedTangentVector {
-    Native(Box<TangentVector>),
-    Algebraic(Box<BezierAlgebraicTangentVector2>),
+    /// Derivative available in exact scalar coordinates.
+    Native(
+        /// Components in the oriented fragment parameter.
+        Box<TangentVector>,
+    ),
+    /// Derivative with represented roots or a selected parametric source.
+    Algebraic(
+        /// Definition used for joint scalar predicates and reversal.
+        Box<BezierAlgebraicTangentVector2>,
+    ),
 }
 
 #[derive(Clone, Debug)]
+/// Position and derivative evidence for one end before assembling an oriented fragment.
 struct RetainedEndpointSideData {
+    /// Stored endpoint for coordinate equality.
     point: Option<RetainedEndpointKey>,
+    /// First derivative in the current orientation.
     tangent: Option<RetainedTangentVector>,
+    /// Second derivative when available.
     second_derivative: Option<RetainedTangentVector>,
+    /// Third derivative when available.
     third_derivative: Option<RetainedTangentVector>,
+    /// Selected source for a derivative that has yet to be evaluated.
     derivative_source: Option<RetainedAlgebraicDerivativeSource>,
 }
 
 #[derive(Clone, Debug)]
+/// Deferred derivative evaluation at a selected parameter on the source curve.
 struct RetainedAlgebraicDerivativeSource {
+    /// Exact source span for differentiation.
     curve: Box<BezierSubcurve2>,
+    /// Evaluation point selected on that span.
     parameter: crate::BezierAlgebraicParameter2,
+    /// Whether odd-order derivatives require a sign change.
     reversed: bool,
 }
 
+/// Copy the two vertex IDs into a connectivity record without evaluating positions or
+/// derivatives.
 fn retained_topology_endpoint_data(
     arrangement_fragment: &BezierArrangementFragment2,
 ) -> RetainedEndpointData {
@@ -588,6 +678,9 @@ fn retained_topology_endpoint_data(
     }
 }
 
+/// Collect the positions and derivatives available for an oriented split fragment. Some carriers
+/// contribute only topology IDs. Propagate an unresolved endpoint classification before
+/// traversal.
 fn retained_endpoint_data(
     arrangement_fragment: &BezierArrangementFragment2,
     scope: RetainedEndpointScope,
@@ -771,6 +864,8 @@ fn retained_endpoint_data(
     }
 }
 
+/// Evaluate positions and first derivatives at both scalar range endpoints. Reverse order and
+/// negate velocities for backward traversal. Higher derivatives are absent.
 fn analytic_parallel_endpoint_data(
     fragment: &crate::BezierParallelFragment2,
     policy: &CurveContext,
@@ -844,6 +939,8 @@ fn analytic_parallel_endpoint_data(
     })
 }
 
+/// Prepare one end from its image or exact source parameter. A labelled lazy image may keep only
+/// its derivative source. Coordinate-only setup skips tangents when possible.
 fn retained_endpoint_side_data(
     parameter: &BezierParameter2,
     image: Option<&BezierAlgebraicEndpointImage2>,
@@ -931,6 +1028,8 @@ fn retained_endpoint_side_data(
     retained_exact_source_endpoint_side_data(source_curve, parameter, true, policy).map(Some)
 }
 
+/// Evaluate the outgoing jet on the restriction from the exact parameter to one. At the source
+/// end use the reversed span and transport odd derivatives back.
 fn retained_exact_source_endpoint_side_data(
     source_curve: &BezierSubcurve2,
     parameter: &Real,
@@ -985,6 +1084,8 @@ fn retained_exact_source_endpoint_side_data(
     }
 }
 
+/// Unpack position, velocity, acceleration, jerk and deferred source. A missing side supplies
+/// five absent components.
 fn retained_endpoint_side_parts(
     side: Option<RetainedEndpointSideData>,
 ) -> (
@@ -1006,6 +1107,8 @@ fn retained_endpoint_side_parts(
     }
 }
 
+/// Transport an optional side through reversal. The outer option reports whether the required
+/// derivative negations succeeded.
 fn reverse_retained_endpoint_side_option(
     side: Option<RetainedEndpointSideData>,
     policy: &CurveContext,
@@ -1016,6 +1119,8 @@ fn reverse_retained_endpoint_side_option(
     }
 }
 
+/// Reverse the odd derivatives and toggle the deferred source orientation. A failed negation
+/// leaves the transformation unresolved.
 fn reversed_retained_endpoint_side(
     mut side: RetainedEndpointSideData,
     policy: &CurveContext,
@@ -1034,6 +1139,8 @@ fn reversed_retained_endpoint_side(
     Some(side)
 }
 
+/// Pair an available source curve with the selected parameter for later derivative evaluation,
+/// initially in forward orientation.
 fn retained_algebraic_derivative_source(
     source_curve: Option<&BezierSubcurve2>,
     parameter: &crate::BezierAlgebraicParameter2,
@@ -1046,6 +1153,8 @@ fn retained_algebraic_derivative_source(
     })
 }
 
+/// Clone both already represented coordinates. A missing projection leaves this point without a
+/// Cartesian endpoint key.
 fn retained_algebraic_point_key(
     point: &RationalBezierAlgebraicPointImage2,
 ) -> Option<RetainedEndpointKey> {
@@ -1057,12 +1166,15 @@ fn retained_algebraic_point_key(
     })
 }
 
+/// Keep the exact tangent image with its parameter and available coordinate evidence.
 fn retained_algebraic_tangent(
     tangent: &RationalBezierAlgebraicTangentImage2,
 ) -> RetainedTangentVector {
     RetainedTangentVector::Algebraic(Box::new(BezierAlgebraicTangentVector2::from_image(tangent)))
 }
 
+/// Reverse a native vector componentwise or use the selected derivative’s negation. The
+/// algebraic path can decline.
 fn negate_retained_tangent(
     tangent: RetainedTangentVector,
     policy: &CurveContext,
@@ -1081,8 +1193,11 @@ fn negate_retained_tangent(
     }
 }
 
+/// Outgoing fragment indices for each end and the corresponding predecessor counts for starts.
 type TangentAdjacency = (Vec<Vec<usize>>, Vec<usize>);
 
+/// Match each fragment end to candidate starts and count incoming edges. A self-edge needs
+/// matching explicit vertex IDs. Unresolved coordinate equality stops construction.
 fn retained_tangent_adjacency(
     endpoints: &[RetainedEndpointData],
     policy: &CurveContext,
@@ -1095,7 +1210,6 @@ fn retained_tangent_adjacency(
         if left.end.is_none() && left.end_topology_vertex.is_none() {
             continue;
         }
-        let left_key = left.end.as_ref().and_then(exact_retained_endpoint_key);
         let mut visit = |right_index: usize| {
             if left_index == right_index
                 && !matches!(
@@ -1128,7 +1242,7 @@ fn retained_tangent_adjacency(
         let result = match &start_index {
             Some(index) => index.try_for_each_candidate(
                 left.end_topology_vertex,
-                left_key.as_ref(),
+                left.end.as_ref(),
                 endpoints.len(),
                 &mut visit,
             ),
@@ -1142,10 +1256,13 @@ fn retained_tangent_adjacency(
 }
 
 #[cfg(test)]
+/// Exercise retained connectivity, derivative demand, topology provenance and traversal order.
 mod endpoint_adjacency_tests {
     use super::*;
 
     #[test]
+    /// Request derivatives above polynomial degree at an algebraic parameter and verify exact
+    /// zero in both traversals.
     fn polynomial_derivative_sources_retain_exact_zero() {
         let controls = [
             point(0),
@@ -1200,6 +1317,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Compare equal-curvature jets with distinct cubic coefficients across native and algebraic
+    /// representations and changes in source speed.
     fn equal_curvature_graph_jets_ignore_source_acceleration() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (first_algebraic, second_algebraic) in
@@ -1262,6 +1381,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Check the effect of reflecting native branches whose first differing normal derivatives
+    /// have the same sign.
     fn native_same_side_derivative_orders_reverse_under_reflection() {
         let vector = |x: i32, y: i32| TangentVector {
             dx: Real::from(x),
@@ -1312,6 +1433,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Vary source speeds while fixing the cubic graphs and verify their third-order traversal
+    /// choices.
     fn native_third_order_comparison_is_invariant_under_parameter_speed() {
         let vector = |x: i32, y: i32| TangentVector {
             dx: Real::from(x),
@@ -1343,6 +1466,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Compare zero-curvature cubics and two reparameterizations of one parabola. Only the
+    /// former pair is ordered by its differing normal jerks.
     fn retained_third_order_fallback_requires_zero_curvature() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for algebraic in [false, true] {
@@ -1389,6 +1514,7 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Verify that negating a represented π yields a witnessed negative π.
     fn represented_tangent_negation_accepts_an_exact_real_result() {
         let value = AlgebraicRootRepresentation::from_exact_value(&Real::pi());
         let negated =
@@ -1398,10 +1524,13 @@ mod endpoint_adjacency_tests {
         assert_eq!(negated.exact_point_witness(), Some(&-Real::pi()));
     }
 
+    /// Build an integer point on the x-axis for endpoint adjacency fixtures.
     fn point(x: i32) -> Point2 {
         Point2::new(Real::from(x), Real::zero())
     }
 
+    /// Construct a fragment record with unique rational endpoints and no vertex IDs or
+    /// derivatives.
     fn endpoint(index: i32) -> RetainedEndpointData {
         RetainedEndpointData {
             start: Some(RetainedEndpointKey::Exact(Box::new(point(
@@ -1421,6 +1550,7 @@ mod endpoint_adjacency_tests {
         }
     }
 
+    /// Isolate the positive root of 2t²−1 between 2/3 and 3/4 under strict policy.
     fn sqrt_half_parameter() -> crate::BezierAlgebraicParameter2 {
         let polynomial = match crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
             vec![Real::from(-1), Real::zero(), Real::from(2)],
@@ -1460,6 +1590,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Exercise endpoint setup when optional algebraic derivative images lack independent
+    /// coordinate projections.
     fn optional_unprojected_derivatives_do_not_block_endpoint_setup() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let polynomial = crate::tests::decided(
@@ -1529,6 +1661,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Compare derivatives reconstructed from retained polynomial sources with their eager
+    /// endpoint images.
     fn lazy_polynomial_endpoint_derivatives_match_eager_images() {
         let policy = CurveContext::STRICT;
         let parameter = sqrt_half_parameter();
@@ -1574,7 +1708,106 @@ mod endpoint_adjacency_tests {
         }
     }
 
+    /// A stored point witness and an identical copy of a malformed selection
+    /// must both leave coordinate-based endpoint connectivity unresolved.
     #[test]
+    fn endpoint_equality_replays_structural_and_witness_evidence() {
+        let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+        let mut stale = root(2);
+        stale.interval.exact_root = Some(Real::zero());
+        let key = RetainedEndpointKey::Algebraic {
+            x: Box::new(stale),
+            y: Box::new(root(0)),
+        };
+        let origin = RetainedEndpointKey::Exact(Box::new(point(0)));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for other in [key.clone(), origin.clone()] {
+                assert_eq!(
+                    retained_endpoints_equal(None, Some(&key), None, Some(&other), &policy),
+                    None
+                );
+            }
+        }
+    }
+
+    /// Growing past the rational-key index threshold must preserve an edge from
+    /// an algebraic endpoint with a topology ID to a matching unlabelled start.
+    #[test]
+    fn unkeyed_vertex_keeps_coordinate_only_successors_at_index_threshold() {
+        let root = |n: i32| AlgebraicRootRepresentation::from_exact_value(&Real::from(n));
+        for count in [
+            EXACT_ENDPOINT_BUCKET_MIN_COUNT - 1,
+            EXACT_ENDPOINT_BUCKET_MIN_COUNT,
+        ] {
+            let mut endpoints: Vec<_> = (0..count as i32).map(endpoint).collect();
+            endpoints[0].end_topology_vertex = Some(7);
+            endpoints[0].end = Some(RetainedEndpointKey::Algebraic {
+                x: Box::new(root(10)),
+                y: Box::new(root(0)),
+            });
+            endpoints[1].start_topology_vertex = Some(7);
+            endpoints[2].start = Some(RetainedEndpointKey::Exact(Box::new(point(10))));
+            endpoints[3].start_topology_vertex = Some(8);
+            endpoints[3].start = endpoints[2].start.clone();
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let Classification::Decided((outgoing, predecessors)) =
+                    retained_tangent_adjacency(&endpoints, &policy)
+                else {
+                    panic!("both endpoint relations are decidable");
+                };
+                assert_eq!(outgoing[0], [1, 2]);
+                assert_eq!(predecessors[1..4], [1, 1, 0]);
+            }
+        }
+    }
+
+    /// A partially labelled chain with an irrational join must traverse the
+    /// same first two fragments on both sides of the indexing threshold.
+    #[test]
+    fn indexed_traversal_keeps_a_nonrational_join() {
+        let join = Point2::new(Real::from(2).sqrt().unwrap(), Real::zero());
+        let fragment = |i, start: Point2, end: Point2| {
+            BezierArrangementFragment2::new(
+                i,
+                0,
+                BezierSplitFragment2::Materialized {
+                    start: BezierParameter2::Exact(Real::zero()),
+                    end: BezierParameter2::Exact(Real::one()),
+                    curve: BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+                        start.clone(),
+                        start,
+                        end,
+                    )),
+                },
+            )
+        };
+        for count in [
+            EXACT_ENDPOINT_BUCKET_MIN_COUNT - 1,
+            EXACT_ENDPOINT_BUCKET_MIN_COUNT,
+        ] {
+            let mut fragments = vec![
+                fragment(0, point(0), join.clone()).with_topology_vertices(None, Some(7)),
+                fragment(1, join.clone(), point(3)),
+            ];
+            for i in 2..count {
+                fragments.push(fragment(i, point(i as i32 * 3), point(i as i32 * 3 + 1)));
+            }
+            let graph = BezierArrangementGraph2::from_certified_fragments(fragments);
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let Classification::Decided(traversal) =
+                    graph.traverse_retained_with_certified_successors(&[Some(1)], &policy)
+                else {
+                    panic!("the shared radical endpoint must connect");
+                };
+                assert_eq!(traversal.chains().len(), count - 1);
+                assert_eq!(traversal.chains()[0].fragment_indices(), &[0, 1]);
+                assert!(!traversal.chains()[0].is_closed());
+            }
+        }
+    }
+
+    #[test]
+    /// Check both vertex-ID matching and coordinate-only fallback for rational-key buckets.
     fn retained_index_combines_topology_vertices_and_exact_coordinate_fallback() {
         let mut endpoints = (0..16).map(endpoint).collect::<Vec<_>>();
         endpoints[0].end = Some(RetainedEndpointKey::Exact(Box::new(point(10))));
@@ -1599,6 +1832,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Check that a branch uncovered by supplied successors obtains the tangent data needed to
+    /// resolve it.
     fn partial_successor_evidence_rebuilds_higher_order_tangents() {
         let point2 = |x, y| Point2::new(Real::from(x), Real::from(y));
         let fragment = |source_curve_index, curve| {
@@ -1635,6 +1870,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Traverse a certified branch-free connection without requiring unused stationary tangent
+    /// data.
     fn certified_branch_free_traversal_defers_unused_zero_tangent() {
         let point2 = |x, y| Point2::new(Real::from(x), Real::from(y));
         let start = point2(0, 0);
@@ -1666,6 +1903,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Follow a labelled connection with supplied successor evidence even when the authored
+    /// coordinates differ.
     fn complete_topology_traversal_defers_unused_endpoint_coordinates() {
         let point2 = |x, y| Point2::new(Real::from(x), Real::from(y));
         let fragment = |source_curve_index: usize,
@@ -1706,6 +1945,8 @@ mod endpoint_adjacency_tests {
     }
 
     #[test]
+    /// Check a one-fragment closed walk when both endpoint IDs and the certified self-successor
+    /// agree.
     fn certified_topology_can_close_one_fragment_at_a_self_contact() {
         let point2 = |x, y| Point2::new(Real::from(x), Real::from(y));
         let fragment = BezierArrangementFragment2::new(
@@ -1734,6 +1975,9 @@ mod endpoint_adjacency_tests {
     }
 }
 
+/// Mark visited fragments and follow successors until returning to the start or reaching an end.
+/// At a dead end compare the final and initial positions for closure. Re-entering a used
+/// non-start fragment leaves the boundary unresolved.
 fn follow_retained_tangent_ordered_chain(
     start: usize,
     outgoing: &[Vec<usize>],
@@ -1786,6 +2030,9 @@ fn follow_retained_tangent_ordered_chain(
     Classification::Uncertain(UncertaintyReason::Boundary)
 }
 
+/// Accept a sole candidate or an adjacent certified successor directly. At an uncovered branch
+/// compare outgoing turns and break directional ties with higher derivatives. An unresolved tie
+/// yields Boundary.
 fn choose_retained_tangent_successor(
     current: usize,
     candidates: &[usize],
@@ -1874,12 +2121,17 @@ fn choose_retained_tangent_successor(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Relative traversal choice obtained from a local comparison.
 enum TurnOrdering {
+    /// Prefer the first outgoing fragment under the chosen traversal convention.
     FirstBeforeSecond,
+    /// Prefer the second outgoing fragment under that convention.
     SecondBeforeFirst,
+    /// The current derivative comparison leaves the candidates tied.
     SameDirection,
 }
 
+/// Exchange first and second preference, preserving ties and uncertainty.
 fn reverse_turn_ordering(ordering: Classification<TurnOrdering>) -> Classification<TurnOrdering> {
     ordering.map(|ordering| match ordering {
         TurnOrdering::FirstBeforeSecond => TurnOrdering::SecondBeforeFirst,
@@ -1888,6 +2140,8 @@ fn reverse_turn_ordering(ordering: Classification<TurnOrdering>) -> Classificati
     })
 }
 
+/// Partition both rays at the base and its opposite. Within one half use the reversed
+/// determinant order for a face with material on the left.
 fn compare_filled_left_face_turn_from_base(
     base: &TangentVector,
     first: &TangentVector,
@@ -1917,6 +2171,8 @@ fn compare_filled_left_face_turn_from_base(
     }
 }
 
+/// Order native tangents by base-relative half-turn, then by the sign of the candidate
+/// determinant within that half.
 fn compare_turn_from_base(
     base: &TangentVector,
     first: &TangentVector,
@@ -1947,6 +2203,8 @@ fn compare_turn_from_base(
     }
 }
 
+/// Use native angular predicates for three native vectors. Embed mixed vectors in the
+/// represented comparison and translate its status into a traversal decision.
 fn compare_retained_turn_from_base(
     base: &RetainedTangentVector,
     first: &RetainedTangentVector,
@@ -2003,6 +2261,8 @@ fn compare_retained_turn_from_base(
     }
 }
 
+/// Borrow a retained algebraic derivative or wrap the two native scalar components as witnessed
+/// roots.
 fn retained_tangent_as_algebraic(
     tangent: &RetainedTangentVector,
 ) -> Cow<'_, BezierAlgebraicTangentVector2> {
@@ -2015,6 +2275,8 @@ fn retained_tangent_as_algebraic(
     }
 }
 
+/// Compare local curvature after a first-order tie. On the algebraic path, equal signed
+/// curvatures can require the third derivatives from both sources.
 fn compare_retained_same_tangent_second_order(
     first: &RetainedEndpointData,
     second: &RetainedEndpointData,
@@ -2124,6 +2386,8 @@ fn compare_retained_same_tangent_second_order(
     }
 }
 
+/// Request both outgoing jerks. With zero curvature compare their normal departures. With equal
+/// nonzero curvature also correct for tangential acceleration.
 fn compare_retained_algebraic_same_tangent_third_order(
     first: &RetainedEndpointData,
     second: &RetainedEndpointData,
@@ -2172,6 +2436,8 @@ fn compare_retained_algebraic_same_tangent_third_order(
     }
 }
 
+/// Select the stored outgoing second or third derivative, or request that order from its
+/// retained source.
 fn retained_algebraic_higher_derivative(
     endpoint: &RetainedEndpointData,
     order: usize,
@@ -2190,6 +2456,8 @@ fn retained_algebraic_higher_derivative(
     )
 }
 
+/// Reuse a stored derivative before evaluating its source at the selected parameter. Positive
+/// orders above polynomial degree give zero. Reversal changes the sign at odd orders.
 fn retained_algebraic_derivative(
     retained: Option<&RetainedTangentVector>,
     source: Option<&RetainedAlgebraicDerivativeSource>,
@@ -2266,6 +2534,8 @@ fn retained_algebraic_derivative(
     Classification::Decided(derivative)
 }
 
+/// Translate the higher-order report. A missing order on success yields Boundary, a failed
+/// construction yields Unsupported, and zero or unsigned tangents yield RealSign.
 fn retained_algebraic_same_tangent_evidence_to_turn(
     status: BezierAlgebraicSameTangentOrderStatus,
     ordering: Option<BezierTangentTurnOrdering2>,
@@ -2293,6 +2563,7 @@ fn retained_algebraic_same_tangent_evidence_to_turn(
     }
 }
 
+/// Borrow the native components if this optional derivative has a native representation.
 fn retained_native_vector(vector: Option<&RetainedTangentVector>) -> Option<&TangentVector> {
     match vector {
         Some(RetainedTangentVector::Native(vector)) => Some(vector),
@@ -2300,6 +2571,8 @@ fn retained_native_vector(vector: Option<&RetainedTangentVector>) -> Option<&Tan
     }
 }
 
+/// Compare signed normal accelerations. On the same side compare speed-normalized curvature. A
+/// single zero side witness leaves a tie, and equal signed curvatures can require both jerks.
 fn compare_same_tangent_second_order(
     first_tangent: &TangentVector,
     first_second_derivative: Option<&TangentVector>,
@@ -2376,6 +2649,8 @@ fn compare_same_tangent_second_order(
     }
 }
 
+/// For equal nonzero curvature, order the signed third graph derivatives by clearing the two
+/// positive squared-speed cubes. Missing jerk leaves a tie.
 fn compare_equal_curvature_third_order(
     first: [&TangentVector; 2],
     first_jerk: Option<&TangentVector>,
@@ -2413,6 +2688,8 @@ fn compare_equal_curvature_third_order(
     }
 }
 
+/// With both normal accelerations zero, compare signed normal jerks and then same-side
+/// normalized magnitudes. A missing or zero witness leaves a tie.
 fn compare_same_tangent_third_order(
     first_tangent: &TangentVector,
     first_third_derivative: Option<&TangentVector>,
@@ -2471,6 +2748,8 @@ fn compare_same_tangent_third_order(
     }
 }
 
+/// Compare squared normal acceleration determinants after cross-multiplying by squared-speed
+/// cubes. Both speeds must be proved nonzero.
 fn compare_same_side_curvature_magnitude(
     first_tangent: &TangentVector,
     first_cross: &Real,
@@ -2495,6 +2774,8 @@ fn compare_same_side_curvature_magnitude(
     }
 }
 
+/// Compare squared normal jerk determinants after clearing fourth powers of squared speed. The
+/// caller accounts for the side of departure.
 fn compare_same_side_third_order_magnitude(
     first_tangent: &TangentVector,
     first_cross: &Real,
@@ -2522,6 +2803,8 @@ fn compare_same_side_third_order_magnitude(
     }
 }
 
+/// Return zero on the positive-cross side or the forward base ray, one on the negative side or
+/// opposite ray. A missing sign or a directionless collinear vector leaves the half unresolved.
 fn turn_half(base: &TangentVector, candidate: &TangentVector, policy: &CurveContext) -> Option<u8> {
     match real_sign(&cross_vectors(base, candidate), policy)? {
         RealSign::Positive => Some(0),
@@ -2534,6 +2817,8 @@ fn turn_half(base: &TangentVector, candidate: &TangentVector, policy: &CurveCont
     }
 }
 
+/// Recognize a shared point identity, otherwise compare x then y under the curve policy. An
+/// unresolved coordinate order may leave equality undecided.
 fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext) -> Option<bool> {
     if left.identity() == right.identity() {
         return Some(true);
@@ -2544,6 +2829,8 @@ fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext) -> Option<
     Some(compare_reals(left.y(), right.y(), policy)? == Ordering::Equal)
 }
 
+/// Use two supplied vertex IDs first. Otherwise compare the available position keys
+/// coordinatewise. An absent key on either side supplies no connection.
 fn retained_endpoints_equal(
     left_topology_vertex: Option<usize>,
     left: Option<&RetainedEndpointKey>,
@@ -2589,40 +2876,18 @@ fn retained_endpoints_equal(
     }
 }
 
-fn compare_reals_equal(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
-    Some(crate::classify::compare_reals(left, right, policy)? == std::cmp::Ordering::Equal)
-}
-
+/// Compare coordinate values for arrangement connectivity. Identical records
+/// share the result of one strict local replay. Distinct records can still
+/// select the same value through point witnesses or a represented-root proof.
 pub(crate) fn represented_roots_equal(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: &CurveContext,
 ) -> Option<bool> {
     if left == right {
-        return Some(true);
+        return left.has_valid_local_evidence().then_some(true);
     }
-    if let (Some(left_witness), Some(right_witness)) =
-        (left.exact_point_witness(), right.exact_point_witness())
-    {
-        return compare_reals_equal(left_witness, right_witness, policy);
-    }
-
-    // Algebraic endpoint images produced from different curve expressions can
-    // represent the same point without having byte-identical construction
-    // payloads. Refine the roots and, when needed, construct their exact
-    // difference rather than comparing interval samples.
-    compare_represented_roots_by_difference(left, right, policy)
-}
-
-fn compare_represented_roots_by_difference(
-    left: &AlgebraicRootRepresentation,
-    right: &AlgebraicRootRepresentation,
-    policy: &CurveContext,
-) -> Option<bool> {
-    crate::bezier_algebraic_image::compare_algebraic_representations_with_policy(
-        left, right, policy,
-    )
-    .map(|ordering| ordering.is_eq())
+    crate::bezier_algebraic_image::algebraic_coordinates_equal(left, right, policy)
 }
 
 impl BezierSubcurve2 {
@@ -2636,10 +2901,14 @@ impl BezierSubcurve2 {
         }
     }
 
+    /// Compute endpoint positions and nonzero tangent directions, including higher derivatives
+    /// at the start when available.
     fn endpoint_data(&self, policy: &CurveContext) -> Classification<EndpointData> {
         self.endpoint_data_with_higher_derivatives(policy, true)
     }
 
+    /// Evaluate endpoint velocities and require both to be nonzero under the supplied policy.
+    /// Optionally include the outgoing acceleration and jerk needed for directional ties.
     fn endpoint_data_with_higher_derivatives(
         &self,
         policy: &CurveContext,
@@ -2749,12 +3018,19 @@ impl BezierSubcurve2 {
     }
 }
 
+/// Quotient derivatives at one endpoint, expressed in the original parameter orientation.
 struct RationalQuadraticEndpointDerivativeJet {
+    /// Velocity with respect to the authored parameter.
     first: TangentVector,
+    /// Acceleration when higher orders were requested.
     second: Option<TangentVector>,
+    /// Jerk when higher orders were requested.
     third: Option<TangentVector>,
 }
 
+/// Differentiate the homogeneous quadratic quotient using weights relative to the endpoint
+/// weight. At the end reverse the controls and restore signs for odd derivatives. A zero weight
+/// is a boundary and an unresolved zero test yields RealSign.
 fn rational_quadratic_endpoint_derivative_jet(
     curve: &crate::RationalQuadraticBezier2,
     at_end: bool,
@@ -2855,10 +3131,14 @@ fn rational_quadratic_endpoint_derivative_jet(
 }
 
 #[cfg(test)]
+/// Compare endpoint derivative shortcuts with the rational quotient recurrence and structural
+/// zero evidence.
 mod rational_quadratic_endpoint_derivative_tests {
     use super::*;
 
     #[test]
+    /// Check that conversion of polynomial endpoint tangents preserves their structural zero
+    /// knowledge.
     fn polynomial_endpoint_tangent_keeps_its_structural_zero_evidence() {
         let policy = CurveContext::STRICT;
         for (dx, expected_status, expected_nonzero) in [
@@ -2877,6 +3157,8 @@ mod rational_quadratic_endpoint_derivative_tests {
     }
 
     #[test]
+    /// Compare conic endpoint derivatives with the general quotient evaluation under multiple
+    /// weights and endpoint orientations.
     fn specialized_endpoint_jets_match_general_rational_quotient_derivatives() {
         let policy = CurveContext::STRICT;
 
@@ -2953,11 +3235,15 @@ mod rational_quadratic_endpoint_derivative_tests {
 }
 
 impl TangentVector {
+    /// Separate the first derivative components from the zero knowledge supplied by the endpoint
+    /// evaluator.
     fn from_endpoint_tangent(tangent: crate::EndpointTangent2) -> (Self, ZeroKnowledge) {
         let (dx, dy, zero_status) = tangent.into_components();
         (Self { dx, dy }, zero_status)
     }
 
+    /// Reuse known zero or nonzero status. An unknown or missing status requires checking the
+    /// squared norm.
     fn is_nonzero_with_status(
         &self,
         zero_status: Option<ZeroKnowledge>,
@@ -2970,6 +3256,8 @@ impl TangentVector {
         }
     }
 
+    /// Test the squared norm using structural zero knowledge, then the active policy. An
+    /// undecided zero test cannot establish regularity.
     fn is_nonzero(&self, policy: &CurveContext) -> bool {
         let length_squared = &self.dx * &self.dx + &self.dy * &self.dy;
         match length_squared.zero_status() {
@@ -2980,6 +3268,8 @@ impl TangentVector {
     }
 }
 
+/// Twice the second control-point difference is the constant acceleration of the polynomial
+/// quadratic.
 fn quadratic_second_derivative(curve: &crate::QuadraticBezier2) -> TangentVector {
     let two = Real::from(2_i8);
     let dx = &two * ((curve.start().x() - (&two * curve.control().x())) + curve.end().x());
@@ -2987,6 +3277,8 @@ fn quadratic_second_derivative(curve: &crate::QuadraticBezier2) -> TangentVector
     TangentVector { dx, dy }
 }
 
+/// Six times the first three controls’ second difference gives the cubic acceleration at
+/// parameter zero.
 fn cubic_start_second_derivative(curve: &crate::CubicBezier2) -> TangentVector {
     let six = Real::from(6_i8);
     let dx = &six
@@ -2996,6 +3288,7 @@ fn cubic_start_second_derivative(curve: &crate::CubicBezier2) -> TangentVector {
     TangentVector { dx, dy }
 }
 
+/// Six times the third control-point difference gives the constant jerk of the polynomial cubic.
 fn cubic_third_derivative(curve: &crate::CubicBezier2) -> TangentVector {
     let six = Real::from(6_i8);
     let three = Real::from(3_i8);
@@ -3008,26 +3301,33 @@ fn cubic_third_derivative(curve: &crate::CubicBezier2) -> TangentVector {
     TangentVector { dx, dy }
 }
 
+/// Compute the signed planar determinant of two derivative vectors.
 fn cross_vectors(left: &TangentVector, right: &TangentVector) -> Real {
     (&left.dx * &right.dy) - (&left.dy * &right.dx)
 }
 
+/// Compute the inner product used to distinguish parallel from antiparallel directions.
 fn dot_vectors(left: &TangentVector, right: &TangentVector) -> Real {
     (&left.dx * &right.dx) + (&left.dy * &right.dy)
 }
 
+/// Return the sum of squared velocity components for clearing curvature denominators.
 fn speed_squared(vector: &TangentVector) -> Real {
     (&vector.dx * &vector.dx) + (&vector.dy * &vector.dy)
 }
 
+/// Form a third power for positive speed denominators in graph-derivative comparisons.
 fn cube(value: &Real) -> Real {
     value * value * value
 }
 
+/// Form the exact second power used in same-side magnitude comparisons.
 fn square(value: &Real) -> Real {
     value * value
 }
 
+/// Use known scalar zero status before testing under the caller’s policy. Only a decided nonzero
+/// value succeeds.
 fn definitely_nonzero(value: &Real, policy: &CurveContext) -> bool {
     match value.zero_status() {
         ZeroKnowledge::NonZero => true,

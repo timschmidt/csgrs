@@ -29,7 +29,7 @@ use hypersolve::{
 };
 
 use crate::bezier_algebraic_image::{
-    compare_algebraic_representations_with_policy, parameter_representation,
+    algebraic_coordinates_equal, parameter_representation,
     rational_derivative_images_from_power_basis, rational_point_image_from_power_basis,
 };
 use crate::bezier_parameter::{
@@ -973,9 +973,13 @@ impl RationalBezierIntersectionContext {
 }
 
 #[derive(Clone, Debug)]
+/// Evaluate one projected parameter on its source curve for Cartesian contact replay.
 struct CandidatePointReplay {
+    /// Original point construction used when this parameter pair is confirmed.
     evidence: CurvePoint2,
+    /// Selected horizontal image used for equality or separation.
     x: AlgebraicRootRepresentation,
+    /// Selected vertical image in the same Cartesian frame.
     y: AlgebraicRootRepresentation,
 }
 
@@ -3723,6 +3727,8 @@ impl RationalBezier2 {
         Ok(Some(contacts))
     }
 
+    /// Evaluate an exact parameter directly. For an algebraic parameter, refine up to
+    /// 128 steps seeking both represented coordinates. Missing projections yield None.
     fn candidate_point_replay(
         &self,
         parameter: &BezierParameter2,
@@ -3770,6 +3776,9 @@ impl RationalBezier2 {
         }
     }
 
+    /// Evaluate an available scalar parameter, solve point incidence on the other unit
+    /// span and compare its selected parameters with the target. Without a scalar
+    /// parameter or a deciding incidence proof the pair can remain unresolved.
     fn parameter_pair_same_point_by_incidence(
         &self,
         other: &Self,
@@ -5851,6 +5860,8 @@ fn unique_point_incidence_parameter(
     }
 }
 
+/// Compare x before y so a decided x mismatch excludes the pair immediately.
+/// An undecided x leaves the caller free to try enclosures or source incidence.
 fn candidate_points_equal(
     first: &CandidatePointReplay,
     second: &CandidatePointReplay,
@@ -5864,6 +5875,7 @@ fn candidate_points_equal(
     algebraic_coordinates_equal(&first.y, &second.y, policy)
 }
 
+/// Exclude a Cartesian contact if either axis supplies disjoint replayed bounds.
 fn candidate_point_representations_disjoint(
     first: &CandidatePointReplay,
     second: &CandidatePointReplay,
@@ -5873,17 +5885,24 @@ fn candidate_point_representations_disjoint(
         || represented_root_intervals_disjoint(&first.y, &second.y, policy)
 }
 
+/// Check both local selections before using a strict gap between closed enclosures.
+/// Touching bounds, failed replay and undecided comparisons supply no separation.
 fn represented_root_intervals_disjoint(
     first: &AlgebraicRootRepresentation,
     second: &AlgebraicRootRepresentation,
     policy: &CurveContext,
 ) -> bool {
+    if !first.has_valid_local_evidence() || !second.has_valid_local_evidence() {
+        return false;
+    }
     compare_reals(&first.interval.upper, &second.interval.lower, policy)
         .is_some_and(|ordering| ordering.is_lt())
         || compare_reals(&second.interval.upper, &first.interval.lower, policy)
             .is_some_and(|ordering| ordering.is_lt())
 }
 
+/// Query root simplicity for an algebraic parameter. Exact scalar parameters and
+/// unresolved multiplicities supply no simple-root evidence to this caller.
 fn candidate_parameter_is_simple_root(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -5898,27 +5917,6 @@ fn candidate_parameter_is_simple_root(
         classifications.first(),
         Some(Classification::Decided(true))
     ))
-}
-
-fn algebraic_coordinates_equal(
-    first: &AlgebraicRootRepresentation,
-    second: &AlgebraicRootRepresentation,
-    policy: &CurveContext,
-) -> Option<bool> {
-    if let (Some(first), Some(second)) = (first.exact_point_witness(), second.exact_point_witness())
-    {
-        return compare_reals(first, second, policy).map(|ordering| ordering.is_eq());
-    }
-    compare_algebraic_coordinates(first, second, policy)
-}
-
-fn compare_algebraic_coordinates(
-    first: &AlgebraicRootRepresentation,
-    second: &AlgebraicRootRepresentation,
-    policy: &CurveContext,
-) -> Option<bool> {
-    compare_algebraic_representations_with_policy(first, second, policy)
-        .map(|ordering| ordering.is_eq())
 }
 
 pub(crate) fn resultant_parameter_polynomial(
@@ -6640,6 +6638,29 @@ mod circle_incidence_tests;
 
 #[cfg(test)]
 mod tests {
+    /// The replayed point is the origin. Altering its stored x interval must
+    /// neither identify it by witness nor discard the pair as separated.
+    #[test]
+    fn candidate_replay_rejects_stale_equality_and_separation() {
+        let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let origin = CandidatePointReplay {
+            evidence: Point2::from_values(0, 0).into(),
+            x: zero.clone(),
+            y: zero,
+        };
+        let mut stale = origin.clone();
+        stale.x.interval.lower = Real::one();
+        stale.x.interval.upper = Real::one();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (first, second) in [(&origin, &stale), (&stale, &origin)] {
+                assert_eq!(candidate_points_equal(first, second, &policy), None);
+                assert!(!candidate_point_representations_disjoint(
+                    first, second, &policy
+                ));
+            }
+        }
+    }
+
     #[test]
     fn implicit_conic_contacts_exclude_projective_poles() {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();

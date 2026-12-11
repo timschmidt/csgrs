@@ -47525,13 +47525,62 @@ library and test targets with warnings denied. Workspace formatting,
 diff whitespace and the eighteen inventory-tool tests passed. The
 owner waived full workflow checks for the session.
 
+### Retained endpoint connectivity and rational candidate replay
+
+Reviewed `crates/hypercurve/src/bezier_arrangement.rs` from fragment
+provenance through endpoint indexing, chain validation, angular and higher
+derivative order, endpoint jets and both test modules. Chain construction
+checks nonempty, unique indices and stores the supplied closure flag. The
+traversal constructor also checks for reuse between chains. Topology IDs,
+native coordinates and independently represented image roots can each
+participate in adjacency. Tangents are needed only for unresolved branch
+choices when successor evidence permits deferred construction.
+
+On `1f61ac055`, endpoint equality accepted identical copies of a malformed
+selection. Rational candidate replay also accepted a zero witness after
+its stored bounds moved to one. The shared coordinate comparison now
+replays both witnessed selections strictly, then compares their values
+under the curve policy. Hypersolve handles interval-only ordering. The
+arrangement's structural shortcut replays the common selection once.
+The contact-exclusion fallback uses a separating coordinate only if both
+selections on that axis replay. Replay still relies on upstream isolation
+for interval-only roots. An independent point-incidence proof remains
+available if coordinate comparison and interval exclusion decline (P8, P9,
+P19, P35).
+
+At 15 fragments a labelled algebraic end had two outgoing neighbours, one
+through its vertex and one through coordinates alone. On the baseline,
+adding an unrelated sixteenth fragment silently removed the second edge.
+The index now falls back to scanning starts when an end has a position
+without a rational hash key and there are unlabelled starts to consider.
+This can take linear work per such end. Pure vertex lookup remains available
+for topology-only data. Fixtures verify both successor indices, predecessor
+counts and the exclusion of a coincident start with a different vertex ID.
+A traversal fixture checks the resulting fragment chain at a shared √2
+coordinate on both sides of the threshold under both policies (P17, P19).
+
+Default-feature private Rustdoc HTML and JSON built with warnings denied.
+The JSON inventory found prose on all 156 arrangement declarations and all
+174 declarations in `bezier_algebraic_image.rs`. It counted 38 and 29
+derived members separately, respectively. The rational Bézier general module
+still has prose on only 156 of 321 declarations. Test-profile expansion
+retained documentation on all 100 authored arrangement functions and emitted
+all 18 test markers.
+
+Three regression tests failed on the baseline before the fixes. The focused
+Hypercurve library selection passed 126 tests each with default features
+and with `dispatch-trace`. Twenty focused tests passed on WASI. The downstream
+tangent relation and three retained-curve intersection tests passed. The two
+Rustdoc inventory tool suites passed all 18 tests. Workspace formatting,
+Hypercurve library and test Clippy with warnings denied, and the diff
+whitespace check passed. Full workspace checks were waived for this session.
+
 ## Next work
 
 Continue the certification callback at the remaining fiber, resultant and
 represented-root polynomial and rational evaluation workloads. Check each
-expected success or refusal against the report before timing it. Trace structural
-and direct-witness equality in the arrangement and rational Bézier candidate
-replay consumers. Check the second retained-projection comparison
+expected success or refusal against the report before timing it. Trace mixed labelled and unlabelled starts when an endpoint image
+has been deferred and its coordinates are unavailable during adjacency construction. Check the second retained-projection comparison
 in chord linear ordering and the affine coordinate adapter's handling of a
 rejected transformed representation.
 Trace resource refusals from selected-field tangent signs through the Boolean

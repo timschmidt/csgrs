@@ -268,6 +268,30 @@ mod policy_tests {
         }
     }
 
+    /// Comparing two admitted point witnesses may consume a scalar terminal even
+    /// though interval-only ordering uses certified Hypersolve predicates.
+    #[test]
+    fn coordinate_witness_equality_tracks_the_consumed_policy() {
+        let first = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let second = AlgebraicRootRepresentation::from_exact_value(
+            &crate::test_support::terminally_unresolved_zero(),
+        );
+        for (policy, expected, certainty) in [
+            (CurveContext::STRICT, None, CurveCertainty::Certified),
+            (
+                CurveContext::APPROXIMATE_512,
+                Some(true),
+                CurveCertainty::Approximate512Consumed,
+            ),
+        ] {
+            let outcome = crate::policy::resolve_certified_value(&policy, |context| {
+                super::algebraic_coordinates_equal(&first, &second, context)
+            });
+            assert_eq!(outcome.value, expected);
+            assert_eq!(outcome.certainty, certainty);
+        }
+    }
+
     /// Negate a root with tightly spaced radical bounds and reject reversed bounds or a stale witness.
     #[test]
     fn arithmetic_adapter_replays_close_nonrational_bounds_strictly() {
@@ -616,6 +640,23 @@ fn compare_root_representation_to_real(
         .unwrap_or(crate::Classification::Uncertain(
             crate::UncertaintyReason::Ordering,
         ))
+}
+
+/// Compare explicit point witnesses under the curve policy after replaying both
+/// selections strictly. The interval path delegates replay and ordering to
+/// Hypersolve. None leaves equality unresolved, including invalid local evidence.
+pub(crate) fn algebraic_coordinates_equal(
+    first: &AlgebraicRootRepresentation,
+    second: &AlgebraicRootRepresentation,
+    policy: &CurveContext,
+) -> Option<bool> {
+    if let (Some(left), Some(right)) = (first.exact_point_witness(), second.exact_point_witness()) {
+        if !first.has_valid_local_evidence() || !second.has_valid_local_evidence() {
+            return None;
+        }
+        return compare_reals(left, right, policy).map(Ordering::is_eq);
+    }
+    compare_algebraic_representations_with_policy(first, second, policy).map(Ordering::is_eq)
 }
 
 /// Return the certified ordering of two selected roots when Hypersolve can decide it.

@@ -13091,8 +13091,9 @@ fn retained_point_evidence_equality_by_refinement(
 /// Carrier-native incidence and interval separation remain the fast paths.
 /// This cold fallback is the common authority for equality cases whose boxes
 /// converge to the same point without ever becoming singleton `Real` boxes.
-/// `represented_roots_equal` applies the requested terminal policy, including
-/// APPROXIMATE_512 only after exact root comparison is exhausted.
+/// An admitted pair of point witnesses uses the curve policy for scalar equality.
+/// Interval-only root comparison requires a certified order. A decided mismatch
+/// on either axis is sufficient to distinguish the points.
 fn represented_point_evidence_equality(
     first: &CurvePoint2,
     second: &CurvePoint2,
