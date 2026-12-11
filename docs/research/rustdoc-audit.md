@@ -51554,6 +51554,67 @@ zero triangles. The two-iteration counters report 36. Executable sizes
 and timings require a separately controlled build and workload. The tracked
 inventory has 1,251 of 3,158 Rust paths without an explicit ledger reference.
 
+### Hypermesh published quick start and transform replay (11 December 2026)
+
+Reviewed every authored item in `crates/hypermesh/examples/basic.rs`,
+`crates/hypermesh/tests/readme.rs` and
+`crates/hypermesh/fuzz/fuzz_targets/boolean_transformations.rs`.
+Traced the first example into its fenced source in `crates/hypermesh/README.md`,
+Cargo's package contents and the external release consumer. The relevant
+contracts are P9 for local certainty and P35 for permanent reproductions.
+
+On `b51721d8f` the runnable example printed `8 exact output triangles`
+after discarding the Boolean outcome's receipt. It now reports the actual
+local certainty next to the triangle count. In the rational fixture the two
+disjoint tetrahedra retain all eight faces and the receipt is certified.
+The README test compares the whole source including its trailing newline.
+The parent test still passed with an extra blank line at both ends of the
+source. Its replacement preserves boundary whitespace and LF or CRLF line
+endings. Version and minimum
+compiler checks read Cargo's package metadata. The release check compares
+the extracted source with the example in the archive and checks its report.
+A corner offset by `i64::MAX` previously overflowed during native integer
+addition before reaching exact arithmetic. The new example test verifies
+the exact two-unit edge at that offset.
+
+The transform target previously advanced an eight-bit selector before
+reducing modulo three. Byte 255 therefore selected raw views twice.
+Reproduced the identical choices on a 48-byte integer-box fixture. It is
+retained at `crates/hypermesh/fuzz/seeds/boolean_transformations/max_api_selector`.
+The ordinary fuzz-manifest test checks its expected raw-to-native path,
+exhausts the selector byte space for distinctness and replays the geometry.
+Rational cases require certified receipts and compare the selected root's
+signed sixfold volume between the two paths. Symbolic success checks the
+local terminal-use bit against the batch's construction evidence. The meshes
+in this fixture start with no inherited terminal consumption. Batch validation
+and volume agreement are limited witnesses for the transformed sets.
+Reconciled `crates/hypermesh/fuzz/README.md` with the actual feature gate
+and the shared validator. The GPU normal migration is in the crate changelog.
+The guide describes the three current typed outcomes. The downstream ABI test
+also distinguishes degeneracy and an undecided normal by status while
+requiring the same human-readable message for both.
+
+Native tests passed for all 14 Boolean cases, all three guide checks and the
+example's offset regression under default and all features. The packaged
+README consumer and its offset regression passed on stable Rust 1.100.0,
+the declared 1.95.0 compiler and wasm32-wasip1 (stable). Cargo packaged
+seven crates together offline to resolve the local stack. The crate archive
+contains the exact guide and example. The release extraction script retained
+the source bytes for all 20 release quick starts with both LF and CRLF.
+These were focused archive checks, separate from the full stack release job.
+
+The transform target passed its seed as a Rust test and 276 fixed-input
+libFuzzer runs, including all 256 selector bytes, both orientation-control
+values for six rational matrix classes, and seven nonrational translation
+representatives. Private JSON includes descriptions on the four example
+entries and all 18 authored named entries located in the transform target
+outside its test configuration. Three compiler-derived enum methods have no
+attached prose. Reviewed the macro-expanded fuzzer initializer, byte decoder
+and typed callback. Test expansion retained the guide helpers, all three
+test descriptions and their harness descriptors. Focused Clippy, formatting,
+the scope and field-inventory tests passed. The inventory has 1,248 of 3,158
+tracked Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51611,9 +51672,11 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
-Check the runnable Hypermesh quick start and its mirrored README fence.
-The example currently discards the operation receipt before printing its
-triangle count, and the guide test trims both strings before comparing them.
+Continue with the translated-box Hypermesh representation target. Check the
+signed orientation and all four requested roots against the independent box
+formula. Its current absolute-volume check permits globally reversed winding,
+and enclosure containment alone cannot certify exact equality. Trace
+homogeneous conversion errors accepted as symbolic certification boundaries.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

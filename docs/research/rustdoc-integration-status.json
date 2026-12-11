@@ -460,9 +460,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "e11d84f9f2ed14ccf1b9fb98d03ac22e1fa1e56cd7c277d350212ba9f6d32446",
-      "review_base_revision": "7f036c75b",
-      "reviewed_sha256": "badc60903c6a31afbb6b007270e16dddbae627ae748ece959eedb2abc53bbac1",
-      "generated_scope": "Reviewed exact geometry dependencies, pinned comparative dev dependencies and trace-gated benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Cargo registers the audited atlas as a tested example in both feature configurations."
+      "review_base_revision": "b51721d8f",
+      "reviewed_sha256": "8a9e4c1d213b9da8593c5c6d54bc0498328977df4015a80eb5f56c2e12f2ed23",
+      "generated_scope": "Reviewed exact geometry dependencies, pinned comparative dev dependencies and trace-gated benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Cargo registers the audited atlas as a tested example in both feature configurations. Verified the packaged basic example and its enabled test harness, including the archive contents, README consumer and translated edge at the integer limit."
     },
     {
       "path": "crates/hypermesh/examples/perf_atlas.rs",

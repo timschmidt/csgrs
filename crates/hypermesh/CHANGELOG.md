@@ -2,6 +2,13 @@
 
 ## [0.1.0] - Unreleased
 
+- Exact GPU export distinguishes a proved degenerate triangle
+  (`GpuMeshError::TriangleNormalUnavailable`) from an undecided normal
+  (`TriangleNormalUndecided`). `TriangleNormalFailed` exposes the original
+  scalar arithmetic error through `std::error::Error::source`. Update exhaustive
+  matches to handle these variants. `GpuMeshError` retains `Eq` through
+  `hyperreal::Problem`. The export keeps its strict policy and exact output rows.
+
 - Certify PWN closure directly when directed indexed edges balance, after the
   existing triangle validation. This admits closed components whose mutual
   coordinate equality is undecided. Geometric closure remains the fallback for

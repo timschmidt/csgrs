@@ -26,8 +26,10 @@ The Boolean suite is split by purpose:
   log-like, exact trigonometric, product-constant, and opaque computable. It
   applies shared symbolic translations to box pairs, verifies the representation
   selected by Hyperreal, accepts only Hypermesh's documented explicit
-  certification-boundary errors, and checks every successful Boolean volume
-  against an exact translation-independent oracle. Opaque-computable pairs stay
+  certification-boundary errors, and compares the selected root's absolute volume with an exact
+  translation-independent box formula. A rational result is checked for
+  equality. For a symbolic result the target checks whether a certified
+  enclosure contains the expected value. Opaque-computable pairs stay
   disjoint to keep the baseline target bounded; structurally certified families
   also exercise overlaps.
 - `boolean_transformations` applies transforms to neither input, the left input,
@@ -41,21 +43,19 @@ The Boolean suite is split by purpose:
   permutations, whose coefficients are structurally fixed, are followed by a
   value-bearing translation. The target checks matrix classification,
   batch-versus-scalar point transformation, repaired winding, retained convex
-  facts, canonical Boolean programs, closure, and exact volume agreement. All
-  combinations may overlap. The fuzz-only
-  `fuzz-bounded-campaign` feature uses certified dyadic intervals for
-  comparisons after structural identity and exact-rational tests. Disjoint
-  intervals retain their certified ordering or sign, while overlap between two
-  values or with zero at 512-bit refinement is treated as approximate equality.
-  Symbolic Cartesian-product cases validate the shared arrangement output and
-  winding metadata without repeating avoidable 512-bit refinements. They
-  accept only explicit certification-boundary errors. Exact transformed cases
-  require full closure.
-  The optional feature changes campaign bounds only; it does not select the
-  predicate policy.
+  facts, canonical Boolean programs, closure, and exact volume agreement. All combinations may overlap.
+  For rational transformed inputs the target requires certified convex checks
+  and Boolean receipts and compares the signed sixfold volume of the selected
+  root on two distinct paths. For symbolic transforms it checks one native
+  operation, the batch boundary and propagation of terminal use. It accepts
+  the documented undecided and homogeneous-conversion errors in those cases.
+  The harness selects `APPROXIMATE_512`. The `fuzz-bounded-campaign` feature
+  enables a Hypermesh unit test of symbolic comparisons. The target uses the
+  ordinary library predicate implementation.
 
-Every successful Boolean result is replayed through batch validation, public
-closure evidence, and exact triangle-quality checks. Errors from
+The shared batch validator checks compact rows and source orientation signs,
+checks edge balance, and runs the unique, nondegenerate triangle check under
+the campaign policy. Errors from
 supported inputs whose selected policy can decide every required predicate are
 treated as fuzz failures rather than discarded.
 
@@ -65,7 +65,7 @@ Compile every target:
 cargo check --manifest-path fuzz/Cargo.toml --bins
 ```
 
-Run bounded smoke campaigns from the repository root:
+Run bounded smoke campaigns from the Hypermesh crate directory:
 
 ```sh
 cargo +nightly fuzz run polygon_predicates --fuzz-dir fuzz -- -max_total_time=30
@@ -86,7 +86,11 @@ Minimize every crash and promote it to a deterministic regression test.
 Named permanent inputs live under `fuzz/seeds`; the mutable libFuzzer working
 corpus under `fuzz/corpus` remains ignored. The box-oracle seeds include the
 edge-contact, vertex-contact, and face-tangent containment Boolean fixtures and
-exercise the shared four-operation program. Run one directly with, for
+exercise the shared four-operation program. The transform seed
+`boolean_transformations/max_api_selector` checks the distinct-path comparison
+at selector byte 255. Replay it as an ordinary test with
+`cargo test --manifest-path fuzz/Cargo.toml --bin boolean_transformations`
+from the crate directory. Run one directly with, for
 example:
 
 ```sh

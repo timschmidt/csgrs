@@ -1,38 +1,51 @@
-#![no_main]
+//! Exercise transformed convex operands through the surface Boolean. Rational
+//! cases compare two distinct call paths. Symbolic cases check the selected
+//! operation and its reported qualifications when construction succeeds.
+#![cfg_attr(not(test), no_main)]
 
+/// Byte decoding, finite convex source generators and boundary checks.
 mod support;
 
 use hyperlattice::{Matrix4, Matrix4TransformKind};
 use hypermesh::{
-    BooleanExpression, BooleanMeshBatch, BooleanOp, BooleanProgram, HypermeshError, Real, Triangle,
-    TriangleMesh, TriangleMeshRef, boolean, certify_convex_mesh,
+    BooleanExpression, BooleanMeshBatch, BooleanOp, BooleanProgram, HypermeshError, MeshCertainty,
+    Real, Triangle, TriangleMesh, TriangleMeshRef, boolean, certify_convex_mesh,
 };
 use hyperreal::StructuralKind;
-use libfuzzer_sys::fuzz_target;
 use support::{
-    Bytes, CONTEXT, convex_mesh, operation, r, representative_hyperreal_values, validate_batch,
-    value, volume_numerator,
+    Bytes, CONTEXT, convex_mesh, operation, r, representative_hyperreal_values,
+    signed_volume_numerator, validate_batch,
 };
 
+/// Matrix sequence applied to every source vertex before rebuilding the mesh.
 struct TransformPlan {
+    /// Exact maps in application order, including a translation when the first
+    /// matrix has no free entry for the selected scalar representation.
     stages: Vec<Matrix4>,
+    /// Swap two triangle indices when the generated map reverses handedness.
     reverses_orientation: bool,
 }
 
+/// Embed a small integer coefficient array in an exact homogeneous matrix.
 fn matrix(values: [[i64; 4]; 4]) -> Matrix4 {
     Matrix4::new(values.map(|row| row.map(r)))
 }
 
+/// Check that the generated matrix actually enters the intended structural class.
 fn assert_transform_kind(matrix: &Matrix4, expected: Matrix4TransformKind) {
     assert_eq!(matrix.structural_facts().transform_kind, expected);
 }
 
+/// Make the selected real the x displacement of a classified translation.
 fn value_translation(value: Real) -> Matrix4 {
     let translation = Matrix4::affine_translation([value, Real::zero(), Real::zero()]);
     assert_transform_kind(&translation, Matrix4TransformKind::AffineTranslation);
     translation
 }
 
+/// Select one of six matrix classes and place the chosen scalar in a known entry.
+/// Generated projective maps have scale z + 32, positive throughout these
+/// bounded source meshes. Reflection controls apply to the linear part.
 fn transform_plan(family: u8, control: u8, value: &Real) -> TransformPlan {
     let reverses_orientation = control & 1 != 0;
     let (matrix, expected, value_entry): (Matrix4, Matrix4TransformKind, Option<(usize, usize)>) =
@@ -125,6 +138,8 @@ fn transform_plan(family: u8, control: u8, value: &Real) -> TransformPlan {
     }
 }
 
+/// Compare batch and scalar point images stage by stage, repair winding for
+/// a reversing map, and construct a fresh mesh with those indices and positions.
 fn transform_mesh(mesh: TriangleMesh, plan: &TransformPlan) -> TriangleMesh {
     let mut positions = mesh.positions.to_vec();
     for matrix in &plan.stages {
@@ -150,6 +165,8 @@ fn transform_mesh(mesh: TriangleMesh, plan: &TransformPlan) -> TriangleMesh {
     TriangleMesh::new(positions, triangles)
 }
 
+/// Limit symbolic failures to the two undecided classifications and the native
+/// homogeneous-point conversion error. Any other failure is a finding.
 fn accept_certification_boundary(error: HypermeshError) {
     assert!(
         matches!(
@@ -162,10 +179,35 @@ fn accept_certification_boundary(error: HypermeshError) {
     );
 }
 
+/// Input view and expression shape used for one rational Boolean evaluation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BooleanPath {
+    /// Borrow the two buffers of each operand directly for a single root.
+    Raw,
+    /// Request the same root through views associated with the mesh owners.
+    Native,
+    /// Evaluate all four operations together on native views and select one row.
+    NativeFourRoots,
+}
+
+/// Select adjacent entries in the three-path cycle. Reduce the byte before
+/// advancing so that byte 255 has the same successor as byte zero.
+fn comparison_paths(selector: u8) -> [BooleanPath; 2] {
+    let paths = [
+        BooleanPath::Raw,
+        BooleanPath::Native,
+        BooleanPath::NativeFourRoots,
+    ];
+    let first = usize::from(selector) % paths.len();
+    [paths[first], paths[(first + 1) % paths.len()]]
+}
+
+/// Check the certified rational result through raw views, native views, or four
+/// native program roots. Return the batch and the row for the chosen operation.
 fn run_boolean(
     meshes: &[TriangleMesh; 2],
     op: BooleanOp,
-    api: u8,
+    path: BooleanPath,
 ) -> Result<(BooleanMeshBatch, usize), HypermeshError> {
     let refs = [meshes[0].as_ref(), meshes[1].as_ref()];
     let raw_refs = [
@@ -179,14 +221,10 @@ fn run_boolean(
         BooleanExpression::Operation(BooleanOp::SymmetricDifference),
     ];
     let roots = [0, 1, 2, 3];
-    let (views, program, output) = match api % 3 {
-        0 => (
-            raw_refs.as_slice(),
-            BooleanProgram::Operation(op),
-            0,
-        ),
-        1 => (refs.as_slice(), BooleanProgram::Operation(op), 0),
-        _ => (
+    let (views, program, output) = match path {
+        BooleanPath::Raw => (raw_refs.as_slice(), BooleanProgram::Operation(op), 0),
+        BooleanPath::Native => (refs.as_slice(), BooleanProgram::Operation(op), 0),
+        BooleanPath::NativeFourRoots => (
             refs.as_slice(),
             BooleanProgram::Expressions {
                 nodes: &nodes,
@@ -200,26 +238,43 @@ fn run_boolean(
             },
         ),
     };
-    value(boolean(&CONTEXT, views, program))
-        .inspect(validate_batch)
-        .map(|batch| (batch, output))
+    let outcome = boolean(&CONTEXT, views, program)?;
+    assert_eq!(outcome.certainty, MeshCertainty::Certified);
+    assert_eq!(
+        outcome.value.results.len(),
+        if path == BooleanPath::NativeFourRoots {
+            4
+        } else {
+            1
+        }
+    );
+    validate_batch(&outcome.value);
+    Ok((outcome.value, output))
 }
 
+/// Evaluate one native root and check that its local terminal use is recorded
+/// on the output. These rebuilt source meshes carry no earlier terminal use.
 fn run_symbolic_boolean(meshes: &[TriangleMesh; 2], op: BooleanOp) -> Result<(), HypermeshError> {
     let refs = [meshes[0].as_ref(), meshes[1].as_ref()];
-    value(boolean(
-        &CONTEXT,
-        &refs,
-        BooleanProgram::Operation(op),
-    ))
-    .map(|result| validate_batch(&result))
+    let outcome = boolean(&CONTEXT, &refs, BooleanProgram::Operation(op))?;
+    assert_eq!(
+        outcome
+            .value
+            .construction_evidence()
+            .approximate_512_consumed(),
+        outcome.certainty == MeshCertainty::Approximate512Consumed,
+    );
+    validate_batch(&outcome.value);
+    Ok(())
 }
 
-fuzz_target!(|data: [u8; 48]| {
+/// Decode one fixed-width input. Only an applied nonrational coefficient
+/// selects the symbolic case. Rational operands exercise two different paths.
+fn check_transformed_boolean(data: [u8; 48]) {
     let mut bytes = Bytes::new(&data);
     let application = bytes.next() % 4;
     let op = operation(bytes.next());
-    let api = bytes.next();
+    let [path, alternate_path] = comparison_paths(bytes.next());
     let values = representative_hyperreal_values();
     let left_value = &values[usize::from(bytes.next() % values.len() as u8)];
     let right_value = &values[usize::from(bytes.next() % values.len() as u8)];
@@ -240,12 +295,16 @@ fuzz_target!(|data: [u8; 48]| {
         || application & 2 != 0 && right_kind != StructuralKind::ExactRational;
 
     for mesh in &meshes {
-        if let Err(error) = value(certify_convex_mesh(&CONTEXT, mesh.as_ref())) {
-            if symbolic_transform {
+        match certify_convex_mesh(&CONTEXT, mesh.as_ref()) {
+            Ok(outcome) if !symbolic_transform => {
+                assert_eq!(outcome.certainty, MeshCertainty::Certified)
+            }
+            Ok(_) => {}
+            Err(error) if symbolic_transform => {
                 accept_certification_boundary(error);
                 return;
             }
-            panic!("exact transformed convex mesh failed certification: {error:?}");
+            Err(error) => panic!("exact transformed convex mesh failed certification: {error:?}"),
         }
     }
 
@@ -256,16 +315,36 @@ fuzz_target!(|data: [u8; 48]| {
         return;
     }
 
-    let result = run_boolean(&meshes, op, api);
+    let result = run_boolean(&meshes, op, path);
     match result {
         Ok((soup, output)) => {
-            let alternate = run_boolean(&meshes, op, api.wrapping_add(1))
+            let alternate = run_boolean(&meshes, op, alternate_path)
                 .unwrap_or_else(|error| panic!("alternate exact Boolean API failed: {error:?}"));
             assert_eq!(
-                volume_numerator(&soup.vertices, &soup.results[output]),
-                volume_numerator(&alternate.0.vertices, &alternate.0.results[alternate.1]),
+                signed_volume_numerator(&soup.vertices, &soup.results[output]),
+                signed_volume_numerator(&alternate.0.vertices, &alternate.0.results[alternate.1]),
             );
         }
         Err(error) => panic!("exact transformed Boolean failed: {error:?}"),
     }
-});
+}
+
+#[cfg(not(test))]
+libfuzzer_sys::fuzz_target!(|data: [u8; 48]| check_transformed_boolean(data));
+
+/// Replay the original 48-byte input that previously selected raw
+/// views for both Boolean evaluations after the selector wrapped around.
+#[test]
+fn largest_selector_compares_distinct_boolean_paths() {
+    let seed = *include_bytes!("../seeds/boolean_transformations/max_api_selector");
+    assert_eq!(seed[2], u8::MAX);
+    assert_eq!(
+        comparison_paths(seed[2]),
+        [BooleanPath::Raw, BooleanPath::Native]
+    );
+    for selector in u8::MIN..=u8::MAX {
+        let [first, next] = comparison_paths(selector);
+        assert_ne!(first, next, "selector {selector}");
+    }
+    check_transformed_boolean(seed);
+}

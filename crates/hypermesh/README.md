@@ -10,15 +10,6 @@ File formats and solid-modeling grammar belong in adapters such as CSGRS.
 
 This README describes crate version `0.1.0`.
 
-Exact GPU export now distinguishes proven degenerate triangles
-(`GpuMeshError::TriangleNormalUnavailable`) from normals whose nonzero length
-is undecided (`TriangleNormalUndecided`). `TriangleNormalFailed` retains a
-scalar arithmetic error, available through `std::error::Error::source`.
-Update exhaustive matches for these new variants. Successful exact rows and
-the strict certification policy are unchanged; a failed export publishes no
-partial buffer. `GpuMeshError` retains `Eq`, using the additive `Eq` implementation
-on `hyperreal::Problem`.
-
 ## Exactness and policy
 
 Extensions follow the stack-wide [admission protocol](../../docs/admission.md),
@@ -68,27 +59,33 @@ proportional to the represented set.
 
 ## Quick start
 
-Add hypermesh 0.1.0 to a project with `cargo add hypermesh`; it requires Rust
-1.95 or newer. The examples below are checked in; from the root of a
-[CSGRS source checkout](../../readme.md), run:
+Add hypermesh 0.1.0 with `cargo add hypermesh`. The minimum compiler is Rust 1.95.0.
+To run the example from a [CSGRS source checkout](../../readme.md), use
 
 ```sh
 cargo run -p hypermesh --example basic
 ```
 
-The checked-in example is:
+The two tetrahedra are disjoint. Their union prints `8 output triangles (Certified)`.
+The receipt describes the predicates this operation consumed.
 
 <!-- quickstart:start -->
 ```rust
+//! Union two disjoint tetrahedra and report the decisions consumed by the Boolean.
+
 use hypermesh::{
     BooleanOp, BooleanProgram, MeshContext, Point3, PredicatePolicy, Real, Triangle, TriangleMesh,
     boolean,
 };
 
+/// Permit the 512-bit fallback when an exact predicate remains undecided.
 const CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Translate an outward-oriented tetrahedron along x. Each of its three
+/// axis edges has length two, including at the ends of the integer offset range.
 fn tetrahedron(offset: i64) -> TriangleMesh {
-    let p = |x, y, z| Point3::new(Real::from(x + offset), Real::from(y), Real::from(z));
+    let origin = Real::from(offset);
+    let p = |x: i64, y, z| Point3::new(&origin + Real::from(x), Real::from(y), Real::from(z));
     TriangleMesh::new(
         vec![p(0, 0, 0), p(2, 0, 0), p(0, 2, 0), p(0, 0, 2)],
         vec![
@@ -100,6 +97,8 @@ fn tetrahedron(offset: i64) -> TriangleMesh {
     )
 }
 
+/// The solids are separated along x, so all eight triangles survive. Report
+/// the operation-local certainty with the count and propagate any Boolean error.
 fn main() -> hypermesh::HypermeshResult<()> {
     let first = tetrahedron(0);
     let second = tetrahedron(3);
@@ -107,13 +106,20 @@ fn main() -> hypermesh::HypermeshResult<()> {
         &CONTEXT,
         &[first.as_ref(), second.as_ref()],
         BooleanProgram::Operation(BooleanOp::Union),
-    )?
-    .into_value();
+    )?;
     println!(
-        "{} exact output triangles",
-        result.results[0].triangles.len()
+        "{} output triangles ({:?})",
+        result.value.results[0].triangles.len(),
+        result.certainty
     );
     Ok(())
+}
+
+/// Translating a corner past the largest i64 preserves its exact distance.
+#[test]
+fn translated_edge_has_length_two_at_the_integer_limit() {
+    let mesh = tetrahedron(i64::MAX);
+    assert_eq!(&mesh.positions[1].x - &mesh.positions[0].x, Real::from(2));
 }
 ```
 <!-- quickstart:end -->
@@ -188,7 +194,9 @@ are typed failures:
 - malformed, degenerate, duplicate, open, or directionally unbalanced output.
 
 Boundary-only and lower-dimensional contacts are regularized from exact cell
-truth. Empty Boolean results are valid and contain no vertices or triangles.
+truth. An empty bounded root has no triangles. Its batch may still hold vertices
+for other roots. Converting that root to a mesh gives empty position and triangle
+buffers.
 Balanced nonmanifold PWN output is accepted and reported by its topology.
 
 ## Primary types
@@ -233,8 +241,10 @@ does not compute a Boolean union. Existing closed-PWN facts retain their weakest
 certainty when all nonempty inputs supply them. These vector checks do not bound
 total work, scalar/shared-buffer allocation, retained heap bytes or cancellation.
 
-Primitive-float GPU buffers are explicit presentation boundaries. Do not feed
-their approximated coordinates back into topology decisions.
+Exact GPU export uses strict decisions for triangle normals. The typed error
+distinguishes a degenerate triangle, an undecided normal and a scalar arithmetic
+failure. An export error leaves the caller without a partial buffer. Primitive-float
+GPU buffers are presentation data. Keep the exact coordinates for topology decisions.
 
 ## Native-real Surface Nets
 

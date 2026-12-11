@@ -60,5 +60,5 @@ doc = false
 [[bin]]
 name = "boolean_transformations"
 path = "fuzz_targets/boolean_transformations.rs"
-test = false
+test = true
 doc = false

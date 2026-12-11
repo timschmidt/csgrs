@@ -142,12 +142,17 @@ for crate in "${crates[@]}"; do
   [[ ${crate} == csgrs ]] && readme="${work}/packages/csgrs-${version[csgrs]}/readme.md"
   python3 - "${readme}" "${consumer}/src/bin/${name}.rs" <<'EOF'
 import re, sys
-text = open(sys.argv[1]).read()
-block = re.search(r'<!-- quickstart:start -->\s*```rust\n(.*?)```\s*<!-- quickstart:end -->', text, re.S)
+with open(sys.argv[1], encoding="utf-8", newline="") as guide:
+    text = guide.read()
+block = re.search(r'<!-- quickstart:start -->\s*```rust(?:\r\n|\n|\r)(.*?)```\s*<!-- quickstart:end -->', text, re.S)
 if block is None:
     sys.exit(f"{sys.argv[1]}: no Rust quick start between quickstart markers")
-open(sys.argv[2], "w").write(block.group(1))
+with open(sys.argv[2], "w", encoding="utf-8", newline="") as example:
+    example.write(block.group(1))
 EOF
+  if [[ ${crate} == hypermesh ]]; then
+    cmp "${consumer}/src/bin/${name}.rs" "${work}/packages/${crate}-${version[${crate}]}/examples/basic.rs"
+  fi
 done
 
 # Exercise the shipped optional API with the example from the actual archive.
@@ -218,6 +223,9 @@ mapfile -d '' -t rust_binaries < "${work}/rust-binaries"
 for i in "${!rust_programs[@]}"; do
   run "${rust_programs[i]}" "${rust_binaries[i]}"
 done
+# The disjoint rational tetrahedra retain eight outward faces and consume
+# certified decisions. Check what the packaged guide reports to its reader.
+diff -u <(printf '%s\n' '8 output triangles (Certified)') "${run_dir}/quickstart_hypermesh.log"
 for name in ffi_smoke cpp_smoke; do
   run "${name}" "${work}/${name}"
 done
