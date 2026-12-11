@@ -1,7 +1,13 @@
+//! Reuse of bounds, plane and closure facts across native meshes, clones,
+//! public buffer edits and borrowed views. Fresh builds provide the replay
+//! comparison. Indexed closure also has independent edge and dispatch checks.
+
 use super::*;
 
+/// Require certified predicate decisions in cache replay fixtures.
 const STRICT: MeshContext = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
 
+/// Construct an outward-oriented unit cube with eight shared vertices.
 fn cube() -> TriangleMesh {
     let positions = [
         [0, 0, 0],
@@ -34,10 +40,13 @@ fn cube() -> TriangleMesh {
     TriangleMesh::new(positions, triangles)
 }
 
+/// Copy both source buffers into a mesh with fresh fact storage.
 fn fresh(mesh: &TriangleMesh) -> TriangleMesh {
     TriangleMesh::new(mesh.positions.to_vec(), mesh.triangles.to_vec())
 }
 
+/// Move all x coordinates by ten through copy-on-write or by replacing
+/// the entire position buffer, preserving triangle connectivity.
 fn translate_positions(mesh: &mut TriangleMesh, copy_on_write: bool) {
     if copy_on_write {
         for point in Arc::make_mut(&mut mesh.positions) {
@@ -57,6 +66,7 @@ fn translate_positions(mesh: &mut TriangleMesh, copy_on_write: bool) {
     }
 }
 
+/// Require certified bounds with the supplied integer x extrema and unit y and z ranges.
 fn assert_bounds(mesh: &TriangleMesh, minimum: i32, maximum: i32) {
     let result = mesh.exact_bounds(&STRICT).unwrap();
     assert_eq!(result.certainty, MeshCertainty::Certified);
@@ -65,12 +75,14 @@ fn assert_bounds(mesh: &TriangleMesh, minimum: i32, maximum: i32) {
     assert_eq!(bounds.maxs, Point3::new(maximum.into(), 1.into(), 1.into()));
 }
 
+/// Run the certified axis-aligned box query on an intact cube to populate reusable facts.
 fn warm_validity(mesh: &TriangleMesh) {
     let result = mesh.axis_aligned_box_bounds(&STRICT).unwrap();
     assert_eq!(result.certainty, MeshCertainty::Certified);
     assert!(result.value.is_some());
 }
 
+/// Require strict polygon soup construction to reject a mesh with a missing face.
 fn assert_open(mesh: &TriangleMesh) {
     assert!(matches!(
         polygon_soup(&STRICT, &[mesh.as_ref()]),
@@ -78,6 +90,8 @@ fn assert_open(mesh: &TriangleMesh) {
     ));
 }
 
+/// Translate a cube after warming its bounds and compare the updated extrema
+/// with a fresh build for both ways of editing positions.
 #[test]
 fn bounds_follow_replaced_and_copy_on_write_positions() {
     for copy_on_write in [false, true] {
@@ -92,6 +106,8 @@ fn bounds_follow_replaced_and_copy_on_write_positions() {
     }
 }
 
+/// Check both evaluation orders for bounds on the original and translated
+/// clone, including an additional clone of the original.
 #[test]
 fn edited_clones_neither_read_nor_publish_original_bounds() {
     for warm_first in [false, true] {
@@ -107,6 +123,8 @@ fn edited_clones_neither_read_nor_publish_original_bounds() {
     }
 }
 
+/// Replace both buffers of a previously empty clone and independently
+/// check the cube extrema and the original empty result.
 #[test]
 fn cached_empty_bounds_do_not_hide_replacement_geometry() {
     let empty = TriangleMesh::new(Vec::new(), Vec::new());
@@ -119,6 +137,8 @@ fn cached_empty_bounds_do_not_hide_replacement_geometry() {
     assert_eq!(empty.exact_bounds(&STRICT).unwrap().value, None);
 }
 
+/// Remove one triangle from a validated cube. Reversal, subdivision,
+/// translation and rotation must all preserve the detectable opening.
 #[test]
 fn edited_topology_is_revalidated_through_derived_meshes() {
     let mut mesh = cube();
@@ -143,6 +163,8 @@ fn edited_topology_is_revalidated_through_derived_meshes() {
     );
 }
 
+/// Reverse one face in a warmed cube. Cached and fresh soup builds must
+/// both report non-PWN input.
 #[test]
 fn copy_on_write_triangle_edits_recheck_winding_balance() {
     let mut mesh = cube();
@@ -157,6 +179,8 @@ fn copy_on_write_triangle_edits_recheck_winding_balance() {
     }
 }
 
+/// Translate source positions or reverse the order of the face rows, then
+/// compare the rebuilt soup and its receipt with a fresh build.
 #[test]
 fn source_planes_follow_replaced_positions_and_reindexed_triangles() {
     for reindex in [false, true] {
@@ -174,6 +198,8 @@ fn source_planes_follow_replaced_positions_and_reindexed_triangles() {
     }
 }
 
+/// Substitute one borrowed slice in a native view and check both soups
+/// against their own geometry, with and without a prewarmed cache.
 #[test]
 fn borrowed_view_slices_neither_reuse_nor_publish_original_geometry_facts() {
     for warm_first in [false, true] {
@@ -201,6 +227,8 @@ fn borrowed_view_slices_neither_reuse_nor_publish_original_geometry_facts() {
     }
 }
 
+/// Shorten the triangle slice at the same starting address. The previously
+/// validated cube must now report its open boundary.
 #[test]
 fn borrowed_view_prefix_length_is_part_of_cache_identity() {
     let mesh = cube();
@@ -213,6 +241,8 @@ fn borrowed_view_prefix_length_is_part_of_cache_identity() {
     ));
 }
 
+/// Replace both borrowed slices with a subdivided cube and compare the
+/// soup to that of a fresh mesh built from the larger buffers.
 #[test]
 fn borrowed_view_can_use_a_larger_position_buffer_than_its_origin() {
     let mesh = cube();
@@ -230,6 +260,8 @@ fn borrowed_view_can_use_a_larger_position_buffer_than_its_origin() {
     );
 }
 
+/// Move one corner of a clone. Check the loss of box recognition, the new
+/// x minimum and the original cube’s bounds.
 #[test]
 fn changed_vertices_invalidate_box_facts_without_polluting_original() {
     let original = cube();
@@ -244,6 +276,8 @@ fn changed_vertices_invalidate_box_facts_without_polluting_original() {
     assert_bounds(&original, 0, 1);
 }
 
+/// Scale the warmed cube by one plus two to the power −2048. Check that
+/// wide dyadic plane normalization is required and soup replay stays certified.
 #[test]
 fn wide_plane_schedule_is_recomputed_for_changed_coordinates() {
     use hyperreal::Rational;
@@ -265,6 +299,8 @@ fn wide_plane_schedule_is_recomputed_for_changed_coordinates() {
     assert_eq!(actual, expected);
 }
 
+/// Check bounds allocation reuse after a triangle edit, reject the open
+/// soup and verify that retained facts let the last strong position owner drop.
 #[test]
 fn cache_guards_preserve_unchanged_facts_without_owning_source_buffers() {
     let mesh = cube();
@@ -298,6 +334,8 @@ fn cache_guards_preserve_unchanged_facts_without_owning_source_buffers() {
     );
 }
 
+/// Certify two index-closed cubes under both policies when the displacement
+/// between them is an opaque representation of zero.
 #[test]
 fn indexed_closed_components_do_not_require_deciding_geometric_coincidence() {
     let sine = Real::e().sin();
@@ -327,6 +365,8 @@ fn indexed_closed_components_do_not_require_deciding_geometric_coincidence() {
     }
 }
 
+/// Accept a doubled oriented shell under both policies. Verify that an invalid
+/// index, a collapsed triangle and a flipped face produce distinct typed errors.
 #[test]
 fn indexed_closure_keeps_triangle_validation_and_pwn_multiplicity() {
     for context in [STRICT, crate::test_support::APPROXIMATE_CONTEXT] {
@@ -369,6 +409,8 @@ fn indexed_closure_keeps_triangle_validation_and_pwn_multiplicity() {
     }
 }
 
+/// For shared and per-face indices under both policies, require one closure
+/// pass on the expected path across two calls. The second call consumes the fact.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn indexed_closure_and_geometric_fallback_have_explicit_dispatch_counts() {

@@ -51615,6 +51615,73 @@ test descriptions and their harness descriptors. Focused Clippy, formatting,
 the scope and field-inventory tests passed. The inventory has 1,248 of 3,158
 tracked Rust paths without an explicit ledger reference.
 
+## Hypermesh translated-box boundaries and source validation
+
+At `78e9bfa2f`, the translated-box fuzz oracle accepted three deliberately
+corrupted, structurally valid batches. Reversing the union preserved its
+absolute volume. Clearing the later difference row left the selected union
+unchanged. Substituting the right cube for the disjoint left difference
+also preserved its signed volume. The errors were in the qualification
+harness. Each mutation now has an ordinary Rust regression. Additional
+tests cover an unproved local coordinate chart and subdivision of a face
+diagonal, including moving the subdivision vertex off its face.
+
+Reviewed `crates/hypermesh/fuzz/fuzz_targets/boolean_hyperreal_representations.rs`
+and `crates/hypermesh/fuzz/fuzz_targets/support/translated_box_boundary.rs`
+in full. Reviewed shared cube construction and its consumers in
+`crates/hypermesh/fuzz/fuzz_targets/support/mod.rs`. The new check subtracts
+the shared translation exactly. For each axis plane it compares the directed
+edge chains of the actual faces and independent indicator-based rectangles.
+Collinear subdivisions cancel at their internal endpoints. The resulting
+oriented curves determine the signed multiplicities of the bounded planar
+faces. The validator separately checks structural integrity, source signs,
+edge balance and triangle quality. The signed world-coordinate volume
+comparison is an additional consistency check. A symbolic enclosure alone
+does not prove volume equality.
+
+The eight representatives yield 5,104 distinct placements. Seven use all
+729 offsets and the opaque one uses only (4, 4, 4). Release libFuzzer replay
+passed all 45,936 effective calls across raw and native single operations
+and the native four-root program. All convex and Boolean receipts were
+certified, all 61,248 output rows passed the boundary comparison and every
+batch preserved certified construction evidence. This is a finite fixture
+under the campaign policy. Nine release-mode Rust tests regenerate it from
+the selectors, one column per relative x shift. All 15 release tests passed
+in 511 seconds on this host. The six fast tests also passed on native Rust and WASI
+Preview 1. In nine alternating, single-core release runs over the same 32
+input files, median elapsed time including startup was 613 ms for the old
+harness (609–625 ms) and 635 ms for the stronger oracle (628–639 ms).
+These measure the cost of checking the fixture.
+
+Reviewed `crates/hypermesh/fuzz/fuzz_targets/boolean_input_validation.rs`,
+including the generated decoder, typed callback and the operand/program
+validation order. Replayed its 548 effective control combinations, including
+all 12 face choices and eight out-of-range offsets. In
+`crates/hypermesh/src/mesh.rs`, reviewed the private source-usage, PWN,
+edge balance, compact-plane, winding and bounds helpers and the inline test
+module. Reviewed `crates/hypermesh/src/mesh/fact_identity_tests.rs`
+throughout, including the trace-gated path counts. Indexed boundary
+cancellation can certify closure even for coincident sheets with balanced
+multiplicity. Triangle index validity and nondegeneracy still apply.
+The separated-face tetrahedron exercises the geometric fallback. Cache
+regressions exercise public buffer edits and slice length changes, reuse
+after changing operand order, and strict revalidation after a qualified
+fact. These source reviews cover part of the mesh module.
+
+The private Rustdoc builds passed for the two fuzz targets and all-feature
+Hypermesh library. The target JSON has attached prose for all authored
+named entries and both diagnostic tuple fields in the translated-box target
+and boundary module. Compiler-derived `eq`, `fmt` and `default` have no
+attached prose. Inspected the fuzzer initializer, byte decoding and typed
+callback. All eight fuzz binaries built, the seven sibling binaries ran on
+fixed inputs, and the three named box seeds and the transform selector
+regression passed. Focused Clippy and the scope and field inventory tests
+passed. The native mesh test filter passed 35 tests under default features
+and 36 under all features. Test expansion retained the trace-gated closure
+test, the nested translated-tetrahedron helper and the generated replay
+columns. The source inventory has 1,245 of 3,159 tracked Rust paths without
+an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -51672,11 +51739,9 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
-Continue with the translated-box Hypermesh representation target. Check the
-signed orientation and all four requested roots against the independent box
-formula. Its current absolute-volume check permits globally reversed winding,
-and enclosure containment alone cannot certify exact equality. Trace
-homogeneous conversion errors accepted as symbolic certification boundaries.
+Trace homogeneous conversion errors in the separate symbolic transform
+fixture. Its general reciprocal-error mapping needs its own reproduction.
+Review the remaining volume comparisons in the variadic Boolean pipeline.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

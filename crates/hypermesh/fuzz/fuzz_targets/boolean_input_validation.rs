@@ -1,5 +1,10 @@
+//! Exercise typed Boolean input and program failures on a rational cube.
+//! Four bytes select the defect, operation, triangle and invalid index.
+//! Removing a face exposes three boundary edges. Reversing one keeps the
+//! edge incidences and unbalances the three directed edge counts.
 #![no_main]
 
+/// Shared byte decoding, cube construction and campaign context.
 mod support;
 
 use hypermesh::{
@@ -8,6 +13,8 @@ use hypermesh::{
 use libfuzzer_sys::fuzz_target;
 use support::{Bytes, CONTEXT, box_mesh, operation, value};
 
+/// Evaluate a single malformed operand and return its exact error payload.
+/// A successful Boolean result fails the fixture.
 fn rejection(mesh: &TriangleMesh, operation: BooleanOp) -> HypermeshError {
     value(boolean(
         &CONTEXT,
@@ -25,12 +32,7 @@ fuzz_target!(|data: [u8; 4]| {
 
     match mutation {
         0 => {
-            let error = value(boolean(
-                &CONTEXT,
-                &[],
-                BooleanProgram::Operation(op),
-            ))
-            .unwrap_err();
+            let error = value(boolean(&CONTEXT, &[], BooleanProgram::Operation(op))).unwrap_err();
             assert_eq!(error, HypermeshError::EmptyInput);
         }
         1 => {
@@ -103,13 +105,16 @@ fuzz_target!(|data: [u8; 4]| {
             triangles.pop();
             let invalid_mesh = TriangleMesh::new(mesh.positions.to_vec(), triangles);
             let error = rejection(&invalid_mesh, op);
-            assert!(matches!(
-                &error,
-                HypermeshError::OpenInput {
-                    mesh_index: 0,
-                    boundary_edges: 3,
-                }
-            ), "{error:?}");
+            assert!(
+                matches!(
+                    &error,
+                    HypermeshError::OpenInput {
+                        mesh_index: 0,
+                        boundary_edges: 3,
+                    }
+                ),
+                "{error:?}"
+            );
         }
         invalid_program => {
             let operand = [BooleanExpression::Operand(1)];

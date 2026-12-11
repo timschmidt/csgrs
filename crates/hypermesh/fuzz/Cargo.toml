@@ -54,7 +54,7 @@ doc = false
 [[bin]]
 name = "boolean_hyperreal_representations"
 path = "fuzz_targets/boolean_hyperreal_representations.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]

@@ -111,16 +111,55 @@ pub fn operation(value: u8) -> BooleanOp {
 /// Triangulate six outward box faces from strictly ordered integer corners.
 /// The fixture assumes the caller supplies positive extents along all three axes.
 pub fn box_mesh(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
+    box_from_coordinates(|axis, high| r(if high { max[axis] } else { min[axis] }))
+}
+
+/// Construct the eight corners and twelve outward triangles of an axis-aligned
+/// box. Ask for low or high x, y and z independently at each corner so symbolic
+/// generators retain their authored coordinate expressions and evaluation order.
+pub fn box_from_coordinates(coordinate: impl Fn(usize, bool) -> Real) -> TriangleMesh {
     TriangleMesh::new(
         vec![
-            p(min[0], min[1], min[2]),
-            p(max[0], min[1], min[2]),
-            p(max[0], max[1], min[2]),
-            p(min[0], max[1], min[2]),
-            p(min[0], min[1], max[2]),
-            p(max[0], min[1], max[2]),
-            p(max[0], max[1], max[2]),
-            p(min[0], max[1], max[2]),
+            Point3::new(
+                coordinate(0, false),
+                coordinate(1, false),
+                coordinate(2, false),
+            ),
+            Point3::new(
+                coordinate(0, true),
+                coordinate(1, false),
+                coordinate(2, false),
+            ),
+            Point3::new(
+                coordinate(0, true),
+                coordinate(1, true),
+                coordinate(2, false),
+            ),
+            Point3::new(
+                coordinate(0, false),
+                coordinate(1, true),
+                coordinate(2, false),
+            ),
+            Point3::new(
+                coordinate(0, false),
+                coordinate(1, false),
+                coordinate(2, true),
+            ),
+            Point3::new(
+                coordinate(0, true),
+                coordinate(1, false),
+                coordinate(2, true),
+            ),
+            Point3::new(
+                coordinate(0, true),
+                coordinate(1, true),
+                coordinate(2, true),
+            ),
+            Point3::new(
+                coordinate(0, false),
+                coordinate(1, true),
+                coordinate(2, true),
+            ),
         ],
         vec![
             Triangle::new(4, 5, 6),

@@ -1732,11 +1732,18 @@ pub(crate) fn build_polygon_soup_internal(
     })
 }
 
+/// Referenced source IDs for one operand, before any coincident positions are merged.
 struct SourceVertexUsage {
+    /// One flag per source position, set if any checked triangle uses that index.
     referenced: Vec<bool>,
+    /// Number of flagged positions, used to size the source identity table for corefinement.
     referenced_count: usize,
 }
 
+/// Check triangle references and the closed oriented boundary of an operand.
+/// Reuse a compatible retained PWN proof for nondegeneracy and edge balance.
+/// Otherwise report single-use edges before other unbalanced edges and cache
+/// success with its local certainty. Absorb consumed certainty even on failure.
 fn validate_source_pwn(
     decisions: &DecisionContext,
     mesh: TriangleMeshRef<'_>,
@@ -1773,6 +1780,10 @@ fn validate_source_pwn(
     result
 }
 
+/// Check bounds and compact-ID representability in source triangle order.
+/// When requested, also decide nondegeneracy under the caller’s policy.
+/// Return the referenced positions or propagate the first validation,
+/// predicate or capacity error.
 fn validate_source_triangles(
     decisions: &DecisionContext,
     mesh: TriangleMeshRef<'_>,
@@ -1830,6 +1841,9 @@ fn validate_source_triangles(
     })
 }
 
+/// Build the support and three cyclic edge planes of each checked triangle.
+/// Return a lossless binary32 or binary64 table only if every position is
+/// available and every coefficient is exactly representable in binary64.
 fn compact_source_polygons(
     positions: &RetainedSourcePositions,
     triangles: &[Triangle],
@@ -1847,6 +1861,8 @@ fn compact_source_polygons(
     Some(CompactSourcePolygons::from_binary64_rows(rows))
 }
 
+/// Assign a +1 winding jump for this face’s operand and zero for all others.
+/// The caller supplies a mesh index strictly below the operand count.
 fn finish_source_polygon(
     mut polygon: ConvexPolygon,
     mesh_index: usize,
@@ -1857,6 +1873,8 @@ fn finish_source_polygon(
     polygon
 }
 
+/// Intern all source positions in input order under the active decision policy.
+/// Return one canonical ID per position, propagating interning failures.
 fn canonical_position_indices(
     decisions: &DecisionContext,
     positions: &[Point3],
@@ -1878,6 +1896,10 @@ fn canonical_position_indices(
     Ok(canonical_indices)
 }
 
+/// Count directed edge uses after triangle indices and nondegeneracy have
+/// been checked. A balanced indexed chain closes under the index-to-point map.
+/// If it is unbalanced, retry with canonical point IDs to join separately
+/// indexed copies of the same position. Point interning can fail.
 fn classify_indexed_edge_balance(
     decisions: &DecisionContext,
     mesh: &TriangleMeshRef<'_>,
@@ -1900,6 +1922,8 @@ fn classify_indexed_edge_balance(
     })))
 }
 
+/// Count single-use edges and mismatched traversal counts by unordered vertex
+/// pair. Balanced multiplicities may include more than two incident triangles.
 fn edge_balance(triangles: impl Iterator<Item = [usize; 3]>) -> EdgeBalance {
     let mut edge_uses: StorageHashMap<[usize; 2], [usize; 2]> = StorageHashMap::default();
     for [a, b, c] in triangles {
@@ -1926,6 +1950,8 @@ fn edge_balance(triangles: impl Iterator<Item = [usize; 3]>) -> EdgeBalance {
         })
 }
 
+/// Require an operand and at least one position and triangle per mesh. Report
+/// the first empty mesh in operand order before constructing the polygon soup.
 fn validate_non_empty_mesh_views(meshes: &[TriangleMeshRef<'_>]) -> HypermeshResult<()> {
     if meshes.is_empty() {
         return Err(HypermeshError::EmptyInput);
@@ -1936,12 +1962,20 @@ fn validate_non_empty_mesh_views(meshes: &[TriangleMeshRef<'_>]) -> HypermeshRes
     Ok(())
 }
 
+/// Edge incidence counts for the vertex IDs used in this pass. A zero pair
+/// certifies cancellation of the oriented triangle boundary.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct EdgeBalance {
+    /// Undirected edges used by exactly one triangle side.
     pub(crate) boundary_edges: usize,
+    /// Undirected edges whose forward and backward counts differ, including single uses.
     pub(crate) unbalanced_edges: usize,
 }
 
+/// Select per-axis extrema from the original coordinates. Compare exact
+/// binary64 dyadics directly while every point qualifies, then use policy
+/// comparisons for the rest of the scan. Empty input and undecided
+/// comparisons propagate as errors.
 fn bounds_for_positions<'a>(
     decisions: &DecisionContext,
     positions: impl IntoIterator<Item = &'a Point3>,
@@ -1993,13 +2027,17 @@ fn bounds_for_positions<'a>(
     Ok(Aabb::new(min, max))
 }
 
+/// Check that retained mesh facts remain bound to the buffers they describe.
 #[cfg(test)]
 mod fact_identity_tests;
 
+/// Qualify retained source data, policy reuse, geometric closure and native queries.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A strict caller declines a qualified closure receipt. An approximate
+    /// caller consumes it, and a subsequently certified fact works under strict policy.
     #[test]
     fn approximate_pwn_facts_obey_later_operation_policy() {
         let mesh = tetrahedron_with_independent_face_indices()
@@ -2024,6 +2062,8 @@ mod tests {
         assert_eq!(upgraded_strict.certainty(), MeshCertainty::Certified);
     }
 
+    /// A fresh strict validation can certify the closed tetrahedron and replace
+    /// a weaker cached closure receipt.
     #[test]
     fn strict_soup_validation_upgrades_an_approximate_cached_pwn_fact() {
         let mesh = tetrahedron_with_independent_face_indices();
@@ -2042,6 +2082,8 @@ mod tests {
         assert_eq!(strict.certainty(), MeshCertainty::Certified);
     }
 
+    /// Inspect cache admission under qualified and certified decisions. Check
+    /// replayed coefficients, soup equality and inherited terminal consumption.
     #[test]
     fn native_mesh_retains_only_certified_source_polygon_geometry() {
         let mesh = tetrahedron_with_independent_face_indices();
@@ -2092,6 +2134,8 @@ mod tests {
         assert_eq!(consumed.certainty(), MeshCertainty::Approximate512Consumed);
     }
 
+    /// Compare native and borrowed source storage, triangle indices and bounds.
+    /// Inversion reverses the cycle and preserves its position owner and bounds.
     #[test]
     fn source_polygon_vertex_cycles_share_one_checked_position_owner() {
         use crate::polygon::RetainedVertexCycle;
@@ -2156,8 +2200,12 @@ mod tests {
         assert_eq!(vertices, [third, second, first]);
     }
 
+    /// Exercise exact compact binary64 planes and the uncached general-rational
+    /// path, rebuilding both soups to check the resulting geometry.
     #[test]
     fn source_polygon_plane_storage_uses_only_lossless_tiers() {
+        /// Apply the same exact offset on all three axes while retaining the
+        /// independent face indices of the tetrahedron fixture.
         fn translated_tetrahedron(offset: &Real) -> TriangleMesh {
             let mesh = tetrahedron_with_independent_face_indices();
             let positions = mesh
@@ -2201,6 +2249,8 @@ mod tests {
         assert!(general.facts.source_polygon_planes.get().is_none());
     }
 
+    /// Read support and edge planes separately from a borrowed triangle,
+    /// checking exact coefficients and the materialization counts after each read.
     #[test]
     fn borrowed_source_planes_materialize_only_on_exact_demand() {
         let mesh = tetrahedron_with_independent_face_indices();
@@ -2235,6 +2285,8 @@ mod tests {
         assert_eq!(projective.edge_planes(), &expected[1..]);
     }
 
+    /// Move a previously cached mesh to operand one and compare winding rows
+    /// and source identities against a fresh two-operand borrowed build.
     #[test]
     fn retained_source_planes_are_restamped_for_each_operand_position() {
         let cached = tetrahedron_with_independent_face_indices();
@@ -2266,6 +2318,8 @@ mod tests {
         }
     }
 
+    /// Two separately indexed tetrahedra contribute 24 referenced source IDs.
+    /// An unused position adds no identity and leaves the soup certified.
     #[test]
     fn polygon_soup_counts_only_referenced_source_vertex_identities() {
         let first = tetrahedron_with_independent_face_indices();
@@ -2289,6 +2343,7 @@ mod tests {
         assert_eq!(decisions.certainty(), MeshCertainty::Certified);
     }
 
+    /// A borrowed build leaves the owning mesh’s plane cache uninitialized.
     #[test]
     fn borrowed_mesh_view_does_not_publish_source_polygon_geometry() {
         let mesh = tetrahedron_with_independent_face_indices();
@@ -2298,6 +2353,8 @@ mod tests {
         assert!(mesh.facts.source_polygon_planes.get().is_none());
     }
 
+    /// Copy the three corners per outward face so twelve source IDs represent
+    /// four geometric points on a closed unit tetrahedron.
     fn tetrahedron_with_independent_face_indices() -> TriangleMesh {
         let points = [
             Point3::new(Real::zero(), Real::zero(), Real::zero()),
@@ -2316,6 +2373,8 @@ mod tests {
         TriangleMesh::new(positions, triangles)
     }
 
+    /// Check geometric closure across private face indices, then add a duplicate
+    /// face and require both uniqueness and geometric manifold checks to fail.
     #[test]
     fn exact_triangle_quality_canonicalizes_positions_and_rejects_duplicate_faces() {
         let mesh = tetrahedron_with_independent_face_indices();
@@ -2350,6 +2409,8 @@ mod tests {
         );
     }
 
+    /// Alternate structurally distinct sums of pi and e on coincident corners
+    /// and require the geometric closure and triangle quality queries to succeed.
     #[test]
     fn geometric_closure_uses_numeric_point_equality() {
         let mesh = tetrahedron_with_independent_face_indices();
@@ -2385,6 +2446,8 @@ mod tests {
         );
     }
 
+    /// Check that repeated reversals of the source allocate independent index
+    /// buffers with the same winding and share the original position buffer.
     #[test]
     fn reversed_winding_shares_positions_without_retaining_derived_indices() {
         let mesh = TriangleMesh::new(
@@ -2405,6 +2468,8 @@ mod tests {
         assert_eq!(reversed.triangles[0], Triangle::new(2, 1, 0));
     }
 
+    /// Bound the inline mesh-fact header to 80 bytes plus its two weak buffer
+    /// identities, using the current target’s pointer sizes.
     #[test]
     fn mesh_fact_header_stays_compact() {
         // Source identities are required for correctness with public buffer
@@ -2419,6 +2484,8 @@ mod tests {
     }
     use hyperlattice::Rational;
 
+    /// After two dyadic points, an x coordinate of one third forces general
+    /// comparisons. The final y minimum and z maximum come from that point.
     #[test]
     fn bounds_exact_dyadic_scan_falls_back_for_later_general_rational() {
         let one_third = Real::new(Rational::fraction(1, 3).unwrap());
@@ -2437,6 +2504,8 @@ mod tests {
         );
     }
 
+    /// A tetrahedron with private vertices on every face must close geometrically
+    /// and remain a valid input to polygon soup construction.
     #[test]
     fn indexed_edge_balance_canonicalizes_coincident_input_vertices() {
         let geometric = [
@@ -2466,6 +2535,8 @@ mod tests {
             .expect("closed coincident-index tetrahedron");
     }
 
+    /// Require ray and containment queries to return the offending index and
+    /// position count when a face references a missing position.
     #[test]
     fn exact_native_queries_reject_invalid_triangle_indices() {
         let mesh = TriangleMesh::new(

@@ -24,14 +24,16 @@ The Boolean suite is split by purpose:
 - `boolean_hyperreal_representations` constructs coordinates from every public
   Hyperreal `StructuralKind`: exact rational, pi-like, exp-like, sqrt-like,
   log-like, exact trigonometric, product-constant, and opaque computable. It
-  applies shared symbolic translations to box pairs, verifies the representation
-  selected by Hyperreal, accepts only Hypermesh's documented explicit
-  certification-boundary errors, and compares the selected root's absolute volume with an exact
-  translation-independent box formula. A rational result is checked for
-  equality. For a symbolic result the target checks whether a certified
-  enclosure contains the expected value. Opaque-computable pairs stay
-  disjoint to keep the baseline target bounded; structurally certified families
-  also exercise overlaps.
+  translates two side-three cubes by the same scalar on every axis. The
+  second cube also moves by an integer from −4 to 4 on each axis. The opaque
+  fixture uses only the disjoint shift (4, 4, 4). Convex validation and every
+  requested Boolean must return certified receipts. The target subtracts the
+  known translation from each result vertex and requires an exact rational
+  coordinate on each axis. It compares the oriented faces of every root with
+  the boundary computed from the two box indicators and their intersection.
+  This comparison permits different triangulations of the same face. A
+  separate check compares signed world-coordinate volume with the expected
+  volume using rational equality or certified enclosure containment.
 - `boolean_transformations` applies transforms to neither input, the left input,
   the right input, or both inputs before the Boolean. It exhaustively selects
   Hyperlattice's identity, signed-permutation, affine-translation,
@@ -88,10 +90,15 @@ corpus under `fuzz/corpus` remains ignored. The box-oracle seeds include the
 edge-contact, vertex-contact, and face-tangent containment Boolean fixtures and
 exercise the shared four-operation program. The transform seed
 `boolean_transformations/max_api_selector` checks the distinct-path comparison
-at selector byte 255. Replay it as an ordinary test with
-`cargo test --manifest-path fuzz/Cargo.toml --bin boolean_transformations`
-from the crate directory. Run one directly with, for
-example:
+at selector byte 255. From the crate directory, run the fast regressions for
+both targets, or replay all 45,936 distinct translated-box calls in release mode.
+
+```sh
+cargo test --manifest-path fuzz/Cargo.toml --bin boolean_transformations --bin boolean_hyperreal_representations
+cargo test --release --manifest-path fuzz/Cargo.toml --bin boolean_hyperreal_representations -- --ignored
+```
+
+Replay a named seed directly with libFuzzer:
 
 ```sh
 cargo +nightly fuzz run boolean_box_oracle --fuzz-dir fuzz -- \
