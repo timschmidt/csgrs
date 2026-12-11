@@ -39,6 +39,7 @@ pub struct TriangulationOptions {
 }
 
 impl Default for TriangulationOptions {
+    /// Choose automatic dispatch with the boundary-preserving preference.
     fn default() -> Self {
         Self {
             algorithm: PolygonTriangulationAlgorithm::Auto,
@@ -50,7 +51,7 @@ impl Default for TriangulationOptions {
 /// Runtime selection report for one completed polygon triangulation.
 ///
 /// The report records the selected algorithm together with the structural
-/// polygon facts that justified selection. These facts are advisory scheduling
+/// polygon facts available during selection. An explicit request bypasses the selector. These facts are advisory scheduling
 /// metadata only; exact predicates inside the selected algorithm remain the
 /// topology certificates.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,7 +64,9 @@ pub struct PolygonTriangulationReport {
     pub facts: PolygonInputFacts,
 }
 
-/// Triangulate a polygon using runtime algorithm selection.
+/// Triangulate one exterior and its holes, returning triples of caller vertex indices.
+/// Explicit CDT requires simple, disjoint ring boundaries and retains only the
+/// polygon interior. The receipt covers normalization and construction together.
 pub fn triangulate_polygon(
     context: &TriangulationContext,
     input: &PolygonInput,
@@ -74,7 +77,7 @@ pub fn triangulate_polygon(
     Ok(evaluator.finish(triangles))
 }
 
-/// Triangulate a polygon and report the runtime selection facts.
+/// Return the same indexed result, the actual algorithm and a clone of the cached input facts.
 pub fn triangulate_polygon_with_report(
     context: &TriangulationContext,
     input: &PolygonInput,
@@ -92,7 +95,9 @@ pub fn triangulate_polygon_with_report(
     )))
 }
 
-/// Triangulate borrowed polygon buffers using runtime algorithm selection.
+/// Triangulate borrowed buffers without building structural scheduling facts.
+/// Automatic selection uses quality and compiled features alone. Ring-layout
+/// errors and undecided predicates propagate from the selected algorithm.
 pub fn triangulate_polygon_points(
     context: &TriangulationContext,
     vertices: &[Point2],
@@ -109,6 +114,7 @@ pub fn triangulate_polygon_points(
     Ok(evaluator.finish(triangles))
 }
 
+/// Resolve the owned input’s options against its cached facts and keep the selected algorithm.
 fn triangulate_polygon_selected(
     evaluator: &PredicateEvaluator,
     input: &PolygonInput,
@@ -124,6 +130,7 @@ fn triangulate_polygon_selected(
     Ok((triangles, algorithm))
 }
 
+/// Run one resolved algorithm on the supplied evaluator. An unresolved choice is a capability error.
 fn triangulate_polygon_points_with_algorithm(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -149,35 +156,58 @@ fn triangulate_polygon_points_with_algorithm(
 }
 
 #[cfg(feature = "cdt")]
+/// Open explicitly closed rings, triangulate a checked PSLG and select the material side of its boundaries.
 fn triangulate_polygon_with_cdt(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
     hole_indices: &[usize],
 ) -> Result<TriangleIndices> {
-    if vertices.len() < 3 {
+    let rings = rings_from_hole_indices(vertices, hole_indices)?;
+    if rings.exterior().is_empty() {
         return Ok(Vec::new());
     }
 
-    let rings = rings_from_hole_indices(vertices, hole_indices)?;
-    let mut constraints = Vec::new();
-    append_ring_constraints(evaluator, vertices, rings.exterior(), &mut constraints)?;
+    let mut sources = Vec::with_capacity(vertices.len());
+    let mut constraints = Vec::with_capacity(vertices.len());
+    append_ring_constraints(
+        evaluator,
+        vertices,
+        rings.exterior(),
+        &mut sources,
+        &mut constraints,
+    )?;
+    let exterior_count = sources.len();
     for &hole in rings.holes() {
-        append_ring_constraints(evaluator, vertices, hole, &mut constraints)?;
+        append_ring_constraints(evaluator, vertices, hole, &mut sources, &mut constraints)?;
     }
-    let triangulation = crate::cdt::constrained_delaunay_inner(evaluator, vertices, &constraints)?;
 
-    Ok(triangulation
-        .triangles()
-        .iter()
-        .flat_map(|triangle| triangle.iter().copied())
-        .collect())
+    let points = if sources.len() == vertices.len() {
+        std::borrow::Cow::Borrowed(vertices)
+    } else {
+        std::borrow::Cow::Owned(
+            sources
+                .iter()
+                .map(|&index| vertices[index].clone())
+                .collect(),
+        )
+    };
+    let hull = crate::cdt::constrained_delaunay_convex_hull_inner(evaluator, points, &constraints)?;
+    crate::cdt_validate::polygon_interior_indices(
+        hull.triangles(),
+        &constraints,
+        exterior_count,
+        &sources,
+    )
 }
 
+/// Append the open ring in source order. Each compact vertex owns the directed
+/// edge to its successor, including the last vertex’s edge back to the first.
 #[cfg(feature = "cdt")]
 fn append_ring_constraints(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
     range: crate::polygon::RingRange,
+    sources: &mut Vec<usize>,
     constraints: &mut Vec<crate::Constraint>,
 ) -> Result<()> {
     let ring = open_ring_indices(evaluator, vertices, range)?;
@@ -187,13 +217,16 @@ fn append_ring_constraints(
         });
     }
 
+    let start = sources.len();
+    sources.extend(ring);
+    let end = sources.len();
     constraints.extend(
-        (0..ring.len())
-            .map(|index| crate::Constraint::new(ring[index], ring[(index + 1) % ring.len()])),
+        (start..end).map(|i| crate::Constraint::new(i, if i + 1 == end { start } else { i + 1 })),
     );
     Ok(())
 }
 
+/// Resolve borrowed-buffer options without a structural scan.
 fn resolve_algorithm(options: TriangulationOptions) -> Result<PolygonTriangulationAlgorithm> {
     match options.algorithm {
         PolygonTriangulationAlgorithm::Auto => resolve_auto_algorithm(options.quality, None),
@@ -202,6 +235,7 @@ fn resolve_algorithm(options: TriangulationOptions) -> Result<PolygonTriangulati
     }
 }
 
+/// Use the owned input’s edge summaries only for an automatic choice.
 fn resolve_algorithm_for_facts(
     options: TriangulationOptions,
     facts: &PolygonInputFacts,
@@ -213,14 +247,14 @@ fn resolve_algorithm_for_facts(
     }
 }
 
+/// Choose a compiled algorithm. With both available, a degenerate or unknown edge can favor ear clipping even for a Delaunay preference.
 fn resolve_auto_algorithm(
     quality: QualityPolicy,
     facts: Option<&PolygonInputFacts>,
 ) -> Result<PolygonTriangulationAlgorithm> {
     // Structural-dispatch note: `Auto` consumes only facts already retained on
     // `PolygonInput`; it does not probe primitive coordinates or run topology
-    // predicates early. Degenerate/unknown-zero edges, uncertified ring
-    // orientation, and unknown local turn consistency are conservative reasons
+    // predicates early. Degenerate or unknown-zero edges are conservative reasons
     // to keep the boundary-preserving earcut path when it is available, because
     // the CDT route has to materialize every ring edge as a constraint before
     // legalization. This is advisory scheduling, not a correctness
@@ -257,17 +291,20 @@ fn resolve_auto_algorithm(
 }
 
 #[cfg(test)]
+/// Feature-specific dispatch and polygon normalization fixtures.
 mod tests {
     use super::*;
     #[cfg(feature = "cdt")]
     use crate::types::Real;
 
     #[cfg(feature = "cdt")]
+    /// Build an exact integer site for a runtime selection fixture.
     fn point(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
     #[test]
+    /// An unresolved choice has no executable algorithm.
     fn unresolved_auto_cannot_reach_an_algorithm_executor() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
         let evaluator = PredicateEvaluator::new(&context);
@@ -288,6 +325,7 @@ mod tests {
 
     #[cfg(feature = "cdt")]
     #[test]
+    /// Reject a closed ring with only two vertices after opening.
     fn cdt_ring_constraint_builder_rejects_a_collapsed_closed_ring() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
         let evaluator = PredicateEvaluator::new(&context);
@@ -296,6 +334,7 @@ mod tests {
             &evaluator,
             &vertices,
             crate::polygon::RingRange { start: 0, end: 3 },
+            &mut Vec::new(),
             &mut Vec::new(),
         )
         .unwrap_err();
@@ -309,6 +348,7 @@ mod tests {
 
     #[cfg(not(any(feature = "earcut", feature = "cdt")))]
     #[test]
+    /// Report unavailable polygon capability when neither backend is compiled.
     fn auto_reports_that_no_polygon_algorithm_was_compiled() {
         let error = resolve_algorithm(TriangulationOptions::default()).unwrap_err();
         assert_eq!(
@@ -321,6 +361,7 @@ mod tests {
 
     #[cfg(all(feature = "earcut", not(feature = "cdt")))]
     #[test]
+    /// Both quality requests route to the sole ear-clipping backend.
     fn earcut_only_build_resolves_both_quality_policies() {
         assert_eq!(
             resolve_auto_algorithm(QualityPolicy::PreserveBoundary, None).unwrap(),
@@ -334,6 +375,7 @@ mod tests {
 
     #[cfg(all(feature = "cdt", not(feature = "earcut")))]
     #[test]
+    /// Both quality requests route to the sole constrained backend.
     fn cdt_only_build_resolves_both_quality_policies() {
         assert_eq!(
             resolve_auto_algorithm(QualityPolicy::PreserveBoundary, None).unwrap(),
@@ -347,6 +389,7 @@ mod tests {
 
     #[cfg(all(feature = "earcut", feature = "cdt"))]
     #[test]
+    /// An owned ring with a structurally collapsed edge takes the cleanup path.
     fn prefer_delaunay_keeps_boundary_cleanup_on_earcut() {
         let input = PolygonInput::new(
             vec![point(0, 0), point(2, 0), point(2, 0), point(0, 2)],

@@ -32,7 +32,9 @@ pub enum TriangulationCertainty {
     Approximate512Consumed,
 }
 
-/// A completed value paired with its aggregate predicate certainty.
+/// A completed value paired with the weakest predicate evidence used in this
+/// operation. A fresh validation has its own receipt. Callers composing values
+/// across operations must also retain the qualifications of their inputs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TriangulationOutcome<T> {
     /// Completed operation value.
@@ -47,7 +49,8 @@ impl<T> TriangulationOutcome<T> {
         Self { value, certainty }
     }
 
-    /// Transform the completed value without changing its certainty.
+    /// Project or reorganize the completed value and carry its existing receipt.
+    /// The closure is not observed for additional predicate decisions.
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> TriangulationOutcome<U> {
         TriangulationOutcome::new(map(self.value), self.certainty)
     }

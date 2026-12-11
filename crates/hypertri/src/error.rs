@@ -8,8 +8,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Errors returned by triangulation APIs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
-    /// A numeric predicate could not be decided within the configured exact
-    /// policy.
+    /// The requested policy left a decision unresolved. The error records the
+    /// consuming predicate name, without the lower-level refinement history.
     PredicateUndecided {
         /// Predicate or Real decision that failed.
         predicate: &'static str,
@@ -19,10 +19,9 @@ pub enum Error {
         /// Human-readable reason.
         reason: &'static str,
     },
-    /// The current implementation could not find an ear in a polygon ring.
+    /// Ear selection or a cavity triangulation failed to produce a complete triangulation.
     NoEarFound,
-    /// The requested feature is not compiled or cannot be satisfied by the
-    /// active exact policy.
+    /// A compiled algorithm is unavailable or a construction needs an unsupported recovery step.
     UnsupportedFeature {
         /// Feature that is not available in the current build or policy.
         feature: &'static str,

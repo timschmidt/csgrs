@@ -1,15 +1,20 @@
+//! Check operation-local receipts on decided, unresolved and terminal predicates.
 #![cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
 
 #[path = "../src/test_uncertainty.rs"]
+/// Shared scalar fixture for a mathematically zero expression unresolved under strict policy.
 mod test_uncertainty;
 
 #[cfg(any(feature = "earcut", feature = "cdt"))]
 use hypertri::Point2;
 use hypertri::{Error, PredicatePolicy, Real, TriangulationCertainty, TriangulationContext};
 
+/// Require a certified decision for every consumed predicate.
 const STRICT: TriangulationContext = TriangulationContext::new(PredicatePolicy::STRICT);
+/// Permit a 512-bit terminal decision and check its receipt when consumed.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Pair the rational three with an equivalent expression that needs the terminal equality path.
 fn terminal_equality() -> (Real, Real) {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -24,6 +29,7 @@ fn terminal_equality() -> (Real, Real) {
 
 #[cfg(feature = "earcut")]
 #[test]
+/// Approximate closure equality in ear clipping must qualify the triangle buffer.
 fn earcut_reports_terminal_policy_consumption() {
     let (left, right) = terminal_equality();
     let vertices = vec![
@@ -46,8 +52,42 @@ fn earcut_reports_terminal_policy_consumption() {
     );
 }
 
+/// Only the closing-point equality needs the approximate terminal. The subsequent
+/// all-rational constrained hull and face selection must keep that qualification.
+#[cfg(all(feature = "runtime-select", feature = "cdt"))]
+#[test]
+fn runtime_cdt_preserves_the_ring_opening_receipt() {
+    let (symbolic, rational) = terminal_equality();
+    let points = [
+        Point2::new(rational, Real::zero()),
+        Point2::new(Real::from(4), Real::zero()),
+        Point2::new(Real::from(3), Real::one()),
+        Point2::new(symbolic, Real::zero()),
+    ];
+    let options = hypertri::TriangulationOptions {
+        algorithm: hypertri::PolygonTriangulationAlgorithm::ConstrainedDelaunay,
+        ..Default::default()
+    };
+    assert!(matches!(
+        hypertri::runtime::triangulate_polygon_points(&STRICT, &points, &[], options),
+        Err(Error::PredicateUndecided {
+            predicate: "point2_equal"
+        })
+    ));
+    let result =
+        hypertri::runtime::triangulate_polygon_points(&APPROX, &points, &[], options).unwrap();
+    let mut indices = result.value;
+    indices.sort_unstable();
+    assert_eq!(indices, [0, 1, 2]);
+    assert_eq!(
+        result.certainty,
+        TriangulationCertainty::Approximate512Consumed
+    );
+}
+
 #[cfg(feature = "cdt")]
 #[test]
+/// Approximate collinearity qualifies even an empty planar triangulation.
 fn delaunay_reports_terminal_policy_consumption() {
     let (left, right) = terminal_equality();
     let points = vec![
@@ -70,6 +110,7 @@ fn delaunay_reports_terminal_policy_consumption() {
 
 #[cfg(feature = "cdt")]
 #[test]
+/// Check the qualification of a successful topology-only PSLG construction.
 fn constrained_topology_reports_terminal_policy_consumption() {
     let (left, right) = terminal_equality();
     let points = vec![
@@ -94,6 +135,7 @@ fn constrained_topology_reports_terminal_policy_consumption() {
 
 #[cfg(feature = "nd")]
 #[test]
+/// Retain the terminal decision for a degenerate two-dimensional oracle input.
 fn nd_oracle_reports_terminal_policy_consumption() {
     let (left, right) = terminal_equality();
     let points = vec![
@@ -115,6 +157,7 @@ fn nd_oracle_reports_terminal_policy_consumption() {
 }
 
 #[test]
+/// Integer triangle fixtures remain certified under either policy in the compiled algorithms.
 fn exact_rational_work_stays_certified_under_both_policies() {
     let contexts = [STRICT, APPROX];
     for context in contexts {

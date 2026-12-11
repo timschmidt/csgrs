@@ -50235,7 +50235,99 @@ All 13 Perf Atlas Rust paths now have exact ledger references. Across the
 repository 1,333 of 3,148 Rust paths still lack one. Each semantic review
 and configuration check remains scoped to the evidence in its record.
 
+### Runtime constrained polygons and operation-local triangulation receipts
+
+On `bd9fdc5eb`, runtime CDT without Earcut emitted 21 triangles for a
+concave exterior with two rectangular holes. A triangulation of that polygon
+has 16. An empty vertex array with a hole start also succeeded. Replaying the
+parent with both algorithms compiled showed two further failures. A crossing
+four-vertex ring returned the index 4, which has no corresponding caller
+vertex. Rotating a non-cocircular quadrilateral changed which physical diagonal
+was selected, although the circle test admits only one. P6, P8, P9, P17 and
+P19 apply to polygon layout, material selection, original index identity and
+the certainty consumed during normalization and triangulation.
+
+Reviewed these authored files in full, including their feature gates and tests:
+
+- `crates/hypertri/src/lib.rs` exports the algorithm families, public carriers
+  and policy types. Each of its 55 named re-exports now describes its role.
+- `crates/hypertri/src/context.rs`, `crates/hypertri/src/error.rs` and
+  `crates/hypertri/src/predicate_evaluator.rs` distinguish local evidence,
+  unresolved predicates, invalid inputs and unavailable construction paths.
+  Mapping an outcome carries the existing receipt. A new operation starts a
+  new receipt. Predicate refusal records the consuming predicate name.
+- `crates/hypertri/src/types.rs` and `crates/hypertri/src/polygon.rs` cover
+  authored buffers, the Serde wire forms, structural summaries and ring
+  validation. Restoring a polygon rebuilds its facts from coordinates even
+  when the wire document includes stale facts. On the parent, a reversed
+  publicly constructed ring range panicked when queried for its length.
+  Both length and emptiness now agree with half-open range iteration.
+- `crates/hypertri/src/runtime.rs` and `crates/hypertri/src/cdt_validate.rs`
+  cover algorithm selection, face incidence, local legality and hull checks.
+  Reviewed the affected convex-hull entry and handoff in
+  `crates/hypertri/src/cdt.rs`. The public polygon guide in
+  `crates/hypertri/README.md` now describes when ring layout is checked.
+
+The runtime constrained path opens each ring under the same predicate
+evaluator used for triangulation. It keeps a map to the original vertex
+indices and recovers the ring segments in a planar constrained hull with
+no new sites. Within that hull, triangle connectivity across unprotected
+edges partitions the faces. Every exterior segment must separate the same
+material component from the unbounded face, and every hole segment must
+separate that material from a bounded void. The output consists of exactly
+the triangles in the material component. Component selection uses indexed
+incidence and adds no coordinate predicates. Building its edge table uses
+three incidences per hull triangle and a sort. The operation has no declared
+total allocation or time bound. The standalone convex-hull API still returns
+the complete hull.
+
+A separate parent fixture obtained a certified successful validation for
+overlapping triangles traversing a shared edge in the same direction.
+After verifying consistent nonzero triangle winding, the validator now
+checks that the two incident faces traverse each shared edge oppositely,
+including a protected edge exempt from the in-circle test. This local
+incidence condition does not establish arbitrary nonadjacent-face disjointness.
+
+`crates/hypertri/tests/runtime_polygon.rs` checks exact directed boundary
+cancellation, orientation, triangle count and doubled area through the
+borrowed, owned and reported entry points under both policies. The fixture
+covers all eight winding combinations and open and explicitly closed input
+rings. Additional cases check the unique legal diagonal in all four cyclic
+orders and typed rejection of malformed layouts and ring arrangements.
+`crates/hypertri/tests/predicate_policy.rs` checks strict refusal and the
+survival of a consumed approximate endpoint-equality receipt through the
+later rational triangulation.
+
+The all-feature Hypertri suite passed 231 tests including doctests, and the
+CDT/runtime build without Earcut passed 104. All 43 selected downstream
+Hypermesh surface-arrangement tests passed. The no-algorithm and Earcut-only
+runtime selection fixtures passed. Workspace formatting and focused Clippy
+passed. Warning-denied private documentation built with default and all
+features. For the eight fully reviewed library sources above, the all-feature
+Rustdoc JSON carries prose on all 235 named authored declarations, re-exports
+and trait implementation members. Its 68 derived members have no separate
+attached prose. Test expansion retained the range, Serde, mesh incidence and
+public polygon fixture descriptions.
+
+The integration register still held the two pre-`bd9fdc5eb` digests for the
+Hypersolve benchmark catalog fixture and Perf Atlas root re-exports. Checked
+the registered digests against their parent bytes, reviewed the exact changes
+against the preceding audit record, and updated the two entries. All 18
+documentation-tool tests passed.
+
+The repository index now contains 3,149 Rust paths. Of these, 1,323 lack an
+exact ledger reference, including 33 of Hypertri’s 48 Rust paths. File
+references and build-specific item counts track different aspects of review.
+
 ## Next work
+
+Check other validation paths for nonadjacent intersections and coincident
+sites in manually assembled triangulations. Trace the rational coordinate
+broad-phase ordering guarantee through conversion caches and interruption.
+Review general Earcut’s normalization of degenerate exteriors paired with
+invalid holes, and the constraints path’s published point table for new sites.
+Check rollback of collinear fact memberships at the line-count limit and
+preservation of lower-level refinement reasons in triangulation errors.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

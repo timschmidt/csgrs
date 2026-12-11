@@ -6,18 +6,22 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Shared Hyperlimit/Hyperlattice 2D point with exact [`Real`] coordinates.
 pub use hyperlimit::Point2;
-pub use hyperreal::{Rational, Real};
+/// Arbitrary-precision rational representation for exact fractions.
+pub use hyperreal::Rational;
+/// Scalar carrier for rational, symbolic and computable coordinates.
+pub use hyperreal::Real;
 
 /// Exact 2D point used by the default triangulation APIs.
 pub type ExactPoint = Point2;
 
-/// Exact sign used by triangulation predicates.
+/// Three-way predicate sign. Its certainty belongs to the operation’s outcome.
+/// A zero returned after an approximate terminal carries the same qualification.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Sign {
     /// Negative sign.
     Negative,
-    /// Exactly zero.
+    /// Zero under the consumed decision policy.
     Zero,
     /// Positive sign.
     Positive,
@@ -122,17 +126,17 @@ pub struct PolygonInputFacts {
 }
 
 impl PolygonInputFacts {
-    /// Return whether every coordinate is currently an exact rational value.
+    /// Whether the nonempty coordinate sequence is entirely represented as exact rationals.
     pub const fn all_coordinates_exact_rational(&self) -> bool {
         self.coordinate_exact.all_exact_rational
     }
 
-    /// Return whether every coordinate shares one reduced denominator.
+    /// Whether the nonempty coordinate sequence consists of rationals with identical reduced denominators.
     pub const fn has_shared_denominator_schedule(&self) -> bool {
         self.coordinate_exact.shared_denominator
     }
 
-    /// Return whether every coordinate is dyadic.
+    /// Whether the nonempty coordinate sequence consists of rationals with power-of-two denominators.
     pub const fn all_coordinates_dyadic(&self) -> bool {
         self.coordinate_exact.all_dyadic
     }
@@ -169,13 +173,17 @@ impl PolygonInputFacts {
 /// runs until the next hole start or the end of the vertex buffer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolygonInput {
+    /// Owned coordinate buffer in caller order, including any explicit closing points.
     vertices: Vec<ExactPoint>,
+    /// Authored offsets retained verbatim, including malformed offsets until validation.
     hole_indices: Vec<usize>,
+    /// Derived once from both buffers and recomputed on deserialization.
     facts: PolygonInputFacts,
 }
 
 #[cfg(feature = "serde")]
 impl Serialize for PolygonInput {
+    /// Serialize only source coordinates and offsets, propagating scalar and serializer errors.
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where
         S: Serializer,
@@ -187,7 +195,9 @@ impl Serialize for PolygonInput {
         /// carry stale scheduling metadata across an API boundary.
         #[derive(Serialize)]
         struct Wire<'a> {
+            /// Borrowed source vertices in flat-ring order.
             vertices: &'a [ExactPoint],
+            /// Original hole offsets before any normalization.
             hole_indices: &'a [usize],
         }
 
@@ -201,13 +211,17 @@ impl Serialize for PolygonInput {
 
 #[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for PolygonInput {
+    /// Read authored buffers and recompute scheduling facts. Ring validation occurs at use.
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
+        /// Owned input fields consumed before rebuilding the derived summaries.
         #[derive(Deserialize)]
         struct Wire {
+            /// Decoded planar coordinates in source order.
             vertices: Vec<ExactPoint>,
+            /// Decoded offsets retained for subsequent ring validation.
             hole_indices: Vec<usize>,
         }
 
@@ -217,7 +231,8 @@ impl<'de> Deserialize<'de> for PolygonInput {
 }
 
 impl PolygonInput {
-    /// Construct polygon input from raw buffers.
+    /// Take ownership of the raw buffers and compute scheduling facts. Invalid
+    /// offsets remain available for typed validation when an algorithm is called.
     pub fn new(vertices: Vec<ExactPoint>, hole_indices: Vec<usize>) -> Self {
         let facts = PolygonInputFacts::from_parts(&vertices, &hole_indices);
         Self {
@@ -249,7 +264,9 @@ impl PolygonInput {
 }
 
 impl PolygonInputFacts {
-    /// Build polygon structural facts from raw buffers.
+    /// Summarize all coordinates and each indicated ring, including an exterior
+    /// entry for empty input. Clamp offsets to the buffer for this scan only.
+    /// Reversed ranges contribute no edges. No ring-order or topology check occurs.
     pub fn from_parts(vertices: &[ExactPoint], hole_indices: &[usize]) -> Self {
         let mut exact_rational_coordinates = 0;
         for point in vertices {
@@ -294,6 +311,7 @@ impl PolygonInputFacts {
     }
 }
 
+/// Union the scalar dependency masks over both coordinates of every input vertex.
 fn polygon_symbolic_dependencies(vertices: &[ExactPoint]) -> SymbolicDependencyMask {
     let mut mask = SymbolicDependencyMask::NONE;
     for point in vertices {
@@ -304,6 +322,8 @@ fn polygon_symbolic_dependencies(vertices: &[ExactPoint]) -> SymbolicDependencyM
 }
 
 impl RingInputFacts {
+    /// Count structurally decided zero differences on a clamped ring, including its
+    /// closing edge. A range shorter than two contributes no edges.
     fn from_range(vertices: &[ExactPoint], start: usize, end: usize) -> Self {
         let mut known_degenerate_edges = 0;
         let mut known_axis_aligned_edges = 0;
@@ -352,20 +372,23 @@ pub struct Constraint {
 }
 
 impl Constraint {
-    /// Construct a constrained segment from two vertex indices.
+    /// Record two indices. Bounds and distinctness are checked by constrained operations.
     pub const fn new(from: usize, to: usize) -> Self {
         Self { from, to }
     }
 }
 
+/// Structural summaries of rational and symbolic fixtures.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Build a point with exact integer coordinates.
     fn p(x: i64, y: i64) -> ExactPoint {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Check rational eligibility, integer counts and all four axis-aligned edges.
     #[test]
     fn polygon_input_facts_carry_exact_coordinate_summary() {
         let input = PolygonInput::new(vec![p(0, 0), p(4, 0), p(4, 3), p(0, 3)], Vec::new());
@@ -380,6 +403,26 @@ mod tests {
         assert_eq!(facts.rings[0].known_axis_aligned_edges, 4);
     }
 
+    /// Wire input keeps authored offsets verbatim and derives scheduling evidence
+    /// from the decoded points even if the document also supplies stale facts.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn polygon_replay_rebuilds_facts_before_layout_validation() {
+        let input = PolygonInput::new(vec![p(0, 0), p(1, 0), p(0, 1)], vec![1, 0]);
+        let mut wire = serde_json::to_value(&input).unwrap();
+        assert!(wire.get("facts").is_none());
+        wire["facts"] = serde_json::json!({"vertex_count": 99});
+        let restored: PolygonInput = serde_json::from_value(wire).unwrap();
+        assert_eq!(restored, input);
+        assert_eq!(restored.facts().exact_rational_coordinates, 6);
+        assert!(restored.facts().rings[1].is_empty());
+        assert!(matches!(
+            crate::polygon::rings_from_hole_indices(restored.vertices(), restored.hole_indices()),
+            Err(crate::Error::InvalidInput { .. })
+        ));
+    }
+
+    /// Retain the π dependency while declining the all-rational schedule.
     #[test]
     fn polygon_input_facts_carry_symbolic_dependencies_without_exact_claims() {
         let input = PolygonInput::new(

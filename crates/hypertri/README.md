@@ -99,7 +99,7 @@ that it remains identical to this README block.
 | Task | API |
 | --- | --- |
 | Construct exact points | `Point2::new` |
-| Build a checked owned polygon | `PolygonInput::new` |
+| Store vertices, hole offsets, and scheduling facts | `PolygonInput::new` |
 | Borrow or consume its buffers | `vertices`, `hole_indices`, `into_parts` |
 | Read retained structure | `facts` and `PolygonInputFacts` query methods |
 | Interpret hole starts | `polygon::rings_from_hole_indices` |
@@ -189,7 +189,12 @@ on cocircular input because the Delaunay triangulation is not unique.
 | Use borrowed buffers | `runtime::triangulate_polygon_points` |
 
 Runtime selection can choose only algorithms compiled into the crate. Its
-input facts guide scheduling; exact predicates still certify the topology.
+owned input facts guide automatic selection. A successful call returns
+original vertex indices and the certainty of the predicates consumed.
+The runtime CDT accepts one simple exterior with disjoint interior holes.
+It retains the material triangles from the constrained hull, including when
+`earcut` is disabled. An explicit closing point may repeat the ring’s first
+point. Crossing or touching boundaries are rejected.
 
 ### Work in D dimensions (`nd`)
 

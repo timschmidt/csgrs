@@ -23,13 +23,17 @@ use std::cmp::Ordering;
 #[derive(Debug)]
 pub(crate) struct PredicateEvaluator {
     #[cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
+    /// Policy consulted for signs, ordering, equality and admissibility of supplied facts.
     policy: PredicatePolicy,
+    /// Sticky aggregate receipt. Consuming a terminal decision qualifies later output.
     certainty: Cell<TriangulationCertainty>,
     #[cfg(feature = "cdt")]
+    /// Optional operation-bound lookup for caller-certified incidence on shared lines.
     collinear: Option<crate::collinear::CollinearIndex>,
 }
 
 impl PredicateEvaluator {
+    /// Start a fresh certified receipt under the caller’s policy, with no supplied incidence facts.
     pub(crate) fn new(context: &TriangulationContext) -> Self {
         #[cfg(not(any(feature = "earcut", feature = "cdt", feature = "nd")))]
         let _ = context;
@@ -70,15 +74,18 @@ impl PredicateEvaluator {
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
+    /// Return the policy used by this evaluator’s predicate calls.
     pub(crate) const fn policy(&self) -> PredicatePolicy {
         self.policy
     }
 
+    /// Attach the accumulated certainty to a completed payload without another predicate call.
     pub(crate) fn finish<T>(&self, value: T) -> TriangulationOutcome<T> {
         TriangulationOutcome::new(value, self.certainty.get())
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
+    /// Consume a decided value, recording any approximate terminal. An unknown outcome returns the caller’s predicate name.
     pub(crate) fn decide<T>(
         &self,
         outcome: PredicateOutcome<T>,
@@ -99,26 +106,31 @@ impl PredicateEvaluator {
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt"))]
+    /// Lift an integer exactly for arithmetic constructions such as the enclosing triangle.
     pub(crate) fn from_i64(value: i64) -> Real {
         Real::from(value)
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt"))]
+    /// Form the exact scalar sum used in coordinate construction.
     pub(crate) fn add(left: &Real, right: &Real) -> Real {
         left + right
     }
 
     #[cfg(feature = "cdt")]
+    /// Form an exact difference of coordinate bounds or offsets.
     pub(crate) fn sub(left: &Real, right: &Real) -> Real {
         left - right
     }
 
     #[cfg(feature = "cdt")]
+    /// Multiply exact construction scalars, including enclosing-triangle scale factors.
     pub(crate) fn mul(left: &Real, right: &Real) -> Real {
         left * right
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt"))]
+    /// Form the scalar quotient or return the triangulation input error for a failed Real division.
     pub(crate) fn div(left: &Real, right: &Real) -> Result<Real> {
         (left / right).map_err(|_| Error::InvalidInput {
             reason: "Real division failed",
@@ -126,6 +138,7 @@ impl PredicateEvaluator {
     }
 
     #[cfg(feature = "earcut")]
+    /// Construct the coordinatewise midpoint used in ear visibility tests, propagating division failures.
     pub(crate) fn midpoint(left: &Point2, right: &Point2) -> Result<Point2> {
         let two = Self::from_i64(2);
         Ok(Point2::new(
@@ -135,6 +148,7 @@ impl PredicateEvaluator {
     }
 
     #[cfg(feature = "cdt")]
+    /// Order two scalars under the operation policy and record the consumed certainty.
     pub(crate) fn cmp(&self, left: &Real, right: &Real) -> Result<Ordering> {
         self.decide(
             hyperlimit::compare_reals(left, right, self.policy),
@@ -143,6 +157,7 @@ impl PredicateEvaluator {
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt"))]
+    /// Decide the ordered triangle turn, consulting admissible collinearity facts before the determinant.
     pub(crate) fn orient2(&self, a: &Point2, b: &Point2, c: &Point2) -> Result<Sign> {
         // Triangulation topology consumes `hyperlimit`'s certified predicate
         // pipeline rather than rebuilding a private determinant expression.
@@ -159,16 +174,18 @@ impl PredicateEvaluator {
     }
 
     #[cfg(feature = "cdt")]
+    /// Consume the oriented in-circle sign used to decide local Delaunay legality.
     pub(crate) fn incircle2(&self, a: &Point2, b: &Point2, c: &Point2, d: &Point2) -> Result<Sign> {
         // In-circle legality is the CDT edge-flip predicate. Route it through
         // `hyperlimit` so exact lifted-determinant certificates remain
-        // centralized. Hypertri consumes only the certified empty-circle
-        // result.
+        // centralized. The evaluator records the certainty of the decision
+        // before returning its sign.
         self.decide(hyperlimit::incircle2(a, b, c, d, self.policy), "incircle2")
             .map(map_hyperlimit_sign)
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt"))]
+    /// Decide the triangle orientation and locate the query using its three oriented edges.
     pub(crate) fn classify_point_triangle(
         &self,
         a: &Point2,
@@ -202,6 +219,7 @@ impl PredicateEvaluator {
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt"))]
+/// With a known triangle turn, classify a query by its three edge signs. A zero turn gives a degenerate triangle.
 fn classify_point_triangle_with_orientation(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -230,21 +248,26 @@ fn classify_point_triangle_with_orientation(
 }
 
 #[cfg(all(test, any(feature = "earcut", feature = "cdt")))]
+/// Policy propagation, exact incidence and dispatch-count regression fixtures.
 mod tests {
     use super::*;
 
+    /// Allow terminal decisions while checking whether each fixture actually consumed one.
     const APPROX: TriangulationContext =
         TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+    /// Create a fresh approximate-policy evaluator for one fixture.
     fn evaluator() -> PredicateEvaluator {
         PredicateEvaluator::new(&APPROX)
     }
 
+    /// Build an exact planar integer site.
     fn p(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
     #[test]
+    /// Check strict left turns and exact collinearity on integer triangles.
     fn predicate_evaluator_routes_orientation_through_predicate_layer() {
         let evaluator = evaluator();
         assert_eq!(
@@ -258,6 +281,7 @@ mod tests {
     }
 
     #[test]
+    /// Map division by zero to the documented triangulation error.
     fn predicate_evaluator_maps_real_division_failure() {
         assert_eq!(
             PredicateEvaluator::div(&Real::one(), &Real::zero()),
@@ -269,6 +293,7 @@ mod tests {
 
     #[cfg(all(feature = "dispatch-trace", feature = "cdt"))]
     #[test]
+    /// Require the direct rational comparison path and zero subtraction and GCD work.
     fn predicate_evaluator_compares_rationals_without_materializing_a_difference() {
         let context = TriangulationContext::new(PredicatePolicy::STRICT);
         let evaluator = PredicateEvaluator::new(&context);
@@ -294,6 +319,7 @@ mod tests {
 
     #[cfg(feature = "cdt")]
     #[test]
+    /// Exercise the in-circle signs of interior, cocircular and exterior sites.
     fn predicate_evaluator_routes_incircle_through_predicate_layer() {
         let evaluator = evaluator();
         let a = p(0, 0);
@@ -315,6 +341,7 @@ mod tests {
 
     #[cfg(feature = "earcut")]
     #[test]
+    /// Require the equality policy’s receipt for a representation-distinct zero and typed refusal under strict evaluation.
     fn predicate_evaluator_uses_central_terminal_equality_policy() {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
@@ -363,6 +390,7 @@ mod tests {
 
     #[cfg(feature = "earcut")]
     #[test]
+    /// Recover a vertex through exact edge incidence despite distinct scalar representations.
     fn triangle_vertex_classification_uses_exact_edge_incidence() {
         let left = Real::pi() + Real::e();
         let right = Real::e() + Real::pi();
@@ -380,6 +408,7 @@ mod tests {
     }
 
     #[test]
+    /// Compare known-turn classification against expected locations in either winding under both policies.
     fn retained_triangle_orientation_matches_immediate_classification() {
         let triangle = [p(0, 0), p(4, 0), p(0, 4)];
         let queries = [
@@ -435,6 +464,7 @@ mod tests {
 
     #[cfg(feature = "dispatch-trace")]
     #[test]
+    /// Require exactly three edge orientations when the triangle turn is already known, versus four without reuse.
     fn retained_triangle_orientation_omits_the_fixed_determinant() {
         let context = TriangulationContext::new(PredicatePolicy::STRICT);
         let [a, b, c, query] = [p(0, 0), p(4, 0), p(0, 4), p(1, 1)];
@@ -465,6 +495,7 @@ mod tests {
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt"))]
+/// Translate the three Hyperlimit signs after the evaluator has recorded their certainty.
 pub(crate) fn map_hyperlimit_sign(sign: hyperlimit::Sign) -> crate::types::Sign {
     match sign {
         hyperlimit::Sign::Negative => crate::types::Sign::Negative,

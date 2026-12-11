@@ -170,7 +170,8 @@ impl ConstrainedTriangulation {
     ///
     /// The check verifies triangle index/orientation validity and that every
     /// planarized [`Self::constraint_edges`] entry is present as a triangulation
-    /// edge. It does not require Delaunay legality, so it also applies to the
+    /// edge. Consistently wound adjacent faces must traverse their shared edge
+    /// in opposite directions, including protected edges. It does not require Delaunay legality, so it also applies to the
     /// closed-ring earcut fallback.
     pub fn validate(&self, context: &TriangulationContext) -> Result<TriangulationOutcome<()>> {
         let evaluator = PredicateEvaluator::new(context);
@@ -329,17 +330,29 @@ pub fn constrained_delaunay_convex_hull(
     constraints: &[Constraint],
 ) -> Result<TriangulationOutcome<ConstrainedTriangulation>> {
     let evaluator = PredicateEvaluator::new(context);
+    let triangulation =
+        constrained_delaunay_convex_hull_inner(&evaluator, points.into(), constraints)?;
+    Ok(evaluator.finish(triangulation))
+}
+
+/// Validate a planar graph and recover its edges over the entire hull. A caller
+/// that compacts explicitly closed rings can transfer its owned point buffer.
+/// All geometric decisions contribute to the supplied evaluator’s receipt.
+pub(crate) fn constrained_delaunay_convex_hull_inner(
+    evaluator: &PredicateEvaluator,
+    points: std::borrow::Cow<'_, [ExactPoint]>,
+    constraints: &[Constraint],
+) -> Result<ConstrainedTriangulation> {
     validate_constraints(points.len(), constraints)?;
-    validate_unique_points(&evaluator, points)?;
-    validate_constraint_geometry(&evaluator, points, constraints, true)?;
-    let triangulation = constrained_delaunay_planar_inner(
-        &evaluator,
-        points.to_vec(),
+    validate_unique_points(evaluator, &points)?;
+    validate_constraint_geometry(evaluator, &points, constraints, true)?;
+    constrained_delaunay_planar_inner(
+        evaluator,
+        points.into_owned(),
         constraints,
         constraints.to_vec(),
         false,
-    )?;
-    Ok(evaluator.finish(triangulation))
+    )
 }
 
 /// Triangulate a planar straight-line graph over its complete convex hull

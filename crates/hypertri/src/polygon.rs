@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::types::ExactPoint;
 
-/// A borrowed ring over a flat polygon vertex buffer.
+/// Half-open vertex offsets. The range owns no coordinates and can outlive the input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RingRange {
     /// First vertex index in the flat input.
@@ -20,21 +20,23 @@ pub struct RingRange {
 }
 
 impl RingRange {
-    /// Number of vertices in the ring range.
+    /// Number of indices in the half-open interval. Reversed bounds give zero.
     pub const fn len(self) -> usize {
-        self.end - self.start
+        self.end.saturating_sub(self.start)
     }
 
     /// Returns true when the ring has no vertices.
     pub const fn is_empty(self) -> bool {
-        self.start == self.end
+        self.start >= self.end
     }
 }
 
-/// Validated borrowed polygon rings.
+/// Owned offsets for a validated layout. Coordinate geometry is checked by consumers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PolygonRings {
+    /// Exterior interval, empty only for empty input.
     exterior: RingRange,
+    /// Consecutive hole intervals in authored order.
     holes: Vec<RingRange>,
 }
 
@@ -55,7 +57,11 @@ impl PolygonRings {
     }
 }
 
-/// Validate earcut-compatible hole indices and return ring ranges.
+/// Check the flat buffer layout without evaluating any coordinates. The empty
+/// buffer with no holes yields an empty exterior. Otherwise every ring needs
+/// at least three entries and the hole starts must increase strictly inside
+/// the buffer. Violations return [`Error::InvalidInput`]. Explicit closing
+/// vertices count toward this raw length.
 pub fn rings_from_hole_indices(
     vertices: &[ExactPoint],
     hole_indices: &[usize],
@@ -109,7 +115,9 @@ pub fn rings_from_hole_indices(
     })
 }
 
-/// Build a ring index list, dropping a duplicated closing point when present.
+/// Collect a validated in-bounds range in order, omitting one repeated closing
+/// point when equality is decided. Its predicate certainty joins the evaluator;
+/// undecided equality leaves the operation incomplete.
 #[cfg(any(feature = "earcut", all(feature = "cdt", feature = "runtime-select")))]
 pub(crate) fn open_ring_indices(
     evaluator: &PredicateEvaluator,
@@ -133,11 +141,13 @@ pub(crate) fn open_ring_indices(
     test,
     any(feature = "earcut", all(feature = "cdt", feature = "runtime-select"))
 ))]
+/// Point-equality normalization on short and explicitly closed source ranges.
 mod tests {
     use super::*;
     use crate::context::TriangulationContext;
     use crate::types::Real;
 
+    /// Keep a singleton and omit the repeated endpoint of a closed triangle.
     #[test]
     fn open_ring_handles_short_and_explicitly_closed_ranges() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
@@ -158,4 +168,15 @@ mod tests {
             vec![0, 1, 2]
         );
     }
+}
+
+/// Publicly constructed half-open ranges follow the slice iterator’s empty-range convention.
+#[test]
+fn reversed_public_ring_range_is_empty() {
+    let range = RingRange {
+        start: usize::MAX,
+        end: 0,
+    };
+    assert_eq!(range.len(), 0);
+    assert!(range.is_empty());
 }

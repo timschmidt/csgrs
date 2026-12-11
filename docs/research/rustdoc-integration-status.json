@@ -695,9 +695,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "6a3034427e07a2124a67ff8227403c82271ed700fcf3889f3b2a1fc6b47e473d",
-      "review_base_revision": "dc379f138",
-      "reviewed_sha256": "3d972af8892aa65eca408ab64f6294ec8a5b8e0670f656d35949875971796e37",
-      "generated_scope": "Reviewed all publication, collection, formatting, target registration and command-guard paths before and after extraction. Verified the adapter through both tests, private Rustdoc, the expanded test harness and isolated report regeneration. Rechecked the callback, explicit writer, catalog tests and shared report-mode binding after the dispatch driver adopted the same publication gate."
+      "review_base_revision": "bd9fdc5eb",
+      "reviewed_sha256": "e2d697abde5d2d40e0716e2123ba0d2cd54eccf5cf202bcd8a2623c58823e432",
+      "generated_scope": "Reviewed all publication, collection, formatting, target registration and command-guard paths before and after extraction. Verified the adapter through both tests, private Rustdoc, the expanded test harness and isolated report regeneration. Rechecked the callback, explicit writer, catalog tests and shared report-mode binding after the dispatch driver adopted the same publication gate. Checked byte-for-byte repeat publication in the catalog fixture, the declared-suite tests and the native argument gate."
     },
     {
       "path": "crates/hypersolve/benches/taylor_composition.rs",
@@ -920,9 +920,9 @@
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5c2dbb0d606af702c021f9308a3ab6a3d0be295d0a5996d9b9c92a4f72a7fcfe",
-      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger. Reviewed the benchmark-report module gate and checked feature-enabled private documentation and both WebAssembly builds. Verified successful callback notes propagate through shaped, tuple and vector observations and reach sweep records in timing and resource modes. Grids still omit textual diagnostics. Reviewed the signed warmup and measured sample index range, executed its doctest at the full u32 sample limit and exercised both geometry benchmark drivers. Reviewed the retained_fuzz module gate and its four benchmark consumers. Verified the default-free and reporting test configurations and private reporting API inventory. Exercised probe-to-sample reuse of factory-owned state with distinct outer inputs.",
-      "review_base_revision": "863b0e1bf",
-      "reviewed_sha256": "88c3fb9b4ef774b5201274f3d94dd73ef0ccc62fcd97f069473ebae743ecf115"
+      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger. Reviewed the benchmark-report module gate and checked feature-enabled private documentation and both WebAssembly builds. Verified successful callback notes propagate through shaped, tuple and vector observations and reach sweep records in timing and resource modes. Grids still omit textual diagnostics. Reviewed the signed warmup and measured sample index range, executed its doctest at the full u32 sample limit and exercised both geometry benchmark drivers. Reviewed the retained_fuzz module gate and its four benchmark consumers. Verified the default-free and reporting test configurations and private reporting API inventory. Exercised probe-to-sample reuse of factory-owned state with distinct outer inputs. Reviewed the allocator, heap and optional scalar-node re-exports and verified their private Rustdoc inventory with all features.",
+      "review_base_revision": "bd9fdc5eb",
+      "reviewed_sha256": "0962c82066ecd2c6aec596e93d435935cd6a87f137ea2df9f091878d77df088b"
     },
     {
       "path": "crates/perf-atlas/src/memory.rs",

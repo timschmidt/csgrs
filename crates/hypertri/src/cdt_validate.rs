@@ -21,7 +21,7 @@ pub(crate) fn validate_delaunay(
 ) -> Result<()> {
     let _ = validate_triangles(evaluator, points, triangles)?;
     let edge_uses = sorted_edge_uses(triangles);
-    validate_edge_adjacency(&edge_uses)?;
+    validate_edge_adjacency(triangles, &edge_uses)?;
     if !triangulates_convex_hull_with_edge_uses(evaluator, points, triangles, &edge_uses)? {
         return Err(Error::InvalidInput {
             reason: "triangulation does not cover the convex hull",
@@ -45,6 +45,7 @@ pub(crate) fn triangulates_convex_hull(
     triangulates_convex_hull_with_edge_uses(evaluator, points, triangles, &edge_uses)
 }
 
+/// Check vertex coverage, connected face incidence, disk Euler characteristic and a single consistently turning boundary cycle.
 fn triangulates_convex_hull_with_edge_uses(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -154,6 +155,85 @@ fn triangulates_convex_hull_with_edge_uses(
     Ok(turn.is_some())
 }
 
+/// Extract a single polygon with disjoint holes from a complete planar hull CDT.
+/// Compact vertices are in ring order. Entry `boundary[i]` directs vertex `i`
+/// to its ring successor. The first `exterior_count` vertices form the exterior.
+/// The checked hull has no crossing constraints, unsplit vertices or Steiner points.
+///
+/// Join faces across unprotected edges, including the unbounded face outside
+/// the hull. Every exterior edge must separate the same material component
+/// from the unbounded face. Each hole edge must separate that material from
+/// a bounded void. This criterion is independent of ring winding and rejects
+/// holes outside the declared exterior, reversed ring roles and nested holes. Publish only original vertex indices.
+#[cfg(feature = "runtime-select")]
+pub(crate) fn polygon_interior_indices(
+    triangles: &[Triangle],
+    boundary: &[Constraint],
+    exterior_count: usize,
+    sources: &[usize],
+) -> Result<Vec<usize>> {
+    let invalid = Error::InvalidInput {
+        reason: "polygon rings must bound one exterior with disjoint interior holes",
+    };
+    let unbounded = triangles.len();
+    let mut components: Vec<_> = (0..=unbounded).collect();
+    let mut sides = Vec::with_capacity(boundary.len());
+    let uses = sorted_edge_uses(triangles);
+    for group in uses.chunk_by(|a, b| a.edge == b.edge) {
+        let first = group[0];
+        let neighbor = match group {
+            [_] => unbounded,
+            [_, second] => second.triangle,
+            _ => return Err(invalid),
+        };
+        let EdgeKey { from, to } = first.edge;
+        if boundary[from].to == to || boundary[to].to == from {
+            sides.push((from < exterior_count, first.triangle, neighbor));
+        } else {
+            union(&mut components, first.triangle, neighbor);
+        }
+    }
+    if sides.len() != boundary.len() {
+        return Err(invalid);
+    }
+    // Normalize component handles once; the remaining scans only compare IDs.
+    for face in 0..components.len() {
+        components[face] = root(&mut components, face);
+    }
+    let outside = components[unbounded];
+    let Some(&(_, a, b)) = sides.iter().find(|(exterior, _, _)| *exterior) else {
+        return Err(invalid);
+    };
+    let material = if components[a] == outside {
+        components[b]
+    } else {
+        components[a]
+    };
+    if material == outside {
+        return Err(invalid);
+    }
+    for (exterior, a, b) in sides {
+        let (a, b) = (components[a], components[b]);
+        let other = if a == material {
+            b
+        } else if b == material {
+            a
+        } else {
+            return Err(invalid);
+        };
+        if other == material || (other == outside) != exterior {
+            return Err(invalid);
+        }
+    }
+    Ok(triangles
+        .iter()
+        .zip(components)
+        .filter(|(_, component)| *component == material)
+        .flat_map(|(triangle, _)| triangle.iter().map(|&i| sources[i]))
+        .collect())
+}
+
+/// Accept a coincident set or use its first distinct pair to check every orientation.
 fn points_are_collinear(evaluator: &PredicateEvaluator, points: &[ExactPoint]) -> Result<bool> {
     let Some(first) = points.first() else {
         return Ok(true);
@@ -176,6 +256,7 @@ fn points_are_collinear(evaluator: &PredicateEvaluator, points: &[ExactPoint]) -
     Ok(true)
 }
 
+/// Find the representative of a face component, shortening the path as it is followed.
 fn root(parents: &mut [usize], mut item: usize) -> usize {
     while parents[item] != item {
         parents[item] = parents[parents[item]];
@@ -184,6 +265,7 @@ fn root(parents: &mut [usize], mut item: usize) -> usize {
     item
 }
 
+/// Connect two face components sharing a traversable edge.
 fn union(parents: &mut [usize], first: usize, second: usize) {
     let first = root(parents, first);
     let second = root(parents, second);
@@ -202,6 +284,7 @@ pub(crate) fn validate_constrained_topology(
     validated_constrained_edge_uses(evaluator, points, constraints, triangles).map(drop)
 }
 
+/// Check triangle winding, edge incidence and presence of each protected segment. Return the shared incidence table.
 fn validated_constrained_edge_uses(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -211,7 +294,7 @@ fn validated_constrained_edge_uses(
     validate_constraints(points.len(), constraints)?;
     let winding = validate_triangles(evaluator, points, triangles)?;
     let edge_uses = sorted_edge_uses(triangles);
-    validate_edge_adjacency(&edge_uses)?;
+    validate_edge_adjacency(triangles, &edge_uses)?;
     for &constraint in constraints {
         if !triangulation_has_edge(&edge_uses, EdgeKey::from_constraint(constraint)) {
             return Err(Error::InvalidInput {
@@ -280,6 +363,7 @@ pub(crate) fn validate_constrained_convex_hull_topology(
     Ok(())
 }
 
+/// Sort and deduplicate unordered endpoint pairs for protected-edge lookup.
 fn sorted_constraint_edges(constraints: &[Constraint]) -> Vec<EdgeKey> {
     let mut edges = constraints
         .iter()
@@ -291,6 +375,7 @@ fn sorted_constraint_edges(constraints: &[Constraint]) -> Vec<EdgeKey> {
     edges
 }
 
+/// Reject repeated endpoint indices or endpoints outside the point table.
 fn validate_constraints(point_count: usize, constraints: &[Constraint]) -> Result<()> {
     for constraint in constraints {
         if constraint.from >= point_count || constraint.to >= point_count {
@@ -307,6 +392,7 @@ fn validate_constraints(point_count: usize, constraints: &[Constraint]) -> Resul
     Ok(())
 }
 
+/// Check source indices, unique cells and consistent nonzero winding. An empty triangle list has no winding.
 fn validate_triangles(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -354,23 +440,30 @@ fn validate_triangles(
     Ok(winding)
 }
 
-fn validate_edge_adjacency(edge_uses: &[EdgeUse]) -> Result<()> {
-    let mut start = 0;
-    while start < edge_uses.len() {
-        let mut end = start + 1;
-        while end < edge_uses.len() && edge_uses[end].edge == edge_uses[start].edge {
-            end += 1;
+/// After verifying nonzero consistent winding, each shared edge must be used
+/// in opposite directions. This also checks edges exempt from the in-circle test.
+fn validate_edge_adjacency(triangles: &[Triangle], edge_uses: &[EdgeUse]) -> Result<()> {
+    for group in edge_uses.chunk_by(|a, b| a.edge == b.edge) {
+        match group {
+            [_] => {}
+            [a, b] => {
+                if a.follows_index_order(triangles) == b.follows_index_order(triangles) {
+                    return Err(Error::InvalidInput {
+                        reason: "adjacent triangles are not on opposite sides of edge",
+                    });
+                }
+            }
+            _ => {
+                return Err(Error::InvalidInput {
+                    reason: "triangulation edge has more than two adjacent triangles",
+                });
+            }
         }
-        if end - start > 2 {
-            return Err(Error::InvalidInput {
-                reason: "triangulation edge has more than two adjacent triangles",
-            });
-        }
-        start = end;
     }
     Ok(())
 }
 
+/// Check opposite sides and empty-circle legality for each unprotected two-face edge.
 fn validate_local_delaunay(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -411,6 +504,7 @@ fn validate_local_delaunay(
     Ok(())
 }
 
+/// Test whether the opposite site is strictly inside the oriented face’s circumcircle. Cocircular ties are legal.
 fn edge_is_illegal(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -440,6 +534,7 @@ fn edge_is_illegal(
     ))
 }
 
+/// Require strictly opposite orientation signs for the two opposite vertices.
 fn opposite_sides_of_edge(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -462,13 +557,33 @@ fn opposite_sides_of_edge(
     Ok(signs_strictly_differ(first_side, second_side))
 }
 
+/// One incident triangle at an undirected edge, sortable by edge then triangle index.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct EdgeUse {
+    /// Endpoint pair in ascending index order.
     edge: EdgeKey,
+    /// Index into the triangle buffer supplied to this validation.
     triangle: usize,
+    /// Third vertex for the adjacent-face and in-circle checks.
     opposite: usize,
 }
 
+impl EdgeUse {
+    /// Read the shared edge in the cyclic order of its source triangle. The
+    /// third vertex determines the edge slot without another coordinate predicate.
+    fn follows_index_order(self, triangles: &[Triangle]) -> bool {
+        let [a, b, c] = triangles[self.triangle];
+        if self.opposite == a {
+            b < c
+        } else if self.opposite == b {
+            c < a
+        } else {
+            a < b
+        }
+    }
+}
+
+/// Group the three incidences of each source triangle by their unordered endpoint pair.
 fn sorted_edge_uses(triangles: &[Triangle]) -> Vec<EdgeUse> {
     let mut edge_uses = Vec::with_capacity(triangles.len().saturating_mul(3));
     for (triangle_index, triangle) in triangles.iter().copied().enumerate() {
@@ -494,23 +609,29 @@ fn sorted_edge_uses(triangles: &[Triangle]) -> Vec<EdgeUse> {
     edge_uses
 }
 
+/// Search the sorted incidence table for either traversal of one edge.
 fn triangulation_has_edge(edge_uses: &[EdgeUse], edge: EdgeKey) -> bool {
     edge_uses
         .binary_search_by_key(&edge, |edge_use| edge_use.edge)
         .is_ok()
 }
 
+/// Undirected edge key ordered by its smaller, then larger vertex index.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct EdgeKey {
+    /// Lower endpoint index.
     from: usize,
+    /// Higher endpoint index.
     to: usize,
 }
 
 impl EdgeKey {
+    /// Discard the constraint traversal when looking up its edge incidence.
     fn from_constraint(constraint: Constraint) -> Self {
         Self::new(constraint.from, constraint.to)
     }
 
+    /// Order endpoint indices so either traversal has the same lookup key.
     fn new(first: usize, second: usize) -> Self {
         if first <= second {
             Self {
@@ -526,26 +647,31 @@ impl EdgeKey {
     }
 }
 
+/// Sort the three indices to detect duplicate faces regardless of rotation or winding.
 fn normalized_triangle(mut triangle: Triangle) -> Triangle {
     triangle.sort();
     triangle
 }
 
 #[cfg(test)]
+/// Geometric and combinatorial validation witnesses on checked and manually assembled meshes.
 mod tests {
     use super::*;
     use crate::TriangulationContext;
     use hyperreal::Real;
 
+    /// Build an exact integer point used by a mesh fixture.
     fn p(x: i64, y: i64) -> ExactPoint {
         ExactPoint::new(Real::from(x), Real::from(y))
     }
 
+    /// Start an operation-local validation receipt under the supplied policy.
     fn evaluator(context: &TriangulationContext) -> PredicateEvaluator {
         PredicateEvaluator::new(context)
     }
 
     #[test]
+    /// Topology-only convex-hull output must have positive winding even when all cells agree.
     fn convex_hull_topology_contract_rejects_consistent_negative_winding() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
         let evaluator = PredicateEvaluator::new(&context);
@@ -573,6 +699,7 @@ mod tests {
     }
 
     #[test]
+    /// Check rank-deficient empty meshes and reject invalid indices, missing sites, disconnected cells and excessive edge incidence.
     fn convex_hull_certificate_rejects_missing_invalid_disconnected_and_nonmanifold_meshes() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
         let evaluator = evaluator(&context);
@@ -602,6 +729,7 @@ mod tests {
     }
 
     #[test]
+    /// Require both hull validators to reject a triangulation that omits an exterior site.
     fn constrained_convex_hull_validators_reject_incomplete_coverage() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
         let evaluator = evaluator(&context);
@@ -623,6 +751,7 @@ mod tests {
     }
 
     #[test]
+    /// Distinguish strict side changes from collinearity and same-side face overlap.
     fn local_delaunay_helpers_cover_same_side_collinear_and_strictly_opposite_cases() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
         let evaluator = evaluator(&context);
@@ -654,7 +783,37 @@ mod tests {
         assert!(!signs_strictly_differ(Sign::Zero, Sign::Positive));
     }
 
+    /// Two consistently wound faces cannot traverse a shared protected edge in
+    /// the same direction. Both topology validation and legality validation
+    /// must reject the overlap, including after reversing both triangle windings.
     #[test]
+    fn protected_edge_cannot_hide_overlapping_adjacent_faces() {
+        let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let points = vec![p(0, 0), p(4, 0), p(1, 1), p(3, 1)];
+        for faces in [vec![[0, 1, 2], [3, 0, 1]], vec![[0, 2, 1], [3, 1, 0]]] {
+            for constraints in [vec![], vec![Constraint::new(1, 0)]] {
+                let mesh = crate::cdt::ConstrainedTriangulation::from_parts(
+                    points.clone(),
+                    constraints,
+                    faces.clone(),
+                );
+                for result in [
+                    mesh.validate(&context),
+                    mesh.validate_unconstrained_edges_are_delaunay(&context),
+                ] {
+                    assert_eq!(
+                        result,
+                        Err(Error::InvalidInput {
+                            reason: "adjacent triangles are not on opposite sides of edge"
+                        })
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    /// Propagate an undecided turn instead of certifying a face orientation.
     fn strict_triangle_validation_propagates_an_undecided_orientation() {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
