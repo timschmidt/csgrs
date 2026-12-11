@@ -1,3 +1,5 @@
+//! Check scalar dispatch during conservative cover of a rational box.
+
 #![cfg(feature = "dispatch-trace")]
 
 use hyperreal::{Rational, Real};
@@ -5,12 +7,14 @@ use hypervoxel::{
     ExactBox, GridFrame, LengthUnit, MaterialRegionId, VoxelizationPolicy, voxelize_exact_box,
 };
 
+/// Embed a signed numerator over a nonzero denominator as an exact fixture coordinate.
 fn q(numerator: i64, denominator: u64) -> Real {
     Rational::fraction(numerator, denominator)
         .expect("nonzero denominator")
         .into()
 }
 
+/// Third-unit grid pitches must exercise rational reductions and certify the cover.
 #[test]
 fn exact_rational_voxelization_does_not_request_approximation() {
     hyperreal::dispatch_trace::reset();

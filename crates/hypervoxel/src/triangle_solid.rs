@@ -5,6 +5,11 @@
 //! triangle AABBs on the solid, and reports how many triangle predicates each
 //! cell actually consumed. Scheduled data are replayable object facts, not
 //! approximate hints that may silently change topology.
+//!
+//! A pass visits at most 2^63 cells (depth 21). Each facet occupies more
+//! than eight bytes in one addressable vector. Even seven rays through every
+//! facet per cell fit in a `u128` work total on 32- and 64-bit targets.
+//! Per-ray facet counts and counts of distinct addressable cells use `usize`.
 
 use std::collections::VecDeque;
 
@@ -135,10 +140,18 @@ impl TriangleSolidCellReport {
 
     /// Number of exact ray/triangle predicates evaluated across all attempted
     /// directions.
-    pub fn ray_triangle_tests(&self) -> usize {
+    pub fn ray_triangle_tests(&self) -> u128 {
         self.ray_attempts
             .iter()
-            .map(|attempt| attempt.triangle_tests)
+            .map(|attempt| attempt.triangle_tests as u128)
+            .sum()
+    }
+
+    /// Total facet bounds rejected across all ray attempts for this cell.
+    fn ray_aabb_rejections(&self) -> u128 {
+        self.ray_attempts
+            .iter()
+            .map(|attempt| attempt.ray_aabb_rejections as u128)
             .sum()
     }
 }
@@ -165,7 +178,11 @@ pub struct RayParityAttemptReport {
     pub certified: bool,
 }
 
-/// Classify one cell against an exact triangle solid.
+/// Classify an in-frame closed cell against the prepared facets. Boundary
+/// contact takes precedence over center parity. For a boundary-disjoint
+/// cell, retain attempts up to the first certified direction. Seven ambiguous
+/// directions leave the classifier unknown. Address and scalar-order errors
+/// propagate before a report is returned.
 pub fn classify_cell_against_exact_triangle_solid(
     address: VoxelAddress,
     frame: &GridFrame,
@@ -253,7 +270,10 @@ fn classify_cell_boundary_against_exact_triangle_solid(
     })
 }
 
-/// Voxelize an exact closed triangle solid.
+/// Visit each finest-level cell with the prepared classifier, then apply the
+/// requested occupancy policy. The sparse grid omits empty cells. The two
+/// reports retain the predicate outcomes and the work consumed. Traversal
+/// requires the frame volume to fit in a native index.
 pub fn voxelize_exact_triangle_solid(
     frame: GridFrame,
     solid: &ExactTriangleSolid,
@@ -414,9 +434,10 @@ fn voxelize_exact_triangle_solid_by_components_impl(
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
     let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
-    let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
-    let mut open = vec![false; total_cells];
-    let mut visited = vec![false; total_cells];
+    let mut classifiers =
+        dense_schedule_buffer(total_cells, VoxelTriangleSolidClassification::Unknown)?;
+    let mut open = dense_schedule_buffer(total_cells, false)?;
+    let mut visited = dense_schedule_buffer(total_cells, false)?;
     let mut component_report = TriangleSolidComponentVoxelizationReport {
         classified_cells: total_cells,
         ..TriangleSolidComponentVoxelizationReport::default()
@@ -429,8 +450,10 @@ fn voxelize_exact_triangle_solid_by_components_impl(
                 let bounds = address.bounds(&frame)?;
                 let boundary = classify_cell_boundary_against_exact_triangle_solid(&bounds, solid)?;
                 let index = cell_index(cells_per_axis, [x, y, z])?;
-                component_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections;
-                component_report.boundary_triangle_tests += boundary.boundary_triangle_tests;
+                component_report.boundary_aabb_rejections +=
+                    boundary.boundary_aabb_rejections as u128;
+                component_report.boundary_triangle_tests +=
+                    boundary.boundary_triangle_tests as u128;
                 match boundary.classification {
                     VoxelTriangleSolidClassification::Boundary => {
                         classifiers[index] = VoxelTriangleSolidClassification::Boundary;
@@ -489,18 +512,14 @@ fn voxelize_exact_triangle_solid_by_components_impl(
                     component_report.ray_classified_components += 1;
                     let address = VoxelAddress::new(frame.depth(), component[0])?;
                     let cell = classify_cell_against_exact_triangle_solid(address, &frame, solid)?;
-                    component_report.component_ray_attempts += cell.ray_attempts.len();
-                    component_report.component_ray_aabb_rejections += cell
-                        .ray_attempts
-                        .iter()
-                        .map(|attempt| attempt.ray_aabb_rejections)
-                        .sum::<usize>();
+                    component_report.component_ray_attempts += cell.ray_attempts.len() as u128;
+                    component_report.component_ray_aabb_rejections += cell.ray_aabb_rejections();
                     component_report.component_ray_triangle_tests += cell.ray_triangle_tests();
-                    component_report.ambiguous_component_ray_attempts += cell
-                        .ray_attempts
-                        .iter()
-                        .filter(|attempt| !attempt.certified)
-                        .count();
+                    component_report.ambiguous_component_ray_attempts +=
+                        cell.ray_attempts
+                            .iter()
+                            .filter(|attempt| !attempt.certified)
+                            .count() as u128;
                     match cell.classification {
                         VoxelTriangleSolidClassification::Inside => {
                             component_report.inside_components += 1;
@@ -557,8 +576,9 @@ pub fn voxelize_exact_triangle_solid_by_axis_sweeps(
 )> {
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
-    let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
-    let mut open = vec![false; total_cells];
+    let mut classifiers =
+        dense_schedule_buffer(total_cells, VoxelTriangleSolidClassification::Unknown)?;
+    let mut open = dense_schedule_buffer(total_cells, false)?;
     let mut sweep_report = TriangleSolidAxisSweepVoxelizationReport {
         classified_cells: total_cells,
         ..TriangleSolidAxisSweepVoxelizationReport::default()
@@ -571,8 +591,8 @@ pub fn voxelize_exact_triangle_solid_by_axis_sweeps(
                 let bounds = address.bounds(&frame)?;
                 let boundary = classify_cell_boundary_against_exact_triangle_solid(&bounds, solid)?;
                 let index = cell_index(cells_per_axis, [x, y, z])?;
-                sweep_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections;
-                sweep_report.boundary_triangle_tests += boundary.boundary_triangle_tests;
+                sweep_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections as u128;
+                sweep_report.boundary_triangle_tests += boundary.boundary_triangle_tests as u128;
                 match boundary.classification {
                     VoxelTriangleSolidClassification::Boundary => {
                         classifiers[index] = VoxelTriangleSolidClassification::Boundary;
@@ -698,8 +718,9 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_axis_sweeps(
 )> {
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
-    let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
-    let mut remaining_open = vec![false; total_cells];
+    let mut classifiers =
+        dense_schedule_buffer(total_cells, VoxelTriangleSolidClassification::Unknown)?;
+    let mut remaining_open = dense_schedule_buffer(total_cells, false)?;
     let mut adaptive_report = TriangleSolidAdaptiveAxisSweepVoxelizationReport {
         classified_cells: total_cells,
         ..TriangleSolidAdaptiveAxisSweepVoxelizationReport::default()
@@ -712,8 +733,9 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_axis_sweeps(
                 let bounds = address.bounds(&frame)?;
                 let boundary = classify_cell_boundary_against_exact_triangle_solid(&bounds, solid)?;
                 let index = cell_index(cells_per_axis, [x, y, z])?;
-                adaptive_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections;
-                adaptive_report.boundary_triangle_tests += boundary.boundary_triangle_tests;
+                adaptive_report.boundary_aabb_rejections +=
+                    boundary.boundary_aabb_rejections as u128;
+                adaptive_report.boundary_triangle_tests += boundary.boundary_triangle_tests as u128;
                 match boundary.classification {
                     VoxelTriangleSolidClassification::Boundary => {
                         classifiers[index] = VoxelTriangleSolidClassification::Boundary;
@@ -789,7 +811,7 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_axis_sweeps(
                     }
                     AxisRowParity::Ambiguous => {
                         adaptive_report.axis_ambiguous_sweep_rows[axis] += 1;
-                        adaptive_report.deferred_ambiguous_cells += row_cells.len();
+                        adaptive_report.deferred_ambiguous_cells += row_cells.len() as u128;
                     }
                 }
             }
@@ -853,10 +875,11 @@ pub fn voxelize_exact_triangle_solid_by_consensus_axis_sweeps(
 )> {
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
-    let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
-    let mut open = vec![false; total_cells];
-    let mut votes = vec![None::<VoxelTriangleSolidClassification>; total_cells];
-    let mut vote_conflicts = vec![false; total_cells];
+    let mut classifiers =
+        dense_schedule_buffer(total_cells, VoxelTriangleSolidClassification::Unknown)?;
+    let mut open = dense_schedule_buffer(total_cells, false)?;
+    let mut votes = dense_schedule_buffer(total_cells, None::<VoxelTriangleSolidClassification>)?;
+    let mut vote_conflicts = dense_schedule_buffer(total_cells, false)?;
     let mut consensus_report = TriangleSolidConsensusAxisSweepVoxelizationReport {
         classified_cells: total_cells,
         ..TriangleSolidConsensusAxisSweepVoxelizationReport::default()
@@ -869,8 +892,10 @@ pub fn voxelize_exact_triangle_solid_by_consensus_axis_sweeps(
                 let bounds = address.bounds(&frame)?;
                 let boundary = classify_cell_boundary_against_exact_triangle_solid(&bounds, solid)?;
                 let index = cell_index(cells_per_axis, [x, y, z])?;
-                consensus_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections;
-                consensus_report.boundary_triangle_tests += boundary.boundary_triangle_tests;
+                consensus_report.boundary_aabb_rejections +=
+                    boundary.boundary_aabb_rejections as u128;
+                consensus_report.boundary_triangle_tests +=
+                    boundary.boundary_triangle_tests as u128;
                 match boundary.classification {
                     VoxelTriangleSolidClassification::Boundary => {
                         classifiers[index] = VoxelTriangleSolidClassification::Boundary;
@@ -951,7 +976,7 @@ pub fn voxelize_exact_triangle_solid_by_consensus_axis_sweeps(
                     }
                     AxisRowParity::Ambiguous => {
                         consensus_report.axis_ambiguous_sweep_rows[axis] += 1;
-                        consensus_report.deferred_ambiguous_cells += row_cells.len();
+                        consensus_report.deferred_ambiguous_cells += row_cells.len() as u128;
                     }
                 }
             }
@@ -1043,11 +1068,12 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
     let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
-    let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
-    let mut open = vec![false; total_cells];
-    let mut visited = vec![false; total_cells];
-    let mut votes = vec![None::<VoxelTriangleSolidClassification>; total_cells];
-    let mut vote_conflicts = vec![false; total_cells];
+    let mut classifiers =
+        dense_schedule_buffer(total_cells, VoxelTriangleSolidClassification::Unknown)?;
+    let mut open = dense_schedule_buffer(total_cells, false)?;
+    let mut visited = dense_schedule_buffer(total_cells, false)?;
+    let mut votes = dense_schedule_buffer(total_cells, None::<VoxelTriangleSolidClassification>)?;
+    let mut vote_conflicts = dense_schedule_buffer(total_cells, false)?;
     let mut component_report = TriangleSolidComponentConsensusVoxelizationReport {
         classified_cells: total_cells,
         ..TriangleSolidComponentConsensusVoxelizationReport::default()
@@ -1060,8 +1086,10 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
                 let bounds = address.bounds(&frame)?;
                 let boundary = classify_cell_boundary_against_exact_triangle_solid(&bounds, solid)?;
                 let index = cell_index(cells_per_axis, [x, y, z])?;
-                component_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections;
-                component_report.boundary_triangle_tests += boundary.boundary_triangle_tests;
+                component_report.boundary_aabb_rejections +=
+                    boundary.boundary_aabb_rejections as u128;
+                component_report.boundary_triangle_tests +=
+                    boundary.boundary_triangle_tests as u128;
                 match boundary.classification {
                     VoxelTriangleSolidClassification::Boundary => {
                         classifiers[index] = VoxelTriangleSolidClassification::Boundary;
@@ -1142,7 +1170,7 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
                     }
                     AxisRowParity::Ambiguous => {
                         component_report.axis_ambiguous_sweep_rows[axis] += 1;
-                        component_report.deferred_ambiguous_cells += row_cells.len();
+                        component_report.deferred_ambiguous_cells += row_cells.len() as u128;
                     }
                 }
             }
@@ -1188,26 +1216,14 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
                     continue;
                 }
 
-                let mut component_vote = None::<VoxelTriangleSolidClassification>;
-                let mut component_unvoted = 0_usize;
-                let mut component_conflicts = 0_usize;
+                let mut tally = ComponentVoteTally::default();
                 for coords in &component {
                     let index = cell_index(cells_per_axis, *coords)?;
-                    if vote_conflicts[index] {
-                        component_conflicts += 1;
-                    }
-                    match votes[index] {
-                        Some(vote) => match component_vote {
-                            Some(existing) if existing != vote => component_conflicts += 1,
-                            Some(_) => {}
-                            None => component_vote = Some(vote),
-                        },
-                        None => component_unvoted += 1,
-                    }
+                    tally.record(votes[index], vote_conflicts[index]);
                 }
 
-                if component_unvoted == 0 && component_conflicts == 0 {
-                    let classifier = component_vote.expect("non-empty open component has votes");
+                if tally.unvoted == 0 && tally.conflicts == 0 {
+                    let classifier = tally.first.expect("non-empty open component has votes");
                     component_report.consensus_components += 1;
                     component_report.consensus_cells += component.len();
                     for coords in component {
@@ -1216,8 +1232,8 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
                     }
                 } else {
                     component_report.fallback_components += 1;
-                    component_report.unvoted_component_cells += component_unvoted;
-                    component_report.conflicting_component_cells += component_conflicts;
+                    component_report.unvoted_component_cells += tally.unvoted;
+                    component_report.conflicting_component_cells += tally.conflicts;
                     for coords in component {
                         classify_component_consensus_fallback_cell(
                             coords,
@@ -1233,7 +1249,7 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
         }
     }
 
-    let fallback_replay_ready = component_report.certified_fallback_ray_attempts
+    let fallback_replay_ready = component_report.certified_fallback_ray_attempts as u128
         + component_report.ambiguous_fallback_ray_attempts
         == component_report.fallback_ray_attempts
         && component_report.fallback_cells
@@ -1288,9 +1304,10 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
     let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
-    let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
-    let mut open = vec![false; total_cells];
-    let mut visited = vec![false; total_cells];
+    let mut classifiers =
+        dense_schedule_buffer(total_cells, VoxelTriangleSolidClassification::Unknown)?;
+    let mut open = dense_schedule_buffer(total_cells, false)?;
+    let mut visited = dense_schedule_buffer(total_cells, false)?;
     let mut row_cache = ComponentAxisRowCache::default();
     let mut component_report = TriangleSolidComponentConsensusVoxelizationReport {
         classified_cells: total_cells,
@@ -1304,8 +1321,10 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
                 let bounds = address.bounds(&frame)?;
                 let boundary = classify_cell_boundary_against_exact_triangle_solid(&bounds, solid)?;
                 let index = cell_index(cells_per_axis, [x, y, z])?;
-                component_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections;
-                component_report.boundary_triangle_tests += boundary.boundary_triangle_tests;
+                component_report.boundary_aabb_rejections +=
+                    boundary.boundary_aabb_rejections as u128;
+                component_report.boundary_triangle_tests +=
+                    boundary.boundary_triangle_tests as u128;
                 match boundary.classification {
                     VoxelTriangleSolidClassification::Boundary => {
                         classifiers[index] = VoxelTriangleSolidClassification::Boundary;
@@ -1366,19 +1385,23 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
                     continue;
                 }
 
-                let mut votes = vec![None::<VoxelTriangleSolidClassification>; component.len()];
-                let mut vote_conflicts = vec![false; component.len()];
+                let mut votes = dense_schedule_buffer(
+                    component.len(),
+                    None::<VoxelTriangleSolidClassification>,
+                )?;
+                let mut vote_conflicts = dense_schedule_buffer(component.len(), false)?;
                 for axis in 0..3 {
                     let plan = plan_component_axis_rows(axis, &component);
                     component_report.row_plan_axes += 1;
-                    component_report.row_plan_rows += plan.report.planned_rows;
-                    component_report.row_plan_cell_memberships += plan.report.row_cell_memberships;
+                    component_report.row_plan_rows += plan.report.planned_rows as u128;
+                    component_report.row_plan_cell_memberships +=
+                        plan.report.row_cell_memberships as u128;
                     component_report.row_plan_duplicate_memberships +=
-                        plan.report.duplicate_memberships.len();
+                        plan.report.duplicate_memberships.len() as u128;
                     component_report.row_plan_missing_memberships +=
-                        plan.report.missing_memberships.len();
+                        plan.report.missing_memberships.len() as u128;
                     component_report.row_plan_min_axis_violations +=
-                        plan.report.min_axis_coord_violations;
+                        plan.report.min_axis_coord_violations as u128;
 
                     if plan.rows.is_empty() {
                         component_report.axis_empty_sweep_rows[axis] += 1;
@@ -1458,31 +1481,19 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
                             AxisRowParity::Ambiguous => {
                                 component_report.axis_ambiguous_sweep_rows[axis] += 1;
                                 component_report.deferred_ambiguous_cells +=
-                                    row_membership.component_indices.len();
+                                    row_membership.component_indices.len() as u128;
                             }
                         }
                     }
                 }
 
-                let mut component_vote = None::<VoxelTriangleSolidClassification>;
-                let mut component_unvoted = 0_usize;
-                let mut component_conflicts = 0_usize;
-                for (component_index, vote) in votes.iter().enumerate() {
-                    if vote_conflicts[component_index] {
-                        component_conflicts += 1;
-                    }
-                    match vote {
-                        Some(vote) => match component_vote {
-                            Some(existing) if existing != *vote => component_conflicts += 1,
-                            Some(_) => {}
-                            None => component_vote = Some(*vote),
-                        },
-                        None => component_unvoted += 1,
-                    }
+                let mut tally = ComponentVoteTally::default();
+                for (&vote, &conflict) in votes.iter().zip(&vote_conflicts) {
+                    tally.record(vote, conflict);
                 }
 
-                if component_unvoted == 0 && component_conflicts == 0 {
-                    let classifier = component_vote.expect("non-empty open component has votes");
+                if tally.unvoted == 0 && tally.conflicts == 0 {
+                    let classifier = tally.first.expect("non-empty open component has votes");
                     component_report.consensus_components += 1;
                     component_report.consensus_cells += component.len();
                     for coords in component {
@@ -1491,8 +1502,8 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
                     }
                 } else {
                     component_report.fallback_components += 1;
-                    component_report.unvoted_component_cells += component_unvoted;
-                    component_report.conflicting_component_cells += component_conflicts;
+                    component_report.unvoted_component_cells += tally.unvoted;
+                    component_report.conflicting_component_cells += tally.conflicts;
                     for coords in component {
                         classify_component_consensus_fallback_cell(
                             coords,
@@ -1508,7 +1519,7 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
         }
     }
 
-    let fallback_replay_ready = component_report.certified_fallback_ray_attempts
+    let fallback_replay_ready = component_report.certified_fallback_ray_attempts as u128
         + component_report.ambiguous_fallback_ray_attempts
         == component_report.fallback_ray_attempts
         && component_report.fallback_cells
@@ -1564,9 +1575,10 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
     let cells_per_axis = frame.cells_per_axis();
     let total_cells = frame.traversal_cell_count()?;
     let frame_encloses_surface = solid.enclosed_by_frame(&frame)?;
-    let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
-    let mut open = vec![false; total_cells];
-    let mut visited = vec![false; total_cells];
+    let mut classifiers =
+        dense_schedule_buffer(total_cells, VoxelTriangleSolidClassification::Unknown)?;
+    let mut open = dense_schedule_buffer(total_cells, false)?;
+    let mut visited = dense_schedule_buffer(total_cells, false)?;
     let mut row_cache = ComponentAxisRowCache::default();
     let mut component_report = TriangleSolidComponentConsensusVoxelizationReport {
         classified_cells: total_cells,
@@ -1580,8 +1592,10 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
                 let bounds = address.bounds(&frame)?;
                 let boundary = classify_cell_boundary_against_exact_triangle_solid(&bounds, solid)?;
                 let index = cell_index(cells_per_axis, [x, y, z])?;
-                component_report.boundary_aabb_rejections += boundary.boundary_aabb_rejections;
-                component_report.boundary_triangle_tests += boundary.boundary_triangle_tests;
+                component_report.boundary_aabb_rejections +=
+                    boundary.boundary_aabb_rejections as u128;
+                component_report.boundary_triangle_tests +=
+                    boundary.boundary_triangle_tests as u128;
                 match boundary.classification {
                     VoxelTriangleSolidClassification::Boundary => {
                         classifiers[index] = VoxelTriangleSolidClassification::Boundary;
@@ -1642,8 +1656,11 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
                     continue;
                 }
 
-                let mut votes = vec![None::<VoxelTriangleSolidClassification>; component.len()];
-                let mut vote_conflicts = vec![false; component.len()];
+                let mut votes = dense_schedule_buffer(
+                    component.len(),
+                    None::<VoxelTriangleSolidClassification>,
+                )?;
+                let mut vote_conflicts = dense_schedule_buffer(component.len(), false)?;
                 let mut accepted = None::<VoxelTriangleSolidClassification>;
                 let mut accepted_by_retry = false;
                 let mut retry_attempted = false;
@@ -1653,14 +1670,15 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
                 for axis in 0..3 {
                     let plan = plan_component_axis_rows(axis, &component);
                     component_report.row_plan_axes += 1;
-                    component_report.row_plan_rows += plan.report.planned_rows;
-                    component_report.row_plan_cell_memberships += plan.report.row_cell_memberships;
+                    component_report.row_plan_rows += plan.report.planned_rows as u128;
+                    component_report.row_plan_cell_memberships +=
+                        plan.report.row_cell_memberships as u128;
                     component_report.row_plan_duplicate_memberships +=
-                        plan.report.duplicate_memberships.len();
+                        plan.report.duplicate_memberships.len() as u128;
                     component_report.row_plan_missing_memberships +=
-                        plan.report.missing_memberships.len();
+                        plan.report.missing_memberships.len() as u128;
                     component_report.row_plan_min_axis_violations +=
-                        plan.report.min_axis_coord_violations;
+                        plan.report.min_axis_coord_violations as u128;
 
                     if plan.rows.is_empty() {
                         component_report.axis_empty_sweep_rows[axis] += 1;
@@ -1740,31 +1758,19 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
                             AxisRowParity::Ambiguous => {
                                 component_report.axis_ambiguous_sweep_rows[axis] += 1;
                                 component_report.deferred_ambiguous_cells +=
-                                    row_membership.component_indices.len();
+                                    row_membership.component_indices.len() as u128;
                             }
                         }
                     }
 
-                    let mut component_vote = None::<VoxelTriangleSolidClassification>;
-                    let mut component_unvoted = 0_usize;
-                    let mut component_conflicts = 0_usize;
-                    for (component_index, vote) in votes.iter().enumerate() {
-                        if vote_conflicts[component_index] {
-                            component_conflicts += 1;
-                        }
-                        match vote {
-                            Some(vote) => match component_vote {
-                                Some(existing) if existing != *vote => component_conflicts += 1,
-                                Some(_) => {}
-                                None => component_vote = Some(*vote),
-                            },
-                            None => component_unvoted += 1,
-                        }
+                    let mut tally = ComponentVoteTally::default();
+                    for (&vote, &conflict) in votes.iter().zip(&vote_conflicts) {
+                        tally.record(vote, conflict);
                     }
-                    final_unvoted = component_unvoted;
-                    final_conflicts = component_conflicts;
-                    if component_unvoted == 0 && component_conflicts == 0 {
-                        accepted = component_vote;
+                    final_unvoted = tally.unvoted;
+                    final_conflicts = tally.conflicts;
+                    if tally.unvoted == 0 && tally.conflicts == 0 {
+                        accepted = tally.first;
                         break;
                     }
                     if !retry_attempted {
@@ -1831,23 +1837,49 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
     Ok((grid, report, component_report))
 }
 
+/// Compare the retained votes of one open component in traversal order.
+#[derive(Default)]
+struct ComponentVoteTally {
+    /// First available cell vote used as the component reference.
+    first: Option<VoxelTriangleSolidClassification>,
+    /// Cells without a certified axis vote.
+    unvoted: usize,
+    /// Cells with inconsistent axis votes or a retained vote different from the first.
+    conflicts: usize,
+}
+
+impl ComponentVoteTally {
+    /// Account for one cell after all axis votes available so far have been combined.
+    fn record(&mut self, vote: Option<VoxelTriangleSolidClassification>, axis_conflict: bool) {
+        match vote {
+            Some(vote) => {
+                let first = *self.first.get_or_insert(vote);
+                if axis_conflict || first != vote {
+                    self.conflicts += 1;
+                }
+            }
+            None => self.unvoted += 1,
+        }
+    }
+}
+
 /// Aggregate exact schedule evidence over a voxelization pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TriangleSolidVoxelizationReport {
     /// Number of cells classified.
     pub classified_cells: usize,
     /// Total exact AABB broad-phase rejections.
-    pub boundary_aabb_rejections: usize,
+    pub boundary_aabb_rejections: u128,
     /// Total exact triangle/cell narrow-phase tests.
-    pub boundary_triangle_tests: usize,
+    pub boundary_triangle_tests: u128,
     /// Total exact ray-parity attempts.
-    pub ray_attempts: usize,
+    pub ray_attempts: u128,
     /// Total triangle AABBs rejected by exact ray/slab broad-phase scheduling.
-    pub ray_aabb_rejections: usize,
+    pub ray_aabb_rejections: u128,
     /// Total exact ray/triangle predicates.
-    pub ray_triangle_tests: usize,
+    pub ray_triangle_tests: u128,
     /// Number of ambiguous ray attempts.
-    pub ambiguous_ray_attempts: usize,
+    pub ambiguous_ray_attempts: u128,
 }
 
 /// Aggregate connected-component schedule evidence over a solid
@@ -1863,9 +1895,9 @@ pub struct TriangleSolidComponentVoxelizationReport {
     /// Number of cells proven disjoint from the retained triangle boundary.
     pub open_cells: usize,
     /// Total exact AABB broad-phase rejections in the boundary pass.
-    pub boundary_aabb_rejections: usize,
+    pub boundary_aabb_rejections: u128,
     /// Total exact triangle/cell narrow-phase tests in the boundary pass.
-    pub boundary_triangle_tests: usize,
+    pub boundary_triangle_tests: u128,
     /// Number of connected open-cell components.
     pub components: usize,
     /// Open components classified outside by frame contact and certified surface containment.
@@ -1879,15 +1911,15 @@ pub struct TriangleSolidComponentVoxelizationReport {
     /// Number of components that remained unknown.
     pub unknown_components: usize,
     /// Total exact ray-parity attempts used for representative cells.
-    pub component_ray_attempts: usize,
+    pub component_ray_attempts: u128,
     /// Total triangle AABBs rejected by exact ray/slab broad-phase scheduling
     /// for representative cells.
-    pub component_ray_aabb_rejections: usize,
+    pub component_ray_aabb_rejections: u128,
     /// Total exact ray/triangle predicates used for representative cells.
-    pub component_ray_triangle_tests: usize,
+    pub component_ray_triangle_tests: u128,
     /// Number of ambiguous representative ray attempts skipped before a
     /// certified parity decision or component unknown.
-    pub ambiguous_component_ray_attempts: usize,
+    pub ambiguous_component_ray_attempts: u128,
 }
 
 /// Aggregate exact row-sweep evidence over a triangle-solid pass.
@@ -1902,9 +1934,9 @@ pub struct TriangleSolidAxisSweepVoxelizationReport {
     /// Number of cells proven disjoint from the retained triangle boundary.
     pub open_cells: usize,
     /// Total exact AABB broad-phase rejections in the boundary pass.
-    pub boundary_aabb_rejections: usize,
+    pub boundary_aabb_rejections: u128,
     /// Total exact triangle/cell narrow-phase tests in the boundary pass.
-    pub boundary_triangle_tests: usize,
+    pub boundary_triangle_tests: u128,
     /// Number of `(y,z)` rows containing at least one open cell.
     pub sweep_rows: usize,
     /// Number of rows with no open cells.
@@ -1924,28 +1956,28 @@ pub struct TriangleSolidAxisSweepVoxelizationReport {
     /// boundary pass marked them open.
     pub fallback_boundary_regression_cells: usize,
     /// Exact ray/AABB broad-phase rejections consumed by row sweeps.
-    pub row_ray_aabb_rejections: usize,
+    pub row_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by row sweeps.
-    pub row_ray_triangle_tests: usize,
+    pub row_ray_triangle_tests: u128,
     /// Proper row-ray/triangle intersections before unique-parameter collapse.
-    pub row_proper_intersections: usize,
+    pub row_proper_intersections: u128,
     /// Sum of unique exact crossing parameters retained by certified rows.
-    pub row_unique_parameters: usize,
+    pub row_unique_parameters: u128,
     /// Boundary-touch events that made row sweeps ambiguous.
-    pub row_boundary_touches: usize,
+    pub row_boundary_touches: u128,
     /// Coplanar events that made row sweeps ambiguous.
-    pub row_coplanar_events: usize,
-    /// Certified row parameters that could not be ordered against a cell
-    /// center threshold.
-    pub row_parameter_order_unknowns: usize,
+    pub row_coplanar_events: u128,
+    /// Cell votes declined because a crossing equals the center threshold.
+    /// Undecided comparisons return a scalar-order error.
+    pub row_parameter_order_unknowns: u128,
     /// Exact ray-parity attempts consumed by fallback cells.
-    pub fallback_ray_attempts: usize,
+    pub fallback_ray_attempts: u128,
     /// Exact ray/AABB broad-phase rejections consumed by fallback cells.
-    pub fallback_ray_aabb_rejections: usize,
+    pub fallback_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by fallback cells.
-    pub fallback_ray_triangle_tests: usize,
+    pub fallback_ray_triangle_tests: u128,
     /// Ambiguous ray attempts seen during fallback classification.
-    pub ambiguous_fallback_ray_attempts: usize,
+    pub ambiguous_fallback_ray_attempts: u128,
     /// Whether the row-sweep pass produced exact arrangement evidence for all
     /// cells.
     pub exact_axis_sweep_ready: bool,
@@ -1963,9 +1995,9 @@ pub struct TriangleSolidAdaptiveAxisSweepVoxelizationReport {
     /// Number of cells proven disjoint from the retained triangle boundary.
     pub open_cells: usize,
     /// Total exact AABB broad-phase rejections in the boundary pass.
-    pub boundary_aabb_rejections: usize,
+    pub boundary_aabb_rejections: u128,
     /// Total exact triangle/cell narrow-phase tests in the boundary pass.
-    pub boundary_triangle_tests: usize,
+    pub boundary_triangle_tests: u128,
     /// Per-axis row counts for `+X`, `+Y`, and `+Z` sweeps that still had at
     /// least one unclassified open cell when the axis was attempted.
     pub axis_sweep_rows: [usize; 3],
@@ -1979,7 +2011,7 @@ pub struct TriangleSolidAdaptiveAxisSweepVoxelizationReport {
     pub sweep_classified_cells: usize,
     /// Open-cell row memberships deferred by ambiguous rows. A cell may be
     /// counted more than once if multiple axes could not certify its row.
-    pub deferred_ambiguous_cells: usize,
+    pub deferred_ambiguous_cells: u128,
     /// Open cells classified by the per-cell fallback path after all axes.
     pub fallback_cells: usize,
     /// Fallback cells that remained unknown.
@@ -1988,28 +2020,28 @@ pub struct TriangleSolidAdaptiveAxisSweepVoxelizationReport {
     /// boundary pass marked them open.
     pub fallback_boundary_regression_cells: usize,
     /// Exact ray/AABB broad-phase rejections consumed by adaptive row sweeps.
-    pub row_ray_aabb_rejections: usize,
+    pub row_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by adaptive row sweeps.
-    pub row_ray_triangle_tests: usize,
+    pub row_ray_triangle_tests: u128,
     /// Proper row-ray/triangle intersections before unique-parameter collapse.
-    pub row_proper_intersections: usize,
+    pub row_proper_intersections: u128,
     /// Sum of unique exact crossing parameters retained by certified rows.
-    pub row_unique_parameters: usize,
+    pub row_unique_parameters: u128,
     /// Boundary-touch events that made adaptive row sweeps ambiguous.
-    pub row_boundary_touches: usize,
+    pub row_boundary_touches: u128,
     /// Coplanar events that made adaptive row sweeps ambiguous.
-    pub row_coplanar_events: usize,
-    /// Certified row parameters that could not be ordered against a cell
-    /// center threshold.
-    pub row_parameter_order_unknowns: usize,
+    pub row_coplanar_events: u128,
+    /// Cell votes declined because a crossing equals the center threshold.
+    /// Undecided comparisons return a scalar-order error.
+    pub row_parameter_order_unknowns: u128,
     /// Exact ray-parity attempts consumed by fallback cells.
-    pub fallback_ray_attempts: usize,
+    pub fallback_ray_attempts: u128,
     /// Exact ray/AABB broad-phase rejections consumed by fallback cells.
-    pub fallback_ray_aabb_rejections: usize,
+    pub fallback_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by fallback cells.
-    pub fallback_ray_triangle_tests: usize,
+    pub fallback_ray_triangle_tests: u128,
     /// Ambiguous ray attempts seen during fallback classification.
-    pub ambiguous_fallback_ray_attempts: usize,
+    pub ambiguous_fallback_ray_attempts: u128,
     /// Whether the adaptive multi-axis sweep produced exact arrangement
     /// evidence for all cells.
     pub exact_adaptive_axis_sweep_ready: bool,
@@ -2027,9 +2059,9 @@ pub struct TriangleSolidConsensusAxisSweepVoxelizationReport {
     /// Number of cells proven disjoint from the retained triangle boundary.
     pub open_cells: usize,
     /// Total exact AABB broad-phase rejections in the boundary pass.
-    pub boundary_aabb_rejections: usize,
+    pub boundary_aabb_rejections: u128,
     /// Total exact triangle/cell narrow-phase tests in the boundary pass.
-    pub boundary_triangle_tests: usize,
+    pub boundary_triangle_tests: u128,
     /// Per-axis row counts for `+X`, `+Y`, and `+Z` consensus sweeps.
     pub axis_sweep_rows: [usize; 3],
     /// Per-axis rows with no open cells.
@@ -2041,7 +2073,7 @@ pub struct TriangleSolidConsensusAxisSweepVoxelizationReport {
     /// Open cells receiving at least one certified axis-row vote.
     pub voted_cells: usize,
     /// Open-cell votes cast by certified axis rows.
-    pub consensus_votes: usize,
+    pub consensus_votes: u128,
     /// Open cells accepted directly because all certified axis-row votes agreed.
     pub consensus_classified_cells: usize,
     /// Open cells with no certified axis-row vote.
@@ -2050,7 +2082,7 @@ pub struct TriangleSolidConsensusAxisSweepVoxelizationReport {
     pub conflicting_vote_cells: usize,
     /// Open-cell row memberships deferred by ambiguous rows. A cell may be
     /// counted more than once if multiple axes could not certify its row.
-    pub deferred_ambiguous_cells: usize,
+    pub deferred_ambiguous_cells: u128,
     /// Open cells classified by the per-cell fallback path after consensus.
     pub fallback_cells: usize,
     /// Fallback cells that remained unknown.
@@ -2059,28 +2091,28 @@ pub struct TriangleSolidConsensusAxisSweepVoxelizationReport {
     /// boundary pass marked them open.
     pub fallback_boundary_regression_cells: usize,
     /// Exact ray/AABB broad-phase rejections consumed by consensus row sweeps.
-    pub row_ray_aabb_rejections: usize,
+    pub row_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by consensus row sweeps.
-    pub row_ray_triangle_tests: usize,
+    pub row_ray_triangle_tests: u128,
     /// Proper row-ray/triangle intersections before unique-parameter collapse.
-    pub row_proper_intersections: usize,
+    pub row_proper_intersections: u128,
     /// Sum of unique exact crossing parameters retained by certified rows.
-    pub row_unique_parameters: usize,
+    pub row_unique_parameters: u128,
     /// Boundary-touch events that made consensus row sweeps ambiguous.
-    pub row_boundary_touches: usize,
+    pub row_boundary_touches: u128,
     /// Coplanar events that made consensus row sweeps ambiguous.
-    pub row_coplanar_events: usize,
-    /// Certified row parameters that coincided with, or could not be ordered
-    /// against, a cell center threshold.
-    pub row_parameter_order_unknowns: usize,
+    pub row_coplanar_events: u128,
+    /// Cell votes declined because a crossing equals the center threshold.
+    /// Undecided comparisons return a scalar-order error.
+    pub row_parameter_order_unknowns: u128,
     /// Exact ray-parity attempts consumed by fallback cells.
-    pub fallback_ray_attempts: usize,
+    pub fallback_ray_attempts: u128,
     /// Exact ray/AABB broad-phase rejections consumed by fallback cells.
-    pub fallback_ray_aabb_rejections: usize,
+    pub fallback_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by fallback cells.
-    pub fallback_ray_triangle_tests: usize,
+    pub fallback_ray_triangle_tests: u128,
     /// Ambiguous ray attempts seen during fallback classification.
-    pub ambiguous_fallback_ray_attempts: usize,
+    pub ambiguous_fallback_ray_attempts: u128,
     /// Whether the multi-axis winding consensus produced exact arrangement
     /// evidence for all cells without relying on contradictory row votes.
     pub exact_consensus_axis_sweep_ready: bool,
@@ -2098,14 +2130,14 @@ pub struct TriangleSolidComponentConsensusVoxelizationReport {
     /// Number of cells proven disjoint from the retained triangle boundary.
     pub open_cells: usize,
     /// Total exact AABB broad-phase rejections in the boundary pass.
-    pub boundary_aabb_rejections: usize,
+    pub boundary_aabb_rejections: u128,
     /// Total exact triangle/cell narrow-phase tests in the boundary pass.
-    pub boundary_triangle_tests: usize,
+    pub boundary_triangle_tests: u128,
     /// Number of connected open-cell components.
     pub components: usize,
-    /// Components accepted from a single exact winding consensus.
+    /// Components accepted by row votes or a successful component-wide retry.
     pub consensus_components: usize,
-    /// Open cells materialized through component-level consensus.
+    /// Open cells accepted by row votes. Retry successes have a separate count.
     pub consensus_cells: usize,
     /// Open components touching a frame face when all facets are certified inside the frame.
     pub exterior_components: usize,
@@ -2121,45 +2153,42 @@ pub struct TriangleSolidComponentConsensusVoxelizationReport {
     /// Open cells materialized by retry consensus.
     pub retry_consensus_cells: usize,
     /// Deterministic retry directions attempted for enclosed components.
-    pub retry_direction_attempts: usize,
+    pub retry_direction_attempts: u128,
     /// Retry directions that accepted one component with certified consensus.
     pub retry_successful_direction_attempts: usize,
     /// Retry directions that failed because of unknown, conflicting, or absent
     /// certified component evidence.
-    pub retry_failed_direction_attempts: usize,
-    /// Component-cell memberships scheduled by attempted retry directions.
-    ///
-    /// This is retained schedule evidence for the deterministic retry witness:
-    /// each attempted direction must test every cell in the enclosed component.
-    /// This keeps the accelerated combinatorial decision replayable instead of
-    /// trusting aggregate predicate counts.
-    pub retry_direction_component_cells: usize,
+    pub retry_failed_direction_attempts: u128,
+    /// Sum of component sizes over attempted retry directions. Each attempt
+    /// visits every member, including after a conflicting vote.
+    pub retry_direction_component_cells: u128,
     /// Component-cell memberships scheduled by successful retry directions.
     pub retry_successful_direction_cells: usize,
     /// Component-cell memberships scheduled by failed retry directions.
-    pub retry_failed_direction_cells: usize,
+    pub retry_failed_direction_cells: u128,
     /// Per-cell exact ray attempts consumed by retry consensus probes.
-    pub retry_ray_attempts: usize,
+    pub retry_ray_attempts: u128,
     /// Retry-probed cells whose ray produced certified non-unknown evidence.
-    pub retry_certified_cells: usize,
+    pub retry_certified_cells: u128,
     /// Cells in accepted retry-consensus directions.
     pub retry_successful_cells: usize,
     /// Exact ray/AABB broad-phase rejections consumed by retry probes.
-    pub retry_ray_aabb_rejections: usize,
+    pub retry_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by retry probes.
-    pub retry_ray_triangle_tests: usize,
+    pub retry_ray_triangle_tests: u128,
     /// Retry-probed cells whose ray remained unknown.
-    pub retry_unknown_cells: usize,
+    pub retry_unknown_cells: u128,
     /// Retry-probed cells whose certified classifier disagreed with another
     /// cell in the same component for that direction.
-    pub retry_conflicting_cells: usize,
-    /// Component cells that had no certified row vote.
+    pub retry_conflicting_cells: u128,
+    /// Cells in fallback components without a certified row vote.
     pub unvoted_component_cells: usize,
-    /// Component cells whose certified row votes disagreed.
+    /// Cells in fallback components with disagreeing axis votes or a retained vote
+    /// different from the first available component vote. Each cell counts once.
     pub conflicting_component_cells: usize,
     /// Component row memberships deferred because a row had edge, vertex, or
     /// coplanar ambiguity. A cell may contribute more than once.
-    pub deferred_ambiguous_cells: usize,
+    pub deferred_ambiguous_cells: u128,
     /// Fallback cells that remained unknown.
     pub fallback_unknown_cells: usize,
     /// Fallback cells that unexpectedly reclassified as boundary after the
@@ -2170,84 +2199,81 @@ pub struct TriangleSolidComponentConsensusVoxelizationReport {
     /// Per-axis rows with no open cells.
     pub axis_empty_sweep_rows: [usize; 3],
     /// Component-axis row plans retained as exact schedule evidence.
-    pub row_plan_axes: usize,
+    pub row_plan_axes: u128,
     /// Component-local rows emitted by retained row plans.
-    pub row_plan_rows: usize,
+    pub row_plan_rows: u128,
     /// Component cell-to-row memberships emitted by retained row plans.
-    pub row_plan_cell_memberships: usize,
+    pub row_plan_cell_memberships: u128,
     /// Duplicate component cell memberships found while planning rows.
-    pub row_plan_duplicate_memberships: usize,
+    pub row_plan_duplicate_memberships: u128,
     /// Missing component cell memberships found while planning rows.
-    pub row_plan_missing_memberships: usize,
+    pub row_plan_missing_memberships: u128,
     /// Rows whose retained minimum sweep coordinate failed exact replay.
-    pub row_plan_min_axis_violations: usize,
+    pub row_plan_min_axis_violations: u128,
     /// Per-axis rows accepted by certified exact crossing sequences.
     pub axis_certified_sweep_rows: [usize; 3],
     /// Per-axis rows rejected because they hit an ambiguous arrangement event.
     pub axis_ambiguous_sweep_rows: [usize; 3],
     /// Exact row votes cast for open cells.
-    pub row_votes: usize,
+    pub row_votes: u128,
     /// Component-local row certificate lookups by exact integer row key.
-    pub row_cache_lookups: usize,
+    pub row_cache_lookups: u128,
     /// Component-local row certificate lookups satisfied by retained row
     /// evidence from an earlier component in the same voxelization pass.
-    pub row_cache_hits: usize,
-    /// Cache hits that replayed certified exact crossing-sequence evidence.
-    ///
-    /// This counter proves that a cache hit reused a certified row rather than
-    /// an untyped shortcut.
-    pub row_cache_certified_hits: usize,
+    pub row_cache_hits: u128,
+    /// Cache lookups served by a certified crossing sequence covering the requested window.
+    pub row_cache_certified_hits: u128,
     /// Cache hits that replayed retained ambiguous arrangement evidence.
     ///
     /// Each hit reuses a refusal at the same lower bound in this pass. For
     /// example, an edge touch can block that window but lie entirely before a
     /// later requested window.
-    pub row_cache_ambiguous_hits: usize,
+    pub row_cache_ambiguous_hits: u128,
     /// Component-local row certificate lookups that had to run the exact row
     /// scheduler and then retain the result.
-    pub row_cache_misses: usize,
+    pub row_cache_misses: u128,
     /// Cache misses caused by a retained row certificate whose lower row
     /// window started after the current row segment, requiring a broader exact
     /// replay before it could be reused.
-    pub row_cache_broadened_misses: usize,
+    pub row_cache_broadened_misses: u128,
     /// Component-local rows whose triangle candidate set was built by exact
     /// ray/AABB slab replay before narrow ray/triangle predicates.
-    pub row_candidate_scheduled_rows: usize,
+    pub row_candidate_scheduled_rows: u128,
     /// Component-local rows scheduled with an exact lower-bound window at the
     /// first component cell center on that row.
-    pub row_window_scheduled_rows: usize,
+    pub row_window_scheduled_rows: u128,
     /// Triangle candidates admitted to those exact row schedules.
-    pub row_candidate_triangles: usize,
+    pub row_candidate_triangles: u128,
     /// Triangles rejected from row schedules by exact ray/AABB slab replay.
-    pub row_candidate_aabb_rejections: usize,
+    pub row_candidate_aabb_rejections: u128,
     /// Triangle AABBs rejected specifically because their exact row interval
     /// exits before the first component cell center on the row.
-    pub row_window_aabb_rejections: usize,
+    pub row_window_aabb_rejections: u128,
     /// Exact ray/AABB broad-phase rejections consumed by component-consensus
     /// row sweeps.
-    pub row_ray_aabb_rejections: usize,
+    pub row_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by component-consensus row
     /// sweeps.
-    pub row_ray_triangle_tests: usize,
+    pub row_ray_triangle_tests: u128,
     /// Proper row-ray/triangle intersections before unique-parameter collapse.
-    pub row_proper_intersections: usize,
+    pub row_proper_intersections: u128,
     /// Sum of unique exact crossing parameters retained by certified rows.
-    pub row_unique_parameters: usize,
+    pub row_unique_parameters: u128,
     /// Boundary-touch events that made component-consensus rows ambiguous.
-    pub row_boundary_touches: usize,
+    pub row_boundary_touches: u128,
     /// Coplanar events that made component-consensus rows ambiguous.
-    pub row_coplanar_events: usize,
-    /// Certified row parameters that coincided with, or could not be ordered
-    /// against, a cell center threshold.
-    pub row_parameter_order_unknowns: usize,
+    pub row_coplanar_events: u128,
+    /// Cell votes declined because a crossing equals the center threshold.
+    /// Undecided comparisons return a scalar-order error.
+    pub row_parameter_order_unknowns: u128,
     /// Exact ray-parity attempts consumed by fallback cells.
-    pub fallback_ray_attempts: usize,
+    pub fallback_ray_attempts: u128,
     /// Exact ray/AABB broad-phase rejections consumed by fallback cells.
-    pub fallback_ray_aabb_rejections: usize,
+    pub fallback_ray_aabb_rejections: u128,
     /// Exact ray/triangle predicates consumed by fallback cells.
-    pub fallback_ray_triangle_tests: usize,
+    pub fallback_ray_triangle_tests: u128,
     /// Ambiguous ray attempts seen during fallback classification.
-    pub ambiguous_fallback_ray_attempts: usize,
+    pub ambiguous_fallback_ray_attempts: u128,
     /// Certified ray attempts seen during fallback classification.
     ///
     /// Fallback is an exact repair path, not an exemption from arrangement
@@ -2260,23 +2286,19 @@ pub struct TriangleSolidComponentConsensusVoxelizationReport {
 }
 
 impl TriangleSolidVoxelizationReport {
-    /// Add one cell’s consumed boundary and ray work to the native-sized counters.
+    /// Count this cell once and add every boundary test and ray attempt to the pass totals.
     fn accumulate(&mut self, cell: &TriangleSolidCellReport) {
         self.classified_cells += 1;
-        self.boundary_aabb_rejections += cell.boundary_aabb_rejections;
-        self.boundary_triangle_tests += cell.boundary_triangle_tests;
-        self.ray_attempts += cell.ray_attempts.len();
-        self.ray_aabb_rejections += cell
-            .ray_attempts
-            .iter()
-            .map(|attempt| attempt.ray_aabb_rejections)
-            .sum::<usize>();
+        self.boundary_aabb_rejections += cell.boundary_aabb_rejections as u128;
+        self.boundary_triangle_tests += cell.boundary_triangle_tests as u128;
+        self.ray_attempts += cell.ray_attempts.len() as u128;
+        self.ray_aabb_rejections += cell.ray_aabb_rejections();
         self.ray_triangle_tests += cell.ray_triangle_tests();
         self.ambiguous_ray_attempts += cell
             .ray_attempts
             .iter()
             .filter(|attempt| !attempt.certified)
-            .count();
+            .count() as u128;
     }
 }
 
@@ -2346,7 +2368,7 @@ fn classify_axis_row_against_exact_triangle_solid(
         }
     }
 
-    sweep_report.row_unique_parameters += parameters.len();
+    sweep_report.row_unique_parameters += parameters.len() as u128;
     Ok(AxisRowParity::Certified { parameters })
 }
 
@@ -2404,7 +2426,7 @@ fn classify_adaptive_axis_row_against_exact_triangle_solid(
         }
     }
 
-    adaptive_report.row_unique_parameters += parameters.len();
+    adaptive_report.row_unique_parameters += parameters.len() as u128;
     Ok(AxisRowParity::Certified { parameters })
 }
 
@@ -2462,7 +2484,7 @@ fn classify_consensus_axis_row_against_exact_triangle_solid(
         }
     }
 
-    consensus_report.row_unique_parameters += parameters.len();
+    consensus_report.row_unique_parameters += parameters.len() as u128;
     Ok(AxisRowParity::Certified { parameters })
 }
 
@@ -2520,7 +2542,7 @@ fn classify_component_consensus_axis_row_against_exact_triangle_solid(
         }
     }
 
-    component_report.row_unique_parameters += parameters.len();
+    component_report.row_unique_parameters += parameters.len() as u128;
     Ok(AxisRowParity::Certified { parameters })
 }
 
@@ -2558,7 +2580,7 @@ fn classify_component_consensus_axis_row_with_candidate_schedule(
             RayAabbWindowIntersection::Intersects => candidates.push(triangle_index),
         }
     }
-    component_report.row_candidate_triangles += candidates.len();
+    component_report.row_candidate_triangles += candidates.len() as u128;
 
     let mut parameters = Vec::<Real>::new();
     for triangle_index in candidates {
@@ -2596,7 +2618,7 @@ fn classify_component_consensus_axis_row_with_candidate_schedule(
         }
     }
 
-    component_report.row_unique_parameters += parameters.len();
+    component_report.row_unique_parameters += parameters.len() as u128;
     Ok(AxisRowParity::Certified { parameters })
 }
 
@@ -2615,7 +2637,7 @@ fn classify_component_by_retry_ray_consensus(
 ) -> HypervoxelResult<Option<VoxelTriangleSolidClassification>> {
     for (direction_index, direction) in ray_parity_directions().into_iter().enumerate() {
         component_report.retry_direction_attempts += 1;
-        component_report.retry_direction_component_cells += component.len();
+        component_report.retry_direction_component_cells += component.len() as u128;
         let mut component_vote = None::<VoxelTriangleSolidClassification>;
         let mut direction_unknowns = 0_usize;
         let mut direction_conflicts = 0_usize;
@@ -2632,8 +2654,8 @@ fn classify_component_by_retry_ray_consensus(
                 direction_index,
             )?;
             component_report.retry_ray_attempts += 1;
-            component_report.retry_ray_aabb_rejections += attempt.ray_aabb_rejections;
-            component_report.retry_ray_triangle_tests += attempt.triangle_tests;
+            component_report.retry_ray_aabb_rejections += attempt.ray_aabb_rejections as u128;
+            component_report.retry_ray_triangle_tests += attempt.triangle_tests as u128;
 
             if !attempt.certified || classifier == VoxelTriangleSolidClassification::Unknown {
                 direction_unknowns += 1;
@@ -2653,15 +2675,15 @@ fn classify_component_by_retry_ray_consensus(
         {
             component_report.retry_successful_direction_attempts += 1;
             component_report.retry_successful_direction_cells += component.len();
-            component_report.retry_certified_cells += direction_certified;
+            component_report.retry_certified_cells += direction_certified as u128;
             component_report.retry_successful_cells += component.len();
             return Ok(Some(classifier));
         }
         component_report.retry_failed_direction_attempts += 1;
-        component_report.retry_failed_direction_cells += component.len();
-        component_report.retry_certified_cells += direction_certified;
-        component_report.retry_unknown_cells += direction_unknowns;
-        component_report.retry_conflicting_cells += direction_conflicts;
+        component_report.retry_failed_direction_cells += component.len() as u128;
+        component_report.retry_certified_cells += direction_certified as u128;
+        component_report.retry_unknown_cells += direction_unknowns as u128;
+        component_report.retry_conflicting_cells += direction_conflicts as u128;
     }
 
     Ok(None)
@@ -2706,18 +2728,14 @@ fn classify_axis_sweep_fallback_cell(
     let address = VoxelAddress::new(frame.depth(), coords)?;
     let cell = classify_cell_against_exact_triangle_solid(address, frame, solid)?;
     sweep_report.fallback_cells += 1;
-    sweep_report.fallback_ray_attempts += cell.ray_attempts.len();
-    sweep_report.fallback_ray_aabb_rejections += cell
-        .ray_attempts
-        .iter()
-        .map(|attempt| attempt.ray_aabb_rejections)
-        .sum::<usize>();
+    sweep_report.fallback_ray_attempts += cell.ray_attempts.len() as u128;
+    sweep_report.fallback_ray_aabb_rejections += cell.ray_aabb_rejections();
     sweep_report.fallback_ray_triangle_tests += cell.ray_triangle_tests();
     sweep_report.ambiguous_fallback_ray_attempts += cell
         .ray_attempts
         .iter()
         .filter(|attempt| !attempt.certified)
-        .count();
+        .count() as u128;
 
     match cell.classification {
         VoxelTriangleSolidClassification::Inside | VoxelTriangleSolidClassification::Outside => {}
@@ -2743,18 +2761,14 @@ fn classify_adaptive_axis_sweep_fallback_cell(
     let address = VoxelAddress::new(frame.depth(), coords)?;
     let cell = classify_cell_against_exact_triangle_solid(address, frame, solid)?;
     adaptive_report.fallback_cells += 1;
-    adaptive_report.fallback_ray_attempts += cell.ray_attempts.len();
-    adaptive_report.fallback_ray_aabb_rejections += cell
-        .ray_attempts
-        .iter()
-        .map(|attempt| attempt.ray_aabb_rejections)
-        .sum::<usize>();
+    adaptive_report.fallback_ray_attempts += cell.ray_attempts.len() as u128;
+    adaptive_report.fallback_ray_aabb_rejections += cell.ray_aabb_rejections();
     adaptive_report.fallback_ray_triangle_tests += cell.ray_triangle_tests();
     adaptive_report.ambiguous_fallback_ray_attempts += cell
         .ray_attempts
         .iter()
         .filter(|attempt| !attempt.certified)
-        .count();
+        .count() as u128;
 
     match cell.classification {
         VoxelTriangleSolidClassification::Inside | VoxelTriangleSolidClassification::Outside => {}
@@ -2780,18 +2794,14 @@ fn classify_consensus_axis_sweep_fallback_cell(
     let address = VoxelAddress::new(frame.depth(), coords)?;
     let cell = classify_cell_against_exact_triangle_solid(address, frame, solid)?;
     consensus_report.fallback_cells += 1;
-    consensus_report.fallback_ray_attempts += cell.ray_attempts.len();
-    consensus_report.fallback_ray_aabb_rejections += cell
-        .ray_attempts
-        .iter()
-        .map(|attempt| attempt.ray_aabb_rejections)
-        .sum::<usize>();
+    consensus_report.fallback_ray_attempts += cell.ray_attempts.len() as u128;
+    consensus_report.fallback_ray_aabb_rejections += cell.ray_aabb_rejections();
     consensus_report.fallback_ray_triangle_tests += cell.ray_triangle_tests();
     consensus_report.ambiguous_fallback_ray_attempts += cell
         .ray_attempts
         .iter()
         .filter(|attempt| !attempt.certified)
-        .count();
+        .count() as u128;
 
     match cell.classification {
         VoxelTriangleSolidClassification::Inside | VoxelTriangleSolidClassification::Outside => {}
@@ -2817,18 +2827,14 @@ fn classify_component_consensus_fallback_cell(
     let address = VoxelAddress::new(frame.depth(), coords)?;
     let cell = classify_cell_against_exact_triangle_solid(address, frame, solid)?;
     component_report.fallback_cells += 1;
-    component_report.fallback_ray_attempts += cell.ray_attempts.len();
-    component_report.fallback_ray_aabb_rejections += cell
-        .ray_attempts
-        .iter()
-        .map(|attempt| attempt.ray_aabb_rejections)
-        .sum::<usize>();
+    component_report.fallback_ray_attempts += cell.ray_attempts.len() as u128;
+    component_report.fallback_ray_aabb_rejections += cell.ray_aabb_rejections();
     component_report.fallback_ray_triangle_tests += cell.ray_triangle_tests();
     component_report.ambiguous_fallback_ray_attempts += cell
         .ray_attempts
         .iter()
         .filter(|attempt| !attempt.certified)
-        .count();
+        .count() as u128;
     component_report.certified_fallback_ray_attempts += cell
         .ray_attempts
         .iter()
@@ -2979,6 +2985,16 @@ fn materialize_triangle_solid_classifiers(
     Ok((grid, report))
 }
 
+/// Reserve all entries for one dense classification, membership or vote array.
+fn dense_schedule_buffer<T: Copy>(cells: usize, initial: T) -> HypervoxelResult<Vec<T>> {
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(cells)
+        .map_err(|_| HypervoxelError::TriangleScheduleAllocation { cells })?;
+    buffer.resize(cells, initial);
+    Ok(buffer)
+}
+
 /// Flatten in-frame coordinates in X-fastest order and reject an index too large for the host.
 fn cell_index(cells_per_axis: u64, coords: [u64; 3]) -> HypervoxelResult<usize> {
     usize::try_from((coords[2] * cells_per_axis + coords[1]) * cells_per_axis + coords[0])
@@ -3106,11 +3122,59 @@ fn point_components(point: &hyperlimit::Point3) -> [Real; 3] {
     [point.x.clone(), point.y.clone(), point.z.clone()]
 }
 
-/// Regression for the candidate window passed from a component to the exact ray scheduler.
+/// Regressions for row-window reuse and the work recorded across ray retries.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ExactTriangle3, ExactTriangleSurfaceMesh};
+
+    /// A cell may disagree with another axis and the component reference at once.
+    #[test]
+    fn conflicting_component_cells_count_each_cell_once() {
+        use VoxelTriangleSolidClassification::{Inside, Outside};
+        let mut tally = ComponentVoteTally::default();
+        tally.record(None, false);
+        tally.record(Some(Inside), false);
+        tally.record(Some(Outside), true);
+        tally.record(Some(Inside), true);
+        tally.record(Some(Outside), false);
+        assert_eq!(tally.first, Some(Inside));
+        assert_eq!(tally.unvoted, 1);
+        assert_eq!(tally.conflicts, 3);
+    }
+
+    /// Two individually representable ray workloads can exceed a native word.
+    #[test]
+    fn retry_work_survives_native_word_boundary() {
+        let attempt = |direction_index, work| RayParityAttemptReport {
+            direction_index,
+            ray_aabb_rejections: work,
+            triangle_tests: work,
+            proper_intersections: 0,
+            unique_parameters: 0,
+            boundary_touches: 0,
+            coplanar_events: 0,
+            certified: false,
+        };
+        let cell = TriangleSolidCellReport {
+            classification: VoxelTriangleSolidClassification::Unknown,
+            boundary_aabb_rejections: usize::MAX,
+            boundary_triangle_tests: usize::MAX,
+            boundary_unknown: false,
+            ray_attempts: vec![attempt(0, usize::MAX), attempt(1, 1)],
+        };
+        let expected = usize::MAX as u128 + 1;
+        assert_eq!(cell.ray_triangle_tests(), expected);
+        let mut report = TriangleSolidVoxelizationReport::default();
+        report.accumulate(&cell);
+        report.accumulate(&cell);
+        assert_eq!(report.ray_triangle_tests, 2 * expected);
+        assert_eq!(report.ray_aabb_rejections, 2 * expected);
+        assert_eq!(report.boundary_aabb_rejections, 2 * usize::MAX as u128);
+        assert_eq!(report.boundary_triangle_tests, 2 * usize::MAX as u128);
+        assert_eq!(report.ambiguous_ray_attempts, 4);
+        assert_eq!(report.classified_cells, 2);
+    }
 
     /// The forward ray touches the tetrahedron edge at x=1. Starting the candidate
     /// window at x=3 excludes all four facet bounds and permits an empty crossing list.

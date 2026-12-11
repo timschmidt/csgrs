@@ -102,6 +102,11 @@ pub enum HypervoxelError {
     SvoNodeLimit,
     /// Summed logical cell multiplicity exceeds the largest representable aggregate.
     AggregateCountOverflow,
+    /// The dense triangle scheduler could not reserve a classification, flag or vote array.
+    TriangleScheduleAllocation {
+        /// Required entries in the single array whose reservation failed.
+        cells: usize,
+    },
     /// The host could not reserve a dense distance work or sample buffer.
     DistanceFieldAllocation {
         /// Number of requested entries in that buffer.
@@ -212,6 +217,12 @@ impl fmt::Display for HypervoxelError {
                 write!(f, "support direction must use axis 0..3 and sign -1 or 1")
             }
             Self::SvoNodeLimit => f.write_str("interned octree node index exceeds u32::MAX"),
+            Self::TriangleScheduleAllocation { cells } => {
+                write!(
+                    f,
+                    "cannot reserve a triangle schedule buffer of {cells} cells"
+                )
+            }
             Self::DistanceFieldAllocation { samples } => write!(
                 f,
                 "cannot reserve a distance field buffer of {samples} entries"

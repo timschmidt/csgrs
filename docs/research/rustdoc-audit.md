@@ -48718,6 +48718,75 @@ targets; 120 derived members have no local prose. The inventory finds 1,491
 of 3,060 Rust files without an exact ledger reference. The text snapshot
 cache-dependence item recorded in the preceding batch is resolved.
 
+### Hypervoxel triangle schedule totals and supporting targets
+
+Traced the six aggregate report types in
+`crates/hypervoxel/src/triangle_solid.rs` through boundary classification,
+per-cell rays, representative rays, row votes, cached windows, retries and
+fallback. P5, P6 and P37 apply to the work recorded by a completed pass.
+The per-cell ray sum on 9ef29556e panicked on individually representable
+attempt counts of `usize::MAX` and one. The regression also accumulates two
+such reports and checks the boundary work and rejected bounds. Per-attempt
+counts fit a native index. With at most 2^63 cells, seven retry directions
+and facets stored in a single vector at more than eight bytes per element,
+each cumulative predicate count fits in 128 bits on 32- and 64-bit targets.
+These counts describe consumed work. They impose no execution budget.
+
+The three component-consensus paths previously counted a cell twice when
+its axis votes conflicted and its first vote disagreed with the component
+reference. Replaying the old tally gave four conflicts for three affected
+cells. All three paths now share a per-cell tally. The regression includes
+both individual reasons, their intersection and an unvoted cell. Checked the
+report documentation against the distinction between cell counts, equality
+at a center threshold, undecided scalar order, and repeated row memberships.
+
+At depth 21 on x86-64 the public axis sweep panicked with a vector capacity
+overflow even though the 2^63 cell count fit in a native index.
+`crates/hypervoxel/tests/triangle_mesh_voxelization.rs` now exercises that
+call with a valid closed cube. A refusal to reserve a dense classification,
+flag or vote array returns the requested cell count in the new variant in
+`crates/hypervoxel/src/error.rs`. On WASI the same input first exceeds the
+native traversal count. Growing component queues, row maps and the output
+grid have separate allocation behavior. This regression covers the fixed-size
+schedule arrays.
+
+- `crates/hypervoxel/examples/sparse_grid.rs` checks material lookup by
+  exact address and prints the unit-pitch cell bounds. Errors from address
+  validation and storage propagate from the example.
+- `crates/hypervoxel/tests/dispatch_trace.rs` checks a conservative box cover
+  on a third-unit grid. The trace must record dispatch and rational reductions,
+  with zero approximation and unknown-fact events.
+- `crates/hypervoxel/fuzz/fuzz_targets/triangle_surface_voxelization.rs`
+  checks collinearity with bounded integer minors independent of the source
+  report. Nondegenerate triangles must produce a nonempty certified cover.
+  Degenerate inputs must return the typed source error. The previous harness
+  could skip all assertions when a valid input returned an error.
+- `crates/hypervoxel/fuzz/fuzz_targets/continuous_field_materialization.rs`
+  now checks both outcomes of exact intake. Short batches, effective
+  duplicates and unknown cells must yield the typed intake error.
+  Copying the first address onto itself preserves the original batch.
+  Successful batches round-trip every address and payload.
+- `crates/hypervoxel/fuzz/fuzz_targets/hyperreal_representations.rs` runs
+  the same 64 pairs of eight fixed translations on each invocation. It checks
+  structural kind, frame origin, cell bounds, box certification and the signs
+  of the two center displacements. Reviewed the libFuzzer typed tuple decoder
+  and byte-slice entry point for these targets. Replayed 48 field tuples,
+  12 triangle tuples and one structural fixture without sanitizer instrumentation.
+
+The final changes passed 159 native all-feature Hypervoxel tests including
+the doctest, 29 selected WASI tests and 74 Hypersdf consumer tests. The
+sparse-grid example ran successfully. All-target Hypervoxel Clippy, both
+manifest formatting checks and 18 documentation-tool tests passed. Cargo
+also emitted existing workspace and Voxelis package manifest warnings.
+Private library and sparse-grid example HTML built with Rustdoc warnings
+denied. Cargo's integration-target Rustdoc invocation omitted the owning
+library. Running Rustdoc with the locked check artifacts emitted the trace
+test module and its ratio helper. The test body was reviewed in source and
+executed on native and WASI. Private JSON for the scheduler and error module contains attached documentation on all
+316 named declarations and four manually implemented trait members.
+There are 43 derived members without local prose. The repository inventory
+has 1,486 of 3,060 tracked Rust files without an exact ledger reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

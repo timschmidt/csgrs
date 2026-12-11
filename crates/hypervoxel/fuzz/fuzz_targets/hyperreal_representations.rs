@@ -1,4 +1,5 @@
-//! Grid and exact-box queries over every pair of Hyperreal representations.
+//! Replay the same 64 ordered translations for every input, with one scalar
+//! from each of the eight Hyperreal structural kinds on each horizontal axis.
 
 #![no_main]
 
@@ -54,6 +55,7 @@ fuzz_target!(|_data: &[u8]| {
     }
 });
 
+/// Construct the eight fixed translations and verify their structural kinds before replay.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![

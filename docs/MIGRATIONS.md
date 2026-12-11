@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypervoxel triangle schedule totals (2026-12-11)
+
+Use `u128` for accumulated triangle predicate work, ray retries, and row
+memberships across axes in the six scheduled voxelization reports.
+`TriangleSolidCellReport::ray_triangle_tests()` also returns `u128`.
+Per-attempt counts, distinct cell counts, and per-axis row counts still use
+`usize`. Widen those operands when comparing them to a work total. Use
+`usize::try_from` if a downstream interface requires a native count.
+
+`conflicting_component_cells` counts each affected cell once, including when
+both its own axis votes disagree and its retained vote differs from the
+component's first available vote.
+
+Exhaustive matches on `HypervoxelError` need a
+`TriangleScheduleAllocation { cells }` arm for failed reservations of dense
+classifier, flag or vote arrays. A frame volume too large for a native index
+continues to return `AddressOverflow`.
+
 ## Hypervoxel snapshots, face consumers and replay (2026-12-11)
 
 Regenerate TextV1 fixtures containing a material density or a field bound.

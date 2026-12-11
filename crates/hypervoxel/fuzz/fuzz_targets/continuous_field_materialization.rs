@@ -1,8 +1,11 @@
+//! Exercise exact batch intake on unit grids of depth one through three.
+//! The third input byte is reserved so existing corpus tuples retain their meaning.
+
 #![no_main]
 
 use hypervoxel::{
-    ContinuousFieldVoxelBatch, ContinuousFieldVoxelCell, GridFrame, MaterialRegionId, VoxelCell,
-    continuous_field_address,
+    ContinuousFieldVoxelBatch, ContinuousFieldVoxelCell, GridFrame, HypervoxelError,
+    MaterialRegionId, VoxelCell, continuous_field_address,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -25,8 +28,8 @@ fuzz_target!(|data: (u8, u8, bool, bool, bool, bool)| {
     if drop_last {
         rows.pop();
     }
-    if duplicate_first && rows.len() > 1 {
-        let index = usize::from(mutate_index) % rows.len();
+    let index = usize::from(mutate_index) % rows.len();
+    if duplicate_first {
         rows[index] = rows[0];
     }
     if non_exact_first && !rows.is_empty() {
@@ -35,7 +38,16 @@ fuzz_target!(|data: (u8, u8, bool, bool, bool, bool)| {
 
     let batch = ContinuousFieldVoxelBatch { frame, cells: rows };
     let result = batch.materialize_exact_sparse_grid();
-    if !drop_last && !duplicate_first && !non_exact_first {
-        assert!(result.is_ok());
+    if drop_last || (duplicate_first && index != 0) || non_exact_first {
+        assert!(matches!(
+            result,
+            Err(HypervoxelError::InvalidContinuousFieldMaterialization { .. })
+        ));
+    } else {
+        let grid = result.expect("complete material batch");
+        assert_eq!(grid.len(), batch.cells.len());
+        for row in &batch.cells {
+            assert_eq!(grid.get(row.address).unwrap(), row.cell);
+        }
     }
 });

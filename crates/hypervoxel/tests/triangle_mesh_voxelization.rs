@@ -239,6 +239,23 @@ fn scheduled_and_direct_solid_voxelization_match() {
     assert!(schedule.boundary_aabb_rejections > 0);
 }
 
+/// The maximum-depth frame cannot fit even one dense classifier array on this host.
+#[test]
+fn unaddressable_dense_sweep_returns_a_typed_error() {
+    let (frame, solid) = exact_cube(21, 1, 2);
+    let result = voxelize_exact_triangle_solid_by_axis_sweeps(
+        frame,
+        &solid,
+        MaterialRegionId(1),
+        VoxelizationPolicy::conservative_cover(),
+    );
+    let expected = match usize::try_from(1_u64 << 63) {
+        Ok(cells) => HypervoxelError::TriangleScheduleAllocation { cells },
+        Err(_) => HypervoxelError::AddressOverflow,
+    };
+    assert_eq!(result.unwrap_err(), expected);
+}
+
 /// Compare per-cell fill with component and axis-sweep schedules.
 #[test]
 fn component_and_sweep_accelerators_match_per_cell_classification() {
