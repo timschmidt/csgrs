@@ -81,13 +81,16 @@ impl SdfDomainStatus {
     }
 }
 
-/// Availability and provenance of gradient/normal information.
+/// Structural classification for scheduling a differential query. The point
+/// report carries the vector and evidence for the particular input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SdfGradientStatus {
-    /// An exact symbolic gradient is available for the retained expression.
+    /// The field has a symbolic derivative rule. Primitive domain admission
+    /// and successful evaluation of its arguments are still required.
     ExactSymbolic,
-    /// Exact piecewise gradients are available, but active-branch selection is
-    /// itself a predicate question.
+    /// Conservative class for compositions and primitive families whose
+    /// derivative may require a domain or branch decision. A point query
+    /// can also encounter an unimplemented primitive rule.
     PiecewiseExact,
     /// Gradient data is not available for this expression.
     Unavailable,

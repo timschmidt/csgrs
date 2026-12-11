@@ -4,6 +4,11 @@
 
 Initial release.
 
+- Point gradients apply the affine chain rule in world coordinates and
+  differentiate sine, cosine, positive square roots and tangent off its
+  poles. Dual contouring recognizes affine images of linear fields when
+  certifying unique edge roots.
+
 - Dual contouring distinguishes certified endpoint membership from a unique
   edge root. Nonlinear cells with no sampled crossings require a certified
   whole-cell exclusion before validation handoff.

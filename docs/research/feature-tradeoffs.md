@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypersdf affine and unary point derivatives (11 December 2026)
+
+Retain exact gradient transport through a stored inverse frame and the four
+unary chain rules. On `956e08098` the sheared sphere and regular unary
+fixtures returned no gradient. The sheared plane now supplies four exact
+Hermite terms to its dual contour cell. These are gains in completed work.
+
+In the optimized native `classification` benchmark, the coordinate swap
+at (3,4,5) took 4.94–4.96 µs and the positive square root of x² at that
+point took 1.3065–1.3071 µs (Criterion estimates, 20 samples, one second of
+measurement after 250 ms of warm-up). Each iteration constructs the full
+point report and checks its certification and vector. This run shared the
+machine with other builds. Memory, linked size and a relative speed change
+were unmeasured. Revisit the costs with the next differential capability.
+
 ### Closed-edge check after a terminal sample sign (11 December 2026)
 
 Retain a local indication of sign certainty in each Surface Nets sample

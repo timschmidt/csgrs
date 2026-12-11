@@ -223,6 +223,10 @@ fn composed_differentials_forward_scalar_branch_failure() {
     for outer in [
         expr.clone().abs(),
         SdfExpr::x().mul_expr(expr.clone()),
+        expr.clone().sin(),
+        expr.clone().cos(),
+        expr.clone().sqrt(),
+        expr.clone().tan(),
         expr.union(SdfExpr::z()),
     ] {
         let report = Sdf::new(outer).gradient_point(&origin);
@@ -234,5 +238,194 @@ fn composed_differentials_forward_scalar_branch_failure() {
     }
 }
 
+/// Independent mathematical zero for strict branch and domain refusal tests.
 #[path = "support/uncertainty.rs"]
 mod uncertainty;
+
+/// Applying an identity frame preserves both a refined active-branch proof
+/// and an unresolved branch. A tie still has no selected derivative.
+#[test]
+fn affine_gradients_transport_branch_evidence_without_promotion() {
+    let origin = x(0.into());
+    for (value, expected, gradient) in [
+        (
+            Real::pi() - Real::e(),
+            SdfEvidenceStatus::Certified {
+                certainty: Certainty::Exact,
+                stage: Escalation::Refined,
+            },
+            Some(hyperlattice::Vector3([1.into(), 0.into(), 0.into()])),
+        ),
+        (
+            uncertainty::terminal_zero(Real::zero()),
+            SdfEvidenceStatus::Unknown {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: Escalation::Undecided,
+            },
+            None,
+        ),
+        (
+            Real::zero(),
+            SdfEvidenceStatus::Unknown {
+                needed: hyperlimit::RefinementNeed::Unsupported,
+                stage: Escalation::Undecided,
+            },
+            None,
+        ),
+    ] {
+        let child = SdfExpr::x().union(SdfExpr::constant(value));
+        let transformed = Sdf::new(
+            child
+                .affine_transform(hyperlattice::Matrix4::identity())
+                .unwrap(),
+        );
+        let report = transformed.gradient_point(&origin);
+        assert_eq!(report.evidence, expected);
+        assert_eq!(report.gradient, gradient);
+        assert_eq!(
+            report.gradient_status,
+            hypersdf::SdfGradientStatus::PiecewiseExact
+        );
+        if gradient.is_none() {
+            let normal = transformed.normal_point(&origin);
+            assert!(normal.normal.is_none());
+            assert_eq!(normal.evidence, expected);
+        }
+    }
+}
+
+/// Differentiate a non-unit linear argument at exact trigonometric angles
+/// and a positive square root, including a vanishing outer derivative.
+#[test]
+fn unary_derivatives_keep_scale_and_domain() {
+    use hyperlattice::Vector3;
+    let u = SdfExpr::linear(Vector3([2.into(), (-3).into(), 0.into()]), Real::zero());
+    let half_pi = (Real::pi() / Real::from(2)).unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let quarter = &half * &half;
+    for expr in [u.clone().sin(), u.clone().cos()] {
+        assert_eq!(
+            Sdf::new(expr).facts().gradient_status,
+            hypersdf::SdfGradientStatus::ExactSymbolic
+        );
+    }
+    for expr in [
+        u.clone().sqrt(),
+        u.clone().tan(),
+        u.clone().abs().sin(),
+        u.clone().abs().cos(),
+    ] {
+        assert_eq!(
+            Sdf::new(expr).facts().gradient_status,
+            hypersdf::SdfGradientStatus::PiecewiseExact
+        );
+    }
+    for (expr, point, factor) in [
+        (u.clone().sin(), x(0.into()), Real::one()),
+        (u.clone().cos(), x(&half_pi * &half), -Real::one()),
+        (u.clone().cos(), x(0.into()), Real::zero()),
+        (u.clone().tan(), x(&half_pi * &quarter), Real::from(2)),
+        (u.clone().sqrt(), x(2.into()), quarter),
+    ] {
+        let field = Sdf::new(expr);
+        let gradient = field.gradient_point(&point);
+        assert!(gradient.is_certified(), "{gradient:?}");
+        assert_eq!(
+            gradient.gradient,
+            Some(Vector3([
+                Real::from(2) * &factor,
+                Real::from(-3) * &factor,
+                Real::zero()
+            ]))
+        );
+        let normal = field.normal_point(&point);
+        if factor == Real::zero() {
+            assert_eq!(
+                normal.normal_status,
+                hypersdf::SdfNormalStatus::ZeroGradient
+            );
+        } else {
+            assert!(normal.is_certified_direction());
+            assert_eq!(normal.normal, gradient.gradient);
+        }
+    }
+    for (expr, point) in [
+        (u.clone().sqrt(), x(0.into())),
+        (u.clone().sqrt(), x((-1).into())),
+        (u.tan(), x(half_pi * half)),
+    ] {
+        let field = Sdf::new(expr);
+        let gradient = field.gradient_point(&point);
+        let normal = field.normal_point(&point);
+        assert_eq!(gradient.gradient, None);
+        assert_eq!(normal.normal, None);
+        assert_eq!(
+            gradient.evidence,
+            SdfEvidenceStatus::Unknown {
+                needed: hyperlimit::RefinementNeed::Unsupported,
+                stage: Escalation::Undecided,
+            }
+        );
+        assert_eq!(normal.evidence, gradient.evidence);
+    }
+}
+
+/// An unresolved scalar guard stops differentiation. Even at a zero outer
+/// slope the chain rule needs a derivative of its inner argument.
+#[test]
+fn unary_derivatives_preserve_unresolved_guards_and_child_kinks() {
+    let opaque = uncertainty::terminal_zero(Real::zero());
+    for (expr, point, needed) in [
+        (
+            SdfExpr::x().sqrt(),
+            x(opaque.clone()),
+            hyperlimit::RefinementNeed::RealRefinement,
+        ),
+        (
+            SdfExpr::x().tan(),
+            x((Real::pi() / Real::from(2)).unwrap() + opaque),
+            hyperlimit::RefinementNeed::RealRefinement,
+        ),
+        (
+            SdfExpr::x().abs().cos(),
+            x(Real::zero()),
+            hyperlimit::RefinementNeed::Unsupported,
+        ),
+    ] {
+        let field = Sdf::new(expr);
+        let gradient = field.gradient_point(&point);
+        let normal = field.normal_point(&point);
+        assert_eq!(gradient.gradient, None);
+        assert_eq!(normal.normal, None);
+        assert_eq!(
+            gradient.evidence,
+            SdfEvidenceStatus::Unknown {
+                needed,
+                stage: Escalation::Undecided
+            }
+        );
+        assert_eq!(normal.evidence, gradient.evidence);
+    }
+}
+
+/// A scalar sign that needs more precision keeps its reason when the
+/// value becomes an operand of another expression or a point classification.
+#[test]
+fn nested_unary_scalar_guards_keep_their_refinement_request() {
+    let point = x(uncertainty::terminal_zero(Real::zero()));
+    let field = Sdf::new(SdfExpr::x().sqrt().sin());
+    assert!(matches!(
+        field.evaluate_point(&point),
+        Err(hypersdf::SdfEvaluationError::Scalar {
+            source: hyperreal::Problem::Exhausted | hyperreal::Problem::UnknownZero,
+            ..
+        })
+    ));
+    let expected = SdfEvidenceStatus::Unknown {
+        needed: hyperlimit::RefinementNeed::RealRefinement,
+        stage: Escalation::Undecided,
+    };
+    assert_eq!(field.gradient_point(&point).evidence, expected);
+    assert_eq!(field.normal_point(&point).evidence, expected);
+    assert_eq!(field.classify_point(&point).evidence, expected);
+}

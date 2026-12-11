@@ -11,7 +11,7 @@ use core::cmp::Ordering;
 
 use hyperlattice::Vector3;
 use hyperlimit::{Escalation, Point3, PredicateOutcome, RefinementNeed};
-use hyperreal::Real;
+use hyperreal::{Problem, Real};
 
 use crate::expr::{SdfCoordinate, SdfExpr};
 use crate::policy::ConstructionEvidence;
@@ -227,15 +227,33 @@ pub(crate) fn gradient_expr_point(expr: &SdfExpr, point: &Point3) -> PredicateOu
         ),
         SdfExpr::Mul(left, right) => gradient_mul_point(&mut evidence, left, right, point),
         SdfExpr::Abs(inner) => gradient_abs_point(&mut evidence, inner, point),
-        SdfExpr::Sqrt(_) | SdfExpr::Sin(_) | SdfExpr::Cos(_) | SdfExpr::Tan(_) => unsupported(),
+        SdfExpr::Sqrt(inner) => gradient_chain_point(&mut evidence, inner, point, |u| {
+            (Real::from(2) * u.sqrt()?).inverse()
+        }),
+        SdfExpr::Sin(inner) => gradient_chain_point(&mut evidence, inner, point, |u| Ok(u.cos())),
+        SdfExpr::Cos(inner) => gradient_chain_point(&mut evidence, inner, point, |u| Ok(-u.sin())),
+        SdfExpr::Tan(inner) => gradient_chain_point(&mut evidence, inner, point, |u| {
+            let tangent = u.tan()?;
+            Ok(Real::one() + &tangent * &tangent)
+        }),
         SdfExpr::Complement(inner) => map_gradient(gradient_expr_point(inner, point), neg_vector),
         SdfExpr::Offset { child, .. } => gradient_expr_point(child, point),
-        SdfExpr::Transform { child, transform } => match transform {
-            crate::transform::SdfTransform::Translation { .. } => {
-                gradient_expr_point(child, &transform.inverse_point(point))
+        SdfExpr::Transform { child, transform } => {
+            let gradient = gradient_expr_point(child, &transform.inverse_point(point));
+            match transform {
+                crate::transform::SdfTransform::Translation { .. } => gradient,
+                crate::transform::SdfTransform::Affine { inverse, .. } => {
+                    map_gradient(gradient, |g| {
+                        Vector3(core::array::from_fn(|j| {
+                            Real::dot3_refs(
+                                [&inverse.0[0][j], &inverse.0[1][j], &inverse.0[2][j]],
+                                g.0.each_ref(),
+                            )
+                        }))
+                    })
+                }
             }
-            crate::transform::SdfTransform::Affine { .. } => unsupported(),
-        },
+        }
     };
     evidence.qualify(outcome)
 }
@@ -372,6 +390,28 @@ fn gradient_mul_point(
         }),
         add_vectors,
     )
+}
+
+/// Evaluate the retained argument before constructing the outer slope.
+/// The tangent rule inherits the scalar tangent's pole check. The square-root
+/// rule requires a positive radicand and a constructible reciprocal. A zero
+/// slope still requires a child derivative for this chain-rule witness.
+fn gradient_chain_point(
+    evidence: &mut ConstructionEvidence,
+    inner: &SdfExpr,
+    point: &Point3,
+    slope: impl FnOnce(Real) -> Result<Real, Problem>,
+) -> PredicateOutcome<Vector3> {
+    let argument = match evidence.evaluate_expr(inner, point) {
+        Ok(value) => value,
+        Err(error) => return error.unknown_outcome(),
+    };
+    match slope(argument) {
+        Ok(scale) => map_gradient(gradient_expr_point(inner, point), |g| {
+            scale_vector(g, &scale)
+        }),
+        Err(error) => crate::SdfEvaluationError::scalar_unknown_outcome(&error),
+    }
 }
 
 /// Select the signed child derivative away from the zero level.

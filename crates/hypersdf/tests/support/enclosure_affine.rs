@@ -60,6 +60,14 @@ fn independent_affine_values_and_chain_rule_include_every_coordinate() {
         }
     }
     // f=a²+b²+c²-4, grad=(2a,-4a+2b,-c); at (6,1,3): a=b=1,c=-1.
+    let query = point(6, 1, 3);
+    let expected = hyperlattice::Vector3([2.into(), (-2).into(), 1.into()]);
+    let gradient = p.source().gradient_point(&query);
+    assert!(gradient.is_certified(), "{gradient:?}");
+    assert_eq!(gradient.gradient.as_ref(), Some(&expected));
+    let normal = p.source().normal_point(&query);
+    assert!(normal.is_certified_direction());
+    assert_eq!(normal.normal, Some(expected));
     let j = p
         .program()
         .jacobian(&p.program().definition().variables, &mut graph())
@@ -169,6 +177,16 @@ fn native_algebraic_frame_and_raw_inverse_field_semantics_are_preserved() {
         .value(),
         Some(std::cmp::Ordering::Equal)
     );
+    let gradient = p.source().gradient_point(&point(1, 2, 3));
+    assert!(gradient.is_certified());
+    assert_eq!(
+        gradient.gradient,
+        Some(hyperlattice::Vector3([
+            (Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap(),
+            0.into(),
+            0.into()
+        ]))
+    );
     // A public raw enum is not an invertibility certificate. Existing inverse_point
     // semantics uses its first three inverse rows without projective division.
     let mut inverse = frame();
@@ -181,6 +199,12 @@ fn native_algebraic_frame_and_raw_inverse_field_semantics_are_preserved() {
         },
     };
     let p = program(expr);
+    let gradient = p.source().gradient_point(&point(2, 3, 4));
+    assert!(gradient.is_certified());
+    assert_eq!(
+        gradient.gradient,
+        Some(hyperlattice::Vector3([1.into(), 2.into(), 0.into()]))
+    );
     assert_eq!(
         p.source().evaluate_point(&point(2, 3, 4)).unwrap(),
         Real::from(11)
@@ -226,6 +250,10 @@ fn nested_and_sibling_frames_keep_local_bindings_and_linear_growth() {
             );
         }
     }
+    assert_eq!(
+        p.source().gradient_point(&point(2, -1, 0)).gradient,
+        Some(hyperlattice::Vector3([3.into(), (-8).into(), 0.into()]))
+    );
     let mut expr = SdfExpr::x();
     for _ in 0..64 {
         expr = expr.affine_transform(frame()).unwrap();

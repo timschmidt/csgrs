@@ -193,7 +193,10 @@ topology. Classification and preview APIs retain their separate report contracts
   `classify_cells` is the batch form.
 - `interval_cell` returns the supported exact scalar interval over a cell.
 - `gradient_point` and `normal_point` return differential status and evidence;
-  `gradient_points` and `normal_points` batch them.
+  `gradient_points` and `normal_points` batch them. Affine gradients use the
+  transpose of the stored world-to-child linear map. Sine, cosine, positive
+  square roots and tangent away from its poles use the child derivative.
+  A certified nonzero gradient supplies an unnormalized normal direction.
 - `lipschitz_cell` reports a supported local Lipschitz bound.
 - `SdfDomainStatus`, `SdfEvidenceStatus`, `SdfMetricStatus`,
   `SdfGradientStatus`, `SdfNormalStatus`, and `SdfLipschitzStatus` keep

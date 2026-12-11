@@ -52150,6 +52150,74 @@ files were derived methods. The scope and field inventory tests passed.
 The inventory has 1,212 of 3,163 tracked Rust paths without an explicit
 ledger reference.
 
+### Hypersdf point gradients, enclosure fixtures and benchmark audit (11 December 2026)
+
+On `956e08098` the compiled sheared sphere differentiated to (2,−2,1),
+but the retained point query returned Unsupported. The sibling-frame
+derivative and the sheared plane's unique edge roots were also missing.
+Reviewed world-to-child evaluation, transpose transport, child branch
+receipts and the nonzero-direction check in `crates/hypersdf/src/gradient.rs`
+and `crates/hypersdf/src/transform.rs`. The point evaluator and compiled
+program now agree with the independent polynomial derivatives. The
+single-cell regression binds four exact parameters, points and normals
+to their respective edges and checks the proposed QEF vertex.
+
+Reviewed `crates/hypersdf/tests/interval_evidence.rs` for construction
+comparisons, primitive admission, scalar prerequisites and derivative
+receipts. Sine, cosine, square root and tangent each lacked a point
+derivative at a regular input. The regressions check the full vector for
+a scaled linear argument, zero slope, singular inputs, an opaque scalar
+guard and a child kink. Affine transport preserves an unresolved branch,
+a certified refined choice and an exact tie refusal. A nested square-root
+guard used to become Unsupported when sine evaluated its argument. The
+same fixture now requires RealRefinement for the gradient, normal and point
+classification and checks the native cause through scalar evaluation.
+
+Reviewed `crates/hypersdf/tests/enclosure_program.rs` for independent
+scalar and interval expectations, zero and empty domains, Taylor reuse,
+source errors, compilation costs, cancellation, fresh-process replay and
+its confirmation check. In `crates/hypersdf/tests/support/enclosure_affine.rs`,
+the algebraic frame and the public raw inverse exercise the same first
+three inverse rows in scalar and differential evaluation. Nested and sibling
+frames have separate coordinate bindings. In
+`crates/hypersdf/tests/support/enclosure_primitives.rs`, point grids,
+Jacobian and Taylor expectations exercise polynomial primitive lowering,
+dimension admission and resource boundaries. In
+`crates/hypersdf/tests/support/enclosure_subdivision.rs`, exact leaf
+intervals, midpoint intersections and all eight octants check closed-cover
+topology. Zero, empty and unresolved singleton cells have distinct outcomes.
+The suite checks cell, work and live-entry limits and a fresh successful retry.
+
+Reviewed `crates/hypersdf/benches/classification.rs` for setup and timed
+ownership costs, signed-grid inputs, and the status of the projection
+replay fixture. The original radius-ten sphere candidate at x=5 exercises
+rejection. A second candidate at x=10 exercises certified boundary replay.
+Both check the exact squared displacement before sampling. The gradient
+workloads check certification and the expected vector during measurement.
+See the [completed-work measurements](feature-tradeoffs.md).
+
+Hypersdf passed 231 all-feature and 166 default-feature native library and
+integration tests. The two downstream modeling targets passed 13 tests.
+Node WASI Preview 1 ran all 19 contour and interval evidence cases from
+the repository sources. All 49 Criterion workloads passed smoke execution.
+Fixed-input fuzz replay exercised all four dual-contour modes, five
+gradient-contour modes and the complete representation matrix.
+
+Focused Clippy, formatting and both Rustdoc inventory test suites passed.
+Private library documentation built with warnings denied. Private JSON
+included prose for all 34 authored named gradient entries, all 19 in
+evaluation and all 25 in transform. The other named entries in those
+files were derived methods. Inspected Criterion's original macro expansion
+for group order and final summary. The documented entry points preserve
+both. Direct bench Rustdoc lacked the development crate bindings on this
+toolchain. A temporary binary manifest supplied them and private Rustdoc
+rendered all seven named items in the benchmark source.
+
+The inventory now has a ledger reference for every tracked Hypersdf Rust
+path. Across the repository 1,206 of 3,163 Rust paths still lack an explicit
+reference. Path counts measure indexing, while the entries above record
+the configurations and behavior actually examined.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52209,9 +52277,9 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Review face uniqueness storage in geometric manifold validation. Follow
-the Hypersdf structural gradient labels through the unsupported affine and
-unary point derivative rules and the consumers of those labels.
+Review face uniqueness storage in geometric manifold validation. Follow the remaining primitive point derivatives, including the torus
+polynomial and the box, cylinder and capsule branches, through their structural
+labels and normal consumers.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

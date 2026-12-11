@@ -29,8 +29,8 @@ pub struct SdfFacts {
     /// add a query-dependent domain requirement. Transform nodes inherit
     /// their child’s status without validating a caller-supplied matrix pair.
     pub domain_status: SdfDomainStatus,
-    /// Structural gradient classification. For example, an affine wrapper
-    /// receives a piecewise label even when the point evaluator has no rule.
+    /// Structural gradient classification, preserved through affine coordinate
+    /// changes. A piecewise field still requires a supported rule at the query.
     pub gradient_status: SdfGradientStatus,
     /// Lipschitz evidence exposed by expression structure.
     pub lipschitz_status: SdfLipschitzStatus,
@@ -312,15 +312,13 @@ fn gradient_status_expr(expr: &SdfExpr) -> SdfGradientStatus {
         | SdfExpr::Sub(left, right) => {
             gradient_status_expr(left).csg_pair(gradient_status_expr(right))
         }
-        SdfExpr::Mul(_, _)
-        | SdfExpr::Abs(_)
-        | SdfExpr::Sqrt(_)
-        | SdfExpr::Sin(_)
-        | SdfExpr::Cos(_)
-        | SdfExpr::Tan(_) => SdfGradientStatus::PiecewiseExact,
-        SdfExpr::Complement(inner) | SdfExpr::Offset { child: inner, .. } => {
-            gradient_status_expr(inner)
+        SdfExpr::Mul(_, _) | SdfExpr::Abs(_) | SdfExpr::Sqrt(_) | SdfExpr::Tan(_) => {
+            SdfGradientStatus::PiecewiseExact
         }
+        SdfExpr::Sin(inner)
+        | SdfExpr::Cos(inner)
+        | SdfExpr::Complement(inner)
+        | SdfExpr::Offset { child: inner, .. } => gradient_status_expr(inner),
         SdfExpr::Transform { child, transform } => {
             transform.gradient_status(gradient_status_expr(child))
         }

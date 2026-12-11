@@ -1,20 +1,26 @@
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+//! Criterion workloads for retained field queries, preview sampling and contour reports.
+
+use criterion::{Criterion, black_box};
 use hyperlattice::{Matrix4, Vector3};
 use hyperlimit::{Plane3, Point3};
 use hyperreal::Real;
 use hypersdf::{
     Sdf, SdfCoordinate, SdfExpr, SdfGradientContourReport, SdfPreviewGrid, SdfProjectionProposal,
-    SdfProjectionProposalKind, SdfSamplingPrecision, SdfVoxelCellGrid,
+    SdfProjectionProposalKind, SdfProjectionReplayStatus, SdfSamplingPrecision, SdfVoxelCellGrid,
 };
 
+/// Convert an integer fixture coordinate to an exact scalar.
 fn r(value: i32) -> Real {
     Real::from(value)
 }
 
+/// Construct a point on the integer lattice used by the workloads.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
 
+/// Build fields and sample locations once. Time point queries, preview exports and replay,
+/// including the owned input clones required by the grid and proposal entry points.
 fn bench_point_classification(c: &mut Criterion) {
     let plane = Sdf::new(SdfExpr::plane(Plane3::new(p(0, 0, 1), r(-5))));
     let slab = Sdf::new(SdfExpr::slab(Plane3::new(p(0, 0, 1), r(0)), r(5)));
@@ -148,15 +154,55 @@ fn bench_point_classification(c: &mut Criterion) {
     c.bench_function("hypersdf glsl preview export", |b| {
         b.iter(|| csg.export_glsl_preview(black_box("field"), SdfSamplingPrecision::F32))
     });
-    let proposal = SdfProjectionProposal::new(
-        "criterion-fixture",
-        SdfProjectionProposalKind::ClosestPoint,
-        p(10, 0, 0),
-        p(5, 0, 0),
-    );
-    c.bench_function("hypersdf projection replay", |b| {
-        b.iter(|| sphere.replay_projection_proposal(black_box(proposal.clone())))
-    });
+    for (name, query, candidate, status) in [
+        (
+            "hypersdf projection replay interior rejection",
+            10,
+            5,
+            SdfProjectionReplayStatus::RejectedByClassification,
+        ),
+        (
+            "hypersdf projection replay certified boundary",
+            15,
+            10,
+            SdfProjectionReplayStatus::BoundaryCertified,
+        ),
+    ] {
+        let proposal = SdfProjectionProposal::new(
+            "criterion-fixture",
+            SdfProjectionProposalKind::ClosestPoint,
+            p(query, 0, 0),
+            p(candidate, 0, 0),
+        );
+        let report = sphere.replay_projection_proposal(proposal.clone());
+        assert_eq!(report.status, status);
+        assert_eq!(report.displacement_squared, r(25));
+        assert!(report.is_self_consistent());
+        c.bench_function(name, |b| {
+            b.iter(|| sphere.replay_projection_proposal(black_box(proposal.clone())))
+        });
+    }
+    for (name, field, expected) in [
+        (
+            "hypersdf affine point gradient",
+            &affine,
+            Vector3([r(0), r(1), r(0)]),
+        ),
+        (
+            "hypersdf positive square root gradient",
+            &sqrt_expr,
+            Vector3([r(1), r(0), r(0)]),
+        ),
+    ] {
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                let result = field.gradient_point(black_box(&point));
+                assert!(result.is_certified());
+                assert_eq!(result.gradient.as_ref(), Some(&expected));
+                black_box(result)
+            })
+        });
+    }
     c.bench_function("hypersdf translated point classification", |b| {
         b.iter(|| translated.classify_point(black_box(&point)))
     });
@@ -189,6 +235,8 @@ fn bench_point_classification(c: &mut Criterion) {
     });
 }
 
+/// Query closed boxes for classifications, bounds and Lipschitz estimates. The voxel
+/// workload includes cloning the grid and materializing the returned cell reports.
 fn bench_cell_classification(c: &mut Criterion) {
     let sphere = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(10_000)));
     let slab = Sdf::new(SdfExpr::slab(Plane3::new(p(0, 0, 1), r(0)), r(100)));
@@ -295,9 +343,15 @@ fn bench_cell_classification(c: &mut Criterion) {
     });
 }
 
-criterion_group!(
-    benches,
-    bench_point_classification,
-    bench_cell_classification
-);
-criterion_main!(benches);
+/// Run both groups with Criterion's command-line workload selection.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_point_classification(&mut criterion);
+    bench_cell_classification(&mut criterion);
+}
+
+/// Run the selected field queries, then write Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

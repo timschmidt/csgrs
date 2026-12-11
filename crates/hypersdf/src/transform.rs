@@ -141,12 +141,11 @@ impl SdfTransform {
         }
     }
 
-    /// Return the gradient status after applying this transform to a child field.
+    /// Both coordinate maps preserve the child's structural gradient class.
+    /// The point evaluator applies the transpose of the stored inverse linear
+    /// block to a certified child derivative at the inverse query point.
     pub const fn gradient_status(&self, child: SdfGradientStatus) -> SdfGradientStatus {
-        match self {
-            Self::Translation { .. } => child,
-            Self::Affine { .. } => SdfGradientStatus::PiecewiseExact,
-        }
+        child
     }
 
     /// Return the Lipschitz status after applying this transform to a child field.

@@ -134,10 +134,13 @@ impl Sdf {
     /// Return an exact symbolic gradient at a point when the active expression
     /// branch is certified.
     ///
-    /// The result is solver/adapter evidence, not a topology decision. CSG ties,
-    /// nonsmooth primitive branches, `sqrt` division domains, and affine
-    /// covector transforms that are not yet represented return explicit
-    /// unknown evidence instead of a tolerance-derived normal.
+    /// For a child evaluated at `Bp + b`, the world gradient is the transpose
+    /// of B applied to the child's gradient at that point. This uses the first
+    /// three rows of the stored inverse. Sine and cosine accept every admitted
+    /// argument. Tangent requires a defined scalar tangent and square root
+    /// requires a positive radicand for its reciprocal derivative. All four
+    /// rules require a child gradient. CSG ties, unsupported derivatives
+    /// and unresolved branch choices carry unknown evidence.
     pub fn gradient_point(&self, point: &Point3) -> SdfGradientReport {
         let outcome = gradient_expr_point(&self.expr, point);
         SdfGradientReport {

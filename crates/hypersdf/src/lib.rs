@@ -587,7 +587,7 @@ mod tests {
 
         assert_eq!(
             sdf.facts().gradient_status,
-            SdfGradientStatus::PiecewiseExact
+            SdfGradientStatus::ExactSymbolic
         );
         assert_eq!(sdf.facts().lipschitz_status, SdfLipschitzStatus::LocalOnly);
     }

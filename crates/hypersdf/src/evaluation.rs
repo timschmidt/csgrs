@@ -37,13 +37,25 @@ pub enum SdfEvaluationError {
 }
 
 impl SdfEvaluationError {
+    /// Translate a native scalar failure for a report that only carries a
+    /// predicate outcome. An unresolved zero or exhausted scalar search
+    /// requests refinement. Other native failures have no usable value.
+    pub(crate) fn scalar_unknown_outcome<T>(source: &Problem) -> PredicateOutcome<T> {
+        let needed = match source {
+            Problem::UnknownZero | Problem::Exhausted => RefinementNeed::RealRefinement,
+            _ => RefinementNeed::Unsupported,
+        };
+        PredicateOutcome::unknown(needed, Escalation::Undecided)
+    }
+
     /// Project a scalar construction failure into a predicate report. The
     /// richer scalar and invalid-domain diagnostics remain available through
     /// `Sdf::evaluate_point`. A stopped branch retains its refinement request.
     pub(crate) fn unknown_outcome<T>(&self) -> PredicateOutcome<T> {
         match self {
             Self::Undecided { needed, stage, .. } => PredicateOutcome::unknown(*needed, *stage),
-            Self::Scalar { .. } | Self::InvalidDomain { .. } => {
+            Self::Scalar { source, .. } => Self::scalar_unknown_outcome(source),
+            Self::InvalidDomain { .. } => {
                 PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
             }
         }

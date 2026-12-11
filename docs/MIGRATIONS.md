@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersdf derivatives in world coordinates (2026-12-11)
+
+`Sdf::gradient_point` and its batch form now apply the chain rule to affine
+fields, sine, cosine, strictly positive square roots and tangent away from
+its poles. For a world-to-child map with linear part B, the world gradient
+is the transpose of B times the child gradient at the mapped point. A
+certified nonzero result also supplies an unnormalized normal direction.
+
+Code matching `SdfGradientStatus` should expect affine maps, sine and cosine
+to preserve the child's structural class. Use the point report's evidence
+and optional vector to determine whether differentiation succeeded there.
+When native scalar construction reports an unresolved zero or exhausted
+search, point classifications and derivatives now request real refinement.
+Scalar evaluation continues to expose the original native cause.
+For example, the chain rule can still decline at an unresolved child branch.
+Dual contour reports for affine images of recognized linear fields can now
+carry unique edge roots and corresponding exact Hermite data.
+
 ## Qualified Surface Nets edge crossings (2026-12-11)
 
 Both native Surface Nets entry points and their SDF modeling consumers now

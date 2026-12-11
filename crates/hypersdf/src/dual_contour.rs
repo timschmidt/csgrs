@@ -18,7 +18,6 @@ use crate::gradient::{SdfGradientReport, gradient_expr_point, normal_from_gradie
 use crate::primitive::SdfPrimitive;
 use crate::sampling::{SdfGridSampleSign, SdfGridSamplingReport, SdfPreviewSample};
 use crate::status::{SdfEvidenceStatus, SdfGradientStatus, SdfMetricStatus, SdfNormalStatus};
-use crate::transform::SdfTransform;
 
 /// Source route used to build a dual-contouring proposal report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -982,7 +981,7 @@ fn exact_normal(expr: &SdfExpr, point: &Point3) -> (Option<Vector3>, SdfDualNorm
 }
 
 /// Recognize globally affine source expressions built from linear fields, planes, sums,
-/// differences, offsets, complements and translations.
+/// differences, offsets, complements and affine coordinate maps.
 fn expr_affine_on_grid_edges(expr: &SdfExpr) -> bool {
     match expr {
         SdfExpr::Constant(_) | SdfExpr::Coordinate(_) | SdfExpr::Linear { .. } => true,
@@ -992,10 +991,7 @@ fn expr_affine_on_grid_edges(expr: &SdfExpr) -> bool {
         }
         SdfExpr::Complement(inner) => expr_affine_on_grid_edges(inner),
         SdfExpr::Offset { child, .. } => expr_affine_on_grid_edges(child),
-        SdfExpr::Transform { child, transform } => match transform {
-            SdfTransform::Translation { .. } => expr_affine_on_grid_edges(child),
-            SdfTransform::Affine { .. } => false,
-        },
+        SdfExpr::Transform { child, .. } => expr_affine_on_grid_edges(child),
         SdfExpr::Primitive(_)
         | SdfExpr::Union(_, _)
         | SdfExpr::Intersection(_, _)
