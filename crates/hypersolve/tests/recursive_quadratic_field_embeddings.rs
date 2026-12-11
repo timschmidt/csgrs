@@ -629,8 +629,43 @@ fn ordered_field_context_reports_undecidable_coefficients() {
     let undecided = base_value(&field, [undecidable_zero(), real(0), real(0), real(0)]);
     assert!(matches!(
         context.sign(&undecided),
-        Err(RecursiveQuadraticOrderedFieldError::Uncertain)
+        Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) if !reason.is_resource_failure()
     ));
+}
+
+/// A stored zero and a separated positive constant are cheap to order even
+/// with zero work units. Once a charge is refused, neither sign interface
+/// may publish that ordering. The same values remain usable on retry.
+#[test]
+fn refused_ordered_field_coefficient_signs_remain_retryable() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let field = quadratic_base(2, 3);
+    let mut context = ordered_context(&field);
+    for (scalar, order) in [(0, Ordering::Equal), (3, Ordering::Greater)] {
+        let value = field.constant(real(scalar)).unwrap();
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                context.sign(&value),
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+            assert!(matches!(
+                context.sign_if_separated(&value),
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        with_budget(WorkBudget::ZERO, || {
+            assert_eq!(context.sign(&value).unwrap(), order);
+            assert_eq!(context.sign_if_separated(&value).unwrap(), Some(order));
+        })
+        .result
+        .unwrap();
+    }
 }
 
 /// Compare the selected fourth root against two rational bounds and check both signed roots against the isolated intervals.

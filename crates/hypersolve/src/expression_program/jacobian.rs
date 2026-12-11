@@ -45,7 +45,8 @@ impl JacobianProgram {
         &self.variables
     }
 
-    /// Evaluate source outputs followed by all symbolic partial derivatives.
+    /// Borrow the executable whose outputs are the original values followed
+    /// by all requested columns of symbolic partial derivatives.
     ///
     /// Its ordinary point and interval evaluators retain their resource and
     /// domain contracts. Do not discard the original outputs' domain checks
@@ -68,7 +69,9 @@ impl ExpressionProgram {
     /// local templates use the existing `Expr::derivative` rules, then substitute
     /// original node references into a shared flat graph. No source expression
     /// tree is reconstructed. Generated zero derivatives elide only derivative
-    /// work; the complete source is still evaluated first.
+    /// work. Evaluation still checks every original output. Nodes unreachable
+    /// from those outputs remain in the validated definition and contribute
+    /// no derivative or domain constraint.
     ///
     /// Graph budget charges include source copies, variable validation, local
     /// rule expansions, template compilation/import and final validation.

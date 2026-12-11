@@ -48313,11 +48313,73 @@ tests passed. The owner waived the full workflow matrix for this session.
 The repository inventory contains 4,655 tracked files and 3,058 Rust files.
 Of those Rust files, 1,548 still lack an exact ledger reference.
 
-## Next work
+### Ordered-field coefficient refusals and solver expression contracts
 
-Trace the recursive ordered-field coefficient sign through the unit
-uncertainty variant before local polynomial sign replay.
-Check direct calls to monotone coefficient preparation in already-denied scopes.
+At `3e8f72dc0` the recursive ordered-field adapter could sign a stored zero
+after a refinement charge was refused. It also erased the reason when the
+coefficient authority returned uncertainty. Under P4, P6 and P20, exhaustion
+must stop a root query before the degree, vanishing predicate or sign can be
+published. The sign and separation interfaces now retain the work refusal.
+A fresh zero-unit budget can still order the constants 0 and 3. An exhaustive
+match on the solver error now takes the uncertainty reason as a payload.
+The caller migration is recorded in `docs/MIGRATIONS.md`.
+
+The selected-root storage fixture uses c³ = 2, c > 0. Its coefficient
+c(2√2 − √8) vanishes, though the source-dependent representation has no
+compact real witness. A test root authority reports unavailable storage and
+the ordered-field caller receives that reason without consuming an approximate
+terminal. Exact replay with the ordinary authority then gives zero. This
+tests a reported storage refusal. The fixture does not exhaust the allocator.
+
+Checked the Hypercurve consumers in local isolation, quotient, gcd, remainder
+and selected-root sign replay. A vanishing query distinguishes a proved false
+answer, an optional decline and a resource failure. The selected quartic
+fixture checks refusal on the empty polynomial and signs a proper factor and
+both of its ±2⁻⁶⁰⁰ shifts after leaving the denied scope. Direct monotone
+coefficient preparation used to return a shared enclosure after refusal.
+Its regression checks refusal on a warm cache and reuses the same enclosure
+on retry. The existing interrupted cold preparation and three-step reversed
+bracket checks remain in the fixture.
+
+Reviewed five Hypersolve source files in full:
+
+- `crates/hypersolve/src/domain/mod.rs` exposes the geometry residual builders.
+- `crates/hypersolve/src/domain/geometry.rs` builds active, unit-weight
+  equations and a nonnegative dot-product inequality. Against the positive
+  x direction the cross and dot rows test y = 0 and x ≥ 0 respectively.
+  Independent candidate replay covers parallel, reversed, perpendicular,
+  acute and zero vectors. Both rows accept zero, so regularity requires
+  a separate nonzero tangent check.
+- `crates/hypersolve/src/expression_program/affine.rs` substitutes the shared
+  parameter offset + scale·τ and multiplies each output by scale. The source
+  mapping identifies nodes before final output scaling. With zero scale the
+  original reachable division can still fail.
+- `crates/hypersolve/src/expression_program/composition.rs` maps outer binding
+  slots to inner outputs and prefixes the result with every inner output.
+  Even an empty outer output list retains the inner partial-function domain.
+  Checked source retention, invalid selections, structural entry and work
+  limits, cancellation and source node mappings against the two program suites.
+- `crates/hypersolve/src/expression_program/jacobian.rs` retains original
+  outputs and appends partial derivatives in column order. Unreachable nodes
+  remain in the validated graph. A fixture retains √x as an unused node
+  and checks that the output x and its derivative at −4 are (−4, 1).
+  The reachable square-root case retains its original domain failure.
+
+The all-feature private Rustdoc inventory found prose attached to all 73
+named declarations and four authored trait implementation members in these
+five files. Fifteen compiler-derived methods lack locally attached prose,
+including the Serde implementations on the affine parameter specification.
+The scope inventory records 1,543 of 3,058 Rust files without an exact ledger
+reference. The full repository review remains in progress.
+
+Focused validation passed 112 distinct native tests, five WASI Preview 1
+tests, the private documentation builds, library/test Clippy for Hypersolve
+and Hypercurve with warnings denied, workspace formatting and 18 audit-tool
+tests. The existing ignored test for a query axis absent from a retained
+root's base remains an open field-joining case. The owner's waiver covers
+the full workflow matrix.
+
+## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

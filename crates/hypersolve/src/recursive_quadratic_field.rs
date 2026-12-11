@@ -2001,6 +2001,15 @@ impl RecursiveQuadraticValue {
         &self,
         policy: &C,
     ) -> Result<Classification<RealSign>, C::Error> {
+        with_sign_work(|| self.sign_in_scope(policy))
+    }
+
+    /// Try the stored, enclosure and algebraic sign proofs inside the caller's
+    /// work observation. Recursive component queries observe their own receipts.
+    fn sign_in_scope<C: SelectedAlgebraContext>(
+        &self,
+        policy: &C,
+    ) -> Result<Classification<RealSign>, C::Error> {
         // Compact scalar evaluation may reach its approximate terminal even
         // though the retained field still proves equality. Complete that
         // algebraic replay before permitting approximation of this predicate;
@@ -2440,8 +2449,12 @@ pub enum RecursiveQuadraticOrderedFieldError<E> {
         /// Original context error, including converted field invariant failures.
         E,
     ),
-    /// A coefficient sign stayed undecided under the context's policy.
-    Uncertain,
+    /// The sign query could not publish an ordering. Resource refusals
+    /// terminate the enclosing polynomial computation.
+    Uncertain(
+        /// The reason returned by the coefficient proof or its work scope.
+        UncertaintyReason,
+    ),
 }
 
 /// Leading-term eliminations a bounded pass spends on one recursive-field
@@ -2531,7 +2544,9 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
             Classification::Decided(RealSign::Negative) => Ok(std::cmp::Ordering::Less),
             Classification::Decided(RealSign::Zero) => Ok(std::cmp::Ordering::Equal),
             Classification::Decided(RealSign::Positive) => Ok(std::cmp::Ordering::Greater),
-            Classification::Uncertain(_) => Err(RecursiveQuadraticOrderedFieldError::Uncertain),
+            Classification::Uncertain(reason) => {
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason))
+            }
         }
     }
 
@@ -2549,16 +2564,25 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         &mut self,
         value: &RecursiveQuadraticValue,
     ) -> Result<Option<std::cmp::Ordering>, Self::Error> {
-        if value.is_coefficientwise_stored_zero() || value.is_structurally_zero() {
-            return Ok(Some(std::cmp::Ordering::Equal));
+        match with_sign_work(|| {
+            let order = if value.is_coefficientwise_stored_zero() || value.is_structurally_zero() {
+                Some(std::cmp::Ordering::Equal)
+            } else {
+                value
+                    .bounded_or_exact_real_witness_sign()
+                    .map(|sign| match sign {
+                        RealSign::Negative => std::cmp::Ordering::Less,
+                        RealSign::Zero => std::cmp::Ordering::Equal,
+                        RealSign::Positive => std::cmp::Ordering::Greater,
+                    })
+            };
+            Ok(Classification::Decided(order))
+        })? {
+            Classification::Decided(order) => Ok(order),
+            Classification::Uncertain(reason) => {
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason))
+            }
         }
-        Ok(value
-            .bounded_or_exact_real_witness_sign()
-            .map(|sign| match sign {
-                RealSign::Negative => std::cmp::Ordering::Less,
-                RealSign::Zero => std::cmp::Ordering::Equal,
-                RealSign::Positive => std::cmp::Ordering::Greater,
-            }))
     }
 }
 

@@ -99,6 +99,7 @@ impl CompositionProgram {
         &self.program
     }
     /// Position of one outer result in the complete executable's output vector.
+    /// An index outside the original outer output table returns `None`.
     pub fn composed_output(&self, output: usize) -> Option<usize> {
         (output < self.outer.definition().outputs.len())
             .then(|| self.inner.definition().outputs.len() + output)
@@ -106,6 +107,7 @@ impl CompositionProgram {
     /// Generated node implementing one outer node, including selected variables.
     /// Inner nodes retain their original indices. This map also locates an outer
     /// operation's scalar/domain diagnostic in the generated program.
+    /// An index outside the original outer node table returns `None`.
     pub fn outer_node(&self, node: usize) -> Option<usize> {
         self.outer_mapping.get(node).copied()
     }

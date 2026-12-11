@@ -1876,12 +1876,14 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
         &mut context,
     ) {
         Ok(report) => report,
-        Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {
+        Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) => {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
                 eprintln!("recursive polynomial local isolation stage=sign-uncertain");
             }
-            return Ok(classification_after_work(Classification::Decided(None)));
+            return Ok(crate::policy::optional_specialization(
+                Classification::Uncertain(reason),
+            ));
         }
         Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
     };

@@ -26200,6 +26200,9 @@ fn recursive_polynomial_predicates_reuse_the_retained_field_relation() {
     }
 }
 
+/// Replay G(t) = t³ − √5/3 at the selected unit root of G(t)(t − 2).
+/// A denied scope must preserve its refusal even for the empty polynomial.
+/// On retry, shifts by ±2⁻⁶⁰⁰ distinguish both sides of zero.
 #[test]
 fn recursive_polynomial_queries_reuse_a_selected_proper_factor() {
     let scalar =
@@ -26243,6 +26246,27 @@ fn recursive_polynomial_queries_reuse_a_selected_proper_factor() {
             };
             let root = parameter.as_recursive_projective().unwrap();
             assert!(root.polynomial_authority().is_some());
+            let denied = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
+                hypersolve::work_budget::consume(crate::WorkKind::RootRefinement, 1).unwrap_err();
+                for sign in [
+                    root.polynomial_sign(&[], &policy),
+                    root.recursive_polynomial_sign(&[], &policy),
+                    root.recursive_polynomial_sign_joined(&[], &policy),
+                ] {
+                    assert_eq!(
+                        sign.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                }
+                assert_eq!(
+                    root.polynomial_vanishes(&[], &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::RootRefinement
+            );
             for (offset, expected) in [
                 (Real::zero(), RealSign::Zero),
                 (tiny.clone(), RealSign::Positive),
@@ -26265,6 +26289,8 @@ fn recursive_polynomial_queries_reuse_a_selected_proper_factor() {
     }
 }
 
+/// An unresolved leading coefficient prevents publishing 1/2 as the root
+/// of a polynomial whose quadratic term may be nonzero.
 #[test]
 fn recursive_ordered_field_isolation_does_not_guess_polynomial_degree() {
     let one = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
@@ -26296,7 +26322,7 @@ fn recursive_ordered_field_isolation_does_not_guess_polynomial_degree() {
         };
         assert!(matches!(
             context.sign(&coefficients[2]),
-            Err(RecursiveQuadraticOrderedFieldError::Uncertain)
+            Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) if !reason.is_resource_failure()
         ));
     }
 }
@@ -26822,6 +26848,24 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
         assert_eq!(warm.data.lower, r!(3 / 4));
         assert_eq!(warm.data.upper, r!(7 / 8));
         assert!(cache.lock().unwrap().interval_system.is_some());
+        let denied = with_budget(WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                root.monotone_authority()
+                    .unwrap()
+                    .prepared_interval_system(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let before = cache.lock().unwrap().interval_system.clone().unwrap();
+        let after = crate::tests::decided(
+            root.monotone_authority()
+                .unwrap()
+                .prepared_interval_system(),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&before, &after));
         let native = decided_ok(root.promoted_bezier_parameter_complete(&policy));
         assert_eq!(
             signed_coefficients_at_parameter(

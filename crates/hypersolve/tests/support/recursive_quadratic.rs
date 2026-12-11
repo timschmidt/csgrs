@@ -58,6 +58,8 @@ pub enum RootAuthority {
     Exact,
     /// Every query stays undecided, as a specialized authority may.
     Undecided,
+    /// Return the storage failure a selected-root computation may encounter.
+    StorageUnavailable,
 }
 
 /// Pass bookkeeping shared by a context and its strict counterpart.
@@ -242,6 +244,11 @@ impl SelectedAlgebraContext for TestContext {
             .set(self.state.root_queries.get() + 1);
         if self.authority == RootAuthority::Undecided {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        }
+        if self.authority == RootAuthority::StorageUnavailable {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
         }
         if !root.has_valid_local_evidence() {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));

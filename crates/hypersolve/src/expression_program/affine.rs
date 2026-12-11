@@ -52,6 +52,7 @@ impl AffineProgram {
     }
     /// Transformed node implementing an original node, before final output scaling.
     /// Repeated references to the selected variable share one affine expression.
+    /// An index outside the original node table returns `None`.
     pub fn transformed_node(&self, source_node: usize) -> Option<usize> {
         self.mapping.get(source_node).copied()
     }
@@ -60,12 +61,13 @@ impl AffineProgram {
 impl ExpressionProgram {
     /// Change a parameter and scale vector outputs through an owned shared DAG.
     ///
-    /// Original source guards remain reachable even for zero output scale. All
+    /// Guards reachable from a source output remain reachable even for zero output scale. All
     /// selected-variable nodes share one affine expression, and all outputs share
     /// its scale constant. No expression tree is reconstructed or simplified.
     /// Work and entry checks cover linear graph construction, source mapping,
     /// validation and publication. Existing scalar payload/ingress and total-heap
-    /// exclusions remain; cancellation is checked at charged stages.
+    /// exclusions remain; cancellation is checked at charged stages. A variable
+    /// missing from the source binding table produces an unbound-variable error.
     pub fn reparameterize(
         &self,
         parameterization: AffineParameterization,

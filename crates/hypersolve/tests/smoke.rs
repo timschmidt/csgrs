@@ -10763,6 +10763,40 @@ fn geometry_domain_builds_exact_distance_and_tangent_residuals() {
     );
 }
 
+/// Against the positive x tangent, the cross row tests y = 0 and the dot
+/// row tests x ≥ 0. Check their independent truth values at the axes and
+/// at a nonparallel acute direction, including the degenerate zero vector.
+#[test]
+fn geometry_domain_tangent_rows_certify_their_individual_residuals() {
+    for ((x, y), parallel, forward) in [
+        ((1, 0), true, true),
+        ((-1, 0), true, false),
+        ((0, 1), false, true),
+        ((1, 1), false, true),
+        ((0, 0), true, true),
+    ] {
+        for (cross, expected) in [(true, parallel), (false, forward)] {
+            let mut problem = Problem::default();
+            let a = SolverPoint2::new(
+                problem.add_variable("ax", real(1)),
+                problem.add_variable("ay", real(0)),
+            );
+            let b = SolverPoint2::new(
+                problem.add_variable("bx", real(x)),
+                problem.add_variable("by", real(y)),
+            );
+            problem.add_constraint(if cross {
+                tangent_parallel_equation("cross", a, b)
+            } else {
+                tangent_same_direction_constraint("dot", a, b)
+            });
+            let result = certify_candidate(&problem.analyze(), &context_from_problem(&problem));
+            assert_eq!(result.all_satisfied(), expected);
+            assert_eq!(result.has_certified_violation(), !expected);
+        }
+    }
+}
+
 /// Represent coincidence at (7, −2) by two independently replayable affine coordinate
 /// equalities.
 #[test]

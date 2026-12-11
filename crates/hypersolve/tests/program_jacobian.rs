@@ -182,6 +182,33 @@ fn original_domain_guards_survive_identically_zero_partials() {
     ));
 }
 
+/// An unused square root of the input remains in the validated definition.
+/// At x = −4 only the selected output x and its derivative 1 are evaluated.
+#[test]
+fn jacobian_preserves_unreachable_nodes_without_activating_their_guards() {
+    let mut definition = compile(&[x(), x().sqrt()], &[SymbolId(0)])
+        .definition()
+        .clone();
+    definition.outputs.truncate(1);
+    let source = ExpressionProgram::from_definition(definition, &mut budget()).unwrap();
+    let jacobian = source.jacobian(&[SymbolId(0)], &mut budget()).unwrap();
+    assert!(
+        jacobian
+            .program()
+            .definition()
+            .nodes
+            .starts_with(&source.definition().nodes)
+    );
+    assert_eq!(jacobian.partial_output(0, 0), Some(1));
+    assert_eq!(
+        jacobian
+            .program()
+            .eval_real(&[(-4).into()], &mut budget())
+            .unwrap(),
+        [Real::from(-4), Real::one()]
+    );
+}
+
 /// Check graph size and exact values for repeated squaring and 20,000 negations on a 128 KiB worker stack.
 #[test]
 fn shared_source_graphs_expand_linearly_and_deep_graphs_use_a_small_stack() {

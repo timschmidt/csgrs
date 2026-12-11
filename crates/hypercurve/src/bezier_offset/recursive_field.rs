@@ -2,6 +2,51 @@
 
 use super::*;
 
+/// Consume an optional gcd or selected-root sign proof. A geometric decline
+/// permits the next proof. A resource refusal retains its cause, including
+/// when the ordered-field authority reported it without a shared work charge.
+fn optional_ordered_field_proof<T>(
+    proof: Result<Option<T>, RecursiveQuadraticOrderedFieldError<CurveError>>,
+) -> CurveResult<Classification<Option<T>>> {
+    match proof {
+        Ok(result) => Ok(crate::policy::decided_after_work(result)),
+        Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) => Ok(
+            crate::policy::optional_specialization(Classification::Uncertain(reason)),
+        ),
+        Err(RecursiveQuadraticOrderedFieldError::Context(error)) => Err(error),
+    }
+}
+
+/// A storage refusal from an ordered-field callback can arrive with no work
+/// meter installed. Only an ordinary undecided coefficient permits fallback.
+#[cfg(test)]
+#[test]
+fn recursive_polynomial_optional_proofs_preserve_the_reported_reason() {
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        assert_eq!(
+            optional_ordered_field_proof::<bool>(Err(
+                RecursiveQuadraticOrderedFieldError::Uncertain(reason)
+            ))
+            .unwrap(),
+            Classification::Uncertain(reason)
+        );
+    }
+    assert_eq!(
+        optional_ordered_field_proof::<bool>(Err(RecursiveQuadraticOrderedFieldError::Uncertain(
+            UncertaintyReason::RealSign
+        )))
+        .unwrap(),
+        Classification::Decided(None)
+    );
+    assert_eq!(
+        optional_ordered_field_proof(Ok(Some(false))).unwrap(),
+        Classification::Decided(Some(false))
+    );
+}
+
 impl BezierRecursiveCircleFrame2 {
     /// Imports a center and radial anchor together, retaining their shared
     /// source roots and positive generators before publishing the frame.
@@ -790,24 +835,26 @@ impl BezierRecursiveMonotoneParameter2 {
         &self,
         coefficients: &[Real],
         policy: &CurveContext,
-    ) -> CurveResult<Option<bool>> {
+    ) -> CurveResult<Classification<Option<bool>>> {
         let Some(degree) = coefficients
             .iter()
             .rposition(|coefficient| coefficient.zero_status() != ZeroKnowledge::Zero)
         else {
-            return Ok(Some(true));
+            return Ok(crate::policy::decided_after_work(Some(true)));
         };
         let coefficients = &coefficients[..=degree];
         if let Some(source) = self.exact_source_value() {
             let mapped = self.map_value(source)?;
-            return Ok(real_sign(
-                &Real::eval_poly(coefficients, &mapped),
-                &policy.strict_counterpart(),
-            )
-            .map(|sign| sign == RealSign::Zero));
+            return Ok(crate::policy::decided_after_work(
+                real_sign(
+                    &Real::eval_poly(coefficients, &mapped),
+                    &policy.strict_counterpart(),
+                )
+                .map(|sign| sign == RealSign::Zero),
+            ));
         }
         let Some(defining) = self.system.incidence_polynomial() else {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         };
         let interval = RealInterval {
             lower: self.source_lower.clone(),
@@ -830,7 +877,7 @@ impl BezierRecursiveMonotoneParameter2 {
                     )
                 });
             if !conjugate_is_separated {
-                return Ok(None);
+                return Ok(crate::policy::decided_after_work(None));
             }
         }
         // Q(t) = d(t)^n P(n(t)/d(t)) for the projective map n/d.
@@ -851,13 +898,13 @@ impl BezierRecursiveMonotoneParameter2 {
             composed = polynomial_add(&composed, &term);
         }
         let Some(query) = recursive_quadratic_real_polynomial(&self.system.field, &composed) else {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         };
         let mut context = RecursiveQuadraticOrderedFieldContext {
             field: self.system.field.clone(),
             policy: *policy,
         };
-        match hypersolve::ordered_field_vanishes_at_selected_root(
+        optional_ordered_field_proof(hypersolve::ordered_field_vanishes_at_selected_root(
             defining,
             &query,
             &hypersolve::IsolatedRootInterval {
@@ -867,11 +914,7 @@ impl BezierRecursiveMonotoneParameter2 {
                 distinct_root_count: 1,
             },
             &mut context,
-        ) {
-            Ok(vanishes) => Ok(vanishes),
-            Err(RecursiveQuadraticOrderedFieldError::Uncertain) => Ok(None),
-            Err(RecursiveQuadraticOrderedFieldError::Context(error)) => Err(error),
-        }
+        ))
     }
 
     /// Borrow the source point after bisection collapsed both bracket ends
@@ -931,6 +974,7 @@ impl BezierRecursiveMonotoneParameter2 {
         /// Binary precision exponent used for enclosing coefficients over that box.
         const COEFFICIENT_PRECISION: i32 = -1920;
 
+        decided!(crate::policy::decided_after_work(()));
         {
             let mut cache = self
                 .refinement_cache
@@ -973,6 +1017,7 @@ impl BezierRecursiveMonotoneParameter2 {
     /// any coefficient work. A certified midpoint zero collapses the bracket.
     /// An interrupted preparation or unresolved incidence leaves it untouched.
     pub(super) fn refine_once(&mut self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if self.exact_source_value().is_some() {
             return Ok(Classification::Decided(()));
         }
@@ -1670,18 +1715,18 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         parameter: &BezierRecursiveProjectiveParameter2,
         coefficients: &[RecursiveQuadraticValue],
         policy: &CurveContext,
-    ) -> CurveResult<Option<bool>> {
+    ) -> CurveResult<Classification<Option<bool>>> {
         if coefficients
             .iter()
             .any(|coefficient| !self.field.same_field(&coefficient.field()))
         {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         }
         let mut context = RecursiveQuadraticOrderedFieldContext {
             field: self.field.clone(),
             policy: *policy,
         };
-        match hypersolve::ordered_field_vanishes_at_selected_root(
+        optional_ordered_field_proof(hypersolve::ordered_field_vanishes_at_selected_root(
             &self.coefficients,
             coefficients,
             &hypersolve::IsolatedRootInterval {
@@ -1691,11 +1736,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                 distinct_root_count: 1,
             },
             &mut context,
-        ) {
-            Ok(vanishes) => Ok(vanishes),
-            Err(RecursiveQuadraticOrderedFieldError::Uncertain) => Ok(None),
-            Err(RecursiveQuadraticOrderedFieldError::Context(error)) => Err(error),
-        }
+        ))
     }
 
     /// Sign an ascending coefficient polynomial at this selected root in its owning field.
@@ -1709,6 +1750,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         coefficients: &[RecursiveQuadraticValue],
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if coefficients.is_empty() {
             return Ok(Classification::Decided(RealSign::Zero));
         }
@@ -1759,6 +1801,9 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                     self.refined_parameter(&refined, steps, policy)
                 })? {
                     Classification::Decided(refined) => refined,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => break,
                 };
                 if let Some(sign) = recursive_quadratic_polynomial_interval(
@@ -1807,7 +1852,10 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                         "a retained polynomial root lost its defining relation".into(),
                     ));
                 }
-                Err(RecursiveQuadraticOrderedFieldError::Uncertain) => None,
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) => decided!(
+                    crate::policy::optional_specialization(Classification::Uncertain(reason)),
+                    Ok
+                ),
                 Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
             }
         } else {
@@ -1856,23 +1904,22 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                 let base = self.field.base_and_extension_path().0;
                 for source in &base.sources {
                     let sign = policy.bounded_exact_predicate_pass(
-                        || -> CurveResult<Option<RealSign>> {
+                        || -> CurveResult<Classification<Option<RealSign>>> {
                             let Some((root, std::cmp::Ordering::Equal)) =
                                 parameter.coefficient_root_order(source, policy)?
                             else {
-                                return Ok(None);
+                                return Ok(crate::policy::decided_after_work(None));
                             };
                             let Some(value) = self.value_at_field_element(coefficients, &root)
                             else {
-                                return Ok(None);
+                                return Ok(crate::policy::decided_after_work(None));
                             };
-                            Ok(match value.sign(&policy.strict_counterpart())? {
-                                Classification::Decided(sign) => Some(sign),
-                                Classification::Uncertain(_) => None,
-                            })
+                            Ok(crate::policy::optional_predicate(
+                                value.sign(&policy.strict_counterpart())?,
+                            ))
                         },
                     )?;
-                    if let Some(sign) = sign {
+                    if let Some(sign) = decided!(sign, Ok) {
                         return Ok(Classification::Decided(sign));
                     }
                 }
@@ -1886,7 +1933,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                     field: self.field.clone(),
                     policy: *policy,
                 };
-                match policy.bounded_exact_predicate_pass(|| {
+                let proof = policy.bounded_exact_predicate_pass(|| {
                     hypersolve::ordered_field_sign_at_selected_root(
                         &self.coefficients,
                         coefficients,
@@ -1901,22 +1948,19 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                         },
                         &mut context,
                     )
-                }) {
-                    Ok(Some(sign)) => {
-                        #[cfg(feature = "dispatch-trace")]
-                        hyperreal::dispatch_trace::record(
-                            "hypercurve",
-                            "recursive-polynomial-sign",
-                            "retained-field-singleton-query",
-                        );
-                        return Ok(Classification::Decided(match sign {
-                            std::cmp::Ordering::Less => RealSign::Negative,
-                            std::cmp::Ordering::Equal => RealSign::Zero,
-                            std::cmp::Ordering::Greater => RealSign::Positive,
-                        }));
-                    }
-                    Ok(None) | Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {}
-                    Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
+                });
+                if let Some(sign) = decided!(optional_ordered_field_proof(proof)?, Ok) {
+                    #[cfg(feature = "dispatch-trace")]
+                    hyperreal::dispatch_trace::record(
+                        "hypercurve",
+                        "recursive-polynomial-sign",
+                        "retained-field-singleton-query",
+                    );
+                    return Ok(Classification::Decided(match sign {
+                        std::cmp::Ordering::Less => RealSign::Negative,
+                        std::cmp::Ordering::Equal => RealSign::Zero,
+                        std::cmp::Ordering::Greater => RealSign::Positive,
+                    }));
                 }
             }
         }
@@ -2366,8 +2410,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             ) {
                 Ok(quotient) => Cow::Owned(quotient),
                 Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
-                Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {
-                    return Ok(classification_after_work(Classification::Decided(None)));
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) => {
+                    return Ok(crate::policy::optional_specialization(
+                        Classification::Uncertain(reason),
+                    ));
                 }
             };
             owned_roots.push(parameter);
@@ -3193,10 +3239,8 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
             ) {
                 Ok(coefficients) => coefficients,
                 Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
-                Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {
-                    return Ok(classification_after_work(Classification::Uncertain(
-                        UncertaintyReason::Predicate,
-                    )));
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) => {
+                    return Ok(classification_after_work(Classification::Uncertain(reason)));
                 }
             };
         }
@@ -3929,6 +3973,7 @@ impl BezierRecursiveProjectiveParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         self.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         let Some(degree) = coefficients
             .iter()
             .rposition(|coefficient| coefficient.zero_status() != ZeroKnowledge::Zero)
@@ -3959,18 +4004,19 @@ impl BezierRecursiveProjectiveParameter2 {
         &self,
         coefficients: &[Real],
         policy: &CurveContext,
-    ) -> CurveResult<Option<bool>> {
+    ) -> CurveResult<Classification<Option<bool>>> {
         self.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(authority) = self.monotone_authority() {
             return authority.polynomial_vanishes(coefficients, policy);
         }
         let Some(authority) = self.polynomial_authority() else {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         };
         let Some(coefficients) =
             recursive_quadratic_real_polynomial(&authority.field, coefficients)
         else {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         };
         authority.polynomial_vanishes_at_parameter(self, &coefficients, policy)
     }
@@ -3985,6 +4031,7 @@ impl BezierRecursiveProjectiveParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         self.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         let Some(degree) = coefficients
             .iter()
             .rposition(|coefficient| !coefficient.is_structurally_zero())
@@ -4030,6 +4077,7 @@ impl BezierRecursiveProjectiveParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         self.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         let Some(authority) = self.polynomial_authority() else {
             let local = self.recursive_polynomial_sign(coefficients, policy)?;
             if !matches!(
@@ -5030,16 +5078,26 @@ impl BezierRecursiveProjectiveParameter2 {
                 // A common divisor of the two defining relations decides
                 // equality without the Sturm-Tarski sign chain of their
                 // product, whose field coefficients grow at each remainder.
-                is_other_root = match policy.bounded_exact_predicate_pass(|| {
-                    selected.polynomial_vanishes(selection.polynomial().coefficients(), policy)
-                })? {
+                is_other_root = match decided!(
+                    policy.bounded_exact_predicate_pass(|| {
+                        selected.polynomial_vanishes(selection.polynomial().coefficients(), policy)
+                    })?,
+                    Ok
+                ) {
                     Some(vanishes) => vanishes,
-                    None => matches!(
-                        policy.bounded_exact_predicate_pass(|| {
-                            selected.polynomial_sign(selection.polynomial().coefficients(), policy)
-                        })?,
-                        Classification::Decided(RealSign::Zero),
-                    ),
+                    None => {
+                        decided!(
+                            crate::policy::optional_predicate(
+                                policy.bounded_exact_predicate_pass(|| {
+                                    selected.polynomial_sign(
+                                        selection.polynomial().coefficients(),
+                                        policy,
+                                    )
+                                })?
+                            ),
+                            Ok
+                        ) == Some(RealSign::Zero)
+                    }
                 };
             }
             if is_other_root

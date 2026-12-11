@@ -345,6 +345,18 @@ fn hidden_base_zeros_with_used_source_axes_retain_exact_sign_fallback() {
     assert!(!zero.is_structurally_zero());
     assert!(zero.exact_real_value_with_retained_witnesses().is_none());
     assert!(zero.real_witness().get().is_none());
+    let mut blocked = RecursiveQuadraticOrderedFieldContext {
+        field: field.clone(),
+        policy: TestContext::approximate().with_authority(RootAuthority::StorageUnavailable),
+    };
+    assert!(matches!(
+        hypersolve::OrderedFieldPolynomialContext::sign(&mut blocked, &zero),
+        Err(RecursiveQuadraticOrderedFieldError::Uncertain(
+            UncertaintyReason::StorageUnavailable
+        ))
+    ));
+    assert!(blocked.policy.root_queries() > 0);
+    assert_eq!(blocked.policy.approximations(), 0);
     let policy = TestContext::strict();
     assert_sign(zero.sign(&policy), RealSign::Zero);
     assert_sign(

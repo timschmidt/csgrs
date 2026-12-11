@@ -2084,8 +2084,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                 ) {
                     Ok(quotient) => quotient,
                     Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
-                    Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                    Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) => {
+                        return Ok(Classification::Uncertain(reason));
                     }
                 };
                 let numerator = quotient[0].scale(&Real::from(-1_i8)).ok_or_else(|| {

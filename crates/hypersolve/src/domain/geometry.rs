@@ -1,12 +1,9 @@
 //! Exact geometry residual builders for domain crates.
 //!
-//! These helpers are intentionally small expression constructors, not a
-//! geometry kernel. Domain crates such as `hyperpath` should continue to ask
-//! `hyperlimit` for topological predicates, while `hypersolve` receives only
-//! continuous residuals that a numerical proposal engine may adjust and exact
-//! replay may certify. This follows the exact-geometric-computation model: proposed numeric values are separate from certified geometric
-//! decisions. The tangent residuals also mirror the vector cross/dot tests used
-//! by exact curve arrangement kernels such as CGAL's arrangement traits.
+//! These functions build symbolic rows over coordinate variables. A numerical
+//! backend can propose values for those variables and the solver can replay
+//! each row exactly. Domain callers supply geometric preconditions such as
+//! nonzero tangent vectors at a regular join.
 
 use hyperreal::Real;
 
@@ -51,7 +48,7 @@ impl From<VariableId> for crate::symbolic::SymbolId {
     }
 }
 
-/// Build a named equality constraint.
+/// Build an active equality row with the given name, residual and unit weight.
 pub fn named_equation(name: impl Into<String>, residual: Expr) -> Constraint {
     Constraint::equality(name, residual)
 }
@@ -68,7 +65,8 @@ pub fn squared_distance_expr(first: Point2, second: Point2) -> Expr {
     dx.clone() * dx + dy.clone() * dy
 }
 
-/// Build `|first - second|^2 - target_squared = 0`.
+/// Build `|first - second|^2 - target_squared = 0`. Pass the squared
+/// distance directly. A negative target gives an unsatisfiable real equality.
 pub fn squared_distance_equation(
     name: impl Into<String>,
     first: Point2,
@@ -117,9 +115,9 @@ pub fn tangent_dot_expr(first: Point2, second: Point2) -> Expr {
 
 /// Build a parallel-tangent equality using the exact cross product.
 ///
-/// This is the residual form of the G1 tangent predicate: a candidate tangent
-/// may be produced by a smoother or fillet solver, but exact replay must prove
-/// the cross product is zero before the candidate is trusted.
+/// A zero residual allows parallel or antiparallel vectors and also holds
+/// when either vector vanishes. For an oriented regular join, the caller
+/// must establish nonzero tangents and check their direction.
 pub fn tangent_parallel_equation(
     name: impl Into<String>,
     candidate: Point2,
@@ -130,9 +128,10 @@ pub fn tangent_parallel_equation(
 
 /// Build a same-direction tangent inequality using the exact dot product.
 ///
-/// The residual is `candidate · target >= 0`, rejecting reversed tangents
-/// without normalizing either vector. Degenerate zero tangents should still be
-/// handled by the domain predicate layer.
+/// The active, unit-weight row accepts a nonnegative dot product, including
+/// perpendicular vectors and a zero tangent. Paired with
+/// [`tangent_parallel_equation`] on two nonzero vectors, it selects the
+/// parallel orientation. Neither row normalizes its inputs.
 pub fn tangent_same_direction_constraint(
     name: impl Into<String>,
     candidate: Point2,

@@ -12422,8 +12422,8 @@ impl BezierParallelPointQuery2<'_> {
         ) {
             Ok(common) => common,
             Err(RecursiveQuadraticOrderedFieldError::Context(error)) => return Err(error),
-            Err(RecursiveQuadraticOrderedFieldError::Uncertain) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+            Err(RecursiveQuadraticOrderedFieldError::Uncertain(reason)) => {
+                return Ok(Classification::Uncertain(reason));
             }
         };
         if common.is_empty() {

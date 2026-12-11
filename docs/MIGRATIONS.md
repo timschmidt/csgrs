@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Recursive ordered-field coefficient signs (2026-12-11)
+
+Match `RecursiveQuadraticOrderedFieldError::Uncertain(reason)` to read the
+coefficient sign's original `UncertaintyReason`. Previously this variant
+had no payload. A caller with another exact proof can try it after an
+ordinary predicate decline. When `reason.is_resource_failure()` is true,
+propagate the refusal before publishing a root, sign or degree.
+
 ## Replaying contour splits (2026-12-10)
 
 Keep the `ContourIntersectionSet` when passing native crossings to a split.
