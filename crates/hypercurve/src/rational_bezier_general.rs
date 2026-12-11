@@ -113,8 +113,11 @@ struct RationalBezierLineageRoot {
 /// points. The zero vector is also a valid polynomial coefficient control.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HomogeneousControl2 {
+    /// Bernstein coefficient of the horizontal numerator.
     pub(crate) x: Real,
+    /// Bernstein coefficient of the vertical numerator.
     pub(crate) y: Real,
+    /// Matching denominator coefficient, which may be zero even on a pole-free span.
     pub(crate) weight: Real,
 }
 
@@ -153,10 +156,15 @@ pub(crate) enum RationalBezierPointIncidence2 {
 /// One exactly replayed parameter pair shared by two rational Bezier images.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RationalBezierIntersectionContact2 {
+    /// Selected preimage on the first operand, exchanged with the second on operand swap.
     first_parameter: BezierParameter2,
+    /// Selected preimage on the second operand at the same geometric point.
     second_parameter: BezierParameter2,
+    /// Shared image of the replayed preimages, preserved when exchanging operands.
     point: CurvePoint2,
+    /// True when simple-root or nonzero tangent-determinant evidence proves a crossing.
     certified_transverse: bool,
+    /// Optional sign of the ordered tangent determinant, negated on operand swap.
     tangent_cross_sign: Option<RealSign>,
 }
 
@@ -745,12 +753,12 @@ impl RationalBezierIntersectionContact2 {
         &self.second_parameter
     }
 
-    /// Returns retained affine point evidence from the first curve replay.
+    /// Returns the common point retained by contact replay in either operand order.
     pub const fn point(&self) -> &CurvePoint2 {
         &self.point
     }
 
-    /// Returns whether retained simple-root evidence certifies a transverse contact.
+    /// Reports a proved transverse contact. A missing proof leaves this flag false.
     pub const fn is_certified_transverse(&self) -> bool {
         self.certified_transverse
     }
@@ -6401,12 +6409,39 @@ fn exact_homogeneous_degree_reduction_once(
 }
 
 impl HomogeneousControl2 {
+    /// Order and sign of the first displacement transverse to a reference vector at
+    /// this finite endpoint. Supply all following Bernstein controls in traversal
+    /// order. The denominator W₀W(t) is locally positive. The first nonzero
+    /// transverse Bernstein coefficient therefore also gives the leading power.
+    /// For a nonzero reference vector, all-zero coefficients prove containment
+    /// in its line through the endpoint. A zero reference yields no transverse term.
+    pub(crate) fn endpoint_displacement_order<'a>(
+        &self,
+        (rx, ry): (&Real, &Real),
+        following: impl Iterator<Item = &'a Self>,
+        policy: &CurveContext,
+    ) -> Classification<Option<(usize, RealSign)>> {
+        for (index, next) in following.enumerate() {
+            let tx = self.weight() * next.x() - next.weight() * self.x();
+            let ty = self.weight() * next.y() - next.weight() * self.y();
+            let sign = decided!(crate::classify::classified_real_sign(
+                &(rx * ty - ry * tx),
+                policy
+            ));
+            if sign != RealSign::Zero {
+                return Classification::Decided(Some((index + 1, sign)));
+            }
+        }
+        Classification::Decided(None)
+    }
+
     /// Retains one exact homogeneous coefficient control.
     pub const fn new(x: Real, y: Real, weight: Real) -> Self {
         Self { x, y, weight }
     }
 
-    /// Weights a finite affine authoring control.
+    /// Multiply both affine coordinates by the supplied weight. A zero weight
+    /// therefore gives three zero coefficients.
     pub fn from_affine(point: &Point2, weight: Real) -> Self {
         Self {
             x: point.x() * &weight,
@@ -6430,6 +6465,7 @@ impl HomogeneousControl2 {
         &self.weight
     }
 
+    /// Multiply all three coefficients by one scalar for a weighted sum.
     pub(crate) fn scaled(&self, scale: &Real) -> Self {
         Self {
             x: &self.x * scale,
@@ -6438,12 +6474,15 @@ impl HomogeneousControl2 {
         }
     }
 
+    /// Accumulate another control’s scaled contribution in all three polynomials.
     fn add_scaled(&mut self, other: &Self, scale: &Real) {
         self.x = &self.x + &other.x * scale;
         self.y = &self.y + &other.y * scale;
         self.weight = &self.weight + &other.weight * scale;
     }
 
+    /// Average adjacent controls in a subdivision whose caller has decided that
+    /// the parameter and its complement both equal the supplied half.
     fn midpoint(&self, other: &Self, half: &Real) -> Self {
         Self {
             x: Real::dot2_refs([&self.x, &other.x], [half, half]),
@@ -6452,11 +6491,14 @@ impl HomogeneousControl2 {
         }
     }
 
+    /// Evaluate the affine combination at the supplied parameter. Values outside
+    /// the unit interval extrapolate in homogeneous coordinates.
     pub(crate) fn lerp(&self, other: &Self, parameter: &Real) -> Self {
         let one_minus = Real::one() - parameter;
         self.lerp_with_complement(other, parameter, &one_minus)
     }
 
+    /// Evaluate a subdivision step with the caller’s shared parameter and complement.
     fn lerp_with_complement(
         &self,
         other: &Self,
@@ -6474,6 +6516,9 @@ impl HomogeneousControl2 {
     }
 }
 
+/// Split a nonempty Bernstein net by de Casteljau interpolation. Collect the
+/// two outer edges of the triangle in increasing local parameter order. This
+/// works in homogeneous space, including zero weights and extrapolated cuts.
 fn split_homogeneous_controls(
     source: &[HomogeneousControl2],
     parameter: &Real,
@@ -6499,6 +6544,10 @@ fn split_homogeneous_controls(
     (left, right)
 }
 
+/// Restrict a nonempty net to an ordered finite affine range already checked
+/// for poles by the caller. A singleton repeats its evaluated control. For a
+/// nondegenerate range, split twice, choosing the chart using the supplied
+/// start-at-one decision to keep the parameter divisions defined.
 fn affine_homogeneous_subcurve_controls(
     source: &[HomogeneousControl2],
     start: &Real,
@@ -6526,6 +6575,9 @@ fn affine_homogeneous_subcurve_controls(
     Ok(range)
 }
 
+/// Strictly classify control weights for the affine hull bound. Return the
+/// shared nonzero sign, None for empty, zero or mixed weights, or uncertainty
+/// at the first sign the predicate cannot decide.
 fn homogeneous_controls_common_weight_sign(
     controls: &[HomogeneousControl2],
 ) -> Classification<Option<RealSign>> {
@@ -6544,6 +6596,9 @@ fn homogeneous_controls_common_weight_sign(
     Classification::Decided(common)
 }
 
+/// Raise a positive-degree Bernstein net by one degree with both endpoints
+/// preserved. The interior blends use exact rational index ratios. Propagate
+/// index conversion or arithmetic failure before returning the elevated net.
 fn elevate_homogeneous_controls_once(
     source: &[HomogeneousControl2],
 ) -> CurveResult<Vec<HomogeneousControl2>> {

@@ -11,29 +11,41 @@ use hypercurve::{
     BooleanOp, BulgeVertex2, Contour2, CurveRegion2, Point2, PredicatePolicy, Real,
     RegionPointLocation,
 };
+use support::IntoCertified;
 
+/// Cartesian point used to author the polygon vertices and membership probes.
 type HPoint = Point2;
+/// Exact scalar holding the binary value of a finite fixture coordinate.
 type HReal = Real;
+/// Closed native loop used as a material or hole boundary.
 type HContour = Contour2;
+/// Filled operand or regularized Boolean result classified by the probes.
 type HRegion = CurveRegion2;
+/// Axis-aligned bounds in the order (minimum x, minimum y, maximum x, maximum y).
 type Rect = (f64, f64, f64, f64);
 
+/// Convert a finite binary64 fixture literal to its exact value, rejecting nonfinite data.
 fn s(value: f64) -> HReal {
     HReal::try_from(value).unwrap()
 }
 
+/// Pair two independently converted fixture coordinates for a vertex or probe.
 fn p(x: f64, y: f64) -> HPoint {
     HPoint::new(s(x), s(y))
 }
 
+/// Attach zero bulge so the outgoing edge to the next vertex is straight.
 fn vertex(x: f64, y: f64) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(0.0))
 }
 
+/// Require strict predicate decisions for construction, Boolean operations and queries.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Walk the four corners counterclockwise from the lower left and close the contour.
+/// Each fixture supplies strictly increasing bounds in both axes.
 fn rectangle((xmin, ymin, xmax, ymax): Rect) -> HContour {
     Contour2::from_bulge_vertices(&[
         vertex(xmin, ymin),
@@ -44,6 +56,8 @@ fn rectangle((xmin, ymin, xmax, ymax): Rect) -> HContour {
     .unwrap()
 }
 
+/// Pass the two lists of closed loops to the native region constructor in their
+/// specified material and hole roles, requiring a certified result.
 fn region(materials: &[Rect], holes: &[Rect]) -> HRegion {
     crate::support::under(&policy(), || {
         CurveRegion2::try_from_native_contours(
@@ -52,13 +66,15 @@ fn region(materials: &[Rect], holes: &[Rect]) -> HRegion {
         )
     })
     .unwrap()
-    .into_value()
+    .into_certified()
 }
 
+/// Classify an off-boundary probe under strict policy. Boundary and failed
+/// classifications indicate a misplaced fixture sample or a regression.
 fn inside(region: &HRegion, x: f64, y: f64) -> bool {
     match crate::support::under(&policy(), || region.classify_point(&p(x, y).into()))
         .unwrap()
-        .into_value()
+        .into_certified()
     {
         RegionPointLocation::Inside => true,
         RegionPointLocation::Outside => false,
@@ -66,6 +82,7 @@ fn inside(region: &HRegion, x: f64, y: f64) -> bool {
     }
 }
 
+/// Apply the requested set operation to the two operand membership bits.
 fn expected_boolean(in_a: bool, in_b: bool, op: BooleanOp) -> bool {
     match op {
         BooleanOp::Union => in_a || in_b,
@@ -75,6 +92,9 @@ fn expected_boolean(in_a: bool, in_b: bool, op: BooleanOp) -> bool {
     }
 }
 
+/// Require the expected numbers of native material and hole loops, then check
+/// off-boundary result membership against the truth table on the operands.
+/// Return the certified region produced by the Boolean operation.
 fn assert_boolean_samples(
     first: &HRegion,
     second: &HRegion,
@@ -85,11 +105,11 @@ fn assert_boolean_samples(
 ) -> HRegion {
     let result = crate::support::under(&policy(), || first.boolean_region(second, op))
         .unwrap()
-        .into_value();
+        .into_certified();
 
     let Some(native) = crate::support::under(&policy(), || result.native_contours_fast_path())
         .unwrap()
-        .value
+        .into_certified()
     else {
         panic!("expected native line topology for PR #59 {op:?}");
     };
@@ -115,6 +135,8 @@ fn assert_boolean_samples(
 
     result
 }
+/// Disjoint operands give three union and XOR islands, an empty intersection
+/// and both original islands in the difference.
 #[test]
 fn pr59_multi_island_disjoint_identities() {
     let first = region(&[(0.0, 0.0, 10.0, 10.0), (20.0, 0.0, 30.0, 10.0)], &[]);
@@ -127,6 +149,8 @@ fn pr59_multi_island_disjoint_identities() {
     assert_boolean_samples(&first, &second, BooleanOp::Xor, 3, 0, &samples);
 }
 
+/// A strip across two separated rectangles joins them in the union and
+/// leaves two components in both the intersection and island-minus-strip.
 #[test]
 fn pr59_bridge_overlaps_two_islands() {
     let islands = region(&[(0.0, 0.0, 10.0, 10.0), (20.0, 0.0, 30.0, 10.0)], &[]);
@@ -146,6 +170,8 @@ fn pr59_bridge_overlaps_two_islands() {
     assert_boolean_samples(&islands, &bridge, BooleanOp::Difference, 2, 0, &samples);
 }
 
+/// A bridge covering the middle island connects all three in the union.
+/// The XOR encloses a hole where the bridge covered that middle island.
 #[test]
 fn pr59_chain_bridge_merges_three_islands() {
     let islands = region(
@@ -174,6 +200,8 @@ fn pr59_chain_bridge_merges_three_islands() {
     assert_boolean_samples(&islands, &bridge, BooleanOp::Xor, 3, 1, &samples);
 }
 
+/// Removing an interior rectangle outside the existing hole adds one hole.
+/// Intersection recovers the cutter and XOR has the topology of the difference.
 #[test]
 fn pr59_ring_difference_adds_second_hole() {
     let ring = region(&[(0.0, 0.0, 10.0, 10.0)], &[(3.0, 3.0, 7.0, 7.0)]);
@@ -185,6 +213,8 @@ fn pr59_ring_difference_adds_second_hole() {
     assert_boolean_samples(&ring, &cutter, BooleanOp::Xor, 1, 2, &samples);
 }
 
+/// Keep the narrow gap between a hole and a slightly smaller rectangle.
+/// Probe the island, the gap, the surrounding material and the exterior.
 #[test]
 fn pr59_near_coincident_island_in_hole_is_not_cancelled() {
     let moat = 1e-4;
@@ -204,6 +234,8 @@ fn pr59_near_coincident_island_in_hole_is_not_cancelled() {
     assert_boolean_samples(&donut, &island, BooleanOp::Xor, 2, 1, &samples);
 }
 
+/// At a billion-unit translation, check a rectangle crossing both outer and
+/// hole edges, including the three material components of the XOR.
 #[test]
 fn pr59_large_coordinate_hole_overlap_keeps_membership() {
     let base = 1_000_000_000.0;
@@ -230,6 +262,8 @@ fn pr59_large_coordinate_hole_overlap_keeps_membership() {
     assert_boolean_samples(&first, &second, BooleanOp::Xor, 3, 0, &samples);
 }
 
+/// Add a separate rectangle entirely inside the second nested hole. The
+/// union and XOR gain one material component and the intersection is empty.
 #[test]
 fn pr59_deep_island_lake_nesting_survives_all_ops() {
     let nested = region(

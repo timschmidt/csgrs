@@ -50016,6 +50016,80 @@ reviewed test sources, including the generated open-chain property.
 The index contains 3,145 Rust paths, of which 1,389 still lack an exact ledger
 reference.
 
+### Shared outgoing tangents and the PR 59 closed-region fixtures
+
+Reviewed the arrangement comparison in
+`crates/hypercurve/src/bezier_arrangement/contact_order.rs` and its graph
+regressions in `crates/hypercurve/src/bezier_arrangement/contact_order_tests.rs`.
+On revision `36f97b28e`, the forward-ray traversal returned
+`Uncertain(Boundary)` for the branches (12t, −t²) and (12t, −t³) at zero.
+At the same positive x the latter lies closer to the tangent. A zero normal
+acceleration also occurs on a straight edge, whose position at the angular
+cut differs from a branch bending below it.
+
+The arrangement orders distinct outgoing directions first. Within a shared
+direction it now compares the first nonzero normal departures relative to the
+incoming ray. A forward or backward cut can put the two germs in different
+angular halves. Filled-left traversal reverses the order within each half.
+For a regular rational span N/W and its finite start P, the displacement
+normal to the tangent has numerator of degree at most the carrier degree.
+Vanishing to that degree proves containment in the tangent line. A
+materialized higher-degree span can obtain its first transverse power from
+the first nonzero homogeneous Bernstein coefficient. At retained scalar
+and algebraic cuts the traversal uses the source parameter, including the
+odd-derivative sign change on reversal. Common-side contact of equal
+order uses the existing normalized comparisons through order three.
+Higher equal-order ties and unavailable derivative evidence can still
+leave the boundary unresolved.
+
+Reviewed the homogeneous control fields, arithmetic, subdivision, affine
+restriction, common-weight hull test and degree-elevation loop in
+`crates/hypercurve/src/rational_bezier_general.rs`. Subdivision and elevation
+operate on the numerator and denominator coefficients together. The affine
+restriction caller checks increasing parameter order and excludes poles before
+selecting either local split chart. The finite-endpoint displacement predicate
+also supplies the existing sign-only chart orientation in
+`crates/hypercurve/src/arc_bezier.rs`. Reviewed the isolated rational contact
+record as well. Operand exchange swaps preimages and negates the signed
+tangent determinant while retaining the common point. Either simple-root
+evidence or a nonzero determinant can establish transversality.
+
+Reviewed the historical evidence in
+`crates/hypercurve/benchmarks/checkpoints/2026-09-06-angular-query-kernel.json`.
+Recomputed all 100 process and lane summaries from 88 invocations and 856
+lane observations, all 22 recorded timing ranges, six instruction deltas,
+three Heaptrack workload deltas and all native and WASM size deltas. The
+manifest lists 440 distinct artifact paths with byte counts and SHA-256
+digests. The files themselves were outside this checkout. Those measurements
+describe the recorded revisions.
+
+Reviewed all aliases, builders, queries, assertions and seven fixtures in
+`crates/hypercurve/tests/hypercurve_pr59_shape_regressions.rs`. The
+rectangle inputs retain the binary values of finite f64 coordinates.
+The fixtures check native material and hole counts, including a narrow
+moat, two levels of nested holes and a rectangle translated by a billion.
+They compare result membership at off-boundary probes with the Boolean
+truth table applied to the two classified operands. Each region build,
+Boolean, native contour extraction and membership probe now asserts its
+strict certainty receipt. These fixtures supply partial topology and
+membership witnesses for straight-edged regions.
+
+The seven monomial branches exercised 504 traversal choices across two
+policies. The quintic midpoint fixture also checked forward and reversed
+traversal at both scalar and selected cuts. All 133 selected arrangement,
+tangent and Boolean successor tests passed, as did 60 dispatch-traced tests,
+40 public Boolean and tangent-relation tests, the seven PR 59 fixtures
+and the 15 contact, homogeneous split, affine restriction and circle-chart
+checks. Three focused rational replay and self-contact regressions passed.
+Workspace formatting, focused warning-denied Clippy and all 18
+documentation tooling checks passed. Warning-denied private library HTML
+and JSON built with dispatch tracing. All 14 named items in the new
+comparison module had attached prose, along with all eight inspected rational
+control and contact fields and all eight selected helpers. Compiler expansion
+preserved descriptions on all four contact-order helpers and tests and all
+21 authored PR 59 aliases, helpers and tests. The index contains 3,147
+Rust paths, of which 1,388 still lack an exact ledger reference.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
@@ -50035,16 +50109,10 @@ the batch's refined root to the returned value.
 Trace endpoint comparisons that have a shared source selection but lack
 independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
-transverse-crossing filter and arrangement status conversion. Native and
-represented second-order comparisons both return a tie when exactly one
-side witness vanishes. Check continuation against (x, 0) and (x, −x³)
-paired with (x, x²) at the positive x-axis cut. At small positive x the
-straight ray precedes the parabola, while the negative cubic follows it.
-The scalar-cut jet fix supplies local derivatives for this comparison. A
-zero normal acceleration alone cannot distinguish those examples. A zero
-normal jerk also occurs on (x, −x⁴), so a straight-ray conclusion needs
-source evidence. Check departures relative to the incoming ray and both
-half-turn boundaries in the filled-left traversal convention.
+transverse-crossing filter and arrangement status conversion. Continue with same-side
+equal-order contact beyond the available normalized comparisons. Check the
+choice among three or more candidates when an unresolved pair precedes a
+candidate with a strictly earlier turn.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

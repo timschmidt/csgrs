@@ -137,7 +137,9 @@ impl BezierArrangementGraph2 {
 
     /// Connect retained endpoints and follow the earliest outgoing turn from each
     /// incoming tangent. Shared vertex IDs take precedence over coordinates.
-    /// Equal tangent directions can require curvature or third derivatives.
+    /// Within a shared outgoing direction, compare the branches’ first normal
+    /// departures relative to the angular cut. Equal departures can require
+    /// speed-normalized curvature and third-order comparison.
     /// A missing or unresolved branch choice leaves the traversal uncertain.
     pub fn traverse_retained_with_tangent_order(
         &self,
@@ -255,6 +257,7 @@ impl BezierArrangementGraph2 {
                     index,
                     &outgoing,
                     &endpoints,
+                    &self.fragments,
                     certified_successors,
                     filled_left_faces,
                     &mut used,
@@ -273,6 +276,7 @@ impl BezierArrangementGraph2 {
                     index,
                     &outgoing,
                     &endpoints,
+                    &self.fragments,
                     certified_successors,
                     filled_left_faces,
                     &mut used,
@@ -1218,8 +1222,13 @@ fn retained_tangent_adjacency(
     Classification::Decided((outgoing, predecessors))
 }
 
+mod contact_order;
+
 #[cfg(test)]
 mod endpoint_jet_tests;
+
+#[cfg(test)]
+mod contact_order_tests;
 
 #[cfg(test)]
 /// Exercise retained connectivity, derivative demand, topology provenance and traversal order.
@@ -2087,6 +2096,7 @@ fn follow_retained_tangent_ordered_chain(
     start: usize,
     outgoing: &[Vec<usize>],
     endpoints: &[RetainedEndpointData],
+    fragments: &[BezierArrangementFragment2],
     certified_successors: &[Option<usize>],
     filled_left_faces: bool,
     used: &mut [bool],
@@ -2108,6 +2118,7 @@ fn follow_retained_tangent_ordered_chain(
             current,
             &outgoing[current],
             endpoints,
+            fragments,
             certified_successors.get(current).copied().flatten(),
             filled_left_faces,
             policy,
@@ -2142,6 +2153,7 @@ fn choose_retained_tangent_successor(
     current: usize,
     candidates: &[usize],
     endpoints: &[RetainedEndpointData],
+    fragments: &[BezierArrangementFragment2],
     certified_successor: Option<usize>,
     filled_left_faces: bool,
     policy: &CurveContext,
@@ -2201,16 +2213,18 @@ fn choose_retained_tangent_successor(
             Classification::Decided(TurnOrdering::FirstBeforeSecond) => best = candidate,
             Classification::Decided(TurnOrdering::SecondBeforeFirst) => {}
             Classification::Decided(TurnOrdering::SameDirection) => {
-                let ordering = compare_retained_same_tangent_second_order(
-                    &endpoints[candidate],
-                    &endpoints[best],
+                let branch = |i: usize, tangent| contact_order::Branch {
+                    endpoint: &endpoints[i],
+                    tangent,
+                    fragment: fragments[i].fragment(),
+                };
+                match contact_order::compare(
+                    &base,
+                    branch(candidate, &first),
+                    branch(best, &second),
+                    filled_left_faces,
                     policy,
-                );
-                match if filled_left_faces {
-                    reverse_turn_ordering(ordering)
-                } else {
-                    ordering
-                } {
+                ) {
                     Classification::Decided(TurnOrdering::FirstBeforeSecond) => best = candidate,
                     Classification::Decided(TurnOrdering::SecondBeforeFirst) => {}
                     Classification::Decided(TurnOrdering::SameDirection) => {

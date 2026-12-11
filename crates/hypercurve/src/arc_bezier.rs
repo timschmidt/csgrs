@@ -492,15 +492,9 @@ fn endpoint_angular_sign<'a>(
     controls: impl Iterator<Item = &'a crate::HomogeneousControl2>,
     policy: &CurveContext,
 ) -> Classification<RealSign> {
-    for next in controls {
-        let tx = endpoint.weight() * next.x() - next.weight() * endpoint.x();
-        let ty = endpoint.weight() * next.y() - next.weight() * endpoint.y();
-        let sign = crate::classify::classified_real_sign(&(&rx * ty - &ry * tx), policy);
-        if sign != Classification::Decided(RealSign::Zero) {
-            return sign;
-        }
-    }
-    Classification::Decided(RealSign::Zero)
+    endpoint
+        .endpoint_displacement_order((&rx, &ry), controls, policy)
+        .map(|contact| contact.map_or(RealSign::Zero, |(_, sign)| sign))
 }
 
 /// Run circle recognition on the general homogeneous representation of a rational

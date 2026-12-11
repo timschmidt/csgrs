@@ -325,8 +325,32 @@ pub(crate) fn algebraic_endpoint_tangent_cross_sign(
 ) -> Classification<RealSign> {
     let first = BezierAlgebraicTangentVector2::from_image(first);
     let second = BezierAlgebraicTangentVector2::from_image(second);
-    let cross = cross_sign(&first, &second, policy, false);
-    match sign_status(&cross) {
+    tangent_cross_sign(&first, &second, policy)
+}
+
+/// Sign the determinant, preserving retained common-source evidence.
+pub(crate) fn tangent_cross_sign(
+    first: &BezierAlgebraicTangentVector2,
+    second: &BezierAlgebraicTangentVector2,
+    policy: &CurveContext,
+) -> Classification<RealSign> {
+    classified_product_sign(cross_sign(first, second, policy, false))
+}
+
+/// Distinguish the forward and backward collinear rays using their dot product.
+pub(crate) fn tangent_dot_sign(
+    first: &BezierAlgebraicTangentVector2,
+    second: &BezierAlgebraicTangentVector2,
+    policy: &CurveContext,
+) -> Classification<RealSign> {
+    classified_product_sign(dot_sign(first, second, policy, false))
+}
+
+/// Translate represented product evidence into a traversal sign or its failure.
+fn classified_product_sign(
+    evidence: BezierAlgebraicScalarSignEvidence,
+) -> Classification<RealSign> {
+    match sign_status(&evidence) {
         ScalarSignStatus::Positive => Classification::Decided(RealSign::Positive),
         ScalarSignStatus::Negative => Classification::Decided(RealSign::Negative),
         ScalarSignStatus::Zero => Classification::Decided(RealSign::Zero),
