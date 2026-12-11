@@ -18,8 +18,8 @@ fn project_point(point: &CurvePoint2, policy: &CurveContext) -> CurveResult<[f64
     for steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let bounds = match algebraic_chord_endpoint_bounds_refined(point, steps, policy) {
             Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Err(uncertain(UncertaintyReason::BudgetExhausted));
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(uncertain(reason));
             }
             Classification::Uncertain(_) => continue,
         };
@@ -43,8 +43,8 @@ fn certify_endpoint(
     for steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let bounds = match algebraic_chord_endpoint_bounds_refined(point, steps, policy) {
             Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Err(uncertain(UncertaintyReason::BudgetExhausted));
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(uncertain(reason));
             }
             Classification::Uncertain(_) => continue,
         };

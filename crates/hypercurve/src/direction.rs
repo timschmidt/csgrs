@@ -8,6 +8,7 @@ use crate::{Classification, CurveContext, CurveError, CurveResult, UncertaintyRe
 /// Unit length follows from the normalization construction. Consumers reuse
 /// that proof instead of expanding radical coordinates to prove it again.
 pub(crate) struct UnitDirection2 {
+    /// Cartesian components in the input orientation, with squared norm one.
     components: (Real, Real),
 }
 
@@ -18,6 +19,10 @@ impl UnitDirection2 {
         Self { components }
     }
 
+    /// Normalize a nonzero direction by its exact Euclidean length. A zero vector
+    /// returns boundary uncertainty and an undecided strict sign returns sign
+    /// uncertainty. A negative squared length indicates a topology error.
+    /// Square-root and reciprocal failures propagate to the caller.
     pub(crate) fn from_direction(direction: &(Real, Real)) -> CurveResult<Classification<Self>> {
         let length_squared = &direction.0 * &direction.0 + &direction.1 * &direction.1;
         match real_sign(&length_squared, &CurveContext::STRICT) {
@@ -41,6 +46,7 @@ impl UnitDirection2 {
         }))
     }
 
+    /// Borrow the certified unit vector for tangent and normal constructions.
     pub(crate) fn components(&self) -> &(Real, Real) {
         &self.components
     }

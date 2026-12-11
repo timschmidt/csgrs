@@ -12,6 +12,20 @@ pub type CurveResult<T> = Result<T, CurveError>;
 /// through [`crate::evaluate_under`].
 pub type ExactCurveResult<T> = Result<T, ExactCurveError>;
 
+/// Keep a completed optional proof or allow an alternative after a geometric blocker.
+///
+/// Preserve resource refusals and invalid inputs with their original operation,
+/// curve families and cause.
+pub(crate) fn optional_exact_proof<T>(attempt: ExactCurveResult<T>) -> ExactCurveResult<Option<T>> {
+    match attempt {
+        Ok(value) => Ok(Some(value)),
+        Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Exact kernel operation that failed or could not be certified.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CurveOperation2 {

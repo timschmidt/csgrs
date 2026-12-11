@@ -680,3 +680,61 @@ fn trimmed_polynomial_svg_replays_without_an_untrimmed_viewport() {
         replay,
     );
 }
+
+/// Chamfer an implicit line after the guarded rational similarity
+/// (x,y) ↦ (1 + 2x, 3 − 2y). Half a world unit cuts at source x = 3/4.
+/// The resulting branch must retain the original denominator for further use.
+#[test]
+fn polynomial_chamfer_reuses_a_guarded_rational_similarity() {
+    let topology = decompose_bivariate_curve(
+        &polynomial(&[&[0, 1]]),
+        &BivariateCurveDomain {
+            first: [0.into(), 1.into()],
+            second: [(-1).into(), 1.into()],
+        },
+        BivariateTopologyConfig::default(),
+    )
+    .unwrap();
+    let source =
+        PolynomialCurveSet2::from_topology(topology, AlgebraicFiberRootIsolationConfig::default())
+            .unwrap();
+    let map = hypercurve::RationalMap2::new(
+        [
+            polynomial(&[&[1], &[3], &[2]]),
+            polynomial(&[&[3, -2], &[3, -2]]),
+        ],
+        polynomial(&[&[1], &[1]]),
+    );
+    let mapped = source.curves()[0].rational_image(&map).unwrap();
+    let line = Curve2::try_line(mapped.end(), Point2::new(3.into(), 5.into()).into()).unwrap();
+    let path = CurvePath2::try_new(vec![mapped.clone(), line]).unwrap();
+    let cut = unique(&path, q(1, 2), q(1, 2));
+    let [before, chord, after] = cut.curves() else {
+        panic!("two trimmed supports and their connecting chord")
+    };
+    assert_eq!(
+        before.polynomial_branch().unwrap().rational_maps(),
+        std::slice::from_ref(&map)
+    );
+    assert_eq!(
+        before
+            .parameter_endpoints()
+            .1
+            .compare(&q(3, 4).into())
+            .unwrap(),
+        Ordering::Equal
+    );
+    let a: CurvePoint2 = Point2::new(q(5, 2), 3.into()).into();
+    let b: CurvePoint2 = Point2::new(3.into(), q(7, 2)).into();
+    assert!(
+        mapped
+            .point_at(before.parameter_endpoints().1)
+            .unwrap()
+            .coincides_with(&a)
+            .unwrap()
+    );
+    assert!(before.end().coincides_with(&a).unwrap());
+    assert!(chord.start().coincides_with(&a).unwrap());
+    assert!(chord.end().coincides_with(&b).unwrap());
+    assert!(after.start().coincides_with(&b).unwrap());
+}

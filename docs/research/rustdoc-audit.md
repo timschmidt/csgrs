@@ -48254,12 +48254,69 @@ formatting and all 18 audit-tool tests passed. The inventory still contains
 an exact ledger reference. The full workflow matrix remains waived for this
 session.
 
+### Selected polynomial chord and circle sections
+
+Reviewed `crates/hypercurve/src/polynomial_curve_selected_chord.rs` and
+`crates/hypercurve/src/polynomial_curve_selected_circle.rs` in full, including
+the circle test helpers and local field queries. Chord substitution keeps both
+endpoint selections. When another component makes the line equation vanish
+identically, the caller still has to clip candidate contacts to the active
+chord. Circle sections solve in two semicircle charts. The right chart owns
+both seams and each retained contact must lie on the selected branch.
+
+Under P6 and P20, subdivision can retry a missing geometric enclosure, but a
+storage or work refusal must reach the caller. The previous mapped-box fallback
+returned `Ok(None)` for an attributed storage error. Its regression supplies the
+typed error at the fallback boundary. It does not force allocator failure.
+The graph anchor, finite display endpoints and optional chord proofs now
+preserve resource refusals as well. The circle substitution regression uses
+a one-bit coefficient limit. It checks both the inner budget error and the
+outer coefficient-growth receipt. An unrestricted retry finds the single
+tangency at (0, 1/2) with source parameter zero.
+
+The public trim-only chamfer used to report unsupported for a branch with a
+retained rational similarity. Under P12, P18 and P19 the two setbacks are
+world distances and trimming keeps the map and its original denominator.
+The new qualification fixture uses (1 + 2x, 3 − 2y) with denominator 1 + x
+on the unit horizontal segment. The retained source parameter is 3/4.
+Reevaluation and the connector give the world cuts (5/2, 3) and (3, 7/2).
+General nonsimilarity maps and whole circle components still require other
+section algorithms.
+
+Four further files received line-by-line review:
+
+- `crates/hypercurve/src/boolean_op.rs` combines the two memberships supplied
+  by the arrangement on each side of an edge. Difference uses operand order.
+- `crates/hypercurve/src/direction.rs` checks the squared length under strict
+  sign classification or accepts an existing construction's unit proof.
+  A zero direction has boundary uncertainty.
+- `crates/hypercurve/src/curve_parallel.rs` borrows the selected parallel
+  curve and its procedural support separately. The replay fixture checks
+  the borrow for both traversals as well as support, distance and geometry.
+- `crates/hypercurve/src/curve_line_location.rs` checks the line equation in
+  the point's field before inverting a nonconstant coordinate and admitting
+  the resulting parameter against the active trim.
+
+All-feature private Rustdoc emitted 48 named authored declarations across
+these six files, all with attached prose. Previously, only five of the 16
+chord declarations and one of the eight circle declarations had prose.
+The inventory also reported five compiler-derived trait methods without
+locally attached prose. The generated HTML exposes the derived methods on
+`BooleanOp` and `CurveAnalyticParallel2`. The expanded test harness contains
+the circle fixtures and the mapped-box refusal regression.
+
+Focused validation passed 48 native tests and four WASI Preview 1 tests.
+The guarded-similarity chamfer passed as a named release qualification
+witness. Formatting, all-feature Hypercurve library and test Clippy, private
+HTML and JSON Rustdoc, 22 capability-matrix tool tests and 18 audit-tool
+tests passed. The owner waived the full workflow matrix for this session.
+The repository inventory contains 4,655 tracked files and 3,058 Rust files.
+Of those Rust files, 1,548 still lack an exact ledger reference.
+
 ## Next work
 
-Check storage refusal from an anchor enclosure and a mapped box in polynomial
-graph projection. The subdivision adapter currently singles out budget
-exhaustion at both boundaries. Trace the recursive ordered-field coefficient
-sign through the unit uncertainty variant before local polynomial sign replay.
+Trace the recursive ordered-field coefficient sign through the unit
+uncertainty variant before local polynomial sign replay.
 Check direct calls to monotone coefficient preparation in already-denied scopes.
 
 Continue semantic review of the existing tangent and contact specializations in

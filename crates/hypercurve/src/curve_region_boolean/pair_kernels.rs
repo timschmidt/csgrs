@@ -2,17 +2,7 @@
 
 use super::*;
 
-/// A geometric blocker permits the enclosing Boolean to try its general pair kernel.
-/// Keep invalid inputs and resource failures attributed to the native operation.
-fn optional_native_pair<T>(attempt: ExactCurveResult<T>) -> ExactCurveResult<Option<T>> {
-    match attempt {
-        Ok(value) => Ok(Some(value)),
-        Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
-}
+use crate::error::optional_exact_proof;
 
 /// Exercise the Boolean fallback boundary with the exact typed outcome produced by
 /// native pair preparation or replay. The family order identifies the original pair.
@@ -53,7 +43,7 @@ fn native_pair_fallback_preserves_resource_and_validation_errors() {
         );
         let refusal = error(reason);
         assert_eq!(
-            optional_native_pair::<()>(Err(refusal.clone())),
+            optional_exact_proof::<()>(Err(refusal.clone())),
             Err(refusal)
         );
     }
@@ -74,14 +64,14 @@ fn native_pair_fallback_preserves_resource_and_validation_errors() {
         CurveError::InvalidCurveRange,
     );
     assert_eq!(
-        optional_native_pair::<()>(Err(invalid.clone())),
+        optional_exact_proof::<()>(Err(invalid.clone())),
         Err(invalid)
     );
     assert_eq!(
-        optional_native_pair::<()>(Err(error(UncertaintyReason::RealSign))),
+        optional_exact_proof::<()>(Err(error(UncertaintyReason::RealSign))),
         Ok(None)
     );
-    assert_eq!(optional_native_pair(Ok(7)), Ok(Some(7)));
+    assert_eq!(optional_exact_proof(Ok(7)), Ok(Some(7)));
     assert_eq!(
         context.optional_pair_decision::<bool>(
             pair,
@@ -371,11 +361,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
             (&other_curve, &line_curve)
         };
         let Some(native) =
-            optional_native_pair(CurveIntersectionContext::try_new(first, second, &strict))?
+            optional_exact_proof(CurveIntersectionContext::try_new(first, second, &strict))?
         else {
             return decline();
         };
-        let Some(native) = optional_native_pair(native.result_view())? else {
+        let Some(native) = optional_exact_proof(native.result_view())? else {
             return decline();
         };
         if !native.is_complete()
@@ -562,7 +552,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
             }
-            if let Some(result) = optional_native_pair(native)?.flatten() {
+            if let Some(result) = optional_exact_proof(native)?.flatten() {
                 return Ok(Classification::Decided(Some(result)));
             }
         }
@@ -1911,7 +1901,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             let Some(scalar) = parameter.scalar() else {
                 continue;
             };
-            let Some(Some(point)) = optional_native_pair(self.optional_carrier_predicate(
+            let Some(Some(point)) = optional_exact_proof(self.optional_carrier_predicate(
                 pair,
                 other_index,
                 other.geometry.point_at(scalar, &self.data.policy),

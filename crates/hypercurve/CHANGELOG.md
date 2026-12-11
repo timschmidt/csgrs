@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Trim-only chord-setback chamfers now accept selected polynomial branches
+  whose retained rational maps are certified similarities. Setbacks are
+  measured in world coordinates and the trimmed branch keeps its original
+  denominator guards.
+
 - Standard SVG circular arcs now import and export the specified sweep.
   Earlier versions reversed the traversal and could choose the other circle
   center for the same endpoints. The correction applies to ordinary SVG path

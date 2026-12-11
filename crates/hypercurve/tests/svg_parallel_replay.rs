@@ -108,6 +108,8 @@ fn parallel_sources_replay_without_changing_their_family_or_normal_side() {
         let curves = replay.paths()[0].curves();
         let forward = curves[0].analytic_parallel().unwrap();
         let reverse = curves[1].analytic_parallel().unwrap();
+        assert!(std::ptr::eq(forward.source(), &curves[0]));
+        assert!(std::ptr::eq(reverse.source(), &curves[1]));
         assert_eq!(forward.parallel().source(), parallel.source());
         assert_eq!(forward.parallel().distance(), parallel.distance());
         assert!(!forward.is_reversed() && reverse.is_reversed());

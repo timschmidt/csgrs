@@ -1677,7 +1677,7 @@ impl PolynomialCurveBranch2 {
             {
                 if let Err(error) = map.bounds(&self.bounds()?) {
                     if matches!(&error, ExactCurveError::Blocked(b)
-                        if b.reason() == UncertaintyReason::BudgetExhausted)
+                        if b.reason().is_resource_failure())
                     {
                         return Err(error);
                     }
@@ -2107,12 +2107,8 @@ impl PolynomialCurveBranch2 {
                         }
                     }))
                 })();
-                match retained {
-                    Ok(Some(point)) => return Ok(point),
-                    Ok(None) => {}
-                    Err(ExactCurveError::Blocked(blocker))
-                        if blocker.reason() != UncertaintyReason::BudgetExhausted => {}
-                    Err(error) => return Err(error),
+                if let Some(point) = crate::error::optional_exact_proof(retained)?.flatten() {
+                    return Ok(point);
                 }
             }
         }

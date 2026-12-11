@@ -54,16 +54,13 @@ impl PolynomialCurveBranch2 {
         let image_point = self.map_point(source_point.clone(), policy)?;
         let mut point_bounds = None;
         for steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let bounds = match crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
+            let query = crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
                 &source_point,
                 steps,
                 policy,
-            ) {
-                Classification::Decided(bounds) => bounds,
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Err(blocked(UncertaintyReason::BudgetExhausted));
-                }
-                Classification::Uncertain(_) => continue,
+            );
+            let Some(bounds) = decided(crate::policy::optional_predicate(query))? else {
+                continue;
             };
             if !compare(&(bounds.max().y() - bounds.min().y()), margin, policy)?.is_gt() {
                 point_bounds = Some(bounds);
@@ -149,16 +146,33 @@ impl PolynomialCurveBranch2 {
                 Point2::new(x.lower.clone(), bottom),
                 Point2::new(x.upper.clone(), top),
             );
-            return match self.image_box(bounds) {
-                Ok(bounds) => Ok((Some(bounds), image_point)),
-                Err(ExactCurveError::Blocked(error))
-                    if error.reason() != UncertaintyReason::BudgetExhausted =>
-                {
-                    Ok((None, image_point))
-                }
-                Err(error) => Err(error),
-            };
+            return Ok((
+                crate::error::optional_exact_proof(self.image_box(bounds))?,
+                image_point,
+            ));
         }
         Ok((None, image_point))
     }
+}
+
+/// A missing geometric enclosure permits subdivision. Resource failures must
+/// cross this boundary with their original operation and curve family.
+#[cfg(test)]
+#[test]
+fn projected_box_fallback_preserves_storage_and_work_refusals() {
+    use crate::error::optional_exact_proof;
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        let error = blocked(reason);
+        assert_eq!(
+            optional_exact_proof::<Aabb2>(Err(error.clone())),
+            Err(error)
+        );
+    }
+    assert_eq!(
+        optional_exact_proof::<Aabb2>(Err(blocked(UncertaintyReason::Ordering))),
+        Ok(None)
+    );
 }

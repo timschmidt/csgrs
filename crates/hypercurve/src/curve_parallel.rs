@@ -11,7 +11,9 @@ use crate::{BezierParallel2, BezierSplitFragment2, Curve2, CurveParameterRange2}
 /// not the certainty of an earlier construction's intent or its full history.
 #[derive(Clone, Copy, Debug)]
 pub struct CurveAnalyticParallel2<'a> {
+    /// The selected parallel curve that supplies the active range and traversal.
     source: &'a Curve2,
+    /// Procedural support shared by fragments of the same parallel.
     parallel: &'a BezierParallel2,
 }
 
@@ -31,7 +33,9 @@ impl<'a> CurveAnalyticParallel2<'a> {
         self.source.source_traversal_is_reversed()
     }
 
-    /// Borrows the original curve, including its selected endpoint evidence.
+    /// Borrows the parallel curve on which this view was requested, including
+    /// its selected endpoints. Its underlying normal-offset definition is
+    /// available through [`Self::parallel`].
     pub const fn source(&self) -> &'a Curve2 {
         self.source
     }

@@ -15099,6 +15099,40 @@
       "oracle": "Original parabola equation for each contact and explicit budget outcome; no total-work bound claimed."
     },
     {
+      "id": "polynomial_chamfer_guarded_similarity",
+      "target": "polynomial_chamfer_corners",
+      "test": "polynomial_chamfer_reuses_a_guarded_rational_similarity",
+      "owner": "Hypercurve selected polynomial branch sections and chord-setback reconstruction",
+      "properties": [
+        "P12",
+        "P18",
+        "P19"
+      ],
+      "domain": "A trim-only chamfer of the segment y = 0, 0 ≤ x ≤ 1, after the guarded scale-two reflection and translation (1 + 2x, 3 − 2y), followed by a vertical line.",
+      "origins": [
+        "authored",
+        "generated",
+        "selected_implicit"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Both setbacks are 1/2 in world coordinates. The retained branch keeps the original rational map with denominator 1 + x.",
+      "timeout_seconds": 180,
+      "claims": [
+        {
+          "stage": "corner_edits",
+          "outcome": "exact_success",
+          "assertion": "The chamfer retains the guarded map and parameter 3/4. Reevaluation and both connector endpoints agree with the independently specified world points."
+        }
+      ],
+      "oracle": "The original corner is (3, 3). The two world cuts are (5/2, 3) and (3, 7/2). The first corresponds to x = 3/4 on the source branch."
+    },
+    {
       "id": "polynomial_chamfer_selected_cuts",
       "target": "polynomial_chamfer_corners",
       "test": "polynomial_chamfer_retains_algebraic_cuts_through_reversal_and_similarity",

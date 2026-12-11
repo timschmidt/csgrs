@@ -6,9 +6,13 @@ use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::bivariate_active_total_degree;
 use hypersolve::tensor_resultant::DenseTensorPolynomial as Tensor;
 
+/// Require a checked construction in the active work scope. A refused charge
+/// blocks with its work receipt. Otherwise absence means the construction is unsupported.
 fn available<T>(value: Option<T>) -> ExactCurveResult<T> {
-    value.ok_or_else(|| blocked(UncertaintyReason::Unsupported))
+    decided(crate::policy::decided_after_work(value))?
+        .ok_or_else(|| blocked(UncertaintyReason::Unsupported))
 }
+/// Build a bivariate polynomial from ascending integer coefficient rows.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -16,12 +20,15 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Retain a polynomial in the selected point coordinates as a rational query with unit denominator.
 fn form(
     point: &CurvePoint2,
     numerator: BivariatePolynomial,
 ) -> ExactCurveResult<CurvePointRationalForm2> {
     point.rational_form(numerator, polynomial(&[&[1]]))
 }
+/// Tabulate the identity and each successive power through the requested exponent.
+/// Return absence on failed tensor construction or multiplication.
 fn powers(value: &Tensor, degree: usize) -> Option<Vec<Tensor>> {
     let mut powers = vec![Tensor::try_new(vec![1; 3], vec![Real::one()])?];
     for _ in 0..degree {
@@ -29,6 +36,10 @@ fn powers(value: &Tensor, degree: usize) -> Option<Vec<Tensor>> {
     }
     Some(powers)
 }
+/// Substitute the circle chart into the branch equation and clear (1 + t²) to its
+/// active total degree. Retain the resulting ascending coefficients in t as
+/// polynomial queries of the same selected center. The left chart negates the
+/// horizontal radius. Failure to construct the tensor or query blocks the section.
 fn coefficients(
     equation: &BivariatePolynomial,
     center: &CurvePoint2,
@@ -89,6 +100,9 @@ fn coefficients(
         })
         .collect()
 }
+/// Recover the selected point at chart parameter t with horizontal displacement
+/// ±r(1 − t²)/(1 + t²) and vertical displacement 2rt/(1 + t²). The joint
+/// construction retains the chart root, center and denominator dependencies.
 fn point_on_circle(
     center: &CurvePoint2,
     radius: &Real,
@@ -129,21 +143,26 @@ fn point_on_circle(
     )
 }
 impl PolynomialCurveBranch2 {
+    /// Intersect a positive-radius world-space circle with this selected branch.
+    /// Pull the center and radius back through the branch’s certified similarity
+    /// view, including admitted rational maps. Other maps return an unsupported
+    /// blocker. Solve both rational semicircle charts on [−1, 1]. The right chart owns both
+    /// seam endpoints. Map candidates back and check branch membership before
+    /// returning source parameters and world points. A whole chart component
+    /// requires an overlap solver and yields an unsupported blocker.
     pub(crate) fn selected_circle_sections(
         &self,
         center: &CurvePoint2,
         radius: &Real,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<(CurveParameter2, CurvePoint2)>> {
-        if !self.maps.is_empty() {
-            return Err(blocked(UncertaintyReason::Unsupported));
-        }
+        let view = available(self.similarity_view())?;
         match crate::classify::compare_reals(radius, &Real::zero(), policy) {
             Some(Ordering::Greater) => {}
             Some(_) => return Err(invalid(CurveError::InvalidBezierAlgebraicParameter)),
             None => return Err(blocked(UncertaintyReason::Ordering)),
         }
-        let (local_center, local_radius) = match &self.transform {
+        let (local_center, local_radius) = match &view {
             Some(transform) => {
                 let inverse = transform.inverse().map_err(invalid)?;
                 let center = CurvePointDefinition2::Similarity {
@@ -194,15 +213,18 @@ impl PolynomialCurveBranch2 {
 }
 
 #[cfg(test)]
+/// Check circle cuts, tangent seam ownership and reuse of the selected center field.
 mod tests {
     use super::*;
     use hypersolve::IsolatedRootInterval;
     use hypersolve::bivariate_topology::{
         BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
     };
+    /// Construct a rational fixture value using a nonzero integer denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
+    /// Decompose the fixture over the supplied abscissa range and ordinates in [−1, 1].
     fn set(equation: BivariatePolynomial, first: [Real; 2]) -> PolynomialCurveSet2 {
         let topology = decompose_bivariate_curve(
             &equation,
@@ -216,6 +238,8 @@ mod tests {
         PolynomialCurveSet2::from_topology(topology, AlgebraicFiberRootIsolationConfig::default())
             .unwrap()
     }
+    /// Cut at radius 1/64 around the selected end. Verify the original equation,
+    /// squared distance and reevaluation at the selected source parameter.
     fn check(curve: Curve2, equation: BivariatePolynomial) {
         let center = curve.end();
         assert!(center.coordinates().is_none());
@@ -273,12 +297,15 @@ mod tests {
         }
     }
     #[test]
+    /// Cut the selected branch at a polynomial endpoint whose coordinates remain joint.
     fn selected_circle_sections_cut_a_polynomial_endpoint_without_coordinates() {
         let equation = polynomial(&[&[0, 0, 1], &[-1]]);
         let source = set(equation.clone(), [0.into(), q(1, 4)]);
         check(source.curves()[0].clone(), equation);
     }
     #[test]
+    /// Trim the cubic graph at x³ = −3/4 on the positive sheet, certify y = 1/2,
+    /// then use this selected center for a chord-distance cut.
     fn selected_circle_sections_cut_an_algebraically_trimmed_elliptic_endpoint() {
         let equation = polynomial(&[&[-1, 0, 1], &[], &[], &[-1]]);
         let source = set(equation.clone(), [(-1).into(), 0.into()]);
@@ -312,6 +339,9 @@ mod tests {
     }
 
     #[test]
+    /// Use the positive u with u³ = 1/2 to select (u², u) on y² = x.
+    /// Reject the opposite sheet and consume the selected point after reversal,
+    /// similarity, restriction and definition replay.
     fn known_fiber_branch_incidence_preserves_order_reversal_similarity_and_replay() {
         let source = CurvePointDefinition2::PolynomialFiber {
             equation: polynomial(&[&[0, 0, 0, 1], &[-1]]),
@@ -413,8 +443,11 @@ mod tests {
         }
     }
     #[test]
+    /// Require each chart root to retain the center coefficient field as parent,
+    /// and the point at that root to reuse the root field.
     fn selected_circle_source_dependencies_remain_shared() {
         use crate::bezier_offset::{PointFormSource2, selected_field_query};
+        /// Recover the selected field value for a point’s first coordinate.
         fn x_value(point: &CurvePoint2) -> crate::selected_field::Value {
             selected_field_query(
                 &PointFormSource2::new(
@@ -426,6 +459,7 @@ mod tests {
             )
             .unwrap()
         }
+        /// Collect extension degrees from the outermost field inward for diagnostics.
         fn degrees(field: &crate::selected_field::Field) -> Vec<usize> {
             let mut result = Vec::new();
             let mut field = field;
@@ -495,7 +529,44 @@ mod tests {
             );
         }
     }
+    /// A coefficient bound can interrupt the circle-chart substitution before
+    /// root isolation. Preserve that cause, then recover the single upper-seam
+    /// tangency with both coordinates and its source parameter intact.
     #[test]
+    fn circle_chart_substitution_preserves_coefficient_refusal_and_retries() {
+        use hypersolve::work_budget::{WorkKind, with_coefficient_bit_limit};
+        let source = set(polynomial(&[&[-1, 2]]), [(-1).into(), 1.into()]);
+        let branch = source.curves()[0].polynomial_branch().unwrap();
+        let center = CurvePoint2::from(crate::Point2::new(0.into(), 0.into()));
+        let radius = q(1, 2);
+        let cut = || branch.selected_circle_sections(&center, &radius, &CurveContext::STRICT);
+        let denied = with_coefficient_bit_limit(1, || {
+            assert!(
+                matches!(cut(), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::CoefficientGrowth
+        );
+        let cuts = cut().unwrap();
+        let [(parameter, point)] = cuts.as_slice() else {
+            panic!("one seam contact")
+        };
+        assert_eq!(
+            parameter.compare(&Real::zero().into()).unwrap(),
+            Ordering::Equal
+        );
+        assert!(
+            point
+                .coincides_with(&crate::Point2::new(Real::zero(), radius).into())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    /// Require one upper-seam tangent for y = 1/2 in both traversal directions,
+    /// before and after a rotation, translation and change of scale.
     fn selected_circle_chart_seams_own_tangent_contacts_once_through_similarity() {
         use crate::Point2;
         // The horizontal line y=1/2 touches the radius-1/2 circle at its

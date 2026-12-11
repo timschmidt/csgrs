@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Locate a selected point on a native line or its restriction. Check the
+/// supporting line equation before recovering the parameter from a proved
+/// nonzero coordinate delta. Clip to the active domain and reuse a matching
+/// boundary parameter. A proved miss returns an empty location list. Other
+/// carriers decline this dispatch. Undecided incidence or inversion can block.
 pub(super) fn selected_point_locations(
     curve: &Curve2,
     point: &CurvePoint2,

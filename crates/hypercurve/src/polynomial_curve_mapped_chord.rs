@@ -424,15 +424,7 @@ impl PolynomialCurveBranch2 {
                     sign
                 }))
             })();
-            let cross = match cross {
-                Ok(sign) => sign,
-                Err(ExactCurveError::Blocked(blocker))
-                    if blocker.reason() != UncertaintyReason::BudgetExhausted =>
-                {
-                    None
-                }
-                Err(error) => return Err(error),
-            };
+            let cross = crate::error::optional_exact_proof(cross)?.flatten();
             sections.push(PolynomialLineSection2 {
                 parameter,
                 point: image,
