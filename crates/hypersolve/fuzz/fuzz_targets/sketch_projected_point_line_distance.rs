@@ -1,29 +1,33 @@
 //! Check unsigned projected distances for horizontal supports and spatially displaced queries.
+//! The query may project beyond either endpoint. Replay includes the strict support and unsigned distance guards.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, CertifiedCandidateStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
+
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 16 {
         return;
     }
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let lx = value(0);
-    let ly = value(2);
-    let lz = value(4);
-    let mut length = value(6).abs();
+    let lx = coordinate(data, 0);
+    let ly = coordinate(data, 2);
+    let lz = coordinate(data, 4);
+    let mut length = coordinate(data, 6).abs();
     if length == 0 {
         length = 1;
     }
-    let distance = value(8).abs();
-    let point_x_offset = value(10);
-    let point_z_offset = value(12);
-    let line_z_offset = value(14);
+    let distance = coordinate(data, 8).abs();
+    let point_x_offset = coordinate(data, 10);
+    let point_z_offset = coordinate(data, 12);
+    let line_z_offset = coordinate(data, 14);
 
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", Real::from(0), Real::from(0), Real::from(0));
@@ -74,6 +78,7 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
+    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -82,6 +87,8 @@ fuzz_target!(|data: &[u8]| {
         certification.rows[1].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
+
+    check_rows(&certification, None);
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

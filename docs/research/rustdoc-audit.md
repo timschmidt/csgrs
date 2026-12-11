@@ -49252,7 +49252,74 @@ emitted the existing workspace/package metadata warnings. The inventory
 covers 4,668 tracked files. Of 3,071 Rust files, 1,445 still lack an exact
 ledger reference.
 
+## Hypersolve projected metric and arc replay (2026-12-11)
+
+Reviewed the sketch fuzz harnesses against the P6/P35 requirement to
+distinguish a proved violation from missing evidence. Two controlled
+changes to copies of the callbacks at `2e9bcd95d` reproduced false passes.
+Collapsing both projected segment lengths preserved a zero ratio equation
+and violated the denominator guard. The old harness returned successfully.
+Withholding the bindings for a perturbed point-pair difference also passed,
+with zero certified violations. Repeating both changes against the revised
+callbacks failed their assertions.
+
+| Fuzz source | Decoded domain and independent expectation |
+| --- | --- |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_ratio.rs` | A nonzero planar displacement is multiplied by a scale from one to four. Independent endpoint heights keep both spatial segments regular when the XY displacements collapse. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_distance_difference.rs` | The longer pair is constructed from the shorter length and the nonnegative difference. Increasing it by a positive integer violates only the squared equation. A non-point endpoint prevents lowering. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_distance_ratio.rs` | Bounded integer cross-products determine the expected equality. Checked zero numerator, invalid ratio constants, a wrong endpoint type and strictly positive denominator length. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_difference.rs` | The longer horizontal segment has length equal to the shorter length plus the difference, including either scalar being zero. The branch and sign guards must also pass. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_distance_point_line_distance.rs` | The spatial point-pair separation projects to the unsigned supporting-line distance. Increasing that separation violates the metric equation. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_line_distances.rs` | Two horizontal supports of lengths six and ten have equal perpendicular distances. Replay checks both nonzero support guards. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_point_line_distance.rs` | The variable-length segment and the query offset may both be zero. The comparison line always projects to length two. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_distance.rs` | An arbitrary along-line displacement may place the query beyond the segment. Its perpendicular displacement gives the unsigned distance. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_distance_range.rs` | The exact distance lies between the clamped lower and upper bounds, including equality at zero slack. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_radius_equality.rs` | The distance may be measured on either side of the support. A larger radius violates only the metric equation. A scalar passed as the curve yields a typed input diagnostic. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_point_on_arc.rs` | The translated counterclockwise quarter circle contains both endpoints. Its start's antipode violates two sector inequalities. Its center violates only the point-radius equation. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_arc.rs` | The same four sites use an independently translated XY workplane and arbitrary height. The unit-frame row must pass in each case. |
+
+The targets use the signed two-byte coordinate decoder and per-row proof
+checks in `crates/hypersolve/fuzz/fuzz_targets/support/sketch_replay.rs`.
+The ratio and difference assertions in
+`crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_length_ratio.rs`
+and `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_distance_difference.rs`
+now also run from `crates/hypersolve/tests/sketch_metric_domains.rs`. The
+ratio fixture reuses one lowered problem for the valid candidate, collapsed
+projections and valid retry. The difference fixture retains all four modes.
+
+In `crates/hypersolve/benches/retained_fuzz.rs`, traced seed mixing,
+label dispatch, selection and report writes. The two revised labels
+previously measured a common projected point-pair distance. Both now call
+their own assertions with the same fixed-width prefixes as libFuzzer.
+`crates/hypersolve/fuzz/README.md` records the change in workload. Several
+older sketch labels still share a distance fixture. Their catalog entries
+do not qualify their named fuzz workloads. The historical timing files were
+not regenerated.
+
+Ran 23 fixed inputs for each of the twelve binaries, including short inputs,
+the minimum length and all mode choices. Replayed seeds zero through 289
+for each of the two new benchmark callbacks through the corresponding fuzz
+binary. The retained benchmark passed its Cargo smoke entry. Across the
+metric-domain, supporting-distance, projected-range and arc-incidence
+integration suites, all 23 tests passed on native and 32-bit WASI. Focused
+Clippy, workspace formatting and all 18 audit-tool tests passed.
+
+Private Rustdoc HTML and JSON built with warnings denied for all twelve
+binaries. The inventories contain 52 documented named items across builds,
+including repeated copies of shared helpers. The libFuzzer entry is generated
+by the dependency macro. For the benchmark and metric integration target,
+used Cargo's test/benchmark externs to render private HTML and JSON, since
+Cargo's direct benchmark documentation command omitted required dependencies.
+All 51 named benchmark items had attached prose. Fourteen of 15 integration
+items had attached prose. The derived `Metric::clone` renders the inherited
+`Clone` documentation. Rustdoc omits the test functions from this inventory.
+Of 3,073 tracked Rust files, 1,432 still lack an exact ledger reference.
+
 ## Next work
+
+Trace the remaining shared sketch benchmark labels to the corresponding
+libFuzzer callbacks before using their promotion histories to qualify
+operation-specific costs.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

@@ -265,3 +265,28 @@ fn projected_length_comparison_requires_a_supporting_direction() {
     );
     assert!(certify_sketch_construction(&source).is_certified());
 }
+
+#[path = "../fuzz/fuzz_targets/support/sketch_projected_point_distance_difference.rs"]
+mod projected_difference;
+#[path = "../fuzz/fuzz_targets/support/sketch_projected_length_ratio.rs"]
+mod projected_ratio;
+#[path = "../fuzz/fuzz_targets/support/sketch_replay.rs"]
+mod sketch_replay;
+
+/// Both segments remain spatially regular when rebound to zero projected length.
+/// The quotient guard must reject that candidate and the original ratio must still replay.
+#[test]
+fn replay_projected_ratio_denominator_regression() {
+    projected_ratio::check(&[0; 16]);
+}
+
+/// At zero requested difference the longer pair is perturbed by one. Only its metric
+/// equation fails. The mode byte also exercises the valid input and the wrong entity.
+#[test]
+fn replay_projected_point_difference_regression() {
+    for mode in 0..4 {
+        let mut input = [0; 14];
+        input[0] = mode;
+        projected_difference::check(&input);
+    }
+}

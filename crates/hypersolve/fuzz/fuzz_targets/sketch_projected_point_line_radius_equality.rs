@@ -3,26 +3,25 @@
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchGeneratedRowStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchGeneratedRowStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
-/// Decode a signed coordinate from two bytes after the target checks the input length.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 14 {
         return;
     }
     let mode = data[0] % 5;
-    let lx = value(data, 1);
-    let ly = value(data, 3);
-    let px_offset = value(data, 5);
-    let z0 = value(data, 7);
-    let z1 = value(data, 9);
+    let lx = coordinate(data, 1);
+    let ly = coordinate(data, 3);
+    let px_offset = coordinate(data, 5);
+    let z0 = coordinate(data, 7);
+    let z1 = coordinate(data, 9);
     let radius = i64::from(data[11] % 16) + 1;
     let line_dx = i64::from(data[12] % 16) + 1;
     let signed_radius = if data[13] & 1 == 0 { radius } else { -radius };
@@ -108,11 +107,8 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if bad_delta == 0 {
-        assert!(certification.all_satisfied());
-    } else {
-        assert!(!certification.all_satisfied());
-    }
+    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
+    check_rows(&certification, (bad_delta != 0).then_some(1));
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

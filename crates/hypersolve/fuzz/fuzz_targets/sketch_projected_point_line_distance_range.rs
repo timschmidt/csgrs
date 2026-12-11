@@ -3,24 +3,27 @@
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, CertifiedCandidateStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
+
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 16 {
         return;
     }
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let lx = value(0);
-    let ly = value(2);
-    let lz = value(4);
-    let length = value(6).abs() + 1;
-    let distance = value(8).abs();
-    let slack = value(10).abs();
-    let point_z_offset = value(12);
-    let line_z_offset = value(14);
+    let lx = coordinate(data, 0);
+    let ly = coordinate(data, 2);
+    let lz = coordinate(data, 4);
+    let length = coordinate(data, 6).abs() + 1;
+    let distance = coordinate(data, 8).abs();
+    let slack = coordinate(data, 10).abs();
+    let point_z_offset = coordinate(data, 12);
+    let line_z_offset = coordinate(data, 14);
     let lower = (distance - slack).max(0);
     let upper = distance + slack;
 
@@ -74,11 +77,12 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
+    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
-    assert!(certification.all_satisfied());
+    check_rows(&certification, None);
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

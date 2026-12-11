@@ -36,9 +36,12 @@ end-of-epoch live-byte accounting across every finite certificate class.
 ## Retained performance offenders
 
 Run `cargo bench --bench retained_fuzz --features interval-lattice` to replay
-every target registered in `fuzz/Cargo.toml`. The vertical-component and
-Jacobian targets run their fuzz assertions on deterministic seed bytes. The
-older adapters use target-shaped workloads, including shared sketch fixtures.
+every target registered in `fuzz/Cargo.toml`. The vertical-component, Jacobian,
+projected segment-length ratio and projected point-pair distance-difference
+targets run their fuzz assertions on deterministic seed bytes. Older sketch
+adapters share distance fixtures. Through revision `2e9bcd95d`, both of
+these projected metric labels timed the same point-pair distance fixture.
+Historical times for those labels therefore describe a different workload.
 `cargo test --bench retained_fuzz --features interval-lattice` exercises one
 seed per target without updating the reports. The refresh merges each target/seed
 pair's worst-ever timing into `slow_performers.txt`, rotates the worst eligible

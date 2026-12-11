@@ -3,23 +3,26 @@
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, CertifiedCandidateStatus,
-    SketchGeneratedRowStatus, SketchResidualFormKind, SketchResidualFormsStatus,
-    SketchResidualStrategy, SketchSolveProblem,
+    CertifiedCandidateStatus, SketchGeneratedRowStatus, SketchResidualFormKind,
+    SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem, certify_candidate,
+    context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
+
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 19 {
         return;
     }
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let x0 = value(0);
-    let y0 = value(2);
-    let z0 = value(4);
-    let z1 = value(6);
-    let z2 = value(8);
-    let z3 = value(10);
+    let x0 = coordinate(data, 0);
+    let y0 = coordinate(data, 2);
+    let z0 = coordinate(data, 4);
+    let z1 = coordinate(data, 6);
+    let z2 = coordinate(data, 8);
+    let z3 = coordinate(data, 10);
     let base = i64::from(data[12] % 8) + 1;
     let numerator = i64::from(data[13] % 8);
     let denominator = i64::from(data[14] % 8) + 1;
@@ -117,12 +120,15 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
+    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     // These generated horizontal lengths and bounded integer products are exact.
-    if first_len * denominator != second_len * numerator {
+    let unequal = first_len * denominator != second_len * numerator;
+    check_rows(&certification, unequal.then_some(1));
+    if unequal {
         assert!(matches!(
             certification.rows[1].status,
             CertifiedCandidateStatus::CertifiedViolation { .. }

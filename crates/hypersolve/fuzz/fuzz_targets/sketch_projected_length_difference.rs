@@ -1,25 +1,29 @@
 //! Replay projected spatial length differences and their nonnegative distance guard.
+//! The first length is the second plus the unsigned difference. Zero lengths and zero difference are valid.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, CertifiedCandidateStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
+
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 14 {
         return;
     }
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let x0 = value(0);
-    let y0 = value(2);
-    let shorter = value(4).abs();
-    let difference = value(6).abs();
-    let z0 = value(8);
-    let z1 = value(10);
-    let z2 = value(12);
+    let x0 = coordinate(data, 0);
+    let y0 = coordinate(data, 2);
+    let shorter = coordinate(data, 4).abs();
+    let difference = coordinate(data, 6).abs();
+    let z0 = coordinate(data, 8);
+    let z1 = coordinate(data, 10);
+    let z2 = coordinate(data, 12);
     let longer = shorter + difference;
 
     let mut sketch = SketchSolveProblem::new();
@@ -73,6 +77,7 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
+    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -86,6 +91,8 @@ fuzz_target!(|data: &[u8]| {
         CertifiedCandidateStatus::CertifiedZero { .. }
             | CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
+
+    check_rows(&certification, None);
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

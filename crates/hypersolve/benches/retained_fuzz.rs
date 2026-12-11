@@ -3,7 +3,8 @@
 //! The smoke path runs seed zero for each label. Timed runs rank cases, refresh
 //! the promotion history and measure each promoted replay and their combined cost.
 //! Several sketch labels share distance fixtures. The vertical-component and
-//! interval-Jacobian adapters use the assertions compiled into their fuzz targets.
+//! interval-Jacobian adapters, projected segment ratio and projected point-pair
+//! difference execute the same assertions and byte layouts as their fuzz targets.
 
 use criterion::Criterion;
 use hyperlimit::PredicatePolicy;
@@ -31,6 +32,12 @@ use std::time::Duration;
 mod benchmark_report;
 #[path = "../fuzz/fuzz_targets/support/jacobian_matrix.rs"]
 mod jacobian_matrix;
+#[path = "../fuzz/fuzz_targets/support/sketch_projected_length_ratio.rs"]
+mod sketch_projected_length_ratio;
+#[path = "../fuzz/fuzz_targets/support/sketch_projected_point_distance_difference.rs"]
+mod sketch_projected_point_distance_difference;
+#[path = "../fuzz/fuzz_targets/support/sketch_replay.rs"]
+mod sketch_replay;
 use perf_atlas::retained_fuzz;
 #[path = "../fuzz/fuzz_targets/support/vertical_components.rs"]
 mod vertical_components;
@@ -380,14 +387,18 @@ fn representation_case(seed: u64) {
     ));
 }
 
-/// Take the low byte of ten successive seed lanes for the shared byte-oriented fuzz adapters.
-fn fuzz_bytes(seed: u64) -> [u8; 10] {
+/// Take the low byte of each successive seed lane up to the input width required by the fixture.
+fn fuzz_bytes<const N: usize>(seed: u64) -> [u8; N] {
     std::array::from_fn(|lane| mix(seed, lane as u64) as u8)
 }
 
 /// Dispatch a registered label and seed to its workload. Unmapped non-sketch labels fail the smoke run.
 fn run_case(target: &str, seed: u64) {
     match target {
+        "sketch_projected_length_ratio" => sketch_projected_length_ratio::check(&fuzz_bytes(seed)),
+        "sketch_projected_point_distance_difference" => {
+            sketch_projected_point_distance_difference::check(&fuzz_bytes(seed))
+        }
         target if target.starts_with("sketch_") => sketch_case(target, seed),
         target if target.starts_with("algebraic_") => algebraic_case(target, seed),
         "dense_bareiss_multi_rhs" => dense_case(seed),
@@ -399,8 +410,8 @@ fn run_case(target: &str, seed: u64) {
         "failed_constraint_minimal_removals" => failed_removal_case(seed),
         "curve_resultant" | "curve_substitution" => curve_case(target, seed),
         "hyperreal_representations" => representation_case(seed),
-        "bivariate_vertical_components" => vertical_components::check(&fuzz_bytes(seed)),
-        "jacobian_matrix" => jacobian_matrix::check(&fuzz_bytes(seed)),
+        "bivariate_vertical_components" => vertical_components::check(&fuzz_bytes::<10>(seed)),
+        "jacobian_matrix" => jacobian_matrix::check(&fuzz_bytes::<10>(seed)),
         unknown => panic!("unmapped fuzz target {unknown}"),
     }
 }

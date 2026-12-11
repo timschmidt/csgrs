@@ -1,4 +1,4 @@
-//! Translate a spatial query and XY workplane independently of its height and replay its closed start endpoint.
+//! Check quarter-circle membership after XY projection at an independent workplane origin and query height.
 #![no_main]
 
 use hyperreal::Real;
@@ -8,18 +8,30 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
+use sketch_replay::{check_rows, coordinate};
+
 fuzz_target!(|data: &[u8]| {
     if data.len() < 14 {
         return;
     }
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let ox = value(0);
-    let oy = value(2);
-    let oz = value(4);
-    let cx = value(6);
-    let cy = value(8);
-    let normal_offset = value(10);
-    let radius = value(12).unsigned_abs().clamp(1, 32) as i64;
+    let ox = coordinate(data, 0);
+    let oy = coordinate(data, 2);
+    let oz = coordinate(data, 4);
+    let cx = coordinate(data, 6);
+    let cy = coordinate(data, 8);
+    let normal_offset = coordinate(data, 10);
+    let radius = coordinate(data, 12).unsigned_abs().clamp(1, 32) as i64;
+
+    // The original minimum-length input selects the closed start endpoint.
+    let site = data.get(14).copied().unwrap_or(0) % 4;
+    let (px, py) = match site {
+        0 => (cx + radius, cy),
+        1 => (cx, cy + radius),
+        2 => (cx - radius, cy),
+        _ => (cx, cy),
+    };
 
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", Real::from(ox), Real::from(oy), Real::from(oz));
@@ -38,8 +50,8 @@ fuzz_target!(|data: &[u8]| {
     let arc = sketch.add_arc_of_circle2("arc", center, start, end, radius_entity);
     let point = sketch.add_point3d(
         "point",
-        Real::from(ox + cx + radius),
-        Real::from(oy + cy),
+        Real::from(ox + px),
+        Real::from(oy + py),
         Real::from(oz + normal_offset),
     );
     let handle = sketch.add_projected_point_on_arc3(
@@ -67,7 +79,19 @@ fuzz_target!(|data: &[u8]| {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    assert!(certification.all_satisfied());
+    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
+    if site == 2 {
+        // The antipode lies on the circle but fails both the end half-plane and the angular bound.
+        assert!(certification.rows[6].status.is_certified_violation());
+        assert!(certification.rows[7].status.is_certified_violation());
+        assert_eq!(
+            certification.certified_satisfied_rows,
+            certification.rows.len() - 2
+        );
+    } else {
+        // Only the radius equation excludes the center. Both endpoints pass every row.
+        check_rows(&certification, (site == 3).then_some(3));
+    }
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
