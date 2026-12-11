@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Earcut counts triangles emitted by local crossing repairs and accepts a
+  two-vertex remainder after a repair. The clipping loop uses its existing
+  failed-pass check, removing a counter that overflowed on 32-bit targets
+  at 32,768 active vertices.
 - Earcut rejects holes on an exterior that normalizes to fewer than three
   vertices or has zero signed area. Without holes such an exterior still
   returns an empty triangulation.

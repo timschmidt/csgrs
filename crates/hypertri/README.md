@@ -128,9 +128,12 @@ admissible evidence under the selected policy.
 | Validate one simple ring and retain its winding | `triangulate_simple_ring` |
 | The same, fanning around a chosen ring vertex | `triangulate_simple_ring_around` |
 
-The result contains three indices per triangle. Diagnostics measure candidate,
-containment, bounding-box, cure, and split-fallback work; they are not topology
-certificates.
+The result contains three indices per triangle. Diagnostics count ear
+candidates, containment tests, crossing repairs and splits.
+`emitted_triangles` counts triangles before subdivision at collinear input
+sites, so the returned mesh can contain more triangles. On a self-crossing
+walk, a certified receipt covers the predicate decisions used by Earcut.
+Use `triangulate_simple_ring` when the input must be a simple boundary.
 
 `triangulate_simple_ring` returns `SimpleRingTriangulation`: indices oriented
 with the input boundary and its nonzero signed-area winding. It accepts a

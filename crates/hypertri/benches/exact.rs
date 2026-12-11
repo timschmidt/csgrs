@@ -1,23 +1,34 @@
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+//! Time rational-input planar and higher-dimensional triangulation workloads.
+
+use criterion::{Criterion, black_box};
 use hypertri::{Constraint, Point2, PredicatePolicy, Rational, Real, TriangulationContext};
 
+/// Refresh the catalog after ordinary benchmark runs.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Allow terminal decisions on each predicate-bearing workload.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Lift a signed integer to an exact scalar.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct an exact fixture ratio. Every call supplies a nonzero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::from(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Preserve both scalar coordinates in a planar site.
 fn p(x: Real, y: Real) -> Point2 {
     Point2::new(x, y)
 }
 
+/// Time Earcut, constraint recovery, Delaunay insertion, structural facts, and
+/// N-dimensional construction and validation on fixed inputs. Fixture setup is
+/// outside the timing loops. Report rows extract selected fields; their timings
+/// alone establish neither a topology validation result nor predicate certainty.
 fn bench_exact_triangulation(c: &mut Criterion) {
     let rational_spike = vec![
         p(r(0), r(0)),
@@ -369,9 +380,15 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     });
 }
 
-criterion_group!(
-    benches,
-    bench_exact_triangulation,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run the workloads with Criterion’s CLI settings, then update the benchmark catalog.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_exact_triangulation(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the benchmark group and emit the final Criterion summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

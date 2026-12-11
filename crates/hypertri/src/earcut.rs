@@ -40,7 +40,9 @@ pub struct EarcutDiagnostics {
     pub containment_bbox_rejects: usize,
     /// Number of non-triangle vertices tested with exact triangle containment.
     pub containment_tests: usize,
-    /// Number of triangles emitted by clipping, curing, or split fallback.
+    /// Triangles produced by the rectangle path or by clipping, crossing repair and
+    /// recursive splits. Subsequent subdivision at collinear input sites can increase
+    /// the number of triangles in the returned buffer.
     pub emitted_triangles: usize,
     /// Number of accepted local-intersection cures.
     pub local_intersection_cures: usize,
@@ -267,7 +269,9 @@ fn validated_simple_ring(
 /// yields an empty triangulation if it has no holes. Declaring any hole on
 /// such an exterior returns [`Error::InvalidInput`]. A zero signed area can
 /// also arise from a self-crossing ring. Use [`triangulate_simple_ring`] when
-/// one boundary requires a simplicity check.
+/// one boundary requires a simplicity check. On a self-crossing walk with
+/// nonzero signed area, local crossing repair can produce triangles without
+/// certifying a tiling under a fill rule.
 pub fn triangulate(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
@@ -1092,7 +1096,8 @@ fn clip_ring(
 }
 
 /// Clip decided ears, updating neighboring turns after each removal. Retry after filtering or a
-/// local crossing cure, then search for a splitting diagonal if necessary.
+/// local crossing cure, then search for a splitting diagonal if necessary. For a fixed
+/// walk length, a failed pass either exits or shortens the walk before retrying.
 fn clip_ring_with_splits(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -1105,37 +1110,10 @@ fn clip_ring_with_splits(
     let mut cursor = 0;
     let mut misses = 0;
     let mut undecided = None;
-    let mut guard = ring.len() * ring.len() * 4 + 1;
     let mut prepared_convex =
         prepare_local_convexity(evaluator, vertices, &ring, winding, diagnostics)?;
 
     while ring.len() > 3 {
-        if guard == 0 {
-            let (cured_ring, mut cured_triangles, cured) =
-                cure_local_intersections(evaluator, vertices, ring, winding)?;
-            if cured {
-                triangles.append(&mut cured_triangles);
-                triangles.append(&mut clip_ring_with_splits(
-                    evaluator,
-                    vertices,
-                    cured_ring,
-                    winding,
-                    split_depth,
-                    diagnostics,
-                )?);
-                return Ok(triangles);
-            }
-            return split_or_fail(
-                evaluator,
-                vertices,
-                cured_ring,
-                winding,
-                split_depth,
-                diagnostics,
-            );
-        }
-        guard -= 1;
-
         // Only a proved ear may be clipped. An unresolved candidate stays in
         // the ring while we try the other ears, and remains a typed failure if
         // a complete pass cannot make progress.
@@ -1197,29 +1175,18 @@ fn clip_ring_with_splits(
             prepared_convex =
                 prepare_local_convexity(evaluator, vertices, &ring, winding, diagnostics)?;
             if ring.len() == previous_len {
-                let (cured_ring, mut cured_triangles, cured) =
-                    cure_local_intersections(evaluator, vertices, ring, winding)?;
-                triangles.append(&mut cured_triangles);
-                if cured {
+                if cure_local_intersections(evaluator, vertices, &mut ring, &mut triangles)? {
                     diagnostics.local_intersection_cures += 1;
-                    diagnostics.emitted_triangles += cured_triangles.len() / 3;
-                    ring = cured_ring;
+                    diagnostics.emitted_triangles += 1;
                     prepared_convex =
                         prepare_local_convexity(evaluator, vertices, &ring, winding, diagnostics)?;
                     cursor = 0;
                     misses = 0;
-                    guard = ring.len() * ring.len() * 4 + 1;
                     continue;
                 }
 
-                let mut split_triangles = split_or_fail(
-                    evaluator,
-                    vertices,
-                    cured_ring,
-                    winding,
-                    split_depth,
-                    diagnostics,
-                )?;
+                let mut split_triangles =
+                    split_or_fail(evaluator, vertices, ring, winding, split_depth, diagnostics)?;
                 triangles.append(&mut split_triangles);
                 return Ok(triangles);
             }
@@ -1228,25 +1195,28 @@ fn clip_ring_with_splits(
         }
     }
 
-    let sign = evaluator.orient2(&vertices[ring[0]], &vertices[ring[1]], &vertices[ring[2]])?;
+    let [a, b, c] = ring[..] else {
+        return Ok(triangles);
+    };
+    let sign = evaluator.orient2(&vertices[a], &vertices[b], &vertices[c])?;
     if sign != Sign::Zero {
-        push_triangle(&mut triangles, ring[0], ring[1], ring[2], sign);
+        push_triangle(&mut triangles, a, b, c, sign);
         diagnostics.emitted_triangles += 1;
     }
 
     Ok(triangles)
 }
 
-/// Try the first removable local crossing. Return its shortened walk and triangle, or the
-/// original walk with an empty triangle list.
+/// Remove the first curable crossing pair and append its counterclockwise triangle.
+/// A false return leaves both buffers untouched.
 fn cure_local_intersections(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
-    ring: Vec<usize>,
-    _winding: Sign,
-) -> Result<(Vec<usize>, TriangleIndices, bool)> {
+    ring: &mut Vec<usize>,
+    triangles: &mut TriangleIndices,
+) -> Result<bool> {
     if ring.len() < 4 {
-        return Ok((ring, TriangleIndices::new(), false));
+        return Ok(false);
     }
 
     for cursor in 0..ring.len() {
@@ -1256,30 +1226,27 @@ fn cure_local_intersections(
         let q_pos = (cursor + 1) % len;
         let b_pos = (cursor + 2) % len;
 
-        if local_intersection_is_curable(evaluator, vertices, &ring, a_pos, p_pos, q_pos, b_pos)? {
+        if local_intersection_is_curable(evaluator, vertices, ring, a_pos, p_pos, q_pos, b_pos)? {
             let a = ring[a_pos];
             let p = ring[p_pos];
             let b = ring[b_pos];
-            let mut cured_ring = ring.clone();
 
             // This is earcut's local-intersection cure: when two nearby
             // boundary edges cross, emit the triangle that bridges around the
             // twist and remove the two offending vertices. Exact segment and
             // orientation tests replace earcutr's floating-point tests.
-            remove_adjacent_positions(&mut cured_ring, p_pos, q_pos);
-
             let sign = predicates::orient2(evaluator, &vertices[a], &vertices[p], &vertices[b])?;
             if sign == Sign::Zero {
-                return Ok((ring, TriangleIndices::new(), false));
+                return Ok(false);
             }
 
-            let mut triangles = TriangleIndices::new();
-            push_triangle(&mut triangles, a, p, b, sign);
-            return Ok((cured_ring, triangles, true));
+            remove_adjacent_positions(ring, p_pos, q_pos);
+            push_triangle(triangles, a, p, b, sign);
+            return Ok(true);
         }
     }
 
-    Ok((ring, TriangleIndices::new(), false))
+    Ok(false)
 }
 
 /// Require a proper crossing, nonzero replacement triangle and a clear replacement edge outside
@@ -2433,16 +2400,16 @@ mod tests {
             filter_ring(&evaluator, &vertices, vec![0, 1]).unwrap(),
             vec![0, 1]
         );
-        assert!(
-            !cure_local_intersections(&evaluator, &vertices, vec![0, 1, 2], Sign::Positive)
-                .unwrap()
-                .2
-        );
-        assert!(
-            !cure_local_intersections(&evaluator, &vertices, vec![0, 1, 2, 3], Sign::Positive,)
-                .unwrap()
-                .2
-        );
+        for original in [vec![0, 1, 2], vec![0, 1, 2, 3]] {
+            let mut ring = original.clone();
+            let mut triangles = vec![0, 1, 2];
+            assert!(
+                !cure_local_intersections(&evaluator, &vertices, &mut ring, &mut triangles)
+                    .unwrap()
+            );
+            assert_eq!(ring, original);
+            assert_eq!(triangles, [0, 1, 2]);
+        }
 
         let mut wrapped = vec![0, 1, 2, 3];
         remove_adjacent_positions(&mut wrapped, 3, 0);
@@ -2586,15 +2553,82 @@ mod tests {
             exact_point(4, 4),
             exact_point(-1, 4),
         ];
-        let ring = vec![0, 1, 2, 3, 4, 5];
-
-        let (cured_ring, triangles, cured) =
-            cure_local_intersections(&evaluator(), &vertices, ring, Sign::Positive).unwrap();
-
-        assert!(cured);
-        assert_eq!(cured_ring, vec![0, 3, 4, 5]);
+        let mut ring = vec![0, 1, 2, 3, 4, 5];
+        let mut triangles = Vec::new();
+        assert!(
+            cure_local_intersections(&evaluator(), &vertices, &mut ring, &mut triangles).unwrap()
+        );
+        assert_eq!(ring, vec![0, 3, 4, 5]);
         assert_eq!(triangles.len(), 3);
         assert!(triangles.iter().all(|&index| index < vertices.len()));
+    }
+
+    /// A clipped ear, a crossing repair and the final triple each contribute one emission.
+    #[test]
+    fn earcut_reports_the_triangle_emitted_by_a_local_crossing_cure() {
+        let vertices =
+            [(5, 3), (2, 5), (5, 2), (0, 1), (3, 5), (1, 4)].map(|(x, y)| exact_point(x, y));
+        let strict = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        for context in [strict, APPROX] {
+            assert!(matches!(
+                triangulate_simple_ring(&context, &vertices),
+                Err(Error::InvalidInput { .. })
+            ));
+            let outcome = crate::earcut_report(&context, &vertices, &[]).unwrap();
+            assert_eq!(outcome.certainty, crate::TriangulationCertainty::Certified);
+            let report = outcome.value;
+            let mut triangles = report.triangles.as_chunks::<3>().0.to_vec();
+            triangles.sort_unstable();
+            assert_eq!(triangles, [[3, 0, 5], [3, 2, 1], [3, 4, 5]]);
+            assert_eq!(report.diagnostics.local_intersection_cures, 1);
+            assert_eq!(report.diagnostics.split_fallbacks, 0);
+            assert_eq!(report.diagnostics.emitted_triangles, 3);
+        }
+    }
+
+    /// A four-site crossing repair leaves only its two surviving endpoints to clip.
+    #[test]
+    fn crossing_cure_remainder_has_no_final_triangle() {
+        let vertices = [(0, 0), (3, 3), (0, 3), (3, 0)].map(|(x, y)| exact_point(x, y));
+        let evaluator = evaluator();
+        let mut remainder = vec![0, 1, 2, 3];
+        let mut triangles = Vec::new();
+        assert!(
+            cure_local_intersections(&evaluator, &vertices, &mut remainder, &mut triangles)
+                .unwrap()
+        );
+        assert_eq!(remainder, [0, 3]);
+        assert_eq!(triangles, [3, 1, 0]);
+        let mut diagnostics = EarcutDiagnostics::default();
+        let tail = clip_ring(
+            &evaluator,
+            &vertices,
+            remainder,
+            Sign::Positive,
+            &mut diagnostics,
+        )
+        .unwrap();
+        assert!(tail.is_empty());
+        assert_eq!(diagnostics.emitted_triangles, 0);
+    }
+
+    /// Exercise the first walk length whose old quadratic counter overflowed on 32-bit hosts.
+    /// Repeated source indices force a failed ear pass followed by complete collapse.
+    #[test]
+    fn large_collapsed_walk_reaches_filter_after_a_failed_pass() {
+        let mut diagnostics = EarcutDiagnostics::default();
+        let triangles = clip_ring(
+            &evaluator(),
+            &[exact_point(0, 0)],
+            vec![0; 32_768],
+            Sign::Positive,
+            &mut diagnostics,
+        )
+        .unwrap();
+        assert!(triangles.is_empty());
+        assert!(diagnostics.ear_tests >= 32_768);
+        assert_eq!(diagnostics.emitted_triangles, 0);
+        assert_eq!(diagnostics.split_fallbacks, 0);
     }
 
     /// Exclude the repeated closing index from the square’s triangles.
@@ -2625,10 +2659,15 @@ mod tests {
             exact_point(0, 1),
         ];
 
-        let triangles = triangulate(&APPROX, &vertices, &[]).unwrap().value;
-
         // Ear clipping skips the collinear vertex; conformity reinserts it so
         // an extruded side wall split there shares every cap edge.
+        let report = triangulate_report(&APPROX, &vertices, &[]).unwrap().value;
+        assert_eq!(report.diagnostics.emitted_triangles, 2);
+        let triangles = report.triangles;
+        assert_eq!(
+            triangles,
+            triangulate(&APPROX, &vertices, &[]).unwrap().value
+        );
         assert_eq!(triangles.len(), 9);
         assert!((0..vertices.len()).all(|vertex| triangles.contains(&vertex)));
     }

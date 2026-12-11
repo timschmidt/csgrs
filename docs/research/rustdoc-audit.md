@@ -50469,6 +50469,69 @@ contained 20 documented named records and two generated members without
 separate prose (derived `clone` and `fmt`). Across the repository, 1,310 of
 3,149 Rust paths still lack an exact ledger reference.
 
+### Hypertri Earcut crossing repair and 32-bit loop progress (2026-12-11)
+
+Reviewed the stalled-pass and final-triple paths in
+`crates/hypertri/src/earcut.rs` against typed failure, certainty and
+regression retention (P6, P9, P35). On `754dd5577`, a six-site integer
+walk clipped one ear, repaired one crossing, and emitted the final triangle.
+The public diagnostics counted two emissions. The repair had already moved
+its triangle out of the temporary buffer when the caller read the length.
+The regression checks the three oriented source-index triples, the repair
+and split counts, and the certified receipt under both policies. The
+validated simple-ring entry point rejects the same crossing. A general
+Earcut repair does not establish a fill-rule interpretation of that walk.
+
+A separate four-site repair left two endpoints. Passing this remainder
+through clipping on the parent panicked while indexing the third site.
+The repair now appends one triangle to the existing buffer and the final
+orientation test consumes only a complete triple. Emissions count triangles
+before edge conformity. A five-site rectangle with a collinear boundary
+site checks two clipping emissions and three returned triangles.
+
+On 32-bit WASI the parent panicked at the initial `4 * n * n + 1` counter
+for 32,768 entries. The retained test isolates the active-walk loop using
+repeated indices so a full failed pass reaches the filter and collapses.
+For length `k`, at most `k + 1` consecutive misses enter the fallback.
+Clipping, successful filtering and crossing repair each remove vertices.
+An unchanged walk either splits into smaller walks or returns a failure.
+This progress argument eliminates the quadratic counter and its second
+split path, which could discard triangles already emitted if the counter
+wrapped. It applies to loop control only. It supplies no total-work,
+allocation or predicate-refinement bound.
+
+Read `crates/hypertri/benches/earcut.rs` and
+`crates/hypertri/benches/exact.rs` together with their catalog callback.
+The first suite measures binary64 lifting and clipping of a concave ring
+and a polygon with two holes. The second includes report-field reads,
+runtime dispatch, constrained and unconstrained Delaunay, 4D insertion,
+flips, and combinatorial, manifold and geometric validation. The polygon
+facts row reads cached fields. Its coordinates all reduce to integers with
+denominator one. Both suites allow the approximate terminal and their
+timings carry no per-row certainty. Documented harness functions follow
+Criterion 0.5.1’s original group and summary sequence.
+
+All 239 native all-feature Hypertri tests and doctests passed. Both
+benchmark smoke suites completed their 27 cases. The ten downstream
+Hypercurve finite-triangulation cases, seven Hyperbrep meshing tests and
+Hypergraphics polygon-surface test passed. The updated Hypertri workflow
+runs 43 Earcut-feature library tests and seven boundary differential tests
+on 32-bit WASI. Both passed locally with the repository runner and Node
+24.21.0. The 32,768-entry case also passed in a WASI release build.
+The initial cross-build exposed an unavailable process-timeout backend.
+The WASI test dependencies now use in-process generation and serial
+benchmarking. Both benchmark targets also checked on WASI.
+
+Private all-feature library Rustdoc, focused native Clippy and formatting
+passed. Private Rustdoc JSON contained attached prose on all five named
+records in the Earcut benchmark and all eight in the exact benchmark.
+An Earcut-feature WASI inventory retained unit fixtures as ordinary
+functions in a scratch source copy. All 115 named declarations in the
+Earcut source had attached prose. Eighteen generated trait members lacked
+separate prose. The repository-wide strict pedantic zizmor scan reported
+no findings in offline mode. There are 1,308 of 3,149 Rust paths without an
+exact ledger reference.
+
 ## Next work
 
 Check the Hyperlimit and Hyperlattice allocation profilers for the same
@@ -50478,11 +50541,9 @@ Check other validation paths for nonadjacent intersections and coincident
 sites in manually assembled triangulations. Trace the rational coordinate
 broad-phase ordering guarantee through conversion caches and interruption.
 Trace the constraints path’s published point table for new sites. In Earcut,
-qualify the local crossing cure through the public entry point. One fallback
-reads the emitted triangle count after draining the vector. Check indexing
-of walks shortened to two sites, the quadratic guard arithmetic at large
-ring sizes on 32-bit targets, and retention of earlier triangles on a guard
-fallback. Trace final conformity after splitting edges at source sites.
+trace final conformity after splitting edges at source sites and the
+representable range of the public `usize` diagnostic counters on 32-bit
+targets, especially the cumulative number of containment candidates.
 Check how triangulation errors carry lower-level refinement reasons and how
 collinearity storage/count limits propagate to callers as resource failures.
 

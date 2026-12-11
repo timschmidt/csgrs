@@ -5,6 +5,7 @@ on:
     branches: ["**"]
     paths:
       - "crates/hypertri/**"
+      - "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"
       - "crates/hyperreal/**"
@@ -14,6 +15,7 @@ on:
   pull_request:
     paths:
       - "crates/hypertri/**"
+      - "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"
       - "crates/hyperreal/**"
@@ -100,6 +102,19 @@ jobs:
 
       - name: Test all features
         run: cargo test --all-features
+
+      - name: Install Node for the 32-bit Earcut tests
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+
+      - name: Test Earcut clipping and boundary incidence on WASI
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ../hyperlattice-interval/conformance/run-wasi-test.mjs
+        run: |
+          rustup target add wasm32-wasip1
+          cargo test --locked --target wasm32-wasip1 --features earcut --lib --test earcutr_differential -- --test-threads=1
 
       - name: Test every Real representation and cache layout
         run: scripts/representation_coverage.sh
