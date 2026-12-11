@@ -11,9 +11,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-voxelis.workspace = true
+voxelis = { workspace = true, features = ["vtm"] }
 tracy-client = { workspace = true, optional = true }
 
 [features]
-default = ["voxelis/vtm"]
+default = []
 tracy = ["dep:tracy-client", "voxelis/tracy"]

@@ -14,7 +14,7 @@ use wide::f32x8;
 #[cfg(feature = "vtm")]
 use crate::io::{
     consts::VTC_MAGIC,
-    varint::{decode_varint_u32_from_reader, encode_varint},
+    varint::{decode_varint_u32_from_reader, encode_varint_u32},
 };
 
 use crate::{
@@ -469,7 +469,7 @@ pub fn serialize_chunk<T: VoxelTrait>(
 
     let root_id = chunk.get_root_id();
     let new_id = *id_map.get(&root_id.index()).unwrap();
-    let new_id_bytes = encode_varint(new_id as usize);
+    let new_id_bytes = encode_varint_u32(new_id);
 
     writer.write_all(&new_id_bytes).unwrap();
 }

@@ -48922,6 +48922,78 @@ Morton bit spread, external face order and test bodies were reviewed in source.
 The exact-path inventory now lists 1,468 of 3,062 Rust paths without ledger
 references. File references alone establish no coverage percentage.
 
+### Voxelis model interchange and triangle file adapters
+
+Reviewed the VTM scalar fields, model-file envelope, position-only OBJ input
+and both conversion command entry points on 9cfa37df9. P6, P31 and P35
+apply to representable integer fields, sampled mesh fidelity and regression
+retention.
+
+- `crates/hypervoxel/voxelis/src/io/varint.rs` and its chunk-root writer in
+  `crates/hypervoxel/voxelis/src/world/voxchunk.rs`. The slice and buffered
+  u32 readers accepted high bits in their fifth group. The native reader also
+  lost high bits and could advance past its last possible group. Both widths
+  now stop at the first impossible group. All 256 final bytes are exercised
+  for each width, including the reader position after refusal, truncation
+  and successful redundant zero groups. Chunk roots use the u32 wire encoder.
+- `crates/hypervoxel/voxelis/src/io/consts.rs`,
+  `crates/hypervoxel/voxelis/src/io/flags.rs` and
+  `crates/hypervoxel/voxelis/src/io/mod.rs`. Reviewed the model and chunk
+  markers, version, reserved words, plain/compressed flags, feature gates
+  and re-exports. Checked the bitflags expansion for the internal field,
+  constants, flag operators and iteration.
+- `crates/hypervoxel/voxelis/src/io/import.rs` and
+  `crates/hypervoxel/voxelis/src/io/export.rs`. Replayed a file with a
+  255-byte UTF-8 name, independent big-endian fields, digest, stored length,
+  material bytes, branch mask and child ID. Both plain and compressed files
+  preserved two distinct local sites after a subsequent edit. Before repair,
+  a 256-byte name replaced a previous destination with a partial header.
+  File exporters now flush before reporting success, including the final
+  short buffer. OBJ one-based indices cover the entire binary u32 range.
+  The memory budget controls the node store. The file adapter also holds
+  stored and decompressed payload buffers outside that budget.
+- `crates/hypervoxel/voxelis/src/io/obj_reader.rs`. Blank lines previously
+  panicked, empty input produced negative infinite size and a four-corner
+  face lost its last corner. Reviewed decimal binary64 intake, finite extent,
+  comment handling, signed references relative to the face, positive forward
+  references and the voxelizer's one-based indexing. The buffered reader
+  reports malformed and unsupported triangle records as invalid data.
+- `crates/hypervoxel/vtm-voxelize/src/main.rs`,
+  `crates/hypervoxel/vtm-voxelize/README.md`,
+  `crates/hypervoxel/vtm-export/src/main.rs` and
+  `crates/hypervoxel/vtm-export/Cargo.toml`. Depth 256 previously narrowed
+  to zero. Both numeric argument domains are checked before opening files.
+  VTM export now builds independently with default features disabled. Ran
+  both binaries in sequence on a small OBJ triangle with relative references.
+  Output had eight distinct unit-cube corners and two outward triangles on
+  each of six faces. Depth 256 returned failure without creating an output.
+- `crates/hypervoxel/voxelis/tests/obj.rs` and
+  `crates/hypervoxel/voxelis/tests/vtm.rs` contain the public file and
+  buffer fixtures, including an overflowing chunk root followed by a valid
+  empty-root retry, filesystem destination preservation and final write
+  failure on Linux's full device.
+
+Passed 140 native Voxelis tests with VTM and memory statistics, 82 without
+default features, 11 release file-adapter tests, the release index-width
+test, both CLI argument tests, the voxelizer consumer and five Hypervoxel
+legacy-adapter tests. The three varint fixtures passed with VTM alone and
+in a 32-bit WASI executable built from the same codec and test sources.
+All-target all-feature Clippy passed for Voxelis and the two CLIs. Private
+HTML built for minimal and all-feature Voxelis and both all-feature CLIs with
+Rustdoc warnings denied. Existing Cargo manifest warnings remain. Private
+JSON for the seven I/O files has prose on 58 of 59 named declarations and
+both re-exports. The remaining field comes from bitflags. Of the 30 emitted
+trait implementation members, 12 have attached docs. The other 18 and six
+derived members come from flag expansion. No blanket coverage claim follows
+from these builds. The exact-path inventory lists 1,459 of 3,064 Rust files
+without ledger references. Both audit-tool suites passed, covering 18 tests.
+
+Continue the VTM model audit at decoded graph validity, replay into an
+already populated interner, stored aggregate values, resource accounting,
+root ownership during clear/resize and the distinction between a maximum
+chunk coordinate and an exclusive dimension. The file-level checksum and
+well-formed round trip establish only the checked payload cases.
+
 ## Next work
 
 Continue semantic review of the existing tangent and contact specializations in

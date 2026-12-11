@@ -43,6 +43,7 @@ tracy-client = { workspace = true, optional = true }
 zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
+tempfile = "3"
 criterion2 = { version = "3.0" }
 rand.workspace = true
 

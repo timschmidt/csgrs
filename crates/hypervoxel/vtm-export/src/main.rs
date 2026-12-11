@@ -1,3 +1,5 @@
+//! Extract a triangle display mesh from a VTM model at the finest stored resolution.
+
 use std::path::Path;
 
 use voxelis::{
@@ -6,6 +8,7 @@ use voxelis::{
     world::VoxModel,
 };
 
+/// Load the input with a 1 GiB interner and use the output file stem as the OBJ object name.
 fn main() {
     #[cfg(feature = "tracy")]
     tracy_client::Client::start();

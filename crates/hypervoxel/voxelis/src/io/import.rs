@@ -1,3 +1,5 @@
+//! Read VTM file headers and materialize their voxel model payloads.
+
 use std::{io::Read, path::Path};
 
 use byteorder::{BigEndian, ReadBytesExt};
@@ -11,6 +13,14 @@ use super::{
     consts::{VTM_MAGIC, VTM_VERSION},
 };
 
+/// Load a version 1.0 file with a plain or Zstandard-compressed payload. Check the
+/// marker, version, known flags, UTF-8 name and MD5 digest of the uncompressed
+/// bytes. The name and reserved fields are discarded. The caller chooses the
+/// voxel type and may override the stored chunk edge length.
+///
+/// The memory budget configures the node interner. The stored and decompressed
+/// payloads are buffered independently of it. File, header, decompression, checksum
+/// and model decoding failures panic. The checksum covers only the model payload.
 pub fn import_model_from_vtm<T: VoxelTrait, P: AsRef<Path>>(
     path: &P,
     memory_budget: usize,
@@ -34,6 +44,7 @@ pub fn import_model_from_vtm<T: VoxelTrait, P: AsRef<Path>>(
     println!("Flags: {flags:?}");
 
     let lod_level = reader.read_u8().unwrap();
+    let max_depth = MaxDepth::new(lod_level);
     println!("LOD Level: {lod_level}");
 
     let chunk_world_size = reader.read_f32::<BigEndian>().unwrap();
@@ -90,7 +101,7 @@ pub fn import_model_from_vtm<T: VoxelTrait, P: AsRef<Path>>(
 
     let chunk_world_size = target_chunk_world_size.unwrap_or(chunk_world_size);
 
-    let mut model = VoxModel::empty(MaxDepth::new(lod_level), chunk_world_size, memory_budget);
+    let mut model = VoxModel::empty(max_depth, chunk_world_size, memory_budget);
     model.world_bounds = world_bounds;
     model.deserialize(&data);
 

@@ -7,10 +7,10 @@ result as `.vtm`.
 vtm-voxelize <max_depth> <chunk_size_in_m> <input.obj> <output.vtm>
 ```
 
-For example:
+Depth ranges from 0 through 6. The chunk edge length must be positive and finite.
 
 ```sh
-cargo run -p vtm-voxelize --release -- 8 1.0 model.obj model.vtm
+cargo run -p vtm-voxelize --release -- 6 1.0 model.obj model.vtm
 ```
 
 The current CLI reserves a 16 GiB interner budget. Voxelization uses

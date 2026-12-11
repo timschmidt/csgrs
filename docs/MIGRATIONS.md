@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis VTM integers and triangle input (2026-12-11)
+
+VTM pattern identifiers must fit in 32 bits. The native integer helper
+uses the host word width. A decoder returns `None` for an overflowing
+terminal group or a continuation on the last available group. It consumes
+that group and leaves subsequent bytes unread. Writers preserve the wire
+encoding of valid values. The file exporter checks the 255-byte UTF-8 name
+and stored payload length before opening the destination. File exporters
+now surface errors flushing their last buffered bytes.
+
+`Obj::read` accepts a buffered source and returns an I/O result. The
+existing `Obj::parse` path entry point panics on errors. Triangle faces
+must resolve to three position indices. Relative negative indices now
+resolve to positive one-based positions, and a polygon with extra corners
+is rejected. Blank lines and comments are accepted. Empty vertex input
+has zero size and inverted bounds. Vertex positions and their extent must
+fit in finite binary64 values.
+
+Pass `vtm-voxelize` a depth from 0 through 6 and a positive finite chunk
+edge length in meters. Larger decimal depths used to wrap when narrowed
+to a byte. The tool's 16 GiB interner budget requires an address width
+that can represent it. The `vtm-export` binary enables VTM I/O in its
+dependency even with default features disabled.
+
 ## Voxelis addressing, bounds and surface extraction (2026-12-11)
 
 Child-index macros evaluate each coordinate and depth expression once.
