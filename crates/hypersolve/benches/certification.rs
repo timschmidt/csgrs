@@ -3911,13 +3911,26 @@ fn certification(c: &mut Criterion) {
     c.bench_function("determinant_bareiss", |b| {
         b.iter(|| determinant_bareiss(&[vec![r(2), r(1)], vec![r(1), r(-1)]], -64))
     });
-    let terminal_zero = (Real::pi() + Real::e()) - (Real::e() + Real::pi());
-    let pivot_free_matrix = [
-        vec![terminal_zero, Real::zero()],
+    let commuted_sum_zero = (Real::pi() + Real::e()) - (Real::e() + Real::pi());
+    let commuted_sum_matrix = [
+        vec![commuted_sum_zero, Real::zero()],
         vec![Real::zero(), Real::one()],
     ];
-    c.bench_function("determinant_bareiss_pivot_free_terminal_2", |b| {
-        b.iter(|| determinant_bareiss(&pivot_free_matrix, -128))
+    c.bench_function("determinant_bareiss_commuted_sum_zero_2", |b| {
+        b.iter(|| {
+            let report = determinant_bareiss(&commuted_sum_matrix, -128).unwrap();
+            assert_eq!(
+                report.method,
+                hypersolve::BareissDeterminantMethod::FractionFree
+            );
+            assert!(
+                report
+                    .determinant
+                    .exact_rational_ref()
+                    .is_some_and(Rational::is_zero)
+            );
+            report
+        })
     });
     c.bench_function("solve_dense_linear_system_bareiss", |b| {
         b.iter(|| {
@@ -3929,16 +3942,19 @@ fn certification(c: &mut Criterion) {
             )
         })
     });
-    let terminal_solve_matrix = [vec![r(1), r(1)], vec![r(0), r(1)]];
-    let terminal_solve_rhs = [Real::pi() + Real::e(), Real::pi()];
-    c.bench_function("solve_dense_bareiss_approximate_terminal_replay", |b| {
+    let triangular_matrix = [vec![r(1), r(1)], vec![r(0), r(1)]];
+    let triangular_rhs = [Real::pi() + Real::e(), Real::pi()];
+    c.bench_function("solve_dense_bareiss_exact_triangular_replay", |b| {
         b.iter(|| {
-            solve_dense_linear_system_bareiss(
-                &terminal_solve_matrix,
-                &terminal_solve_rhs,
+            let report = solve_dense_linear_system_bareiss(
+                &triangular_matrix,
+                &triangular_rhs,
                 -128,
                 hyperlimit::PredicatePolicy::APPROXIMATE_512,
             )
+            .unwrap();
+            check_two_row_replay(&report, hyperlimit::Certainty::Exact);
+            report
         })
     });
     let dense_multi_rhs_matrix = [vec![r(2), r(1)], vec![r(1), r(-1)]];
@@ -8124,13 +8140,80 @@ fn bernstein_subdivision(c: &mut Criterion) {
     group.finish();
 }
 
-/// Register the certification, Bernstein and quadratic extraction workloads in order,
+/// Require two zero residual signs in source order and the expected qualification
+/// of both the replay and solve. Read the returned receipts without querying the scalars.
+fn check_two_row_replay(report: &hypersolve::BareissSolveReport, expected: hyperlimit::Certainty) {
+    let replay = &report.residual_replay;
+    assert!(replay.accepted);
+    assert_eq!(replay.rows.len(), 2);
+    for (i, row) in replay.rows.iter().enumerate() {
+        assert_eq!(row.row_index, i);
+        assert_eq!(row.sign, hyperreal::RealSign::Zero);
+    }
+    assert_eq!(replay.certainty, expected);
+    assert_eq!(report.certainty, expected);
+    assert_eq!(
+        replay
+            .rows
+            .iter()
+            .any(|row| row.certainty == hyperlimit::Certainty::Approximate),
+        expected == hyperlimit::Certainty::Approximate
+    );
+}
+
+/// Exercise bounded determinant fallback and policy-qualified dense replay.
+/// Each timed call checks its method or certainty receipt. The determinant
+/// gets a fresh pivot per call because refining its sign can warm subsequent solves.
+fn bareiss_fallbacks(c: &mut Criterion) {
+    c.bench_function("determinant_bareiss_delayed_positive_pivot_free_2", |b| {
+        b.iter_batched(
+            || {
+                let pi = Real::pi();
+                let [_, upper] = pi.certified_rational_interval(-256).unwrap();
+                [
+                    vec![Real::from(upper) - pi, Real::zero()],
+                    vec![Real::zero(), Real::one()],
+                ]
+            },
+            |matrix| {
+                let report = determinant_bareiss(&matrix, -128).unwrap();
+                assert_eq!(
+                    report.method,
+                    hypersolve::BareissDeterminantMethod::PivotFreeFaddeevLeverrier
+                );
+                report
+            },
+            BatchSize::SmallInput,
+        );
+    });
+
+    let e = Real::e();
+    let pi = Real::pi();
+    let matrix = [vec![e.clone(), pi.clone()], vec![pi, e]];
+    let rhs = [r(1), r(2)];
+    c.bench_function("solve_dense_bareiss_transcendental_terminal_replay", |b| {
+        b.iter(|| {
+            let report = solve_dense_linear_system_bareiss(
+                &matrix,
+                &rhs,
+                -128,
+                hyperlimit::PredicatePolicy::APPROXIMATE_512,
+            )
+            .unwrap();
+            check_two_row_replay(&report, hyperlimit::Certainty::Approximate);
+            report
+        });
+    });
+}
+
+/// Register certification, subdivision, extraction and Bareiss fallback workloads,
 /// then pass the configured Criterion instance to the benchmark catalog writer.
 pub fn benches() {
     let mut criterion = Criterion::default().configure_from_args();
     certification(&mut criterion);
     bernstein_subdivision(&mut criterion);
     quadratic_extraction::quadratic_extraction(&mut criterion);
+    bareiss_fallbacks(&mut criterion);
     benchmark_report::finish_benchmark_report(&mut criterion);
 }
 

@@ -47058,10 +47058,65 @@ targets. Workspace formatting, diff whitespace and all 18 inventory-tool
 tests passed. This review covers the native diagnostic driver. Other benchmark
 bodies and target configurations remain open below.
 
+### Hypersolve linear certification workloads and Bareiss receipts
+
+Reviewed the nineteen contiguous linear workloads in
+`crates/hypersolve/benches/certification.rs` from the affine Krawczyk box
+through the cyclic sparse pattern. On `b65ff6b88` the purported pivot-free
+determinant returned `FractionFree` with exact rational zero. The purported
+terminal replay returned two exact zero signs and exact solve certainty.
+A successful Criterion test alone did not distinguish these outcomes (P8,
+P9, P27, P37). The old inputs now have descriptive names. Two new workloads
+check the actual fallback method and terminal receipt on every measured call.
+The historical labels and their current counterparts are recorded in
+`crates/hypersolve/benchmarks.md` outside both generated sections.
+
+Checked the affine root (3, 2) on the boundary of the box, both ranks of
+two, determinant −3, the two authored dense solutions (2, 1) and (1, −2),
+and the all-ones tridiagonal solution. The three-variable sparse solve
+returned (1, 2, 2). On the 32-variable arrowhead the authored order filled
+930 positions, one per ordered pair of distinct leaves, and minimum degree
+introduced none. Both orders preserved the all-ones solution and accepted
+the source residuals. Neither order introduced fill on the tridiagonal
+fixture. The 64-variable cyclic permutation needed 63 row swaps and no fill.
+A before/after probe ran the original operation closures in order and compared
+the full reports and thread-local trace snapshots, including rational counters.
+All nineteen matched. An experimental verification pass warmed arithmetic
+caches and changed counts, so it was discarded.
+
+The updated public Rustdoc in `crates/hypersolve/src/bareiss.rs` distinguishes
+determinant construction from a decision about its sign, identifies the
+back-substitution and shared inverse failure sites, and explains the
+relationship between pivot, determinant, column replay and batch certainty.
+The six tests in `crates/hypersolve/tests/bareiss_singularity.rs` and their
+included hidden-positive fixture were reviewed. Three new regressions check
+the delayed positive pivot before and after refinement, the exactly replayed
+triangular system under both policies, and a mixed batch with one exact and
+one terminal replay in either column order. A strict retry returns
+`UnknownResidual` for the mixed batch. The triangular control compares
+coordinates to e and π using certified value comparison.
+
+All 419 native Criterion rows passed test mode in the dev and bench profiles. A short repeated run checked
+the four affected rows through Criterion's measurement path. Substituting the
+old controls into the new fallback fixtures in a disposable executable caused
+each named row to fail its receipt check. The six integration tests passed
+natively and on WASI Preview 1, and all 28 Bareiss unit tests passed natively.
+Clippy and private Rustdoc ran with warnings denied. The hidden-item JSON
+inventory found prose on 121/121 native benchmark declarations, including
+the support modules. A private inspection copy retaining the test bodies
+had prose on 9/9 declarations. The native library inventory for `bareiss.rs`
+reported 122/154 with attached prose. The 32 remaining entries come from
+derives, with ten each for clone, formatting and equality, plus two compiler-generated
+Eq field checks. The expanded comparisons include the stored report fields
+and their scalar representations. The module now documents how to compare
+solutions across those representations. Workspace formatting, diff whitespace and
+all 18 inventory-tool tests passed. No performance comparison is claimed.
+Review of the rest of the certification callback remains open.
+
 ## Next work
 
-Continue the certification callback at the remaining linear, fiber, resultant
-and root timing bodies. Reconcile their expected success or refusal with the
+Continue the certification callback at the remaining fiber, resultant and
+root timing bodies. Reconcile their expected success or refusal with the
 actual reports before admitting measurements.
 Check nested material islands on initial import into the compound Geo preview,
 and cancellation in the sampled traversal-area sum at large translations.

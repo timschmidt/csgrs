@@ -5,6 +5,11 @@
 //! The dense determinant also supports a pivot-free recurrence. Solve reports
 //! carry candidate coordinates, pivot evidence and the residual replay of
 //! the original equations. Dense solve decisions retain their policy certainty.
+//!
+//! Derived report equality compares the stored fields, including pivot history,
+//! residual receipts and each scalar's symbolic representation. To compare
+//! solutions across representations, compare coordinates with a certified
+//! predicate and check the source-equation replay under its recorded policy.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,7 +35,8 @@ use crate::sparse_pattern::{
 pub enum BareissError {
     /// The matrix was not square, or the right-hand side shape did not match.
     DimensionMismatch,
-    /// A pivot sign could not be certified within the requested bound.
+    /// The pivot or final determinant decision could establish neither an
+    /// admissible nonzero divisor nor certified singularity under the requested policy.
     UndecidedPivot {
         /// Elimination column, or the final column of a determinant whose sign was unresolved.
         pivot: usize,
@@ -45,10 +51,11 @@ pub enum BareissError {
         /// Pivot column whose exact division failed.
         pivot: usize,
     },
-    /// The determinant was nonzero, but a Cramer numerator was not divisible in
-    /// the current exact `Real` package.
+    /// Construction of a reciprocal for back substitution or the shared
+    /// determinant inverse for Cramer's rule failed in the scalar layer.
     UnsupportedSolutionDivision {
-        /// Solution column whose numerator division failed.
+        /// Coordinate being solved by back substitution, or zero when constructing
+        /// the determinant inverse before the first Cramer coordinate.
         column: usize,
     },
     /// Exact residual replay of the solved candidate could not decide a row.
@@ -129,20 +136,24 @@ pub enum BareissDeterminantMethod {
     PivotFreeFaddeevLeverrier,
 }
 
-/// Exact determinant report produced by fraction-free Bareiss elimination.
+/// Determinant expression and evidence for the construction that returned it.
+/// A successful determinant call can still leave the sign of the expression undecided.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BareissDeterminantReport {
     /// Exact determinant of the input matrix.
     pub determinant: Real,
-    /// Number of row swaps applied during elimination.
+    /// Swaps used by the reported construction. The pivot-free recurrence restarts
+    /// on the source matrix and reports zero.
     pub swaps: usize,
-    /// Row choices made before the final determinant check. The pivot-free method has an empty list.
+    /// Fraction-free pivot choices preceding the last diagonal entry or early
+    /// singular return. The pivot-free recurrence returns an empty list.
     pub pivots: Vec<BareissPivot>,
     /// Exact construction used to produce the determinant expression.
     pub method: BareissDeterminantMethod,
 }
 
-/// Exact dense linear solve report built from Bareiss determinants.
+/// Candidate from augmented elimination or Cramer's rule, with the determinant
+/// construction and policy-qualified replay of the original equations.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BareissSolveReport {
     /// Candidate coordinates in source column order. Inspect the replay and overall certainty.
@@ -151,13 +162,16 @@ pub struct BareissSolveReport {
     pub determinant: BareissDeterminantReport,
     /// Numerators from Cramer's rule, one per solution coordinate.
     pub numerators: Vec<Real>,
-    /// Exact replay of `A*x-b` for the returned solution.
+    /// Exact residual expressions and policy-qualified signs for `A*x-b`.
+    /// Inspect the replay's acceptance and certainty together.
     pub residual_replay: DenseResidualReplayReport,
-    /// Weakest predicate evidence consumed by determinant and residual decisions.
+    /// Weakest certainty among the pivot, determinant and residual decisions
+    /// used by the construction that returned this candidate.
     pub certainty: PredicateCertainty,
 }
 
-/// Exact dense linear solve report for several right-hand sides sharing one matrix.
+/// Candidate columns from a shared elimination or determinant inverse.
+/// Each column retains its own replay qualification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BareissMultiRhsSolveReport {
     /// Candidate coordinates per right-hand side, in input order. See the replays and overall certainty.
@@ -166,9 +180,10 @@ pub struct BareissMultiRhsSolveReport {
     pub determinant: BareissDeterminantReport,
     /// Cramer numerators for each solution vector, in input order.
     pub numerators: Vec<Vec<Real>>,
-    /// Independent exact `A*x-b` replay for each solution vector.
+    /// Independent `A*x-b` replays in right-hand-side order. A column accepted
+    /// with exact signs can coexist with one accepted by terminal approximation.
     pub residual_replays: Vec<DenseResidualReplayReport>,
-    /// Weakest predicate evidence consumed by all determinant and residual decisions.
+    /// Weakest certainty of the shared construction and all reported replays.
     pub certainty: PredicateCertainty,
 }
 
@@ -441,11 +456,12 @@ fn pivot_free_determinant(matrix: &[Vec<Real>]) -> BareissDeterminantReport {
     }
 }
 
-/// Computes an exact determinant with Bareiss fraction-free elimination.
+/// Construct the determinant of a square matrix, trying fraction-free elimination first.
 ///
-/// Pivot choices are certified through [`Real::certified_sign_until`]. A
-/// certified zero determinant is returned as a successful report with
-/// `determinant == 0`. If a pivot cannot be certified within the fast bound,
+/// Pivot selection uses [`Real::certified_sign_until`]. A column proved to
+/// have no pivot yields an exact zero. The last diagonal entry or pivot-free
+/// expression can represent zero without a structural zero witness. If a
+/// pivot cannot be certified within the fast bound,
 /// or a fraction-free intermediate is unavailable, a pivot-free exact
 /// Faddeev-LeVerrier construction completes the determinant without making a
 /// topology decision.
@@ -569,10 +585,9 @@ pub fn determinant_bareiss(
 /// Solves a square dense linear system by fraction-free Bareiss elimination.
 ///
 /// The coefficient matrix and right-hand side are eliminated together, so one
-/// augmented fraction-free pass constructs the upper-triangular system. The
-/// previous determinant/Cramer construction remains a fallback when the
-/// current exact scalar package cannot represent an intermediate augmented
-/// division. The returned candidate is immediately replayed through
+/// augmented fraction-free pass constructs the upper-triangular system. An
+/// undecided pivot search or unsupported intermediate division triggers a
+/// fresh determinant construction and Cramer's rule. The candidate is replayed through
 /// [`crate::replay_dense_linear_residuals`] so the report carries both the
 /// construction evidence and the policy-qualified `A*x-b` replay. A zero
 /// established only by terminal approximation leaves singularity undecided.
@@ -724,11 +739,11 @@ pub fn solve_dense_linear_system_bareiss(
 /// Solves several square dense linear systems with a shared coefficient matrix.
 ///
 /// The matrix is fraction-free eliminated once while every right-hand side is
-/// carried through the same certified row operations. Each solution retains
-/// its Cramer numerators and an independent exact residual replay. If an
-/// augmented intermediate cannot be represented by the current exact scalar
-/// package, the implementation falls back to the determinant construction for
-/// each right-hand side. Each replay retains its policy qualification. A zero
+/// carried through the same row operations under the chosen policy. Each solution
+/// retains its Cramer numerators and its own residual sign decisions. An
+/// undecided pivot search or unsupported intermediate division triggers the
+/// Cramer fallback, sharing the matrix determinant and its inverse across
+/// the columns of a nonempty batch. Each replay retains its policy qualification. A zero
 /// established only by terminal approximation leaves singularity undecided,
 /// including for an empty batch, which still checks the matrix.
 pub fn solve_dense_linear_system_bareiss_multi_rhs(

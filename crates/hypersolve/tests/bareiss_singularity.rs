@@ -1,4 +1,4 @@
-//! Check singularity and affine rank decisions based on Bareiss determinants.
+//! Check Bareiss pivot evidence, affine rank, singularity and policy-qualified residual replay.
 
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::Real;
@@ -100,4 +100,125 @@ fn rank_requires_one_nonzero_minor_at_the_highest_possible_order() {
     assert_eq!(rank.status, ExactAffineRankStatus::Undecided);
     assert_eq!(rank.error, Some(BareissError::UndecidedPivot { pivot: 1 }));
     assert_eq!((rank.coefficient_rank, rank.augmented_rank), (None, None));
+}
+
+/// A bounded pivot search can use the division-free determinant before a
+/// stronger proof. After refinement the same input admits a fraction-free
+/// pivot. Each independently constructed delayed pivot exercises the cold path.
+#[test]
+fn bounded_determinant_preserves_the_positive_pivot_across_proof_reuse() {
+    use hypersolve::{BareissDeterminantMethod, determinant_bareiss};
+
+    for _ in 0..2 {
+        let pi = Real::pi();
+        let [_, upper] = pi.certified_rational_interval(-256).unwrap();
+        let pivot = Real::from(upper) - pi;
+        let matrix = [vec![pivot, Real::zero()], vec![Real::zero(), Real::one()]];
+        let cold = determinant_bareiss(&matrix, -128).unwrap();
+        assert_eq!(
+            cold.method,
+            BareissDeterminantMethod::PivotFreeFaddeevLeverrier
+        );
+        assert!(matches!(
+            classify_real_sign(&cold.determinant, PredicatePolicy::STRICT),
+            PredicateOutcome::Decided {
+                value: Sign::Positive,
+                certainty: Certainty::Exact,
+                ..
+            }
+        ));
+        let warm = determinant_bareiss(&matrix, -128).unwrap();
+        assert_eq!(warm.method, BareissDeterminantMethod::FractionFree);
+        assert_eq!(warm.pivots.len(), 1);
+        assert_eq!(warm.determinant, matrix[0][0]);
+    }
+}
+
+/// A zero right-hand side replays exactly in the symmetric (e, π) system.
+/// A nonzero column needs terminal replay. Swapping columns preserves each
+/// receipt and the weakest batch certainty, including after a strict retry.
+#[test]
+fn multi_rhs_preserves_terminal_replay_per_column() {
+    let e = Real::e();
+    let pi = Real::pi();
+    let matrix = [vec![e.clone(), pi.clone()], vec![pi, e]];
+    let mut columns = [vec![Real::zero(); 2], vec![Real::one(), Real::from(2)]];
+    for zero_column in [0, 1] {
+        let approximate = solve_dense_linear_system_bareiss_multi_rhs(
+            &matrix,
+            &columns,
+            -128,
+            PredicatePolicy::APPROXIMATE_512,
+        )
+        .unwrap();
+        assert_eq!(approximate.certainty, Certainty::Approximate);
+        assert_eq!(
+            approximate.solutions[zero_column],
+            [Real::zero(), Real::zero()]
+        );
+        assert_eq!(approximate.residual_replays.len(), 2);
+        for (index, replay) in approximate.residual_replays.iter().enumerate() {
+            assert!(replay.accepted);
+            assert_eq!(replay.rows.len(), 2);
+            assert_eq!(
+                replay.certainty,
+                if index == zero_column {
+                    Certainty::Exact
+                } else {
+                    Certainty::Approximate
+                }
+            );
+            assert_eq!(
+                replay
+                    .rows
+                    .iter()
+                    .any(|row| row.certainty == Certainty::Approximate),
+                index != zero_column
+            );
+        }
+        assert_eq!(
+            solve_dense_linear_system_bareiss_multi_rhs(
+                &matrix,
+                &columns,
+                -128,
+                PredicatePolicy::STRICT
+            )
+            .unwrap_err(),
+            BareissError::UnknownResidual
+        );
+        columns.swap(0, 1);
+    }
+}
+
+/// The triangular equations x + y = π + e and y = π certify the same
+/// exact solution under either policy. The solver can return e on a different
+/// symbolic basis, so compare the mathematical values through a certified predicate.
+#[test]
+fn triangular_replay_is_exact_under_both_policies() {
+    let matrix = [
+        vec![Real::one(), Real::one()],
+        vec![Real::zero(), Real::one()],
+    ];
+    let rhs = [Real::pi() + Real::e(), Real::pi()];
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        let report = solve_dense_linear_system_bareiss(&matrix, &rhs, -128, policy).unwrap();
+        assert_eq!(report.solution.len(), 2);
+        for (value, expected) in report.solution.iter().zip([Real::e(), Real::pi()]) {
+            assert_eq!(
+                value.certified_cmp_until(&expected, -128).ordering(),
+                Some(std::cmp::Ordering::Equal)
+            );
+        }
+        assert!(report.residual_replay.accepted);
+        assert_eq!(report.residual_replay.rows.len(), 2);
+        assert!(
+            report
+                .residual_replay
+                .rows
+                .iter()
+                .all(|row| row.certainty == Certainty::Exact)
+        );
+        assert_eq!(report.residual_replay.certainty, Certainty::Exact);
+        assert_eq!(report.certainty, Certainty::Exact);
+    }
 }

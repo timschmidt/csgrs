@@ -40,6 +40,23 @@ Recorded wall-clock lexicase score for Hypersolve’s retained fuzz offenders. T
 
 This file is updated automatically by the benchmark binaries.
 
+### Interpreting the two historical Bareiss fallback labels
+
+At revision `b65ff6b88`, replay of the input for
+`determinant_bareiss_pivot_free_terminal_2` returned an exact zero by
+fraction-free elimination. The input for
+`solve_dense_bareiss_approximate_terminal_replay` returned exact residual
+evidence under the approximate policy. The timing table records neither
+the determinant method nor the certainty consumed at measurement time.
+
+The current controls are `determinant_bareiss_commuted_sum_zero_2` and
+`solve_dense_bareiss_exact_triangular_replay`. Two additional workloads,
+`determinant_bareiss_delayed_positive_pivot_free_2` and
+`solve_dense_bareiss_transcendental_terminal_replay`, check the fallback
+method and approximate replay receipt respectively. The four rows include
+their report checks in the measured operation. The delayed-pivot row builds
+a fresh matrix outside each measured call.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

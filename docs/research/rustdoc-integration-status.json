@@ -731,9 +731,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "38282e3a649e1fd97025e002efe7fb0ad940ab858153281525bef78479b35dbd",
-      "review_base_revision": "47206476c",
-      "reviewed_sha256": "4cb1d948bcf0e4f38ce025f122f3f06576131fd5315f2ea8dd33e1bddf7249f1",
-      "generated_scope": "Reviewed the score, catalog, comparisons, result rows and both generated sections. Verified all 534 distinct IDs and row shapes, 12 Cargo registrations and feature gates, four comparison means, ten score ranks, the score delta and local links. Recorded limitations of the earlier statistics writer. Historical timings were not remeasured."
+      "review_base_revision": "b65ff6b88",
+      "reviewed_sha256": "4a86a9deee1d5ab6dc176e07616745b461eead66039af7d1aa3f2dc9dcd9526b",
+      "generated_scope": "Reviewed the score, catalog, comparisons, result rows and both generated sections. Verified all 534 distinct IDs and row shapes, 12 Cargo registrations and feature gates, four comparison means, ten score ranks, the score delta and local links. Recorded limitations of the earlier statistics writer. Historical timings were not remeasured. Verified both generated sections against the preceding file and reproduced the determinant method and residual certainty for the two historical Bareiss labels."
     },
     {
       "path": "crates/hypersolve/examples/perf_atlas.rs",
