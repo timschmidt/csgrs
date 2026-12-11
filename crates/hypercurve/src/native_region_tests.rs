@@ -873,6 +873,8 @@ fn strict_and_approximate_512_share_the_unified_policy_terminal() {
     }
 }
 
+/// An unresolved endpoint join needs the terminal policy. A subsequent bounds
+/// query must retain that qualification and reject a strict replay.
 #[test]
 fn unordered_native_arrangement_obeys_the_approximate_512_terminal() {
     let sine = Real::e().sin();
@@ -929,6 +931,15 @@ fn unordered_native_arrangement_obeys_the_approximate_512_terminal() {
         CurveCertainty::Approximate512Consumed
     );
     assert!(!approximate.value.is_empty());
+    let qualified = approximate
+        .value
+        .bounds_with_policy(&CurveContext::APPROXIMATE_512)
+        .unwrap();
+    assert_eq!(qualified.certainty, CurveCertainty::Approximate512Consumed);
+    assert!(matches!(
+        approximate.value.bounds_with_policy(&CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    ));
 }
 
 proptest! {

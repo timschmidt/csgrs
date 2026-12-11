@@ -2053,6 +2053,8 @@ fn curve_region_promotion_error(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Construction, CurveFamily2::Line, cause)
 }
 
+/// Carry each policy-checked cyclic walk into the unified arrangement. Retain
+/// the oriented segments and the certainty of their endpoint matches.
 fn arrange_unordered_native_segments_raw(
     source_segments: &[Segment2],
     fill_rule: FillRule,
@@ -2072,13 +2074,14 @@ fn arrange_unordered_native_segments_raw(
     let paths = rings
         .into_iter()
         .map(|ring| {
-            CurvePath2::from_structurally_closed_curves(
+            CurvePath2::from_certified_closed_curves(
                 ring.into_iter()
                     .map(|segment| match segment {
                         Segment2::Line(line) => Curve2::from(line),
                         Segment2::Arc(arc) => Curve2::from(arc),
                     })
                     .collect(),
+                policy.retained_object_policy(),
             )
         })
         .collect::<Vec<_>>();

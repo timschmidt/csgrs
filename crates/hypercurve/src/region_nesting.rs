@@ -1,10 +1,9 @@
 //! Unordered native-edge input assembly for [`crate::CurveRegion2`].
 //!
-//! This module owns no region topology. It only proves that an unoriented
-//! line/arc edge soup is a collection of endpoint-disjoint closed walks and
-//! orders each walk. Interior intersections, overlaps, winding, face
-//! selection, and material/hole roles are all left to the authoritative
-//! `CurveRegion2` unary arrangement.
+//! The adapter checks pairwise endpoint incidence and orders each closed walk
+//! under the supplied context. It retains each source segment or its reversal.
+//! The `CurveRegion2` unary arrangement handles interior intersections, overlaps,
+//! winding, face selection, and material and hole roles.
 
 use crate::{Classification, CurveContext, Point2, Segment2, UncertaintyReason};
 
@@ -51,12 +50,15 @@ pub(crate) fn assemble_unordered_segment_rings(
             ring.push(current.clone());
         }
 
-        canonicalize_ring_endpoints(&mut ring);
         rings.push(ring);
     }
     Ok(rings)
 }
 
+/// Compare all endpoint occurrences under the active policy. Each occurrence
+/// needs exactly one partner, including the opposite end of a full circle.
+/// An open or branching vertex reports `Boundary`. Work is quadratic in
+/// the number of segments, in addition to scalar predicate costs.
 fn validate_endpoint_degree_two(
     segments: &[Segment2],
     policy: &CurveContext,
@@ -84,12 +86,18 @@ fn validate_endpoint_degree_two(
     Ok(())
 }
 
+/// Unvisited edge selected to continue a walk from its current endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct NextSegment {
+    /// Position in the original input slice.
     segment_index: usize,
+    /// The matching endpoint is the source end, so traversal must reverse.
     reversed: bool,
 }
 
+/// Locate the unused incident edge and its traversal direction. No match is
+/// returned as `None`, a second match as `Boundary`, and a declined scalar
+/// comparison propagates its uncertainty.
 fn unique_unused_incident_segment(
     target: &Point2,
     segments: &[Segment2],
@@ -120,41 +128,8 @@ fn unique_unused_incident_segment(
     Classification::Decided(selected)
 }
 
-/// Reuses one exact endpoint object at every certified join. This preserves
-/// structural path connectivity after an `APPROXIMATE_512` terminal decides
-/// equality without replacing either endpoint by a finite approximation.
-fn canonicalize_ring_endpoints(ring: &mut [Segment2]) {
-    for index in 1..ring.len() {
-        ring[index] = segment_with_endpoints(
-            &ring[index],
-            ring[index - 1].end().clone(),
-            ring[index].end().clone(),
-        );
-    }
-    if let Some((first, rest)) = ring.split_first_mut() {
-        let ring_start = first.start().clone();
-        if let Some(last) = rest.last_mut() {
-            *last = segment_with_endpoints(last, last.start().clone(), ring_start);
-        } else if first.end() != &ring_start {
-            *first = segment_with_endpoints(first, ring_start.clone(), ring_start);
-        }
-    }
-}
-
-fn segment_with_endpoints(segment: &Segment2, start: Point2, end: Point2) -> Segment2 {
-    match segment {
-        Segment2::Line(_) => Segment2::Line(crate::LineSeg2::new_unchecked(start, end)),
-        Segment2::Arc(arc) => Segment2::Arc(crate::CircularArc2::new_unchecked_with_radius(
-            start,
-            end,
-            arc.center().clone(),
-            arc.radius_squared(),
-            arc.is_clockwise(),
-            None,
-        )),
-    }
-}
-
+/// Decide whether squared Cartesian distance is zero under this context.
+/// A terminal decision contributes to the enclosing operation's certainty.
 fn exact_points_match(
     left: &Point2,
     right: &Point2,
@@ -163,5 +138,70 @@ fn exact_points_match(
     match crate::classify::is_zero(&left.distance_squared(right), policy) {
         Some(value) => Classification::Decided(value),
         None => Classification::Uncertain(UncertaintyReason::RealSign),
+    }
+}
+
+#[cfg(test)]
+/// Check retained source evidence after the ring handoff and a subsequent operation.
+mod tests {
+    use super::*;
+    use crate::{CircularArc2, LineSeg2, segment::RetainedLineRelation2};
+    use hyperreal::Real;
+
+    /// Both input orders of a chord and semicircle retain the signed CAD bulge and
+    /// the offset chord's source displacement when a second offset consumes it.
+    #[test]
+    fn unordered_ring_keeps_bulge_and_line_offset_evidence() {
+        let p = Point2::from_values;
+        let source = LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap();
+        let line = source.offset_left(Real::one()).unwrap();
+        let arc = CircularArc2::from_bulge(p(4, 1), p(0, 1), Real::one()).unwrap();
+        let expected = source.offset_left(Real::from(2)).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for segments in [
+                [Segment2::Line(line.clone()), Segment2::Arc(arc.clone())],
+                [Segment2::Arc(arc.clone()), Segment2::Line(line.clone())],
+            ] {
+                let rings = assemble_unordered_segment_rings(&segments, &policy).unwrap();
+                assert_eq!(rings.len(), 1);
+                assert_eq!(rings[0].len(), 2);
+                for segment in &rings[0] {
+                    match segment {
+                        Segment2::Arc(arc) => {
+                            assert_eq!(arc.bulge(), Some(&Real::one()));
+                            assert!(arc.endpoints_on_stored_circle_are_certified());
+                        }
+                        Segment2::Line(chord) => {
+                            let next = chord.offset_left(Real::one()).unwrap();
+                            assert_eq!(
+                                next.retained_offset_relation(&expected, &policy),
+                                Some(RetainedLineRelation2::Coincident)
+                            );
+                        }
+                    }
+                }
+                let region = crate::CurveRegion2::arrange_unordered_segments_with_policy(
+                    &segments,
+                    crate::FillRule::NonZero,
+                    &policy,
+                )
+                .unwrap();
+                assert_eq!(region.certainty, crate::CurveCertainty::Certified);
+                for (point, expected) in [
+                    (p(2, 2), crate::RegionPointLocation::Inside),
+                    (p(2, 1), crate::RegionPointLocation::Boundary),
+                    (p(2, 0), crate::RegionPointLocation::Outside),
+                ] {
+                    assert_eq!(
+                        region
+                            .value
+                            .classify_point_with_policy(&point.into(), &policy)
+                            .unwrap()
+                            .into_value(),
+                        Classification::Decided(expected)
+                    );
+                }
+            }
+        }
     }
 }

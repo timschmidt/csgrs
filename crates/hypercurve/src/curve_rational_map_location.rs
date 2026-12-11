@@ -15,6 +15,10 @@ impl Curve2 {
     /// their mapped point and authored parameter agree; continuous seams merge.
     /// Proper continuous and mixed preimages retain exact span charts and
     /// endpoint inclusion in `Components`; original poles remain open ends.
+    ///
+    /// An identically zero map denominator is invalid. An unhandled support
+    /// can return an unsupported intersection, and parameter or denominator
+    /// decisions can fail under the active predicate and work policy.
     pub fn rational_image_point_locations(
         &self,
         map: &RationalMap2,
@@ -26,6 +30,8 @@ impl Curve2 {
         .map(CurveOutcome::into_value)
     }
 
+    /// Locate a point through the identity map `(x, y)/1`. Reuse the original
+    /// source denominator guards, charts and pole exclusions under this policy.
     pub(super) fn identity_point_locations_raw(
         &self,
         point: &CurvePoint2,
@@ -41,6 +47,10 @@ impl Curve2 {
         self.rational_image_point_locations_raw(&identity, point, policy)
     }
 
+    /// Validate the map denominator before dispatching to a selected branch or
+    /// traversing rational spans. A materialized span uses a local unit chart.
+    /// Other fragments keep their retained parameter range. An entire-span
+    /// claim requires both ordered ends and both inclusion flags.
     pub(super) fn rational_image_point_locations_raw(
         &self,
         map: &RationalMap2,

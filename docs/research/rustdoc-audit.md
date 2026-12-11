@@ -49683,11 +49683,114 @@ and all 18 audit-tool tests passed, as did the three Hyperreal metadata tests.
 The file inventory found 1,426 of 3,143 tracked Rust paths without an exact
 ledger reference. A reference can also indicate a partial or historical review.
 
-## Next work
+## Retained timing history and Taylor operand evidence (2026-12-11)
 
-Trace the score history duration parser's nonfinite inputs and integer range
-in both the retained-fuzz and Hyperreal benchmark consumers. Continue the
-remaining Hypersolve source and fixture reviews against the exact-path inventory.
+P35 and P37 apply to timing rows that can displace another case from the
+retained corpus. On `81a35635a` the real merge admitted NaN and negative
+times as zero, infinity and overflow as the maximum, and a trailing token
+as part of a valid row. Two distinct representable times at the u128 limit
+tied. The ranked Markdown also rounded away nanoseconds above a millisecond.
+
+`crates/perf-atlas/src/retained_fuzz/duration.rs` now owns the duration cells
+read and written by `crates/perf-atlas/src/retained_fuzz.rs` and
+`crates/hyperreal/benches/adversarial_library.rs`. Reviewed decimal syntax,
+exponent scaling, overflow, half-nanosecond ties, unit transition formatting,
+row exclusion, historical maximum retention and subsequent report reimport.
+Three regression tests cover the cell format and the actual file-to-file history
+merge. The five checked-in history files supplied 5,000 ranked time cells.
+An independent decimal oracle agreed on all 5,000, and exercising the Hyperreal
+reader, merger and writer recovered the exact expected new timings on a second
+read. A seeded independent decimal check also covered 10,000 varying digit
+lengths, radix positions, units and exponents. Historical rows retain the
+precision present in their original text.
+All 26 native Perf Atlas report-feature tests passed, as did the 11
+retained-fuzz tests on WASI Preview 1. Clippy passed with warnings
+denied for Perf Atlas, the Hyperreal benchmark and the four retained-fuzz
+benchmark consumers.
+
+Reconciled the five Hypersolve Rust paths previously listed without an exact
+path reference. The first three still match their reviewed SHA-256 values
+in `rustdoc-integration-status.json`. The last two have earlier whole-file
+reviews under paths relative to the Taylor module.
+
+| Source | Review evidence |
+| --- | --- |
+| `crates/hypersolve/src/expression_program.rs` | Earlier graph validation, scalar dispatch and diagnostic review, 90 documented items in its recorded private build. |
+| `crates/hypersolve/src/expression_program/taylor.rs` | Earlier derivative scheduling, normalization and graph-budget review, 44 documented items in its recorded configuration. |
+| `crates/hypersolve/src/expression_program/taylor/model/polynomial.rs` | Earlier polynomial stage, residual arithmetic, joins and enclosure review. The integration register also records subsequent diagnostic coverage. |
+| `crates/hypersolve/src/expression_program/taylor/model/affine/noise.rs` | Re-read ranking and tie order, zero capacity, omitted-term sums, original residual weights and the independent final intersection. The documented selection cost now identifies the separate per-row work even at zero capacity. |
+| `crates/hypersolve/src/expression_program/taylor/model/polynomial/combination.rs` | Re-read both operand variants, parameter-slot lookup, domain checks before re-expansion, stage storage, remainder transport and subdomain replay. |
+
+A constant-output operand still carries its entire declared domain.
+`crates/hypersolve/tests/program_taylor_combination.rs` now checks the error
+slot for an unused binding in reversed parameter order. The nine Taylor join
+tests, ten noise tests and three downstream retained-fuzz registry tests passed
+with all features. The existing zero-capacity test independently verifies
+exact cancellation of two observations of one original residual.
+
+The following files likewise match their whole-file review hashes in the
+integration register at this revision. These entries recover the paths used
+in grouped or crate-relative accounts. The feature scopes and limitations
+are those of the recorded reviews.
+
+| Source | Existing review |
+| --- | --- |
+| `crates/hyperbrep/examples/perf_atlas.rs` | Fixture construction, model selection, archive and tessellation workloads, with and without tessellation. |
+| `crates/hyperdynamics/benches/flow_noise_evolution.rs` | Transport, cell coverage, completion assertions and measured lifetime over eight cases. |
+| `crates/hyperdynamics/tests/flow_noise_evolution.rs` | Fifteen harness fixtures including fresh-process replay and rational endpoint containment. |
+| `crates/hyperinterval/examples/perf_atlas.rs` | Interval-domain and membership receipts, split/empty outcomes, pole brackets and native proposals. |
+| `crates/hyperlattice-interval/examples/perf_atlas.rs` | Five native backends, generated operations, dyadic operations and observed results. |
+| `crates/hypermesh/examples/perf_atlas.rs` | Mesh fixture construction, certainty and resource observations with minimal features and dispatch tracing. |
+| `crates/hyperpath/examples/perf_atlas.rs` | Toolpath generation, rule checks, shape observations and sweep registrations. |
+| `crates/hypersdf/examples/perf_atlas.rs` | Field-family sweep declarations and near-surface classifications. |
+| `crates/hypertri/examples/perf_atlas.rs` | Cached topology inputs, predicate policies, generated workloads and retained triangulation output. |
+
+## Hypercurve unordered native rings and rational image locations (2026-12-11)
+
+P12–P20 require generated source evidence to survive a region handoff.
+Reviewed every item in `crates/hypercurve/src/region_nesting.rs` and traced
+its only production caller in `crates/hypercurve/src/bezier_region.rs`.
+On `81a35635a`, assembly of an offset line and an authored semicircle erased
+the signed CAD bulge when the arc followed the line. The old code rebuilt
+each subsequent segment and the closing edge from endpoint coordinates.
+For lines that construction also discarded the source displacement relation.
+
+Assembly now passes its oriented segments and the policy of the certified
+joins to the existing closed-path constructor. The arrangement receives the
+source endpoints it validated. The fixed test covers both segment orders
+and both policies, checks the bulge and circle incidence, then uses the
+offset line a second time and proves coincidence with the independently
+constructed cumulative offset. It also checks the final region's interior,
+chord boundary and exterior. The qualified endpoint fixture in
+`crates/hypercurve/src/native_region_tests.rs` exercises the policy transition
+on a subsequent bounds query.
+
+Reviewed `crates/hypercurve/src/curve_rational_map_location.rs` through the
+identity map, map-denominator validation, selected-branch dispatch, rational
+span conversion, ordered endpoints and complete-domain test. Added private
+Rustdoc for both raw entries and documented unsupported carriers and
+decision failures on the public query. Reviewed the four-edge butt and round
+cap construction in `crates/hypercurve/src/bezier_region/linear_stroke.rs`
+against the single-line dispatch. It requires a positive half-width and
+distinct endpoints, and the end cap and reversed left side close the walk.
+Square caps use the general stroke implementation.
+
+All 38 native-region tests and the assembly regression passed. The three
+public integration targets passed all 39 stroke, component-transport and
+rational-image tests, including independent quintic endpoint incidence under
+both policies. Default-feature Hypercurve and all-feature Perf Atlas and
+Hypersolve private HTML and JSON built with warnings denied. The selected
+three Hypercurve sources had 14 of 17 named items with local prose. The
+other three are derived trait members. The two Taylor sources had 45 of
+52 with seven derived members. The duration source had 4 of 4. The
+Hyperreal benchmark rendered with its test-profile externs and had 57 of
+58, with one derived clone. These inventories exclude test-harness functions.
+Hypercurve library Clippy, workspace formatting and all 18 audit-tool tests
+passed. At this revision 1,408 of 3,144 tracked Rust paths lack an exact
+ledger reference. All tracked Hypersolve Rust paths now have a reference,
+including partial and historical reviews.
+
+## Next work
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes
@@ -49731,7 +49834,7 @@ observation and explicit replay of inherited qualification. Trace fallback from 
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
 
-Reconcile the remaining Hypersolve source, fixture, build and support obligations with the current file inventory and earlier grouped reviews.
+Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records. Check transport of retained native sweep classifications during arc reversal and subsequent span conversion.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local
