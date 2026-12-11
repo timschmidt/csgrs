@@ -2347,6 +2347,7 @@ fn map_hyperlimit_nd_sign(sign: hyperlimit::Sign) -> Sign {
 /// Extract a stable message for a report while its caller preserves any undecided predicate identity.
 fn error_reason(error: Error) -> &'static str {
     match error {
+        Error::EarcutCounterOverflow => "earcut diagnostic count exceeds u64",
         Error::Scalar(_) => "exact coordinate construction failed",
         Error::PredicateUndecided { predicate } => predicate,
         Error::InvalidInput { reason } => reason,

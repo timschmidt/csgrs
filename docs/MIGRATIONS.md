@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Earcut diagnostics and checked simple rings (2026-12-11)
+
+The six cumulative ear-test and containment fields in `EarcutDiagnostics`
+now use `u64` on every target. Callers storing them in `usize` must use a
+checked conversion. Serde field names are unchanged. Exhaustive matches on
+`hypertri::Error` must handle `EarcutCounterOverflow` when a count would
+exceed `u64::MAX`. The modeling error category is `ResourceExhausted`.
+
+Both checked simple-ring operations now verify triangle orientation and
+directed incidence after clipping. A folded or inconsistently oriented
+triangulation fails with `NoEarFound`. The winding checks use the caller's
+predicate policy and contribute to the returned certainty.
+
 ## Planar line construction and triangulation errors (2026-12-11)
 
 Use Hyperlimit's `intersect_supporting_lines2` to retain the policy receipt

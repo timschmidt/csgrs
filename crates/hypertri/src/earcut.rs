@@ -18,28 +18,29 @@ use crate::types::{ExactPoint, Point2, TriangleIndices};
 
 /// Non-certifying diagnostics for the exact earcut hot loop.
 ///
-/// These counters make candidate pressure visible before introducing optional
-/// z-order pruning, unsafe indexing, or additional 2D-specialized kernels.
-/// They are scheduling metadata only: exact predicates still certify topology.
+/// Ear and containment visits can exceed the addressable vertex count. These
+/// cumulative work counters use checked 64-bit arithmetic on every target;
+/// overflow returns [`Error::EarcutCounterOverflow`] before publication.
+/// The remaining counts describe triangles and linear changes to the walk.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct EarcutDiagnostics {
     /// Number of vertices tested as ear candidates.
-    pub ear_tests: usize,
+    pub ear_tests: u64,
     /// Number of non-triangle vertices considered for candidate-ear containment.
-    pub containment_candidates: usize,
+    pub containment_candidates: u64,
     /// Number of containment candidates rejected because their local vertex is strictly convex.
-    pub containment_convex_rejects: usize,
+    pub containment_convex_rejects: u64,
     /// Number of containment candidates classified through prepared local reflex facts.
-    pub containment_prepared_reflex_lookups: usize,
+    pub containment_prepared_reflex_lookups: u64,
     /// Number of full-ring prepared reflex/convex fact rebuilds.
     pub prepared_reflex_rebuilds: usize,
     /// Number of local prepared reflex/convex fact updates after clipping.
     pub prepared_reflex_updates: usize,
     /// Number of containment candidates rejected by an exact triangle AABB.
-    pub containment_bbox_rejects: usize,
+    pub containment_bbox_rejects: u64,
     /// Number of non-triangle vertices tested with exact triangle containment.
-    pub containment_tests: usize,
+    pub containment_tests: u64,
     /// Triangles produced by the rectangle path or by clipping, crossing repair and
     /// recursive splits. Subsequent subdivision at collinear input sites can increase
     /// the number of triangles in the returned buffer.
@@ -83,10 +84,10 @@ pub fn triangulate_simple_ring(
     vertices: &[ExactPoint],
 ) -> Result<TriangulationOutcome<SimpleRingTriangulation>> {
     let evaluator = PredicateEvaluator::new(context);
-    let (rings, ring, winding) = validated_simple_ring(&evaluator, vertices)?;
+    let (ring, winding) = validated_simple_ring(&evaluator, vertices)?;
     let triangles = triangulate_report_inner(&evaluator, vertices, &[])?.triangles;
     let triangles =
-        oriented_simple_ring_triangles(&evaluator, vertices, &rings, &ring, triangles, winding)?;
+        oriented_simple_ring_triangles(&evaluator, vertices, &ring, triangles, winding)?;
     Ok(evaluator.finish(SimpleRingTriangulation { triangles, winding }))
 }
 
@@ -110,7 +111,7 @@ pub fn triangulate_simple_ring_around(
     apex: usize,
 ) -> Result<TriangulationOutcome<SimpleRingTriangulation>> {
     let evaluator = PredicateEvaluator::new(context);
-    let (rings, ring, winding) = validated_simple_ring(&evaluator, vertices)?;
+    let (ring, winding) = validated_simple_ring(&evaluator, vertices)?;
     if !ring.contains(&apex) {
         return Err(Error::InvalidInput {
             reason: "ring triangulation apex is not a ring vertex",
@@ -118,7 +119,7 @@ pub fn triangulate_simple_ring_around(
     }
     let triangles = clip_ring_around_apex(&evaluator, vertices, ring.clone(), apex, winding)?;
     let triangles =
-        oriented_simple_ring_triangles(&evaluator, vertices, &rings, &ring, triangles, winding)?;
+        oriented_simple_ring_triangles(&evaluator, vertices, &ring, triangles, winding)?;
     Ok(evaluator.finish(SimpleRingTriangulation { triangles, winding }))
 }
 
@@ -184,19 +185,51 @@ fn clip_ring_around_apex(
     Ok(triangles)
 }
 
-/// Check that `triangles`, emitted counterclockwise, tile the validated ring
-/// with its boundary edges, and give them the ring's own winding.
+/// Check the clipped faces under the active policy and restore
+/// the validated simple ring's authored winding. Each face must be positive and each directed edge
+/// unique. Removing the positive boundary must leave opposite interior pairs.
+/// With exact signs the sum of face windings equals the positive ring winding everywhere
+/// off the edges. Positive faces have multiplicity one inside and zero outside.
 fn oriented_simple_ring_triangles(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
-    rings: &PolygonRings,
     ring: &[usize],
     mut triangles: TriangleIndices,
     winding: Sign,
 ) -> Result<TriangleIndices> {
-    if triangles.len() / 3 != ring.len() - 2
-        || !triangles_match_input_boundary(evaluator, vertices, rings, &triangles)?
-    {
+    let (faces, remainder) = triangles.as_chunks::<3>();
+    if !remainder.is_empty() || faces.len() != ring.len() - 2 {
+        return Err(Error::NoEarFound);
+    }
+    let mut edges = BTreeSet::new();
+    for &[a, b, c] in faces {
+        // Opening a validated ring preserves the contiguous original indices
+        // 0..ring.len(); the optional repeated closing site has no index here.
+        if [a, b, c].iter().any(|&index| index >= ring.len()) {
+            return Err(Error::InvalidInput {
+                reason: "triangle index is outside the open ring",
+            });
+        }
+        if evaluator.orient2(&vertices[a], &vertices[b], &vertices[c])? != Sign::Positive {
+            return Err(Error::NoEarFound);
+        }
+        for edge in [(a, b), (b, c), (c, a)] {
+            if !edges.insert(edge) {
+                return Err(Error::NoEarFound);
+            }
+        }
+    }
+    for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let edge = if winding == Sign::Positive {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        if !edges.remove(&edge) {
+            return Err(Error::NoEarFound);
+        }
+    }
+    if edges.iter().any(|&(a, b)| !edges.contains(&(b, a))) {
         return Err(Error::NoEarFound);
     }
     // Triangles are emitted CCW. Retain the input orientation for consumers
@@ -215,7 +248,7 @@ fn oriented_simple_ring_triangles(
 fn validated_simple_ring(
     evaluator: &PredicateEvaluator,
     vertices: &[ExactPoint],
-) -> Result<(PolygonRings, Vec<usize>, Sign)> {
+) -> Result<(Vec<usize>, Sign)> {
     let rings = rings_from_hole_indices(vertices, &[])?;
     let ring = open_ring_indices(evaluator, vertices, rings.exterior())?;
     if ring.len() < 3 {
@@ -260,7 +293,7 @@ fn validated_simple_ring(
             reason: "simple ring has zero signed area",
         });
     }
-    Ok((rings, ring, winding))
+    Ok((ring, winding))
 }
 
 /// Clip one exterior and its holes into counterclockwise triples of original vertex indices.
@@ -271,7 +304,9 @@ fn validated_simple_ring(
 /// also arise from a self-crossing ring. Use [`triangulate_simple_ring`] when
 /// one boundary requires a simplicity check. On a self-crossing walk with
 /// nonzero signed area, local crossing repair can produce triangles without
-/// certifying a tiling under a fill rule.
+/// certifying a tiling under a fill rule. The permissive repair path splits
+/// edges at source vertices. The checked simple-ring APIs additionally validate
+/// the winding and directed boundary incidence of the completed faces.
 pub fn triangulate(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
@@ -1465,6 +1500,12 @@ fn ordered_positions(first: usize, second: usize) -> (usize, usize) {
     }
 }
 
+/// Count a hot-loop visit exactly, failing before an unrepresentable report escapes.
+fn count_visit(count: &mut u64) -> Result<()> {
+    *count = count.checked_add(1).ok_or(Error::EarcutCounterOverflow)?;
+    Ok(())
+}
+
 /// Require a local turn matching the winding and exclude other potential reflex vertices in the
 /// closed candidate triangle.
 fn is_ear(
@@ -1476,7 +1517,7 @@ fn is_ear(
     winding: Sign,
     diagnostics: &mut EarcutDiagnostics,
 ) -> Result<bool> {
-    diagnostics.ear_tests += 1;
+    count_visit(&mut diagnostics.ear_tests)?;
     let len = ring.len();
     let prev = ring[(cursor + len - 1) % len];
     let curr = ring[cursor];
@@ -1510,10 +1551,10 @@ fn is_ear(
             continue;
         }
 
-        diagnostics.containment_candidates += 1;
-        diagnostics.containment_prepared_reflex_lookups += 1;
+        count_visit(&mut diagnostics.containment_candidates)?;
+        count_visit(&mut diagnostics.containment_prepared_reflex_lookups)?;
         if matches!(prepared_convex[candidate_cursor], LocalConvexity::Convex) {
-            diagnostics.containment_convex_rejects += 1;
+            count_visit(&mut diagnostics.containment_convex_rejects)?;
             continue;
         }
 
@@ -1523,11 +1564,11 @@ fn is_ear(
             &vertices[next],
             &vertices[candidate],
         ) {
-            diagnostics.containment_bbox_rejects += 1;
+            count_visit(&mut diagnostics.containment_bbox_rejects)?;
             continue;
         }
 
-        diagnostics.containment_tests += 1;
+        count_visit(&mut diagnostics.containment_tests)?;
         if predicates::point_in_or_on_triangle(
             evaluator,
             &vertices[prev],
@@ -2561,6 +2602,89 @@ mod tests {
         assert_eq!(ring, vec![0, 3, 4, 5]);
         assert_eq!(triangles.len(), 3);
         assert!(triangles.iter().all(|&index| index < vertices.len()));
+    }
+
+    /// Seed the counts reached after a long clipping run, then visit the fourth
+    /// site of a square. This exercises 32-bit rollover without billions of visits.
+    #[test]
+    fn candidate_counts_cross_the_32_bit_boundary() {
+        let points = [(0, 0), (2, 0), (2, 2), (0, 2)].map(|(x, y)| exact_point(x, y));
+        let mut diagnostics = EarcutDiagnostics {
+            ear_tests: u64::from(u32::MAX),
+            containment_candidates: u64::from(u32::MAX),
+            containment_prepared_reflex_lookups: u64::from(u32::MAX),
+            containment_convex_rejects: u64::from(u32::MAX),
+            ..Default::default()
+        };
+        assert!(
+            is_ear(
+                &evaluator(),
+                &points,
+                &[0, 1, 2, 3],
+                &[LocalConvexity::Convex; 4],
+                0,
+                Sign::Positive,
+                &mut diagnostics
+            )
+            .unwrap()
+        );
+        for count in [
+            diagnostics.ear_tests,
+            diagnostics.containment_candidates,
+            diagnostics.containment_prepared_reflex_lookups,
+            diagnostics.containment_convex_rejects,
+        ] {
+            assert_eq!(count, 1_u64 << 32);
+        }
+    }
+
+    /// Exercise exhaustion in the candidate loop, then retry with fresh counters.
+    #[test]
+    fn candidate_counter_overflow_prevents_a_wrapped_report() {
+        let points = [(0, 0), (2, 0), (2, 2), (0, 2)].map(|(x, y)| exact_point(x, y));
+        let mut diagnostics = EarcutDiagnostics {
+            containment_candidates: u64::MAX,
+            ..Default::default()
+        };
+        let ear = |diagnostics: &mut EarcutDiagnostics| {
+            is_ear(
+                &evaluator(),
+                &points,
+                &[0, 1, 2, 3],
+                &[LocalConvexity::Convex; 4],
+                0,
+                Sign::Positive,
+                diagnostics,
+            )
+        };
+        assert_eq!(ear(&mut diagnostics), Err(Error::EarcutCounterOverflow));
+        assert_eq!(diagnostics.containment_candidates, u64::MAX);
+        assert_eq!(ear(&mut EarcutDiagnostics::default()), Ok(true));
+    }
+
+    /// The two diagonals of this concave ring have the same undirected incidence
+    /// counts. Only one tiles its interior with positive triangles.
+    #[test]
+    fn checked_ring_rejects_folded_faces_after_clipping() {
+        let points = [(0, 0), (4, 0), (1, 1), (0, 4)].map(|(x, y)| exact_point(x, y));
+        let evaluator = evaluator();
+        let (ring, winding) = validated_simple_ring(&evaluator, &points).unwrap();
+        for triangles in [
+            vec![0, 1, 3, 1, 2, 3],
+            vec![0, 1, 3, 1, 3, 2],
+            vec![0, 1, 2, 0, 3, 2],
+        ] {
+            assert_eq!(
+                oriented_simple_ring_triangles(&evaluator, &points, &ring, triangles, winding),
+                Err(Error::NoEarFound)
+            );
+        }
+        let valid = vec![0, 1, 2, 0, 2, 3];
+        assert_eq!(
+            oriented_simple_ring_triangles(&evaluator, &points, &ring, valid.clone(), winding)
+                .unwrap(),
+            valid
+        );
     }
 
     /// A clipped ear, a crossing repair and the final triple each contribute one emission.

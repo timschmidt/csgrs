@@ -26,6 +26,8 @@ pub enum Error {
     },
     /// Ear selection or a cavity triangulation failed to produce a complete triangulation.
     NoEarFound,
+    /// Ear clipping would exceed the representable 64-bit cumulative work count.
+    EarcutCounterOverflow,
     /// A compiled algorithm is unavailable or a construction needs an unsupported recovery step.
     UnsupportedFeature {
         /// Feature that is not available in the current build or policy.
@@ -42,6 +44,7 @@ impl fmt::Display for Error {
                 write!(f, "predicate could not be decided: {predicate}")
             }
             Self::InvalidInput { reason } => write!(f, "invalid input: {reason}"),
+            Self::EarcutCounterOverflow => write!(f, "earcut diagnostic count exceeds u64"),
             Self::NoEarFound => write!(f, "no valid polygon ear could be found"),
             Self::UnsupportedFeature { feature } => write!(f, "unsupported feature: {feature}"),
         }

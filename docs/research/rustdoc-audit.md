@@ -50764,13 +50764,55 @@ formatting, cloning and four Arbitrary methods. Anonymous macro-generated
 functions require separate inspection. Of 3,150 tracked Rust paths, 1,294
 still lack an exact reference in this ledger.
 
+## Earcut checked-ring completion and work counters (2026-12-11)
+
+Reviewed the authored tests and helpers in
+`crates/hypertri/tests/simple_ring.rs`. The apex fixtures exhaust the cyclic
+starts, both orientations and every apex of six fixed polygons. Their oracle
+checks exact signed area, boundary direction, opposite interior edge uses
+and source vertices lying strictly inside a triangle edge. Other fixtures
+exercise repeated closure, exact near-collinearity, invalid boundaries and
+qualified closure followed by a strict attempt.
+
+At `bbf384b6c`, the final check in `crates/hypertri/src/earcut.rs` accepted
+two folded faces supplied directly to the checker for the concave ring
+`[(0,0),(4,0),(1,1),(0,4)]`. Their undirected edge counts pass for either
+diagonal. This reproduces a checker defect. The public clipper produced
+valid faces on the tested rings. Both checked entry points now consume
+face orientations through the operation evaluator and require each directed
+boundary edge exactly once and opposite uses of every interior edge. With
+exact signs the internal windings cancel and positive face multiplicity
+equals the simple ring's interior indicator. The permissive self-crossing
+repair API retains its existing semantics.
+
+The same revision overflowed a seeded ear-test counter on wasm32-wasip1.
+Candidate visits can accumulate quadratically even on convex rings. The
+six cumulative visit counts now use checked 64-bit arithmetic. A second
+regression reaches the 64-bit limit and exercises a fresh retry. The
+triangulation, arrangement and modeling errors are covered in
+`crates/hypertri/src/error.rs`, `crates/hypermesh/src/surface_arrangement.rs`,
+`src/errors.rs` and `tests/storage_failures.rs`. The N-dimensional report
+match in `crates/hypertri/src/nd.rs` remains exhaustive. These cases
+exercise explicit failure, policy receipts and failure promotion (P6, P9,
+P35). The operations still lack a total-work bound.
+
+Focused checks passed: all 249 native all-feature Hypertri tests and
+doctests, 58 Earcut library and simple-ring tests on wasm32-wasip1,
+15 Hypermesh surface-reduction cases, the arrangement error mapping,
+two modeling failure cases and the polyhedron/loft policy case. Both Earcut
+benchmark inputs completed in smoke mode. All-feature private Rustdoc for
+Hypertri and Hypermesh, Hypertri all-target/all-feature Clippy, workspace
+formatting and both audit-script test suites passed. Private Rustdoc JSON
+from a copy of the simple-ring target with test markers removed found
+prose on all 23 named declarations attributed to that file, including the
+crate itself. This inventory excludes the generated harness. Of 3,150 tracked
+Rust paths, 1,292 still lack an exact ledger reference. The N-dimensional
+error match received a scoped review only.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
-when independent denominator ordering or inversion still declines. In Earcut,
-trace final conformity after splitting edges at source sites and the
-representable range of the public `usize` diagnostic counters on 32-bit
-targets, especially the cumulative number of containment candidates.
+when independent denominator ordering or inversion still declines.
 Check how triangulation errors carry lower-level refinement reasons and how
 collinearity storage/count limits propagate to callers as resource failures.
 

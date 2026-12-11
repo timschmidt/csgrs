@@ -1,5 +1,10 @@
+//! Acceptance tests for checked simple-ring clipping and apex-guided triangulation.
+//! Exact areas, directed edge incidence, cyclic relabeling and strict policy replay
+//! exercise the public outputs with original source indices.
+
 #![cfg(feature = "earcut")]
 
+/// Shared strict-unresolved scalar used to exercise the optional closing-site comparison.
 #[path = "../src/test_uncertainty.rs"]
 mod test_uncertainty;
 
@@ -8,9 +13,12 @@ use hypertri::{
     triangulate_simple_ring, triangulate_simple_ring_around,
 };
 
+/// Require a certified geometric decision at every consumed predicate.
 const STRICT: TriangulationContext = TriangulationContext::new(PredicatePolicy::STRICT);
+/// Allow the 512-bit terminal and inspect whether the operation consumed it.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Lift each integer pair exactly while keeping the supplied cyclic order.
 fn points(values: &[(i32, i32)]) -> Vec<Point2> {
     values
         .iter()
@@ -18,6 +26,7 @@ fn points(values: &[(i32, i32)]) -> Vec<Point2> {
         .collect()
 }
 
+/// Sum the signed determinants of the indexed triangles in the original coordinate system.
 fn twice_area(points: &[Point2], triangles: &[usize]) -> Real {
     triangles
         .as_chunks::<3>()
@@ -30,6 +39,7 @@ fn twice_area(points: &[Point2], triangles: &[usize]) -> Real {
 }
 
 #[test]
+/// Check signed area and each directed boundary edge under every rotation and both traversals of a concave ring.
 fn concave_ring_retains_authored_orientation_in_every_cyclic_order() {
     let original = points(&[(3, 1), (1, 1), (1, 3), (0, 3), (0, 0), (3, 0)]);
     for context in [STRICT, APPROX] {
@@ -78,6 +88,7 @@ fn concave_ring_retains_authored_orientation_in_every_cyclic_order() {
 }
 
 #[test]
+/// Require the collinear midpoint in the three returned triangles with either implicit or explicit closure.
 fn collinear_vertices_and_explicit_closure_keep_the_same_boundary() {
     for context in [STRICT, APPROX] {
         let mut ring = points(&[(0, 0), (1, 0), (2, 0), (2, 2), (0, 2)]);
@@ -97,6 +108,7 @@ fn collinear_vertices_and_explicit_closure_keep_the_same_boundary() {
 }
 
 #[test]
+/// Reject short, collapsed, repeated, backtracking and self-crossing walks, then triangulate a valid triangle.
 fn invalid_boundaries_never_publish_a_partial_triangulation() {
     let fixtures: &[&[(i32, i32)]] = &[
         &[],
@@ -126,6 +138,7 @@ fn invalid_boundaries_never_publish_a_partial_triangulation() {
 }
 
 #[test]
+/// Replay a closing-site equality across strict and terminal policies and check the receipt on success.
 fn qualified_closure_cannot_be_reused_as_a_strict_proof() {
     let sin = Real::e().sin();
     let cos = Real::e().cos();
@@ -156,6 +169,7 @@ fn qualified_closure_cannot_be_reused_as_a_strict_proof() {
 }
 
 #[test]
+/// Keep a rational 10^-12 deviation in the strict triangulation and its signed area.
 fn exact_near_collinearity_is_not_tolerance_normalized() {
     let tiny = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
     let ring = vec![
@@ -205,6 +219,7 @@ fn assert_authored_boundary(ring_len: usize, triangles: &[usize]) {
 }
 
 #[test]
+/// Check the expected visible fan and hidden pocket triangles across rotations of the zigzag strip.
 fn apex_ring_fans_from_the_apex_and_cuts_only_its_hidden_pockets() {
     // A strip whose bottom is one straight edge from L = 0 to R = 1 and whose
     // top zigzags through apexes 2, 4, 6 and valleys 3, 5. Every vertex L
@@ -252,6 +267,7 @@ fn apex_ring_fans_from_the_apex_and_cuts_only_its_hidden_pockets() {
 }
 
 #[test]
+/// Check the fan size and directed boundary for every apex, including the two ends of a subdivided side.
 fn apex_ring_fans_a_convex_ring_entirely_and_keeps_collinear_vertices() {
     // A convex ring with one collinear vertex, index 1, on its bottom edge.
     let ring = points(&[(0, 0), (2, 0), (4, 0), (5, 2), (4, 4), (0, 4), (-1, 2)]);
@@ -281,6 +297,7 @@ fn apex_ring_fans_a_convex_ring_entirely_and_keeps_collinear_vertices() {
 }
 
 #[test]
+/// Reject an out-of-range apex, the repeated closing index, and a self-crossing boundary.
 fn apex_ring_rejects_an_absent_apex_and_invalid_boundaries() {
     let square = points(&[(0, 0), (2, 0), (2, 2), (0, 2)]);
     for context in [STRICT, APPROX] {
@@ -305,6 +322,7 @@ fn apex_ring_rejects_an_absent_apex_and_invalid_boundaries() {
 }
 
 #[test]
+/// Require a fresh strict closure decision after the apex-guided path consumes an approximate equality.
 fn apex_ring_qualified_closure_is_not_a_strict_proof() {
     let sin = Real::e().sin();
     let cos = Real::e().cos();
@@ -334,6 +352,7 @@ fn apex_ring_qualified_closure_is_not_a_strict_proof() {
     }
 }
 
+/// Extract a rational coordinate or determinant for the independent integer and fraction fixtures.
 fn exact(value: Real) -> hyperreal::Rational {
     value
         .exact_rational()
@@ -404,6 +423,7 @@ fn assert_tiles_ring(ring: &[Point2], triangles: &[usize], winding: Sign, label:
 }
 
 #[test]
+/// Verify coverage, winding and cyclic invariance for every apex of six concave and collinear fixtures.
 fn apex_ring_tiles_every_cyclic_order_orientation_and_apex() {
     let fixtures: &[(&str, &[(i32, i32)])] = &[
         ("concave", &[(3, 1), (1, 1), (1, 3), (0, 3), (0, 0), (3, 0)]),
@@ -511,6 +531,7 @@ fn apex_ring_tiles_every_cyclic_order_orientation_and_apex() {
 }
 
 #[test]
+/// Exercise each possible apex and the one-past-end index on malformed rings under both policies.
 fn apex_ring_rejects_invalid_boundaries_at_every_apex() {
     let fixtures: &[&[(i32, i32)]] = &[
         &[],
@@ -539,6 +560,7 @@ fn apex_ring_rejects_invalid_boundaries_at_every_apex() {
 }
 
 #[test]
+/// Require exact area and boundary incidence for both signs of a 10^-12 deviation at every apex.
 fn apex_ring_keeps_exact_near_collinearity_at_every_apex() {
     // A vertex 10^-12 off the straight bottom edge is reflex or convex, never
     // collinear.

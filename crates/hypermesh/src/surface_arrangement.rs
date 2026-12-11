@@ -4658,6 +4658,9 @@ fn lift_planar_point(
 /// triangulation boundary. Topology and availability errors supply arrangement diagnostics.
 pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError {
     match error {
+        hypertri::Error::EarcutCounterOverflow => HypermeshError::CapacityOverflow {
+            operation: "earcut diagnostic count",
+        },
         hypertri::Error::Scalar(problem) => HypermeshError::TriangulationScalar(problem),
         hypertri::Error::PredicateUndecided { predicate } => {
             HypermeshError::PredicateUndecided { predicate }
@@ -5173,6 +5176,17 @@ mod tests {
     use crate::intersection::pairwise_intersections_by_polygon;
     use crate::test_support::approximate_convex_triangle;
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// Report the exhausted Earcut counter as a capacity limit during arrangement.
+    #[test]
+    fn earcut_counter_exhaustion_reaches_surface_arrangement() {
+        assert_eq!(
+            map_triangulation_error(hypertri::Error::EarcutCounterOverflow),
+            HypermeshError::CapacityOverflow {
+                operation: "earcut diagnostic count",
+            }
+        );
+    }
 
     /// Preserve both the public variant and source of a projected coordinate failure.
     #[test]

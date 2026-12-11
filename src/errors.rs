@@ -377,6 +377,7 @@ const fn scalar_error_kind(problem: hyperreal::Problem) -> ValidationErrorKind {
 /// unsupported triangulations and failure to find an ear.
 const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKind {
     match source {
+        hypertri::Error::EarcutCounterOverflow => ValidationErrorKind::ResourceExhausted,
         hypertri::Error::Scalar(problem) => scalar_error_kind(*problem),
         hypertri::Error::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
         hypertri::Error::InvalidInput { .. } => ValidationErrorKind::InvalidInput,
