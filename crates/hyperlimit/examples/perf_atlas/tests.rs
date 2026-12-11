@@ -235,3 +235,36 @@ fn paired_binary64_orientation_agrees_at_exact_degeneracy_and_nearby() {
         assert!(finite_reference(invalid).is_err());
     }
 }
+
+/// A successful point keeps the constructor's evidence. A determinant with no
+/// strict decision and a certified parallel pair fail the point workload distinctly.
+#[test]
+fn measured_supporting_line_meets_require_a_point() {
+    let point = |x: i64, y: i64| Point2::new(Real::from(x), Real::from(y));
+    let mut sites = [point(0, 0), point(1, 0), point(0, 1), point(1, -1)];
+    let meet = measured_line_intersection(&sites, STRICT);
+    assert!(meet.succeeded());
+    assert_eq!(meet.success_note().as_deref(), Some("Exact"));
+    assert!(meet.shape().is_some());
+    sites[3] = point(1, 1);
+    let miss = measured_line_intersection(&sites, STRICT);
+    assert!(!miss.succeeded());
+    assert_eq!(
+        miss.reason().as_deref(),
+        Some("lines have no unique intersection")
+    );
+    sites[2] = point(0, 0);
+    sites[3].y = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    assert!(matches!(
+        measured_line_intersection(&sites, STRICT).value,
+        Staged::Predicate(PredicateOutcome::Unknown { .. })
+    ));
+    assert_eq!(
+        measured_line_intersection(&sites, PredicatePolicy::APPROXIMATE_512)
+            .reason()
+            .as_deref(),
+        Some("approximately zero direction determinant")
+    );
+}

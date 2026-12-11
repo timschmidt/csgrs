@@ -5,7 +5,7 @@
 //! orientation/fact entrypoints require matching current sources and do not
 //! independently validate that association. Spatial intersection receipts include
 //! the endpoint comparisons used to reduce a segment to a point. Supporting-line
-//! construction returns an Option and drops decision metadata.
+//! construction exposes the denominator receipt through [`crate::intersect_supporting_lines2`].
 //! Geometry storage, rings, and sweep state remain in consuming crates.
 
 use crate::classify::{PointSegmentLocation, Segment3Intersection, SegmentIntersection};
@@ -21,7 +21,7 @@ use crate::predicates::orient::{
 use crate::real::{add_ref, mul_ref, sub_ref};
 use crate::resolve::{map_outcome, resolve_real_sign_direct};
 use core::cmp::Ordering;
-use hyperreal::Real;
+use hyperreal::{Problem, Real};
 
 /// Classify a point against a closed spatial segment under the supplied policy.
 ///
@@ -377,18 +377,9 @@ pub fn construct_line_intersection_point(
     construct_line_intersection_point_with_policy(a, b, c, d, PredicatePolicy::STRICT)
 }
 
-/// Construct a supporting-line intersection, using policy ordering in the general fallback.
-///
-/// Tries the small dyadic, wide dyadic, and fused exact-rational paths in that
-/// order before general Real expressions. A decided zero denominator returns
-/// None; a decided nonzero denominator uses the assuming-nonzero reciprocal hook.
-/// If the comparison is Unknown, ordinary reciprocal construction is still tried
-/// and may succeed. Any reciprocal error becomes None.
-///
-/// The comparison's certainty/stage are discarded, including approximate decisions.
-/// The returned point therefore carries no receipt justifying policy-dependent
-/// construction or source incidence. No segment-domain check is performed; retain
-/// external evidence when consuming this Option as an exact construction.
+/// Project [`intersect_supporting_lines2`] to its optional point. This
+/// compatibility entry point discards the decision receipt and maps an
+/// unresolved determinant or scalar error to `None`.
 pub fn construct_line_intersection_point_with_policy(
     a: &Point2,
     b: &Point2,
@@ -396,6 +387,43 @@ pub fn construct_line_intersection_point_with_policy(
     d: &Point2,
     policy: PredicatePolicy,
 ) -> Option<Point2> {
+    intersect_supporting_lines2(a, b, c, d, policy)
+        .ok()?
+        .value()
+        .flatten()
+}
+
+/// Construct the unique intersection of the two infinite planar supporting lines.
+/// A decided `Some` contains the point and the local evidence for its construction.
+/// A decided `None` means the direction determinant compared equal to zero under
+/// `policy`, including coincident lines or a collapsed endpoint pair. An
+/// approximate equality qualifies that conclusion. Closed-segment membership
+/// requires a separate test.
+///
+/// Rational kernels materialize the exact point directly. Otherwise the
+/// construction uses `a + (b-a) * cross(c-a,d-c) / cross(b-a,d-c)`. If
+/// determinant ordering is unresolved, ordinary scalar inversion can still
+/// certify its domain. Failure to establish nonzeroness retains the original
+/// refinement request. Other scalar errors propagate. This call has no
+/// independent total-work limit and the point carries no source-incidence record.
+///
+/// ```
+/// use hyperlimit::{intersect_supporting_lines2, Certainty, Point2, PredicateOutcome, PredicatePolicy, Real};
+/// let p = |x: i32, y: i32| Point2::new(Real::from(x), Real::from(y));
+/// let outcome = intersect_supporting_lines2(&p(0, 0), &p(1, 0), &p(2, -1), &p(2, 1), PredicatePolicy::STRICT)?;
+/// assert!(matches!(outcome, PredicateOutcome::Decided {
+///     value: Some(point), certainty: Certainty::Exact, ..
+/// } if point == p(2, 0))); // beyond the first segment
+/// # Ok::<(), hyperreal::Problem>(())
+/// ```
+pub fn intersect_supporting_lines2(
+    a: &Point2,
+    b: &Point2,
+    c: &Point2,
+    d: &Point2,
+    policy: PredicatePolicy,
+) -> Result<PredicateOutcome<Option<Point2>>, Problem> {
+    use crate::predicate::{Certainty, Escalation};
     if [&a.x, &a.y, &b.x, &b.y, &c.x, &c.y, &d.x, &d.y]
         .into_iter()
         .all(Real::is_exact_dyadic_rational)
@@ -415,7 +443,11 @@ pub fn construct_line_intersection_point_with_policy(
                 "line-intersection-point",
                 "exact-dyadic-stack"
             );
-            return Some(Point2::new(x, y));
+            return Ok(PredicateOutcome::decided(
+                Some(Point2::new(x, y)),
+                Certainty::Exact,
+                Escalation::Exact,
+            ));
         }
         if let Some((_, [x, y])) = Real::exact_rational_line_intersection2_point_known_dyadic_wide(
             first_start,
@@ -424,7 +456,11 @@ pub fn construct_line_intersection_point_with_policy(
             second_end,
         ) {
             crate::trace_dispatch!("hyperlimit", "line-intersection-point", "exact-dyadic-wide");
-            return Some(Point2::new(x, y));
+            return Ok(PredicateOutcome::decided(
+                Some(Point2::new(x, y)),
+                Certainty::Exact,
+                Escalation::Exact,
+            ));
         }
         crate::trace_dispatch!(
             "hyperlimit",
@@ -443,7 +479,11 @@ pub fn construct_line_intersection_point_with_policy(
             "line-intersection-point",
             "exact-rational-fused"
         );
-        return Some(Point2::new(x, y));
+        return Ok(PredicateOutcome::decided(
+            Some(Point2::new(x, y)),
+            Certainty::Exact,
+            Escalation::Exact,
+        ));
     }
     crate::trace_dispatch!("hyperlimit", "line-intersection-point", "general-real");
 
@@ -456,19 +496,39 @@ pub fn construct_line_intersection_point_with_policy(
 
     let denominator = cross2(&ab_x, &ab_y, &cd_x, &cd_y);
     let numerator = cross2(&ca_x, &ca_y, &cd_x, &cd_y);
-    let reciprocal = match compare_reals_with_policy(&denominator, &Real::zero(), policy).value() {
-        Some(Ordering::Equal) => return None,
-        Some(Ordering::Less | Ordering::Greater) => {
-            denominator.inverse_ref_assuming_nonzero().ok()?
-        }
-        None => denominator.inverse_ref().ok()?,
-    };
+    let (reciprocal, certainty, stage) =
+        match compare_reals_with_policy(&denominator, &Real::zero(), policy) {
+            PredicateOutcome::Decided {
+                value: Ordering::Equal,
+                certainty,
+                stage,
+            } => return Ok(PredicateOutcome::decided(None, certainty, stage)),
+            PredicateOutcome::Decided {
+                certainty, stage, ..
+            } => (
+                denominator.inverse_ref_assuming_nonzero()?,
+                certainty,
+                stage,
+            ),
+            PredicateOutcome::Unknown { needed, stage } => match denominator.inverse_ref() {
+                Ok(value) => (value, Certainty::Exact, Escalation::Refined),
+                Err(Problem::DivideByZero) => {
+                    return Ok(PredicateOutcome::decided(
+                        None,
+                        Certainty::Exact,
+                        Escalation::Refined,
+                    ));
+                }
+                Err(Problem::UnknownZero) => return Ok(PredicateOutcome::unknown(needed, stage)),
+                Err(error) => return Err(error),
+            },
+        };
     let t = numerator * reciprocal;
-
-    Some(Point2::new(
+    let point = Point2::new(
         add_ref(&a.x, &mul_ref(&t, &ab_x)),
         add_ref(&a.y, &mul_ref(&t, &ab_y)),
-    ))
+    );
+    Ok(PredicateOutcome::decided(Some(point), certainty, stage))
 }
 
 /// Classify two closed spatial segments, including collapsed, parallel, and skew cases.
@@ -1569,6 +1629,95 @@ mod tests {
             crate::construct_line_intersection_point(&p2(0, 0), &p2(1, 0), &p2(2, -1), &p2(2, 1)),
             Some(p2(2, 0))
         );
+    }
+
+    /// Construct one small dyadic point and one nondyadic rational point under
+    /// each policy. Require exactly one successful construction kernel per call.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn supporting_line_receipts_keep_rational_kernel_dispatch() {
+        for (x, path) in [
+            (Real::one(), "exact-dyadic-stack"),
+            (
+                Real::new(hyperreal::Rational::fraction(1, 3).unwrap()),
+                "exact-rational-fused",
+            ),
+        ] {
+            let c = Point2::new(x.clone(), real(-1));
+            let d = Point2::new(x.clone(), real(1));
+            for policy in [PredicatePolicy::STRICT, APPROX] {
+                hyperreal::dispatch_trace::reset();
+                let meet = hyperreal::dispatch_trace::with_recording(|| {
+                    intersect_supporting_lines2(&p2(0, 0), &p2(2, 0), &c, &d, policy)
+                })
+                .unwrap();
+                let trace = hyperreal::dispatch_trace::take_trace();
+                assert_eq!(
+                    meet,
+                    PredicateOutcome::decided(
+                        Some(Point2::new(x.clone(), Real::zero())),
+                        Certainty::Exact,
+                        Escalation::Exact
+                    )
+                );
+                for candidate in [
+                    "exact-dyadic-stack",
+                    "exact-dyadic-wide",
+                    "exact-dyadic-declined",
+                    "exact-rational-fused",
+                    "general-real",
+                ] {
+                    assert_eq!(
+                        trace.path_count("hyperlimit", "line-intersection-point", candidate),
+                        u64::from(candidate == path)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Exact lack of a unique meet, unresolved parallelism, and a qualified
+    /// zero are distinct outcomes even when all optional projections are empty.
+    #[test]
+    fn supporting_line_denominator_receipts_survive_policy_replay() {
+        let a = p2(0, 0);
+        let b = p2(1, 0);
+        let c = p2(0, 1);
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let crossing =
+                intersect_supporting_lines2(&a, &b, &p2(2, -1), &p2(2, 1), policy).unwrap();
+            assert_eq!(
+                crossing,
+                PredicateOutcome::decided(Some(p2(2, 0)), Certainty::Exact, Escalation::Exact)
+            );
+            for d in [p2(1, 1), c.clone()] {
+                assert!(matches!(
+                    intersect_supporting_lines2(&a, &b, &c, &d, policy).unwrap(),
+                    PredicateOutcome::Decided {
+                        value: None,
+                        certainty: Certainty::Exact | Certainty::Filtered,
+                        ..
+                    }
+                ));
+            }
+        }
+        let direction = Point2::new(Real::one(), terminal_zero());
+        for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+            let result =
+                intersect_supporting_lines2(&a, &b, &p2(1, 0), &direction, policy).unwrap();
+            let expected = compare_reals_with_policy(&direction.y, &Real::zero(), policy);
+            if policy == APPROX {
+                assert_eq!(
+                    result,
+                    PredicateOutcome::decided(None, Certainty::Approximate, Escalation::Refined)
+                );
+            } else {
+                let PredicateOutcome::Unknown { needed, stage } = expected else {
+                    panic!("strict determinant must remain unresolved")
+                };
+                assert_eq!(result, PredicateOutcome::unknown(needed, stage));
+            }
+        }
     }
 
     /// Check symbolic positive-extent construction and strict rejection of an unresolved zero extent.

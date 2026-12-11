@@ -82,6 +82,8 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
             error,
             ValidationError::from(curve),
             ValidationError::from(problem),
+            ValidationError::from(hypertri::Error::Scalar(problem)),
+            ValidationError::from(hypermesh::HypermeshError::TriangulationScalar(problem)),
             ValidationError::from(hypercurve::MarchingSquaresError::Scalar(problem)),
             ValidationError::from(hypercurve::MarchingSquaresError::Region(exact)),
         ] {

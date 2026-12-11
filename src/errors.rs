@@ -377,6 +377,7 @@ const fn scalar_error_kind(problem: hyperreal::Problem) -> ValidationErrorKind {
 /// unsupported triangulations and failure to find an ear.
 const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKind {
     match source {
+        hypertri::Error::Scalar(problem) => scalar_error_kind(*problem),
         hypertri::Error::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
         hypertri::Error::InvalidInput { .. } => ValidationErrorKind::InvalidInput,
         hypertri::Error::UnsupportedFeature { .. } => ValidationErrorKind::Unsupported,
@@ -579,6 +580,9 @@ impl ValidationError {
                 _ => ValidationErrorKind::Geometry,
             },
             Self::Mesh(error) => match error {
+                hypermesh::HypermeshError::TriangulationScalar(problem) => {
+                    scalar_error_kind(*problem)
+                },
                 hypermesh::HypermeshError::PredicateUndecided { .. }
                 | hypermesh::HypermeshError::ConvexHullPredicate { .. }
                 | hypermesh::HypermeshError::UnknownClassification => {

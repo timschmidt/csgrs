@@ -50676,10 +50676,98 @@ and all nine in the competitive benchmark source. Across 3,150 tracked Rust
 paths, 1,304 still lack an exact ledger reference. A reference alone does
 not establish a complete semantic review.
 
+### Supporting-line decisions, Steiner sites and translated predicate fixtures (2026-12-11)
+
+At `d3eda17c5`, a strict unresolved direction determinant in Hypertri's
+point-construction helper returned invalid input. The optional Hyperlimit
+constructor flattened both a certified parallel pair and that strict refusal
+to `None`. The regression calls the helper directly to test its failure
+boundary. It does not establish that the public crossing classifier accepts
+that degenerate control as a proper crossing.
+
+Reviewed the construction in `crates/hyperlimit/src/predicates/segment.rs`
+against Hyperreal's borrowed reciprocal admission and the split-point consumer
+in `crates/hypertri/src/cdt_insert.rs` (P6, P8, P9, P35). The receipt-bearing
+operation retains the exact rational kernels. On general coordinates it
+propagates the direction determinant comparison. The ordinary inverse can
+still establish its own domain if that comparison declines. An unproved
+nonzero obligation preserves the comparison's refinement request. A decided
+zero retains its certainty even when a terminal permitted it. The optional
+interfaces continue to return just the point when available.
+
+The Hypertri evaluator consumes that outcome before publishing a Steiner
+point. The exact point at (sqrt(2), 0) splits two input constraints into
+four protected subsegments. Both public audits accept the resulting mesh
+under both policies. The direct-helper fixture additionally checks the
+strict refusal and the receipt consumed on an approximate zero. Scalar
+construction failures retain their native source and modeling category.
+The affected projections are in `crates/hypertri/src/error.rs`,
+`crates/hypermesh/src/error.rs`, `crates/hypermesh/src/surface_arrangement.rs`
+and `src/errors.rs`. The source-chain cases in
+`tests/scalar_certificate_failures.rs` exercise the error adapters
+independently of whether these fixtures cause scalar exhaustion.
+
+The line construction row in `crates/hyperlimit/examples/perf_atlas.rs`
+requires a unique point for completion and reports the returned qualification,
+strict refusal, scalar failure or zero-determinant diagnostic. The fixture
+in `crates/hyperlimit/examples/perf_atlas/tests.rs` covers those determinant
+outcomes. The timing does not independently check both point-on-line relations.
+
+Reconciled the following files against their assertions and implementation.
+
+- `crates/hyperlimit/tests/lazy_scalar_certificates.rs` removes the optional
+  payload from serialized pi, sqrt(2) and ln(3); strict sign and orientation
+  comparisons exercise named-class admission within the same process.
+- `crates/hyperlimit/tests/readme.rs` checks the example's embedded source
+  block, version and heading substrings.
+- `crates/hyperlimit/tests/extended_normal_form_predicates.rs` checks the
+  fifth power of the unit-circle identity, signed perturbations, an
+  unresolved angle-addition identity, a large turn denominator and exact
+  reuse of the reciprocal at the minimum compact pi exponent.
+- `crates/hyperlimit/tests/repeated_symbolic_products.rs` exercises point
+  repetition and orientation reversal with translated radicals and a
+  chord-normal construction. The vertical triangles have normal
+  (20y, -20x, 0), independently fixing the off-plane result.
+- `crates/hypertri/src/test_uncertainty.rs` checks the caller's old identity
+  as an exact zero before supplying the separate strict-unresolved control.
+- `crates/hypermesh/tests/symbolic_plane_normals.rs` checks both negative
+  horizontal normal coordinates and a zero vertical one. A positive x
+  displacement of the top site makes the vertical component positive.
+- `crates/hypertri/benchmarks/size-harness/src/main.rs` adds polygon indices,
+  triangle counts and tetrahedral cell counts to one policy check according
+  to compile-time features. The printed total only keeps results observable.
+- `crates/hyperlimit/fuzz/fuzz_targets/hyperreal_representations.rs`
+  visits 20 fixed and four graph recipes with a stride-selected partner.
+  The common translation cancels. Multiplication by the positive product
+  of the three input denominators gives an independent integer oracle for
+  every decided orientation. The target also checks reversal, batch agreement
+  and line incidence. Matching unresolved orientations remain possible.
+  The derived arbitrary decoder and libFuzzer entry points remain generated.
+
+All 405 native all-feature Hyperlimit tests and doctests, all 246 Hypertri
+tests and doctests, 85 CDT-only library tests and the minimal-feature
+Hyperlimit receipt test passed. The affected Hypermesh runs passed 44
+surface-arrangement and two symbolic-plane tests. Three modeling error
+tests passed with the curve feature. Four fixed byte strings exercised the
+fuzz target, including a zero determinant, both signs and extreme signed
+inputs. This was fixed-input replay. The size harness ran in its five
+feature configurations and printed 1, 10, 5, 2 and 24 respectively.
+
+Private library Rustdoc and focused Clippy passed for the affected crates
+and targets. Private Rustdoc JSON had prose on all four named size-harness
+records. A scratch inventory retained test functions by removing only their
+test attributes. The four Hyperlimit integration sources above contributed
+2, 5, 8 and 6 named records; the Hypermesh plane fixture contributed 4.
+Every one had attached prose. In the representation fuzz target, six of
+20 named records located in the source lacked separate prose: derived
+formatting, cloning and four Arbitrary methods. Anonymous macro-generated
+functions require separate inspection. Of 3,150 tracked Rust paths, 1,294
+still lack an exact reference in this ledger.
+
 ## Next work
 
-Trace the nonrational supporting-line construction used for Steiner sites,
-including its optional result and policy receipt on a proper crossing. In Earcut,
+Check opportunities to reuse a certified proper-crossing witness directly
+when independent denominator ordering or inversion still declines. In Earcut,
 trace final conformity after splitting edges at source sites and the
 representable range of the public `usize` diagnostic counters on 32-bit
 targets, especially the cumulative number of containment candidates.

@@ -4654,8 +4654,11 @@ fn lift_planar_point(
     })
 }
 
+/// Carry an unresolved predicate name or scalar construction cause across the planar
+/// triangulation boundary. Topology and availability errors supply arrangement diagnostics.
 pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError {
     match error {
+        hypertri::Error::Scalar(problem) => HypermeshError::TriangulationScalar(problem),
         hypertri::Error::PredicateUndecided { predicate } => {
             HypermeshError::PredicateUndecided { predicate }
         }
@@ -5170,6 +5173,23 @@ mod tests {
     use crate::intersection::pairwise_intersections_by_polygon;
     use crate::test_support::approximate_convex_triangle;
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// Preserve both the public variant and source of a projected coordinate failure.
+    #[test]
+    fn triangulation_scalar_cause_reaches_surface_arrangement() {
+        use std::error::Error;
+        for problem in [
+            hyperreal::Problem::UnknownZero,
+            hyperreal::Problem::Exhausted,
+        ] {
+            let error = map_triangulation_error(hypertri::Error::Scalar(problem));
+            assert_eq!(error, HypermeshError::TriangulationScalar(problem));
+            assert_eq!(
+                error.source().and_then(|cause| cause.downcast_ref()),
+                Some(&problem)
+            );
+        }
+    }
 
     fn p(x: i64, y: i64, z: i64) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))

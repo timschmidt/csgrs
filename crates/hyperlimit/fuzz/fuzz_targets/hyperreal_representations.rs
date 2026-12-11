@@ -6,8 +6,9 @@
 //! carrier, under STRICT or APPROXIMATE_512 selected by the stride byte's high bit.
 //! Translation/shear fixtures compare orientation reversal and scalar/sequential/
 //! parallel batch values, and require a source point to classify On its line.
-//! Sign and ordering are called without checking their results; certainty receipts
-//! are not compared. Matching Unknown values can satisfy the orientation assertions.
+//! Every decided forward orientation must also match the integer determinant of the
+//! generated edge deltas. Matching unknown orientations still pass the comparison.
+//! Scalar sign and ordering are called without checking their results.
 //!
 //! The typed libFuzzer macro rejects short/undecodable bytes before these checks.
 //! Its generated initializer configures libFuzzer; its input function can instead
@@ -52,6 +53,29 @@ struct Input {
     representation_stride: u8,
 }
 
+impl Input {
+    /// Sign of the determinant after cancelling the two shared translations.
+    /// Multiply by the positive product of the three input denominators. All
+    /// products fit i64 for byte-sized steps, signed shear and an i16 offset.
+    fn orientation(self) -> hyperlimit::Sign {
+        let x_num = i64::from(self.x_step % 7) + 1;
+        let x_den = i64::from(self.x_step % 5) + 1;
+        let y_num = -(i64::from(self.y_step % 7) + 1);
+        let y_den = i64::from(self.y_step % 5) + 1;
+        let offset_num = i64::from(self.offset_numerator);
+        let offset_den = i64::from(self.offset_denominator) + 1;
+        let shear = i64::from(self.shear);
+        // The edges are (x, shear + offset) and (-shear, y + offset).
+        let determinant = x_num * (y_num * offset_den + offset_num * y_den)
+            + shear * (shear * offset_den + offset_num) * x_den * y_den;
+        match determinant.cmp(&0) {
+            std::cmp::Ordering::Less => hyperlimit::Sign::Negative,
+            std::cmp::Ordering::Equal => hyperlimit::Sign::Zero,
+            std::cmp::Ordering::Greater => hyperlimit::Sign::Positive,
+        }
+    }
+}
+
 fuzz_target!(|input: Input| {
     let scale = if input.scale == 0 { 1 } else { input.scale };
     let scale = rational(i16::from(scale), 1);
@@ -77,6 +101,7 @@ fuzz_target!(|input: Input| {
         hyperlimit::PredicatePolicy::APPROXIMATE_512
     };
 
+    let expected = input.orientation();
     let stride = usize::from(input.representation_stride) % values.len();
     for (index, left) in values.iter().enumerate() {
         // Visit each recipe with one rotated partner per input. Across possible
@@ -88,6 +113,9 @@ fuzz_target!(|input: Input| {
         let c = Point2::new(left - &shear, right + &y_step + &offset);
 
         let orientation = orient2(&a, &b, &c, policy);
+        if let Some(sign) = orientation.value() {
+            assert_eq!(sign, expected);
+        }
         let reversed = orient2(&a, &c, &b, policy);
         assert_eq!(
             orientation.value().map(|sign| sign.reversed()),
@@ -235,8 +263,10 @@ fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
     }
 
     let values = vec![sine, cosine, terminal_identity, recursive];
-    assert!(values.iter().all(|value| {
-        value.detailed_facts().symbolic.kind == StructuralKind::ComputableOpaque
-    }));
+    assert!(
+        values.iter().all(|value| {
+            value.detailed_facts().symbolic.kind == StructuralKind::ComputableOpaque
+        })
+    );
     values
 }

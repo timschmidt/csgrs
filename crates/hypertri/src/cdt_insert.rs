@@ -245,6 +245,9 @@ pub(crate) fn split_constraints_at_sites(
     Ok(split)
 }
 
+/// Construct the supporting-line point after the caller has classified a proper
+/// segment crossing. Consume the denominator receipt before publishing the site.
+/// A terminal zero cannot establish that the input lines lack a unique point.
 fn segment_intersection_point(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -256,15 +259,30 @@ fn segment_intersection_point(
     let c = &points[second.from];
     let d = &points[second.to];
 
-    match hyperlimit::construct_line_intersection_point_with_policy(a, b, c, d, evaluator.policy())
-    {
-        Some(point) => Ok(Point2::new(point.x, point.y)),
-        None => Err(Error::InvalidInput {
-            reason: "properly crossing constraint lines have no constructible intersection",
-        }),
-    }
+    let outcome = hyperlimit::intersect_supporting_lines2(a, b, c, d, evaluator.policy())
+        .map_err(Error::Scalar)?;
+    let qualified = matches!(
+        outcome,
+        hyperlimit::PredicateOutcome::Decided {
+            certainty: hyperlimit::Certainty::Approximate,
+            ..
+        }
+    );
+    evaluator
+        .decide(outcome, "constraint line intersection")?
+        .ok_or(if qualified {
+            Error::PredicateUndecided {
+                predicate: "proper crossing with an approximately zero line determinant",
+            }
+        } else {
+            Error::InvalidInput {
+                reason: "properly crossing constraint lines have no unique intersection",
+            }
+        })
 }
 
+/// Return the first equal site's index or append the new exact point. Comparison
+/// failures propagate before the point table is extended.
 fn push_unique_point(
     evaluator: &PredicateEvaluator,
     points: &mut Vec<Point2>,
@@ -2143,6 +2161,7 @@ mod tests {
         }
     }
 
+    /// Construct an exact positive extent with cancelling symbolic terms and a 2^-3000 residual.
     fn exact_normal_positive() -> Real {
         let root_two = Real::from(2).sqrt().unwrap();
         let root_two_over_pi = (root_two.clone() / Real::pi()).unwrap();
@@ -2159,7 +2178,91 @@ mod tests {
         contact - domain + Real::from(2).powi_i64(-3000).unwrap()
     }
 
+    /// A strict unresolved determinant is a predicate failure, even when a
+    /// caller requests only the point construction from the planarization path.
     #[test]
+    fn unresolved_steiner_determinant_is_reported_as_undecided() {
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let zero =
+            crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+        let points = [p(0, 0), Point2::new(zero, Real::zero()), p(0, -1), p(0, 1)];
+        for (policy, predicate, receipt) in [
+            (
+                hyperlimit::PredicatePolicy::STRICT,
+                "constraint line intersection",
+                crate::TriangulationCertainty::Certified,
+            ),
+            (
+                hyperlimit::PredicatePolicy::APPROXIMATE_512,
+                "proper crossing with an approximately zero line determinant",
+                crate::TriangulationCertainty::Approximate512Consumed,
+            ),
+        ] {
+            let context = TriangulationContext::new(policy);
+            let evaluator = PredicateEvaluator::new(&context);
+            assert_eq!(
+                segment_intersection_point(
+                    &evaluator,
+                    &points,
+                    Constraint::new(0, 1),
+                    Constraint::new(2, 3)
+                ),
+                Err(Error::PredicateUndecided { predicate })
+            );
+            assert_eq!(evaluator.finish(()).certainty, receipt);
+        }
+    }
+
+    /// The public CDT retains a radical Steiner site usable by both audits. Each
+    /// source segment contributes two protected edges incident at its exact midpoint.
+    #[test]
+    fn radical_steiner_point_survives_public_validation() {
+        let x = Real::from(2).sqrt().unwrap();
+        let points = [
+            p(0, 0),
+            Point2::new(&x + &x, Real::zero()),
+            Point2::new(x.clone(), Real::from(-1)),
+            Point2::new(x.clone(), Real::one()),
+        ];
+        let constraints = [Constraint::new(0, 1), Constraint::new(2, 3)];
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            let result = crate::cdt::constrained_delaunay(&context, &points, &constraints).unwrap();
+            assert_eq!(result.certainty, crate::TriangulationCertainty::Certified);
+            let mesh = result.value;
+            assert_eq!(mesh.points().len(), 5);
+            let site = &mesh.points()[4];
+            assert_eq!(
+                hyperlimit::compare_reals(&site.x, &x, hyperlimit::PredicatePolicy::STRICT).value(),
+                Some(Ordering::Equal)
+            );
+            assert_eq!(site.y, Real::zero());
+            assert_eq!(mesh.constraints(), constraints);
+            let mut edges: Vec<_> = mesh
+                .constraint_edges()
+                .iter()
+                .map(|edge| EdgeKey::new(edge.from, edge.to))
+                .collect();
+            edges.sort_unstable();
+            assert_eq!(edges, [0, 1, 2, 3].map(|index| EdgeKey::new(index, 4)));
+            for audit in [
+                mesh.validate(&context),
+                mesh.validate_unconstrained_edges_are_delaunay(&context),
+            ] {
+                assert_eq!(
+                    audit.unwrap().certainty,
+                    crate::TriangulationCertainty::Certified
+                );
+            }
+        }
+    }
+
+    #[test]
+    /// Split both constraints at the strictly proved midpoint of a symbolic horizontal span.
     fn crossing_planarization_reuses_the_evaluator_nonzero_policy() {
         let context = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
         let evaluator = PredicateEvaluator::new(&context);

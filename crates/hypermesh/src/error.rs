@@ -18,6 +18,11 @@ pub(crate) fn reserved<T>(count: usize, operation: &'static str) -> HypermeshRes
 /// Errors reported by exact geometric routines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HypermeshError {
+    /// A projected triangulation's exact coordinate construction failed.
+    TriangulationScalar(
+        /// Scalar failure propagated by the projected triangulation.
+        hyperreal::Problem,
+    ),
     /// A triangle or polygon references a vertex index outside the input slice.
     VertexIndexOutOfBounds {
         /// Requested vertex index.
@@ -167,6 +172,9 @@ pub enum HypermeshError {
 impl fmt::Display for HypermeshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::TriangulationScalar(problem) => {
+                write!(f, "triangulation coordinate construction failed: {problem}")
+            }
             Self::VertexIndexOutOfBounds {
                 index,
                 vertex_count,
@@ -266,4 +274,12 @@ impl fmt::Display for HypermeshError {
     }
 }
 
-impl Error for HypermeshError {}
+impl Error for HypermeshError {
+    /// Return the originating scalar error for a failed triangulation coordinate.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::TriangulationScalar(problem) => Some(problem),
+            _ => None,
+        }
+    }
+}

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Planar line construction and triangulation errors (2026-12-11)
+
+Use Hyperlimit's `intersect_supporting_lines2` to retain the policy receipt
+when constructing a unique supporting-line intersection. A decided `None`
+records a zero direction determinant under that policy. `Unknown` retains
+the outstanding refinement and scalar construction errors retain their
+`Problem`. The two existing optional-point constructors still project this
+result to `Option<Point2>`.
+
+Exhaustive matches on Hypertri errors now need an `Error::Scalar(problem)`
+arm. Hypermesh exposes `HypermeshError::TriangulationScalar(problem)` for
+that failure from a triangulation. Both errors expose the original problem
+through `source()`. The modeling boundary assigns its usual scalar category.
+
 ## Voxelis sampling names and chunk coordinates (2026-12-11)
 
 Use `sample_triangle_cube_overlap` for the legacy voxel occupancy decision.

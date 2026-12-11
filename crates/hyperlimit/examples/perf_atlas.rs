@@ -50,12 +50,12 @@ use hyperlimit::{
     classify_real_sign, classify_segment_intersection, classify_segment_triangle3_intersection,
     classify_segment3_intersection, classify_sphere3_intersection, classify_triangle_triangle3,
     compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
-    compare_point2_distance_squared, compare_point3_distance_squared, compare_reals,
-    construct_line_intersection_point_with_policy, incircle2, incircle2_evidence,
-    incircle2_with_evidence, insphere_d, insphere3, insphere3_evidence, insphere3_with_evidence,
-    intersect_segment_with_plane, intersect_three_planes, line2_orientation, orient_d, orient2,
-    orient2_batch, orient3, oriented_plane3_evidence, reciprocal_real, ring_area_sign,
-    ring_convexity, support_dop3_from_points,
+    compare_point2_distance_squared, compare_point3_distance_squared, compare_reals, incircle2,
+    incircle2_evidence, incircle2_with_evidence, insphere_d, insphere3, insphere3_evidence,
+    insphere3_with_evidence, intersect_segment_with_plane, intersect_supporting_lines2,
+    intersect_three_planes, line2_orientation, orient_d, orient2, orient2_batch, orient3,
+    oriented_plane3_evidence, reciprocal_real, ring_area_sign, ring_convexity,
+    support_dop3_from_points,
 };
 #[cfg(feature = "parallel")]
 use hyperlimit::{insphere3_batch_parallel, orient2_batch_parallel};
@@ -272,6 +272,41 @@ fn measured_reciprocal(x: &Real, policy: PredicatePolicy) -> Shaped<Staged<Real>
     };
     Shaped::new(result, |result| match result {
         Staged::Predicate(PredicateOutcome::Decided { value, .. }) => reals_shape([value]),
+        _ => None,
+    })
+}
+
+/// Time construction of a single supporting-line meet. Only a returned point
+/// completes this workload. Preserve its denominator receipt and distinguish
+/// a qualified zero determinant from a certified absence of a unique meet.
+fn measured_line_intersection(
+    points: &[Point2],
+    policy: PredicatePolicy,
+) -> Shaped<Staged<Point2>> {
+    let outcome =
+        match intersect_supporting_lines2(&points[0], &points[1], &points[2], &points[3], policy) {
+            Ok(PredicateOutcome::Decided {
+                value: Some(point),
+                certainty,
+                stage,
+            }) => PredicateOutcome::decided(point, certainty, stage).staged(),
+            Ok(PredicateOutcome::Decided {
+                value: None,
+                certainty: Certainty::Approximate,
+                ..
+            }) => Staged::Missed("approximately zero direction determinant"),
+            Ok(PredicateOutcome::Decided { value: None, .. }) => {
+                Staged::Missed("lines have no unique intersection")
+            }
+            Ok(PredicateOutcome::Unknown { needed, stage }) => {
+                PredicateOutcome::unknown(needed, stage).staged()
+            }
+            Err(error) => Staged::ScalarError(error),
+        };
+    Shaped::new(outcome, |r| match r {
+        Staged::Predicate(PredicateOutcome::Decided { value, .. }) => {
+            reals_shape([&value.x, &value.y])
+        }
         _ => None,
     })
 }
@@ -3858,7 +3893,7 @@ fn polygons(atlas: &mut Atlas) {
 ///
 /// Line/line uses four independent signed 48-bit lattice sites widened by Frame.
 /// It does not reject collapsed, parallel, or coincident supports in generation;
-/// the Option-returning API marks only presence as success and supplies no receipt.
+/// only a unique point completes the workload, with its denominator receipt.
 /// The example does not recheck that the returned point lies on either support.
 ///
 /// Three-plane construction generates each plane through a separately drawn point,
@@ -3901,17 +3936,7 @@ fn constructions(atlas: &mut Atlas) {
                 let frame = Frame::widened(kind, 48, b as u32, rng);
                 Input::new(kind, frame.points(&points), |v| geo::<Point2>(v, 4, 0))
             },
-            |input| {
-                input.run(|g, pol| {
-                    let p = &g.p;
-                    Shaped::new(
-                        construct_line_intersection_point_with_policy(
-                            &p[0], &p[1], &p[2], &p[3], pol,
-                        ),
-                        |r| r.as_ref().and_then(|p| reals_shape([&p.x, &p.y])),
-                    )
-                })
-            },
+            |input| input.run(|g, pol| measured_line_intersection(&g.p, pol)),
         );
     }
 
