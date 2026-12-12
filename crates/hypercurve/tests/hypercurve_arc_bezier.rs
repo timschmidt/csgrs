@@ -58,6 +58,40 @@ fn quarter_arc_decomposes_to_one_exact_conic() {
     assert_eq!(point.y().partial_cmp(&r(0)), Some(Ordering::Greater));
 }
 
+/// The center constructor can retain an undecided end radius. Endpoint
+/// identity settles the angular query, while finite incidence still needs
+/// the radius equation and must report any terminal used to decide it.
+#[test]
+fn authored_endpoint_with_unresolved_radius_retains_query_certainty() {
+    let end = Point2::new(
+        Real::zero(),
+        Real::one() + support::terminally_unresolved_zero(),
+    );
+    let arc = CircularArc2::try_from_center(p(1, 0), end.clone(), p(0, 0), false).unwrap();
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        assert!(
+            hypercurve::evaluate_under(policy, || arc.contains_sweep_point(&end))
+                .certified()
+                .unwrap()
+                .unwrap()
+        );
+        let finite = hypercurve::evaluate_under(policy, || arc.contains_point(&end));
+        if policy == PredicatePolicy::STRICT {
+            assert!(
+                matches!(finite.into_unverified(), Err(ExactCurveError::Blocked(blocker))
+                if blocker.reason() == UncertaintyReason::RealSign)
+            );
+        } else {
+            assert!(!finite.is_certified());
+            assert!(finite.into_unverified().unwrap());
+        }
+    }
+}
+
 /// The upper semicircle joins its two equal parameter intervals at the north pole.
 #[test]
 fn semicircle_uses_two_quarter_spans_with_exact_join() {

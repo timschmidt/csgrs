@@ -1,11 +1,9 @@
 //! Retained borrowed query structures for repeated topology classification.
 //!
-//! Retained views cache conservative broad-phase data but do not replace exact
-//! topology. They skip only decided bounding-box misses and then delegate to the
-//! same segment-intersection and boundary-first contour classification used by
-//! ordinary contours and regions. This keeps query construction in the candidate
-//! generation role of sweep-line scheduling intersection-event framework,
-//! while preserving certified predicates for topology branches.
+//! Each query borrows its source geometry and owns the predicate inputs, boxes
+//! and optional indices used to classify multiple points. Decided box misses
+//! eliminate candidates. Remaining candidates enter the line or arc predicates
+//! under the caller's policy.
 
 use std::cmp::Ordering;
 
@@ -22,22 +20,23 @@ use crate::{
 
 /// Retained point-line classifier for a fixed [`LineSeg2`].
 ///
-/// This view retains the converted `hyperlimit` endpoints and orientation
-/// evidence used by repeated orientation tests. It deliberately does not
-/// duplicate structural facts already implied by the borrowed source segment,
-/// or own finite-segment containment semantics: those remain on [`LineSeg2`],
-/// while this type accelerates the exact supporting-line predicate. That split
-/// follows the exactness model's EGC model of carrying object structure forward
-/// without moving combinatorial decisions out of the predicate layer.
+/// Retains both directed endpoints and their orientation descriptor. A side
+/// query concerns the infinite supporting line. Finite segment membership
+/// also needs the endpoint interval.
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedLineSeg2<'a> {
+    /// Source of segment bounds and edge-preview classification.
     line: &'a LineSeg2,
+    /// Exact start coordinates in predicate storage.
     predicate_start: hyperlimit::Point2,
+    /// Exact end coordinates in predicate storage.
     predicate_end: hyperlimit::Point2,
+    /// Orientation descriptor for the directed supporting line.
     predicate_orientation: hyperlimit::Line2Orientation,
 }
 
 impl PartialEq for PreparedLineSeg2<'_> {
+    /// Compare the source geometry and predicate coordinates. The orientation is derived from those coordinates.
     fn eq(&self, other: &Self) -> bool {
         if self.line != other.line {
             return false;
@@ -50,7 +49,7 @@ impl PartialEq for PreparedLineSeg2<'_> {
 }
 
 impl<'a> PreparedLineSeg2<'a> {
-    /// Builds a borrowed query for a line segment.
+    /// Store the fixed endpoint coordinates and their Hyperlimit orientation descriptor.
     pub fn from_line_segment(line: &'a LineSeg2) -> Self {
         {
             let predicate_start = predicate_point(line.start());
@@ -99,23 +98,27 @@ impl<'a> PreparedLineSeg2<'a> {
 
 /// Retained sweep and circle classifier for a fixed [`CircularArc2`].
 ///
-/// The query arc stores the two radial oriented lines that bound the arc
-/// sweep. Point-on-arc checks still compare exact squared radius first, then
-/// use those query radial predicates for angular containment. This mirrors
-/// the standard circle/arc primitive decomposition while preserving
-/// the exactness model's EGC split between exact topology predicates and approximate output
-/// adapters. See standard geometric constructions, and exact-computation discipline.
+/// Retains the center and both directed radial lines. Angular membership uses
+/// their sides and the selected sweep. Finite membership also requires circle
+/// incidence, which a stored, certified endpoint can supply directly.
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedCircularArc2<'a> {
+    /// Source of the selected sweep, stored radius and endpoint certificates.
     arc: &'a CircularArc2,
+    /// Common origin of the two radial orientation tests.
     predicate_center: hyperlimit::Point2,
+    /// Exact start used by the first radial predicate.
     predicate_start: hyperlimit::Point2,
+    /// Exact end used by the second radial predicate.
     predicate_end: hyperlimit::Point2,
+    /// Orientation descriptor from the center to the start.
     center_start_orientation: hyperlimit::Line2Orientation,
+    /// Orientation descriptor from the center to the end.
     center_end_orientation: hyperlimit::Line2Orientation,
 }
 
 impl PartialEq for PreparedCircularArc2<'_> {
+    /// Compare the source arc and all three predicate points defining its radial lines.
     fn eq(&self, other: &Self) -> bool {
         if self.arc != other.arc {
             return false;
@@ -129,7 +132,7 @@ impl PartialEq for PreparedCircularArc2<'_> {
 }
 
 impl<'a> PreparedCircularArc2<'a> {
-    /// Builds a borrowed query for a circular arc.
+    /// Cache both directed center-to-endpoint lines without deciding the radius or sweep.
     pub fn from_circular_arc(arc: &'a CircularArc2) -> Self {
         {
             let predicate_center = predicate_point(arc.center());
@@ -155,13 +158,16 @@ impl<'a> PreparedCircularArc2<'a> {
         self.arc
     }
 
-    /// Classifies whether a point lies inside this arc's angular sweep.
+    /// Test the inclusive angular sweep. The caller handles radial incidence separately.
     pub fn contains_sweep_point(
         &self,
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<bool> {
         if !policy.is_edge_preview() {
+            if point == self.arc.start() || point == self.arc.end() {
+                return Classification::Decided(true);
+            }
             let sweep_kind = match crate::arc_bezier::classify_sweep_with_policy(self.arc, policy) {
                 Ok(Classification::Decided(kind)) => kind,
                 Ok(Classification::Uncertain(reason)) => {
@@ -198,6 +204,13 @@ impl<'a> PreparedCircularArc2<'a> {
 
     /// Classifies whether a point lies on this finite circular arc.
     pub fn contains_point(&self, point: &Point2, policy: &CurveContext) -> Classification<bool> {
+        // Retained endpoint identity can decide incidence even when an
+        // independently evaluated radial equation would consume a terminal.
+        if self.arc.endpoints_on_stored_circle_are_certified()
+            && (point == self.arc.start() || point == self.arc.end())
+        {
+            return Classification::Decided(true);
+        }
         let radius_delta = point.distance_squared(self.arc.center()) - self.arc.radius_squared();
         match crate::classify::is_zero(&radius_delta, policy) {
             Some(false) => Classification::Decided(false),
@@ -216,10 +229,16 @@ impl<'a> PreparedCircularArc2<'a> {
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum PreparedSegment2<'a> {
-    /// Retained line-segment predicates.
-    Line(PreparedLineSeg2<'a>),
-    /// Retained circular-arc predicates.
-    Arc(PreparedCircularArc2<'a>),
+    /// Retained source segment and supporting-line predicate.
+    Line(
+        /// Borrowed line and its reusable orientation data.
+        PreparedLineSeg2<'a>,
+    ),
+    /// Retained circle support and the two radial predicates.
+    Arc(
+        /// Borrowed arc and its reusable radial data.
+        PreparedCircularArc2<'a>,
+    ),
 }
 
 impl<'a> PreparedSegment2<'a> {
@@ -244,6 +263,7 @@ impl<'a> PreparedSegment2<'a> {
     }
 }
 
+/// Count available segment boxes and test whether all can form one curve box.
 pub(crate) fn curve_string_facts(curve: &CurveString2) -> CurveStringFacts {
     let segment_boxes = decided_segment_boxes(curve.segments());
     let curve_box = union_all_decided_boxes(segment_boxes.iter().map(Option::as_ref));
@@ -254,6 +274,7 @@ pub(crate) fn curve_string_facts(curve: &CurveString2) -> CurveStringFacts {
     )
 }
 
+/// Compute box coverage for the directed segments of the closed contour.
 pub(crate) fn contour_facts(contour: &Contour2) -> CurveStringFacts {
     let segment_boxes = decided_segment_boxes(contour.segments());
     let contour_box = union_all_decided_boxes(segment_boxes.iter().map(Option::as_ref));
@@ -264,6 +285,7 @@ pub(crate) fn contour_facts(contour: &Contour2) -> CurveStringFacts {
     )
 }
 
+/// Check whether nested segment and contour unions yield a complete region box, then collect role and segment counts.
 pub(crate) fn region_view_facts(region: &RegionView2<'_>) -> RegionFacts {
     let contour_boxes = region
         .material_contours()
@@ -281,41 +303,52 @@ pub(crate) fn region_view_facts(region: &RegionView2<'_>) -> RegionFacts {
 
 /// A borrowed contour with cached contour and segment bounding boxes.
 ///
-/// Retained contours are useful when the same contour participates in many
-/// topology queries. The cached boxes are conservative candidate filters only:
-/// decided disjoint boxes skip a pair, while hits and uncertain boxes still run
-/// the exact line/arc intersection code. Large contours also retain their
-/// balanced x-interval maximum witnesses so repeated sparse intersections do
-/// not rebuild the same immutable broad-phase index.
+/// For a point query the whole-contour box can reject an exterior point.
+/// The boundary pass checks candidate segments first. For the remaining
+/// points, line/arc ray crossings determine nonzero or even-odd fill.
+/// Larger contours can retain an x-interval index for boundary candidates,
+/// and all-line contours can retain three coordinate orders for winding.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ContourQuery2<'a> {
+    /// Borrowed segment order and fill rule used for every query.
     contour: &'a Contour2,
+    /// Predicate handles in source segment order.
     prepared_segments: Vec<PreparedSegment2<'a>>,
+    /// Conservative per-segment boxes with missing entries retained in place.
     segment_boxes: Vec<Option<Aabb2>>,
+    /// Optional interval index for retrieving possible boundary segments.
     segment_x_index: Option<SegmentAabbXIndex>,
+    /// Optional permutation ordered by the right edge of each segment box.
     winding_segment_indices_by_max_x: Option<Vec<usize>>,
+    /// Optional half-open ray filter for all-line contours.
     line_winding_index: Option<PreparedLineWindingIndex>,
+    /// Complete segment-box union when every bound and union was decided.
     contour_box: Option<Aabb2>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// Coordinate permutations and inverse ranks for selecting upward and downward ray crossings.
 struct PreparedLineWindingIndex {
+    /// Segment ordinals in nondecreasing maximum x order.
     segment_indices_by_max_x: Vec<usize>,
+    /// Segment ordinals in nondecreasing minimum y order.
     segment_indices_by_min_y: Vec<usize>,
+    /// Segment ordinals in nondecreasing maximum y order.
     segment_indices_by_max_y: Vec<usize>,
+    /// Position of each source segment in maximum x order.
     max_x_ranks: Vec<usize>,
+    /// Position of each source segment in minimum y order.
     min_y_ranks: Vec<usize>,
+    /// Position of each source segment in maximum y order.
     max_y_ranks: Vec<usize>,
+    /// Traversal direction in y per source segment, +1 upward, −1 downward, zero horizontal.
     directions: Vec<i8>,
 }
 
 impl<'a> ContourQuery2<'a> {
-    /// Builds a borrowed query for a contour.
+    /// Cache segment predicates and available bounds, preparing indices where the
+    /// size, segment families and available coordinate orders permit them.
     pub fn from_contour(contour: &'a Contour2, policy: &CurveContext) -> Self {
-        // Structural-dispatch note: contour query construction can preserve ring-level
-        // facts such as convexity, orientation certainty, y-monotonicity, and
-        // hole/material provenance for future triangulation and Boolean-region
-        // dispatch without weakening the exact boundary classifiers.
         let segment_boxes = decided_segment_boxes(contour.segments());
         let segment_x_index = (segment_boxes.len() >= 128)
             .then(|| {
@@ -392,21 +425,21 @@ impl<'a> ContourQuery2<'a> {
 
 /// A borrowed region view with cached contour and region bounding boxes.
 ///
-/// This is useful when many points or intersection queries are run against the
-/// same region. The cached boxes are only broad-phase filters: a decided point
-/// miss contributes no depth, decided disjoint contour boxes skip intersection
-/// candidates, and hits or uncertain boxes still run exact topology. Build the
-/// query view with the same policy family used for later queries so arc
-/// extrema and coordinate ordering are interpreted consistently.
+/// Each contour keeps its role and its own boundary and winding predicates.
+/// A point outside the combined box has depth zero. If a box or index was
+/// unavailable at construction, the contour queries can still classify points.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RegionQuery2<'a> {
+    /// Queries contributing positive depth for material interiors.
     material_prepared_contours: Vec<ContourQuery2<'a>>,
+    /// Queries contributing negative depth for hole interiors.
     hole_prepared_contours: Vec<ContourQuery2<'a>>,
+    /// Union available only if all required contour boxes and their union were decided.
     region_box: Option<Aabb2>,
 }
 
 impl<'a> RegionQuery2<'a> {
-    /// Builds a query view from a borrowed region view.
+    /// Prepare every contour in role order and combine available boxes into a region bound.
     pub fn from_region_view(region: &RegionView2<'a>, policy: &CurveContext) -> Self {
         let material_prepared_contours: Vec<_> = region
             .material_contours()
@@ -431,7 +464,7 @@ impl<'a> RegionQuery2<'a> {
         }
     }
 
-    /// Classifies a point against this query region view.
+    /// Map positive depth to Inside and a boundary stop to Boundary, preserving other blockers.
     pub fn classify_point(
         &self,
         point: &Point2,
@@ -454,11 +487,10 @@ impl<'a> RegionQuery2<'a> {
 
     /// Returns signed containment depth for a non-boundary point.
     ///
-    /// This follows the same signed material-minus-hole convention as
-    /// [`RegionView2::signed_depth`]. Decided cached-box misses are skipped, then
-    /// candidate contours are classified with the boundary-first winding
-    /// structure described by boundary-first winding classification, with this crate's circular-arc extension.
-    pub fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<i32> {
+    /// Add one per containing material contour, then subtract one per containing hole.
+    /// The two addressable contour slices bound the signed count. A boundary hit
+    /// returns `Uncertain(Boundary)`. Other unresolved predicates retain their reason.
+    pub fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<isize> {
         if self
             .region_box
             .as_ref()
@@ -485,10 +517,12 @@ impl<'a> RegionQuery2<'a> {
     }
 }
 
+/// Keep source indices aligned even when a segment enclosure is unavailable.
 fn decided_segment_boxes(segments: &[crate::Segment2]) -> Vec<Option<Aabb2>> {
     segments.iter().map(decided_segment_aabb).collect()
 }
 
+/// Build one predicate handle for each borrowed segment in source order.
 fn prepared_segments(segments: &[Segment2]) -> Vec<PreparedSegment2<'_>> {
     segments
         .iter()
@@ -496,6 +530,7 @@ fn prepared_segments(segments: &[Segment2]) -> Vec<PreparedSegment2<'_>> {
         .collect()
 }
 
+/// Use a point-box overlap query when indexed, then restore source order for boundary decisions.
 fn prepared_point_on_contour_boundary(
     contour: &ContourQuery2<'_>,
     point: &Point2,
@@ -525,6 +560,7 @@ fn prepared_point_on_contour_boundary(
     )
 }
 
+/// Accept any decided segment hit. If none hits, return the first unresolved candidate reason.
 fn prepared_point_on_contour_boundary_candidates(
     contour: &ContourQuery2<'_>,
     candidates: impl Iterator<Item = usize>,
@@ -556,11 +592,12 @@ fn prepared_point_on_contour_boundary_candidates(
     }
 }
 
+/// After boundary exclusion, select crossings by line ranks, a max-x suffix or a full scan.
 fn prepared_contour_winding_number_unchecked(
     contour: &ContourQuery2<'_>,
     point: &Point2,
     policy: &CurveContext,
-) -> Classification<i32> {
+) -> Classification<i64> {
     if let Some(index) = contour.line_winding_index.as_ref()
         && let Some((max_x_start, min_y_end, max_y_start)) =
             line_winding_candidate_cuts(contour, index, point, policy)
@@ -597,12 +634,13 @@ fn prepared_contour_winding_number_unchecked(
     )
 }
 
+/// Sum signed line and arc contributions for the selected source indices. An unresolved crossing yields Ordering.
 fn accumulate_prepared_contour_winding(
     contour: &ContourQuery2<'_>,
     segment_indices: impl Iterator<Item = usize>,
     point: &Point2,
     policy: &CurveContext,
-) -> Classification<i32> {
+) -> Classification<i64> {
     let mut winding = 0;
     for index in segment_indices {
         let segment = &contour.prepared_segments[index];
@@ -616,11 +654,12 @@ fn accumulate_prepared_contour_winding(
         let Some(delta) = delta else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
-        winding += delta;
+        winding += i64::from(delta);
     }
     Classification::Decided(winding)
 }
 
+/// Prepare the right-edge ordering outside edge preview when every comparison succeeds.
 fn segment_indices_sorted_by_max_x(
     segment_boxes: &[Option<Aabb2>],
     policy: &CurveContext,
@@ -631,12 +670,14 @@ fn segment_indices_sorted_by_max_x(
     segment_indices_sorted_by_box_coordinate(segment_boxes, policy, Aabb2::max_x)
 }
 
+/// Build three coordinate orders and per-line directions. Decline for small, mixed, preview or undecided input.
 fn prepared_line_winding_index(
     segments: &[Segment2],
     segment_boxes: &[Option<Aabb2>],
     segment_indices_by_max_x: Option<&[usize]>,
     policy: &CurveContext,
 ) -> Option<PreparedLineWindingIndex> {
+    /// Minimum segment count for preparing the extra two y orders and direction cache.
     const MIN_INDEXED_LINE_SEGMENTS: usize = 8;
     if segments.len() < MIN_INDEXED_LINE_SEGMENTS || policy.is_edge_preview() {
         return None;
@@ -671,6 +712,7 @@ fn prepared_line_winding_index(
     })
 }
 
+/// Sort source ordinals by a box coordinate only when all boxes and the requested ordering are available.
 fn segment_indices_sorted_by_box_coordinate(
     segment_boxes: &[Option<Aabb2>],
     policy: &CurveContext,
@@ -690,6 +732,7 @@ fn segment_indices_sorted_by_box_coordinate(
     .then_some(indices)
 }
 
+/// Invert a dense permutation of the segment ordinals for constant-time rank lookup.
 fn sorted_segment_ranks(indices: &[usize]) -> Vec<usize> {
     let mut ranks = vec![0; indices.len()];
     for (rank, segment_index) in indices.iter().copied().enumerate() {
@@ -698,6 +741,7 @@ fn sorted_segment_ranks(indices: &[usize]) -> Vec<usize> {
     ranks
 }
 
+/// Select max x ≥ query x, min y ≤ query y and max y > query y using the three ordered partitions.
 fn line_winding_candidate_cuts(
     contour: &ContourQuery2<'_>,
     index: &PreparedLineWindingIndex,
@@ -731,6 +775,8 @@ fn line_winding_candidate_cuts(
     Some((max_x_start, min_y_end, max_y_start))
 }
 
+/// Find the first coordinate outside the lower partition. Check both neighbors of a finite preview guess
+/// before accepting it, otherwise binary-search under the predicate policy.
 fn sorted_box_coordinate_partition(
     indices: &[usize],
     segment_boxes: &[Option<Aabb2>],
@@ -790,6 +836,7 @@ fn sorted_box_coordinate_partition(
     Some(start)
 }
 
+/// Check the predecessor and successor against the chosen equality rule in an already ordered sequence.
 fn partition_boundary_is_certified(
     indices: &[usize],
     segment_boxes: &[Option<Aabb2>],
@@ -822,6 +869,7 @@ fn partition_boundary_is_certified(
     lower_is_valid && upper_is_valid
 }
 
+/// Borrow the max-x suffix that can meet the positive ray. An unresolved cut requests the scan fallback.
 fn sorted_winding_candidate_indices<'a>(
     contour: &'a ContourQuery2<'_>,
     point: &Point2,
@@ -842,6 +890,7 @@ fn sorted_winding_candidate_indices<'a>(
     Some(&indices[start..])
 }
 
+/// Use half-open endpoint heights to select upward or downward crossings for an off-boundary point.
 fn prepared_line_winding(
     line: &PreparedLineSeg2<'_>,
     segment_box: Option<&Aabb2>,
@@ -875,6 +924,7 @@ fn prepared_line_winding(
     prepared_line_crossing_winding(line, segment_box, point, -1, policy)
 }
 
+/// After a y crossing, count its direction if the line meets the positive ray. A box wholly right of the query certifies that the crossing counts.
 fn prepared_line_crossing_winding(
     line: &PreparedLineSeg2<'_>,
     segment_box: Option<&Aabb2>,
@@ -899,13 +949,14 @@ fn prepared_line_crossing_winding(
     }
 }
 
+/// Sum y-straddling indexed lines, skipping horizontal edges and using the cached directions.
 fn accumulate_indexed_line_winding(
     contour: &ContourQuery2<'_>,
     index: &PreparedLineWindingIndex,
     segment_indices: impl Iterator<Item = usize>,
     point: &Point2,
     policy: &CurveContext,
-) -> Classification<i32> {
+) -> Classification<i64> {
     let mut winding = 0;
     for segment_index in segment_indices {
         let PreparedSegment2::Line(line) = &contour.prepared_segments[segment_index] else {
@@ -924,15 +975,17 @@ fn accumulate_indexed_line_winding(
         ) else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
-        winding += delta;
+        winding += i64::from(delta);
     }
     Classification::Decided(winding)
 }
 
+/// Clone the exact coordinates into the predicate kernel’s planar point.
 fn predicate_point(point: &Point2) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(point.x().clone(), point.y().clone())
 }
 
+/// Submit the directed line and its cached orientation to the policy and translate a decided side.
 fn classify_oriented_line(
     from: &hyperlimit::Point2,
     to: &hyperlimit::Point2,
@@ -952,6 +1005,7 @@ fn classify_oriented_line(
     }
 }
 
+/// Preserve left, on-line and right classifications across the kernel boundary.
 const fn line_side_from_hyperlimit(side: hyperlimit::LineSide) -> LineSide {
     match side {
         hyperlimit::LineSide::Left => LineSide::Left,
@@ -960,6 +1014,7 @@ const fn line_side_from_hyperlimit(side: hyperlimit::LineSide) -> LineSide {
     }
 }
 
+/// Combine the whole nonempty sequence. An absent box or undecided union leaves the enclosure unavailable.
 fn union_all_decided_boxes<'a, I>(boxes: I) -> Option<Aabb2>
 where
     I: IntoIterator<Item = Option<&'a Aabb2>>,
@@ -979,11 +1034,12 @@ where
     Some(merged)
 }
 
+/// Apply a role sign of +1 or −1 to each containing contour. Stop at the first boundary or unresolved classification.
 fn accumulate_depth(
-    depth: &mut i32,
+    depth: &mut isize,
     contours: &[ContourQuery2<'_>],
     point: &Point2,
-    sign: i32,
+    sign: isize,
     policy: &CurveContext,
 ) -> Classification<()> {
     for contour in contours {
@@ -1005,4 +1061,34 @@ fn accumulate_depth(
     }
 
     Classification::Decided(())
+}
+
+/// Depth range witnesses for targets whose contour counts can exceed 32 bits.
+#[cfg(all(test, target_pointer_width = "64"))]
+mod depth_tests {
+    use super::*;
+
+    /// Apply a real containing contour at each signed 32-bit limit. The seed
+    /// represents the already counted prefix, avoiding billions of allocations.
+    #[test]
+    fn containing_contour_crosses_both_i32_depth_limits() {
+        let contour = Contour2::from_real_ring(&[
+            [0.into(), 0.into()],
+            [4.into(), 0.into()],
+            [0.into(), 4.into()],
+        ])
+        .unwrap();
+        let point = Point2::from_values(1, 1);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let contours = [ContourQuery2::from_contour(&contour, &policy)];
+            for (start, sign) in [(i32::MAX, 1), (i32::MIN, -1)] {
+                let mut depth = start as _;
+                assert_eq!(
+                    accumulate_depth(&mut depth, &contours, &point, sign, &policy),
+                    Classification::Decided(())
+                );
+                assert_eq!(depth as i64, i64::from(start) + sign as i64);
+            }
+        }
+    }
 }

@@ -1204,7 +1204,10 @@ impl CircularArc2 {
             .expect("the sweep still needs one unresolved half-plane")
     }
 
-    /// Classifies whether a point lies on this finite circular arc.
+    /// Classify incidence with the supporting circle and directed sweep.
+    /// A stored endpoint can settle the query when construction certified its
+    /// radius. Otherwise the query must decide the radius equation. An unresolved
+    /// sign remains a blocker under strict policy.
     pub fn contains_point(&self, point: &Point2) -> crate::ExactCurveResult<bool> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -1219,7 +1222,9 @@ impl CircularArc2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        if self.contains_endpoint(point, policy) == Some(true) {
+        if self.endpoints_on_stored_circle_are_certified()
+            && self.contains_endpoint(point, policy) == Some(true)
+        {
             return Classification::Decided(true);
         }
         let radius_delta = point.distance_squared(self.center()) - self.radius_squared();
@@ -2421,6 +2426,48 @@ mod policy_cache_tests {
                 crate::UncertaintyReason::RealSign
             ))
         ));
+    }
+
+    /// A stored endpoint proves finite-arc membership only with circle incidence.
+    /// A transported proof survives preparation even when the radial expression
+    /// alone needs the approximate terminal.
+    #[test]
+    fn endpoint_membership_preserves_circle_incidence_in_prepared_queries() {
+        let end = point(0, 1);
+        let certified = CircularArc2::new_with_certified_radius(
+            point(1, 0),
+            end.clone(),
+            point(0, 0),
+            r!(1) + crate::test_support::terminally_unresolved_zero(),
+            false,
+            None,
+        );
+        let unchecked = CircularArc2::new_unchecked_with_radius(
+            point(1, 0),
+            end.clone(),
+            point(0, 0),
+            r!(4),
+            false,
+            None,
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (arc, expected) in [(&certified, true), (&unchecked, false)] {
+                let prepared = crate::prepared::PreparedCircularArc2::from_circular_arc(arc);
+                for location in [
+                    crate::evaluate_under(policy.predicate_policy(), || {
+                        prepared.contains_point(&end, &policy)
+                    }),
+                    crate::evaluate_under(policy.predicate_policy(), || {
+                        arc.contains_point_with_policy(&end, &policy)
+                    }),
+                ] {
+                    assert_eq!(
+                        location.certified().unwrap(),
+                        Classification::Decided(expected)
+                    );
+                }
+            }
+        }
     }
 
     /// Both endpoints lie on the unit circle. Giving their carrier squared radius

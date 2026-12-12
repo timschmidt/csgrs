@@ -5421,7 +5421,7 @@ impl CurveRegion2 {
         }
         let predicates = decided!(point.predicate_evaluator(policy)?, Ok);
         let mut inside = false;
-        let mut signed_depth = 0_i32;
+        let mut signed_depth = 0_isize;
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
             if let Classification::Decided(bounds) =
                 retained_loop_query_bounds(boundary_loop, policy)
@@ -5527,7 +5527,7 @@ impl CurveRegion2 {
         }
         let native_bounds = decided!(self.native_boundary_bounds(policy), Ok);
         let mut inside = false;
-        let mut signed_depth = 0_i32;
+        let mut signed_depth = 0_isize;
         for (index, boundary_loop) in native_loops.iter().enumerate() {
             if native_bounds.is_some_and(|bounds| {
                 matches!(

@@ -244,11 +244,16 @@ impl Contour2 {
         )
     }
 
+    /// Whether every Cartesian junction, including closure, already has an exact proof.
+    pub(crate) fn has_certified_connections(&self) -> bool {
+        self.connections_validated.load(Relaxed)
+    }
+
     /// Replay a compatible junction receipt or require the same exact joins as the checked constructor.
     /// Scan an unchecked cycle in traversal order. Only success is cached.
     /// Concurrent readers can prove the same immutable junctions independently.
     pub(crate) fn validate_connections(&self, policy: &CurveContext) -> CurveResult<()> {
-        if self.connections_validated.load(Relaxed) {
+        if self.has_certified_connections() {
             return Ok(());
         }
         if crate::curve::replay_path_certificate(self.connection_policy, policy) {
@@ -487,18 +492,19 @@ impl Contour2 {
         self.curve.is_empty()
     }
 
-    /// Computes the winding number for a point not on the boundary.
+    /// Return the signed number of turns around a point off the boundary.
     ///
-    /// Boundary points return `Uncertain(Boundary)` because a Real winding
-    /// number is not well-defined there. A decided bounding-box miss returns
-    /// zero before boundary and winding scans; otherwise this follows
-    /// boundary-first winding classification, extended to native circular arcs.
+    /// A boundary hit returns a classification blocker with reason `Boundary`.
+    /// An exact count outside the return type’s range gives `Unsupported`.
+    /// For an off-boundary point, classification applies the fill rule to the
+    /// full count even when that count exceeds the reporting range.
     pub fn winding_number(&self, point: &Point2) -> crate::ExactCurveResult<i32> {
         self.require_connections(crate::CurveOperation2::Classification)?;
-        crate::ExactCurveError::decided(
+        let winding = crate::ExactCurveError::decided(
             crate::CurveOperation2::Classification,
             self.winding_number_with_policy(point, &crate::policy::principal_context()),
-        )
+        )?;
+        reported_winding_number(winding)
     }
 
     /// [`Self::winding_number`] under an explicit predicate policy.
@@ -506,7 +512,7 @@ impl Contour2 {
         &self,
         point: &Point2,
         policy: &CurveContext,
-    ) -> Classification<i32> {
+    ) -> Classification<i64> {
         let contour_box = decided_contour_aabb(self);
         let segment_boxes = decided_segment_boxes(self.segments());
         contour_winding_number_with_cached_aabbs(
@@ -785,7 +791,7 @@ pub(crate) fn contour_winding_number_with_cached_aabbs(
     contour_box: Option<&Aabb2>,
     segment_boxes: &[Option<Aabb2>],
     policy: &CurveContext,
-) -> Classification<i32> {
+) -> Classification<i64> {
     if contour_box_misses_point(contour_box, point, policy) {
         return Classification::Decided(0);
     }
@@ -850,6 +856,17 @@ pub(crate) fn point_on_contour_boundary_with_cached_aabbs(
     }
 }
 
+/// Convert a completed native winding for the public 32-bit result. A limit of
+/// that result type cannot affect internal fill-rule classification.
+fn reported_winding_number(winding: i64) -> crate::ExactCurveResult<i32> {
+    i32::try_from(winding).map_err(|_| {
+        crate::ExactCurveError::blocked_unattributed(
+            crate::CurveOperation2::Classification,
+            UncertaintyReason::Unsupported,
+        )
+    })
+}
+
 /// Count oriented crossings of the positive horizontal ray after boundary exclusion. A missing crossing decision leaves winding unresolved.
 fn contour_winding_number_unchecked_with_cached_aabb(
     contour: &Contour2,
@@ -857,7 +874,7 @@ fn contour_winding_number_unchecked_with_cached_aabb(
     contour_box: Option<&Aabb2>,
     segment_boxes: &[Option<Aabb2>],
     policy: &CurveContext,
-) -> Classification<i32> {
+) -> Classification<i64> {
     if contour_box_misses_point(contour_box, point, policy) {
         return Classification::Decided(0);
     }
@@ -886,7 +903,7 @@ fn contour_winding_number_unchecked_with_cached_aabb(
         let Some(delta) = delta else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
-        winding += delta;
+        winding += i64::from(delta);
     }
 
     Classification::Decided(winding)
@@ -1539,6 +1556,23 @@ mod tests {
     /// Lift two integer fixture coordinates into an exact point.
     fn point(x: i32, y: i32) -> Point2 {
         Point2::new(x.into(), y.into())
+    }
+
+    /// Only the published count is narrowed, and each first unrepresentable
+    /// value must stay distinct from a boundary or resource refusal.
+    #[test]
+    fn winding_report_checks_both_i32_limits() {
+        for limit in [i32::MIN, i32::MAX] {
+            assert_eq!(reported_winding_number(i64::from(limit)).unwrap(), limit);
+        }
+        for winding in [i64::from(i32::MIN) - 1, i64::from(i32::MAX) + 1] {
+            assert!(matches!(
+                reported_winding_number(winding),
+                Err(crate::ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::Unsupported
+                        && blocker.operation() == crate::CurveOperation2::Classification
+            ));
+        }
     }
 
     /// Join two radius-two semicircles with the selected traversal.

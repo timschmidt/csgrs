@@ -1,4 +1,4 @@
-//! Planar regions assembled from signed closed contours.
+//! Native line/arc point-location support for regions with assigned contour roles.
 
 use crate::bbox::{Aabb2, aabb_decided_misses_point, decided_contour_aabb};
 use crate::{
@@ -25,7 +25,9 @@ pub enum RegionPointLocation {
 /// island contour back in the material bin.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LineArcRegion2 {
+    /// Each containing material contour contributes one to the query depth.
     material_contours: Vec<Contour2>,
+    /// Each containing hole contour subtracts one from the query depth.
     hole_contours: Vec<Contour2>,
 }
 
@@ -38,7 +40,7 @@ impl LineArcRegion2 {
         }
     }
 
-    /// Constructs a region from explicit material and hole contour bins.
+    /// Store the supplied contour roles as given. Construction performs no arrangement or validation.
     pub const fn new(material_contours: Vec<Contour2>, hole_contours: Vec<Contour2>) -> Self {
         Self {
             material_contours,
@@ -56,12 +58,12 @@ impl LineArcRegion2 {
         &self.hole_contours
     }
 
-    /// Returns a borrowed view over this region.
+    /// Collect references to the two contour bins for a point or structural query.
     pub fn as_view(&self) -> RegionView2<'_> {
         RegionView2::new(&self.material_contours, &self.hole_contours)
     }
 
-    /// Classifies a point against this region.
+    /// Classify through the borrowed view, preserving a boundary hit or undecided contour predicate.
     pub fn classify_point(
         &self,
         point: &Point2,
@@ -70,7 +72,7 @@ impl LineArcRegion2 {
         self.as_view().classify_point(point, policy)
     }
 
-    /// Returns conservative structural facts for this region immediately.
+    /// Compute the contour counts and availability of decided bounds through the borrowed view.
     pub fn structural_facts(&self) -> crate::RegionFacts {
         self.as_view().structural_facts()
     }
@@ -79,7 +81,9 @@ impl LineArcRegion2 {
 /// Borrowed view over material and hole contours.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RegionView2<'a> {
+    /// Borrowed material contours in the caller’s iteration order.
     material_contours: Vec<&'a Contour2>,
+    /// Borrowed holes, visited after all material contours.
     hole_contours: Vec<&'a Contour2>,
 }
 
@@ -89,7 +93,7 @@ impl<'a> RegionView2<'a> {
         Self::from_contours(material_contours, hole_contours)
     }
 
-    /// Constructs a borrowed view from arbitrary borrowed contour iterators.
+    /// Collect each iterator once, retaining its order and any repeated contour references.
     pub fn from_contours<I, J>(material_contours: I, hole_contours: J) -> Self
     where
         I: IntoIterator<Item = &'a Contour2>,
@@ -111,7 +115,8 @@ impl<'a> RegionView2<'a> {
         &self.hole_contours
     }
 
-    /// Classifies a point against this region view.
+    /// Return Boundary for a boundary hit, Inside for positive depth, or Outside otherwise.
+    /// Propagate an earlier undecided contour predicate.
     pub fn classify_point(
         &self,
         point: &Point2,
@@ -132,20 +137,17 @@ impl<'a> RegionView2<'a> {
         })
     }
 
-    /// Returns conservative structural facts for this borrowed region immediately.
+    /// Summarize native contour structure and whether every bounding box can be combined.
     pub fn structural_facts(&self) -> crate::RegionFacts {
         crate::prepared::region_view_facts(self)
     }
 
     /// Returns signed containment depth for non-boundary points.
     ///
-    /// Boundary points are reported as `RegionPointLocation::Boundary` through
-    /// [`RegionView2::classify_point`] and as `Uncertain(Boundary)` here through
-    /// contour-level classification propagation. Decided bounding-box misses
-    /// skip exact contour classification; this keeps the standard
-    /// boundary-first winding structure from boundary-first winding classification, while avoiding work for
-    /// sparse material/hole bins.
-    pub fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<i32> {
+    /// A decided box miss skips that contour. A boundary hit stops the scan with
+    /// `Uncertain(Boundary)`. Each contour contributes at most one in magnitude,
+    /// so the two addressable slices bound every intermediate signed count.
+    pub fn signed_depth(&self, point: &Point2, policy: &CurveContext) -> Classification<isize> {
         if let Ok(Classification::Decided(region_bbox)) = Aabb2::from_region_view(self)
             && aabb_decided_misses_point(&region_bbox, point, policy)
         {
@@ -188,6 +190,7 @@ impl<'a> RegionView2<'a> {
     }
 }
 
+/// Reject a contour only when its available box proves the point is outside.
 fn contour_aabb_misses_point(contour: &Contour2, point: &Point2, policy: &CurveContext) -> bool {
     decided_contour_aabb(contour)
         .as_ref()

@@ -1,10 +1,8 @@
 //! Exactness-aware axis-aligned bounding boxes for planar curve primitives.
 //!
-//! These boxes are deliberately a broad-phase filter, not a replacement for
-//! exact segment topology. A decided non-overlap lets callers skip an exact
-//! segment relation; uncertain ordering falls back to the exact relation. This
-//! mirrors the candidate-pruning role of bounding intervals in sweep-line
-//! intersection algorithms such as sweep-line scheduling.
+//! A decided separation can exclude a candidate before an intersection or
+//! membership test. Missing bounds leave the candidate available to the
+//! consuming operation.
 
 use std::cmp::Ordering;
 
@@ -26,7 +24,9 @@ use crate::{
 /// primitive provides a certified conservative envelope.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Aabb2 {
+    /// Coordinatewise lower corner of an ordered box.
     min: Point2,
+    /// Coordinatewise upper corner of an ordered box.
     max: Point2,
 }
 
@@ -93,12 +93,10 @@ impl Aabb2 {
 
     /// Constructs the bounding box of a finite circular arc.
     ///
-    /// The endpoints always contribute. Cardinal circle extrema contribute only
-    /// when the arc sweep contains the corresponding point, preserving native
-    /// circular-arc geometry without tessellation. If sweep membership at a
-    /// cardinal point is uncertain, that point is included conservatively. A
-    /// looser box is safe for broad-phase filtering while omitting an uncertain
-    /// extremum could hide a true intersection.
+    /// Use both endpoints and cardinal extrema on the selected sweep. If endpoint
+    /// ordering, sweep membership or an extremum comparison is undecided, use an
+    /// envelope of the full circle and both stored endpoints. A square-root
+    /// failure from the stored radius is propagated.
     pub fn from_arc(arc: &CircularArc2) -> CurveResult<Classification<Self>> {
         let mut bbox = match Self::from_points([arc.start(), arc.end()]) {
             Classification::Decided(bbox) => bbox,
@@ -143,10 +141,31 @@ impl Aabb2 {
         Ok(Classification::Decided(bbox))
     }
 
+    /// Enclose the circle without deciding its sweep. When endpoint incidence
+    /// lacks a certificate, each half-extent must also bound both endpoint
+    /// displacements. Adding two nonnegative extents bounds either one if
+    /// their maximum cannot be selected.
     fn arc_circle_envelope(arc: &CircularArc2, radius: &Real) -> Self {
+        let center = arc.center();
+        let extent = |origin: &Real, start: &Real, end: &Real| {
+            let mut bound = radius.clone();
+            if !arc.endpoints_on_stored_circle_are_certified() {
+                for coordinate in [start, end] {
+                    let displacement = (coordinate - origin).abs();
+                    match compare_reals(&displacement, &bound, &CurveContext::STRICT) {
+                        Some(Ordering::Greater) => bound = displacement,
+                        Some(Ordering::Less | Ordering::Equal) => {}
+                        None => bound += displacement,
+                    }
+                }
+            }
+            bound
+        };
+        let x = extent(center.x(), arc.start().x(), arc.end().x());
+        let y = extent(center.y(), arc.start().y(), arc.end().y());
         Self {
-            min: Point2::new(arc.center().x() - radius, arc.center().y() - radius),
-            max: Point2::new(arc.center().x() + radius, arc.center().y() + radius),
+            min: Point2::new(center.x() - &x, center.y() - &y),
+            max: Point2::new(center.x() + x, center.y() + y),
         }
     }
 
@@ -158,24 +177,24 @@ impl Aabb2 {
         }
     }
 
-    /// Constructs the bounding box of an open curve string.
+    /// Enclose every segment of an open string. A line endpoint can be skipped
+    /// when its equality to the following start is established.
     pub fn from_curve_string(curve: &CurveString2) -> CurveResult<Classification<Self>> {
         if curve
             .segments()
             .iter()
             .all(|segment| matches!(segment, Segment2::Line(_)))
         {
-            // Curve strings retain exact endpoint connectivity. Every line
-            // endpoint except the final one is therefore the next segment's
-            // start, so visit each authored vertex once instead of boxing every
-            // edge and repeatedly unioning the same shared vertices.
-            return Ok(Self::from_points(
-                curve
-                    .segments()
-                    .iter()
-                    .map(Segment2::start)
-                    .chain(curve.segments().last().map(Segment2::end)),
-            ));
+            let segments = curve.segments();
+            return Ok(Self::from_points(segments.iter().enumerate().flat_map(
+                |(index, segment)| {
+                    let end = segment.end();
+                    let repeats_next_start = segments
+                        .get(index + 1)
+                        .is_some_and(|next| end == next.start());
+                    std::iter::once(segment.start()).chain((!repeats_next_start).then_some(end))
+                },
+            )));
         }
 
         let mut segments = curve.segments().iter();
@@ -193,12 +212,14 @@ impl Aabb2 {
         Ok(Classification::Decided(bbox))
     }
 
-    /// Constructs the bounding box of a closed contour.
+    /// Enclose the stored segments. For a proved closed line chain, the starts
+    /// already cover every endpoint. Unchecked contours also account for unmatched ends.
     pub fn from_contour(contour: &Contour2) -> CurveResult<Classification<Self>> {
-        if contour
-            .segments()
-            .iter()
-            .all(|segment| matches!(segment, Segment2::Line(_)))
+        if contour.has_certified_connections()
+            && contour
+                .segments()
+                .iter()
+                .all(|segment| matches!(segment, Segment2::Line(_)))
         {
             // A contour is closed and endpoint-connected, so its segment starts
             // are exactly its distinct authored vertex visits. The final end is
@@ -221,7 +242,7 @@ impl Aabb2 {
 
     /// Constructs the bounding box of a borrowed region view.
     ///
-    /// Empty regions evidence unsupported because there is no finite closed box
+    /// Empty regions return `Unsupported` because there is no finite closed box
     /// that represents the absence of geometry. Callers that need empty-region
     /// fast paths should handle emptiness before asking for a box.
     pub(crate) fn from_region_view(region: &RegionView2<'_>) -> CurveResult<Classification<Self>> {
@@ -482,6 +503,7 @@ impl Aabb2 {
     }
 }
 
+/// Return the shared coordinate only when the larger lower bound equals the smaller upper bound.
 fn singleton_interval_intersection(
     first_min: &Real,
     first_max: &Real,
@@ -505,6 +527,7 @@ fn singleton_interval_intersection(
     }
 }
 
+/// Expose only usable segment bounds to broad-phase callers. An error or uncertainty leaves the filter unavailable.
 pub(crate) fn decided_segment_aabb(segment: &Segment2) -> Option<Aabb2> {
     match Aabb2::from_segment(segment) {
         Ok(Classification::Decided(bbox)) => Some(bbox),
@@ -512,6 +535,7 @@ pub(crate) fn decided_segment_aabb(segment: &Segment2) -> Option<Aabb2> {
     }
 }
 
+/// Expose a decided contour enclosure to candidate filters, declining on uncertainty or error.
 pub(crate) fn decided_contour_aabb(contour: &Contour2) -> Option<Aabb2> {
     match Aabb2::from_contour(contour) {
         Ok(Classification::Decided(bbox)) => Some(bbox),
@@ -519,6 +543,7 @@ pub(crate) fn decided_contour_aabb(contour: &Contour2) -> Option<Aabb2> {
     }
 }
 
+/// Prune a pair only when its closed boxes are decided disjoint under the supplied policy.
 pub(crate) fn aabbs_decided_disjoint(first: &Aabb2, second: &Aabb2, policy: &CurveContext) -> bool {
     matches!(
         first.overlaps_with_policy(second, policy),
@@ -526,6 +551,7 @@ pub(crate) fn aabbs_decided_disjoint(first: &Aabb2, second: &Aabb2, policy: &Cur
     )
 }
 
+/// Test for a decided exterior point, preserving boundary and undecided candidates.
 pub(crate) fn aabb_decided_misses_point(
     bbox: &Aabb2,
     point: &Point2,
@@ -537,6 +563,7 @@ pub(crate) fn aabb_decided_misses_point(
     )
 }
 
+/// Certify that every enclosed x is greater than the query x for positive-ray winding.
 pub(crate) fn aabb_decided_strictly_right_of_point(
     bbox: &Aabb2,
     point: &Point2,
@@ -548,6 +575,7 @@ pub(crate) fn aabb_decided_strictly_right_of_point(
     )
 }
 
+/// Use one strict comparison to establish both extrema for the first two coordinates.
 fn ordered_coordinate_pair(first: &Real, second: &Real) -> Option<(Real, Real)> {
     Some(match compare_reals(second, first, &CurveContext::STRICT)? {
         Ordering::Less => (second.clone(), first.clone()),
@@ -556,6 +584,7 @@ fn ordered_coordinate_pair(first: &Real, second: &Real) -> Option<(Real, Real)> 
     })
 }
 
+/// Update a pair of working extrema by strict comparisons. The caller stages both axes before publishing.
 fn include_coordinate(min: &mut Real, max: &mut Real, value: &Real) -> Option<()> {
     if matches!(
         compare_reals(value, min, &CurveContext::STRICT)?,
@@ -572,6 +601,7 @@ fn include_coordinate(min: &mut Real, max: &mut Real, value: &Real) -> Option<()
     Some(())
 }
 
+/// Use the edge-preview tolerance on finite projected values, otherwise compare under the selected policy.
 fn real_less(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     if policy.is_edge_preview()
         && let (Some(left), Some(right)) = (left.to_f64_lossy(), right.to_f64_lossy())
@@ -587,6 +617,7 @@ fn real_less(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     ))
 }
 
+/// Test closed interval membership with preview tolerance where available. Otherwise a finite estimate can schedule the first bound check.
 fn real_between(value: &Real, min: &Real, max: &Real, policy: &CurveContext) -> Option<bool> {
     if policy.is_edge_preview()
         && let (Some(value), Some(min), Some(max)) =
@@ -628,18 +659,21 @@ fn real_between(value: &Real, min: &Real, max: &Real, policy: &CurveContext) -> 
     Some(!matches!(upper, Ordering::Greater))
 }
 
+/// Use the larger configured preview tolerance, falling back to the default when no preview scope is present.
 fn edge_preview_tolerance() -> f64 {
     crate::policy::preview_tolerance()
         .map(|tolerance| tolerance.absolute.max(tolerance.relative))
         .unwrap_or(1e-12)
 }
 
+/// Construction and enclosure witnesses for strict coordinates, optional bounds and preview scopes.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::policy::resolve_certified_value;
     use crate::{CurveCertainty, CurvePreviewOptions};
 
+    /// Verify each decided point, segment, insertion or union box encloses both exact source points under both policies.
     #[test]
     fn aabb_construction_keeps_exact_input_points() {
         for policy in [CurveContext::APPROXIMATE_512, CurveContext::STRICT] {
@@ -710,6 +744,7 @@ mod tests {
         }
     }
 
+    /// A positive sub-resolution displacement cannot certify a reversed axis interval.
     #[test]
     fn aabb_ordering_evidence_rejects_near_zero_reversed_corners() {
         for policy in [CurveContext::APPROXIMATE_512, CurveContext::STRICT] {
@@ -734,6 +769,7 @@ mod tests {
         }
     }
 
+    /// A tiny positive separation between singleton boxes must never become a certified point contact.
     #[test]
     fn aabb_singleton_evidence_keeps_distinct_point_boxes_disjoint() {
         for policy in [CurveContext::APPROXIMATE_512, CurveContext::STRICT] {
@@ -748,6 +784,32 @@ mod tests {
         }
     }
 
+    /// The stored circle alone can exclude both authored endpoints when their
+    /// incidence is unchecked and the two x coordinates cannot be ordered.
+    #[test]
+    fn circle_envelope_includes_unverified_endpoints() {
+        let start = Point2::from_values(2, 0);
+        let end = Point2::new(
+            Real::from(2) + crate::test_support::terminally_unresolved_zero(),
+            Real::one(),
+        );
+        let arc = CircularArc2::new_unchecked_with_radius(
+            start.clone(),
+            end.clone(),
+            Point2::from_values(0, 0),
+            Real::one(),
+            false,
+            None,
+        );
+        let Classification::Decided(bounds) = Aabb2::from_arc(&arc).unwrap() else {
+            panic!("the circle and both endpoints admit a finite enclosing box");
+        };
+        for point in [&start, &end, &Point2::from_values(-1, 0)] {
+            assert!(bounds.contains_point(point).unwrap());
+        }
+    }
+
+    /// Require the exact north extremum of a radius-√3 arc to survive both preview scopes.
     #[test]
     fn preview_arc_bounds_keep_exact_cardinal_extrema() {
         for policy in [CurveContext::APPROXIMATE_512, CurveContext::STRICT] {

@@ -266,3 +266,21 @@ fn curve_string_intersection_broad_phase_keeps_real_hits() {
         })
     );
 }
+
+/// The end before an unchecked gap and the final end of an open contour can
+/// each be the unique extremum of the supplied segments.
+#[test]
+fn unchecked_line_bounds_include_every_unmatched_endpoint() {
+    let curve =
+        CurveString2::new_unchecked(vec![line_segment(0, 0, 9, 4), line_segment(1, 1, 2, -6)]);
+    let contour = Contour2::new_unchecked(curve.clone(), hypercurve::FillRule::NonZero);
+    for bounds in [
+        Aabb2::from_curve_string(&curve),
+        Aabb2::from_contour(&contour),
+    ] {
+        let Classification::Decided(bounds) = bounds.unwrap() else {
+            panic!("integer endpoints must have decidable bounds");
+        };
+        assert_bbox(&bounds, p(0, -6), p(9, 4));
+    }
+}

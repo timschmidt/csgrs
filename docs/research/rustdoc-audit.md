@@ -53369,6 +53369,84 @@ both release workloads passed. Formatting and all
 18 audit-tool tests passed. Repository-wide, 1,091 tracked Rust files still
 lack an explicit ledger reference.
 
+## Native point queries, signed depth and circular endpoint incidence
+
+Reviewed `crates/hypercurve/src/region.rs` and
+`crates/hypercurve/src/prepared.rs` throughout. The native region view counts
+containing material contours and holes by role, in that order. The batched
+query retains contour predicates and bounding boxes. Its boundary scan
+preserves source order and can accept a later decided hit after an unresolved
+candidate. The winding scan uses an indexed half-open ray filter, a max-x
+suffix, or the segment scan according to the available evidence. An
+approximate coordinate can propose a binary partition in a sorted index.
+The query verifies its neighbors under the active policy before using it.
+
+On `976e45845` the prepared depth accumulator panicked when one containing
+triangle added one to an already accumulated depth of `i32::MAX`. The
+regression seeds the count directly and exercises both signs under both
+policies on 64-bit targets. All native and retained loop-role depth paths
+now use a pointer-width signed count. Each step contributes −1, 0 or +1.
+An addressable slice of nonzero-sized contour handles bounds the number
+of positive steps and the number of negative steps separately.
+
+The native single-contour winding scans in
+`crates/hypercurve/src/contour.rs` and the prepared scans sum into `i64`.
+Each line contributes at most one crossing in magnitude, and a circular
+segment uses at most two minor-arc contributions. An addressable segment
+slice on the supported targets bounds the sum. Membership uses the full
+count. The public `Contour2::winding_number` still returns `i32`, with a
+classification blocker for an unrepresentable result. A regression checks
+both exact limits and both adjacent unsupported results. The branch changes
+in `crates/hypercurve/src/bezier_region.rs` concern loop depth only.
+
+In `crates/hypercurve/src/segment.rs`, finite arc membership and angular
+membership have distinct endpoint requirements. At the starting revision a
+prepared query lost a transported endpoint certificate when the stored radius
+was expressed using the angle-addition zero. The direct path could also
+accept an endpoint known to be off an unchecked stored circle. The regression
+pairs a certified unit circle with an unchecked radius-two carrier and
+requires a certified decision in both policies. The public center-constructor
+fixture in `crates/hypercurve/tests/hypercurve_arc_bezier.rs` exercises an
+unproved radial equation. Its angular query succeeds. Finite incidence
+retains a strict blocker or a qualified terminal across strict, approximate
+and strict scopes.
+
+Reviewed `crates/hypercurve/src/bbox.rs` throughout, including interval
+ordering, singleton contacts, optional candidate rejection and the preview
+path. Two previous bounds omitted stored endpoints. An unchecked line chain
+from (0,0) to (9,4) and from (1,1) to (2,−6) reported its maximum as (2,1).
+The contour shortcut could also omit the last end. The string now skips
+an end only when it equals the following start, and the contour uses only
+starts when it already has certified closure and adjacency. The public
+regression in `crates/hypercurve/tests/hypercurve_bbox.rs` checks both
+corners for both carriers.
+
+The arc fallback previously returned the box of a unit circle even when
+an unchecked endpoint at (2,0) lay outside it. The second endpoint uses
+the angle-addition zero to make their x ordering unresolved. The new
+regression consumes the enclosure through point containment. For uncertified
+incidence, each axis extent covers the radius and both endpoint displacements.
+When two nonnegative extents cannot be ordered, their sum encloses both.
+A box for such input is an enclosure of the supplied geometry. It does
+not establish that the endpoints satisfy the circle equation.
+
+The default private library build documents all emitted authored items
+in the three files reviewed throughout. There are 26 in the region module, 80 in
+prepared queries and 41 in bounding boxes, including all 35 fields.
+The 29 emitted items without attached prose are compiler-derived methods.
+The two integration target inventories document all seven and six emitted
+names respectively for bounding boxes and arc charts. Comparing the source
+to the expanded harnesses accounted for all twelve and thirteen tests.
+
+The focused native library selection passed 80 tests. The six native
+integration targets passed 68 tests and the dispatch-trace build passed
+all sixteen selected bounding-box and trace tests. All 42 contour, bounding
+box and arc-chart tests ran under 32-bit WASI Preview 1. The SVG suite passed
+20 tests, and the two csgrs planar failure suites passed 35. Private HTML
+and hidden/private JSON built with warnings denied. The affected Clippy checks,
+formatting and all eighteen audit-tool tests passed. Repository-wide,
+1,088 tracked Rust files still lack an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
