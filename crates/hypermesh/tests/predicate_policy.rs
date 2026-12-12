@@ -46,6 +46,38 @@ fn point_classification_reports_terminal_policy_consumption() {
     assert_eq!(outcome.certainty, MeshCertainty::Approximate512Consumed);
 }
 
+/// Distinct position rows on two reversed faces need the terminal comparison
+/// to establish their shared first corner. Rejection carries that receipt.
+#[test]
+fn geometric_duplicate_faces_keep_their_equality_receipt() {
+    let (left, right) = terminal_equality();
+    let mesh = TriangleMesh::new(
+        vec![
+            Point3::new(left, 0.into(), 0.into()),
+            Point3::new(0.into(), 1.into(), 0.into()),
+            Point3::new(0.into(), 0.into(), 1.into()),
+            Point3::new(right, 0.into(), 0.into()),
+        ],
+        vec![Triangle::new(0, 1, 2), Triangle::new(2, 1, 3)],
+    );
+    for query in [
+        TriangleMesh::has_unique_nondegenerate_triangles,
+        TriangleMesh::is_closed_manifold_geometry,
+    ] {
+        assert!(matches!(
+            query(&mesh, &STRICT),
+            Err(HypermeshError::PredicateUndecided { .. })
+        ));
+        let result = query(&mesh, &APPROXIMATE).unwrap();
+        assert!(!result.value);
+        assert_eq!(result.certainty, MeshCertainty::Approximate512Consumed);
+        assert!(matches!(
+            query(&mesh, &STRICT),
+            Err(HypermeshError::PredicateUndecided { .. })
+        ));
+    }
+}
+
 #[test]
 /// Membership preserves the terminal comparison at the closed lower endpoint.
 fn multi_comparison_geometry_aggregates_terminal_certainty() {

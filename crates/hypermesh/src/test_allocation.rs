@@ -3,39 +3,61 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+/// State of the current thread's one-shot fault injection.
+#[derive(Clone, Copy)]
+enum Request {
+    /// Forward every allocation.
+    Idle,
+    /// Wait for the selected layout, skipping the specified number of matches.
+    Armed {
+        /// None matches any layout.
+        layout: Option<Layout>,
+        /// Number of matching requests still allowed.
+        skip: usize,
+    },
+    /// Preserve the refused layout while subsequent allocations proceed.
+    Refused(
+        /// Size and alignment requested by the allocator client.
+        Layout,
+    ),
+}
+
 thread_local! {
-    /// Optional request layout and number of matching requests to allow before refusal.
-    static REQUEST: Cell<Option<(Option<Layout>, usize)>> = const { Cell::new(None) };
+    /// Only the thread running the selected operation observes an armed request.
+    static REQUEST: Cell<Request> = const { Cell::new(Request::Idle) };
 }
 
 /// Run an operation with one allocation refusal. A missing layout matches
 /// any request. Verify that the injection actually occurred before returning.
 pub(crate) fn refuse<T>(layout: Option<Layout>, skip: usize, run: impl FnOnce() -> T) -> T {
     let (result, consumed) = try_refuse(layout, skip, run);
-    assert!(consumed, "selected allocation never occurred");
+    assert!(consumed.is_some(), "selected allocation never occurred");
     result
 }
 
-/// Refuse one matching request if the operation reaches it. Return whether
-/// the refusal occurred so tests can enumerate a complete allocation sequence.
+/// Refuse one matching request if the operation reaches it. Return its actual
+/// layout so tests can identify the same allocation inside a public operation.
 pub(crate) fn try_refuse<T>(
     layout: Option<Layout>,
     skip: usize,
     run: impl FnOnce() -> T,
-) -> (T, bool) {
+) -> (T, Option<Layout>) {
     /// Disarm a pending request if the supplied operation unwinds.
     struct Reset;
     impl Drop for Reset {
         /// Restore the ordinary system allocator for the current thread.
         fn drop(&mut self) {
-            REQUEST.set(None);
+            REQUEST.set(Request::Idle);
         }
     }
-    assert!(REQUEST.get().is_none());
+    assert!(matches!(REQUEST.get(), Request::Idle));
     let reset = Reset;
-    REQUEST.set(Some((layout, skip)));
+    REQUEST.set(Request::Armed { layout, skip });
     let result = run();
-    let consumed = REQUEST.get().is_none();
+    let consumed = match REQUEST.get() {
+        Request::Refused(layout) => Some(layout),
+        _ => None,
+    };
     drop(reset);
     (result, consumed)
 }
@@ -44,14 +66,26 @@ pub(crate) fn try_refuse<T>(
 fn should_refuse(layout: Layout) -> bool {
     REQUEST
         .try_with(|request| {
-            let Some((selected, skip)) = request.get() else {
+            let Request::Armed {
+                layout: selected,
+                skip,
+            } = request.get()
+            else {
                 return false;
             };
             if selected.is_some_and(|target| target != layout) {
                 return false;
             }
-            request.set(skip.checked_sub(1).map(|remaining| (selected, remaining)));
-            skip == 0
+            if skip == 0 {
+                request.set(Request::Refused(layout));
+                true
+            } else {
+                request.set(Request::Armed {
+                    layout: selected,
+                    skip: skip - 1,
+                });
+                false
+            }
         })
         .unwrap_or(false)
 }

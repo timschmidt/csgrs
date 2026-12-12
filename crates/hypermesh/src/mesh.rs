@@ -461,12 +461,14 @@ impl TriangleMesh {
         !self.triangles.is_empty() && edges.values().all(|uses| uses[0] == 1 && uses[1] == 1)
     }
 
-    /// Returns true when every triangle has valid, nondegenerate exact
-    /// geometry and no two triangles cover the same three exact points.
+    /// Check each face for valid indices, distinct canonical corners, nonzero
+    /// area and uniqueness of its unordered corner triple. An empty face list
+    /// passes after position canonicalization. Reversing the winding or giving
+    /// coincident corners separate position rows does not make a face distinct.
     ///
-    /// Position rows are canonicalized by exact coordinate equality before
-    /// triangle keys are compared, so independently indexed duplicate faces
-    /// are rejected as well.
+    /// The receipt covers the comparisons consumed under the requested policy.
+    /// An unresolved required predicate or failed reservation for the point or
+    /// face index returns an error. The check stops at the first invalid face.
     pub fn has_unique_nondegenerate_triangles(
         &self,
         context: &MeshContext,
@@ -484,7 +486,7 @@ impl TriangleMesh {
         decisions: &DecisionContext,
     ) -> HypermeshResult<bool> {
         let canonical_indices = canonical_position_indices(decisions, &self.positions)?;
-        let mut seen = BTreeSet::new();
+        let mut seen = StorageHashMap::default();
         for triangle in self.triangles.iter() {
             let indices = triangle.indices();
             let [Some(a), Some(b), Some(c)] = indices.map(|index| self.positions.get(index)) else {
@@ -499,7 +501,7 @@ impl TriangleMesh {
                 return Ok(false);
             }
             key.sort_unstable();
-            if !seen.insert(key) {
+            if !register_face(&mut seen, key)? {
                 return Ok(false);
             }
         }
@@ -509,10 +511,11 @@ impl TriangleMesh {
     /// Check oppositely paired geometric edges on a nonempty surface of unique,
     /// nondegenerate triangles. Vertex links and self-intersections are unchecked.
     ///
-    /// Unlike [`Self::is_closed_manifold`], this canonicalizes independently
-    /// indexed position rows by exact coordinate equality. Duplicate faces,
-    /// degenerate faces, and geometrically non-manifold edge valence are
-    /// rejected.
+    /// Canonicalize independently indexed positions under the caller's
+    /// predicate policy. A comparison that uses the 512-bit terminal qualifies
+    /// the returned decision, including a rejection. An unresolved required
+    /// comparison or failed reservation for canonical positions, faces or edges
+    /// propagates as an error. An empty face list returns false immediately.
     pub fn is_closed_manifold_geometry(
         &self,
         context: &MeshContext,
@@ -2006,6 +2009,21 @@ fn classify_indexed_edge_balance(
     )
 }
 
+/// Insert a sorted triple of canonical vertex IDs. Only an unseen face can
+/// require table growth. A duplicate returns false even at full capacity.
+fn register_face(
+    seen: &mut StorageHashMap<[usize; 3], ()>,
+    key: [usize; 3],
+) -> HypermeshResult<bool> {
+    if seen.len() == seen.capacity() {
+        if seen.contains_key(&key) {
+            return Ok(false);
+        }
+        reserve_entries(seen, 1, "geometric mesh face index")?;
+    }
+    Ok(seen.insert(key, ()).is_none())
+}
+
 /// Count both traversal directions for each unordered vertex pair. Grow
 /// only when an unseen edge needs a slot, preserving the allocator cause
 /// when the table cannot grow.
@@ -2496,6 +2514,113 @@ mod tests {
                     unbalanced_edges: 4
                 }
             );
+        }
+    }
+
+    /// Refuse initial storage and a later resize. A duplicate in a full table
+    /// needs no allocation; both refusals leave previous membership intact.
+    #[test]
+    fn face_index_refusal_preserves_membership_and_retry() {
+        use crate::test_allocation::{refuse, try_refuse};
+        use crate::test_support::assert_refusal;
+        let mut seen = StorageHashMap::default();
+        let first = [0, 1, 2];
+        assert_refusal(
+            refuse(None, 0, || register_face(&mut seen, first)),
+            "geometric mesh face index",
+        );
+        assert!(seen.is_empty());
+        assert!(register_face(&mut seen, first).unwrap());
+        let capacity = seen.capacity();
+        for index in 1..capacity {
+            assert!(register_face(&mut seen, [index, index + 1, index + 2]).unwrap());
+        }
+        let next = [capacity, capacity + 1, capacity + 2];
+        assert_eq!(
+            try_refuse(None, 0, || register_face(&mut seen, first)),
+            (Ok(false), None)
+        );
+        assert_refusal(
+            refuse(None, 0, || register_face(&mut seen, next)),
+            "geometric mesh face index",
+        );
+        assert_eq!(seen.len(), capacity);
+        assert!(register_face(&mut seen, next).unwrap());
+        for index in 0..=capacity {
+            assert!(!register_face(&mut seen, [index, index + 1, index + 2]).unwrap());
+        }
+    }
+
+    /// Reversed winding and distinct source rows still describe one geometric
+    /// face. Exercise both public queries on the pair and on the empty mesh.
+    #[test]
+    fn opposite_faces_with_separate_rows_fail_geometric_uniqueness() {
+        let tetra = tetrahedron_with_independent_face_indices();
+        let face = &tetra.positions[..3];
+        let mesh = TriangleMesh::new(
+            [face, face].concat(),
+            vec![Triangle::new(0, 1, 2), Triangle::new(5, 4, 3)],
+        );
+        let empty = TriangleMesh::new(vec![], vec![]);
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let ctx = MeshContext::new(policy);
+            for (input, unique, closed) in [
+                (&mesh, false, false),
+                (&empty, true, false),
+                (&tetra, true, true),
+            ] {
+                let quality = input.has_unique_nondegenerate_triangles(&ctx).unwrap();
+                let closure = input.is_closed_manifold_geometry(&ctx).unwrap();
+                assert_eq!(
+                    (quality.value, quality.certainty),
+                    (unique, MeshCertainty::Certified)
+                );
+                assert_eq!(
+                    (closure.value, closure.certainty),
+                    (closed, MeshCertainty::Certified)
+                );
+            }
+        }
+    }
+
+    /// The storage index does not reorder nondegeneracy proofs. Both public
+    /// queries visit four faces on the tetrahedron and a fifth on duplication.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn geometric_face_index_preserves_predicate_counts() {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        let tetra = tetrahedron_with_independent_face_indices();
+        let mut faces = tetra.triangles.to_vec();
+        faces.push(Triangle::new(2, 1, 0));
+        let duplicate = TriangleMesh::new(tetra.positions.to_vec(), faces);
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let ctx = MeshContext::new(policy);
+            for (input, expected, count) in [(&tetra, true, 8), (&duplicate, false, 10)] {
+                reset();
+                let results = with_recording(|| {
+                    [
+                        input.has_unique_nondegenerate_triangles(&ctx).unwrap(),
+                        input.is_closed_manifold_geometry(&ctx).unwrap(),
+                    ]
+                });
+                for result in results {
+                    assert_eq!(
+                        (result.value, result.certainty),
+                        (expected, MeshCertainty::Certified)
+                    );
+                }
+                let trace = take_trace();
+                assert_eq!(
+                    trace.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                    count
+                );
+            }
         }
     }
 

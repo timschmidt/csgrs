@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh geometric face index storage (2026-12-12)
+
+`TriangleMesh::has_unique_nondegenerate_triangles` and
+`TriangleMesh::is_closed_manifold_geometry` now return
+`HypermeshError::ReservationFailed` with the operation
+`geometric mesh face index` when the allocator refuses growth of the
+duplicate-face table. Previously the infallible insertion could abort the
+process. The modeling layer reports `ResourceUnavailable` and preserves the
+allocator error as a source. Callers can retry either query on the same mesh.
+
 ## Hypermesh source predicate query storage (2026-12-12)
 
 Polygon soup preparation now reports `HypermeshError::ReservationFailed`

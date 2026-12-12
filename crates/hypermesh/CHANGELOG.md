@@ -2,6 +2,9 @@
 
 ## [0.1.0] - Unreleased
 
+- Report geometric face-index allocation failures from triangle uniqueness
+  and geometric manifold queries. See the
+  [storage migration](../../docs/MIGRATIONS.md#hypermesh-geometric-face-index-storage-2026-12-12).
 - Preserve allocation failures while preparing source predicate queries for
   polygon soups. See the [storage migration](../../docs/MIGRATIONS.md#hypermesh-source-predicate-query-storage-2026-12-12).
 - Require complementary triangles on each face before recognizing a box and

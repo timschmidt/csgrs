@@ -792,3 +792,63 @@ fn source_query_tables_preserve_modeling_storage_causes() {
         }
     }
 }
+
+/// Refuse the geometric face key table inside both public queries. Discover
+/// its initial allocation on this ABI and check the modeling cause and retry.
+#[test]
+fn geometric_face_index_refusal_reaches_both_public_queries() {
+    use hypermesh::{
+        HypermeshError, MeshCertainty, MeshContext, Point3, PredicatePolicy, Triangle,
+        TriangleMesh,
+    };
+    use std::{collections::HashMap, error::Error};
+    let (reservation, layout) = test_allocation::try_refuse(None, 0, || {
+        HashMap::<[usize; 3], ()>::new().try_reserve(1)
+    });
+    assert!(reservation.is_err());
+    let layout = layout.expect("initial face table allocation");
+    let mesh = TriangleMesh::new(
+        vec![
+            Point3::origin(),
+            Point3::new(1.into(), 0.into(), 0.into()),
+            Point3::new(0.into(), 1.into(), 0.into()),
+        ],
+        vec![Triangle::new(0, 1, 2)],
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        let queries = [
+            TriangleMesh::has_unique_nondegenerate_triangles,
+            TriangleMesh::is_closed_manifold_geometry,
+        ];
+        for (query, expected) in queries.into_iter().zip([true, false]) {
+            let error = ValidationError::from(
+                refuse(Some(layout), 0, || query(&mesh, &context)).unwrap_err(),
+            );
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            assert!(
+                matches!(
+                    &error,
+                    ValidationError::Mesh(HypermeshError::ReservationFailed {
+                        operation: "geometric mesh face index",
+                        ..
+                    })
+                ),
+                "{error}"
+            );
+            assert!(
+                error
+                    .source()
+                    .unwrap()
+                    .source()
+                    .unwrap()
+                    .is::<std::collections::TryReserveError>()
+            );
+            let retry = query(&mesh, &context).unwrap();
+            assert_eq!(
+                (retry.value, retry.certainty),
+                (expected, MeshCertainty::Certified)
+            );
+        }
+    }
+}

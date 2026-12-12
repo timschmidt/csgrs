@@ -413,7 +413,7 @@ mod tests {
         for skip in 0.. {
             let (result, refused) =
                 crate::test_allocation::try_refuse(None, skip, || chains(&edges, 6, |_| true));
-            if refused {
+            if refused.is_some() {
                 assert!(matches!(
                     result,
                     Err(HypermeshError::ReservationFailed { .. })
