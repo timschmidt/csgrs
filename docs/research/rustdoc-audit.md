@@ -52828,6 +52828,61 @@ The shared competitive support module has a separate review scope.
 Focused Clippy, formatting and audit-tool tests passed. The workflow
 security scan reported no findings.
 
+## YeahRight fixture publication and benchmark selection (12 December 2026)
+
+Reviewed the complete shared loader in `crates/hypermesh/competitive/yeahright.rs`,
+the proxy builder in `benchmarks/support/yeahright.rs` and their regression
+cases in `crates/hypermesh/tests/yeahright_cache.rs`. On `d92227b67` a failing
+curl left 18 bytes of partial archive in an empty cache. With the genuine
+archive present, two simultaneous extractions in one process used the same
+staging path and one panicked. The root loader also returned an existing hull
+after a vertex had been altered. Two clean derivations from the verified
+control produced identical 19,590-byte OBJs. The pin identifies those
+serialized benchmark bytes; the hull represents a projection of the control.
+
+All three artifacts now use separate staging files and atomic publication after
+SHA-256 verification. The regression cases cover producer failure, wrong
+length, wrong digest at equal length, preservation of the previous destination,
+retry, warm reuse, concurrent writers and ordinary Unix file permissions under
+the active umask. The opt-in checks exercise the external mesh and rebuild a
+same-length corrupt proxy in an isolated directory. They check the 5,687
+source vertices and the hull's indexed closure, 107 vertices and 210 triangles.
+On Linux the live cold acquisition, synchronized extraction and failed-curl
+cleanup also ran through the command-line tools. A killed process can leave
+staging files. No native-engine timing or crash-durability claim follows.
+
+Read `crates/hypermesh/examples/competitive_arrangement_probe.rs` through
+fixture dispatch, preflight, root selection, timing, certainty and trace
+output. The probe reuses prepared inputs across repetitions. Its final
+batch determines the printed mesh counts and certainty. On overlapping
+tetrahedra, two strict five-root repetitions reported 16, 4, 12, 8 and 20
+triangles. Two approximate-512 reverse differences reported eight. Both
+final batches were certified. Private Rustdoc JSON for the example and shared
+loader contained 21 documented items and one derived Clone member without
+attached prose. The standalone cache-test inventory contained 14 documented
+items; libtest cases were also read and executed.
+
+The advertised minimum configuration for `benchmarks/rust/kernel_comparison.rs`
+failed on the curve import and torus constructor. Cargo rejected the cold/warm
+driver command before execution because attributed was disabled. The target now
+declares curve, and `benchmarks/run.sh` shares the ordinary kernel command with
+both temperature modes. `scripts/test-benchmark-driver.py` compiles the declared
+minimum with defaults disabled and checks both driver branches in an isolated
+directory using stand-ins for Cargo workloads, CMake, native runners and the
+summary writer. The Rust CI no-default-features job runs these regressions.
+The benchmark guide describes these selections and fixture reuse.
+
+All four cache tests, all five root competitive tests and the Hypermesh
+full-resolution ingestion case passed with the external fixture enabled.
+Focused Clippy passed for both packages' affected targets. Warning-denied
+private HTML built for csgrs and the Hypermesh probe. Cargo's benchmark
+Rustdoc invocation omitted the root crate and dev externs. Invoking Rustdoc
+with the compiled target libraries produced private benchmark JSON with prose
+on all 20 named items in the two fixture modules. Both driver regressions, the
+18 audit-tool tests, formatting and whitespace checks passed. The strict
+pedantic workflow scan reported no findings. The local file inventory still
+lists 1,112 tracked Rust paths without an exact ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52885,7 +52940,6 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
-Check cleanup and simultaneous consumers of the opt-in YeahRight fixture cache.
 Review face uniqueness storage in geometric manifold validation.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.

@@ -8,8 +8,6 @@
 //! with shared process caches and setup outside the measured closures.
 //!
 //! This source needs `curve` as well as `attributed`, `obj-io` and `stl-io`.
-//! The benchmark manifest currently lists only the latter three as required features;
-//! include `curve` explicitly when disabling default features.
 
 /// Deterministic retained OBJ fixtures generated from voxel occupancy workloads.
 #[path = "../support/generated_corpus.rs"]
@@ -120,7 +118,7 @@ fn yeahright_control_path() -> PathBuf {
 }
 
 /// Obtains the loader's derived convex-hull proxy, which changes the control geometry.
-/// Existing proxy reuse follows the loader's presence check, not a fresh source proof.
+/// The loader verifies the proxy bytes against the pinned benchmark digest.
 fn yeahright_boolean_hull_path() -> PathBuf {
     yeahright_fixture::boolean_hull_path()
 }

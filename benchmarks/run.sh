@@ -79,6 +79,8 @@ run_cold_samples() {
   rm -f "$temporary"
 }
 
+kernel_runner=(cargo bench --bench kernel_comparison --features attributed)
+
 if ((cold_warm)); then
   if ((csgrs_only)); then
     echo "--cold-warm requires all cross-kernel engines" >&2
@@ -90,18 +92,15 @@ if ((cold_warm)); then
     -DCSGRS_GENERATED_FIXTURE_DIR="$generated_fixture_dir"
   CCACHE_DISABLE=1 cmake --build target/native-benchmarks --parallel
 
-  # Unlike the ordinary branch, these Rust commands omit --features attributed,
-  # although kernel_comparison declares it required. Keep this configuration gap
-  # visible when interpreting the intended cold/warm protocol.
   CSGRS_BENCH_TEMPERATURE=warm \
-    cargo bench --bench kernel_comparison >"$output/csgrs-kernel-warm.csv"
+    "${kernel_runner[@]}" >"$output/csgrs-kernel-warm.csv"
   CSGRS_BENCH_TEMPERATURE=warm \
     target/native-benchmarks/csgrs_bench_cgal >"$output/cgal-epeck-warm.csv"
   CSGRS_BENCH_TEMPERATURE=warm \
     target/native-benchmarks/csgrs_bench_occt >"$output/opencascade-tight-warm.csv"
 
   run_cold_samples "$output/csgrs-kernel-cold.csv" \
-    cargo bench --bench kernel_comparison
+    "${kernel_runner[@]}"
   run_cold_samples "$output/cgal-epeck-cold.csv" \
     target/native-benchmarks/csgrs_bench_cgal
   run_cold_samples "$output/opencascade-tight-cold.csv" \
@@ -121,7 +120,7 @@ if ((cold_warm)); then
 fi
 
 export CSGRS_BENCH_TEMPERATURE="${CSGRS_BENCH_TEMPERATURE:-warm}"
-cargo bench --bench kernel_comparison --features attributed >"$output/csgrs-kernel.csv"
+"${kernel_runner[@]}" >"$output/csgrs-kernel.csv"
 cargo bench --bench feature_pipeline \
   --features bench-feature-pipeline \
   >"$output/csgrs-feature.csv"

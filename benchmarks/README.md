@@ -65,9 +65,7 @@ The driver contains a cold/warm mode:
 benchmarks/run.sh --cold-warm
 ```
 
-The current cold/warm branch omits the `attributed` feature required by
-`kernel_comparison`, so Cargo target selection fails until that configuration gap
-is repaired. Its intended cold sampling launches a fresh runner process and sets
+Cold sampling launches a fresh runner process for each sample and sets
 ordinary warmups to zero and iterations to one. Stress-family sample settings are
 separate, and setup/earlier cases can warm caches inside each process. Only setup
 outside a closure is excluded from timing; constructor cases time their construction.
@@ -128,6 +126,15 @@ The runners share these environment variables:
 | `CSGRS_BENCH_ENABLE_DANGEROUS` | unset | Set to exactly `1` to enable workloads known to risk exhausting host memory |
 | `YEAHRIGHT_BENCH` | unset | Set to `1` to download and run the optional public-domain mesh corpus from `target/benchmark-fixtures/yeahright` |
 | `SOLIDEAN_BENCH` | unset | Set to `1` to download and replay the pinned Solidean published benchmark requests |
+
+The Rust YeahRight runners verify the upstream ZIP and its control OBJ by
+SHA-256 on each acquisition. The kernel comparison also verifies the derived
+107-vertex, 210-triangle convex hull that the native comparisons read. Set the
+same runtime `CARGO_TARGET_DIR` to share these files between packages. On a
+cache miss each writer stages and verifies its own file before replacing the
+destination. Concurrent misses can repeat the download or extraction. A command
+failure cleans up its staging file on unwind. Killing the process can leave a
+temporary file in the fixture directory.
 
 Parsing is not identical across runners. Rust trims filter tokens and an empty
 filter selects nothing; native filters preserve whitespace and an empty value

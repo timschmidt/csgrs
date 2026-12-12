@@ -64,7 +64,7 @@ harness = false
 name = "kernel_comparison"
 path = "benchmarks/rust/kernel_comparison.rs"
 harness = false
-required-features = ["attributed", "obj-io", "stl-io"]
+required-features = ["attributed", "curve", "obj-io", "stl-io"]
 
 [[bench]]
 name = "feature_pipeline"
@@ -433,6 +433,8 @@ path = "tests/sdf_tpms_diagnostics.rs"
 required-features = ["sdf"]
 
 [dev-dependencies]
+tempfile = { version = "3", default-features = false }
+sha2 = "0.10.9"
 boolmesh = "=0.1.9"
 perf-atlas = { path = "crates/perf-atlas", features = ["hyperreal"] }
 hypersolve = { version = "0.4.0", path = "crates/hypersolve" }

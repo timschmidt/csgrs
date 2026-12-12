@@ -1,19 +1,33 @@
-//! Opt-in acquisition for the external YeahRight benchmark corpus.
+//! Content-verified acquisition of the opt-in YeahRight control mesh.
+//! Rust benchmark consumers share the archive, member name and expected bytes.
 
 use std::{
     env, fs,
     fs::File,
+    io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+
+/// Runtime switch enabling the external fixture for this process.
 const ENABLE_ENV: &str = "YEAHRIGHT_BENCH";
-const ARCHIVE_URL: &str = "https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/yeahright.zip";
-const ARCHIVE_SHA256: &str = "b3a4f314bfb8c67e36eab5faa96a146ffac90524e120769b5adb8a71be8ba3dc";
+/// Upstream ZIP containing the control mesh and other model assets.
+const YEAHRIGHT_ARCHIVE_URL: &str =
+    "https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/yeahright.zip";
+/// Digest of the complete archive, checked on download and cache reuse.
+const YEAHRIGHT_ARCHIVE_SHA256: &str =
+    "b3a4f314bfb8c67e36eab5faa96a146ffac90524e120769b5adb8a71be8ba3dc";
+/// Uncompressed length of the selected OBJ member.
 const CONTROL_MESH_BYTES: u64 = 615_279;
+/// Digest of the control OBJ text, including its original line endings.
 const CONTROL_MESH_SHA256: &str =
     "bf8768bf019ac505c39c92ae5d63808ee1773047aefd5d5d6700b88c1b5f1c3e";
 
+/// Read the opt-in switch. Accept ASCII case variants of 1, true, yes and on.
+/// Missing, non-Unicode and whitespace-padded values leave acquisition disabled.
 pub fn enabled() -> bool {
     env::var(ENABLE_ENV).ok().is_some_and(|value| {
         matches!(
@@ -23,12 +37,14 @@ pub fn enabled() -> bool {
     })
 }
 
+/// Return the verified control OBJ. Check the archive first even on a warm cache.
+/// A miss uses curl with redirects and three retries, then unzip for the named
+/// member. Disabled acquisition, command errors and verification failures panic.
 pub fn control_mesh_path() -> PathBuf {
     assert!(
         enabled(),
         "the YeahRight benchmark is opt-in; set {ENABLE_ENV}=1 to download and run it"
     );
-
     let directory = fixture_directory();
     fs::create_dir_all(&directory).unwrap_or_else(|error| {
         panic!(
@@ -37,128 +53,104 @@ pub fn control_mesh_path() -> PathBuf {
         )
     });
     let archive = directory.join("yeahright.zip");
-    ensure_archive(&archive);
-
+    ensure_verified(&archive, None, YEAHRIGHT_ARCHIVE_SHA256, |temporary| {
+        let status = Command::new("curl")
+            .args(["-fL", "--retry", "3", "--output"])
+            .arg(temporary.path())
+            .arg(YEAHRIGHT_ARCHIVE_URL)
+            .status()
+            .expect("failed to execute curl for YeahRight");
+        assert!(status.success(), "YeahRight download failed: {status}");
+    });
     let control_mesh = directory.join("controlmesh.obj");
-    if control_mesh
-        .metadata()
-        .is_ok_and(|metadata| metadata.len() == CONTROL_MESH_BYTES)
-        && file_hash_matches(&control_mesh, CONTROL_MESH_SHA256)
-    {
-        return control_mesh;
-    }
-
-    let temporary = directory.join(format!("controlmesh.obj.part-{}", std::process::id()));
-    let output = File::create(&temporary).unwrap_or_else(|error| {
-        panic!(
-            "failed to create temporary YeahRight fixture {}: {error}",
-            temporary.display()
-        )
-    });
-    let status = Command::new("unzip")
-        .arg("-p")
-        .arg(&archive)
-        .arg("controlmesh.obj")
-        .stdout(Stdio::from(output))
-        .status()
-        .unwrap_or_else(|error| panic!("failed to execute unzip for YeahRight: {error}"));
-    assert!(status.success(), "unzip failed while extracting YeahRight");
-    let extracted_bytes = temporary
-        .metadata()
-        .unwrap_or_else(|error| {
-            panic!(
-                "failed to inspect extracted YeahRight fixture {}: {error}",
-                temporary.display()
-            )
-        })
-        .len();
-    assert_eq!(
-        extracted_bytes, CONTROL_MESH_BYTES,
-        "downloaded YeahRight control mesh has an unexpected size"
+    ensure_verified(
+        &control_mesh,
+        Some(CONTROL_MESH_BYTES),
+        CONTROL_MESH_SHA256,
+        |temporary| {
+            let output = temporary
+                .as_file()
+                .try_clone()
+                .expect("open staging file for unzip");
+            let status = Command::new("unzip")
+                .arg("-p")
+                .arg(&archive)
+                .arg("controlmesh.obj")
+                .stdout(Stdio::from(output))
+                .status()
+                .expect("failed to execute unzip for YeahRight");
+            assert!(
+                status.success(),
+                "could not extract controlmesh.obj: {status}"
+            );
+        },
     );
-    assert!(
-        file_hash_matches(&temporary, CONTROL_MESH_SHA256),
-        "extracted YeahRight control mesh failed its SHA-256 check"
-    );
-    fs::rename(&temporary, &control_mesh).unwrap_or_else(|error| {
-        panic!(
-            "failed to install YeahRight fixture {}: {error}",
-            control_mesh.display()
-        )
-    });
     control_mesh
 }
 
+/// Read the verified OBJ as UTF-8 text. Read and acquisition failures panic.
 pub fn control_mesh_source() -> String {
     let path = control_mesh_path();
     fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
 }
 
+/// Use the runtime Cargo target override or the compiling package's target directory.
+/// A relative override is resolved against the working directory.
 fn fixture_directory() -> PathBuf {
-    target_directory().join("benchmark-fixtures/yeahright")
+    let target = if let Some(directory) = env::var_os("CARGO_TARGET_DIR") {
+        std::path::absolute(directory).expect("resolve benchmark target directory")
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target")
+    };
+    target.join("benchmark-fixtures/yeahright")
 }
 
-fn target_directory() -> PathBuf {
-    match env::var_os("CARGO_TARGET_DIR") {
-        Some(directory) => {
-            let directory = PathBuf::from(directory);
-            if directory.is_absolute() {
-                directory
-            } else {
-                env::current_dir()
-                    .expect("benchmark working directory is available")
-                    .join(directory)
-            }
-        }
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("target"),
-    }
-}
-
-fn ensure_archive(archive: &Path) {
-    if archive.exists() && file_hash_matches(archive, ARCHIVE_SHA256) {
+/// Reuse a matching file or have the producer fill a separate file in its directory.
+/// Every writer verifies its own bytes before atomic replacement. Concurrent misses
+/// may duplicate work. Returning or unwinding from a failed attempt drops its staging
+/// file. Abrupt process termination can leave a temporary file behind.
+pub(super) fn ensure_verified(
+    path: &Path,
+    bytes: Option<u64>,
+    sha256: &str,
+    produce: impl FnOnce(&mut NamedTempFile),
+) {
+    if file_matches(path, bytes, sha256) {
         return;
     }
-    if archive.exists() {
-        fs::remove_file(archive).unwrap_or_else(|error| {
-            panic!(
-                "failed to replace invalid YeahRight archive {}: {error}",
-                archive.display()
-            )
-        });
+    let builder = &mut tempfile::Builder::new();
+    // Keep ordinary file creation permissions for runners sharing a Unix cache.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
     }
-
-    let temporary = archive.with_extension(format!("zip.part-{}", std::process::id()));
-    let status = Command::new("curl")
-        .args(["-fL", "--retry", "3", "--output"])
-        .arg(&temporary)
-        .arg(ARCHIVE_URL)
-        .status()
-        .unwrap_or_else(|error| panic!("failed to execute curl for YeahRight: {error}"));
+    let mut staged = builder
+        .tempfile_in(path.parent().expect("fixture has a cache directory"))
+        .unwrap_or_else(|error| panic!("could not stage {}: {error}", path.display()));
+    produce(&mut staged);
     assert!(
-        status.success(),
-        "failed to download optional YeahRight benchmark fixture from {ARCHIVE_URL}"
+        file_matches(staged.path(), bytes, sha256),
+        "fixture verification failed for {}",
+        path.display()
     );
-    assert!(
-        file_hash_matches(&temporary, ARCHIVE_SHA256),
-        "downloaded YeahRight archive failed its SHA-256 check"
-    );
-    fs::rename(&temporary, archive).unwrap_or_else(|error| {
-        panic!(
-            "failed to install YeahRight archive {}: {error}",
-            archive.display()
-        )
-    });
+    staged
+        .persist(path)
+        .unwrap_or_else(|error| panic!("could not install {}: {error}", path.display()));
 }
 
-fn file_hash_matches(path: &Path, expected: &str) -> bool {
-    let output = Command::new("sha256sum")
-        .arg(path)
-        .output()
-        .unwrap_or_else(|error| panic!("failed to execute sha256sum for YeahRight: {error}"));
-    output.status.success()
-        && std::str::from_utf8(&output.stdout)
-            .ok()
-            .and_then(|line| line.split_whitespace().next())
-            == Some(expected)
+/// Stream the file into SHA-256 after checking any required length on the same
+/// open handle. An unreadable file or mismatching length or digest is a cache miss.
+fn file_matches(path: &Path, bytes: Option<u64>, sha256: &str) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    if let Some(bytes) = bytes
+        && file.metadata().map(|m| m.len()).ok() != Some(bytes)
+    {
+        return false;
+    }
+    let mut hash = Sha256::new();
+    io::copy(&mut file, &mut hash).is_ok() && format!("{:x}", hash.finalize()) == sha256
 }

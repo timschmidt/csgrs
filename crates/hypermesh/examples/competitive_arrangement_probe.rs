@@ -1,3 +1,8 @@
+//! Measure repeated Boolean evaluations of one competitive mesh pair. The
+//! command accepts a registered fixture, workload, predicate policy and positive
+//! repetition count. Fixture construction and polygon-soup validation precede timing.
+
+/// Fixture constructors and exact conversion used by the competitive mesh runners.
 #[path = "../competitive/support.rs"]
 #[allow(dead_code)]
 mod competitive_support;
@@ -17,13 +22,25 @@ use hypermesh::{
     PredicatePolicy, TriangleMesh, boolean, polygon_soup,
 };
 
+/// Boolean results materialized by each timed call on the selected input pair.
 #[derive(Clone, Copy)]
 enum Workload {
+    /// Union, intersection, left difference and right difference, in that order.
     AllFour,
+    /// Append symmetric difference to the four shared-arrangement results.
     AllFive,
-    Operation(BooleanOp, bool),
+    /// Evaluate one Boolean after choosing the operand order.
+    Operation(
+        /// Operation applied to both meshes.
+        BooleanOp,
+        /// Swap the left and right meshes before evaluation when true.
+        bool,
+    ),
 }
 
+/// Materialize the requested roots with one Boolean call under the supplied
+/// context. The batch carries its shared vertex arena and operation certainty.
+/// A kernel error terminates the probe.
 fn run_operation(
     context: &MeshContext,
     inputs: &[TriangleMesh; 2],
@@ -67,6 +84,11 @@ fn run_operation(
         .expect("competitive Boolean operation failed")
 }
 
+/// Validate the pair once, then reuse both meshes and the context across all
+/// repetitions. Report the elapsed total and truncated mean in nanoseconds.
+/// Certainty, shared vertex count and per-root triangle counts describe the
+/// final batch. With dispatch tracing enabled, counts span all timed calls.
+/// Invalid arguments, fixture failures and rejected geometry terminate the run.
 fn main() {
     let mut args = env::args().skip(1);
     let fixture = args
