@@ -1,32 +1,50 @@
 //! Fuzz exact triangulation topology over generated rational inputs.
 //!
 //! The harness stays on `hyperreal::Real` coordinates through `hypertri`'s
-//! public APIs. It checks topology invariants and CDT validators rather than
-//! comparing against a primitive-float implementation: generated data may be
-//! adversarial, but irreversible decisions still belong to exact predicates.
+//! public APIs. Each decoded record exercises a notched polygon, rectangle
+//! diagonals, disjoint cycles and a tetrahedron with a fifth site. The expected
+//! incidence and cell counts follow from the generated coordinates. Coincident
+//! diagonal endpoints form the single deliberately invalid configuration.
 
 #![no_main]
 
 use arbitrary::Arbitrary;
 use hypertri::{
-    Constraint, ExactPoint, Point2, PredicatePolicy, Rational, Real, TriangleIndices,
-    TriangulationContext,
+    Constraint, ExactPoint, Point2, PredicatePolicy, Rational, Real, TriangulationCertainty,
+    TriangulationContext, TriangulationOutcome,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Index checks shared with the representation fixtures and the topology fuzzer.
+#[path = "../../tests/support/triangle_indices.rs"]
+mod triangle_indices;
+use triangle_indices::assert_triangle_indices;
+
+/// Allow the 512-bit terminal while requiring certified outcomes for these small rational inputs.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Two little-endian translations and eight shape controls shared across the four fixtures.
 #[derive(Clone, Copy, Debug, Arbitrary)]
 struct RawInput {
+    /// Signed horizontal translation shared by the planar and spatial inputs.
     origin_x: i16,
+    /// Signed base ordinate, also used in the scaled upper ordinate of the crossing fixture.
     origin_y: i16,
+    /// Controls the first rectangle width and the tetrahedron base width.
     width: u8,
+    /// Controls the first rectangle height and the tetrahedron base height.
     height: u8,
+    /// Maps to a strictly interior abscissa for the reentrant corner.
     notch_x: u8,
+    /// Maps to a strictly interior ordinate for the reentrant corner.
     notch_y: u8,
+    /// Selects a positive horizontal separation between the two cycles.
     gap: u8,
+    /// Controls the width of the right-hand rectangular cycle.
     second_width: u8,
+    /// Controls the right-hand rectangle height and the tetrahedron depth.
     second_height: u8,
+    /// Selects the crossing denominator from 1 to 256 and the spatial denominator from 2 to 257.
     tiny_den: u8,
 }
 
@@ -37,6 +55,13 @@ fuzz_target!(|input: RawInput| {
     exercise_exact_nd_complex(input);
 });
 
+/// Extract a result only after checking that the operation used certified predicates.
+fn certified<T>(outcome: TriangulationOutcome<T>) -> T {
+    assert_eq!(outcome.certainty, TriangulationCertainty::Certified);
+    outcome.value
+}
+
+/// Require four triangles and exactly one incident face on each edge of the six-vertex L.
 fn exercise_l_shape_earcut(input: RawInput) {
     let width = positive_i32(input.width, 3, 66);
     let height = positive_i32(input.height, 3, 66);
@@ -54,13 +79,24 @@ fn exercise_l_shape_earcut(input: RawInput) {
         p(x, y + notch_y),
     ];
 
-    let Ok(outcome) = hypertri::earcut(&APPROX, &vertices, &[]) else {
-        return;
-    };
-    let triangles = outcome.value;
-    assert_triangle_indices(&triangles, vertices.len());
+    let outcome = hypertri::earcut(&APPROX, &vertices, &[]).expect("simple L must triangulate");
+    let triangles = certified(outcome);
+    assert_triangle_indices(&triangles, vertices.len(), 4);
+    for start in 0..vertices.len() {
+        let end = (start + 1) % vertices.len();
+        assert_eq!(
+            triangles
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|face| face.contains(&start) && face.contains(&end))
+                .count(),
+            1
+        );
+    }
 }
 
+/// Check either the duplicate-site error for a collapsed rectangle or the exact diagonal intersection and its four protected segments.
 fn exercise_crossing_constraint_cdt(input: RawInput) {
     let width = positive_i32(input.width, 2, 66);
     let height = positive_i32(input.height, 2, 66);
@@ -76,20 +112,58 @@ fn exercise_crossing_constraint_cdt(input: RawInput) {
     ];
     let constraints = [Constraint::new(0, 1), Constraint::new(2, 3)];
 
-    let Ok(outcome) = hypertri::cdt::constrained_delaunay(&APPROX, &points, &constraints) else {
+    let result = hypertri::cdt::constrained_delaunay(&APPROX, &points, &constraints);
+    // The historical source scales the entire upper ordinate. It equals the base
+    // exactly when y * den == y + height, independently of any kernel predicate.
+    let top_numerator = i64::from(y + height);
+    let base_numerator = i64::from(y) * (i64::from(input.tiny_den) + 1);
+    if top_numerator == base_numerator {
+        assert_eq!(
+            result.unwrap_err(),
+            hypertri::Error::InvalidInput {
+                reason: "duplicate points are not supported"
+            }
+        );
         return;
-    };
-    let triangulation = outcome.value;
-    triangulation
-        .validate(&APPROX)
-        .expect("CDT topology must validate");
-    triangulation
-        .validate_unconstrained_edges_are_delaunay(&APPROX)
-        .expect("unprotected CDT edges must be locally Delaunay");
+    }
+    let outcome = result.expect("distinct rectangle diagonals must be split");
+    let triangulation = certified(outcome);
+    certified(
+        triangulation
+            .validate(&APPROX)
+            .expect("CDT topology must validate"),
+    );
+    certified(
+        triangulation
+            .validate_unconstrained_edges_are_delaunay(&APPROX)
+            .expect("unprotected CDT edges must be locally Delaunay"),
+    );
     assert_eq!(triangulation.constraints(), constraints);
-    assert!(triangulation.points().len() >= points.len());
+    assert_eq!(triangulation.points().len(), 5);
+    assert_eq!(triangulation.triangles().len(), 4);
+    let midpoint = &triangulation.points()[4];
+    for (coordinate, expected) in [
+        (&midpoint.x, q(i64::from(2 * x + width), 2)),
+        (&midpoint.y, q(base_numerator + top_numerator, 2 * den)),
+    ] {
+        assert!(matches!(
+            coordinate.certified_eq_until(&expected, -512),
+            hyperreal::CertifiedRealEquality::Equal { .. }
+        ));
+    }
+    assert_eq!(triangulation.constraint_edges().len(), 4);
+    for endpoint in 0..4 {
+        assert!(
+            triangulation
+                .constraint_edges()
+                .iter()
+                .any(|edge| (edge.from == endpoint && edge.to == 4)
+                    || (edge.to == endpoint && edge.from == 4))
+        );
+    }
 }
 
+/// Require both constrained triangulators to retain every edge of two disjoint rectangular cycles.
 fn exercise_separated_cycle_cdt(input: RawInput) {
     let first_width = positive_i32(input.width, 1, 40);
     let first_height = positive_i32(input.height, 1, 40);
@@ -121,16 +195,19 @@ fn exercise_separated_cycle_cdt(input: RawInput) {
         Constraint::new(7, 4),
     ];
 
-    let Ok(outcome) = hypertri::cdt::constrained_delaunay(&APPROX, &points, &constraints) else {
-        return;
-    };
-    let triangulation = outcome.value;
-    triangulation
-        .validate(&APPROX)
-        .expect("CDT topology must validate");
-    triangulation
-        .validate_unconstrained_edges_are_delaunay(&APPROX)
-        .expect("unprotected CDT edges must be locally Delaunay");
+    let outcome = hypertri::cdt::constrained_delaunay(&APPROX, &points, &constraints)
+        .expect("disjoint rectangular cycles must triangulate");
+    let triangulation = certified(outcome);
+    certified(
+        triangulation
+            .validate(&APPROX)
+            .expect("CDT topology must validate"),
+    );
+    certified(
+        triangulation
+            .validate_unconstrained_edges_are_delaunay(&APPROX)
+            .expect("unprotected CDT edges must be locally Delaunay"),
+    );
     for constraint in constraints {
         assert!(
             triangulation
@@ -142,10 +219,10 @@ fn exercise_separated_cycle_cdt(input: RawInput) {
         );
     }
 
-    let topology =
+    let topology = certified(
         hypertri::cdt::constrained_triangulation_convex_hull(&APPROX, &points, &constraints)
-            .expect("generated separated cycles must have exact constrained topology")
-            .value;
+            .expect("generated separated cycles must have exact constrained topology"),
+    );
     for constraint in constraints {
         assert!(
             topology
@@ -157,6 +234,7 @@ fn exercise_separated_cycle_cdt(input: RawInput) {
     }
 }
 
+/// Place a fifth site inside the tetrahedron or on its sloping face and check the resulting four or three cells.
 fn exercise_exact_nd_complex(input: RawInput) {
     let width = positive_i32(input.width, 2, 40);
     let height = positive_i32(input.height, 2, 40);
@@ -177,14 +255,18 @@ fn exercise_exact_nd_complex(input: RawInput) {
         ]),
     ];
 
-    let Ok(outcome) = hypertri::nd::delaunay_complex(&APPROX, &points) else {
-        return;
-    };
-    let complex = outcome.value;
-    complex
-        .validate(&APPROX)
-        .expect("exact ND Delaunay complex must validate");
+    let outcome = hypertri::nd::delaunay_complex(&APPROX, &points)
+        .expect("the four axis sites span a full-dimensional tetrahedron");
+    let complex = certified(outcome);
+    certified(
+        complex
+            .validate(&APPROX)
+            .expect("exact ND Delaunay complex must validate"),
+    );
+    assert_eq!(complex.dimension(), 3);
+    assert_eq!(complex.cells().len(), if den == 2 { 3 } else { 4 });
     for cell in complex.cells() {
+        assert!(cell.indices().contains(&4));
         assert_eq!(cell.indices().len(), complex.dimension() + 1);
         assert!(
             cell.indices()
@@ -194,40 +276,37 @@ fn exercise_exact_nd_complex(input: RawInput) {
     }
 }
 
-fn assert_triangle_indices(indices: &TriangleIndices, vertex_count: usize) {
-    assert_eq!(indices.len() % 3, 0);
-    for triangle in indices.as_chunks::<3>().0 {
-        assert!(triangle.iter().all(|&index| index < vertex_count));
-        assert_ne!(triangle[0], triangle[1]);
-        assert_ne!(triangle[1], triangle[2]);
-        assert_ne!(triangle[2], triangle[0]);
-    }
-}
-
+/// Map a byte into the half-open interval from min to min + span, for positive span.
 fn positive_i32(value: u8, min: i32, span: i32) -> i32 {
     min + i32::from(value) % span
 }
 
+/// Select an integer in the nonempty inclusive interval by modular reduction.
 fn bounded_i32(value: u8, min: i32, max_inclusive: i32) -> i32 {
     min + i32::from(value) % (max_inclusive - min + 1)
 }
 
+/// Embed integer coordinates as a planar site with exact components.
 fn p(x: i32, y: i32) -> ExactPoint {
     point(Real::from(x), Real::from(y))
 }
 
+/// Pair two constructed real coordinates into a planar site.
 fn point(x: Real, y: Real) -> ExactPoint {
     Point2::new(x, y)
 }
 
+/// Embed a rational coordinate. The fixture supplies a positive denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::from(Rational::fraction(numerator, denominator).expect("positive denominator"))
 }
 
+/// Embed a signed integer as an exact scalar for a spatial coordinate.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Copy the supplied coordinates into an owned spatial site.
 fn point_d(coordinates: &[Real]) -> hypertri::nd::PointD {
     hypertri::nd::PointD::new(coordinates.to_vec())
 }

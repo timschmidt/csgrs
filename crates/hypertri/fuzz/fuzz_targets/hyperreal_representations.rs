@@ -14,6 +14,11 @@ use hypertri::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Index checks shared with the representation fixtures and the topology fuzzer.
+#[path = "../../tests/support/triangle_indices.rs"]
+mod triangle_indices;
+use triangle_indices::assert_triangle_indices;
+
 /// Use the terminal-permitting policy for both construction and topology validation.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
@@ -182,17 +187,6 @@ fn rectangle(tx: &Real, ty: &Real, width: i64, height: i64) -> Vec<Point2> {
 /// Add integer coordinates to independent exact scalar translations.
 fn point(tx: &Real, ty: &Real, x: i64, y: i64) -> Point2 {
     Point2::new(tx + Real::from(x), ty + Real::from(y))
-}
-
-/// Check the flat triple count, source index bounds and three distinct indices per face.
-fn assert_triangle_indices(indices: &[usize], vertex_count: usize, expected_triangles: usize) {
-    assert_eq!(indices.len(), expected_triangles * 3);
-    for triangle in indices.as_chunks::<3>().0 {
-        assert!(triangle.iter().all(|&index| index < vertex_count));
-        assert_ne!(triangle[0], triangle[1]);
-        assert_ne!(triangle[1], triangle[2]);
-        assert_ne!(triangle[2], triangle[0]);
-    }
 }
 
 /// Rebuild and validate all 22 finite recipes in the same order as the timing and allocation fixtures.

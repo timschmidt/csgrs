@@ -39,7 +39,12 @@ web-sys = { version = "0.3.81", features = [
     "Window",
 ] }
 
-[dev-dependencies]
+# The browser has Web Crypto and runs property cases in-process.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
 proptest = "1"
 
 [patch.crates-io]

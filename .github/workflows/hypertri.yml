@@ -124,6 +124,9 @@ jobs:
       - name: Compile sanitizer fuzz targets
         run: cargo check --manifest-path fuzz/Cargo.toml --bins
 
+      - name: Replay exact topology regressions
+        run: cargo run --locked --manifest-path fuzz/Cargo.toml --bin topology_invariants -- fuzz/fixtures/topology_invariants/*.bin
+
       - name: Build docs with all features
         run: cargo doc --no-deps --all-features
 

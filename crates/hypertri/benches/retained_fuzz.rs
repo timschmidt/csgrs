@@ -10,17 +10,15 @@ use hypertri::{
 use std::hint::black_box;
 use std::time::Duration;
 
+/// Refresh the crate catalog after a timing invocation.
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
+/// Crate identity, command and environment controls for seed promotion.
+#[path = "support/retained_fuzz_config.rs"]
+mod retained_fuzz_config;
 use perf_atlas::retained_fuzz;
+use retained_fuzz_config::CONFIG;
 
-/// Report command, crate identity and environment controls for the promotion history.
-const CONFIG: retained_fuzz::Config = retained_fuzz::Config {
-    crate_title: "Hypertri",
-    command: "cargo bench --bench retained_fuzz",
-    skip_env: "HYPERTRI_SKIP_BENCHMARK_REPORTS",
-    case_count_env: "HYPERTRI_RETAINED_FUZZ_CASES",
-};
 /// Predicate policy used for every triangulation in this benchmark.
 const CONTEXT: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
@@ -106,7 +104,8 @@ fn topology_case(seed: u64) {
     }
 }
 
-/// Triangulate a rectangle translated by rational, π-based or radical coordinates.
+/// Apply ear cutting to rational translations, spatial Delaunay to π-based translations,
+/// or runtime polygon selection to radical translations. The seed couples the family and operation.
 fn representation_case(seed: u64) {
     let width = i64::try_from(mix(seed, 0) % 19).unwrap() + 3;
     let height = i64::try_from(mix(seed, 1) % 19).unwrap() + 3;

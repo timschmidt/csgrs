@@ -132,7 +132,9 @@ jobs:
 
       - name: Run strict demo Clippy
         working-directory: crates/hypercurve/examples/hypercurve_ui
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --target wasm32-unknown-unknown -- -D warnings
 
       - name: Build release WASM demo
         working-directory: crates/hypercurve/examples/hypercurve_ui

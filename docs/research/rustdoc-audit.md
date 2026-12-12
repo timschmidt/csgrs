@@ -53150,6 +53150,86 @@ application itself built in release mode. Workspace and demo formatting,
 18 audit-tool tests and the strict workflow audit passed. The inventory lists
 1,103 tracked Rust paths without an explicit ledger reference.
 
+## Browser property-test dependencies and Hypertri topology fixtures
+
+On `1f9e5a6d9`, Hypercurve's browser all-target Clippy failed in
+`wait-timeout`, a proptest fork dependency without a browser implementation.
+Reviewed `crates/hypercurve/examples/hypercurve_ui/Cargo.toml`, its
+`crates/hypercurve/examples/hypercurve_ui/Cargo.lock` and the three proptest
+declarations in `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`.
+For wasm32-unknown-unknown, property tests run in-process and the test
+dependency on getrandom 0.3 enables Web Crypto. The browser application's
+normal and build graph has no path to that getrandom version. Other targets
+retain the previous proptest defaults. The macro declarations still specify
+512 cases and a 128-iteration shrink limit.
+`.github/workflows/hypercurve.yml` now checks the browser test configuration
+with Clippy. Native and browser all-target Clippy passed, as did two native
+contour-splitting regressions. Cargo linked the browser unit-test binary.
+These checks establish browser test compilation and linkage. No browser
+property-test executions are counted here.
+
+Reviewed `crates/hypertri/fuzz/fuzz_targets/topology_invariants.rs` from its
+12-byte Arbitrary decoder through all four public geometry calls and their
+validators. On the starting revision each construction error bypassed its
+checks, and the flat-index assertion accepted an empty triangulation of a
+six-vertex simple polygon. A negative test invoking the original assertion
+with an empty buffer reproduced the latter gap. P6 and P19 require explicit
+failure and qualification. Small valid rational inputs now require certified
+construction and validation. Ear cutting must produce four triangles and one
+incident face on each boundary edge. For the disjoint cycles the harness
+checks every authored edge in both constrained results. For a tetrahedron the
+fifth site's barycentric coordinates give three incident cells on the face
+and four in the interior.
+
+The original generator deliberately remains readable with its original layout.
+The two diagonal endpoints on the scaled row have ordinate
+`(y + height) / denominator`. This can equal the base or lie below it.
+Equality requires duplicate-site rejection. Otherwise the output must contain
+the exact independently computed midpoint, four triangles, and all four
+protected segments through the inserted site. The retained 12-byte inputs
+are `crates/hypertri/fuzz/fixtures/topology_invariants/collapsed.bin`,
+`crates/hypertri/fuzz/fixtures/topology_invariants/inverted.bin` and
+`crates/hypertri/fuzz/fixtures/topology_invariants/boundary.bin`.
+`.github/workflows/hypertri.yml` runs all three through the real libFuzzer
+entry point. All three and 256 additional fixed records, one per denominator
+byte, passed. This is deterministic replay, with no sanitizer or
+coverage-guided campaign claimed.
+
+`crates/hypertri/tests/support/triangle_indices.rs` now owns the face-count,
+index-range and distinctness checks used by both fuzz targets and
+`crates/hypertri/tests/real_representations.rs`. The other target is
+`crates/hypertri/fuzz/fuzz_targets/hyperreal_representations.rs`. It passed
+a fixed-input replay. The representation suites passed eight tests with
+all algorithms and runtime selection and two with no default features.
+Private HTML built for both fuzz binaries. Rustdoc JSON recorded 27 of 33
+named items with prose for the topology target. The other six are derived
+Arbitrary, Clone and Debug members. The libFuzzer dispatch macro and its
+minimum input-length check were reviewed in source.
+
+Reviewed `crates/hypertri/benches/retained_fuzz.rs`, its report callback
+`crates/hypertri/benches/support/benchmark_report.rs` and the publication
+settings in `crates/hypertri/benches/support/retained_fuzz_config.rs`.
+The deterministic seed chooses one operation and the timing includes
+returned errors. The symbolic translation family and operation are coupled
+by the seed. The benchmark neither replays libFuzzer input bytes nor stores
+a per-operation success or certainty receipt. The command printed in
+`crates/hypertri/slow_performers.txt` and
+`crates/hypertri/promoted_slow_offenders.txt` failed Cargo target selection
+on the starting revision. The generator and both headers now include the
+required features. `crates/hypertri/tests/readme.rs` compares the command
+and both reports with the registered target. All three guide tests passed.
+The advertised command selected and ran the harness in listing mode.
+The existing timing rows were preserved. No timing refresh was performed.
+`crates/hypertri/fuzz/README.md` documents both deterministic inputs.
+
+Private benchmark HTML and JSON built with warnings denied using the externs
+from Cargo's successful benchmark compilation. Bare benchmark Rustdoc on
+this toolchain omitted the dev dependencies and same-package library. All
+21 emitted named benchmark items had documentation. Focused Clippy,
+workspace and standalone formatting, both audit-tool suites and the strict
+workflow audit passed. The scope inventory lists 1,101 tracked Rust files
+without an explicit audit-ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
