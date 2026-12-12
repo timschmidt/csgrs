@@ -108,11 +108,15 @@ pub struct ApproxBounds {
 /// Borrowed exact extrema whose coordinates may share another geometry owner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ApproxBoundsRef<'a> {
+    /// Lower endpoint of each coordinate interval in x, y, z order.
     pub(crate) min: [&'a Real; 3],
+    /// Upper endpoint of each coordinate interval in x, y, z order.
     pub(crate) max: [&'a Real; 3],
 }
 
 impl ApproxBoundsRef<'_> {
+    /// Clone the six selected scalar endpoints into two points without recomputing
+    /// extrema.
     pub(crate) fn to_owned(self) -> ApproxBounds {
         ApproxBounds::new(
             Point3::new(
@@ -129,17 +133,25 @@ impl ApproxBoundsRef<'_> {
     }
 }
 
+/// Sparse query index reserved for a source position unused by all input triangles.
 const NO_RETAINED_SOURCE_PREDICATE_QUERY: u32 = u32::MAX;
 
 #[derive(Debug)]
+/// Lookup from immutable mesh position IDs to prepared rational plane-filter queries.
 enum RetainedSourcePredicateQueries {
     /// Every source position is referenced, so its source index is the query
     /// index and no indirection table is needed.
-    Dense(Box<[RationalLinearForm4Query]>),
+    Dense(
+        /// One prepared query per source position, in source order.
+        Box<[RationalLinearForm4Query]>,
+    ),
     /// Unused source positions retain no query. The compact index preserves
     /// direct source-ID lookup without storing a 32-byte query for each one.
     Indexed {
+        /// One compact query index per source position, with a sentinel for unused
+        /// positions.
         indices: Box<[u32]>,
+        /// Prepared queries in increasing order of the referenced source position IDs.
         queries: Box<[RationalLinearForm4Query]>,
     },
 }
@@ -150,12 +162,17 @@ enum RetainedSourcePredicateQueries {
 /// The sized wrapper keeps the `Arc` stored in each indexed face thin while
 /// the inner slice remains the canonical native or copied borrowed owner.
 pub(crate) struct RetainedSourcePositions {
+    /// Canonical position rows also used when a predicate needs the full exact
+    /// expression.
     positions: Arc<[Point3]>,
+    /// Optional fast filter for all referenced rows. A missing schedule uses ordinary
+    /// predicates.
     predicate_queries: Option<RetainedSourcePredicateQueries>,
 }
 
 impl RetainedSourcePositions {
     #[cfg(test)]
+    /// Share positions without preparing a rational query schedule in this test fixture.
     pub(crate) fn shared(positions: Arc<[Point3]>) -> Arc<Self> {
         Arc::new(Self {
             positions,
@@ -233,14 +250,19 @@ impl RetainedSourcePositions {
         }))
     }
 
+    /// Borrow the exact position for a source ID, returning None beyond the shared
+    /// arena.
     pub(crate) fn get(&self, index: usize) -> Option<&Point3> {
         self.positions.get(index)
     }
 
+    /// Count all stored source positions, including rows unused by faces.
     pub(crate) fn len(&self) -> usize {
         self.positions.len()
     }
 
+    /// Look up the prepared filter for this source ID, if both the schedule and row
+    /// exist.
     fn predicate_query(&self, index: usize) -> Option<&RationalLinearForm4Query> {
         match self.predicate_queries.as_ref()? {
             RetainedSourcePredicateQueries::Dense(queries) => queries.get(index),
@@ -254,6 +276,7 @@ impl RetainedSourcePositions {
     }
 
     #[cfg(test)]
+    /// Expose the shared position owner so tests can check allocation identity.
     pub(crate) fn owner(&self) -> &Arc<[Point3]> {
         &self.positions
     }
@@ -265,10 +288,14 @@ impl RetainedSourcePositions {
 /// every coefficient to survive a lossless binary round trip.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CompactSourcePolygon<T> {
+    /// Support coefficients followed by three cyclic edge-plane coefficient rows, each
+    /// in (a,b,c,d) order.
     pub(crate) planes: [[T; 4]; 4],
 }
 
 impl CompactSourcePolygon<f64> {
+    /// Encode all sixteen coefficients only if each admits an exact finite dyadic
+    /// binary64 value.
     pub(crate) fn from_planes(planes: [&Plane; 4]) -> Option<Self> {
         let [support, first, second, third] = planes.map(exact_dyadic_plane_coefficients);
         Some(Self {
@@ -278,6 +305,8 @@ impl CompactSourcePolygon<f64> {
 }
 
 impl CompactSourcePolygon<f32> {
+    /// Narrow the entire triangle row only when promotion recovers every original
+    /// coefficient.
     fn from_binary64(wide: CompactSourcePolygon<f64>) -> Option<Self> {
         let [support, first, second, third] = wide.planes.map(|plane| {
             let [a, b, c, d] = plane.map(exact_binary32);
@@ -290,12 +319,23 @@ impl CompactSourcePolygon<f32> {
 }
 
 #[derive(Debug)]
+/// Uniform lossless coefficient width selected for an entire source mesh.
 pub(crate) enum CompactSourcePolygons {
-    Binary32(Box<[CompactSourcePolygon<f32>]>),
-    Binary64(Box<[CompactSourcePolygon<f64>]>),
+    /// Every row fits the narrower binary format exactly.
+    Binary32(
+        /// Narrow dyadic plane rows in source face order.
+        Box<[CompactSourcePolygon<f32>]>,
+    ),
+    /// At least one coefficient required retaining the wider input rows.
+    Binary64(
+        /// Wide dyadic plane rows in source face order.
+        Box<[CompactSourcePolygon<f64>]>,
+    ),
 }
 
 impl CompactSourcePolygons {
+    /// Attempt lossless narrowing of every input row together. One mismatch preserves
+    /// the original binary64 table.
     pub(crate) fn from_binary64_rows(rows: Vec<CompactSourcePolygon<f64>>) -> Self {
         let binary32 = rows
             .iter()
@@ -308,6 +348,7 @@ impl CompactSourcePolygons {
         }
     }
 
+    /// Count source triangle rows independently of their coefficient width.
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Binary32(polygons) => polygons.len(),
@@ -315,6 +356,8 @@ impl CompactSourcePolygons {
         }
     }
 
+    /// Reconstruct the indexed plane as exact dyadic scalars. Requires a valid face and
+    /// a slot in 0..4.
     fn plane(&self, face: usize, plane: usize) -> Plane {
         let coefficients = match self {
             Self::Binary32(polygons) => polygons[face].planes[plane].map(f64::from),
@@ -324,11 +367,14 @@ impl CompactSourcePolygons {
     }
 }
 
+/// For a finite admitted coefficient, require equality after a binary32 round trip.
 fn exact_binary32(value: f64) -> Option<f32> {
     let narrowed = value as f32;
     (f64::from(narrowed) == value).then_some(narrowed)
 }
 
+/// Read the oriented normal and offset only when all four values fit exact dyadic
+/// binary64 storage.
 pub(crate) fn exact_dyadic_plane_coefficients(plane: &Plane) -> Option<[f64; 4]> {
     let [a, b, c, d] = [
         &plane.normal.x,
@@ -340,6 +386,7 @@ pub(crate) fn exact_dyadic_plane_coefficients(plane: &Plane) -> Option<[f64; 4]>
     Some([a?, b?, c?, d?])
 }
 
+/// Promote four previously admitted finite binary coefficients into an exact plane.
 fn plane_from_exact_dyadic_coefficients([a, b, c, d]: [f64; 4]) -> Plane {
     Plane::from_coefficients(
         Real::try_from(a).expect("retained exact-dyadic coefficient is finite"),
@@ -350,25 +397,39 @@ fn plane_from_exact_dyadic_coefficients([a, b, c, d]: [f64; 4]) -> Plane {
 }
 
 #[derive(Debug)]
+/// Per-face lazy storage shared by all consumers of the same retained source triangle.
 struct SourceTrianglePlaneCache {
+    /// Oriented support, initialized from a supplied plane or the original triangle
+    /// positions.
     support: OnceLock<Box<Plane>>,
+    /// The three cyclic edge planes, initialized together on first demand.
     edges: OnceLock<Box<[Plane; 3]>>,
 }
 
 #[derive(Debug)]
+/// Eager exact planes reconstructed from a lossless primitive source row.
 struct SourceTrianglePlanes {
+    /// The plane through the face, oriented with its winding.
     support: Plane,
+    /// The bounding plane at each edge in source vertex order.
     edges: [Plane; 3],
 }
 
 #[derive(Debug)]
+/// Schedule for obtaining exact planes by source face index.
 enum SourcePlaneStorage {
     /// Lossless primitive rows are cheap to reconstruct and serve dense exact
     /// consumers without an atomic lazy-cache probe on every plane access.
-    Eager(Box<[SourceTrianglePlanes]>),
+    Eager(
+        /// One initialized support and edge cycle per source face.
+        Box<[SourceTrianglePlanes]>,
+    ),
     /// General `Real` planes retain source expressions and are materialized
     /// only for faces reached by the conservative candidate schedule.
-    Lazy(Box<[SourceTrianglePlaneCache]>),
+    Lazy(
+        /// Independent initialization slots for each source face.
+        Box<[SourceTrianglePlaneCache]>,
+    ),
 }
 
 /// One operation-local plane owner shared by every face of a source mesh.
@@ -380,7 +441,9 @@ enum SourcePlaneStorage {
 /// their dense fast path.
 #[derive(Debug)]
 pub(crate) struct RetainedSourcePlanes {
+    /// Plane rows or lazy slots indexed by the immutable source face ID.
     storage: SourcePlaneStorage,
+    /// Select positive coefficient normalization when constructing lazy edge planes.
     normalize_wide_dyadic: bool,
     /// Per face and cyclic edge, the face across that edge whose retained
     /// support is a distinct plane, or [`NO_CREASE`].
@@ -491,6 +554,7 @@ impl RetainedSourcePlanes {
         }
     }
 
+    /// Count the source faces with allocated plane rows or lazy slots.
     fn len(&self) -> usize {
         match &self.storage {
             SourcePlaneStorage::Eager(planes) => planes.len(),
@@ -498,11 +562,15 @@ impl RetainedSourcePlanes {
         }
     }
 
+    /// Identify eagerly reconstructed planes originating from exactly encoded primitive
+    /// rows.
     fn has_lossless_primitive_storage(&self) -> bool {
         matches!(&self.storage, SourcePlaneStorage::Eager(_))
     }
 
     #[inline]
+    /// Return the support of a valid source face. Read the supplied vertices only on a
+    /// lazy miss.
     fn support<'point>(&self, face: usize, points: impl FnOnce() -> [&'point Point3; 3]) -> &Plane {
         match &self.storage {
             SourcePlaneStorage::Eager(planes) => &planes[face].support,
@@ -520,6 +588,8 @@ impl RetainedSourcePlanes {
     }
 
     #[inline]
+    /// Return three cyclic edge planes. A lazy miss obtains the vertices and reuses the
+    /// face support.
     fn edges<'point>(&self, face: usize, points: impl FnOnce() -> [&'point Point3; 3]) -> &[Plane] {
         match &self.storage {
             SourcePlaneStorage::Eager(planes) => &planes[face].edges,
@@ -543,6 +613,8 @@ impl RetainedSourcePlanes {
     }
 
     #[cfg(test)]
+    /// Count initialized support and edge rows independently and identify eager storage
+    /// for tests.
     fn materialization_counts(&self) -> (bool, usize, usize) {
         match &self.storage {
             SourcePlaneStorage::Eager(planes) => (true, planes.len(), planes.len()),
@@ -561,6 +633,8 @@ impl RetainedSourcePlanes {
     }
 
     #[cfg(debug_assertions)]
+    /// Check whether a valid face already has both support and edge rows without
+    /// initializing them.
     fn face_is_materialized(&self, face: usize) -> bool {
         match &self.storage {
             SourcePlaneStorage::Eager(planes) => face < planes.len(),
@@ -735,21 +809,36 @@ impl RetainedVertexCycle {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// Vertex and edge identities retained together in boundary traversal order.
 pub(crate) enum RetainedIdentityCycles {
+    /// Generate the three vertex and undirected edge identities from compact source
+    /// indices.
     SourceTriangle {
+        /// Operand ID in the construction that assigned these source indices.
         mesh: u32,
+        /// Position IDs in triangle traversal order.
         vertices: [u32; 3],
     },
+    /// Explicit identity rows for a boundary whose vertices or edges have individual
+    /// construction records.
     Owned {
+        /// Identity of each vertex in boundary order.
         vertices: Arc<[ConstructionVertexIdentity]>,
+        /// Identity of the outgoing edge at each vertex.
         edges: Arc<[ConstructionEdgeIdentity]>,
     },
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct KnownVertexIdentityCycle<'a>(&'a RetainedIdentityCycles);
+/// Borrow the vertex identities of a compact source triangle or an explicit boundary
+/// cycle.
+pub(crate) struct KnownVertexIdentityCycle<'a>(
+    /// Shared vertex and edge identity owner.
+    &'a RetainedIdentityCycles,
+);
 
 impl<'a> KnownVertexIdentityCycle<'a> {
+    /// Count the three source vertices or the stored explicit identity rows.
     pub(crate) fn len(self) -> usize {
         match self.0 {
             RetainedIdentityCycles::SourceTriangle { .. } => 3,
@@ -757,6 +846,8 @@ impl<'a> KnownVertexIdentityCycle<'a> {
         }
     }
 
+    /// Construct or clone the identity at this boundary index. An out-of-cycle lookup
+    /// returns None.
     pub(crate) fn get(self, index: usize) -> Option<ConstructionVertexIdentity> {
         match self.0 {
             RetainedIdentityCycles::SourceTriangle { mesh, vertices } => {
@@ -769,6 +860,8 @@ impl<'a> KnownVertexIdentityCycle<'a> {
         }
     }
 
+    /// Traverse the vertex identities once from the current first row without allocating
+    /// an expanded table.
     pub(crate) fn iter(self) -> KnownVertexIdentityIter<'a> {
         KnownVertexIdentityIter {
             cycle: self,
@@ -777,24 +870,31 @@ impl<'a> KnownVertexIdentityCycle<'a> {
     }
 }
 
+/// Double-ended traversal that materializes one vertex identity per consumed row.
 pub(crate) struct KnownVertexIdentityIter<'a> {
+    /// Borrowed identity representation used to resolve each index.
     cycle: KnownVertexIdentityCycle<'a>,
+    /// Half-open range of unconsumed vertex indices.
     indices: std::ops::Range<usize>,
 }
 
 impl Iterator for KnownVertexIdentityIter<'_> {
+    /// Owned identity of the selected boundary vertex.
     type Item = ConstructionVertexIdentity;
 
+    /// Consume the next vertex from the front of the remaining range.
     fn next(&mut self) -> Option<Self::Item> {
         self.cycle.get(self.indices.next()?)
     }
 
+    /// Both bounds equal the remaining number of vertex identities.
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.indices.size_hint()
     }
 }
 
 impl DoubleEndedIterator for KnownVertexIdentityIter<'_> {
+    /// Consume the last remaining vertex in reverse traversal.
     fn next_back(&mut self) -> Option<Self::Item> {
         self.cycle.get(self.indices.next_back()?)
     }
@@ -803,18 +903,26 @@ impl DoubleEndedIterator for KnownVertexIdentityIter<'_> {
 impl ExactSizeIterator for KnownVertexIdentityIter<'_> {}
 
 impl<'a> IntoIterator for KnownVertexIdentityCycle<'a> {
+    /// Owned source or constructed vertex identity yielded by this cycle.
     type Item = ConstructionVertexIdentity;
+    /// Iterator borrowing the source identity storage.
     type IntoIter = KnownVertexIdentityIter<'a>;
 
+    /// Start a traversal over the whole cycle in stored vertex order.
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct KnownEdgeIdentityCycle<'a>(&'a RetainedIdentityCycles);
+/// Borrow the outgoing edge identities associated with a retained boundary.
+pub(crate) struct KnownEdgeIdentityCycle<'a>(
+    /// Shared vertex and edge identity owner.
+    &'a RetainedIdentityCycles,
+);
 
 impl<'a> KnownEdgeIdentityCycle<'a> {
+    /// Count the three source edges or the explicit outgoing edge records.
     pub(crate) fn len(self) -> usize {
         match self.0 {
             RetainedIdentityCycles::SourceTriangle { .. } => 3,
@@ -822,6 +930,8 @@ impl<'a> KnownEdgeIdentityCycle<'a> {
         }
     }
 
+    /// Resolve a compact triangle edge from its sorted endpoint IDs, or clone the
+    /// explicit edge at this index.
     pub(crate) fn get(self, index: usize) -> Option<ConstructionEdgeIdentity> {
         match self.0 {
             RetainedIdentityCycles::SourceTriangle { mesh, vertices } => {
@@ -839,6 +949,8 @@ impl<'a> KnownEdgeIdentityCycle<'a> {
         }
     }
 
+    /// Traverse outgoing edge identities in boundary order without expanding a source
+    /// triangle descriptor.
     pub(crate) fn iter(self) -> KnownEdgeIdentityIter<'a> {
         KnownEdgeIdentityIter {
             cycle: self,
@@ -847,24 +959,31 @@ impl<'a> KnownEdgeIdentityCycle<'a> {
     }
 }
 
+/// Double-ended traversal of the remaining outgoing edge identities.
 pub(crate) struct KnownEdgeIdentityIter<'a> {
+    /// Borrowed source or explicit boundary used to resolve edge IDs.
     cycle: KnownEdgeIdentityCycle<'a>,
+    /// Half-open range of unconsumed outgoing edge indices.
     indices: std::ops::Range<usize>,
 }
 
 impl Iterator for KnownEdgeIdentityIter<'_> {
+    /// Owned identity of the selected boundary edge.
     type Item = ConstructionEdgeIdentity;
 
+    /// Consume the outgoing edge at the front of the remaining range.
     fn next(&mut self) -> Option<Self::Item> {
         self.cycle.get(self.indices.next()?)
     }
 
+    /// Both bounds equal the remaining number of outgoing edges.
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.indices.size_hint()
     }
 }
 
 impl DoubleEndedIterator for KnownEdgeIdentityIter<'_> {
+    /// Consume the edge at the back of the remaining range.
     fn next_back(&mut self) -> Option<Self::Item> {
         self.cycle.get(self.indices.next_back()?)
     }
@@ -873,25 +992,32 @@ impl DoubleEndedIterator for KnownEdgeIdentityIter<'_> {
 impl ExactSizeIterator for KnownEdgeIdentityIter<'_> {}
 
 impl<'a> IntoIterator for KnownEdgeIdentityCycle<'a> {
+    /// Owned source or constructed edge identity yielded by the cycle.
     type Item = ConstructionEdgeIdentity;
+    /// Iterator borrowing the edge identity representation.
     type IntoIter = KnownEdgeIdentityIter<'a>;
 
+    /// Begin with the outgoing edge at index zero and traverse the full cycle.
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
 impl PartialEq for KnownEdgeIdentityCycle<'_> {
+    /// Compare lengths and corresponding identities in stored order, including the
+    /// choice of first edge.
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
 
 impl RetainedIdentityCycles {
+    /// Borrow the vertex projection of the paired boundary identity records.
     fn vertices(&self) -> KnownVertexIdentityCycle<'_> {
         KnownVertexIdentityCycle(self)
     }
 
+    /// Borrow the edge projection of the paired boundary identity records.
     fn edges(&self) -> KnownEdgeIdentityCycle<'_> {
         KnownEdgeIdentityCycle(self)
     }
@@ -1007,6 +1133,8 @@ impl PolygonPlanes {
 /// Plane-bounded convex polygon.
 #[derive(Clone, Debug)]
 pub struct ConvexPolygon {
+    /// Oriented support and edge cycle, with an optional selected corner or a shared
+    /// source face.
     planes: PolygonPlanes,
     /// Source mesh index.
     pub mesh_index: isize,
@@ -1023,10 +1151,13 @@ pub struct ConvexPolygon {
     /// Arrangement-derived polygons clear this cache when their edge cycle
     /// changes.
     pub(crate) known_vertices: Option<RetainedVertexCycle>,
+    /// Construction identities for boundary incidence reuse when available.
     pub(crate) known_identities: Option<RetainedIdentityCycles>,
 }
 
 impl PartialEq for ConvexPolygon {
+    /// Compare the plane cycle, selected corner, labels, winding and effective bounds in
+    /// stored order.
     fn eq(&self, other: &Self) -> bool {
         self.support_plane() == other.support_plane()
             && self.edge_planes() == other.edge_planes()
@@ -1075,6 +1206,8 @@ impl ConvexPolygon {
         }
     }
 
+    /// Identify retained source faces whose plane rows came from exact primitive
+    /// coefficients.
     pub(crate) fn support_plane_has_lossless_primitive_storage(&self) -> bool {
         match &self.planes {
             PolygonPlanes::SourceTriangle { owner, .. } => owner.has_lossless_primitive_storage(),
@@ -1097,12 +1230,16 @@ impl ConvexPolygon {
         }
     }
 
+    /// Borrow the first three retained vertices for source-plane construction, if
+    /// available.
     fn retained_source_triangle_points(&self) -> Option<[&Point3; 3]> {
         let vertices = self.known_vertices.as_ref()?;
         Some([vertices.get(0)?, vertices.get(1)?, vertices.get(2)?])
     }
 
     #[cfg(test)]
+    /// Expose plane initialization counts for shared source faces without forcing
+    /// construction.
     pub(crate) fn source_plane_materialization_counts(&self) -> Option<(bool, usize, usize)> {
         match &self.planes {
             PolygonPlanes::SourceTriangle { owner, .. } => Some(owner.materialization_counts()),
@@ -1210,18 +1347,23 @@ impl ConvexPolygon {
             .map_or_else(|| self.edge_planes().len(), RetainedVertexCycle::len)
     }
 
+    /// Check direct equality with a retained position without materializing plane
+    /// intersections.
     pub(crate) fn has_retained_vertex(&self, point: &Point3) -> bool {
         self.known_vertices
             .as_ref()
             .is_some_and(|vertices| vertices.iter().any(|vertex| vertex == point))
     }
 
+    /// Borrow vertex construction identities when the boundary carries them.
     pub(crate) fn known_vertex_identities(&self) -> Option<KnownVertexIdentityCycle<'_>> {
         self.known_identities
             .as_ref()
             .map(RetainedIdentityCycles::vertices)
     }
 
+    /// Return compact source mesh and position IDs only for a source-triangle
+    /// descriptor.
     pub(crate) fn known_source_triangle_identity(&self) -> Option<(u32, [u32; 3])> {
         match self.known_identities.as_ref()? {
             RetainedIdentityCycles::SourceTriangle { mesh, vertices } => Some((*mesh, *vertices)),
@@ -1248,6 +1390,7 @@ impl ConvexPolygon {
         positions.predicate_query(source)
     }
 
+    /// Borrow outgoing edge construction identities when the boundary carries them.
     pub(crate) fn known_edge_identities(&self) -> Option<KnownEdgeIdentityCycle<'_>> {
         self.known_identities
             .as_ref()
@@ -1292,6 +1435,8 @@ impl ConvexPolygon {
     /// Return the exact selected endpoint of edge `i` or reconstruct it from
     /// the incident planes under the caller’s policy. An index outside the
     /// cycle returns [`HypermeshError::VertexIndexOutOfBounds`].
+    /// Plane reconstruction requires a finite homogeneous representative.
+    /// A zero tuple from dependent planes cannot select a unique point.
     pub fn vertex_point(
         &self,
         context: &MeshContext,
@@ -1410,6 +1555,8 @@ impl ConvexPolygon {
         result
     }
 
+    /// Retain compact source mesh and vertex indices for triangle identity tests.
+    /// An out-of-range index leaves the current identities intact.
     #[inline]
     #[cfg(test)]
     pub(crate) fn set_source_triangle_edge_identities(
@@ -1430,9 +1577,10 @@ impl ConvexPolygon {
 
     /// Test membership in the closed polygon for a finite homogeneous point.
     /// Positive and negative nonzero scales represent the same affine query.
-    /// An empty boundary contains no points. A weight classified as zero
-    /// returns [`HypermeshError::PointAtInfinity`], including for the all-zero
-    /// tuple. Required undecided signs return a predicate error.
+    /// An empty boundary contains no finite points. A certified zero weight with a
+    /// nonzero direction returns [`HypermeshError::PointAtInfinity`]. The all-zero
+    /// tuple returns [`HypermeshError::InvalidHomogeneousPoint`]. An unresolved
+    /// direction at zero weight, or a terminal zero weight, returns a predicate error.
     pub fn contains_point(
         &self,
         context: &MeshContext,
@@ -1467,7 +1615,10 @@ impl ConvexPolygon {
             None => crate::predicate::classify_real(&decisions, &point.w)?,
         };
         if weight == Classification::On {
-            return Err(HypermeshError::PointAtInfinity);
+            return Err(crate::geometry::zero_weight_error(
+                point,
+                decisions.certainty(),
+            ));
         }
         if self.vertex_count() == 0
             || classify_projective_point_decision(&decisions, point, self.support_plane())?
@@ -1810,6 +1961,8 @@ fn oriented_edge_plane(
     Plane::from_normal_and_point(normal, a, normalize_wide_dyadic)
 }
 
+/// Select plane normalization for exact dyadic displacements whose nonzero numerator
+/// magnitudes share a divisor wider than a machine word.
 pub(crate) fn points_require_wide_dyadic_plane_normalization<'a>(
     points: impl IntoIterator<Item = &'a Point3>,
 ) -> bool {
@@ -1904,15 +2057,18 @@ fn bounds_indices(decisions: &DecisionContext, points: &[&Point3]) -> HypermeshR
     Ok(result)
 }
 
+/// Source-plane admission, identity replay and orientation controls for retained polygons.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::approximate_convex_triangle;
+    /// Embed three fixture integers as exact affine coordinates.
     fn point(x: i64, y: i64, z: i64) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
     #[test]
+    /// Check record widths and reconstruct all three vertex and undirected edge identities.
     fn source_triangle_identities_expand_from_compact_descriptor() {
         let mut polygon =
             approximate_convex_triangle(&point(0, 0, 0), &point(1, 0, 0), &point(0, 1, 0), 3, 7);
@@ -1952,6 +2108,7 @@ mod tests {
     }
 
     #[test]
+    /// Check dense and sparse lookup, missing scalar filters and a mismatched usage schedule.
     fn retained_source_predicate_queries_follow_referenced_vertex_ids() {
         let positions: Arc<[Point3]> = Arc::from([point(0, 0, 0), point(1, 0, 0), point(0, 1, 0)]);
         let dense = RetainedSourcePositions::shared_with_predicate_queries(
@@ -2003,6 +2160,7 @@ mod tests {
     }
 
     #[test]
+    /// Test interior membership after reversal and recover the original quad on double reversal.
     fn inverted_polygon_preserves_interior_edge_halfspaces() {
         let context = crate::test_support::APPROXIMATE_CONTEXT;
         let polygon = convex_quad(
@@ -2030,6 +2188,7 @@ mod tests {
     }
 
     #[test]
+    /// Check the negative opposite-vertex sign and the constructed edge plane under both policies.
     fn source_edge_orientation_is_fixed_by_the_valid_triangle_identity() {
         let points = [point(-3, 2, 5), point(7, -1, 4), point(2, 9, -6)];
         for policy in [
@@ -2069,6 +2228,7 @@ mod tests {
     }
 
     #[test]
+    /// Reject a compact row count mismatch and an absent source-face cache slot.
     fn retained_source_planes_reject_misaligned_compact_rows() {
         let positions = RetainedSourcePositions::shared(Arc::from([
             point(0, 0, 0),
@@ -2112,6 +2272,7 @@ mod tests {
     }
 
     #[test]
+    /// Check crease row shape, partner validity and canonical ordering of the two support planes.
     fn retained_crease_rows_need_supports_and_name_present_faces() {
         let support = |face: usize| {
             Plane::axis_aligned(
@@ -2157,6 +2318,7 @@ mod tests {
     }
 
     #[test]
+    /// Require the exact normalized plane coefficients for a triangle scaled by 1 + 2^-2048.
     fn wide_dyadic_triangle_uses_primitive_support_and_edge_planes() {
         let denominator = Rational::new(2)
             .powi(2048_i64.into())
@@ -2202,6 +2364,7 @@ mod tests {
     }
 
     #[test]
+    /// Check that a translated common numerator factor enables normalization and fine resolution alone does not.
     fn wide_plane_schedule_requires_affine_numerator_content() {
         let denominator = Rational::new(2)
             .powi(2048_i64.into())
@@ -2241,6 +2404,7 @@ mod tests {
 
     #[cfg(target_pointer_width = "64")]
     #[test]
+    /// Reject an unrepresentable position ID before installing identities on a polygon.
     fn compact_source_triangle_identity_overflow_is_rejected_before_mutation() {
         let mut polygon = ConvexPolygon::empty();
         assert!(

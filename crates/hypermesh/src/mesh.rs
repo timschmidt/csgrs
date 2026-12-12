@@ -176,6 +176,8 @@ impl TriangleMesh {
         Self::from_shared_construction(positions.into(), triangles, evidence)
     }
 
+    /// Share the existing position arena across triangle rows with untracked
+    /// source history. Construction defers index and surface validation.
     pub(crate) fn from_shared_positions(
         positions: Arc<[Point3]>,
         triangles: Vec<Triangle>,
@@ -183,6 +185,8 @@ impl TriangleMesh {
         Self::from_shared_construction(positions, triangles, ConstructionEvidence::UNTRACKED)
     }
 
+    /// Attach the supplied provenance to indexed geometry backed by an existing
+    /// position arena. Derived bounds, planes and closure facts start uncomputed.
     pub(crate) fn from_shared_construction(
         positions: Arc<[Point3]>,
         triangles: Vec<Triangle>,
@@ -214,6 +218,8 @@ impl TriangleMesh {
         )
     }
 
+    /// Bind fresh fact storage to the two immutable buffers. Arrangement callers
+    /// may supply the embedded-complex receipt and matching plane classes.
     fn from_shared_parts(
         positions: Arc<[Point3]>,
         triangles: Vec<Triangle>,
@@ -344,6 +350,8 @@ impl TriangleMesh {
         Ok((self.positions.len(), adjacency_entries))
     }
 
+    /// Build one sorted row of distinct neighbors per position from valid triangle
+    /// indices. Edges enter both endpoint rows and self-edges are skipped.
     fn build_adjacency(&self) -> Vec<Vec<usize>> {
         let mut adjacency = vec![BTreeSet::new(); self.positions.len()];
         for triangle in self.triangles.iter() {
@@ -361,6 +369,8 @@ impl TriangleMesh {
             .collect()
     }
 
+    /// Report the first position index outside the current arena in triangle
+    /// traversal order. An empty triangle list needs no position rows.
     fn validate_triangle_indices(&self) -> HypermeshResult<()> {
         for triangle in self.triangles.iter() {
             if let Some(index) = triangle
@@ -466,6 +476,9 @@ impl TriangleMesh {
         Ok(decisions.finish(unique))
     }
 
+    /// Canonicalize positions under the active policy. Reject missing vertices,
+    /// zero-area faces and repeated unordered triples of canonical vertex IDs.
+    /// An unresolved required comparison propagates to the caller.
     pub(crate) fn has_unique_nondegenerate_triangles_decision(
         &self,
         decisions: &DecisionContext,
@@ -509,6 +522,9 @@ impl TriangleMesh {
         Ok(decisions.finish(closed))
     }
 
+    /// Require a nonempty list of unique nondegenerate faces, then count both
+    /// directions of every geometric edge. Each must occur once. Canonicalization
+    /// and edge counting can fail before a closure decision is available.
     pub(crate) fn is_closed_manifold_geometry_decision(
         &self,
         decisions: &DecisionContext,
@@ -538,6 +554,9 @@ impl TriangleMesh {
         Ok(decisions.finish(bounds))
     }
 
+    /// Revalidate the index buffer before reusing position-bound extrema. On
+    /// a miss, join the local comparison receipt and cache only certified bounds,
+    /// including a certified empty position table.
     pub(crate) fn exact_bounds_decision(
         &self,
         decisions: &DecisionContext,
@@ -562,6 +581,9 @@ impl TriangleMesh {
         Ok(bounds)
     }
 
+    /// Scan every stored position for the per-axis extrema, preserving its scalar
+    /// coordinates. An empty table yields no bounds. A required undecided order
+    /// ends the scan.
     fn compute_exact_bounds_decision(
         &self,
         decisions: &DecisionContext,
@@ -644,6 +666,9 @@ impl TriangleMesh {
         Ok(decisions.finish(bounds))
     }
 
+    /// Recognize a complete outward box against the current buffer identities.
+    /// A successful match records its closure certainty. Both matches and misses
+    /// can be cached when every comparison used by the recognizer was certified.
     pub(crate) fn axis_aligned_box_bounds_decision(
         &self,
         decisions: &DecisionContext,
@@ -681,6 +706,9 @@ impl TriangleMesh {
         Ok(bounds)
     }
 
+    /// Check eight distinct corners of a box with three positive extents. Each
+    /// face must consist of two outward triangles meeting along a face diagonal.
+    /// Return no match on a shape mismatch and propagate bounds or predicate errors.
     fn compute_axis_aligned_box_bounds_decision(
         &self,
         decisions: &DecisionContext,
@@ -727,7 +755,7 @@ impl TriangleMesh {
         }
 
         let mut face_triangles = [0_u8; 6];
-        let mut face_corner_masks = [0_u8; 6];
+        let mut omitted_corner_xor = [0_u8; 6];
         for triangle in self.triangles.iter() {
             let [a, b, c] = triangle.indices();
             let Some(corners) = Option::zip(
@@ -767,18 +795,41 @@ impl TriangleMesh {
             }
             let face = axis * 2 + usize::from(side);
             face_triangles[face] = face_triangles[face].saturating_add(1);
-            face_corner_masks[face] |= corner_mask;
+            // Each bit is set an even number of times among the four face
+            // corners. XOR of three corner IDs therefore gives the omitted ID.
+            omitted_corner_xor[face] ^= corners[0] ^ corners[1] ^ corners[2];
         }
-        Ok(
-            (face_triangles == [2; 6] && face_corner_masks == [0x55, 0xaa, 0x33, 0xcc, 0x0f, 0xf0])
-                .then_some(bounds),
-        )
+        // Two triangles tile the face iff their omitted corners differ in
+        // both in-plane bits. Adjacent omissions leave a gap and an overlap.
+        let tiled = face_triangles == [2; 6]
+            && omitted_corner_xor
+                .iter()
+                .all(|delta| delta.count_ones() == 2);
+        Ok(tiled.then_some(bounds))
     }
 
     /// Applies an exact homogeneous transform under the selected predicate
     /// policy. Indices must be valid, and the homogeneous scale must have one
     /// nonzero sign on each triangle. A triangle crossing infinity cannot be
     /// represented by a finite triangle joining its transformed vertices.
+    /// At a zero vertex weight, a proved direction gives
+    /// [`HypermeshError::PointAtInfinity`] and the null tuple gives
+    /// [`HypermeshError::InvalidHomogeneousPoint`]. An unresolved weight
+    /// or direction can return [`HypermeshError::PredicateUndecided`].
+    ///
+    /// ```
+    /// use hyperlattice::Matrix4;
+    /// use hypermesh::{HypermeshError, MeshContext, Point3, PredicatePolicy, TriangleMesh};
+    ///
+    /// let context = MeshContext::new(PredicatePolicy::STRICT);
+    /// let mut matrix = Matrix4::identity();
+    /// matrix.0[3][3] = 0.into();
+    /// for (x, expected) in [(1, HypermeshError::PointAtInfinity),
+    ///                       (0, HypermeshError::InvalidHomogeneousPoint)] {
+    ///     let mesh = TriangleMesh::new(vec![Point3::new(x.into(), 0.into(), 0.into())], vec![]);
+    ///     assert_eq!(mesh.try_transformed(&context, &matrix).unwrap_err(), expected);
+    /// }
+    /// ```
     pub fn try_transformed(
         &self,
         context: &MeshContext,
@@ -789,6 +840,10 @@ impl TriangleMesh {
         Ok(decisions.finish(transformed))
     }
 
+    /// Share affine batch construction or materialize projective vertices
+    /// under the caller's receipt. Each zero weight uses its own certainty.
+    /// Reject mixed vertex signs before publishing a triangle, and transport
+    /// reusable mesh evidence only for the recognized transform classes.
     fn try_transformed_decision(
         &self,
         decisions: &DecisionContext,
@@ -813,12 +868,18 @@ impl TriangleMesh {
                         Real::one(),
                     ]));
                     let [x, y, z, w] = transformed.0;
-                    let sign = compare_real_decision(decisions, &w, &Real::zero())?;
-                    if sign == std::cmp::Ordering::Equal {
-                        return Err(HypermeshError::PointAtInfinity);
+                    let projected = HomogeneousPoint3::new(x, y, z, w);
+                    let sign = decisions.with_local_receipt(|| {
+                        compare_real_decision(decisions, &projected.w, &Real::zero())
+                    })?;
+                    if sign.value == std::cmp::Ordering::Equal {
+                        return Err(crate::geometry::zero_weight_error(
+                            &projected,
+                            sign.certainty,
+                        ));
                     }
-                    scales.push(sign);
-                    affine_projective_point_decision(decisions, &HomogeneousPoint3::new(x, y, z, w))
+                    scales.push(sign.value);
+                    affine_projective_point_decision(decisions, &projected)
                 })
                 .collect::<HypermeshResult<Vec<_>>>()?;
             // Homogeneous scale is affine on each source triangle. Equal,
@@ -888,6 +949,9 @@ impl TriangleMesh {
         Ok(decisions.finish(transformed))
     }
 
+    /// Build the exact Euler matrix for rotation about x, then y, then z.
+    /// Use the shared transform validation and carry any valid closed-surface
+    /// fact with its original certainty across this proper rotation.
     fn try_rotated_xyz_degrees_decision(
         &self,
         decisions: &DecisionContext,
@@ -1026,6 +1090,9 @@ impl TriangleMesh {
         Ok(decisions.finish(hits))
     }
 
+    /// Collect isolated proper and boundary hits with both a point and a ray
+    /// parameter. Sort by policy comparisons and collapse adjacent equal points.
+    /// Invalid indices and unresolved required predicates end the query.
     pub(crate) fn ray_intersections_decision(
         &self,
         decisions: &DecisionContext,
@@ -1138,6 +1205,9 @@ impl TriangleMesh {
         Ok(decisions.finish(contains))
     }
 
+    /// Validate nonempty input before testing the bounds. If bounds construction
+    /// is undecided, fall back to surface and winding tests. On a source face,
+    /// regularize the boundary and consume the Boolean receipt before classifying.
     pub(crate) fn contains_point_decision(
         &self,
         decisions: &DecisionContext,
@@ -1194,6 +1264,8 @@ impl TriangleMesh {
         Ok(mesh_winding_number_decision(decisions, self, point, || Ok(()))? != 0)
     }
 
+    /// Scan source triangles for closed membership, including edges and vertices.
+    /// Return at the first hit, invalid index or required undecided classification.
     fn point_on_surface_decision(
         &self,
         decisions: &DecisionContext,
@@ -1248,6 +1320,9 @@ impl TriangleMesh {
         Ok(decisions.finish(intersections))
     }
 
+    /// Keep ray hits in the closed unit parameter interval for each consecutive
+    /// segment. Suppress adjacent equal hits across segment boundaries under the
+    /// same policy. Fewer than two points yield an empty result.
     pub(crate) fn polyline_intersections_decision(
         &self,
         decisions: &DecisionContext,
@@ -1365,6 +1440,10 @@ impl TriangleMesh {
     }
 }
 
+/// Replace scratch contents with one simultaneous Laplacian step using valid
+/// neighbor indices for every input position. Isolated vertices keep their
+/// coordinates. Other vertices move by the factor times their displacement
+/// toward the arithmetic mean of the neighbors.
 fn smooth_positions_once(
     positions: &[Point3],
     output: &mut Vec<Point3>,
@@ -1395,6 +1474,7 @@ pub struct TriangleMeshRef<'a> {
     pub positions: &'a [Point3],
     /// Borrowed triangles.
     pub triangles: &'a [Triangle],
+    /// Owning mesh used to recover evidence while both borrowed slices match its buffers.
     pub(crate) native: Option<&'a TriangleMesh>,
 }
 

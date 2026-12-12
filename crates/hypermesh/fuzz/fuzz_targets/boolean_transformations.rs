@@ -165,15 +165,13 @@ fn transform_mesh(mesh: TriangleMesh, plan: &TransformPlan) -> TriangleMesh {
     TriangleMesh::new(positions, triangles)
 }
 
-/// Limit symbolic failures to the two undecided classifications and the native
-/// homogeneous-point conversion error. Any other failure is a finding.
+/// Only undecided predicates can end a symbolic replay without geometry.
+/// The transformed compact operands stay in the positive-weight chart.
 fn accept_certification_boundary(error: HypermeshError) {
     assert!(
         matches!(
             error,
-            HypermeshError::PredicateUndecided { .. }
-                | HypermeshError::UnknownClassification
-                | HypermeshError::PointAtInfinity
+            HypermeshError::PredicateUndecided { .. } | HypermeshError::UnknownClassification
         ),
         "symbolic-transform Boolean returned a non-certification error: {error:?}",
     );
@@ -347,4 +345,31 @@ fn largest_selector_compares_distinct_boolean_paths() {
         assert_ne!(first, next, "selector {selector}");
     }
     check_transformed_boolean(seed);
+}
+
+/// A reflected box sheared by sqrt(2) stays inside the finite chart. Its z
+/// coordinates range from zero to 1/33, below the second box's lower face.
+#[test]
+fn disjoint_symbolic_projective_boxes_have_an_empty_intersection() {
+    let plan = transform_plan(5, 1, &r(2).sqrt().unwrap());
+    let left = transform_mesh(support::box_mesh([0; 3], [1; 3]), &plan);
+    let right = support::box_mesh([2; 3], [3; 3]);
+    for mesh in [&left, &right] {
+        let result = certify_convex_mesh(&CONTEXT, mesh.as_ref()).unwrap();
+        assert_eq!(result.certainty, MeshCertainty::Certified);
+    }
+    let outcome = boolean(
+        &CONTEXT,
+        &[left.as_ref(), right.as_ref()],
+        BooleanProgram::Operation(BooleanOp::Intersection),
+    )
+    .unwrap();
+    assert_eq!(outcome.certainty, MeshCertainty::Certified);
+    assert_eq!(outcome.value.results.len(), 1);
+    let intersection = &outcome.value.results[0];
+    assert!(intersection.triangles.is_empty());
+    assert!(intersection.sources.is_empty());
+    assert!(!intersection.exterior_inside);
+    assert!(outcome.value.vertices.is_empty());
+    validate_batch(&outcome.value);
 }

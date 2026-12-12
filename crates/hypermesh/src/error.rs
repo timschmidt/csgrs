@@ -257,7 +257,14 @@ pub enum HypermeshError {
         /// Arrangement invariant or triangulation stage that failed.
         reason: &'static str,
     },
-    /// A homogeneous point had zero homogeneous scale.
+    /// Affine coordinate or reciprocal construction failed after selecting the weight.
+    ProjectiveScalar(
+        /// Original Hyperreal failure while materializing finite coordinates.
+        hyperreal::Problem,
+    ),
+    /// All four homogeneous coordinates are certified zero.
+    InvalidHomogeneousPoint,
+    /// A nonzero spatial direction has certified zero homogeneous scale.
     PointAtInfinity,
     /// A transformed triangle crosses the plane at infinity between finite vertices.
     UnboundedProjectiveTriangle {
@@ -385,6 +392,12 @@ impl fmt::Display for HypermeshError {
             Self::SurfaceArrangementFailed { reason } => {
                 write!(f, "could not construct exact surface arrangement: {reason}")
             }
+            Self::ProjectiveScalar(source) => {
+                write!(f, "projective coordinate construction failed: {source}")
+            }
+            Self::InvalidHomogeneousPoint => {
+                f.write_str("all four homogeneous point coordinates are zero")
+            }
             Self::PointAtInfinity => f.write_str("homogeneous point is at infinity"),
             Self::UnboundedProjectiveTriangle { triangle_index } => {
                 write!(f, "transformed triangle {triangle_index} crosses infinity")
@@ -398,6 +411,7 @@ impl Error for HypermeshError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::TriangulationScalar(problem)
+            | Self::ProjectiveScalar(problem)
             | Self::SectionEdgeScalar {
                 source: problem, ..
             } => Some(problem),

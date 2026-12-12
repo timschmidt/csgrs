@@ -190,7 +190,9 @@ fn projective_transform_finiteness_obeys_the_selected_policy() {
     ));
     assert_eq!(
         mesh.try_transformed(&APPROXIMATE, &matrix),
-        Err(HypermeshError::PointAtInfinity)
+        Err(HypermeshError::PredicateUndecided {
+            predicate: "nonzero homogeneous weight"
+        })
     );
 }
 
@@ -320,7 +322,11 @@ fn empty_and_invalid_projective_polygon_queries_remain_distinct() {
                     let point = HomogeneousPoint3::new(0.into(), 0.into(), z.into(), 0.into());
                     assert_eq!(
                         query(polygon, &context, &point),
-                        Err(HypermeshError::PointAtInfinity)
+                        Err(if z == 0 {
+                            HypermeshError::InvalidHomogeneousPoint
+                        } else {
+                            HypermeshError::PointAtInfinity
+                        })
                     );
                 }
             }
@@ -332,7 +338,9 @@ fn empty_and_invalid_projective_polygon_queries_remain_distinct() {
             ));
             assert_eq!(
                 query(polygon, &APPROXIMATE, &invalid),
-                Err(HypermeshError::PointAtInfinity)
+                Err(HypermeshError::PredicateUndecided {
+                    predicate: "nonzero homogeneous weight"
+                })
             );
             let finite = HomogeneousPoint3::new(1.into(), 1.into(), 0.into(), 1.into());
             assert_eq!(
@@ -406,5 +414,62 @@ fn signed_rational_membership_dispatch() {
                 0
             );
         }
+    }
+}
+
+/// Adding 2^-1536 to an opaque trigonometric zero gives a finite nonzero
+/// weight even when its terminal enclosure straddles zero.
+#[test]
+fn unresolved_finite_weight_is_not_certified_infinity() {
+    let hidden = test_uncertainty::terminal_zero(Real::zero());
+    let tiny = Real::from(2).powi_i64(-1536).unwrap();
+    let weight = hidden + &tiny;
+    let mut matrix = Matrix4::identity();
+    matrix.0[3][3] = weight.clone();
+    let mesh = TriangleMesh::new(vec![Point3::new(1.into(), 0.into(), 0.into())], vec![]);
+    let point = hyperlattice::HomogeneousPoint3::new(1.into(), 0.into(), 0.into(), weight);
+    let polygon = hypermesh::ConvexPolygon::empty();
+    for context in [STRICT, APPROXIMATE, STRICT] {
+        assert!(matches!(
+            mesh.try_transformed(&context, &matrix),
+            Err(HypermeshError::PredicateUndecided { .. })
+        ));
+        assert!(matches!(
+            polygon.contains_point(&context, &point),
+            Err(HypermeshError::PredicateUndecided { .. })
+        ));
+    }
+    matrix.0[3][3] = tiny;
+    let expected = Real::from(2).powi_i64(1536).unwrap();
+    for context in [STRICT, APPROXIMATE] {
+        let recovered = mesh.try_transformed(&context, &matrix).unwrap();
+        assert_eq!(recovered.certainty, MeshCertainty::Certified);
+        assert_eq!(
+            recovered.value.positions[0],
+            Point3::new(expected.clone(), 0.into(), 0.into())
+        );
+    }
+}
+
+/// A zero homogeneous tuple represents no projective point. If the only
+/// possibly nonzero numerator is unresolved, neither infinity nor a null
+/// tuple is established. A later nonzero numerator is sufficient on its own.
+#[test]
+fn zero_weight_requires_a_nonzero_homogeneous_direction() {
+    use hyperlattice::HomogeneousPoint3;
+    let hidden = test_uncertainty::terminal_zero(Real::zero());
+    for context in [STRICT, APPROXIMATE] {
+        let query = |x, y, z| {
+            hypermesh::ConvexPolygon::empty()
+                .contains_point(&context, &HomogeneousPoint3::new(x, y, z, 0.into()))
+        };
+        assert!(matches!(
+            query(hidden.clone(), 0.into(), 0.into()),
+            Err(HypermeshError::PredicateUndecided { .. })
+        ));
+        assert_eq!(
+            query(hidden.clone(), 0.into(), 1.into()),
+            Err(HypermeshError::PointAtInfinity)
+        );
     }
 }

@@ -6,7 +6,7 @@ use hyperlattice::{
     HomogeneousPoint3, Matrix4, Plane3Coefficients, Point3, ProjectivePlane3, Rational, Real,
 };
 
-use crate::context::{DecisionContext, MeshContext, MeshOutcome};
+use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult};
 /// Sign of an oriented plane expression under the selected policy.
 pub use crate::predicate::Classification;
@@ -18,9 +18,44 @@ pub use crate::predicate::classify_projective_point;
 pub use crate::predicate::compare_real;
 pub(crate) use crate::predicate::compare_real_decision;
 
+/// Distinguish a proved point at infinity from the invalid all-zero tuple.
+/// A terminal zero weight leaves finiteness undecided. At certified zero
+/// weight any certified nonzero spatial component suffices, even if an
+/// earlier one could not be classified.
+pub(crate) fn zero_weight_error(
+    point: &HomogeneousPoint3,
+    certainty: MeshCertainty,
+) -> HypermeshError {
+    if certainty == MeshCertainty::Approximate512Consumed {
+        return HypermeshError::PredicateUndecided {
+            predicate: "nonzero homogeneous weight",
+        };
+    }
+    let mut unresolved = false;
+    for coordinate in [&point.x, &point.y, &point.z] {
+        match hyperlimit::classify_real_sign(coordinate, hyperlimit::PredicatePolicy::STRICT) {
+            hyperlimit::PredicateOutcome::Decided {
+                value: hyperlimit::Sign::Zero,
+                ..
+            } => {}
+            hyperlimit::PredicateOutcome::Decided { .. } => return HypermeshError::PointAtInfinity,
+            hyperlimit::PredicateOutcome::Unknown { .. } => unresolved = true,
+        }
+    }
+    if unresolved {
+        HypermeshError::PredicateUndecided {
+            predicate: "nonzero homogeneous direction",
+        }
+    } else {
+        HypermeshError::InvalidHomogeneousPoint
+    }
+}
+
 /// Divide xyz by the homogeneous scale. Unit scale shares the coordinates.
-/// An unresolved reciprocal returns a predicate error. Scalar division
-/// failures map to `PointAtInfinity` under the selected policy.
+/// Rational weights retain native affine division. Symbolic weights use one
+/// policy sign decision for all three coordinates. A zero weight requires a
+/// separate validity check on the direction. Scalar construction errors
+/// retain their source.
 pub(crate) fn affine_projective_point_decision(
     decisions: &DecisionContext,
     point: &HomogeneousPoint3,
@@ -32,14 +67,27 @@ pub(crate) fn affine_projective_point_decision(
             point.z.clone(),
         ));
     }
-    if point.w.exact_rational_ref().is_some() {
+    if let Some(weight) = point.w.exact_rational_ref() {
+        if weight.is_zero() {
+            return Err(zero_weight_error(point, MeshCertainty::Certified));
+        }
         return point
             .to_affine_point()
-            .map_err(|_| HypermeshError::PointAtInfinity);
+            .map_err(HypermeshError::ProjectiveScalar);
     }
-    let reciprocal = hyperlimit::reciprocal_real(&point.w, decisions.policy())
-        .map_err(|_| HypermeshError::PointAtInfinity)?;
-    let reciprocal = decisions.decide(reciprocal, "projective reciprocal")?;
+    let sign = decisions.with_local_receipt(|| {
+        decisions.decide(
+            hyperlimit::classify_real_sign(&point.w, decisions.policy()),
+            "projective reciprocal",
+        )
+    })?;
+    if sign.value == hyperlimit::Sign::Zero {
+        return Err(zero_weight_error(point, sign.certainty));
+    }
+    let reciprocal = point
+        .w
+        .inverse_ref_assuming_nonzero()
+        .map_err(HypermeshError::ProjectiveScalar)?;
     Ok(Point3::new(
         &point.x * &reciprocal,
         &point.y * &reciprocal,
@@ -700,6 +748,53 @@ pub(crate) fn cross_arrays(left: &[Real; 3], right: &[Real; 3]) -> Point3 {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// Materialize a signed symbolic scale, then distinguish an unresolved
+    /// finite weight from a certified zero independently of prior terminal use.
+    #[test]
+    fn affine_reconstruction_requires_a_proved_horizon() {
+        let hidden = crate::test_uncertainty::terminal_zero(Real::zero());
+        let near = hidden + Real::from(2).powi_i64(-1536).unwrap();
+        let root = Real::from(2).sqrt().unwrap();
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let decisions = DecisionContext::new(&MeshContext::new(policy));
+            for weight in [root.clone(), -&root] {
+                let point = HomogeneousPoint3::new(
+                    weight.clone(),
+                    &weight * Real::from(2),
+                    0.into(),
+                    weight,
+                );
+                let affine = affine_projective_point_decision(&decisions, &point).unwrap();
+                for (coordinate, expected) in [(&affine.x, 1), (&affine.y, 2), (&affine.z, 0)] {
+                    assert_eq!(
+                        hyperlimit::compare_reals(coordinate, &Real::from(expected), policy)
+                            .value(),
+                        Some(Ordering::Equal)
+                    );
+                }
+                assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+            }
+            let point = HomogeneousPoint3::new(1.into(), 0.into(), 0.into(), near.clone());
+            assert!(matches!(
+                affine_projective_point_decision(&decisions, &point),
+                Err(HypermeshError::PredicateUndecided { .. })
+            ));
+            let horizon = HomogeneousPoint3::new(1.into(), 0.into(), 0.into(), 0.into());
+            assert_eq!(
+                affine_projective_point_decision(&decisions, &horizon),
+                Err(HypermeshError::PointAtInfinity)
+            );
+            let null = HomogeneousPoint3::new(0.into(), 0.into(), 0.into(), 0.into());
+            assert_eq!(
+                affine_projective_point_decision(&decisions, &null),
+                Err(HypermeshError::InvalidHomogeneousPoint)
+            );
+        }
+    }
 
     /// Compare the old structural-zero rule on the rational generator domain.
     fn previous_points_are_nondegenerate(p0: &Point3, p1: &Point3, p2: &Point3) -> bool {

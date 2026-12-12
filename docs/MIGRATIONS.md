@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh box face recognition (2026-12-12)
+
+`TriangleMesh::axis_aligned_box_bounds` now requires the two triangles
+on each face to tile the rectangle along either diagonal. Two outward
+triangles can cover all four corners while overlapping and leaving a gap.
+Such a mesh returns `None` from box recognition. Subsequent closed-surface
+validation reports its open edges, including after the recognition query.
+
+## Hypermesh homogeneous point failures (2026-12-12)
+
+Callers matching `HypermeshError` exhaustively must handle
+`InvalidHomogeneousPoint` for the certified all-zero tuple and
+`ProjectiveScalar(source)` for an arithmetic failure during affine
+conversion. The modeling API exposes the latter's native scalar cause.
+`PointAtInfinity` now requires a certified zero weight and a proved
+nonzero spatial component. A weight classified as zero only by the 512-bit
+terminal returns `PredicateUndecided`. At a certified zero weight the same
+error applies when the direction and the null tuple both remain unproved.
+This applies to mesh transforms, polygon queries and affine vertex
+reconstruction. A triangle with opposite nonzero vertex weights still
+reports `UnboundedProjectiveTriangle`.
+
 ## Hypersdf native piecewise gradients (2026-12-12)
 
 Box, rounded-box, cylinder and capsule queries previously returned an
@@ -242,7 +264,8 @@ classified as zero, including the all-zero tuple, returns
 decide returns a predicate error. Successful outcomes carry the qualification
 of the decisions consumed. Callers using `classify_projective_point` directly
 still receive the sign of the homogeneous plane expression, which reverses
-under negative rescaling.
+under negative rescaling. The [12 December migration](#hypermesh-homogeneous-point-failures-2026-12-12)
+updates the zero-weight error categories.
 
 ## Hypermesh reversed polygon edges and coplanar contacts (2026-12-11)
 

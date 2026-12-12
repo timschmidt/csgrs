@@ -255,3 +255,54 @@ fn adapter_preserves_the_native_validation_payload() {
             .is_some()
     );
 }
+
+/// Collapsing the origin to the null tuple is invalid projective input.
+/// Preserve the mesh diagnostic when it crosses the modeling error boundary.
+#[test]
+fn null_homogeneous_point_preserves_invalid_input_category() {
+    let mut matrix = Matrix4::identity();
+    matrix.0[3][3] = Real::zero();
+    let mesh = TriangleMesh::new(vec![Point3::origin()], vec![]);
+    let native = mesh
+        .try_transformed(
+            &hypermesh::MeshContext::new(hypermesh::PredicatePolicy::STRICT),
+            &matrix,
+        )
+        .unwrap_err();
+    let error = ValidationError::from(native);
+    assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::InvalidInput);
+    assert_eq!(
+        error,
+        ValidationError::Mesh(HypermeshError::InvalidHomogeneousPoint)
+    );
+}
+
+/// Under either policy, a finite point arbitrarily close to the projective
+/// horizon can require refinement. The invertible reciprocal chart maps the
+/// exact rational control to the independently known coordinate 2^1536.
+#[test]
+fn near_horizon_transform_preserves_failure_category() {
+    let tiny = Real::from(2).powi_i64(-1536).unwrap();
+    let mesh = |x| TriangleMesh::new(vec![Point3::new(x, 0.into(), 0.into())], vec![]);
+    let near = mesh(uncertainty::terminal_zero(Real::zero()) + &tiny);
+    for context in [
+        csgrs::GeometryContext::STRICT,
+        csgrs::GeometryContext::APPROXIMATE_512,
+    ] {
+        let error =
+            solid::transform_with_context(&near, &reciprocal_x(), context).unwrap_err();
+        assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Undecided);
+        assert!(matches!(
+            error,
+            ValidationError::Mesh(HypermeshError::PredicateUndecided { .. })
+        ));
+        let finite =
+            solid::transform_with_context(&mesh(tiny.clone()), &reciprocal_x(), context)
+                .unwrap();
+        assert_eq!(finite.certainty, csgrs::GeometryCertainty::Certified);
+        assert_eq!(
+            finite.value.positions[0],
+            Point3::new(Real::from(2).powi_i64(1536).unwrap(), 0.into(), 0.into())
+        );
+    }
+}

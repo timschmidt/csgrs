@@ -84,7 +84,16 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
         };
         let section_error = ValidationError::from(section.clone());
         assert_eq!(section_error.source().unwrap().downcast_ref(), Some(&section));
+        let projective = hypermesh::HypermeshError::ProjectiveScalar(problem);
+        assert_eq!(
+            projective
+                .source()
+                .unwrap()
+                .downcast_ref::<hyperreal::Problem>(),
+            Some(&problem)
+        );
         for wrapper in [
+            ValidationError::from(projective),
             error,
             ValidationError::from(curve),
             ValidationError::from(problem),

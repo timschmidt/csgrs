@@ -2,6 +2,11 @@
 
 ## [0.1.0] - Unreleased
 
+- Require complementary triangles on each face before recognizing a box and
+  reusing its closure. See the [box migration](../../docs/MIGRATIONS.md#hypermesh-box-face-recognition-2026-12-12).
+- Distinguish an undecided homogeneous weight or direction, a null tuple,
+  a point at infinity and an affine scalar failure. See the
+  [projective migration](../../docs/MIGRATIONS.md#hypermesh-homogeneous-point-failures-2026-12-12).
 - Require a certified closed-edge parameter when a Surface Nets crossing uses
   approximate endpoint signs. See the
   [edge-crossing migration](../../docs/MIGRATIONS.md#qualified-surface-nets-edge-crossings-2026-12-11).

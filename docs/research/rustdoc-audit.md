@@ -52718,6 +52718,58 @@ dispatch test sources. The test functions themselves were read and executed.
 Cargo's direct test-target Rustdoc invocation did not link the package
 library on this toolchain. Focused Clippy, formatting and audit checks passed.
 
+## Hypermesh homogeneous errors and box closure evidence (12 December 2026)
+
+On `82fd4e538` the 512-bit terminal classified an opaque trigonometric zero
+plus 2^-1536 as zero. Mesh transformation reported a point at infinity for
+this finite vertex. A separate zero-weight control also reported infinity
+when its only possibly nonzero direction component was undecided. The
+Hyperlimit reciprocal error alone discards the certainty of a zero sign.
+
+Reviewed the affine conversion in `crates/hypermesh/src/geometry.rs`, its
+transform, polygon and Minkowski callers, and its mapping through
+`src/errors.rs` (P6, P9, P19). Symbolic inversion consumes the weight sign
+once within the conversion. A zero-weight decision uses its local receipt.
+At certified zero weight, a proved nonzero component establishes infinity,
+three proved zeros give invalid input, and an unresolved direction can
+remain undecided. Other scalar failures retain their native cause. The
+regressions exercise both policies, signed symbolic representatives, the
+exact rational 2^1536 affine control and a strict retry. Modeling wrapper
+tests use constructed scalar errors to check cause and category propagation.
+
+The box recognizer in `crates/hypermesh/src/mesh.rs` also admitted overlapping
+triangles on one face, then recorded a closed-surface fact (P19, P21, P22).
+The first failing face omitted adjacent corners 0 and 1 of its boundary cycle.
+Two outward triangles tile the rectangular face exactly when their omitted
+corners are opposite. The identifier difference then has both in-plane bits
+set. `crates/hypermesh/tests/boolean.rs` checks 192 cases across all six faces,
+both policies and every ordered pair of omitted corners. Each recognition
+is followed by closure validation on the same mesh. Both diagonals pass.
+Every invalid pairing leaves an open surface and returns the corresponding
+validation error.
+
+Reviewed the retained polygon position filters, primitive plane storage,
+source-face caches, identity iterators, membership and selected-corner
+reconstruction in `crates/hypermesh/src/polygon.rs`, including its nine unit
+tests. Documented the private mesh constructors, adjacency, geometric
+closure, bounds-cache admission, transform and intersection paths, smoothing
+and borrowed-owner evidence in `mesh.rs`. The all-feature private Rustdoc
+JSON for `error.rs`, `geometry.rs`, `mesh.rs` and `polygon.rs` contains 475
+authored named items with attached prose and 85 derived trait members
+without attached prose. This inventory excludes test-only declarations.
+Private HTML built with warnings denied for all-feature Hypermesh and
+no-default-feature csgrs.
+
+Native checks covered all 264 Hypermesh library tests, both doctests, and
+the Boolean, predicate-policy, Minkowski and polygon subdivision integration
+targets. The two focused csgrs targets covered 16 tests. The transformed
+Boolean fuzz target replayed its selector regression and required a certified
+empty intersection for the bounded symbolic projective box case. WASI
+Preview 1 passed all 15 policy tests and the box pairing regression.
+Cargo's test build included a host-only wait-timeout development dependency,
+so the WASI tests were linked directly against Cargo's all-feature libraries.
+No fuzz campaign or workspace-wide validation was required for this batch.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52775,8 +52827,8 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
-Trace homogeneous conversion errors in the separate symbolic transform
-fixture. Its general reciprocal-error mapping needs its own reproduction.
+Check reservation errors in retained source-position predicate query storage and
+the sparse query index at its reserved sentinel value.
 Review face uniqueness storage in geometric manifold validation.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.

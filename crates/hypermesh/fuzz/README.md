@@ -67,7 +67,10 @@ The Boolean suite is split by purpose:
   and Boolean receipts and compares the signed sixfold volume of the selected
   root on two distinct paths. For symbolic transforms it checks one native
   operation, the batch boundary and propagation of terminal use. It accepts
-  the documented undecided and homogeneous-conversion errors in those cases.
+  undecided predicates in those cases. A reported point at infinity or scalar
+  construction failure on these bounded operands fails the fixture. A fixed
+  projective reflection and shear by sqrt(2) must yield a certified empty
+  intersection with a box outside its transformed z range.
   The harness selects `APPROXIMATE_512`. The `fuzz-bounded-campaign` feature
   enables a Hypermesh unit test of symbolic comparisons. The target uses the
   ordinary library predicate implementation.

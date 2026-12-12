@@ -462,6 +462,7 @@ impl ValidationError {
             | Self::SurfaceNets(hypermesh::SurfaceNetsError::BufferStorage(error)) => {
                 match error {
                     hypermesh::HypermeshError::TriangulationScalar(problem)
+                    | hypermesh::HypermeshError::ProjectiveScalar(problem)
                     | hypermesh::HypermeshError::SectionEdgeScalar {
                         source: problem, ..
                     } => scalar_error_kind(*problem),

@@ -1103,3 +1103,49 @@ fn shared_operands_report_unaddressable_polygon_storage() {
         );
     }
 }
+
+/// Two outward triangles tile a rectangular face exactly when the corners
+/// they omit are opposite in its boundary cycle. Check all ordered pairs
+/// on every face, including repeated triangles and both valid diagonals.
+#[test]
+fn box_recognition_requires_complementary_face_triangles() {
+    let cube = integer_box([0; 3], [1; 3]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        for face in (0..12).step_by(2) {
+            let [a, b, c] = cube.triangles[face].indices();
+            let cycle = [a, b, c, cube.triangles[face + 1].v2];
+            let omit = |i: usize| {
+                Triangle::new(cycle[(i + 1) % 4], cycle[(i + 2) % 4], cycle[(i + 3) % 4])
+            };
+            for first in 0..4 {
+                for second in 0..4 {
+                    let mut triangles = cube.triangles.to_vec();
+                    triangles[face] = omit(first);
+                    triangles[face + 1] = omit(second);
+                    let mesh = TriangleMesh::new(cube.positions.to_vec(), triangles);
+                    let tiled = (first + 2) % 4 == second;
+                    let recognized = mesh.axis_aligned_box_bounds(&context).unwrap();
+                    assert_eq!(recognized.certainty, MeshCertainty::Certified);
+                    assert_eq!(
+                        recognized.value.is_some(),
+                        tiled,
+                        "face {face}, omissions {first}, {second}"
+                    );
+                    let validated = mesh.validate_closed_pwn(&context);
+                    if tiled {
+                        assert_eq!(validated.unwrap().certainty, MeshCertainty::Certified);
+                    } else {
+                        assert!(
+                            matches!(
+                                validated,
+                                Err(HypermeshError::OpenInput { mesh_index: 0, .. })
+                            ),
+                            "{validated:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
