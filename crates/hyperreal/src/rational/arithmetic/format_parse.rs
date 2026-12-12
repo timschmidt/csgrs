@@ -123,8 +123,8 @@ impl Rational {
     ///
     /// This limits exponent-driven amplification of nonzero scientific literals,
     /// not source length, total allocations, arithmetic work or all parser paths.
-    /// The allowance is checked on the net scale before and after trailing-zero
-    /// removal; intermediate allocations and backend powers remain unbudgeted.
+    /// Wide construction charges the net scale after trailing-zero cancellation.
+    /// Intermediate allocations and backend arithmetic have separate costs.
     const MAX_SCIENTIFIC_EXPANSION_DIGITS: usize = 1_000_000;
 
     /// Read a nonempty ASCII digit sequence into u128 by checked multiply/add.
@@ -203,38 +203,6 @@ impl Rational {
         Ok((negative, magnitude))
     }
 
-    /// Cancel decimal powers from the exponent, point and stripped trailing zeros.
-    ///
-    /// The net exponent is signed exponent + significand_trailing_zeros minus
-    /// fractional_digits. Returns `(in_denominator, magnitude)`, with `(false, 0)`
-    /// for complete cancellation. Checked additions on the numerator/denominator
-    /// side occur before cancellation, so intermediate usize overflow returns
-    /// `Exhausted` even when a mathematical difference might fit. This helper does
-    /// not enforce the amplification guard or materialize a power of ten.
-    fn scientific_decimal_power(
-        exponent_negative: bool,
-        exponent_magnitude: usize,
-        fractional_digits: usize,
-        significand_trailing_zeros: usize,
-    ) -> Result<(bool, usize), Problem> {
-        let mut numerator_power = significand_trailing_zeros;
-        let mut denominator_power = fractional_digits;
-        if exponent_negative {
-            denominator_power = denominator_power
-                .checked_add(exponent_magnitude)
-                .ok_or(Problem::Exhausted)?;
-        } else {
-            numerator_power = numerator_power
-                .checked_add(exponent_magnitude)
-                .ok_or(Problem::Exhausted)?;
-        }
-
-        let common_power = numerator_power.min(denominator_power);
-        numerator_power -= common_power;
-        denominator_power -= common_power;
-        Ok((denominator_power != 0, numerator_power.max(denominator_power)))
-    }
-
     /// Test the inclusive net-power allowance against source bytes plus one million.
     ///
     /// The addition saturates at usize::MAX. `source_digits` is the significand
@@ -258,16 +226,16 @@ impl Rational {
     ///
     /// Nonzero values require a representable exponent and checked decimal-power
     /// arithmetic within the source-sized amplification allowance. A u128 scale
-    /// and magnitude are preferred. The wider path joins parts if needed, removes
-    /// trailing decimal zeros, recomputes the scale, and forms a power of ten.
+    /// and magnitude are preferred. The wider path removes trailing decimal
+    /// zeros, checks the retained scale, then joins digit slices if needed.
     /// A denominator scale is reduced via binary cancellation when the final
     /// digit is even, is already coprime when that digit is odd and not five, or
     /// uses general reduction for five. These decisions preserve exact parts.
     ///
     /// `Exhausted` reports checked size/exponent conversion or reservation failures
     /// and the amplification guard; it is not evidence that every allocation/work
-    /// limit is enforced. The initial guard precedes trailing-zero removal, so a
-    /// rejected scale is not retried after that cancellation. Backend integer
+    /// limit is enforced. The wide power and digit buffer are constructed
+    /// only after checking the normalized scale against the allowance. Backend
     /// powers, products and reductions have no total-work or cancellation hook.
     fn parse_scientific(
         sign: Sign,
@@ -300,69 +268,57 @@ impl Rational {
         {
             return Err(Problem::BadDecimal);
         }
-        let exponent_magnitude = exponent_magnitude.ok_or(Problem::Exhausted)?;
-        let (negative_power, power) = Self::scientific_decimal_power(
-            exponent_negative,
-            exponent_magnitude,
-            fraction.len(),
-            0,
-        )?;
-        if !Self::scientific_power_is_within_budget(power, source_digits) {
-            return Err(Problem::Exhausted);
-        }
+        // Each count fits one pointer-sized word. The signed intermediate holds
+        // both the point adjustment and subsequent cancellation on 32- and 64-bit targets.
+        let exponent = exponent_magnitude.ok_or(Problem::Exhausted)? as i128;
+        let signed_exponent = if exponent_negative { -exponent } else { exponent };
+        let digit_power = signed_exponent - fraction.len() as i128;
 
-        if let Some(magnitude) = word_magnitude {
-            let power_u32 = u32::try_from(power).map_err(|_| Problem::Exhausted)?;
-            if let Some(scale) = 10_u128.checked_pow(power_u32) {
-                if negative_power {
-                    crate::trace_dispatch!("rational", "parse", "word-sized-scientific");
-                    let (positive, negative) = if sign == Minus {
-                        (0, magnitude)
-                    } else {
-                        (magnitude, 0)
-                    };
-                    return Ok(Self::from_word_magnitude_difference(
-                        positive, negative, scale,
-                    ));
-                }
-                if let Some(magnitude) = magnitude.checked_mul(scale) {
-                    crate::trace_dispatch!("rational", "parse", "word-sized-scientific");
-                    return Ok(Self::from_primitive_integer(sign, magnitude));
-                }
+        if let Some(magnitude) = word_magnitude
+            && let Ok(exponent) = u32::try_from(digit_power.unsigned_abs())
+            && let Some(scale) = 10_u128.checked_pow(exponent)
+        {
+            if digit_power < 0 {
+                crate::trace_dispatch!("rational", "parse", "word-sized-scientific");
+                let (positive, negative) = if sign == Minus {
+                    (0, magnitude)
+                } else {
+                    (magnitude, 0)
+                };
+                return Ok(Self::from_word_magnitude_difference(
+                    positive, negative, scale,
+                ));
+            }
+            if let Some(magnitude) = magnitude.checked_mul(scale) {
+                crate::trace_dispatch!("rational", "parse", "word-sized-scientific");
+                return Ok(Self::from_primitive_integer(sign, magnitude));
             }
         }
 
-        let digits = if fraction.is_empty() {
-            std::borrow::Cow::Borrowed(whole.as_bytes())
-        } else {
-            let mut digits = Vec::new();
-            digits
-                .try_reserve_exact(source_digits)
-                .map_err(|_| Problem::Exhausted)?;
-            digits.extend_from_slice(whole.as_bytes());
-            digits.extend_from_slice(fraction.as_bytes());
-            std::borrow::Cow::Owned(digits)
-        };
-        let significant_len = digits
-            .iter()
-            .rposition(|&digit| digit != b'0')
-            .map(|index| index + 1)
-            .expect("zero significands exit on the word path");
-        let trailing_zeros = digits.len() - significant_len;
-        let digits = &digits[..significant_len];
-
-        let (negative_power, power) = Self::scientific_decimal_power(
-            exponent_negative,
-            exponent_magnitude,
-            fraction.len(),
-            trailing_zeros,
-        )?;
+        let trailing_zeros = fraction.bytes().rev()
+            .chain(whole.bytes().rev())
+            .take_while(|&byte| byte == b'0')
+            .count();
+        let power = digit_power + trailing_zeros as i128;
+        let negative_power = power < 0;
+        let power = usize::try_from(power.unsigned_abs()).map_err(|_| Problem::Exhausted)?;
         if !Self::scientific_power_is_within_budget(power, source_digits) {
             return Err(Problem::Exhausted);
         }
         let power = u32::try_from(power).map_err(|_| Problem::Exhausted)?;
+
+        let retained = source_digits - trailing_zeros;
+        let digits = if retained <= whole.len() {
+            std::borrow::Cow::Borrowed(&whole.as_bytes()[..retained])
+        } else {
+            let mut digits = Vec::new();
+            digits.try_reserve_exact(retained).map_err(|_| Problem::Exhausted)?;
+            digits.extend_from_slice(whole.as_bytes());
+            digits.extend_from_slice(&fraction.as_bytes()[..retained - whole.len()]);
+            std::borrow::Cow::Owned(digits)
+        };
         let mut magnitude =
-            Self::parse_decimal_magnitude(digits).ok_or(Problem::BadDecimal)?;
+            Self::parse_decimal_magnitude(&digits).ok_or(Problem::BadDecimal)?;
         if power == 0 {
             crate::trace_dispatch!("rational", "parse", "scientific-integer");
             return Ok(Self::from_integer_magnitude(sign, magnitude));
@@ -494,7 +450,9 @@ impl Rational {
 /// Malformed input maps to `BadDecimal`, `BadFraction` or `BadInteger` according
 /// to that selected branch. Zero denominators yield `DivideByZero`, including
 /// `0/0`. Scientific exponent amplification and checked size conversions can
-/// yield `Exhausted`; the parser as a whole has no total-work, memory or
+/// yield `Exhausted`. For a wide scientific value the retained power of ten,
+/// after removing trailing significand zeros, may be at most one million plus
+/// the number of significand digits. The parser as a whole has no total-work, memory or
 /// cancellation budget, and ordinary integer/decimal/fraction input has no
 /// matching source-length guard.
 ///

@@ -1,7 +1,8 @@
 //! Classify public numeric API names and exercise the reference formulas used in timed rows.
 //!
 //! The catalog scans declarations in the rational, Real and Computable sources and looks
-//! for matching names or listed exceptions. Numerical tests separately check selected
+//! for matching names or listed exceptions. It merges equal names across types.
+//! A textual occurrence can satisfy the check without a timed call. Numerical tests check selected
 //! GMP rational results and compare rounded MPFR points with native certified enclosures.
 
 /// Reference implementations used by the timed rows.
@@ -207,7 +208,8 @@ const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
     "wide_retained_intersection_point_f64",
 ];
 
-/// Collect Rust source paths recursively from the three numeric implementation directories.
+/// Visit Rust files under the supplied source directory, including test modules.
+/// This fixture assumes readable UTF-8 source files and an acyclic directory tree.
 fn collect_rust_files(directory: &Path, files: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(directory).expect("source directory must be readable") {
         let path = entry.expect("source entry must be readable").path();
@@ -219,7 +221,9 @@ fn collect_rust_files(directory: &Path, files: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Extract function names from single-line public declarations, including const functions.
+/// Find literal `pub fn ` or `pub const fn ` text on a line and take the name
+/// before a generic list or parameter list. Comments and strings are scanned too.
+/// Macro expansions and declarations with other qualifier or line layouts can be missed.
 fn public_function_names(source: &str) -> impl Iterator<Item = &str> {
     source.lines().filter_map(|line| {
         let declaration = line
@@ -247,7 +251,8 @@ fn contains_word(source: &str, word: &str) -> bool {
     })
 }
 
-/// Require every discovered numeric name to have a benchmark or classification and reject stale classifications.
+/// Require each scanned name to occur in the benchmark text or the exception list.
+/// Reject exceptions whose name is absent from the scanned sources.
 #[test]
 fn every_public_numeric_api_is_benchmarked_or_explicitly_classified() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

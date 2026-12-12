@@ -46,8 +46,8 @@ impl Real {
     /// The formatter precision is fractional places in the selected notation.
     ///
     /// This is the alternate Display path. It returns only formatting errors,
-    /// not typed numerical uncertainty or abort receipts. Use Self::try_decimal
-    /// for checked rounding with an exact notation window, or Self::fixed_decimal
+    /// not typed numerical uncertainty or abort receipts. Use [`Self::try_decimal`]
+    /// for checked rounding with an exact notation window, or [`Self::fixed_decimal`]
     /// to avoid scientific leading-bit discovery for unresolved cancellation.
     pub fn decimal(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let folded = self.fold_ref();
@@ -60,7 +60,7 @@ impl Real {
 
 /// Approximate uppercase scientific display of the folded value.
 /// Delegates leading-bit search, digits and formatter flags to Computable; it
-/// does not provide the checked rounding/failure contract of Real::try_scientific.
+/// does not provide the checked rounding/failure contract of [`Real::try_scientific`].
 impl fmt::UpperExp for Real {
     /// Include the rational scale and delegate to the matching computable formatter.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -71,7 +71,7 @@ impl fmt::UpperExp for Real {
 
 /// Approximate lowercase scientific display of the folded value.
 /// Delegates leading-bit search, digits and formatter flags to Computable; it
-/// does not provide the checked rounding/failure contract of Real::try_scientific.
+/// does not provide the checked rounding/failure contract of [`Real::try_scientific`].
 impl fmt::LowerExp for Real {
     /// Include the rational scale and delegate to the matching computable formatter.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -140,7 +140,9 @@ impl fmt::Display for Real {
 /// pi/root/log forms are not accepted by this parser. Malformed input and zero
 /// denominators retain the rational parser's typed errors.
 ///
-/// Only Exhausted with an e/E marker selects the fallback: parse the significand
+/// If the normalized decimal power fits the rational expansion allowance and
+/// construction succeeds, [`Real::exact_rational_ref`] exposes the exact parts.
+/// Only [`Problem::Exhausted`] with an e/E marker selects the fallback: parse the significand
 /// as Rational and the exponent as BigInt, then retain significand * 10^exponent
 /// through powi. This avoids mandatory expanded numerator/denominator storage;
 /// it does not guarantee cheap future evaluation or a total resource bound.

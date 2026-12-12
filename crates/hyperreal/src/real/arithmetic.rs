@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 
 mod decimal;
 mod scientific;
+/// Select the letter used for the exponent in checked scientific output.
 pub use scientific::ScientificCase;
 
 include!("arithmetic/classification.rs");

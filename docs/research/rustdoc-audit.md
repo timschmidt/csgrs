@@ -14077,7 +14077,7 @@ Whole-file review on target revision 37077a8983257e92198d0431cc1bd4b54d27c056:
 
 - crates/hyperlattice-interval/src/norms.rs (209 -> 264 lines).
 - crates/hyperlattice-interval/src/contraction.rs (75 -> 89 lines).
-- crates/hyperlattice-interval/tests/norms.rs (565 -> 628 lines).
+- `crates/hyperlattice-interval/tests/norms.rs` (565 -> 628 lines).
 - crates/hyperlattice-interval/tests/contraction.rs (118 -> 138 lines).
 - crates/hyperlattice-interval/tests/norm_replay.rs (52 -> 69 lines).
 - crates/hyperlattice-interval/tests/krawczyk_arithmetic.rs (183 -> 224 lines).
@@ -14412,7 +14412,7 @@ block counts do not establish repository-wide coverage.
 Whole-file review on target revision 5690a13d9b2e265a7f4d4f7d0ab9762b0ec20b1b:
 
 - crates/hyperlattice-interval/src/affine/chain.rs (216 -> 257 lines).
-- crates/hyperlattice-interval/src/serde.rs (255 -> 349 lines).
+- `crates/hyperlattice-interval/src/serde.rs` (255 -> 349 lines).
 - crates/hyperlattice-interval/tests/affine_chain.rs (328 -> 365 lines).
 - crates/hyperlattice-interval/tests/affine_chain_replay.rs (142 -> 164 lines).
 
@@ -14536,9 +14536,9 @@ counts do not establish repository-wide coverage.
 
 Whole-file review on target revision e2ed33ae0b462d43d601cd3edf8fe43e8ef61f23:
 
-- crates/hyperlattice-interval/tests/dyadic_product_exponents.rs (28 -> 42 lines).
-- crates/hyperlattice-interval/tests/shape_replay.rs (42 -> 57 lines).
-- crates/hyperlattice-interval/tests/support/shape_oracle.rs (233 -> 299 lines).
+- `crates/hyperlattice-interval/tests/dyadic_product_exponents.rs` (28 -> 42 lines).
+- `crates/hyperlattice-interval/tests/shape_replay.rs` (42 -> 57 lines).
+- `crates/hyperlattice-interval/tests/support/shape_oracle.rs` (233 -> 299 lines).
 - All bytes of the five unchanged tests/fixtures/shapes/*.bin fixtures: 8 bytes
   for empty-before-invalid, 76 for prefix-overflow, 68 each for replayed-overflow
   and replayed-sum-overflow, and 532 for wide-quarter-grid.
@@ -14648,8 +14648,8 @@ do not establish repository-wide Rustdoc coverage or universal arithmetic closur
 
 Whole-file review on target revision 6358491a33c21f3b4bb92367f7232df06f615e9c:
 
-- crates/hyperlattice-interval/examples/affine_image.rs (29 -> 38 lines).
-- crates/hyperlattice-interval/examples/fixed_affine.rs (12 -> 22 lines).
+- `crates/hyperlattice-interval/examples/affine_image.rs` (29 -> 38 lines).
+- `crates/hyperlattice-interval/examples/fixed_affine.rs` (12 -> 22 lines).
 - crates/hyperlattice-interval/examples/perf_atlas.rs (1216 -> 1434 lines).
 
 The owning layer is executable examples and benchmark fixture/measurement adapters,
@@ -14769,13 +14769,13 @@ is neither complete repository coverage nor universal arithmetic qualification.
 
 Whole-file review on target revision fb492999695a3160d2cefd7aa18afecb8b2bba52:
 
-- crates/hyperlattice-interval/conformance/linear_cost.rs (119 -> 157 lines).
-- crates/hyperlattice-interval/conformance/width_cost.rs (87 -> 113 lines).
-- crates/hyperlattice-interval/conformance/norm_cost.rs (178 -> 208 lines).
-- crates/hyperlattice-interval/conformance/midpoint_radius_cost.rs (116 -> 148 lines).
-- crates/hyperlattice-interval/conformance/affine_cost.rs (125 -> 158 lines).
-- crates/hyperlattice-interval/conformance/affine_chain_cost.rs (126 -> 162 lines).
-- crates/hyperlattice-interval/conformance/centered_cost.rs (187 -> 227 lines).
+- `crates/hyperlattice-interval/conformance/linear_cost.rs` (119 -> 157 lines).
+- `crates/hyperlattice-interval/conformance/width_cost.rs` (87 -> 113 lines).
+- `crates/hyperlattice-interval/conformance/norm_cost.rs` (178 -> 208 lines).
+- `crates/hyperlattice-interval/conformance/midpoint_radius_cost.rs` (116 -> 148 lines).
+- `crates/hyperlattice-interval/conformance/affine_cost.rs` (125 -> 158 lines).
+- `crates/hyperlattice-interval/conformance/affine_chain_cost.rs` (126 -> 162 lines).
+- `crates/hyperlattice-interval/conformance/centered_cost.rs` (187 -> 227 lines).
 
 The owning layer is executable conformance/cost support. P1/P5/P6/P18/P20/P36/P37
 and the admission protocol govern exact expectations, subsequent consumption,
@@ -14892,8 +14892,8 @@ complete repository coverage or a general performance envelope.
 
 Whole-file review on target revision a7c83d8c100aed642c5688b0958c9fdad2942fab:
 
-- crates/hyperlattice-interval/conformance/no_alloc_wasm.rs (221 -> 276 lines).
-- crates/hyperlattice-interval/conformance/centered-wasm/lib.rs (120 -> 167 lines).
+- `crates/hyperlattice-interval/conformance/no_alloc_wasm.rs` (221 -> 276 lines).
+- `crates/hyperlattice-interval/conformance/centered-wasm/lib.rs` (120 -> 167 lines).
 - crates/hyperlattice-interval/conformance/fixed-wasm/check.mjs (51 -> 65 lines).
 - crates/hyperlattice-interval/conformance/run-wasi-test.mjs (30 -> 41 lines).
 - Both fixed-wasm and centered-wasm Cargo.toml files (19 lines each, unchanged),
@@ -15022,9 +15022,9 @@ establish universal geometry/resource closure or full repository documentation.
 
 Whole-file review on target revision 58e8fa9bfc5207eddcf8baab60b6568438661e5c:
 
-- crates/hyperlattice-interval/conformance/primitive-layouts/src/lib.rs
+- `crates/hyperlattice-interval/conformance/primitive-layouts/src/lib.rs`
   (192 -> 267 lines).
-- crates/hyperlattice-interval/conformance/primitive-layouts/src/workload.rs
+- `crates/hyperlattice-interval/conformance/primitive-layouts/src/workload.rs`
   (67 -> 109 lines).
 - crates/hyperlattice-interval/conformance/primitive-layouts/tests/layouts.rs
   (260 -> 293 lines).
@@ -15132,7 +15132,7 @@ establish universal arithmetic closure or full repository documentation coverage
 
 Whole-file review on target revision 732eaf68c73c33f38b7ab4fd9c065a9f4180a41e:
 
-- crates/hyperlattice-interval/conformance/primitive-layouts/src/probe.rs
+- `crates/hyperlattice-interval/conformance/primitive-layouts/src/probe.rs`
   (26 -> 41 lines).
 - Its src/bin/native-probe.rs and src/bin/soa-probe.rs (5 -> 7 lines each).
 - Its src/bin/cost.rs (149 -> 179 lines).
@@ -15247,7 +15247,7 @@ universal resource bounds, release/MSRV qualification or a layout-adoption decis
 
 Whole-file review on target revision 4b5c292ff9198a4084e5d87fd032a0ff3aea06e5:
 
-- crates/hyperlattice-interval/conformance/alumina-foc/src/lib.rs (147 -> 209 lines).
+- `crates/hyperlattice-interval/conformance/alumina-foc/src/lib.rs` (147 -> 209 lines).
 - Its src/samples.rs (158 -> 205 lines).
 - Its Cargo.toml (25 lines) and Cargo.lock (34 lines), unchanged.
 
@@ -15360,7 +15360,7 @@ conformance files and the complete repository-wide Rustdoc audit remain open.
 
 Whole-file review on target revision 1cd6ca641a9b820f9deea9fc79cd5d82a6fe1bb2:
 
-- crates/hyperlattice-interval/conformance/alumina-foc/tests/transforms.rs
+- `crates/hyperlattice-interval/conformance/alumina-foc/tests/transforms.rs`
   (410 -> 480 lines) and tests/no_alloc.rs (75 -> 84 lines).
 - Its src/bin/cost.rs (47 -> 66 lines), native_probe.rs and shared_probe.rs
   (2 -> 4 lines each), and probe_body.inc (19 -> 28 lines).
@@ -15469,7 +15469,7 @@ firmware deployment, universal resource or complete-coverage claim is made.
 
 Whole-file review on target revision 662659407583c56d34d7b2a5f6c1066d6e2e00b6:
 
-- crates/hyperlattice-interval/conformance/alumina-foc/wasm/lib.rs
+- `crates/hyperlattice-interval/conformance/alumina-foc/wasm/lib.rs`
   (57 -> 92 lines), check.mjs (113 -> 130) and oracle.mjs (88 -> 121).
 - The same directory's Cargo.toml (19 lines) and Cargo.lock (42 lines), unchanged.
 
@@ -15788,7 +15788,7 @@ open; the owner waiver applies to full checks, not the documentation mandate.
 
 Whole-file review on target revision 10d931e98dff84e21da64e721e2f661462a83b41:
 
-- crates/hyperreal/src/real/exact_set.rs (346 -> 414 lines).
+- `crates/hyperreal/src/real/exact_set.rs` (346 -> 414 lines).
 - src/rational/parse.rs (9 -> 7), src/computable/constants.rs (6 -> 6),
   src/real/approximation.rs (6 -> 7), src/real/constructors.rs (9 -> 7),
   src/real/facts.rs (6 -> 7), and src/real/linear_combination.rs (6 -> 6),
@@ -15984,8 +15984,8 @@ conformance to every target property; the repository-wide audit remains active.
 
 Whole-file review on target revision 8cd54c2b44d5acb457dccdd275541e0055c131e1:
 
-- crates/hyperreal/src/serde.rs (322 -> 392 lines).
-- crates/hyperreal/tests/numeric_roundtrip_formats.rs (236 -> 270 lines).
+- `crates/hyperreal/src/serde.rs` (322 -> 392 lines).
+- `crates/hyperreal/tests/numeric_roundtrip_formats.rs` (236 -> 270 lines).
 
 The owning layer is scalar interchange and its acceptance corpus. P1/P3/P4/P5/P6,
 P19/P26/P29 and the admission protocol require exact ingress, certificate replay,
@@ -16164,8 +16164,8 @@ open and no focused check for this batch remains blocked.
 Whole-file review on revision 18b0f32a2b765fdd59ae010a5f7081bbe0e6c714:
 
 - crates/hyperreal/tests/public_numeric_semantics.rs (272 -> 300 lines).
-- crates/hyperreal/tests/serde_payload.rs (136 -> 163 lines).
-- crates/hyperreal/tests/serde_lazy_certificates.rs (183 -> 209 lines).
+- `crates/hyperreal/tests/serde_payload.rs` (136 -> 163 lines).
+- `crates/hyperreal/tests/serde_lazy_certificates.rs` (183 -> 209 lines).
 
 These are the scalar acceptance layer for P1/P3/P4/P6/P19/P26 and the admission
 protocol. Their domain is finite exact rational/numeric fixtures, named lazy
@@ -16237,7 +16237,7 @@ open.
 
 ## Hyperreal symbolic classes, normalization and primitive cache (2026-11-27)
 
-Whole-file review of crates/hyperreal/src/real/arithmetic/classification.rs on
+Whole-file review of `crates/hyperreal/src/real/arithmetic/classification.rs` on
 revision b8e9f5dfe987bdc75b329aa4ab63dee3e99f77ca (758 -> 956 lines).
 The owning layer is retained scalar certificates and disposable primitive views.
 P1/P2/P3/P4/P5/P6/P19 and the admission protocol require precise stored meaning,
@@ -16326,7 +16326,7 @@ focused check remains blocked. Repository-wide documentation work remains open.
 
 ## Hyperreal canonical constants and cache-scope clarification
 
-Whole-file review: crates/hyperreal/src/real/arithmetic/canonical_constants.rs
+Whole-file review: `crates/hyperreal/src/real/arithmetic/canonical_constants.rs`
 at revision da129bcfbea5c708495d2bad66a88adc2671df50 (313 -> 398 lines).
 The owning layer is exact scalar special-form construction and reusable constant
 state. P1/P2/P3/P4/P5/P19 and the admission protocol require exact retained values,
@@ -16680,7 +16680,7 @@ fixed or performance claim made; repository-wide documentation coverage remains 
 
 ## Hyperreal public structural fact and decision carriers (2026-11-27)
 
-Whole-file review: crates/hyperreal/src/structural.rs at revision
+Whole-file review: `crates/hyperreal/src/structural.rs` at revision
 8db2f15ca632f35fa8a4b8f4bfc922dac1e85e11 (638 -> 733 lines). This completes
 whole-file review beyond the preceding batch's four selected comment blocks.
 The owning layer is public scalar fact snapshots, decision receipts and dispatch
@@ -16773,8 +16773,8 @@ is blocked. Repository-wide documentation coverage remains incomplete.
 
 Baseline: 7085e31c8c0792665536356436232bcd7e97a74b. Whole-file review:
 
-- crates/hyperreal/src/real/arithmetic/quadratic_tower_sign.rs (422 baseline lines).
-- crates/hyperreal/src/real/arithmetic/quadratic_tower_sign_retention_tests.rs
+- `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign.rs` (422 baseline lines).
+- `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign_retention_tests.rs`
   (267 baseline lines).
 
 The owner is Hyperreal's scaled Real adapter over the computable quadratic and
@@ -16858,7 +16858,7 @@ repository-wide documentation coverage remains incomplete.
 ## Hyperreal quadratic-tower reducer and retained approximation (2026-11-27)
 
 Baseline: cbc436aef26d9429f5eb6810acaffc73b7fcd843. Read all 1351 baseline
-lines of crates/hyperreal/src/computable/node/quadratic_tower.rs, including every
+lines of `crates/hyperreal/src/computable/node/quadratic_tower.rs`, including every
 arithmetic branch, graph traversal, cache adapter, local helper and regression.
 This extends the preceding Real-adapter audit into its owning computable layer;
 it does not claim whole-file review of the other included node slices.
@@ -16949,8 +16949,8 @@ no focused check is blocked. Repository-wide documentation coverage is incomplet
 
 Baseline: 2c5107b27b96fcb0ba4aec8f02e88a019796042e. Whole-file review:
 
-- crates/hyperreal/src/computable/node/radical_tower.rs (413 baseline lines).
-- crates/hyperreal/src/computable/node/radical_eighth_angle_tests.rs
+- `crates/hyperreal/src/computable/node/radical_tower.rs` (413 baseline lines).
+- `crates/hyperreal/src/computable/node/radical_eighth_angle_tests.rs`
   (114 baseline lines).
 
 The owning layer is Hyperreal's query-local radical arithmetic and its shared-root
@@ -17946,9 +17946,9 @@ The repository-wide line audit and full Rustdoc coverage remain incomplete.
 ## Inverse trigonometric and hyperbolic approximation kernels
 
 On baseline 9fd5731832e52662af78274d590476739b71b25d, read every line of
-crates/hyperreal/src/computable/approximation/inverse_trig.rs (515 lines),
+`crates/hyperreal/src/computable/approximation/inverse_trig.rs` (515 lines),
 inverse_hyperbolic.rs (274), and the integration files
-crates/hyperreal/tests/serde_asinh_ranges.rs (144) and
+`crates/hyperreal/tests/serde_asinh_ranges.rs` (144) and
 serde_atanh_rational_ranges.rs (175). These 1,108 lines are new whole-file
 review credit. The owner is Hyperreal's retained-function approximation and
 replay layer, under P1–P7 and P19. The domain includes principal real inverse
@@ -18062,7 +18062,7 @@ coverage target remain incomplete.
 ## Shared-constant kernels, dispatch and e/pi qualification
 
 On baseline 7a82b3407da77accfa95bf4231d2acae132aedd4, read every line of
-crates/hyperreal/src/computable/approximation/constants.rs (233 lines),
+`crates/hyperreal/src/computable/approximation/constants.rs` (233 lines),
 approximation/dispatch.rs (161), approximation/e_plan_tests.rs (113), and
 computable/approximation.rs (97). These 604 lines are new whole-file review
 credit. The owning layer is Hyperreal's retained-expression evaluation, under
@@ -18177,7 +18177,7 @@ not credit all included files as reviewed. The repository-wide line audit and
 ## Trigonometric approximation kernels and coarse-result gaps
 
 On 2026-11-27, reviewed all 995 baseline lines of
-crates/hyperreal/src/computable/approximation/trig.rs at
+`crates/hyperreal/src/computable/approximation/trig.rs` at
 f0d53a8431d8b6cdda532f8ba3a4401b311def21. All thirty-one functions lacked
 Rustdoc. Added thirty-one blocks describing their mathematical roles, exact
 source relationships, sample units, range assumptions, cancellation behavior
@@ -18294,9 +18294,9 @@ On 2026-11-27, reviewed the complete files at baseline
 
 | File | Baseline lines | Documented declarations |
 | --- | ---: | ---: |
-| crates/hyperreal/src/computable/approximation/certified_interval.rs | 29 | 5 |
-| crates/hyperreal/src/computable/approximation/inverse_isometric_latitude.rs | 157 | 4 |
-| crates/hyperreal/tests/inverse_isometric_latitude.rs | 325 | 15 |
+| `crates/hyperreal/src/computable/approximation/certified_interval.rs` | 29 | 5 |
+| `crates/hyperreal/src/computable/approximation/inverse_isometric_latitude.rs` | 157 | 4 |
+| `crates/hyperreal/tests/inverse_isometric_latitude.rs` | 325 | 15 |
 
 All 511 lines were reviewed; the twenty-four declarations now have Rustdoc.
 The owner is Hyperreal's scalar approximation/enclosure layer (P1–P7), with
@@ -18416,11 +18416,11 @@ ba8c8bf2591b0cbdd3d5ad7a5081a754cd0507b2:
 
 | File | Baseline lines | Documented items |
 | --- | ---: | ---: |
-| crates/hyperreal/src/computable/approximation/elliptic_integrals.rs | 215 | 3 |
-| crates/hyperreal/src/computable/approximation/elliptic_tests.rs | 92 | 4 |
-| crates/hyperreal/src/computable/node/elliptic_integrals.rs | 19 | 2 |
-| crates/hyperreal/src/real/arithmetic/elliptic_integrals.rs | 54 | 4 |
-| crates/hyperreal/tests/elliptic_integrals.rs | 287 | 14 |
+| `crates/hyperreal/src/computable/approximation/elliptic_integrals.rs` | 215 | 3 |
+| `crates/hyperreal/src/computable/approximation/elliptic_tests.rs` | 92 | 4 |
+| `crates/hyperreal/src/computable/node/elliptic_integrals.rs` | 19 | 2 |
+| `crates/hyperreal/src/real/arithmetic/elliptic_integrals.rs` | 54 | 4 |
+| `crates/hyperreal/tests/elliptic_integrals.rs` | 287 | 14 |
 
 All 667 lines were reviewed. The twenty-seven Rustdoc blocks include twenty-five
 new blocks and two existing public operation descriptions. Impl blocks, private
@@ -18557,12 +18557,12 @@ f95ab5c0dbec947c6a860b9233e07c18e7d49423:
 
 | File | Baseline lines | Documented declarations |
 | --- | ---: | ---: |
-| crates/hyperreal/src/computable/node/legendre_integrals.rs | 65 | 3 |
-| crates/hyperreal/src/computable/approximation/legendre_integrals.rs | 66 | 2 |
-| crates/hyperreal/src/real/arithmetic/legendre_integrals.rs | 64 | 7 |
-| crates/hyperreal/src/computable/approximation/legendre_tests.rs | 29 | 2 |
-| crates/hyperreal/tests/legendre_integrals.rs | 393 | 17 |
-| crates/hyperreal/tests/support/legendre_oracle.rs | 79 | 5 |
+| `crates/hyperreal/src/computable/node/legendre_integrals.rs` | 65 | 3 |
+| `crates/hyperreal/src/computable/approximation/legendre_integrals.rs` | 66 | 2 |
+| `crates/hyperreal/src/real/arithmetic/legendre_integrals.rs` | 64 | 7 |
+| `crates/hyperreal/src/computable/approximation/legendre_tests.rs` | 29 | 2 |
+| `crates/hyperreal/tests/legendre_integrals.rs` | 393 | 17 |
+| `crates/hyperreal/tests/support/legendre_oracle.rs` | 79 | 5 |
 
 All 696 lines were reviewed. Thirty-seven Rustdoc blocks cover thirty-six
 named declarations and the shared oracle's module overview: thirty-two new
@@ -18706,12 +18706,12 @@ c40f8d309c8b2bbffff80104fd4ec936da9a3d46. Reviewed all lines of these files:
 
 | File | Baseline lines | Documented declarations |
 | --- | ---: | ---: |
-| crates/hyperreal/src/computable/node/inverse_legendre.rs | 74 | 3 |
-| crates/hyperreal/src/computable/approximation/inverse_legendre.rs | 109 | 2 |
-| crates/hyperreal/src/real/arithmetic/inverse_legendre.rs | 41 | 5 |
-| crates/hyperreal/src/computable/approximation/inverse_legendre_tests.rs | 31 | 2 |
-| crates/hyperreal/tests/inverse_legendre.rs | 330 | 19 |
-| crates/hyperreal/tests/support/inverse_legendre_oracle.rs | 48 | 1 |
+| `crates/hyperreal/src/computable/node/inverse_legendre.rs` | 74 | 3 |
+| `crates/hyperreal/src/computable/approximation/inverse_legendre.rs` | 109 | 2 |
+| `crates/hyperreal/src/real/arithmetic/inverse_legendre.rs` | 41 | 5 |
+| `crates/hyperreal/src/computable/approximation/inverse_legendre_tests.rs` | 31 | 2 |
+| `crates/hyperreal/tests/inverse_legendre.rs` | 330 | 19 |
+| `crates/hyperreal/tests/support/inverse_legendre_oracle.rs` | 48 | 1 |
 
 The 633-line review accounts for thirty-three Rustdoc blocks: thirty-two named
 declarations and one oracle module overview, including thirty new blocks and
@@ -18875,12 +18875,12 @@ On 2026-11-27, reviewed all lines of six files at clean rustdoc baseline
 
 | File | Baseline lines | Documented declarations |
 | --- | ---: | ---: |
-| crates/hyperreal/src/computable/approximation/jacobi.rs | 36 | 1 |
-| crates/hyperreal/src/computable/approximation/jacobi_tests.rs | 29 | 1 |
-| crates/hyperreal/src/real/arithmetic/jacobi.rs | 105 | 5 |
-| crates/hyperreal/tests/jacobi.rs | 321 | 16 |
-| crates/hyperreal/tests/jacobi_prepared.rs | 164 | 7 |
-| crates/hyperreal/tests/support/jacobi_oracle.rs | 13 | 1 |
+| `crates/hyperreal/src/computable/approximation/jacobi.rs` | 36 | 1 |
+| `crates/hyperreal/src/computable/approximation/jacobi_tests.rs` | 29 | 1 |
+| `crates/hyperreal/src/real/arithmetic/jacobi.rs` | 105 | 5 |
+| `crates/hyperreal/tests/jacobi.rs` | 321 | 16 |
+| `crates/hyperreal/tests/jacobi_prepared.rs` | 164 | 7 |
+| `crates/hyperreal/tests/support/jacobi_oracle.rs` | 13 | 1 |
 
 This accounts for 668 baseline lines and 32 Rustdoc blocks: 31 declarations and
 one module overview. Twenty-eight blocks are new, three public descriptions were
@@ -19021,8 +19021,8 @@ On 2026-11-27, reviewed the following whole files at clean rustdoc baseline
 
 | File | Baseline lines | Documented declarations |
 | --- | ---: | ---: |
-| crates/hyperreal/src/computable/approximation/statistics.rs | 258 | 11 |
-| crates/hyperreal/tests/normal_quantile_evidence.rs | 294 | 10 |
+| `crates/hyperreal/src/computable/approximation/statistics.rs` | 258 | 11 |
+| `crates/hyperreal/tests/normal_quantile_evidence.rs` | 294 | 10 |
 
 The 552-line whole-file review is supplemented by two named-item reviews:
 Computable::normal_quantile in computable/node/algebra.rs and
@@ -19163,7 +19163,7 @@ remain incomplete.
 ## Approximation recipes, private payload fields and wire distinctions
 
 On 2026-11-27, reviewed all 269 baseline lines of
-crates/hyperreal/src/computable/approximation/representation.rs at clean rustdoc
+`crates/hyperreal/src/computable/approximation/representation.rs` at clean rustdoc
 revision 4c09e07574d21d25c370b8a51df9c0ed0e8ff8a8. The file now documents all
 197 authored items, including tuple fields rather than relying only on variant
 summaries:
@@ -19294,7 +19294,7 @@ line review and full coverage remain incomplete.
 
 Baseline: 9740ca5859ffedf0058beae7f90d4afbc2e65816, branch rustdoc. Reviewed
 all 833 baseline lines of
-crates/hyperreal/src/computable/node/primitive_constructors.rs, including the
+`crates/hyperreal/src/computable/node/primitive_constructors.rs`, including the
 function-local comparison enum, its tuple fields and both nested functions.
 The earlier constant-cache batch covered only scoped comments in this file;
 this entry supplies whole-file review credit. Read the relevant callers in
@@ -19410,7 +19410,7 @@ Repository-wide line review and full coverage remain incomplete.
 
 Baseline: a41e2b559d799640538ebe0459141777e39eaa81, branch rustdoc. Reviewed
 all 810 baseline lines of
-crates/hyperreal/src/computable/node/roots_inverse_hyperbolic.rs. Previous entries
+`crates/hyperreal/src/computable/node/roots_inverse_hyperbolic.rs`. Previous entries
 only inspected callers or selected methods in this file. This batch supplies
 whole-file credit, including its scaled-square closure and all branch/constant
 paths. Read the relevant rational extraction, approximation kernels, bound/cache
@@ -19525,7 +19525,7 @@ agents. Repository-wide line review and complete coverage remain unfinished.
 ## Computable diagnostic formatting and unit-fixture audit
 
 Baseline: a13d1719c9596333b282334719d218d7ce5d394f, branch rustdoc. Reviewed
-all 621 baseline lines of crates/hyperreal/src/computable/format.rs, including
+all 621 baseline lines of `crates/hyperreal/src/computable/format.rs`, including
 all literal digit fixtures, 25 tests, their string helper, local bit planner,
 placement payloads and trait implementations. Previous formatting entries audited
 Real adapters and integration tests, not this implementation. Read its magnitude
@@ -20190,7 +20190,7 @@ repository line review and all-configuration coverage remain unfinished.
 ## Hyperreal shared polynomial state, arithmetic and limit witnesses (27 November 2026)
 
 Baseline: 75dba5e1f9d33321a6428e5a2ce6ca6345fc9dd6 on rustdoc. Whole-file
-review covered crates/hyperreal/src/computable/node/ring_polynomial.rs
+review covered `crates/hyperreal/src/computable/node/ring_polynomial.rs`
 (378 baseline lines) and ring_polynomial_tests.rs (138), totaling 516 lines.
 Prior contextual reads of the shared state did not count as whole-file review.
 Field consumers were inspected in the quotient, root, trig-congruence,
@@ -24060,7 +24060,7 @@ The final file has 311 lines. This includes all arithmetic, bit-reversal and
 butterfly loops, digit packing, checks, CRT reconstruction and carry propagation.
 Context review covered the previously audited production selector/scalar benchmark,
 the two existing NTT unit tests and the magnitude-probe classification in
-crates/hyperreal/tests/gmp_api_coverage.rs. These contextual reads are not whole-
+`crates/hyperreal/tests/gmp_api_coverage.rs`. These contextual reads are not whole-
 file review credits for the larger unit/integration test sources.
 
 The owning layer is Hyperreal's exact integer magnitude benchmark candidate.
@@ -53595,6 +53595,85 @@ runs those suites on the 32-bit target. Native and fuzz Clippy, formatting,
 the runnable quickstart and the audit-tool suites passed. Zizmor’s pedantic
 strict-collection offline scan reported no findings. The scope inventory lists
 1,074 tracked Rust files without an explicit ledger reference.
+
+## Hyperreal scientific input and decimal output (2026-12-12)
+
+Reviewed the rational text anchor in `crates/hyperreal/src/rational/parse.rs`,
+its facade in `crates/hyperreal/src/rational/mod.rs`, and the parser and
+formatter in `crates/hyperreal/src/rational/arithmetic/format_parse.rs`.
+On the Real side, reviewed the assembly in `crates/hyperreal/src/real/arithmetic.rs`
+and each method, helper, and local display adapter in
+`crates/hyperreal/src/real/arithmetic/format_parse.rs`,
+`crates/hyperreal/src/real/arithmetic/decimal.rs` and
+`crates/hyperreal/src/real/arithmetic/scientific.rs`.
+Traced the exact ingress, lazy exponent fallback, ordinary display and checked
+rounding through their public entry points. Hyperdrc consumes the diagnostic
+decimal adapter in its rule messages.
+
+On `4a825ce11`, parsing `-10e-1000003` as a Rational returned
+`Exhausted`. Its reduced denominator is 10 raised to 1,000,002, exactly
+the allowance for a two-digit significand. The old check charged a power
+the wide parser would cancel before construction. Under P1, P5 and P6 the
+parser now charges the retained decimal power after removing significand
+zeros. A fixed-width path still handles ordinary short literals. Wide
+construction checks the allowance before joining digits or raising ten to a
+power. The exponent magnitude must be representable on the target and the
+retained power must fit the backend exponent type. The input-length
+allowance bounds decimal expansion, with no total-work or memory guarantee.
+
+`crates/hyperreal/tests/string_parsing_corpus.rs` reproduces the failure and
+checks both boundary spellings against an independently constructed exact
+rational. Real exposes the same rational parts. An additional decimal place
+beyond the allowance exhausts and malformed input returns a syntax error.
+Wide significands exercise trailing zeros in the integer, in the fraction,
+and across the point. A 32-bit WASI consumer separately checked the sign,
+numerator, denominator, Real binding and over-limit outcome.
+
+For checked output, exact rationals round directly by quotient and remainder.
+Computables require an enclosure separated from zero and matching endpoint
+strings. The adaptive notation boundary uses the unrounded absolute value.
+Fixed zero text can retain a negative sign. The diagnostic adapter prints
+typed failure names and trims only default-precision mantissa zeros. Legacy
+alternate and exponent formatting use a binary sample and a magnitude search.
+The two local diagnostic and fixed view types, their fields and trait
+implementations were reviewed in source.
+
+Default and all-feature private HTML and hidden/private JSON builds passed
+with warnings denied. Across the seven library sources, JSON found attached
+prose on all 39 authored named items in both builds. Three derived trait
+methods have no separately attached prose. Both configurations passed the
+six selected doctests. The targeted integration suites passed 28 tests on
+default and 38 with all features, including the serde roundtrip harness.
+The complete library suites passed 970 and 1,075 tests respectively.
+The crate and corpus target passed all-feature Clippy. The all-feature
+WASI library compiled.
+
+Reviewed `crates/hyperreal/benches/support/gmp_reference.rs` and the current
+`crates/hyperreal/tests/gmp_api_coverage.rs` in full. The oracle helpers
+separate rounded MPFR point arithmetic, directed finite binary64 bounds
+and exact GMP rational operations. The inverse Mills quotient inherits
+input precision while using two 128-bit constants. The API classification
+test scans source text for names and checks benchmark text or exceptions.
+It cannot establish that the named operations run in a timed workload.
+All eleven numerical and classification tests passed. Private target JSON
+generated with Cargo’s actual dependency arguments documented all 15 items
+sourced to the shared oracle under both consumers and six items sourced to
+the classification target. Expanded harnesses registered the eleven GMP
+tests and four parser corpus cases. Both GMP targets passed Clippy.
+
+### Historical audit references
+
+Restored machine-readable paths in 73 existing records, preserving their
+original wording, review dates and scope. Comparing source blobs on
+`4a825ce11` with the commits that introduced those ledger lines gave 69
+identical and four changed files. The changed files are
+`crates/hyperlattice-interval/tests/norms.rs`,
+`crates/hyperreal/src/real/arithmetic/classification.rs`,
+`crates/hyperreal/src/computable/node/roots_inverse_hyperbolic.rs` and
+`crates/hyperreal/tests/gmp_api_coverage.rs`. The last entry records a
+contextual read. The current GMP source review is recorded above. A path
+locator alone supplies no whole-file or current semantic review credit.
+The inventory now lists 995 tracked Rust files without an explicit reference.
 
 ## Next work
 

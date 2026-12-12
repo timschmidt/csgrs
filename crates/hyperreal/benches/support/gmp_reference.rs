@@ -98,7 +98,8 @@ pub(crate) fn gmp_cosc(mut x: Float) -> Float {
 }
 
 /// Evaluate the lower-tail inverse Mills ratio as density divided by cumulative probability.
-/// Both components round at the 128-bit fixture precision. Extreme tails may underflow.
+/// The density and CDF inherit the input precision and use 128-bit constants.
+/// Their quotient is a rounded point. Extreme tails may underflow.
 pub(crate) fn gmp_normal_inverse_mills(x: Float) -> Float {
     gmp_standard_normal_pdf(x.clone()) / gmp_standard_normal_cdf(x)
 }
@@ -109,6 +110,7 @@ pub(crate) fn gmp_normal_inverse_mills(x: Float) -> Float {
 pub(crate) fn gmp_rational_is_perfect_power(value: &GmpRational) -> bool {
     Integer::from(value.numer() * value.denom()).is_perfect_power()
 }
+
 /// Sum the binomial tail for I_x(a,b) using exact integer coefficients and rounded
 /// MPFR powers. Return None for zero shapes, degree a+b−1 exceeding u32, or x
 /// outside `[0, 1]` (including NaN). Work grows with the number and size of terms.
