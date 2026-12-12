@@ -1,3 +1,5 @@
+//! Selected solid occurrences and their faceted STEP entity and segment mappings.
+
 use hyperbrep::{EdgeUseRef, FaceRef, SolidRef, VertexRef, WireRef};
 
 /// One explicitly selected native solid occurrence, with its output name.
@@ -49,12 +51,19 @@ pub struct WrittenEdgeUse<'a> {
 /// Complete source accounting for one selected body occurrence.
 #[derive(Debug)]
 pub struct WrittenBody<'a> {
+    /// Native solid selected for this occurrence. Two occurrences can borrow the same solid.
     pub(super) source: SolidRef<'a>,
+    /// FACETED_BREP carrying this occurrence’s name and outer shell.
     pub(super) entity: u64,
+    /// CLOSED_SHELL collecting the exported faces of this occurrence.
     pub(super) shell: u64,
+    /// Used vertices in first-encounter order. The writer keys reuse by native vertex identity.
     pub(super) vertices: Vec<WrittenVertex<'a>>,
+    /// Faces in outer-shell traversal order with their emitted supports.
     pub(super) faces: Vec<WrittenFace<'a>>,
+    /// Boundary loops in face order, with each outer loop followed by its holes.
     pub(super) wires: Vec<WrittenWire<'a>>,
+    /// Directed source uses indexed by polygon and segment, including each closing segment.
     pub(super) edge_uses: Vec<WrittenEdgeUse<'a>>,
 }
 impl<'a> WrittenBody<'a> {
@@ -96,8 +105,11 @@ impl<'a> WrittenBody<'a> {
 /// archive when those representations must survive unchanged.
 #[derive(Debug)]
 pub struct FacetedStep<'a> {
+    /// Completed Part 21 text, including the product records and closing delimiter.
     pub(super) text: String,
+    /// Shape representation ID in this text for selected reimport.
     pub(super) representation: u64,
+    /// Per-occurrence mappings in the caller’s selection order.
     pub(super) bodies: Vec<WrittenBody<'a>>,
 }
 impl<'a> FacetedStep<'a> {

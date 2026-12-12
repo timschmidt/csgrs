@@ -1,5 +1,6 @@
 //! Absolute costs for exact analytic export, checked and fully materialized.
 #[allow(dead_code)]
+/// Shared native graph and reimport assertions used before timing completed exports.
 #[path = "../tests/support/analytic_export.rs"]
 mod acceptance;
 use acceptance::cylinder;
@@ -10,10 +11,15 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Forward system allocator operations while counting requests in a measurement window.
 struct CountingAllocator;
+/// Whether allocation and reallocation requests contribute to the current sample.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Count of successful or attempted allocation requests, including reallocations.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Cumulative requested bytes including the entire new size on each reallocation.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Charge one request and its size while the process-wide counter is enabled.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -23,25 +29,32 @@ fn record(size: usize) {
 // SAFETY: The original pointers and layouts pass unchanged to System; the
 // independent counters neither inspect allocations nor change their lifetime.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Charge the requested layout size and forward the allocation to System.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Charge the full zeroed layout size before requesting storage from System.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Charge the new allocation size and forward the original pointer and layout.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Release the system allocation without subtracting from the cumulative request count.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
+/// Install the counting wrapper for this benchmark process.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Obtain a reference receipt before measurement, then time checked iterations and emit
+/// elapsed nanoseconds and cumulative allocator requests.
 fn measure(name: &str, iterations: u32, outcome: &str, mut operation: impl FnMut() -> u64) {
     let expected = operation();
     CALLS.store(0, Ordering::Relaxed);
@@ -60,11 +73,14 @@ fn measure(name: &str, iterations: u32, outcome: &str, mut operation: impl FnMut
         BYTES.load(Ordering::Relaxed)
     );
 }
+/// Compute the wrapping 64-bit FNV-1a receipt over the complete exchange bytes.
 fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     })
 }
+/// Validate the reference graph and reimport before timing. Every measured export must
+/// match the complete text and per-occurrence topology counts and retain two uses per edge.
 fn export(name: &str, inputs: &[StepBody<'_>], iterations: u32) {
     let options = StepWriteOptions::new("benchmark.step", "2026-10-16T00:00:00");
     let output = acceptance::export(inputs, &options);
@@ -106,6 +122,8 @@ fn export(name: &str, inputs: &[StepBody<'_>], iterations: u32) {
         digest(result.into_text().as_bytes())
     });
 }
+/// Measure six solid selections, a subdivision and transform round trip and typed refusal
+/// of a cylinder with a nonterminating decimal radius.
 fn main() {
     let native = builder::cylinder(5.into(), 7.into()).unwrap();
     let input = StepBody {

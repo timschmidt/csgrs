@@ -11,21 +11,26 @@ use hyperlimit::{PredicateOutcome, compare_reals};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 #[allow(dead_code)]
+/// Independent cylinder inputs, source-entity edits and native reconstruction checks.
 #[path = "analytic_cylinder.rs"]
 pub mod cylinder;
 #[allow(dead_code)]
+/// Adds independent two-dimensional edge representations to the cylinder fixtures.
 #[path = "supplied_pcurves.rs"]
 mod supplied;
 
+/// Evaluate exchange fixtures with strict predicates and finite solver allowances.
 pub fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000,
         promotions: 1000,
     })
 }
+/// Form an exact ratio with nonzero denominator for parameters, units or fixture dimensions.
 pub fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Require strict scalar comparison to decide equality, including for symbolic expressions.
 pub fn equal(a: &Real, b: &Real) {
     assert!(
         matches!(
@@ -38,11 +43,13 @@ pub fn equal(a: &Real, b: &Real) {
         "{a:?} != {b:?}"
     );
 }
+/// Require each Cartesian component to compare equal under strict predicates.
 fn equal_point(a: &Point3, b: &Point3) {
     equal(&a.x, &b.x);
     equal(&a.y, &b.y);
     equal(&a.z, &b.z);
 }
+/// Select an argument by position from the first component of a known fixture entity.
 fn argument<'e, 'a>(file: &'e StepFile<'a>, id: u64, index: usize) -> Value<'e, 'a> {
     file.syntax()
         .entity(id)
@@ -54,6 +61,7 @@ fn argument<'e, 'a>(file: &'e StepFile<'a>, id: u64, index: usize) -> Value<'e, 
         .nth(index)
         .unwrap()
 }
+/// Read the first component keyword of an emitted entity.
 fn name<'a>(file: &StepFile<'a>, id: u64) -> &'a str {
     file.syntax()
         .entity(id)
@@ -63,21 +71,25 @@ fn name<'a>(file: &StepFile<'a>, id: u64) -> &'a str {
         .unwrap()
         .name()
 }
+/// Extract a numeric instance ID from a required reference token.
 fn reference(value: Value<'_, '_>) -> u64 {
     let ValueKind::Reference(id) = value.kind() else {
         panic!("reference")
     };
     id
 }
+/// Collect reference targets in the order they appear in a fixture aggregate.
 fn refs(value: Value<'_, '_>) -> Vec<u64> {
     value.children().map(reference).collect()
 }
+/// Materialize a STEP decimal exactly within the default scalar limits.
 fn scalar(value: Value<'_, '_>) -> Real {
     let ValueKind::Real(number) = value.kind() else {
         panic!("real")
     };
     number.to_real(&NumberLimits::default()).unwrap()
 }
+/// Read a fixture Cartesian or direction triple from the second entity argument.
 fn vector(file: &StepFile<'_>, id: u64) -> Vector3 {
     Vector3::new(
         argument(file, id, 1)
@@ -88,9 +100,11 @@ fn vector(file: &StepFile<'_>, id: u64) -> Vector3 {
             .unwrap(),
     )
 }
+/// Interpret the coordinate triple of a fixture point in its declared length unit.
 fn point(file: &StepFile<'_>, id: u64) -> Point3 {
     Point3::from(vector(file, id))
 }
+/// Reconstruct the fixture’s orthogonal placement axes and right-handed cross direction.
 fn frame(file: &StepFile<'_>, id: u64) -> (Point3, Vector3, Vector3, Vector3) {
     assert_eq!(name(file, id), "AXIS2_PLACEMENT_3D");
     let origin = point(file, reference(argument(file, id, 1)));
@@ -104,6 +118,7 @@ fn frame(file: &StepFile<'_>, id: u64) -> (Point3, Vector3, Vector3, Vector3) {
     let y = z.cross(&x);
     (origin, x, y, z)
 }
+/// Compare a STEP Boolean enumeration to the expected sense or orientation.
 fn boolean(value: Value<'_, '_>, expected: bool) {
     assert_eq!(
         value.kind(),
@@ -111,6 +126,8 @@ fn boolean(value: Value<'_, '_>, expected: bool) {
     );
 }
 
+/// Evaluate the point and an oriented normal from the source record at the given UV.
+/// Supports planes, cylinders, ring tori and straight generators revolved about an axis.
 fn surface_sample(file: &StepFile<'_>, id: u64, uv: &Point2) -> (Point3, Vector3) {
     if name(file, id) == "SURFACE_OF_REVOLUTION" {
         let line = reference(argument(file, id, 1));
@@ -163,7 +180,8 @@ fn surface_sample(file: &StepFile<'_>, id: u64, uv: &Point2) -> (Point3, Vector3
     }
 }
 
-/// Checks each imported chart map against the independent source formula.
+/// Evaluate the source surface formula at each boundary pcurve midpoint. Account for
+/// source length and angle units and compare both the point and the oriented normal.
 pub fn source_maps(file: &StepFile<'_>, imported: &ImportedRepresentation) {
     let length = &imported.units().length.scale_to_si;
     for body in imported.bodies() {
@@ -237,8 +255,9 @@ pub fn source_maps(file: &StepFile<'_>, imported: &ImportedRepresentation) {
     }
 }
 
-/// Independently interprets the selected STEP carrier formulas and all topology.
-/// It does not call the geometry importer or use the writer's geometry views.
+/// Read the emitted graph directly. Check occurrence and incidence IDs, five parameters
+/// per line or circle and each boundary pcurve midpoint on the supported analytic surfaces.
+/// For extrusions and cones also compare the oriented normals there.
 pub fn graph(output: &AdvancedStep<'_>, scale: &Real) {
     let file = StepFile::read(output.text().as_bytes(), &StepReadOptions::default()).unwrap();
     assert_eq!(file.syntax().unresolved_references().count(), 0);
@@ -484,6 +503,7 @@ pub fn graph(output: &AdvancedStep<'_>, scale: &Real) {
     }
 }
 
+/// Export twice for deterministic bytes and validate the entity graph and source maps.
 pub fn export<'a>(inputs: &[StepBody<'a>], options: &StepWriteOptions<'_>) -> AdvancedStep<'a> {
     let output = write_advanced(inputs, options, &context())
         .result
@@ -501,6 +521,8 @@ pub fn export<'a>(inputs: &[StepBody<'a>], options: &StepWriteOptions<'_>) -> Ad
     graph(&output, &options.length_unit.metres_per_unit);
     output
 }
+/// Import the selected representation, compare volume and topology counts per occurrence
+/// and validate a native JSON replay.
 pub fn reimport(output: &AdvancedStep<'_>) -> ImportedRepresentation {
     let file = StepFile::read(output.text().as_bytes(), &StepReadOptions::default()).unwrap();
     let imported = file
@@ -544,6 +566,7 @@ pub fn reimport(output: &AdvancedStep<'_>) -> ImportedRepresentation {
     }
     imported
 }
+/// Round-trip one solid in metres with the graph and native replay assertions enabled.
 pub fn check(solid: SolidRef<'_>) -> ImportedRepresentation {
     reimport(&export(
         &[StepBody {
@@ -554,6 +577,7 @@ pub fn check(solid: SolidRef<'_>) -> ImportedRepresentation {
     ))
 }
 
+/// Exercise full and partitioned circles, use reversal, independently supplied pcurves and axis signs.
 pub fn imported_circles() {
     for text in [
         cylinder::CYLINDER.to_string(),
@@ -573,6 +597,7 @@ pub fn imported_circles() {
     }
 }
 
+/// Split a circular and a straight edge, then translate or reflect the solid and check its exact volume.
 pub fn frames_and_edits() {
     for text in [
         cylinder::CYLINDER,
@@ -614,6 +639,7 @@ pub fn frames_and_edits() {
     }
 }
 
+/// Round-trip independent planar solids and a sheared split box with expected volume 48.
 pub fn planar_holes() {
     for text in [
         include_str!("../fixtures/faceted-box.step"),
@@ -659,6 +685,7 @@ pub fn planar_holes() {
     );
 }
 
+/// Check repeated cylinder occurrences in three units and classify a point in a narrow gap.
 pub fn units_and_occurrences() {
     use hyperbrep_io::step::WriteLengthUnit;
     let native = builder::cylinder(5.into(), 7.into()).unwrap();
@@ -713,6 +740,8 @@ pub fn units_and_occurrences() {
     }
 }
 
+/// Convert reflected and unreflected cylinders to millimetres or inches and back. Verify cubic
+/// volume scaling and empty differences in both directions after undoing the length scale.
 pub fn scaled_units() {
     use hyperbrep_io::step::WriteLengthUnit;
     let native = builder::cylinder(5.into(), 7.into()).unwrap();
@@ -762,10 +791,13 @@ pub fn scaled_units() {
                 .unwrap();
             let result = BodySet::from_solid(recovered.solids().next().unwrap());
             assert!(boolean::difference(&result, &native).unwrap().is_empty());
+            assert!(boolean::difference(&native, &result).unwrap().is_empty());
         }
     }
 }
 
+/// Round-trip a disconnected union and reuse its source operands for subtraction, intersection
+/// and recovery from an empty result.
 pub fn composition() {
     let original = builder::cylinder(5.into(), 7.into()).unwrap();
     let imported = check(original.bodies().next().unwrap());
@@ -802,6 +834,8 @@ pub fn composition() {
     cylinder::check(replay.bodies()[0].model());
 }
 
+/// Locate unsupported geometry and numeric failures after a valid first body. Exercise empty
+/// selection, invalid units, retry and an enclosing approximate policy on a certified export.
 pub fn failures_and_recovery() {
     use hyperbrep_io::step::WriteErrorKind;
     let native = builder::cylinder(5.into(), 7.into()).unwrap();
@@ -885,6 +919,8 @@ pub fn failures_and_recovery() {
     assert_eq!(approximate.certified().unwrap(), normal);
 }
 
+/// Set the allowance from a completed cylinder export and lower each resource separately.
+/// Require the typed limit and a byte-identical retry.
 pub fn limits() {
     use hyperbrep_io::step::{WriteErrorKind, WriteResource};
     let native = builder::cylinder(5.into(), 7.into()).unwrap();

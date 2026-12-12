@@ -1,3 +1,5 @@
+//! Source identities and parameter maps for advanced STEP output.
+
 use hyperbrep::{
     EdgeRef, EdgeUseRef, FaceRef, Orientation, Point2, Real, SolidRef, Vector2, VertexRef, WireRef,
 };
@@ -13,7 +15,11 @@ pub struct WrittenAdvancedVertex<'a> {
     pub point: u64,
 }
 
-/// A native edge and the exact parameterization of its emitted LINE or CIRCLE.
+/// A native edge and its directed parameter interval on the emitted spatial curve.
+/// A line uses distance in output units from the start vertex. A circle uses
+/// unwrapped radians. Rational Bézier and NURBS edges retain their native trim
+/// parameters on the emitted B-spline. A reversed wire use traverses this
+/// same edge interval in the opposite direction.
 #[derive(Clone, Debug)]
 pub struct WrittenAdvancedEdge<'a> {
     /// Original model-bound edge, with its retained native parameter interval.
@@ -97,13 +103,21 @@ pub struct WrittenAdvancedEdgeUse<'a> {
 /// Complete encoding report for one explicitly selected solid occurrence.
 #[derive(Debug)]
 pub struct WrittenAdvancedBody<'a> {
+    /// Native solid selected for this occurrence. Two occurrences can borrow the same solid.
     pub(super) source: SolidRef<'a>,
+    /// MANIFOLD_SOLID_BREP carrying this occurrence’s name and outer shell.
     pub(super) entity: u64,
+    /// CLOSED_SHELL collecting the exported faces of this occurrence.
     pub(super) shell: u64,
+    /// Used vertices in first-encounter order. The writer keys reuse by native vertex identity.
     pub(super) vertices: Vec<WrittenAdvancedVertex<'a>>,
+    /// One EDGE_CURVE and parameter interval per distinct native edge in first-use order.
     pub(super) edges: Vec<WrittenAdvancedEdge<'a>>,
+    /// Faces in outer-shell traversal order with their emitted supports.
     pub(super) faces: Vec<WrittenAdvancedFace<'a>>,
+    /// Boundary loops in face order, with each outer loop followed by its holes.
     pub(super) wires: Vec<WrittenAdvancedWire<'a>>,
+    /// One ORIENTED_EDGE mapping per traversal, including repeated uses of a seam.
     pub(super) edge_uses: Vec<WrittenAdvancedEdgeUse<'a>>,
 }
 impl<'a> WrittenAdvancedBody<'a> {
@@ -148,8 +162,11 @@ impl<'a> WrittenAdvancedBody<'a> {
 /// those representations must survive. Each input occurrence remains distinct.
 #[derive(Debug)]
 pub struct AdvancedStep<'a> {
+    /// Completed Part 21 text, including the product records and closing delimiter.
     pub(super) text: String,
+    /// Shape representation ID in this text for selected reimport.
     pub(super) representation: u64,
+    /// Per-occurrence mappings in the caller’s selection order.
     pub(super) bodies: Vec<WrittenAdvancedBody<'a>>,
 }
 impl<'a> AdvancedStep<'a> {

@@ -52359,6 +52359,82 @@ inventory suites passed.
 Of 3,164 tracked Rust paths, 1,178 still lack an exact-path reference in this
 ledger. Whole-repository semantic and configuration coverage remain open.
 
+## STEP writer topology and parameter reports (12 December 2026)
+
+Reviewed the faceted writer and its occurrence-scoped reports in
+`crates/hyperbrep-io/src/step/write/faceted.rs` and
+`crates/hyperbrep-io/src/step/write/types.rs`. Each loop uses the start
+vertex of each directed edge use. Consecutive starts, including the last
+and first, identify the implicit segments. The cross products of triangles
+from the first outer vertex give the plane normal. This explains which
+native identity, orientation and segment index each report preserves.
+
+Reviewed `crates/hyperbrep-io/src/step/write/advanced/mod.rs`,
+`crates/hyperbrep-io/src/step/write/advanced/cone.rs` and
+`crates/hyperbrep-io/src/step/write/advanced/types.rs`. Vertex, edge and
+support sharing is local to a selected solid occurrence. The cone encoder
+tries the apex, then a longitude-zero generator and the directed boundary
+vertex at each pcurve endpoint. Only rational or finite-decimal encoding
+refusals permit another candidate. The report for a native edge now documents
+the emitted B-spline parameter interval as well as line distance and
+unwrapped circle angle.
+
+Reviewed the public export tests and raw graph witnesses in
+`crates/hyperbrep-io/tests/step_write.rs`,
+`crates/hyperbrep-io/tests/step_write_geometry.rs`,
+`crates/hyperbrep-io/tests/step_write_advanced.rs` and
+`crates/hyperbrep-io/tests/support/analytic_export.rs`. These exercises
+check source identities, coordinates, oriented uses, unit conversions and
+parameter maps. The analytic graph evaluator checks five positions per
+line or circle and each boundary pcurve midpoint on its supported surfaces.
+
+Reviewed `crates/hyperbrep-io/tests/spline_exchange.rs`,
+`crates/hyperbrep-io/tests/support/spline_exchange.rs` and
+`crates/hyperbrep-io/tests/fixtures/spline-extrusion.step`. Representation
+96 sweeps a parabolic segment of area 32/3 through three units. For both
+spline edges in each of ten unit and carrier combinations, the fixture now
+checks the writer’s reported parameters against an independent interval,
+the reimported curve ID and map, and the two native vertex coordinates.
+The restricted interval is [1/4,3/4]. The other native splines use [2,4],
+including the reoriented spline imported from an oppositely directed curve.
+The scaled-cylinder and reconstructed-prism fixtures now check both
+regularized differences when comparing the resulting solids.
+
+An isolated copy of the writer substituted the spline start for its end
+in the returned edge report. The emitted geometry still reimported, and
+the independent prism test from `74888c656` passed. The expanded test
+failed on the first edge with the reported interval [2,2] against the
+expected [2,4]. Both test versions ran against the same modified writer.
+
+Reviewed `crates/hyperbrep-io/benches/analytic_export.rs`. Each timed
+export checks complete bytes, topology counts and two uses per edge after
+an independent graph check and reimport in the setup. The separate edit
+case times the full round trip. Allocation counts measure requested storage
+including the new size on reallocation.
+
+All 28 cases across the five native targets passed, including eight cone
+cases. The 20 faceted, advanced and spline cases also passed on WASI
+Preview 1. The native harness registrations match the authored tests.
+Private library Rustdoc JSON found 161 named entries in the five writer
+modules. All 134 authored entries had attached documentation. The other
+27 were derived trait methods. All eight optimized benchmark cases completed,
+including the expected refusal. The 32-occurrence export averaged 4.26 ms
+over 15 iterations while checking the complete exchange and topology report.
+
+For the integration sources, direct `cargo rustdoc --test` omitted the
+package’s own library dependency on this toolchain. A temporary manifest
+declared it explicitly and built the real source paths with private items
+and warnings denied. This caught two mathematical intervals parsed as
+intra-doc links. With those intervals marked as code, all 77 named entries
+located in the seven reviewed test and benchmark files had attached prose.
+Rustdoc omits the test functions themselves in this view. All 20 authored
+test functions in the four reviewed integration roots had attached source
+documentation and appeared in their compiled test registries.
+Focused Clippy, formatting and both audit inventory suites passed.
+
+Of the 3,164 tracked Rust paths, 1,166 still lack an exact-path reference
+in this ledger.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

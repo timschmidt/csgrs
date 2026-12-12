@@ -3,13 +3,19 @@ use super::super::number;
 use super::{Output, WriteError, WriteErrorKind, WrittenSurfaceParameters, geometry};
 use hyperbrep::{Direction, FaceRef, Point2, Point3, Real, Surface, Vector2, Vector3};
 
+/// A finite generator and axis placement with the affine map from native cone parameters.
 struct Anchor {
+    /// Start of the generator in the selected output length unit.
     point: Point3,
+    /// Point on the revolution axis at the generator anchor’s axial height, in output units.
     axis_point: Point3,
+    /// Native derivative along increasing slant distance, used for its oriented direction.
     velocity: Vector3,
+    /// Output longitude and unit-line distance relative to this generator anchor.
     parameters: WrittenSurfaceParameters,
 }
 
+/// Only a missing rational encoding or a nonterminating decimal permits another anchor.
 fn representability(error: &WriteError) -> bool {
     matches!(
         error.kind,
@@ -17,6 +23,8 @@ fn representability(error: &WriteError) -> bool {
     )
 }
 
+/// Check the point, its axial projection and the slant direction for exact STEP encoding.
+/// Offset longitude by the native angle and scale distances relative to this slant parameter.
 fn anchor(
     out: &Output,
     surface: &Surface,
@@ -64,6 +72,9 @@ fn anchor(
     })
 }
 
+/// Try the apex first. For each boundary pcurve endpoint try longitude zero at its slant
+/// parameter, then its directed vertex image. If every encoding declines, return the apex
+/// error. Predicate, budget and geometry failures propagate at the first failing candidate.
 fn select(out: &Output, face: FaceRef<'_>, scale: &Real) -> Result<Anchor, WriteError> {
     let surface = face.surface();
     let data = surface.conical_geometry().expect("native cone dispatch");
@@ -130,6 +141,8 @@ fn select(out: &Output, face: FaceRef<'_>, scale: &Real) -> Result<Anchor, Write
     Err(first_error)
 }
 
+/// Emit a unit-speed line and its axis of revolution for the selected finite anchor.
+/// The returned chart preserves orientation and can be shared across faces on the same cone.
 pub(super) fn surface(
     out: &mut Output,
     face: FaceRef<'_>,

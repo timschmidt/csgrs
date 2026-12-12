@@ -1,19 +1,25 @@
+//! Faceted writer ownership, interchange and admission through the public API.
+
 use hyperbrep::{OperationContext, Point3, Real, WorkBudget, builder};
 use hyperbrep_io::step::{
     ImportLimits, StepBody, StepFile, StepReadOptions, StepWriteOptions, WriteErrorKind,
     WriteLengthUnit, WriteLimits, WriteResource, write_faceted,
 };
 
+/// Use strict geometry predicates with a finite solver allowance for the exchange fixtures.
 fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000,
         promotions: 1000,
     })
 }
+/// Construct an exact coordinate or output-unit scale from small integers.
 fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Round-trip four independently authored solids in metres and millimetres. Check each polygon
+/// segment’s native directed use, including holes and closing segments.
 #[test]
 fn native_faceted_solids_export_every_body_hole_and_source_use_exactly() {
     for source in [
@@ -106,6 +112,8 @@ fn native_faceted_solids_export_every_body_hole_and_source_use_exactly() {
     }
 }
 
+/// Require typed refusals for nonterminating coordinates, rejected unit scales and four
+/// independent output limits. Distinguish body diagnostics from global unit errors.
 #[test]
 fn strict_writer_diagnoses_nonrepresentable_coordinates_units_and_limits() {
     let models = builder::cuboid(
@@ -192,6 +200,8 @@ fn strict_writer_diagnoses_nonrepresentable_coordinates_units_and_limits() {
     }
 }
 
+/// Export the same solid twice and check separate occurrence IDs, escaped labels and exact
+/// volume after importing both bodies.
 #[test]
 fn exact_file_metadata_and_repeated_occurrences_remain_explicit() {
     let models = builder::cuboid(

@@ -1,3 +1,5 @@
+//! Faceted STEP export of selected straight-edged planar solids.
+
 use super::{
     FacetedStep, StepBody, StepWriteOptions, WriteError, WriteErrorKind, WrittenBody,
     WrittenEdgeUse, WrittenFace, WrittenVertex, WrittenWire,
@@ -11,6 +13,8 @@ use hyperbrep::{
 };
 use std::collections::HashMap;
 
+/// Emit all selected occurrences in one faceted representation. An empty selection or a
+/// failed body returns an error and discards the partial text and source mappings.
 pub(super) fn write<'a>(
     sources: &[StepBody<'a>],
     options: &StepWriteOptions<'_>,
@@ -52,13 +56,20 @@ pub(super) fn write<'a>(
     })
 }
 
+/// First-use point lookup and source mappings scoped to a single solid occurrence.
 struct Body<'a> {
+    /// Map a native vertex to its point ID and coordinates in output units for plane construction.
     points: HashMap<VertexRef<'a>, (u64, Point3)>,
+    /// Point encodings in first-use order.
     vertices: Vec<WrittenVertex<'a>>,
+    /// Face and support encodings in outer-shell order.
     faces: Vec<WrittenFace<'a>>,
+    /// Outer and inner bounds in face traversal order.
     wires: Vec<WrittenWire<'a>>,
+    /// Directed native uses paired with their implicit polygon segments.
     edge_uses: Vec<WrittenEdgeUse<'a>>,
 }
+/// Walk the selected outer shell, rejecting cavity shells before emitting its faces.
 fn body<'a>(
     out: &mut Output,
     source: StepBody<'a>,
@@ -110,6 +121,8 @@ fn body<'a>(
     })
 }
 impl<'a> Body<'a> {
+    /// Share a point only for repeated uses of the same native vertex. Admit the rational source
+    /// coordinates and encode their exact quotients by the selected unit scale.
     fn vertex(
         &mut self,
         out: &mut Output,
@@ -152,6 +165,8 @@ impl<'a> Body<'a> {
         )?;
         Ok(entity)
     }
+    /// Use the directed start vertex of each straight edge to form an implicitly closed polygon.
+    /// Return the bound and ordered native vertices for construction of the face frame.
     fn wire(
         &mut self,
         out: &mut Output,
@@ -227,6 +242,8 @@ impl<'a> Body<'a> {
         }
         Ok((bound, sources))
     }
+    /// Rebuild a plane from the directed outer polygon. Summed triangle cross products supply
+    /// the oriented normal and the first segment supplies the reference direction. Attach the holes.
     fn face(
         &mut self,
         out: &mut Output,

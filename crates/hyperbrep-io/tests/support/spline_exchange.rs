@@ -1,17 +1,22 @@
+//! Exact interchange and subsequent modeling of clamped splines and spline extrusions.
+
 use hyperbrep::*;
 use hypercurve::{
     Curve2, CurveFamily2, CurvePath2, CurveRegion2, FillRule, LineSeg2, Point2 as CurvePoint2,
     QuadraticBezier2,
 };
 
+/// Construct a finite exact fixture ratio from small integer parts.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Return a planar profile point at the given integer coordinates.
 fn p(x: i32, y: i32) -> CurvePoint2 {
     CurvePoint2::from_values(x, y)
 }
 
+/// Require the exact difference to have a certified zero rational normal form.
 fn equal(actual: Real, expected: Real) {
     assert!(
         (actual - expected)
@@ -21,6 +26,7 @@ fn equal(actual: Real, expected: Real) {
     );
 }
 
+/// Close a translated quadratic parabola with its chord and optionally reverse the boundary.
 fn parabola(offset: i32, reverse: bool) -> CurvePath2 {
     // x = -2 + 4t + offset, y = 4 - 16t + 16t²: y = (x-offset)².
     let path = CurvePath2::try_new(vec![
@@ -37,6 +43,7 @@ fn parabola(offset: i32, reverse: bool) -> CurvePath2 {
     }
 }
 
+/// Construct a rectangular hole spanning x from −1/2 to 1/2, optionally reversing traversal.
 fn hole(reverse: bool) -> CurvePath2 {
     let points = [
         CurvePoint2::new(q(-1, 2), 1.into()),
@@ -61,6 +68,7 @@ fn hole(reverse: bool) -> CurvePath2 {
     }
 }
 
+/// Combine parabolic components with even-odd fill and optionally apply a reflected affine map.
 fn profile(reverse: bool, components: bool, affine: bool) -> CurveRegion2 {
     let mut paths = vec![parabola(0, reverse)];
     if components {
@@ -89,6 +97,7 @@ fn profile(reverse: bool, components: bool, affine: bool) -> CurveRegion2 {
     }
 }
 
+/// Reload native JSON, validate its source graph and require deterministic serialization.
 fn replay(model: &Model) -> Model {
     let text = model.to_json().unwrap();
     let cold = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -99,6 +108,8 @@ fn replay(model: &Model) -> Model {
     cold
 }
 
+/// Verify exact total volume, component count, paired edge uses and membership near the
+/// parabola and rectangular hole, transporting each query through the fixture’s affine map.
 fn verify(model: &Model, components: bool, affine: bool) {
     let scale = if affine { 6 } else { 1 };
     equal(
@@ -158,6 +169,8 @@ fn verify(model: &Model, components: bool, affine: bool) {
 
 use hyperbrep_io::step::*;
 
+/// Export retained profiles, reload the solids and split them with a slab. Check exact
+/// volumes, membership and both empty differences after reconstructing the union.
 pub fn retained_spline_profiles_complete_step_replay_and_repeated_cuts() {
     let context = OperationContext::strict(WorkBudget {
         refinements: 100_000,
@@ -235,8 +248,10 @@ pub fn retained_spline_profiles_complete_step_replay_and_repeated_cuts() {
     }
 }
 
+/// Independent parabolic prism with degree-two generator on `[2, 4]` and a three-unit sweep.
 const INDEPENDENT: &str = include_str!("../fixtures/spline-extrusion.step");
 
+/// Give independent fixture imports and exports finite strict refinement and promotion budgets.
 fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 100_000,
@@ -244,6 +259,7 @@ fn context() -> OperationContext {
     })
 }
 
+/// Read the independent exchange and import its representation 96 under the supplied limits.
 fn import(text: &str, limits: &ImportLimits) -> Result<ImportedRepresentation, Error> {
     StepFile::read(text.as_bytes(), &StepReadOptions::default())
         .unwrap()
@@ -252,12 +268,14 @@ fn import(text: &str, limits: &ImportLimits) -> Result<ImportedRepresentation, E
         .unwrap()
 }
 
+/// Replace the body of a known fixture DATA instance, preserving its identifier and suffix.
 fn replace_record(text: &str, id: u64, body: &str) -> String {
     let begin = text.find(&format!("#{id}=")).unwrap();
     let end = begin + text[begin..].find(';').unwrap() + 1;
     format!("{}#{id}={body};{}", &text[..begin], &text[end..])
 }
 
+/// Build a rational quadratic spline record on `[2, 4]` using the bottom or top controls.
 fn rational_record(id: u64, weights: &str) -> String {
     let controls = if id == 30 {
         "#10,#11,#12"
@@ -269,6 +287,8 @@ fn rational_record(id: u64, weights: &str) -> String {
     )
 }
 
+/// Vary the independent prism’s weights, knot insertion, traversal or carrier trim while
+/// retaining the intended physical region.
 fn independent_variant(kind: usize) -> String {
     let mut text = INDEPENDENT.to_owned();
     match kind {
@@ -321,6 +341,8 @@ fn independent_variant(kind: usize) -> String {
     text
 }
 
+/// Check scalar units, spline parameters and generator geometry across five authored variants,
+/// then replay and consume their solids in slab Booleans.
 pub fn independent_splines_retain_charts_weights_trims_units_and_modeling() {
     for kind in 0..5 {
         for milli in [false, true] {
@@ -447,6 +469,43 @@ pub fn independent_splines_retain_charts_weights_trims_units_and_modeling() {
                 again.bodies()[0].solid().volume().unwrap(),
                 solid.volume().unwrap(),
             );
+            // The writer describes its own spline chart, including after the importer
+            // has reversed a carrier or restricted it to an interior interval.
+            let expected = if kind == 4 {
+                (q(1, 4), q(3, 4))
+            } else {
+                (Real::from(2), Real::from(4))
+            };
+            let mut spline_count = 0;
+            for edge in output.bodies()[0].edges() {
+                if edge.source.curve().kind() != Curve3Kind::Nurbs {
+                    continue;
+                }
+                spline_count += 1;
+                assert_eq!(
+                    (&edge.parameter_start, &edge.parameter_end),
+                    (&expected.0, &expected.1)
+                );
+                let encoded = again.bodies()[0]
+                    .explicit_edges()
+                    .find(|entry| entry.source == edge.entity)
+                    .unwrap();
+                let [map] = encoded.parameters else {
+                    panic!("one direct spline representation")
+                };
+                assert_eq!(map.curve, edge.geometry);
+                assert_eq!((&map.start, &map.end), (&expected.0, &expected.1));
+                for (native, recovered) in [
+                    (edge.source.start(), encoded.edge.start()),
+                    (edge.source.end(), encoded.edge.end()),
+                ] {
+                    assert_eq!(
+                        native.point().try_coordinates().unwrap(),
+                        recovered.point().try_coordinates().unwrap()
+                    );
+                }
+            }
+            assert_eq!(spline_count, 2);
             replay(again.bodies()[0].model());
             let region = profile(false, false, false)
                 .transform_affine(
@@ -474,10 +533,17 @@ pub fn independent_splines_retain_charts_weights_trims_units_and_modeling() {
                     .unwrap()
                     .is_empty()
             );
+            assert!(
+                boolean::difference(&restored, &selected)
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
 }
 
+/// Reject inconsistent knots, invalid weights and edge records, then verify a smaller knot
+/// allowance fails with the exact count before retrying the valid prism.
 pub fn invalid_spline_records_and_exhausted_limits_never_publish_a_body() {
     for (controls, multiplicities) in [("#10,#10,#11,#12", "4,3"), ("#10,#11,#12,#12", "3,4")] {
         let record = format!(
@@ -542,6 +608,8 @@ pub fn invalid_spline_records_and_exhausted_limits_never_publish_a_body() {
     equal(imported.bodies()[0].solid().volume().unwrap(), 32.into());
 }
 
+/// Distinguish whole-edge coincidence from matching endpoints, reject nonunique preimages
+/// and verify supplied pcurve maps and mismatches.
 pub fn spline_whole_images_ambiguous_trims_and_supplied_pcurves_are_checked() {
     // The same endpoints do not prove equal interiors on the swept wall.
     let bowed_top = replace_record(INDEPENDENT, 14, "CARTESIAN_POINT('',(0.,-3.,3.))");
@@ -600,6 +668,8 @@ pub fn spline_whole_images_ambiguous_trims_and_supplied_pcurves_are_checked() {
     }
 }
 
+/// Compare exact millimetre reimport, resource refusals and byte-identical retry. Scaling the
+/// source by one third introduces a nonterminating output coordinate.
 pub fn spline_write_limits_units_and_exact_numeric_failures_are_explicit() {
     let imported = import(INDEPENDENT, &ImportLimits::default()).unwrap();
     let selection = [StepBody {

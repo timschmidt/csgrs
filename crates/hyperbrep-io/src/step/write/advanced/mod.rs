@@ -17,6 +17,8 @@ use hyperbrep::{
 use std::collections::HashMap;
 pub use types::*;
 
+/// Write a nonempty selection in a single advanced representation. Each occurrence gets
+/// its own topology report. Publish the exchange only after the product records succeed.
 pub(super) fn write<'a>(
     sources: &[StepBody<'a>],
     options: &StepWriteOptions<'_>,
@@ -58,18 +60,28 @@ pub(super) fn write<'a>(
     })
 }
 
+/// Per-occurrence identity maps and ordered provenance collected during outer-shell traversal.
 #[derive(Default)]
 struct Body<'a> {
+    /// Map native vertex identity to its report index and exact coordinates in output units.
     points: HashMap<VertexRef<'a>, (usize, Point3)>,
+    /// Reuse the emitted EDGE_CURVE across directed uses of the same native edge.
     edge_ids: HashMap<EdgeRef<'a>, u64>,
+    /// Reuse each native support’s entity, chart map and orientation reversal across its faces.
     supports: HashMap<SurfaceRef<'a>, (u64, WrittenSurfaceParameters, bool)>,
+    /// Vertex and Cartesian point mappings in first-use order.
     vertices: Vec<WrittenAdvancedVertex<'a>>,
+    /// Spatial curve parameter intervals in first-use order.
     edges: Vec<WrittenAdvancedEdge<'a>>,
+    /// Faces in shell order with their native-to-output chart maps.
     faces: Vec<WrittenAdvancedFace<'a>>,
+    /// Directed loops and face bounds in face traversal order.
     wires: Vec<WrittenAdvancedWire<'a>>,
+    /// One oriented edge per use, including both uses of seam edges.
     edge_uses: Vec<WrittenAdvancedEdgeUse<'a>>,
 }
 
+/// Emit one manifold solid with its outer shell. Cavity shells require a different encoding.
 fn body<'a>(
     out: &mut Output,
     source: StepBody<'a>,
@@ -114,6 +126,8 @@ fn body<'a>(
 }
 
 impl<'a> Body<'a> {
+    /// Revisit an existing vertex by native identity or emit its scaled CARTESIAN_POINT and
+    /// VERTEX_POINT. A selected point without materialized coordinates declines here.
     fn vertex(
         &mut self,
         out: &mut Output,
@@ -148,6 +162,8 @@ impl<'a> Body<'a> {
         Ok(vertex)
     }
 
+    /// Emit each native edge once. Record its interval on a unit-speed line, circular chart or
+    /// rational spline. Sharing the endpoint coordinates alone does not establish edge identity.
     fn edge(
         &mut self,
         out: &mut Output,
@@ -263,6 +279,8 @@ impl<'a> Body<'a> {
         Ok(entity)
     }
 
+    /// Emit one ORIENTED_EDGE per directed use of a shared EDGE_CURVE, followed by the
+    /// EDGE_LOOP and the outer or inner face bound.
     fn wire(
         &mut self,
         out: &mut Output,
@@ -328,6 +346,8 @@ impl<'a> Body<'a> {
         Ok(bound)
     }
 
+    /// Reuse the native support’s parameter map, emit outer and inner bounds, and reverse the
+    /// reported face orientation exactly when the emitted support chart reverses it.
     fn face(
         &mut self,
         out: &mut Output,

@@ -1,3 +1,5 @@
+//! Independent checks of the faceted STEP entity graph against native geometry and topology.
+
 use hyperbrep::{
     Curve3, CurveParameterLocation, Direction, Matrix4, OperationContext, Orientation, Point3,
     Real, SolidRef, Vector3, WorkBudget, builder,
@@ -10,18 +12,22 @@ use hyperbrep_io::{
     },
 };
 
+/// Use strict predicate decisions for export and selected reimport.
 fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000,
         promotions: 1000,
     })
 }
+/// Build the exact fractions used for cuts, unit scales and separation distances.
 fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Create a Cartesian point with integer coordinates.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Read the requested argument of a simple DATA record from the emitted syntax.
 fn argument<'e, 'a>(file: &'e StepFile<'a>, id: u64, index: usize) -> Value<'e, 'a> {
     file.syntax()
         .entity(id)
@@ -33,12 +39,14 @@ fn argument<'e, 'a>(file: &'e StepFile<'a>, id: u64, index: usize) -> Value<'e, 
         .nth(index)
         .unwrap()
 }
+/// Require a reference token and return its numeric target.
 fn reference(value: Value<'_, '_>) -> u64 {
     let ValueKind::Reference(id) = value.kind() else {
         panic!("expected reference")
     };
     id
 }
+/// Read three exact decimal coordinates or direction ratios from a STEP entity.
 fn triple(file: &StepFile<'_>, id: u64) -> [Real; 3] {
     argument(file, id, 1)
         .children()
@@ -55,6 +63,8 @@ fn triple(file: &StepFile<'_>, id: u64) -> [Real; 3] {
 
 // Inspect the emitted graph directly against the native source. These checks
 // do not depend on the geometric STEP importer or on a float volume oracle.
+/// Compare the emitted point coordinates, plane orientation and polygon segment endpoints
+/// with the original native entities under the selected length scale.
 fn check_graph(output: &FacetedStep<'_>, scale: &Real) {
     let file = StepFile::read(output.text().as_bytes(), &StepReadOptions::default()).unwrap();
     assert_eq!(file.syntax().unresolved_references().count(), 0);
@@ -110,6 +120,8 @@ fn check_graph(output: &FacetedStep<'_>, scale: &Real) {
         }
     }
 }
+/// Export a solid in metres, validate its entity graph and compare reimported volume and
+/// edge-use cardinality.
 fn check_solid(solid: SolidRef<'_>) {
     let output = write_faceted(
         &[StepBody {
@@ -143,6 +155,8 @@ fn check_solid(solid: SolidRef<'_>) {
     );
 }
 
+/// Check a split cuboid under shear, reflection, nonuniform scale and translation beyond
+/// the contiguous integer range of binary64.
 #[test]
 fn native_edits_shear_reflection_and_large_translations_keep_exact_oriented_geometry() {
     let bodies = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
@@ -174,6 +188,8 @@ fn native_edits_shear_reflection_and_large_translations_keep_exact_oriented_geom
     check_solid(moved.bodies().next().unwrap());
 }
 
+/// Check a tiny positive inter-body gap and an exactly inch-sized cube. A metre in inches
+/// requires a denominator with a factor of 127 and must decline decimal export.
 #[test]
 fn exact_output_units_preserve_inch_grid_and_nearby_distinct_bodies() {
     let first = builder::cuboid(point(0, 0, 0), point(1, 1, 1)).unwrap();
@@ -244,6 +260,8 @@ fn exact_output_units_preserve_inch_grid_and_nearby_distinct_bodies() {
     assert!(matches!(error.kind, WriteErrorKind::NonTerminatingDecimal));
 }
 
+/// Require located refusals for unsupported carriers, a cavity shell and an unmaterialized
+/// selected split vertex in the second occurrence.
 #[test]
 fn unsupported_curves_cavities_and_selected_images_fail_with_source_sites() {
     let options = StepWriteOptions::new("unsupported.step", "2026-10-15T00:00:00");
