@@ -1,14 +1,19 @@
+//! Exact fixtures for polygonal grid extraction, regularization and policy evidence.
+
 use hypercurve::{
     CurveRegion2, CurveRegionLoopRole, MarchingSquaresError, MarchingSquaresGrid, Point2,
     PredicatePolicy, Real, RegionPointLocation, evaluate_under, marching_squares,
 };
 
+/// Build an exact fixture coordinate from an integer ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Construct unit-spaced coordinates starting at zero.
 fn axes(n: usize) -> Vec<Real> {
     (0..n).map(|i| Real::from(i as u64)).collect()
 }
+/// Extract a valid x-fast fixture on integer axes, requiring admission to succeed.
 fn extract(nx: usize, ny: usize, values: Vec<Real>) -> CurveRegion2 {
     marching_squares(&MarchingSquaresGrid {
         x: &axes(nx),
@@ -17,10 +22,12 @@ fn extract(nx: usize, ny: usize, values: Vec<Real>) -> CurveRegion2 {
     })
     .unwrap()
 }
+/// Query exact point membership in the admitted region and require a decision.
 fn location(region: &CurveRegion2, x: Real, y: Real) -> RegionPointLocation {
     region.classify_point(&Point2::new(x, y).into()).unwrap()
 }
 
+/// Check the midpoint diamond and a circle-sampled diamond with four exact zero vertices.
 #[test]
 fn exact_diamond_area_and_zero_vertex_regularization() {
     let mut values = vec![Real::one(); 9];
@@ -51,6 +58,7 @@ fn exact_diamond_area_and_zero_vertex_regularization() {
     );
 }
 
+/// Distinguish a hole from material and verify separate islands on the same grid.
 #[test]
 fn native_arrangement_preserves_holes_and_disconnected_material() {
     let mut values = vec![Real::one(); 25];
@@ -108,18 +116,14 @@ fn native_arrangement_preserves_holes_and_disconnected_material() {
     );
 }
 
+/// Place negative samples on each diagonal and vary the center sign to change connectivity.
 #[test]
 fn both_diagonal_cases_obey_the_declared_center_rule() {
     for case_five in [false, true] {
-        for center_inside in [false, true] {
+        for (negative, center_inside) in [(-1, false), (-3, true), (-5, true)] {
             let mut values = vec![Real::from(3); 16];
-            let negative = if center_inside {
-                -Real::from(5)
-            } else {
-                -Real::one()
-            };
             for i in if case_five { [5, 10] } else { [6, 9] } {
-                values[i] = negative.clone();
+                values[i] = Real::from(negative);
             }
             let region = extract(4, 4, values);
             assert_eq!(
@@ -138,6 +142,7 @@ fn both_diagonal_cases_obey_the_declared_center_rule() {
     }
 }
 
+/// Check dimension, capacity, layout, axis and perimeter errors alongside a valid empty grid.
 #[test]
 fn grid_domain_errors_never_publish_clipped_or_empty_geometry() {
     assert!(matches!(
@@ -194,6 +199,7 @@ fn grid_domain_errors_never_publish_clipped_or_empty_geometry() {
     assert!(extract(3, 3, vec![Real::one(); 9]).is_empty());
 }
 
+/// Separate a proved zero from a terminal decision across strict and approximate scopes.
 #[test]
 fn actual_evidence_controls_certainty_across_policy_sequences() {
     let axis = axes(3);
@@ -259,6 +265,7 @@ fn actual_evidence_controls_certainty_across_policy_sequences() {
     assert!(result.is_certified());
 }
 
+/// Translate a diamond by 10 to the 400th power and verify exact area and membership.
 #[test]
 fn exact_translation_beyond_float_range_preserves_area_and_location() {
     let shift = Real::from(10).powi(400.into()).unwrap();
@@ -278,6 +285,7 @@ fn exact_translation_beyond_float_range_preserves_area_and_location() {
     );
 }
 
+/// Measure the oriented triangles of a rational square with a square hole and check their coordinates.
 #[cfg(feature = "triangulation")]
 #[test]
 fn native_linear_triangulation_keeps_exact_vertices_and_hole_area() {
@@ -318,4 +326,55 @@ fn native_linear_triangulation_keeps_exact_vertices_and_hole_area() {
         [Real::zero(), a.clone(), c.clone(), b.clone()].contains(p.x())
             && [Real::zero(), a.clone(), c.clone(), b.clone()].contains(p.y())
     }));
+}
+
+/// A shared zero edge can bound a plateau or collapse to a bare ridge.
+#[test]
+fn shared_zero_edges_preserve_only_two_dimensional_material() {
+    for transpose in [false, true] {
+        let at = |x: usize, y: usize| if transpose { x * 6 + y } else { y * 6 + x };
+        let mut values = vec![Real::one(); 36];
+        values[at(1, 1)] = Real::zero();
+        values[at(2, 1)] = Real::zero();
+        assert!(extract(6, 6, values.clone()).is_empty());
+        values[at(1, 2)] = Real::zero();
+        values[at(2, 2)] = Real::zero();
+        let plateau = extract(6, 6, values.clone());
+        assert_eq!(plateau.filled_area().unwrap(), Some(Real::one()));
+        assert_eq!(
+            location(&plateau, q(3, 2), q(3, 2)),
+            RegionPointLocation::Inside
+        );
+        assert_eq!(
+            location(&plateau, 1.into(), q(3, 2)),
+            RegionPointLocation::Boundary
+        );
+        values[at(3, 1)] = Real::zero();
+        // Three zero corners add half a cell. The last edge has exterior
+        // samples on both sides and contributes no material.
+        values[at(4, 1)] = Real::zero();
+        let with_ridge = extract(6, 6, values);
+        assert_eq!(with_ridge.filled_area().unwrap(), Some(q(3, 2)));
+        let (x, y) = if transpose {
+            (1.into(), q(7, 2))
+        } else {
+            (q(7, 2), 1.into())
+        };
+        assert_eq!(location(&with_ridge, x, y), RegionPointLocation::Outside);
+        let vertices = [(1, 1), (3, 1), (2, 2), (1, 2), (1, 1)].map(|(x, y)| {
+            if transpose {
+                [y.into(), x.into()]
+            } else {
+                [x.into(), y.into()]
+            }
+        });
+        let contour = hypercurve::Contour2::from_real_ring(&vertices).unwrap();
+        let expected = CurveRegion2::try_from_native_contours(vec![contour], vec![]).unwrap();
+        assert!(
+            with_ridge
+                .boolean_region(&expected, hypercurve::BooleanOp::Xor)
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

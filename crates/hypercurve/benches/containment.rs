@@ -1,3 +1,7 @@
+//! Time single and batched containment queries and filled area on separated rectangles.
+//! Each fixture is constructed before its timer starts. The area timing includes formatting.
+
+/// Compile the shared predicate-scope adapters used by the strict queries.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -8,18 +12,22 @@ use hypercurve::{
     Point2, PredicatePolicy, Real, RegionPointLocation,
 };
 
+/// Lift an integer fixture coordinate or bulge into the exact scalar domain.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a Cartesian fixture point from two integers.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Give the vertex a zero bulge so its outgoing edge is straight.
 fn vertex(x: i32, y: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(0))
 }
 
+/// Build the closed rectangle in increasing x and y bounds, requiring contour admission.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(xmin, ymin),
@@ -30,6 +38,7 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Admit one four-unit material square per index, with a ten-unit horizontal pitch.
 fn sparse_region(contour_count: i32) -> CurveRegion2 {
     let mut contours = Vec::with_capacity(contour_count as usize);
     for index in 0..contour_count {
@@ -39,6 +48,7 @@ fn sparse_region(contour_count: i32) -> CurveRegion2 {
     CurveRegion2::try_from_native_material_contours(contours).unwrap()
 }
 
+/// Time repeated strict classifications beyond the square bounds, requiring Outside each time.
 fn bench_contour_bbox_miss(iterations: u32) -> CurveResult<()> {
     let contour = rectangle(0, 0, 10, 10);
     let point = p(100, 100);
@@ -63,6 +73,7 @@ fn bench_contour_bbox_miss(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Time batches of 64 identical exterior points under the default policy and check every result.
 fn bench_batched_contour_bbox_miss(iterations: u32) -> CurveResult<()> {
     let contour = rectangle(0, 0, 10, 10);
     let points = vec![p(100, 100); 64];
@@ -89,6 +100,7 @@ fn bench_batched_contour_bbox_miss(iterations: u32) -> CurveResult<()> {
     Ok(())
 }
 
+/// Time strict queries beyond the complete 120-contour region and require Outside.
 fn bench_sparse_region_outside(iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
     let region = sparse_region(120);
     let point = hypercurve::CurvePoint2::from(p(5_000, 5_000));
@@ -113,6 +125,7 @@ fn bench_sparse_region_outside(iterations: u32) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Alternate distant and interior probes across a 64-point batch and count decided nonboundary locations.
 fn bench_batched_sparse_region(iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
     let region = sparse_region(120);
     let points = (0..64)
@@ -149,6 +162,7 @@ fn bench_batched_sparse_region(iterations: u32) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Query one square interior repeatedly and require Inside on every strict classification.
 fn bench_sparse_region_single_hit(iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
     let region = sparse_region(120);
     let point = hypercurve::CurvePoint2::from(p(612, 2));
@@ -173,6 +187,7 @@ fn bench_sparse_region_single_hit(iterations: u32) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// Require a filled area on each call and fold its debug-text length into the timing checksum.
 fn bench_sparse_region_filled_area(iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
     let region = sparse_region(120);
     let policy = PredicatePolicy::STRICT;
@@ -196,6 +211,7 @@ fn bench_sparse_region_filled_area(iterations: u32) -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+/// Run the six fixed workloads with positive repetition counts for the per-call or per-batch timings.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     bench_contour_bbox_miss(100_000)?;
     bench_batched_contour_bbox_miss(10_000)?;

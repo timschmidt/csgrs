@@ -1,3 +1,6 @@
+//! Time finite measurement, exact similarity, NURBS interpolation and finite triangulation fixtures.
+
+/// Include the shared benchmark and test support module.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -9,14 +12,19 @@ use hypercurve::{
     try_finite_ring_signed_area,
 };
 
+/// Lift an integer fixture coefficient into the exact scalar domain.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a control or query point from two integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Print total and per-call elapsed time for a positive repetition count, consuming
+/// the results in a wrapping checksum. Traced runs include an explicit benchmark
+/// event, so a nonzero event count alone does not identify a kernel dispatch.
 fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     let mut run = || {
         let started = Instant::now();
@@ -54,6 +62,9 @@ fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     run();
 }
 
+/// Run the four fixed API workloads. The similarity checksum observes finite
+/// coordinate availability, interpolation counts controls, and triangulation counts
+/// output triangles. Unexpected failures in the fixed fixtures stop the benchmark.
 fn main() -> CurveResult<()> {
     let finite_ring = [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
     measure("finite_projection_measurements", 100_000, || {

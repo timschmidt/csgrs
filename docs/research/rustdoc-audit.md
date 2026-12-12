@@ -53302,6 +53302,73 @@ file under `crates/hypertri/`. Repository-wide, 1,098 tracked Rust files still
 lack one. File references measure inventory coverage. Configuration-specific
 generated APIs and the depth of source review are recorded separately.
 
+## Hypercurve marching squares and native region admission
+
+Reviewed `crates/hypercurve/src/marching_squares.rs` from dimension validation
+through region admission, including the error payloads, edge interpolation,
+diagonal cases and test-only pairing witness. The sample buffer uses x-fast
+order. Axis comparisons are strict. The selected policy governs sample and
+center signs. Extraction shares crossings between cells and adopts straight
+chords as model geometry. Exact predicates on those chords establish no
+error bound for the underlying field. The planar metaball caller supplies
+the grid and collects the operation receipt. The atlas supplies prebuilt disk
+grids and times extraction.
+
+On revision `a8825a0a5` a zero plateau with an attached zero-width ridge
+returned a typed construction `Boundary` blocker. The isolated ridge and
+plateau each succeeded alone. At their junction, two cells supplied the same
+chord to the degree-two ring assembler. The sampler now discards both chords
+when their shared edge has two zero endpoints and the opposite corners in
+both cells are exterior. It uses the already classified samples. A chord
+that bounds material on one side still reaches the arrangement.
+
+Reviewed `crates/hypercurve/tests/marching_squares.rs` including the strict
+and terminal evidence witnesses, grid failures, nesting, translation and
+feature-selected triangulation. The regression uses both grid orientations,
+checks the plateau area and boundary, excludes the distal ridge, and compares
+the attached result to an independently authored trapezoid by symmetric
+difference. Both diagonal masks now exercise an exact zero center as well as
+positive and negative centers.
+
+The source review also covered `crates/hypercurve/examples/basic.rs` and
+`crates/hypercurve/examples/arrangement.rs`. The first checks the structural
+degree of a quadratic and the center of an explicitly admitted material
+square. The second sends four line segments through unordered admission with
+nonzero fill and checks the square's center.
+
+With triangulation enabled, private library HTML and hidden/private JSON
+built with warnings denied. The implementation file documents all 40 emitted
+authored items, including its 15 fields. Five compiler-derived trait members
+lack attached prose. The integration inventory documents all five emitted
+items. The expanded harness contains the eight tests reviewed separately.
+
+Reviewed `crates/hypercurve/benches/api_surface.rs` and
+`crates/hypercurve/benches/containment.rs`. Documented each workload's
+inputs, observations and timed work. The dispatch-traced API harness
+records an explicit benchmark event. Its event-count assertion alone cannot
+identify a geometric path. The batched region lookup counts every nonboundary
+decision, while the single-query workloads require a particular location.
+The filled-area timing includes formatting the scalar. Both benches passed
+Clippy and private Rustdoc with triangulation enabled, with and without
+dispatch tracing. Each configuration documents all five and thirteen
+emitted items in the respective benchmark sources. Reviewed the three
+empty-intersection workloads in `crates/hypercurve/benches/intersection_sweep.rs`,
+including how the remote tails and parallel strips overlap in their bounds.
+The sweep benchmark passed Clippy and its private inventory documents all
+eleven emitted items. Timings were not measured.
+
+The native marching-squares target passed all seven default tests and all
+eight with triangulation. The cell-pairing unit test passed. Both public
+examples ran and built private HTML with warnings denied. Focused Clippy
+covered the library, integration target and atlas example. The eleven public
+planar metaball success and failure cases passed in the debug profile,
+including the original four-source 25×25 hole fixture. All eleven also passed
+in release, along with both original 24×24 and 48×48 workload tests.
+The duplicate debug workload run was stopped during its 48×48 case after
+both release workloads passed. Formatting and all
+18 audit-tool tests passed. Repository-wide, 1,091 tracked Rust files still
+lack an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

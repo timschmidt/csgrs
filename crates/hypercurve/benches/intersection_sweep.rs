@@ -1,3 +1,7 @@
+//! Measure empty intersection queries on separated paths and contours with
+//! overlapping coordinate extents. Each timed iteration checks the full result is empty.
+
+/// Use the shared adapter to run each intersection under the chosen predicate policy.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -7,10 +11,12 @@ use hypercurve::{
     BulgeVertex2, Contour2, CurveString2, LineSeg2, Point2, PredicatePolicy, Real, Segment2,
 };
 
+/// Represent an integer vertex exactly on both axes.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Build a connected open path advancing in x and alternating between two adjacent rows.
 fn zigzag(segment_count: usize, y_offset: i32) -> CurveString2 {
     let points = (0..=segment_count)
         .map(|index| point(index as i32, y_offset + (index & 1) as i32))
@@ -29,6 +35,7 @@ fn zigzag(segment_count: usize, y_offset: i32) -> CurveString2 {
     .expect("benchmark path is connected")
 }
 
+/// Extend the horizontal zigzag far to the right and down to row zero so its overall bounds reach the first path.
 fn zigzag_with_remote_tail(segment_count: usize, y_offset: i32) -> CurveString2 {
     let mut points = (0..=segment_count)
         .map(|index| point(index as i32, y_offset + (index & 1) as i32))
@@ -49,6 +56,7 @@ fn zigzag_with_remote_tail(segment_count: usize, y_offset: i32) -> CurveString2 
     .expect("benchmark path is connected")
 }
 
+/// Advance one row per segment while alternating between columns zero and one.
 fn vertically_dense_zigzag(segment_count: usize, y_offset: i32) -> CurveString2 {
     let points = (0..=segment_count)
         .map(|index| point((index & 1) as i32, y_offset + index as i32))
@@ -67,6 +75,7 @@ fn vertically_dense_zigzag(segment_count: usize, y_offset: i32) -> CurveString2 
     .expect("benchmark path is connected")
 }
 
+/// Extend the upper vertical zigzag down to row zero through the distant columns 100 and 101.
 fn vertically_dense_zigzag_with_remote_tail(segment_count: usize, y_offset: i32) -> CurveString2 {
     let mut points = (0..=segment_count)
         .map(|index| point((index & 1) as i32, y_offset + index as i32))
@@ -87,6 +96,7 @@ fn vertically_dense_zigzag_with_remote_tail(segment_count: usize, y_offset: i32)
     .expect("benchmark path is connected")
 }
 
+/// Close a straight-edged strip between the integer lines `y = x + y_offset` and `y = x + y_offset + 1`.
 fn diagonal_ribbon(rung_count: usize, y_offset: i32) -> Contour2 {
     let lower = (0..=rung_count).map(|index| point(index as i32, index as i32 + y_offset));
     let upper = (0..=rung_count)
@@ -101,6 +111,7 @@ fn diagonal_ribbon(rung_count: usize, y_offset: i32) -> Contour2 {
     .expect("diagonal ribbon is a closed simple contour")
 }
 
+/// Time two separated, x-advancing paths whose overall boxes overlap because of the upper path’s tail.
 fn bench_direct(segment_count: usize, iterations: u32, policy: &PredicatePolicy) {
     let first = zigzag(segment_count, 0);
     let second = zigzag_with_remote_tail(segment_count, 100);
@@ -121,6 +132,7 @@ fn bench_direct(segment_count: usize, iterations: u32, policy: &PredicatePolicy)
     );
 }
 
+/// Time two separated vertical paths whose ordinary segments share the same x interval.
 fn bench_x_dense(segment_count: usize, iterations: u32, policy: &PredicatePolicy) {
     let first = vertically_dense_zigzag(segment_count, 0);
     let second = vertically_dense_zigzag_with_remote_tail(segment_count, 10_000);
@@ -141,6 +153,7 @@ fn bench_x_dense(segment_count: usize, iterations: u32, policy: &PredicatePolicy
     );
 }
 
+/// Time intersection of separated parallel strips whose overall boxes overlap at the benchmark sizes.
 fn bench_sparse_contours(rung_count: usize, iterations: u32, policy: &PredicatePolicy) {
     let first = diagonal_ribbon(rung_count, 0);
     let second = diagonal_ribbon(rung_count, rung_count as i32 / 2 + 2);
@@ -161,6 +174,7 @@ fn bench_sparse_contours(rung_count: usize, iterations: u32, policy: &PredicateP
     );
 }
 
+/// Run the three workloads under strict predicates at the specified sizes and positive repetition counts.
 fn main() {
     let policy = PredicatePolicy::STRICT;
     for (segment_count, iterations) in [(32, 100), (64, 50), (128, 20), (512, 3)] {

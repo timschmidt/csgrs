@@ -13,13 +13,18 @@ use std::{cmp::Ordering, error::Error, fmt};
 /// a closing chord or silently clip an unbounded/open region.
 #[derive(Clone, Copy, Debug)]
 pub struct MarchingSquaresGrid<'a> {
+    /// Column coordinates in strictly increasing order, with at least two columns.
     pub x: &'a [Real],
+    /// Row coordinates in strictly increasing order, with at least two rows.
     pub y: &'a [Real],
+    /// Signed samples indexed by `row * x.len() + column`, including the exterior border.
     pub values: &'a [Real],
 }
 
 impl MarchingSquaresGrid<'_> {
-    /// Validate dimensions and the representable primary scalar-buffer capacity.
+    /// Return the sample count if each dimension is at least two and the
+    /// corresponding slice of [`Real`] fits the platform's byte limit.
+    /// Extraction checks the supplied slice length and reserves its work buffers separately.
     pub fn checked_sample_count(dimensions: [usize; 2]) -> Result<usize, MarchingSquaresError> {
         if dimensions.iter().any(|&n| n < 2) {
             return Err(MarchingSquaresError::GridTooSmall { dimensions });
@@ -35,34 +40,64 @@ impl MarchingSquaresGrid<'_> {
 /// A failed sampled-region construction. No partial region is published.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MarchingSquaresError {
+    /// At least one axis has too few samples to span a cell.
     GridTooSmall {
+        /// Supplied column and row counts, in that order.
         dimensions: [usize; 2],
     },
+    /// The sample slice cannot be indexed as the declared rectangle.
     SampleCountMismatch {
+        /// Product of the two axis lengths.
         expected: usize,
+        /// Number of scalar values supplied.
         actual: usize,
     },
+    /// A requested element count or byte size exceeds the platform limit.
     CapacityOverflow,
+    /// The allocator declined a representable primary buffer reservation.
     AllocationFailed {
+        /// Requested capacity in elements of the affected buffer.
         elements: usize,
     },
+    /// A strict comparison found equal or decreasing adjacent coordinates.
     AxisNotIncreasing {
+        /// Coordinate axis, zero for x or one for y.
         axis: usize,
+        /// Lower index of the adjacent pair in that axis.
         index: usize,
     },
+    /// The available predicate evidence did not decide an order or sign.
     PredicateUndecided {
+        /// Predicate stage identifying how to interpret the index.
         operation: &'static str,
+        /// Lower axis index for an order, or x-fast sample index for a sign.
+        /// A cell center uses the index of its lower-left corner.
         index: usize,
     },
+    /// A perimeter sample was classified as zero or negative.
     BoundaryNotExterior {
+        /// Column and row of the offending sample.
         sample: [usize; 2],
     },
-    Scalar(Problem),
-    Curve(CurveError),
-    Region(ExactCurveError),
+    /// Edge interpolation failed during scalar division.
+    Scalar(
+        /// Original failure computing the edge parameter.
+        Problem,
+    ),
+    /// A proposed boundary chord failed line-segment construction.
+    Curve(
+        /// Native error from the line constructor.
+        CurveError,
+    ),
+    /// The native kernel could not assemble or admit the proposed boundary.
+    Region(
+        /// Native error from arranging the emitted segments.
+        ExactCurveError,
+    ),
 }
 
 impl fmt::Display for MarchingSquaresError {
+    /// Include grid coordinates or predicate stage when available and preserve native error text.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::GridTooSmall { dimensions } => write!(
@@ -104,6 +139,7 @@ impl fmt::Display for MarchingSquaresError {
 }
 
 impl Error for MarchingSquaresError {
+    /// Expose the original scalar, segment or arrangement error for typed traversal.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Scalar(source) => Some(source),
@@ -114,6 +150,7 @@ impl Error for MarchingSquaresError {
     }
 }
 
+/// Check the addressable byte size of a primary buffer before attempting reservation.
 fn checked_capacity<T>(count: usize) -> Result<(), MarchingSquaresError> {
     count
         .checked_mul(size_of::<T>())
@@ -122,6 +159,7 @@ fn checked_capacity<T>(count: usize) -> Result<(), MarchingSquaresError> {
         .map(|_| ())
 }
 
+/// Reserve space for the requested elements without initializing or extending the vector.
 fn buffer<T>(count: usize) -> Result<Vec<T>, MarchingSquaresError> {
     checked_capacity::<T>(count)?;
     let mut values = Vec::new();
@@ -137,6 +175,7 @@ fn buffer<T>(count: usize) -> Result<Vec<T>, MarchingSquaresError> {
 /// the sign of the four-corner sum (the bilinear center), with zero inside.
 /// This defines a deterministic chord proposal, not the exact bilinear level
 /// curve or a fidelity certificate for an underlying continuous field.
+/// A zero edge traced by both adjacent cells encloses no area and drops out.
 /// The native arrangement assigns material and holes using nesting parity.
 /// Open boundaries, undecided decisions and failed admission stay typed.
 ///
@@ -156,6 +195,7 @@ pub fn marching_squares(
     crate::evaluate_under(policy.predicate_policy(), || extract(grid, &policy)).into_unverified()
 }
 
+/// Decide a sample or center sign under the extraction policy and retain its failure location.
 fn sign(
     value: &Real,
     policy: &CurveContext,
@@ -166,10 +206,13 @@ fn sign(
         .ok_or(MarchingSquaresError::PredicateUndecided { operation, index })
 }
 
+/// Include a classified zero in the nonpositive material side of the cell rule.
 fn inside(sign: RealSign) -> bool {
     sign != RealSign::Positive
 }
 
+/// Locate the crossing of an edge whose endpoint classifications differ.
+/// Reuse a zero endpoint directly, otherwise interpolate at the scalar zero.
 fn crossing(
     a: Point2,
     b: Point2,
@@ -194,6 +237,8 @@ fn crossing(
     )))
 }
 
+/// Pair bottom, right, top and left crossings (indices 0 through 3) for
+/// diagonal cases 5 and 10, connecting the inside corners through an inside center.
 const fn ambiguous_edge_pairs(case_index: u8, center_inside: bool) -> [(usize, usize); 2] {
     if (case_index == 5) == center_inside {
         [(0, 1), (2, 3)]
@@ -202,6 +247,26 @@ const fn ambiguous_edge_pairs(case_index: u8, center_inside: bool) -> [(usize, u
     }
 }
 
+/// Detect a grid edge proposed in full by both adjacent cells. Each cell
+/// must have two zero corners on the edge and two positive corners opposite
+/// it. Their coincident chords enclose no area under even-odd fill. Perimeter
+/// samples are positive, so every zero pair has an adjacent cell across it.
+fn doubled_zero_edge(case: u8, corners: [usize; 4], signs: &[RealSign], nx: usize) -> bool {
+    let [bl, br, tr, tl] = corners;
+    let zero = |a: usize, b: usize| signs[a] == RealSign::Zero && signs[b] == RealSign::Zero;
+    let exterior =
+        |a: usize, b: usize| signs[a] == RealSign::Positive && signs[b] == RealSign::Positive;
+    match case {
+        0b0011 if zero(bl, br) => exterior(bl - nx, br - nx),
+        0b0110 if zero(br, tr) => exterior(br + 1, tr + 1),
+        0b1100 if zero(tl, tr) => exterior(tl + nx, tr + nx),
+        0b1001 if zero(bl, tl) => exterior(bl - 1, tl - 1),
+        _ => false,
+    }
+}
+
+/// Validate the axes strictly, classify the samples, then share each grid-edge crossing
+/// between adjacent cells and admit the resulting chords under even-odd fill.
 fn extract(
     grid: &MarchingSquaresGrid<'_>,
     policy: &CurveContext,
@@ -297,6 +362,9 @@ fn extract(
             let case = corners.iter().enumerate().fold(0u8, |bits, (i, &corner)| {
                 bits | (u8::from(inside(signs[corner])) << i)
             });
+            if doubled_zero_edge(case, corners, &signs, nx) {
+                continue;
+            }
             let edges = [
                 &horizontal[y * (nx - 1) + x],
                 &vertical[y * nx + x + 1],
@@ -334,9 +402,11 @@ fn extract(
         .map_err(MarchingSquaresError::Region)
 }
 
+/// Cell-level witnesses for the diagonal connectivity convention.
 #[cfg(test)]
 mod tests {
     use super::ambiguous_edge_pairs;
+    /// Check both edge pairings for each alternating corner mask.
     #[test]
     fn retained_diagonal_rule_uses_the_cell_center() {
         assert_eq!(ambiguous_edge_pairs(5, true), [(0, 1), (2, 3)]);
