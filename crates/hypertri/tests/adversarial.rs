@@ -1196,3 +1196,174 @@ fn flip_rejects_conflicting_incidence_and_unrepresentable_arity() {
         Some("D-dimensional flip circuit has wrong arity")
     );
 }
+
+/// Check site coverage, oriented area and split edges in both the polygon and convex-hull feature configurations.
+#[cfg(feature = "cdt")]
+#[test]
+fn closed_constraint_domain_keeps_all_material_sites() {
+    let coords = [
+        [0, 0],
+        [12, 0],
+        [12, 12],
+        [0, 12],
+        [4, 4],
+        [8, 4],
+        [8, 8],
+        [4, 8],
+        [2, 2],
+        [6, 6],
+        [13, 1],
+        [6, 0],
+    ];
+    let points = coords.map(|[x, y]| p(x, y));
+    let constraints = [
+        (4, 5),
+        (6, 5),
+        (0, 1),
+        (3, 0),
+        (2, 3),
+        (7, 6),
+        (4, 7),
+        (1, 2),
+    ]
+    .map(|(a, b)| Constraint::new(a, b));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let ctx = TriangulationContext::new(policy);
+        let result = hypertri::cdt::constrained_delaunay(&ctx, &points, &constraints).unwrap();
+        assert_eq!(
+            result.certainty,
+            hypertri::TriangulationCertainty::Certified
+        );
+        #[cfg(feature = "f64-interop")]
+        assert_eq!(
+            hypertri::f64::constrained_delaunay(
+                &ctx,
+                &coords.map(|p| p.map(f64::from)),
+                &constraints
+            )
+            .unwrap(),
+            result
+        );
+        let mesh = result.value;
+        assert_eq!(mesh.points(), points);
+        assert_eq!(mesh.constraints(), constraints);
+        let (expected_faces, expected_area2, expected_used) = if cfg!(feature = "earcut") {
+            // Nine boundary sites, one material site and one hole. Doubled area is 2(144 - 16).
+            (
+                11,
+                256,
+                [
+                    true, true, true, true, true, true, true, true, true, false, false, true,
+                ],
+            )
+        } else {
+            // Twelve sites, six on the hull. The exterior site adds a triangle of area six.
+            (16, 300, [true; 12])
+        };
+        assert_eq!(mesh.triangles().len(), expected_faces);
+        let mut area2 = 0;
+        let mut used = [false; 12];
+        for &[a, b, c] in mesh.triangles() {
+            let [[x, y], [u, v], [s, t]] = [coords[a], coords[b], coords[c]];
+            let cross = (u - x) * (t - y) - (v - y) * (s - x);
+            assert!(cross > 0);
+            area2 += cross;
+            for i in [a, b, c] {
+                used[i] = true;
+            }
+        }
+        assert_eq!(area2, expected_area2);
+        assert_eq!(used, expected_used);
+        assert_eq!(mesh.constraint_edges().len(), 9);
+        for [a, b] in [[0, 11], [11, 1]] {
+            assert!(
+                mesh.constraint_edges()
+                    .iter()
+                    .any(|edge| [edge.from, edge.to] == [a, b] || [edge.from, edge.to] == [b, a])
+            );
+        }
+        assert_eq!(
+            mesh.validate(&ctx).unwrap().certainty,
+            hypertri::TriangulationCertainty::Certified
+        );
+        assert_eq!(
+            mesh.validate_unconstrained_edges_are_delaunay(&ctx)
+                .unwrap()
+                .certainty,
+            hypertri::TriangulationCertainty::Certified
+        );
+    }
+}
+
+/// A strictly illegal interior diagonal must flip regardless of which boundary edge starts the cycle.
+#[cfg(all(feature = "earcut", feature = "cdt"))]
+#[test]
+fn closed_constraint_domain_uses_the_legal_diagonal() {
+    let points = [p(0, 0), p(4, 0), p(4, 4), p(0, 1)];
+    let mut edges = [
+        Constraint::new(0, 1),
+        Constraint::new(1, 2),
+        Constraint::new(2, 3),
+        Constraint::new(3, 0),
+    ];
+    for _ in 0..4 {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let ctx = TriangulationContext::new(policy);
+            let result = hypertri::cdt::constrained_delaunay(&ctx, &points, &edges).unwrap();
+            assert_eq!(
+                result.certainty,
+                hypertri::TriangulationCertainty::Certified
+            );
+            let mut faces = result.value.triangles().to_vec();
+            for face in &mut faces {
+                face.sort_unstable();
+            }
+            faces.sort_unstable();
+            assert_eq!(faces, [[0, 1, 3], [1, 2, 3]]);
+        }
+        edges.rotate_left(1);
+    }
+}
+
+/// Sites before and after the ring in the caller array must survive insertion and legalization with retained adjacency.
+#[cfg(all(feature = "earcut", feature = "cdt"))]
+#[test]
+fn closed_constraint_domain_preserves_dense_site_indices() {
+    let mut points = vec![p(-1, 0), p(1, 1), p(0, 0), p(12, 0), p(12, 12), p(0, 12)];
+    for x in 1..=4 {
+        for y in 1..=4 {
+            points.push(p(2 * x, 2 * y));
+        }
+    }
+    let ring = [
+        Constraint::new(2, 3),
+        Constraint::new(3, 4),
+        Constraint::new(4, 5),
+        Constraint::new(5, 2),
+    ];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let ctx = TriangulationContext::new(policy);
+        let result = hypertri::cdt::constrained_delaunay(&ctx, &points, &ring).unwrap();
+        assert_eq!(
+            result.certainty,
+            hypertri::TriangulationCertainty::Certified
+        );
+        let mesh = result.value;
+        // Four hull sites and seventeen interior sites give 2*21 - 2 - 4 faces.
+        assert_eq!(mesh.triangles().len(), 36);
+        assert_eq!(mesh.points(), points);
+        assert_eq!(mesh.constraint_edges().len(), 4);
+        for index in 0..points.len() {
+            assert_eq!(
+                mesh.triangles().iter().any(|t| t.contains(&index)),
+                index != 0
+            );
+        }
+        assert_eq!(
+            mesh.validate_unconstrained_edges_are_delaunay(&ctx)
+                .unwrap()
+                .certainty,
+            hypertri::TriangulationCertainty::Certified
+        );
+    }
+}

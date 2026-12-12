@@ -177,7 +177,13 @@ Successful operations return a [`TriangulationOutcome`]. Its `certainty` is
 
 Constraint planarization may append exact Steiner vertices. `constraints()`
 retains caller input; `constraint_edges()` returns the protected subsegments
-actually present in the triangulation.
+actually present in the triangulation. With `earcut` enabled,
+`constrained_delaunay` treats one enclosing constraint cycle and disjoint hole
+cycles as a polygon. Interior sites participate in the triangulation. Sites in
+holes or outside the polygon remain in the point table. Unprotected shared
+edges satisfy local Delaunay legality under the returned certainty. Use
+`constrained_delaunay_convex_hull` for a planarized graph when both sides of
+every cycle must remain triangulated.
 
 `constrained_triangulation_convex_hull` chooses admissible diagonals in endpoint-pair
 order using exact orientation and incidence predicates. Identical protected cells

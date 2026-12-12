@@ -53230,6 +53230,78 @@ workspace and standalone formatting, both audit-tool suites and the strict
 workflow audit passed. The scope inventory lists 1,101 tracked Rust files
 without an explicit audit-ledger reference.
 
+## Closed constraint rings, free sites and Delaunay legality
+
+Reviewed `crates/hypertri/src/cdt_constraints.rs` from validated endpoint
+indices through undirected cycle extraction, containment, hole ordering and
+the flat-to-source site map. Degree-two cycles may coexist with isolated
+sites. A single exterior with disjoint holes is eligible for polygon dispatch.
+Branched graphs, separated exteriors and nested holes use the general path.
+Walking the edges uses their indices, and repeated-vertex checks can scan the
+growing ring. Predicate uncertainty propagates through the operation evaluator.
+
+Reviewed `crates/hypertri/src/cdt/topology.rs` from the strict enclosing-prefix
+proof and monotone-chain hull through point location, face and edge splits,
+and retained adjacency. Interior splits replace one face with three. An edge
+split replaces one or two incident faces with two faces apiece. The enclosing
+prefix is an optional proof. When that proof declines, general hull discovery
+still has to succeed under the caller's policy. Checked the insertion consumer
+in `crates/hypertri/src/cdt.rs` and the shared-edge legalization handoff in
+`crates/hypertri/src/cdt_insert.rs`.
+
+On `fcfbe316b` the public closed-polygon CDT path with Earcut enabled returned
+nine faces for a material domain requiring eleven. It retained an interior
+site in the point table but omitted it from every triangle. A separate
+four-site ring returned diagonal 0–2 when the fourth point lay strictly inside
+the circumcircle through the first three. The required diagonal is 1–3.
+The earlier path mapped ring triangles back to caller indices and checked
+protected edges without inserting free material sites or checking local
+Delaunay legality. Both failures reproduced through the public entry point.
+
+The corrected path consumes the planarized ring map, classifies each free
+site against the exterior and holes, and inserts material sites using the
+existing orientation and adjacency code. Legalization visits shared edges.
+Each protected exterior or hole boundary edge has a single owner. All
+consumed decisions use the caller's evaluator. Point and constraint indices
+survive even for sites outside the selected set. The public guide in
+`crates/hypertri/README.md` and release note in `crates/hypertri/CHANGELOG.md`
+describe the resulting domain, index behavior and changes in triangle output.
+
+Reviewed `crates/hypertri/tests/adversarial.rs`, including its rational
+circle and near-coincidence fixtures, runtime and binary64 adapters,
+property-generated rings, spatial cells, reciprocal adjacency, flip replay
+and invalid incidence checks. The new P6/P19/P35 witnesses cover a reversed
+constraint, a boundary split, an interior site, a site in a hole and an
+exterior site. They check caller indices, protected segments, oriented area,
+face count, vertex usage, validation and certainty under both policies.
+The binary64 adapter reproduces the exact result for these integer inputs.
+The CDT-only build uses the full hull and all twelve sites as intended.
+A denser fixture checks all 36 faces collectively use exactly the material
+sites after retained-adjacency insertion. Four cyclic starts of the asymmetric
+quadrilateral must all produce the independently required diagonal.
+In `crates/hypertri/tests/predicate_policy.rs`, four cocircular sites with
+one symbolically represented coordinate force the circle decision to consume
+the approximate terminal or return a typed undecided predicate under strict
+policy. The result retains the operation-local qualification.
+
+Private HTML with warnings denied and hidden/private JSON built with CDT
+alone and with Earcut, CDT and runtime selection. Across the two reviewed
+implementation files, prose was attached to 24 of 28 and 26 of 30 emitted
+named items respectively. The four without attached prose are derived
+members of the ring record. Source review also covered the nested hull
+helper and test bodies. All 251 tests selected by Hypertri’s all-feature
+`cargo test --lib --tests` passed. The CDT-only library and adversarial
+suite passed 94 tests.
+Five focused WASI cases, the 15 native demo tests and three retained fuzz
+inputs passed. Both local Clippy configurations, formatting and the 18
+audit-tool tests passed. No timing comparison is claimed for the previously
+incomplete triangulations.
+
+The scope inventory has an explicit ledger reference for every tracked Rust
+file under `crates/hypertri/`. Repository-wide, 1,098 tracked Rust files still
+lack one. File references measure inventory coverage. Configuration-specific
+generated APIs and the depth of source review are recorded separately.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

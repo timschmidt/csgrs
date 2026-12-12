@@ -1,10 +1,8 @@
 //! Constraint graph recognition for polygonal CDT inputs.
 //!
-//! This module is deliberately private to `hypertri`: it recognizes the
-//! polygon-with-holes subset of constrained triangulation while the full DCEL
-//! port is still in progress. Keeping this recognition outside `cdt.rs`
-//! preserves the public CDT abstraction boundary and keeps exact ring semantics
-//! close to polygon normalization.
+//! Recognize degree-two components after index validation and planarization.
+//! A single outer cycle may enclose disjoint holes. Other graphs go through
+//! convex-hull constraint recovery. Ring traversal retains caller site indices.
 
 use std::cmp::Ordering;
 
@@ -18,11 +16,34 @@ use crate::types::{Constraint, Point2};
 /// Closed polygonal constraint rings ordered as exterior first, then holes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ConstraintPolygon {
+    /// Nonempty exterior followed by holes sorted by their least vertex. Each cycle lists each vertex once.
     rings: Vec<Vec<usize>>,
 }
 
 impl ConstraintPolygon {
-    /// Convert ordered source-index rings into earcut-compatible flat buffers.
+    /// Classify a site outside the planarized ring vertex table. The exterior
+    /// contributes material and every disjoint hole removes it. An undecided
+    /// comparison is reported through the caller's evaluator.
+    #[cfg(feature = "earcut")]
+    pub(super) fn contains_free_site(
+        &self,
+        evaluator: &PredicateEvaluator,
+        points: &[Point2],
+        site: &Point2,
+    ) -> Result<bool> {
+        if !predicates::point_in_ring_even_odd(evaluator, points, &self.rings[0], site)? {
+            return Ok(false);
+        }
+        for hole in &self.rings[1..] {
+            if predicates::point_in_ring_even_odd(evaluator, points, hole, site)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Clone ring sites into Earcut order and return the hole starts and flat-to-source index map.
+    /// Ring indices must refer to the same validated point table used by the recognizer.
     #[cfg(feature = "earcut")]
     pub(crate) fn to_flat_polygon(
         &self,
@@ -52,7 +73,9 @@ impl ConstraintPolygon {
 /// The accepted subset is one exterior cycle plus zero or more hole cycles.
 /// Ring ordering is decided by exact even-odd containment rather than by input
 /// order. This is the same containment model used by the other polygon
-/// algorithms in this crate.
+/// algorithms in this crate. Callers supply validated segment indices and planar
+/// subsegments. Isolated sites do not participate in cycle recognition. An open,
+/// branched or multiply nested graph declines polygon dispatch. Predicate errors propagate.
 pub(crate) fn polygon_from_closed_constraints(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -66,6 +89,9 @@ pub(crate) fn polygon_from_closed_constraints(
     order_polygon_rings(evaluator, points, rings)
 }
 
+/// Walk each nonempty degree-two component once by edge identity. Ignore isolated sites.
+/// The caller has checked endpoint bounds. Short cycles and other vertex degrees decline recognition.
+/// Detecting a repeated vertex scans the in-progress ring and can take quadratic total time.
 fn extract_closed_rings(point_count: usize, constraints: &[Constraint]) -> Option<Vec<Vec<usize>>> {
     if constraints.is_empty() || point_count < 3 {
         return None;
@@ -132,6 +158,7 @@ fn extract_closed_rings(point_count: usize, constraints: &[Constraint]) -> Optio
     used_edges.iter().all(|used| *used).then_some(rings)
 }
 
+/// Retain a single cycle directly. For multiple cycles require one containing exterior and mutually unnested holes.
 fn order_polygon_rings(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -163,6 +190,7 @@ fn order_polygon_rings(
     Ok(Some(ConstraintPolygon { rings: ordered }))
 }
 
+/// Insert after equal representatives, propagating any undecided ordering before modifying the hole list.
 fn insert_hole_sorted(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -180,6 +208,7 @@ fn insert_hole_sorted(
     Ok(())
 }
 
+/// Find the unique ring containing a representative vertex from every other planarized cycle.
 fn exterior_ring_index(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -209,6 +238,7 @@ fn exterior_ring_index(
     Ok(candidate)
 }
 
+/// Test one vertex of this hole against the other nonexterior rings to detect unsupported nesting.
 fn ring_is_inside_any_other_hole(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -233,6 +263,7 @@ fn ring_is_inside_any_other_hole(
     Ok(false)
 }
 
+/// Compare the lexicographically least vertex of each nonempty cycle under the active policy.
 fn compare_ring_representatives(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -244,6 +275,7 @@ fn compare_ring_representatives(
     compare_points(evaluator, points, left[left_rep], right[right_rep])
 }
 
+/// Return the ring-local position of its least (x, y) pair, keeping the first equal vertex.
 fn leftmost_position(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -258,6 +290,7 @@ fn leftmost_position(
     Ok(best)
 }
 
+/// Compare two indexed sites lexicographically and accumulate the predicate receipt in the evaluator.
 fn compare_points(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -273,29 +306,35 @@ fn compare_points(
     )
 }
 
+/// Exact graph fixtures for ring recognition, containment ordering and source-index recovery.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::context::TriangulationContext;
     use crate::types::Real;
 
+    /// Disallow approximate terminal decisions in the ring recognition fixtures.
     const STRICT: TriangulationContext =
         TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
 
+    /// Start a fresh strict predicate receipt for an independent fixture.
     fn evaluator() -> PredicateEvaluator {
         PredicateEvaluator::new(&STRICT)
     }
 
+    /// Embed two signed integers in an exact planar site.
     fn point(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Join successive site indices and close the last edge to the first. An empty list yields no edges.
     fn cycle(indices: &[usize]) -> Vec<Constraint> {
         (0..indices.len())
             .map(|index| Constraint::new(indices[index], indices[(index + 1) % indices.len()]))
             .collect()
     }
 
+    /// Reject open, repeated and undersized components and preserve the traversal of two complete cycles.
     #[test]
     fn closed_ring_extraction_rejects_noncycles_and_keeps_all_cycles() {
         assert_eq!(extract_closed_rings(0, &[]), None);
@@ -315,6 +354,7 @@ mod tests {
         assert_eq!(rings[1], vec![3, 4, 5, 6]);
     }
 
+    /// Place the exterior first and verify that flattening sorted holes recovers their original site indices.
     #[test]
     fn ring_ordering_finds_exterior_and_sorts_holes_lexicographically() {
         let points = vec![
@@ -351,6 +391,7 @@ mod tests {
         }
     }
 
+    /// Exercise insertion before an existing hole and containment of another hole representative.
     #[test]
     fn private_hole_helpers_cover_prepend_and_nested_detection() {
         let points = vec![
@@ -373,6 +414,7 @@ mod tests {
         assert!(ring_is_inside_any_other_hole(&evaluator(), &points, &rings, 0, 2).unwrap());
     }
 
+    /// Decline disjoint exteriors, nested holes and a pair with mutually contained representatives.
     #[test]
     fn ring_ordering_rejects_disjoint_nested_and_ambiguous_exteriors() {
         let disjoint = vec![
@@ -427,6 +469,7 @@ mod tests {
         );
     }
 
+    /// Distinguish a closed cycle with an unused site from an open segment chain.
     #[test]
     fn public_recognizer_distinguishes_cycle_graphs_from_general_pslgs() {
         let points = vec![point(0, 0), point(4, 0), point(0, 4), point(2, 2)];

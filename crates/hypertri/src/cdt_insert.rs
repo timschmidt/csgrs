@@ -1063,6 +1063,19 @@ fn edge_proper_crossing_sides(
     Ok(signs_strictly_differ(constraint_sides[0], constraint_sides[1]).then_some(edge_sides))
 }
 
+/// Restore local legality on a triangulated polygon whose only protected edges
+/// are its boundary rings. The legalization schedules visit two-owner edges;
+/// each exterior or hole boundary edge has just one owner and cannot flip.
+#[cfg(feature = "earcut")]
+pub(crate) fn legalize_polygon_interior(
+    evaluator: &PredicateEvaluator,
+    points: &[Point2],
+    triangles: &mut Vec<Triangle>,
+    topology: Option<TriangleTopology>,
+) -> Result<()> {
+    legalize_unconstrained_edges(evaluator, points, triangles, &[], topology)
+}
+
 fn legalize_unconstrained_edges(
     evaluator: &PredicateEvaluator,
     points: &[Point2],

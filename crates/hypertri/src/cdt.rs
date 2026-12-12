@@ -300,10 +300,14 @@ fn delaunay_spatial_from_validated_owned(
 /// cavity retriangulation.
 ///
 /// Closed polygon-with-hole inputs are routed through the boundary-preserving
-/// polygon path when `earcut` is enabled. Other planar straight-line graphs are
+/// polygon path when `earcut` is enabled. Free sites inside the material join
+/// the mesh. Free sites in a hole or outside the exterior retain their point
+/// indices but belong to no triangle. Other planar straight-line graphs are
 /// triangulated over their convex hull, with protected subsegments excluded
 /// from local Delaunay flips. Local legality requires every unprotected
-/// interior edge to satisfy the exact empty-circle test.
+/// interior edge to satisfy the empty-circle test. The returned receipt includes
+/// decisions made during site insertion and legalization. If the active policy
+/// cannot decide a required predicate, the operation returns [`Error::PredicateUndecided`].
 pub fn constrained_delaunay(
     context: &TriangulationContext,
     points: &[ExactPoint],
@@ -515,31 +519,7 @@ fn constrained_delaunay_planar_inner(
         // to this operation and use this same evaluator.
         #[cfg(feature = "earcut")]
         {
-            let (flat_points, hole_indices, source_indices) = polygon.to_flat_polygon(&points);
-            let flat = crate::earcut::triangulate_inner(evaluator, &flat_points, &hole_indices)?;
-            if !flat.len().is_multiple_of(3) {
-                return Err(Error::InvalidInput {
-                    reason: "polygon triangulation index count is not a multiple of three",
-                });
-            }
-            if flat.iter().any(|&index| index >= source_indices.len()) {
-                return Err(Error::InvalidInput {
-                    reason: "polygon triangulation index is out of bounds",
-                });
-            }
-            let triangles = flat
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|tri| {
-                    [
-                        source_indices[tri[0]],
-                        source_indices[tri[1]],
-                        source_indices[tri[2]],
-                    ]
-                })
-                .collect::<Vec<_>>();
-
+            let triangles = triangulate_constraint_polygon(evaluator, &points, &polygon)?;
             let triangulation = ConstrainedTriangulation::from_parts_with_constraint_edges(
                 points,
                 public_constraints.to_vec(),
@@ -598,6 +578,65 @@ fn constrained_delaunay_planar_inner(
         &triangulation.triangles,
     )?;
     Ok(triangulation)
+}
+
+/// Seed the selected material with its ring triangulation, insert remaining material
+/// sites in caller order, then restore local Delaunay legality on shared edges.
+#[cfg(feature = "earcut")]
+fn triangulate_constraint_polygon(
+    evaluator: &PredicateEvaluator,
+    points: &[ExactPoint],
+    polygon: &cdt_constraints::ConstraintPolygon,
+) -> Result<Vec<Triangle>> {
+    let (flat_points, hole_indices, mut source_indices) = polygon.to_flat_polygon(points);
+    let flat = crate::earcut::triangulate_inner(evaluator, &flat_points, &hole_indices)?;
+    if !flat.len().is_multiple_of(3) {
+        return Err(Error::InvalidInput {
+            reason: "polygon triangulation index count is not a multiple of three",
+        });
+    }
+    if flat.iter().any(|&index| index >= source_indices.len()) {
+        return Err(Error::InvalidInput {
+            reason: "polygon triangulation index is out of bounds",
+        });
+    }
+    let mut triangles = flat
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|tri| {
+            [
+                source_indices[tri[0]],
+                source_indices[tri[1]],
+                source_indices[tri[2]],
+            ]
+        })
+        .collect::<Vec<_>>();
+
+    let mut topology = None;
+    if source_indices.len() < points.len() {
+        // The flat-to-source map has served its purpose. Reuse it to skip ring
+        // sites, including sites inserted into constraint segments by planarization.
+        source_indices.sort_unstable();
+        for (index, point) in points.iter().enumerate() {
+            if source_indices.binary_search(&index).is_err()
+                && polygon.contains_free_site(evaluator, points, point)?
+            {
+                topology::insert_point(evaluator, points, &mut triangles, index, &mut topology)?;
+            }
+        }
+    }
+    if triangles.len() > 1 {
+        let adjacency = match topology {
+            Some(retained) => Some(*retained),
+            None if triangles.len() >= RETAINED_ADJACENCY_THRESHOLD => Some(
+                crate::cdt_insert::TriangleTopology::new(&triangles, points.len())?,
+            ),
+            None => None,
+        };
+        crate::cdt_insert::legalize_polygon_interior(evaluator, points, &mut triangles, adjacency)?;
+    }
+    Ok(triangles)
 }
 
 fn delaunay_triangles(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Vec<Triangle>> {

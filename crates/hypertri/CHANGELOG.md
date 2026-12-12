@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- With Earcut enabled, constrained Delaunay triangulation of closed polygon
+  rings now inserts free sites inside the material and legalizes shared edges.
+  Results can contain additional triangles or a different diagonal. Caller
+  point and constraint indices retain their meaning.
+
 - Earcut counts triangles emitted by local crossing repairs and accepts a
   two-vertex remainder after a repair. The clipping loop uses its existing
   failed-pass check, removing a counter that overflowed on 32-bit targets

@@ -10,12 +10,16 @@ use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
 use crate::types::{Point2, Sign, Triangle, TriangleLocation};
 
+/// Oriented hull triangles and the optional adjacency built while inserting non-hull sites.
 pub(super) struct PointTriangulation {
+    /// Positive-winding faces in caller site indices, ready for constraint recovery.
     pub(super) triangles: Vec<Triangle>,
+    /// Reusable face-neighbor and incident-vertex records for this triangle ordering.
     pub(super) topology: Option<Box<TriangleTopology>>,
 }
 
 impl PointTriangulation {
+    /// Return a small or empty mesh for which adjacency has not been built.
     fn without_topology(triangles: Vec<Triangle>) -> Self {
         Self {
             triangles,
@@ -24,6 +28,8 @@ impl PointTriangulation {
     }
 }
 
+/// Triangulate unique indexed sites by orientation. Fewer than three yield no faces.
+/// Reject a collinear set of three or more. Use an enclosing prefix when proved, otherwise build the hull and insert the other sites.
 pub(super) fn triangulate_point_set(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -123,6 +129,8 @@ fn triangulate_from_enclosing_prefix_triangle(
     }))
 }
 
+/// Prove that every later site lies inside or on a single edge of the first triangle.
+/// Return its positive vertex order and the directed edge and opposite vertex if the fourth site splits an edge.
 fn prove_enclosing_prefix_triangle(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -155,6 +163,7 @@ fn prove_enclosing_prefix_triangle(
     Ok(Some((seed, first_edge)))
 }
 
+/// Stable bottom-up merge sort of source indices by policy-decided planar order. Propagate an unresolved comparison.
 fn lexicographic_point_order(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -189,11 +198,13 @@ fn lexicographic_point_order(
     Ok(order)
 }
 
+/// Build the counterclockwise convex hull from sorted, unique sites. Discard collinear edge interiors for later insertion.
 fn convex_hull_from_order(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     order: &[usize],
 ) -> Result<Vec<usize>> {
+    /// Pop non-left turns before extending the directed monotone chain by one site.
     fn append(
         evaluator: &PredicateEvaluator,
         points: &[Point2],
@@ -232,7 +243,9 @@ fn convex_hull_from_order(
 }
 
 /// Insert one indexed point while retaining exact triangle topology once the
-/// located schedule has paid to construct it.
+/// located schedule has paid to construct it. Faces must have positive orientation.
+/// A site must lie in a face or its edge and be distinct from its vertices.
+/// Polygon callers first exclude holes and exterior sites.
 pub(crate) fn insert_point(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -335,6 +348,7 @@ pub(crate) fn insert_point(
     }
 }
 
+/// Split the one or two faces sharing the edge containing the site. Preserve positive winding and update any retained adjacency.
 fn split_edge(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -427,16 +441,19 @@ fn split_edge(
     Ok(())
 }
 
+/// Insertion and seed-schedule fixtures with complete adjacency and hull checks.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::context::TriangulationContext;
     use crate::types::Real;
 
+    /// Create an exact planar fixture from two integers.
     fn p(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Insert into an existing neighbor table and compare it element-for-element with a fresh build.
     fn insert_with_retained_adjacency(
         evaluator: &PredicateEvaluator,
         points: &[Point2],
@@ -456,6 +473,7 @@ mod tests {
         triangles
     }
 
+    /// Compare retained neighbors after splitting an interior face, a boundary edge and a shared edge under both policies.
     #[test]
     fn retained_adjacency_matches_complete_rebuild_for_every_point_split() {
         for policy in [
@@ -498,6 +516,7 @@ mod tests {
         }
     }
 
+    /// Verify retained adjacency, complete hull coverage and certified predicates on a larger point set.
     #[test]
     fn retained_point_set_topology_matches_complete_adjacency() {
         let points = vec![
@@ -557,6 +576,7 @@ mod tests {
         }
     }
 
+    /// Verify that both seed orientations yield certified hull coverage with interior and edge sites.
     #[test]
     fn enclosing_prefix_triangle_is_a_complete_exact_schedule() {
         for points in [
@@ -589,6 +609,7 @@ mod tests {
         }
     }
 
+    /// Require a site outside the prefix to trigger full hull discovery and two output faces.
     #[test]
     fn nonenclosing_prefix_declines_to_general_hull_discovery() {
         let points = [p(0, 0), p(1, 0), p(0, 1), p(2, 2)];
@@ -610,6 +631,7 @@ mod tests {
         );
     }
 
+    /// Recover a valid two-face triangulation when the first three sites are collinear.
     #[test]
     fn degenerate_prefix_declines_to_general_hull_discovery() {
         let points = [p(0, 0), p(1, 0), p(2, 0), p(0, 1)];

@@ -213,3 +213,34 @@ fn exact_rational_work_stays_certified_under_both_policies() {
         }
     }
 }
+
+/// The four sites lie on a circle of radius five. Only the circle test needs
+/// the terminal approximation for the symbolic abscissa equal to three.
+#[cfg(all(feature = "cdt", feature = "earcut"))]
+#[test]
+fn closed_polygon_legalization_carries_its_circle_receipt() {
+    let (three, _) = terminal_equality();
+    let points = [
+        Point2::new(Real::from(5), Real::zero()),
+        Point2::new(three, Real::from(4)),
+        Point2::new(Real::from(-4), Real::from(3)),
+        Point2::new(Real::from(-3), Real::from(-4)),
+    ];
+    let ring = [0, 1, 2, 3].map(|i| hypertri::Constraint::new(i, (i + 1) % 4));
+    let strict = hypertri::cdt::constrained_delaunay(&STRICT, &points, &ring);
+    assert!(
+        matches!(
+            strict,
+            Err(Error::PredicateUndecided {
+                predicate: "incircle2"
+            })
+        ),
+        "{strict:?}"
+    );
+    let outcome = hypertri::cdt::constrained_delaunay(&APPROX, &points, &ring).unwrap();
+    assert_eq!(outcome.value.triangles().len(), 2);
+    assert_eq!(
+        outcome.certainty,
+        TriangulationCertainty::Approximate512Consumed
+    );
+}
