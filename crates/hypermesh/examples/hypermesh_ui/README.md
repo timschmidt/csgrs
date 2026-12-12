@@ -43,7 +43,7 @@ cargo test --locked --manifest-path examples/hypermesh_ui/Cargo.toml -- --includ
 
 To exercise the built WebGL scene and its startup error path, build with
 `trunk build --release --locked --public-url /` in this package, copy
-`tests/browser.html` beside `dist/index.html`, and serve `dist` at the root of
+`../../../demo-support/browser.html` beside `dist/index.html`, and serve `dist` at the root of
 a local HTTP server. Open `/browser.html` in a WebGL-capable browser. It
 reports `PASS` after drawing triangles and observing a separate failed startup.
 

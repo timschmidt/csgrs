@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "crates/hypermesh/**"
+      - "crates/demo-support/web.rs"
       - "crates/hypergraphics/**"
       - "crates/hypercurve/**"
       - "crates/hypersolve/**"
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - "crates/hypermesh/**"
+      - "crates/demo-support/web.rs"
       - "crates/hypergraphics/**"
       - "crates/hypercurve/**"
       - "crates/hypersolve/**"

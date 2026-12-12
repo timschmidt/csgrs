@@ -1,8 +1,14 @@
+//! Native and browser entry points for the editable triangulation examples.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+/// Scene selection, editable inputs and triangulation plots.
 mod app;
+/// Transport versioned editor state in the browser and exercise the codec in host tests.
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "../../../../demo-support/share.rs"]
 mod share;
 
+/// Initialize logging and return the native window runner’s result.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     env_logger::init();
@@ -22,39 +28,13 @@ fn main() -> eframe::Result {
     )
 }
 
+/// Start the demo on the canvas supplied by the Trunk host page.
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    use eframe::wasm_bindgen::JsCast as _;
-
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
-
-    wasm_bindgen_futures::spawn_local(async {
-        let document = web_sys::window()
-            .expect("window should exist")
-            .document()
-            .expect("document should exist");
-        let canvas = document
-            .get_element_by_id("the_canvas_id")
-            .expect("the_canvas_id should exist")
-            .dyn_into::<web_sys::HtmlCanvasElement>()
-            .expect("the_canvas_id should be a canvas");
-
-        let result = eframe::WebRunner::new()
-            .start(
-                canvas,
-                eframe::WebOptions::default(),
-                Box::new(|cc| Ok(Box::new(app::MainApp::new(cc)))),
-            )
-            .await;
-
-        if let Some(loading) = document.get_element_by_id("loading_text") {
-            match result {
-                Ok(()) => loading.remove(),
-                Err(error) => {
-                    loading.set_inner_html("The app failed to start. See the console.");
-                    panic!("failed to start eframe: {error:?}");
-                }
-            }
-        }
-    });
+    web::start(Box::new(|cc| Ok(Box::new(app::MainApp::new(cc)))));
 }
+
+/// Browser startup and optional loading message handling.
+#[cfg(target_arch = "wasm32")]
+#[path = "../../../../demo-support/web.rs"]
+mod web;

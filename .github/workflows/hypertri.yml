@@ -5,6 +5,7 @@ on:
     branches: ["**"]
     paths:
       - "crates/hypertri/**"
+      - "crates/demo-support/**"
       - "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - "crates/hypertri/**"
+      - "crates/demo-support/**"
       - "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"
@@ -125,8 +127,15 @@ jobs:
       - name: Build docs with all features
         run: cargo doc --no-deps --all-features
 
-      - name: Check UI feature selection
-        run: cargo check --manifest-path examples/hypertri_ui/Cargo.toml
+      - name: Test the editable triangulation demo
+        run: cargo test --locked --manifest-path examples/hypertri_ui/Cargo.toml
+
+      - name: Build private demo Rustdoc for native and browser targets
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --locked --manifest-path examples/hypertri_ui/Cargo.toml --no-deps --document-private-items
+          cargo doc --locked --manifest-path examples/hypertri_ui/Cargo.toml --no-deps --document-private-items --target wasm32-unknown-unknown
 
   coverage:
     name: Production line coverage

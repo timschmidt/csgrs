@@ -28,43 +28,16 @@ fn main() -> eframe::Result {
     )
 }
 
-/// Start the runner asynchronously on the host page’s canvas. Update the optional loading
-/// message and report startup failure even when that element is absent.
+/// Start the demo on the canvas supplied by the Trunk host page.
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    use eframe::wasm_bindgen::JsCast as _;
-
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
-
-    wasm_bindgen_futures::spawn_local(async {
-        let document = web_sys::window()
-            .expect("window should exist")
-            .document()
-            .expect("document should exist");
-        let canvas = document
-            .get_element_by_id("the_canvas_id")
-            .expect("the_canvas_id should exist")
-            .dyn_into::<web_sys::HtmlCanvasElement>()
-            .expect("the_canvas_id should be a canvas");
-
-        let result = eframe::WebRunner::new()
-            .start(
-                canvas,
-                eframe::WebOptions::default(),
-                Box::new(|cc| Ok(Box::new(app::MainApp::new(cc)))),
-            )
-            .await;
-
-        if let Some(loading) = document.get_element_by_id("loading_text") {
-            if result.is_ok() {
-                loading.remove();
-            } else {
-                loading.set_text_content(Some("The app failed to start. See the console."));
-            }
-        }
-        result.expect("failed to start eframe");
-    });
+    web::start(Box::new(|cc| Ok(Box::new(app::MainApp::new(cc)))));
 }
+
+/// Browser startup and optional loading message handling.
+#[cfg(target_arch = "wasm32")]
+#[path = "../../../../demo-support/web.rs"]
+mod web;
 
 /// Native window configuration must request depth storage for the result prepass.
 #[cfg(not(target_arch = "wasm32"))]

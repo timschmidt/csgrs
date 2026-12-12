@@ -1,26 +1,42 @@
-// Shared-state helpers are active in the browser build and compiled on the host
-// so their serialization code remains testable.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+//! Edit finite binary64 inputs and inspect Hypertri's indexed triangulations and certainty.
+
+/// Version-one share records and structural checks for edited scenes.
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "state.rs"]
+mod state;
 
 use egui::{CentralPanel, Color32, RichText, ScrollArea, SidePanel, Stroke, TopBottomPanel};
 use egui_plot::{Line, Plot, PlotPoint, PlotPoints, PlotUi, Points, Text};
-use hypertri::{Constraint, PredicatePolicy, QualityPolicy, Triangle, TriangulationContext};
+use hypertri::{
+    Constraint, PredicatePolicy, QualityPolicy, Triangle, TriangulationCertainty,
+    TriangulationContext,
+};
 use serde::{Deserialize, Serialize};
 
+/// Permit the kernel's 512-bit fallback. Each completed operation reports whether it used it.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Keep edits in each tab while switching between triangulation families.
 pub struct MainApp {
+    /// Tab whose controls and plot are evaluated this frame.
     active: Scene,
+    /// Editable rings used by the ear-cutting view.
     polygon: PolygonScene,
+    /// Unconstrained Delaunay sites, retained when another tab is active.
     points: PointScene,
+    /// Editable sites and protected edges for constrained triangulation.
     constraints: ConstraintScene,
+    /// Quality selector for runtime triangulation of the built-in holed polygon.
     compare: CompareScene,
+    /// Plot layer visibility shared by all tabs.
     view: ViewOptions,
+    /// Most recent link creation or replay message shown beside the browser Share button.
     #[cfg(target_arch = "wasm32")]
     share_status: Option<String>,
 }
 
 impl MainApp {
+    /// Enlarge the default text styles and initialize editors from the browser link or presets.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.style_mut(|style| {
             for font_id in style.text_styles.values_mut() {
@@ -30,52 +46,30 @@ impl MainApp {
         Self::load_or_default()
     }
 
+    /// Open a validated browser scene, displaying the reason for fallback if replay fails.
     fn load_or_default() -> Self {
         #[cfg(target_arch = "wasm32")]
         {
-            match crate::share::load_from_location::<MainAppState>() {
-                Ok(Some(state)) => match Self::from_state(state) {
-                    Ok(app) => return app,
-                    Err(error) => log::warn!("ignoring invalid shared hypertri UI state: {error}"),
-                },
+            match Self::load_shared() {
+                Ok(Some(app)) => return app,
                 Ok(None) => {}
-                Err(error) => log::warn!("ignoring invalid shared hypertri UI state: {error}"),
+                Err(error) => {
+                    let message = format!("Could not load shared scene: {error}");
+                    log::warn!("{message}");
+                    return Self {
+                        share_status: Some(message),
+                        ..Self::default()
+                    };
+                }
             }
         }
 
         Self::default()
     }
-
-    fn from_state(state: MainAppState) -> Result<Self, String> {
-        if state.version != 1 {
-            return Err(format!("unsupported state version {}", state.version));
-        }
-        let mut app = Self {
-            active: state.active,
-            view: state.view,
-            ..Self::default()
-        };
-        app.polygon.apply_state(state.polygon)?;
-        app.points.apply_state(state.points)?;
-        app.constraints.apply_state(state.constraints)?;
-        app.compare.apply_state(state.compare);
-        Ok(app)
-    }
-
-    fn state(&self) -> MainAppState {
-        MainAppState {
-            version: 1,
-            active: self.active,
-            polygon: self.polygon.state(),
-            points: self.points.state(),
-            constraints: self.constraints.state(),
-            compare: self.compare.state(),
-            view: self.view.clone(),
-        }
-    }
 }
 
 impl Default for MainApp {
+    /// Start on the polygon tab with fresh editors and default plot layers.
     fn default() -> Self {
         Self {
             active: Scene::Polygon,
@@ -91,6 +85,7 @@ impl Default for MainApp {
 }
 
 impl eframe::App for MainApp {
+    /// Process tab and display controls, then recompute and plot the selected triangulation.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         TopBottomPanel::top("scene_tabs").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -110,7 +105,10 @@ impl eframe::App for MainApp {
                         .on_hover_text("Copy a URL for this demo state")
                         .clicked()
                     {
-                        match crate::share::share_url(&self.state()) {
+                        match self
+                            .state()
+                            .and_then(|state| crate::share::share_url(&state))
+                        {
                             Ok(url) => {
                                 ctx.copy_text(url);
                                 self.share_status = Some("Copied share URL".to_owned());
@@ -155,35 +153,36 @@ impl eframe::App for MainApp {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct MainAppState {
-    version: u8,
-    active: Scene,
-    polygon: PolygonSceneState,
-    points: PointSceneState,
-    constraints: ConstraintSceneState,
-    compare: CompareSceneState,
-    view: ViewOptions,
-}
-
+/// Select which input and algorithm the plot uses. Variant names are part of the link format.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum Scene {
+    /// Clip ears from an editable polygon with optional holes.
     Polygon,
+    /// Compute the unconstrained Delaunay triangulation of editable sites.
     Points,
+    /// Triangulate sites with indexed segments, including crossings.
     Constraints,
+    /// Compare ear cutting with runtime algorithm selection on one fixed input.
     Compare,
 }
 
+/// Persist independent visibility switches across scene changes and link replay.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ViewOptions {
+    /// Show polygon rings in the polygon and comparison views.
     show_input: bool,
+    /// Show computed triangle outlines, including both comparison overlays.
     show_triangles: bool,
+    /// Mark the sites in a successful result.
     show_vertices: bool,
+    /// Draw both requested segments and returned protected subsegments in the CDT view.
     show_constraints: bool,
+    /// Place the array index beside each displayed result site.
     show_indices: bool,
 }
 
 impl Default for ViewOptions {
+    /// Enable geometry layers and leave index labels off.
     fn default() -> Self {
         Self {
             show_input: true,
@@ -196,6 +195,7 @@ impl Default for ViewOptions {
 }
 
 impl ViewOptions {
+    /// Bind each display switch to its own checkbox.
     fn ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Display");
         ui.checkbox(&mut self.show_input, "Input rings");
@@ -206,19 +206,18 @@ impl ViewOptions {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct PolygonSceneState {
-    case: PolygonCase,
-    input: PolygonInput,
-}
-
+/// Edit a polygon in concatenated-ring order and triangulate the current rings.
 struct PolygonScene {
+    /// Preset used when resetting the polygon.
     case: PolygonCase,
+    /// Current vertices and hole offsets, including edits since reset.
     input: PolygonInput,
+    /// Index of the ring vertex held by the primary pointer.
     drag: Option<usize>,
 }
 
 impl Default for PolygonScene {
+    /// Open the rectangle with a triangular hole and no selected vertex.
     fn default() -> Self {
         let case = PolygonCase::Holed;
         Self {
@@ -230,21 +229,7 @@ impl Default for PolygonScene {
 }
 
 impl PolygonScene {
-    fn state(&self) -> PolygonSceneState {
-        PolygonSceneState {
-            case: self.case,
-            input: self.input.clone(),
-        }
-    }
-
-    fn apply_state(&mut self, state: PolygonSceneState) -> Result<(), String> {
-        validate_polygon_input(&state.input, "polygon scene")?;
-        self.case = state.case;
-        self.input = state.input;
-        self.drag = None;
-        Ok(())
-    }
-
+    /// Switch or reset presets, clear the drag and show current ring counts.
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.heading("Earcut Polygon");
         let mut changed = false;
@@ -269,6 +254,7 @@ impl PolygonScene {
         ui.label(facts);
     }
 
+    /// Apply pointer edits before running ear cutting and plotting its receipt or error.
     fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
         if let Some(point) =
             handle_vertex_interaction(plot_ui, &mut self.input.vertices, &mut self.drag)
@@ -293,15 +279,19 @@ impl PolygonScene {
                 }
                 draw_status(
                     plot_ui,
-                    "earcut ok",
-                    indices.len() / 3,
-                    input.vertices.len(),
+                    &status_text(
+                        "earcut",
+                        outcome.certainty,
+                        indices.len() / 3,
+                        input.vertices.len(),
+                    ),
                 );
             }
             Err(error) => draw_error(plot_ui, &format!("{error}")),
         }
     }
 
+    /// Append to the exterior ring and advance every hole start to retain its vertices.
     fn insert_vertex(&mut self, point: [f64; 2]) {
         if let Some(first_hole) = self.input.holes.first().copied() {
             self.input.vertices.insert(first_hole, point);
@@ -314,19 +304,18 @@ impl PolygonScene {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct PointSceneState {
-    case: PointCase,
-    points: Vec<[f64; 2]>,
-}
-
+/// Edit unconstrained sites and display the Delaunay result over their original indices.
 struct PointScene {
+    /// Site generator selected for reset.
     case: PointCase,
+    /// Current finite binary64 sites in insertion order.
     points: Vec<[f64; 2]>,
+    /// Index of the site held by the primary pointer.
     drag: Option<usize>,
 }
 
 impl Default for PointScene {
+    /// Populate the irregular point-cloud preset.
     fn default() -> Self {
         let case = PointCase::Cloud;
         Self {
@@ -338,21 +327,7 @@ impl Default for PointScene {
 }
 
 impl PointScene {
-    fn state(&self) -> PointSceneState {
-        PointSceneState {
-            case: self.case,
-            points: self.points.clone(),
-        }
-    }
-
-    fn apply_state(&mut self, state: PointSceneState) -> Result<(), String> {
-        validate_points(&state.points, 3, "point scene")?;
-        self.case = state.case;
-        self.points = state.points;
-        self.drag = None;
-        Ok(())
-    }
-
+    /// Replace edited sites on a preset change or reset and release the current drag.
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.heading("Delaunay Points");
         let mut changed = false;
@@ -362,7 +337,7 @@ impl PointScene {
             ui,
             &mut self.case,
             PointCase::Degenerate,
-            "Cospherical stress",
+            "Nearly cocircular",
         );
         if changed {
             self.points = self.case.points();
@@ -374,6 +349,7 @@ impl PointScene {
         }
     }
 
+    /// Move or insert a site, then show Delaunay triangles and certainty or a kernel error.
     fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
         if let Some(point) = handle_vertex_interaction(plot_ui, &mut self.points, &mut self.drag) {
             self.points.push(point);
@@ -398,9 +374,12 @@ impl PointScene {
                 }
                 draw_status(
                     plot_ui,
-                    "delaunay ok",
-                    triangulation.triangles().len(),
-                    self.points.len(),
+                    &status_text(
+                        "delaunay",
+                        outcome.certainty,
+                        triangulation.triangles().len(),
+                        self.points.len(),
+                    ),
                 );
             }
             Err(error) => draw_error(plot_ui, &format!("{error}")),
@@ -408,19 +387,18 @@ impl PointScene {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct ConstraintSceneState {
-    case: ConstraintCase,
-    input: ConstraintInputState,
-}
-
+/// Edit sites while retaining the segment endpoints as indices into the input.
 struct ConstraintScene {
+    /// Preset from which reset rebuilds sites and constraints.
     case: ConstraintCase,
+    /// Current sites and requested protected segments.
     input: ConstraintInput,
+    /// Input site held by the pointer. Constructed intersections are display-only.
     drag: Option<usize>,
 }
 
 impl Default for ConstraintScene {
+    /// Start with nested outer and inner segment loops.
     fn default() -> Self {
         let case = ConstraintCase::BoxWithHole;
         Self {
@@ -432,21 +410,7 @@ impl Default for ConstraintScene {
 }
 
 impl ConstraintScene {
-    fn state(&self) -> ConstraintSceneState {
-        ConstraintSceneState {
-            case: self.case,
-            input: self.input.state(),
-        }
-    }
-
-    fn apply_state(&mut self, state: ConstraintSceneState) -> Result<(), String> {
-        validate_constraint_input(&state.input, "constraint scene")?;
-        self.case = state.case;
-        self.input = ConstraintInput::from_state(state.input);
-        self.drag = None;
-        Ok(())
-    }
-
+    /// Load a segment configuration and clear any drag when replacing the input.
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.heading("Constrained CDT");
         let mut changed = false;
@@ -473,6 +437,7 @@ impl ConstraintScene {
         }
     }
 
+    /// Triangulate edited sites and project the result, including new intersections, for display.
     fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
         if let Some(point) =
             handle_vertex_interaction(plot_ui, &mut self.input.points, &mut self.drag)
@@ -483,7 +448,13 @@ impl ConstraintScene {
         match hypertri::f64::constrained_delaunay(&APPROX, &input.points, &input.constraints) {
             Ok(outcome) => {
                 let triangulation = outcome.value;
-                let points = approx_points(triangulation.points());
+                let Some(points) = approx_points(triangulation.points()) else {
+                    draw_error(
+                        plot_ui,
+                        "CDT completed but a vertex has no finite display coordinate",
+                    );
+                    return;
+                };
                 if view.show_triangles {
                     draw_triangles(
                         plot_ui,
@@ -511,9 +482,12 @@ impl ConstraintScene {
                 }
                 draw_status(
                     plot_ui,
-                    "cdt ok",
-                    triangulation.triangles().len(),
-                    triangulation.points().len(),
+                    &status_text(
+                        "cdt",
+                        outcome.certainty,
+                        triangulation.triangles().len(),
+                        triangulation.points().len(),
+                    ),
                 );
             }
             Err(error) => draw_error(plot_ui, &format!("{error}")),
@@ -521,16 +495,14 @@ impl ConstraintScene {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct CompareSceneState {
-    quality: QualityPolicyState,
-}
-
+/// Run two polygon triangulations on the same fixed holed input.
 struct CompareScene {
+    /// Quality request passed to automatic backend selection.
     quality: QualityPolicy,
 }
 
 impl Default for CompareScene {
+    /// Ask the runtime selector to preserve the boundary.
     fn default() -> Self {
         Self {
             quality: QualityPolicy::PreserveBoundary,
@@ -539,16 +511,7 @@ impl Default for CompareScene {
 }
 
 impl CompareScene {
-    fn state(&self) -> CompareSceneState {
-        CompareSceneState {
-            quality: QualityPolicyState::from_quality(self.quality),
-        }
-    }
-
-    fn apply_state(&mut self, state: CompareSceneState) {
-        self.quality = state.quality.into_quality();
-    }
-
+    /// Select the quality request for the runtime overlay.
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.heading("Runtime Compare");
         ui.radio_value(
@@ -565,21 +528,32 @@ impl CompareScene {
         ui.label("Shows earcut and runtime selected triangulations over the same holed polygon.");
     }
 
+    /// Plot ear cutting and automatic selection with separate counts and certainty receipts.
     fn draw(&self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
         let input = PolygonCase::Holed.input();
         if view.show_input {
             draw_rings(plot_ui, &input.vertices, &input.holes);
         }
-        if let Ok(outcome) = hypertri::f64::earcut(&APPROX, &input.vertices, &input.holes) {
-            let earcut = outcome.value;
-            draw_index_triangles(
-                plot_ui,
-                "earcut baseline",
-                &input.vertices,
-                &earcut,
-                SECONDARY,
-            );
-        }
+        let baseline = match hypertri::f64::earcut(&APPROX, &input.vertices, &input.holes) {
+            Ok(outcome) => {
+                if view.show_triangles {
+                    draw_index_triangles(
+                        plot_ui,
+                        "earcut baseline",
+                        &input.vertices,
+                        &outcome.value,
+                        SECONDARY,
+                    );
+                }
+                status_text(
+                    "earcut",
+                    outcome.certainty,
+                    outcome.value.len() / 3,
+                    input.vertices.len(),
+                )
+            }
+            Err(error) => format!("earcut failed: {error}"),
+        };
 
         let exact = lift_points(&input.vertices);
         let polygon = hypertri::PolygonInput::new(exact, input.holes.clone());
@@ -596,48 +570,35 @@ impl CompareScene {
                 if view.show_vertices {
                     draw_points(plot_ui, "vertices", &input.vertices, VERTEX);
                 }
-                draw_status(
-                    plot_ui,
-                    "runtime ok",
+                if view.show_indices {
+                    draw_labels(plot_ui, &input.vertices);
+                }
+                let runtime = status_text(
+                    "runtime",
+                    outcome.certainty,
                     indices.len() / 3,
                     input.vertices.len(),
                 );
+                draw_status(plot_ui, &format!("{baseline}\n{runtime}"));
             }
-            Err(error) => draw_error(plot_ui, &format!("{error}")),
+            Err(error) => draw_error(plot_ui, &format!("{baseline}\nruntime failed: {error}")),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-enum QualityPolicyState {
-    PreserveBoundary,
-    PreferDelaunay,
-}
-
-impl QualityPolicyState {
-    fn from_quality(quality: QualityPolicy) -> Self {
-        match quality {
-            QualityPolicy::PreserveBoundary => Self::PreserveBoundary,
-            QualityPolicy::PreferDelaunay => Self::PreferDelaunay,
-        }
-    }
-
-    fn into_quality(self) -> QualityPolicy {
-        match self {
-            Self::PreserveBoundary => QualityPolicy::PreserveBoundary,
-            Self::PreferDelaunay => QualityPolicy::PreferDelaunay,
-        }
-    }
-}
-
+/// Choose the original ring data for a new or reset polygon editor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum PolygonCase {
+    /// Single indented exterior boundary.
     Concave,
+    /// Rectangle containing a triangular hole.
     Holed,
+    /// Single boundary with nearly collinear lower vertices.
     Adversarial,
 }
 
 impl PolygonCase {
+    /// Allocate independent editable copies of the preset's ordered ring vertices and hole offsets.
     fn input(self) -> PolygonInput {
         match self {
             Self::Concave => PolygonInput {
@@ -682,14 +643,19 @@ impl PolygonCase {
     }
 }
 
+/// Choose the site distribution used to initialize the point editor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum PointCase {
+    /// Ten fixed irregularly spaced sites.
     Cloud,
+    /// Five-by-five lattice with deterministic coordinate perturbations.
     Grid,
+    /// Twelve trigonometric samples near a circle and two interior sites.
     Degenerate,
 }
 
 impl PointCase {
+    /// Generate finite binary64 sites in a stable index order for the selected preset.
     fn points(self) -> Vec<[f64; 2]> {
         match self {
             Self::Cloud => vec![
@@ -723,14 +689,19 @@ impl PointCase {
     }
 }
 
+/// Choose the segment graph to load in the constrained editor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum ConstraintCase {
+    /// Closed rectangular and triangular constraint loops.
     BoxWithHole,
+    /// Three indexed segments meeting in their interiors.
     Crossing,
+    /// Open branched planar straight-line graph.
     OpenPslg,
 }
 
 impl ConstraintCase {
+    /// Build the selected graph with endpoint indices into its own site array.
     fn input(self) -> ConstraintInput {
         match self {
             Self::BoxWithHole => ConstraintInput {
@@ -786,142 +757,36 @@ impl ConstraintCase {
     }
 }
 
+/// Concatenated binary64 rings in the layout consumed by Hypertri ear cutting.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PolygonInput {
+    /// Exterior vertices first, followed by the vertices of each hole.
     vertices: Vec<[f64; 2]>,
+    /// Increasing indices of each hole's first vertex.
     holes: Vec<usize>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct ConstraintInputState {
-    points: Vec<[f64; 2]>,
-    constraints: Vec<ConstraintState>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-struct ConstraintState {
-    from: usize,
-    to: usize,
-}
-
+/// Sites and indexed segments submitted to constrained Delaunay triangulation.
 struct ConstraintInput {
+    /// Input positions before any intersection sites are constructed.
     points: Vec<[f64; 2]>,
+    /// Requested segments referencing the input site array.
     constraints: Vec<Constraint>,
 }
 
-impl ConstraintInput {
-    fn state(&self) -> ConstraintInputState {
-        ConstraintInputState {
-            points: self.points.clone(),
-            constraints: self
-                .constraints
-                .iter()
-                .map(|constraint| ConstraintState {
-                    from: constraint.from,
-                    to: constraint.to,
-                })
-                .collect(),
-        }
-    }
-
-    fn from_state(state: ConstraintInputState) -> Self {
-        Self {
-            points: state.points,
-            constraints: state
-                .constraints
-                .into_iter()
-                .map(|constraint| Constraint::new(constraint.from, constraint.to))
-                .collect(),
-        }
-    }
-}
-
-const MAX_SHARED_POINTS: usize = 16_384;
-const MAX_SHARED_CONSTRAINTS: usize = 32_768;
-
-fn validate_polygon_input(input: &PolygonInput, label: &str) -> Result<(), String> {
-    validate_points(&input.vertices, 3, label)?;
-    if input.holes.len() >= input.vertices.len() {
-        return Err(format!("{label} has too many hole starts"));
-    }
-
-    let mut previous = 0usize;
-    for (index, &hole) in input.holes.iter().enumerate() {
-        if hole == 0 || hole >= input.vertices.len() {
-            return Err(format!(
-                "{label} hole start {index} is outside the vertex range"
-            ));
-        }
-        if hole <= previous {
-            return Err(format!("{label} hole starts must be strictly increasing"));
-        }
-        if hole - previous < 3 {
-            return Err(format!(
-                "{label} ring {index} needs at least three vertices"
-            ));
-        }
-        previous = hole;
-    }
-
-    if input.vertices.len() - previous < 3 {
-        return Err(format!("{label} final ring needs at least three vertices"));
-    }
-    Ok(())
-}
-
-fn validate_constraint_input(input: &ConstraintInputState, label: &str) -> Result<(), String> {
-    validate_points(&input.points, 2, label)?;
-    if input.constraints.len() > MAX_SHARED_CONSTRAINTS {
-        return Err(format!(
-            "{label} has {} constraints; the shared-state limit is {MAX_SHARED_CONSTRAINTS}",
-            input.constraints.len()
-        ));
-    }
-    for (index, constraint) in input.constraints.iter().enumerate() {
-        if constraint.from >= input.points.len() || constraint.to >= input.points.len() {
-            return Err(format!(
-                "{label} constraint {index} references a missing point"
-            ));
-        }
-        if constraint.from == constraint.to {
-            return Err(format!(
-                "{label} constraint {index} has identical endpoints"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_points(points: &[[f64; 2]], min_count: usize, label: &str) -> Result<(), String> {
-    if points.len() < min_count {
-        return Err(format!("{label} needs at least {min_count} point(s)"));
-    }
-    if points.len() > MAX_SHARED_POINTS {
-        return Err(format!(
-            "{label} has {} points; the shared-state limit is {MAX_SHARED_POINTS}",
-            points.len()
-        ));
-    }
-    for (index, point) in points.iter().enumerate() {
-        if !point[0].is_finite() || !point[1].is_finite() {
-            return Err(format!(
-                "{label} point {index} must have finite coordinates"
-            ));
-        }
-    }
-    Ok(())
-}
-
+/// Connect consecutive indices from start and close the last edge to the first. Zero length yields no edges.
 fn ring_constraints(start: usize, len: usize) -> Vec<Constraint> {
     (0..len)
         .map(|i| Constraint::new(start + i, start + ((i + 1) % len)))
         .collect()
 }
 
+/// Return whether this preset button changed the selection so the caller can rebuild the editor.
 fn case_radio<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, case: T, label: &str) -> bool {
     ui.radio_value(value, case, label).changed()
 }
 
+/// Lift the fixed comparison preset to exact binary rationals. A nonfinite fixture coordinate panics.
 fn lift_points(points: &[[f64; 2]]) -> Vec<hypertri::ExactPoint> {
     points
         .iter()
@@ -934,18 +799,15 @@ fn lift_points(points: &[[f64; 2]]) -> Vec<hypertri::ExactPoint> {
         .collect()
 }
 
-fn approx_points(points: &[hypertri::ExactPoint]) -> Vec<[f64; 2]> {
+/// Project the complete CDT vertex array for plotting. One unrepresentable coordinate rejects the projection.
+fn approx_points(points: &[hypertri::ExactPoint]) -> Option<Vec<[f64; 2]>> {
     points
         .iter()
-        .map(|point| {
-            [
-                point.x.to_f64_lossy().unwrap_or(0.0),
-                point.y.to_f64_lossy().unwrap_or(0.0),
-            ]
-        })
+        .map(hypertri::ExactPoint::to_f64_array_lossy)
         .collect()
 }
 
+/// Close each validated ring for display and distinguish the exterior from holes by color.
 fn draw_rings(plot_ui: &mut PlotUi<'_>, points: &[[f64; 2]], holes: &[usize]) {
     let mut starts = vec![0];
     starts.extend_from_slice(holes);
@@ -960,6 +822,7 @@ fn draw_rings(plot_ui: &mut PlotUi<'_>, points: &[[f64; 2]], holes: &[usize]) {
     }
 }
 
+/// Render each complete triple from the kernel's flat polygon index buffer.
 fn draw_index_triangles(
     plot_ui: &mut PlotUi<'_>,
     name: &str,
@@ -973,6 +836,7 @@ fn draw_index_triangles(
     }
 }
 
+/// Render indexed triangle records against their associated site array.
 fn draw_triangles(
     plot_ui: &mut PlotUi<'_>,
     name: &str,
@@ -985,6 +849,7 @@ fn draw_triangles(
     }
 }
 
+/// Trace a closed outline in index order, skipping a triangle with an unavailable vertex.
 fn draw_triangle(
     plot_ui: &mut PlotUi<'_>,
     name: String,
@@ -1007,6 +872,7 @@ fn draw_triangle(
     );
 }
 
+/// Trace each segment whose two endpoint indices exist in the projected array.
 fn draw_constraints(
     plot_ui: &mut PlotUi<'_>,
     name: &str,
@@ -1029,6 +895,7 @@ fn draw_constraints(
     }
 }
 
+/// Draw site markers at binary64 plot coordinates.
 fn draw_points(plot_ui: &mut PlotUi<'_>, name: &str, points: &[[f64; 2]], color: Color32) {
     plot_ui.points(
         Points::new(name, PlotPoints::from(points.to_vec()))
@@ -1037,6 +904,7 @@ fn draw_points(plot_ui: &mut PlotUi<'_>, name: &str, points: &[[f64; 2]], color:
     );
 }
 
+/// Label sites with their zero-based array indices, offset in plot coordinates.
 fn draw_labels(plot_ui: &mut PlotUi<'_>, points: &[[f64; 2]]) {
     for (index, point) in points.iter().enumerate() {
         plot_ui.text(
@@ -1050,36 +918,47 @@ fn draw_labels(plot_ui: &mut PlotUi<'_>, points: &[[f64; 2]]) {
     }
 }
 
-fn draw_status(plot_ui: &mut PlotUi<'_>, label: &str, triangles: usize, vertices: usize) {
+/// Describe the operation's actual certainty and output counts for the plot.
+fn status_text(
+    label: &str,
+    certainty: TriangulationCertainty,
+    triangles: usize,
+    vertices: usize,
+) -> String {
+    let receipt = match certainty {
+        TriangulationCertainty::Certified => "certified",
+        TriangulationCertainty::Approximate512Consumed => "APPROXIMATE_512 consumed",
+    };
+    format!("{label} ({receipt}): {triangles} triangles, {vertices} vertices")
+}
+
+/// Place a completed triangulation summary at the plot's status position.
+fn draw_status(plot_ui: &mut PlotUi<'_>, text: &str) {
     plot_ui.text(Text::new(
         "status",
         PlotPoint::new(-7.0, 5.0),
-        RichText::new(format!(
-            "{label}: {triangles} triangles, {vertices} vertices"
-        ))
-        .color(LABEL),
+        RichText::new(text).color(LABEL),
     ));
 }
 
+/// Update a held vertex or return a finite insertion position on a primary press away from sites.
 fn handle_vertex_interaction(
     plot_ui: &mut PlotUi<'_>,
     points: &mut [[f64; 2]],
     drag: &mut Option<usize>,
 ) -> Option<[f64; 2]> {
+    if !plot_ui.ctx().input(|input| input.pointer.primary_down()) {
+        *drag = None;
+    }
     let response = plot_ui.response();
     let pointer_plot = plot_ui.pointer_coordinate()?;
     let pointer = [pointer_plot.x, pointer_plot.y];
+    if !pointer.iter().all(|value| value.is_finite()) {
+        return None;
+    }
     let pointer_screen = response.hover_pos()?;
     let primary_pressed = plot_ui.ctx().input(|input| input.pointer.primary_pressed());
     let primary_down = plot_ui.ctx().input(|input| input.pointer.primary_down());
-    let primary_released = plot_ui
-        .ctx()
-        .input(|input| input.pointer.primary_released());
-
-    if primary_released {
-        *drag = None;
-    }
-
     if primary_pressed && response.hovered() {
         *drag = nearest_vertex(plot_ui, points, pointer_screen, 12.0);
         if drag.is_none() {
@@ -1097,6 +976,7 @@ fn handle_vertex_interaction(
     None
 }
 
+/// Choose the closest projected site within the inclusive screen-space picking radius.
 fn nearest_vertex(
     plot_ui: &PlotUi<'_>,
     points: &[[f64; 2]],
@@ -1115,6 +995,7 @@ fn nearest_vertex(
         .map(|(index, _)| index)
 }
 
+/// Display a triangulation or projection failure at the plot's status position.
 fn draw_error(plot_ui: &mut PlotUi<'_>, error: &str) {
     plot_ui.text(Text::new(
         "error",
@@ -1123,56 +1004,142 @@ fn draw_error(plot_ui: &mut PlotUi<'_>, error: &str) {
     ));
 }
 
+/// Count the exterior along with the supplied holes for the polygon control panel.
 fn polygon_facts(vertices: usize, holes: usize) -> String {
     let rings = holes + 1;
     format!("{vertices} vertices, {rings} rings, {holes} holes")
 }
 
+/// Exterior ring and requested segment color.
 const PRIMARY: Color32 = Color32::from_rgb(74, 163, 255);
+/// Hole ring and ear-cutting comparison outline color.
 const SECONDARY: Color32 = Color32::from_rgb(232, 98, 132);
+/// Computed triangle outline color.
 const RESULT: Color32 = Color32::from_rgb(93, 202, 128);
+/// Color distinguishing recovered protected subsegments from requested edges.
 const WARNING: Color32 = Color32::from_rgb(238, 191, 73);
+/// Color used for operation and projection failure messages.
 const ERROR: Color32 = Color32::from_rgb(255, 93, 93);
+/// Site marker color.
 const VERTEX: Color32 = Color32::from_rgb(247, 230, 121);
+/// Index and certainty annotation color.
 const LABEL: Color32 = Color32::from_rgb(214, 221, 232);
 
+/// Regression tests for plot projection, interaction and operation reporting.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn app_state_round_trips_through_share_encoding() {
-        let app = MainApp::default();
-        let encoded = crate::share::encode_state(&app.state()).unwrap();
-        let decoded = crate::share::decode_state::<MainAppState>(&encoded).unwrap();
-        let restored = MainApp::from_state(decoded).unwrap();
-
-        assert_eq!(restored.active, app.active);
-        assert_eq!(restored.view.show_triangles, app.view.show_triangles);
-        assert_eq!(
-            restored.polygon.input.vertices.len(),
-            app.polygon.input.vertices.len()
-        );
-        assert_eq!(restored.points.points.len(), app.points.points.len());
-        assert_eq!(
-            restored.constraints.input.constraints.len(),
-            app.constraints.input.constraints.len()
-        );
+    /// Collect visible annotations and outline colors, including shapes grouped by the plot.
+    fn inspect_shape(shape: &egui::Shape, text: &mut Vec<String>, colors: &mut Vec<Color32>) {
+        match shape {
+            egui::Shape::Vec(children) => {
+                for child in children {
+                    inspect_shape(child, text, colors);
+                }
+            }
+            egui::Shape::Text(label) => text.push(label.galley.text().to_owned()),
+            egui::Shape::Path(path) => {
+                if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                    colors.push(color);
+                }
+            }
+            _ => {}
+        }
     }
 
-    #[test]
-    fn app_state_rejects_invalid_polygon_holes() {
-        let mut state = MainApp::default().state();
-        state.polygon.input.holes = vec![state.polygon.input.vertices.len() + 1];
-
-        assert!(MainApp::from_state(state).is_err());
+    /// Render two frames so the plot has computed its bounds before inspecting text and layers.
+    fn visible_plot(app: &mut MainApp) -> (Vec<String>, Vec<Color32>) {
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1120.0, 760.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| eframe::App::update(app, ctx, &mut eframe::Frame::_new_kittest()),
+            )
+        };
+        let _ = frame();
+        let mut text = Vec::new();
+        let mut colors = Vec::new();
+        for clipped in frame().shapes {
+            inspect_shape(&clipped.shape, &mut text, &mut colors);
+        }
+        (text, colors)
     }
 
+    /// A comparison always reports both receipts and applies the triangle switch to both paths.
     #[test]
-    fn app_state_rejects_constraints_with_missing_vertices() {
-        let mut state = MainApp::default().state();
-        state.constraints.input.constraints[0].to = state.constraints.input.points.len();
+    fn compare_reports_both_receipts_and_honors_triangle_visibility() {
+        let mut app = MainApp {
+            active: Scene::Compare,
+            ..MainApp::default()
+        };
+        app.view.show_input = false;
+        for enabled in [true, false] {
+            app.view.show_triangles = enabled;
+            let (text, colors) = visible_plot(&mut app);
+            for algorithm in ["earcut", "runtime"] {
+                assert!(
+                    text.iter()
+                        .any(|line| line.contains(&format!("{algorithm} (certified)"))),
+                    "{text:?}"
+                );
+            }
+            for color in [SECONDARY, RESULT] {
+                assert_eq!(colors.contains(&color), enabled);
+            }
+        }
+        let qualified = status_text(
+            "runtime",
+            TriangulationCertainty::Approximate512Consumed,
+            1,
+            3,
+        );
+        assert!(qualified.contains("APPROXIMATE_512 consumed"));
+    }
 
-        assert!(MainApp::from_state(state).is_err());
+    /// Each editable preset must expose the receipt returned by its own triangulation.
+    #[test]
+    fn editable_views_show_their_operation_receipts() {
+        for (active, label) in [
+            (Scene::Polygon, "earcut"),
+            (Scene::Points, "delaunay"),
+            (Scene::Constraints, "cdt"),
+        ] {
+            let mut app = MainApp {
+                active,
+                ..MainApp::default()
+            };
+            let (text, _) = visible_plot(&mut app);
+            assert!(
+                text.iter()
+                    .any(|line| line.contains(&format!("{label} (certified)"))),
+                "{text:?}"
+            );
+        }
+    }
+
+    /// A frame without a pressed pointer releases a drag even when there is no plot coordinate.
+    #[test]
+    fn absent_pointer_releases_drag_without_moving_a_vertex() {
+        let mut app = MainApp::default();
+        app.polygon.drag = Some(0);
+        let original = app.polygon.input.vertices.clone();
+        visible_plot(&mut app);
+        assert!(app.polygon.drag.is_none());
+        assert_eq!(app.polygon.input.vertices, original);
+    }
+
+    /// An unavailable display coordinate must never be shown at the origin.
+    #[test]
+    fn projected_overflow_never_substitutes_zero() {
+        let huge = hypertri::Real::try_from(f64::MAX).unwrap() * hypertri::Real::from(2);
+        let points = [hypertri::ExactPoint::new(huge, hypertri::Real::zero())];
+        assert!(approx_points(&points).is_none());
     }
 }

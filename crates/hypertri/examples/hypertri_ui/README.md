@@ -1,40 +1,58 @@
 # Hypertri UI
 
-This unpublished egui application is a visual test and debugging surface for
-Hypertri's public triangulation families.
+This unpublished egui application lets you edit finite binary64 coordinates and
+inspect Hypertri's triangulations. Select a tab to choose the operation.
 
-Its views cover:
+| Tab | Input and result |
+| --- | --- |
+| Earcut Polygon | Drag ring vertices or click to append to the exterior. The presets include a concavity, a hole and nearly collinear edges. |
+| Delaunay Points | Move or add sites in a point cloud, a perturbed grid or a nearly cocircular configuration. |
+| Constrained CDT | Move sites in an indexed segment graph. The plot distinguishes requested constraints from protected subsegments and shows constructed intersections. |
+| Runtime Compare | Compare ear cutting and automatic backend selection on the same fixed holed polygon. Choose the quality policy for the runtime result. |
 
-- polygon triangulation for concave, holed, and adversarial inputs;
-- Delaunay triangulation for point clouds, perturbed grids, and degenerate
-  cases;
-- constrained Delaunay triangulation for holes, crossings, and open PSLGs;
-- runtime backend comparison over the same retained polygon.
+Hypertri lifts finite binary64 inputs to their exact values. Each successful
+operation reports its triangle and vertex counts and whether it consumed the
+512-bit approximate predicate fallback. The CDT plot projects the exact output
+vertices for display and reports a projection failure if any coordinate cannot
+be displayed.
 
-Scene state can be encoded into a shareable URL. The editor and renderer use
-finite display coordinates, while Hypertri owns triangulation predicates and
-topology.
+In the browser, **Share** copies a URL containing all four editors, the active
+tab and the display switches. Loading it restores the binary64 coordinates and
+recomputes geometry and certainty. Version-one links admit up to 16,384 points
+per editor and 32,768 constraint segments. The transport admits up to 2 MiB of
+JSON and 1 MiB of unpadded base64url. A malformed link opens the default scene
+and displays the reason.
 
 ## Run
 
-Native:
+From the repository root, start the native window with
 
 ```sh
-cargo run --manifest-path examples/hypertri_ui/Cargo.toml
+cargo run --locked --manifest-path crates/hypertri/examples/hypertri_ui/Cargo.toml
 ```
 
-WebAssembly with Trunk:
+For the browser, run Trunk from this package directory.
 
 ```sh
-trunk serve examples/hypertri_ui/index.html
+cd crates/hypertri/examples/hypertri_ui
+trunk serve --locked
 ```
 
 ## Validation
 
+From this package directory, run
+
 ```sh
-cargo test --manifest-path examples/hypertri_ui/Cargo.toml
-cargo clippy --manifest-path examples/hypertri_ui/Cargo.toml --all-targets -- -D warnings
-trunk build examples/hypertri_ui/index.html --release
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo doc --locked --no-deps --document-private-items
+trunk build --locked --release
 ```
 
-This package is `publish = false` and follows Hypertri's Apache-2.0 license.
+To check startup in a browser, build with `trunk build --locked --release
+--public-url /`, copy `../../../demo-support/browser.html` beside
+`dist/index.html`, and serve `dist` at the root of a local HTTP server.
+Opening `/browser.html` checks a successful WebGL draw and a failed startup
+without a loading overlay.
+
+This package follows Hypertri's Apache-2.0 license.

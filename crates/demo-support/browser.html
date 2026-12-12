@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Hypermesh browser startup checks</title>
+<title>Geometry demo browser startup checks</title>
 <pre id="result">Running</pre>
 <script type="module">
 // Serve this page beside a Trunk-built index.html. Each case starts the real
@@ -34,19 +34,37 @@ try {
     const page = await fetch("./index.html");
     if (!page.ok) throw new Error("Could not load the built demo: HTTP " + page.status);
     const source = await page.text();
-    await check(source, "WebGL drew the scene", name => {
-        for (const gl of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
-            if (!gl) continue;
-            const draw = gl.prototype.drawArrays;
-            gl.prototype.drawArrays = function(mode, first, count) {
-                draw.call(this, mode, first, count);
-                if (mode === this.TRIANGLES && count > 0 &&
-                    this.getParameter(this.DEPTH_BITS) > 0 && !document.querySelector("#loading_text")) {
-                    parent.postMessage(name, window.origin);
-                }
-            };
-        }
-    });
+    const title = new DOMParser().parseFromString(source, "text/html").title;
+    if (title === "hypermesh CSG demo") {
+        await check(source, "WebGL drew the scene", name => {
+            for (const gl of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+                if (!gl) continue;
+                const draw = gl.prototype.drawArrays;
+                gl.prototype.drawArrays = function(mode, first, count) {
+                    draw.call(this, mode, first, count);
+                    if (mode === this.TRIANGLES && count > 0 &&
+                        this.getParameter(this.DEPTH_BITS) > 0 && !document.querySelector("#loading_text")) {
+                        parent.postMessage(name, window.origin);
+                    }
+                };
+            }
+        });
+    } else if (title === "hypertri UI" || title === "hypercurve UI") {
+        await check(source, "WebGL drew the plot", name => {
+            for (const gl of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+                if (!gl) continue;
+                const draw = gl.prototype.drawElements;
+                gl.prototype.drawElements = function(mode, count, type, offset) {
+                    draw.call(this, mode, count, type, offset);
+                    if (mode === this.TRIANGLES && count > 0 && !document.querySelector("#loading_text")) {
+                        parent.postMessage(name, window.origin);
+                    }
+                };
+            }
+        });
+    } else {
+        throw new Error("Unknown demo page: " + title);
+    }
     const missingOverlay = source.replace('id="loading_text"', 'id="unused_overlay"');
     await check(missingOverlay, "Missing WebGL reported without a loading overlay", name => {
         const getContext = HTMLCanvasElement.prototype.getContext;

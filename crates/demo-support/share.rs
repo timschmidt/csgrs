@@ -75,7 +75,9 @@ fn check_encoded_length(length: usize) -> Result<(), String> {
 }
 
 /// Decode a bounded base64url payload and parse its expanded UTF-8 JSON as
-/// the requested scene type. Report size, alphabet, stream and format failures.
+/// the requested scene type. The demo manifests enable binary64 round-trip parsing.
+/// Encoded length and expanded bytes bound the payload. The XZ codec also allocates
+/// compression or decoding state according to its stream settings.
 pub fn decode_state<T: DeserializeOwned>(encoded: &str) -> Result<T, String> {
     check_encoded_length(encoded.len())?;
     let compressed = URL_SAFE_NO_PAD
@@ -89,9 +91,7 @@ pub fn decode_state<T: DeserializeOwned>(encoded: &str) -> Result<T, String> {
 /// Load the optional `state` query parameter from the current browser URL.
 #[cfg(target_arch = "wasm32")]
 pub fn load_from_location<T: DeserializeOwned>() -> Result<Option<T>, String> {
-    let Some(href) = current_href() else {
-        return Ok(None);
-    };
+    let href = current_href().ok_or("browser location is unavailable")?;
     let Some(encoded) = extract_state_param(&href) else {
         return Ok(None);
     };
@@ -231,6 +231,23 @@ mod tests {
         assert!(!encoded.contains('%'));
         assert!(!encoded.contains('='));
         assert_eq!(decode_state::<RoundTrip>(&encoded).unwrap(), state);
+    }
+
+    /// A successful link must reopen even when its editor coordinates lie one ULP apart.
+    #[test]
+    fn link_preserves_adjacent_binary_coordinates() {
+        let x = 51.248178375505404_f64;
+        let points = [
+            x,
+            x.next_up(),
+            x.next_down(),
+            -0.0,
+            f64::from_bits(1),
+            f64::MAX,
+        ];
+        let encoded = encode_state(&points).unwrap();
+        let decoded: [f64; 6] = decode_state(&encoded).unwrap();
+        assert_eq!(decoded.map(f64::to_bits), points.map(f64::to_bits));
     }
 
     /// Serialization adds two JSON quotes. A share link must accept exactly

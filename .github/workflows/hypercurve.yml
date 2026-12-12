@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "crates/hypercurve/**"
+      - "crates/demo-support/**"
       - "crates/hypersolve/**"
       - "crates/hypertri/**"
       - "crates/hyperlattice/**"
@@ -18,6 +19,7 @@ on:
   pull_request:
     paths:
       - "crates/hypercurve/**"
+      - "crates/demo-support/**"
       - "crates/hypersolve/**"
       - "crates/hypertri/**"
       - "crates/hyperlattice/**"

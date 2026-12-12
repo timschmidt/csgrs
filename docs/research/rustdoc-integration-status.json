@@ -29,8 +29,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "d00f5ec6185b8d463e01916314b41e1362fe327cb1ae38b12f25fcb590a73bb7",
       "review_base_revision": "6e6530f4f",
-      "reviewed_sha256": "bacc9d59d921a00cd4d341863f3e5c365586bb12814d9426ae466632560a6fe6",
-      "generated_scope": "Root workspace admission, separate workspaces, feature and profile declarations, explicit targets and release documentation selection reviewed. Verified the Bevy export in the rendered release module index. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Confirmed Cargo registers the root atlas as a tested example with its twelve required features. Added dev dependencies for SHA-256 and staging files used by the benchmark corpus loaders. The kernel comparison target declares its curve import and torus constructor feature."
+      "reviewed_sha256": "77aaeff1c189ecddd27822632c1c10961265202df3e3ff63df568b3cab3f3d81",
+      "generated_scope": "Root workspace admission, separate workspaces, feature and profile declarations, explicit targets and release documentation selection reviewed. Verified the Bevy export in the rendered release module index. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Confirmed Cargo registers the root atlas as a tested example with its twelve required features. Added dev dependencies for SHA-256 and staging files used by the benchmark corpus loaders. The kernel comparison target declares its curve import and torus constructor feature. Locked Cargo metadata confirms the shared browser-demo source directory is excluded from workspace package discovery."
     },
     {
       "path": "INTERVAL_REFACTOR_PROGRESS.md",

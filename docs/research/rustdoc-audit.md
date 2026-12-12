@@ -53076,6 +53076,80 @@ constants and libtest bodies were also read in source. Focused native and web
 Clippy, formatting and eighteen audit-tool tests passed.
 The inventory lists 1,106 tracked Rust paths without an explicit ledger reference.
 
+## Hypertri demo inputs, display and share-link replay
+
+Reviewed the native and browser entry points in
+`crates/hypertri/examples/hypertri_ui/src/main.rs`, the four triangulation
+views, pointer editing and display projections in
+`crates/hypertri/examples/hypertri_ui/src/app.rs`, and the version-one scene
+records and structural checks in `crates/hypertri/examples/hypertri_ui/src/state.rs`.
+The editable input domain consists of finite binary64 sites, concatenated rings
+with hole starts, and segments referencing site indices. Hypertri owns the
+predicates and indexed topology. The browser record stores the editor inputs
+and settings. Loading it runs the selected algorithm and obtains a new certainty
+receipt. The CDT view can include newly constructed intersection sites. Their
+binary64 projections are only used for drawing.
+
+On `f27ba9730` the JSON reader merged adjacent binary64 abscissas near
+51.248178375505404. The Hypertri encoder also published a compressible JSON
+record beyond the decoder's 2 MiB limit and an edited scene with 16,385 sites
+beyond its structural limit. Projecting a coordinate equal to twice the largest
+finite binary64 value silently drew it at zero. The maintained tests cover
+these P6, P19 and P26 failures. A link generated on that revision lives in
+`crates/hypertri/examples/hypertri_ui/tests/fixtures/v1-adjacent-sites.txt`.
+Replay checks every coordinate's bits, including negative zero, and runs
+Delaunay on the recovered input. The expected result is one certified,
+positively oriented triangle using all three indices. A separate test checks
+the other editors and switches through a full record round trip.
+
+The browser startup implementation in `crates/demo-support/web.rs` serves
+Hypertri, Hypermesh and Hypercurve. The optional loading element can be absent.
+The encoder and decoder in `crates/demo-support/share.rs` serve Hypertri and
+Hypercurve. They enforce limits on encoded text and expanded JSON. Codec
+workspace and total process memory are separate from those payload limits.
+The former modules were `crates/hypertri/examples/hypertri_ui/src/share.rs`
+and `crates/hypercurve/examples/hypercurve_ui/src/share.rs`. Both manifests
+enable binary64 round-trip parsing. The Hypertri manifest and standalone lock
+are `crates/hypertri/examples/hypertri_ui/Cargo.toml` and
+`crates/hypertri/examples/hypertri_ui/Cargo.lock`. The unused direct web
+random dependency was the only edge to its 0.2 release in the Hypertri
+demo. Hypercurve's dependency tree still uses its browser feature.
+
+Reviewed the host canvas and loading element in
+`crates/hypertri/examples/hypertri_ui/index.html`, Trunk paths in
+`crates/hypertri/examples/hypertri_ui/Trunk.toml`, build-output exclusions in
+`crates/hypertri/examples/hypertri_ui/.gitignore` and user commands and
+contracts in `crates/hypertri/examples/hypertri_ui/README.md`. The root
+workspace excludes the shared source directory from its crate glob. Locked
+metadata found 25 workspace members. The three demo workflow filters include
+their shared sources. The Hypertri workflow runs the native regression suite
+and builds native and browser private Rustdoc.
+
+Headless egui tests inspect emitted plot shapes for both comparison overlays
+and certainty labels, and verify release of a drag with no pointer position.
+The maintained browser witness is `crates/demo-support/browser.html`.
+On Hypermesh it observes a triangle draw with positive depth storage. On the
+egui plots it observes an indexed triangle draw after the overlay disappears.
+Chromium with software WebGL painted all three release demos and reported
+startup failure when both WebGL and the loading element were unavailable.
+Hypertri opened the historical link and reported the malformed-link fallback.
+The browser observations cover startup, drawing and diagnostics. The native
+fixture supplies the independent geometry and bit-level expectations.
+
+Hypertri private Rustdoc JSON attached prose to 100 of 128 named items on
+Linux, 165 of 228 on WebAssembly and 166 of 234 with Linux test configuration.
+All entries without prose were derived trait members. The source review also
+covered the libtest bodies. Native and browser private HTML builds used
+warnings-as-errors. All 15 Hypertri tests and 12 affected Hypercurve tests
+passed, including replay of Hypercurve's existing share fixture. Native
+all-target Clippy and browser binary Clippy passed for the three demos.
+Hypertri also passed browser all-target Clippy. Hypercurve's browser
+all-target Clippy remains blocked by its proptest development dependencies
+`wait-timeout` and `getrandom` 0.3 on wasm32-unknown-unknown. The browser
+application itself built in release mode. Workspace and demo formatting,
+18 audit-tool tests and the strict workflow audit passed. The inventory lists
+1,103 tracked Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

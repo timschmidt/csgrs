@@ -110,6 +110,7 @@ exclude = [
   "benchmarks/size-harness",
   "fuzz",
   "crates/comparisons",
+  "crates/demo-support", # Shared source modules for the standalone browser demos.
   "crates/hypervoxel",
   "crates/hyperbrep/fuzz",
   "crates/hypercurve/fuzz",
