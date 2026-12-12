@@ -11,10 +11,15 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Forward allocations to the system allocator while optionally counting requests for one complete workload.
 struct CountingAllocator;
+/// Enables counting only during the measured iterations.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Number of allocation, zeroed allocation and reallocation requests in the measurement window.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Cumulative requested bytes, including the full new size of each reallocation.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Add the requested size and one call when the process-wide counter is enabled.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -24,25 +29,31 @@ fn record(size: usize) {
 // SAFETY: The original pointers and layouts pass unchanged to System; the
 // independent counters neither inspect allocations nor change their lifetime.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the requested layout and forward the allocation to the system.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count the requested layout and obtain zeroed storage from the system.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Count the new size and forward the original block and layout to the system.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Free the original system allocation without adding a new allocation request.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
+/// Installs the forwarding allocator for this benchmark executable.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Establish the receipt before timing and require every measured iteration to reproduce it while counting allocation requests.
 fn measure(name: &str, iterations: u32, outcome: &str, mut operation: impl FnMut() -> u64) {
     let expected = operation();
     CALLS.store(0, Ordering::Relaxed);
@@ -61,6 +72,7 @@ fn measure(name: &str, iterations: u32, outcome: &str, mut operation: impl FnMut
         BYTES.load(Ordering::Relaxed)
     );
 }
+/// Import the selected cylinder, check its volume, provenance counts and edge uses, then hash the complete native archive.
 fn completed(file: &StepFile<'_>) -> u64 {
     let imported = file
         .import_representation(10, &ImportLimits::default(), &cylinder::context())
@@ -96,6 +108,7 @@ fn completed(file: &StepFile<'_>) -> u64 {
             (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
         })
 }
+/// Verify the supplied curves before timing whole and partitioned imports, native continuation and a displaced nonmaster pcurve refusal.
 fn main() {
     fixture::source_maps();
     fixture::representations();

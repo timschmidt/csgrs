@@ -1,3 +1,5 @@
+//! Faceted STEP import contracts for identity, units, topology and source ownership.
+
 use hyperbrep::{
     ArchiveLimits, Direction, Matrix4, OperationContext, Point3, RawModel, Real,
     SolidPointLocation, WorkBudget,
@@ -7,23 +9,31 @@ use hyperbrep_io::step::{
     VertexSource,
 };
 
+/// Faceted millimetre box with a 2 × 3 × 4 extent and original context metadata.
 const BOX: &str = include_str!("fixtures/faceted-box.step");
+/// Two separately placed box occurrences in one selected representation.
 const TWO_BOXES: &str = include_str!("fixtures/faceted-two-boxes.step");
+/// Polygonal prism whose two perforated caps bound a through-hole.
 const THROUGH_HOLE: &str = include_str!("fixtures/faceted-through-hole.step");
+/// Four-face faceted solid with an oblique support plane.
 const TETRAHEDRON: &str = include_str!("fixtures/faceted-tetrahedron.step");
+/// Use strict predicates with finite refinement and promotion budgets for this exchange.
 fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000,
         promotions: 1000,
     })
 }
+/// Read syntax and header under default limits for fixtures expected to pass this stage.
 fn read(source: &str) -> StepFile<'_> {
     StepFile::read(source.as_bytes(), &StepReadOptions::default()).unwrap()
 }
+/// Construct an exact scale, extent or volume using a nonzero integer denominator.
 fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Check volume, body ownership, directed edge-use provenance, unit scale, source counts and native archive/translation behavior for one or two boxes.
 #[test]
 fn faceted_boxes_map_exact_units_shared_edges_and_source_ownership() {
     for (source, count) in [(BOX, 1), (TWO_BOXES, 2)] {
@@ -144,6 +154,7 @@ fn faceted_boxes_map_exact_units_shared_edges_and_source_ownership() {
     }
 }
 
+/// Distinct zero spellings share one native faceted vertex while both original point IDs remain in the report.
 #[test]
 fn exact_coordinate_aliases_share_vertices_without_losing_source_ids() {
     let source = BOX.replace(
@@ -174,6 +185,7 @@ fn exact_coordinate_aliases_share_vertices_without_losing_source_ids() {
     );
 }
 
+/// Reverse the authored polygon and bound together, verify the original segment IDs, and distinguish inconsistent from consistent face orientation.
 #[test]
 fn reversed_bound_preserves_the_authored_face_and_bad_sense_is_rejected() {
     let reversed = BOX
@@ -233,6 +245,7 @@ fn reversed_bound_preserves_the_authored_face_and_bad_sense_is_rejected() {
     );
 }
 
+/// Check typed cumulative resource refusals and rejection of a selected unsupported representation item.
 #[test]
 fn import_limits_and_unsupported_items_never_publish_partial_bodies() {
     for (limits, resource) in [
@@ -284,6 +297,35 @@ fn import_limits_and_unsupported_items_never_publish_partial_bodies() {
     assert!(matches!(error.kind, ErrorKind::Unsupported(_)));
 }
 
+/// Syntax and header reading retain unused contexts. Only selection follows their unit references.
+#[test]
+fn unit_resolution_is_scoped_to_the_selected_context() {
+    let source = BOX.replace(
+        "DATA;",
+        "DATA;\n#99990=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNIT_ASSIGNED_CONTEXT((#99991))REPRESENTATION_CONTEXT('','3D'));",
+    );
+    let file = read(&source);
+    let limits = ImportLimits::default();
+    let error = file.context_units(99990, &limits).unwrap_err();
+    assert!(matches!(error.kind, ErrorKind::MissingEntity(99991)));
+    assert_eq!(
+        (error.entity, error.offset),
+        (Some(99990), source.find("#99991").unwrap())
+    );
+    let imported = file
+        .import_representation(502, &limits, &context())
+        .result
+        .unwrap()
+        .unwrap();
+    assert!(imported.retained_entities().contains(&99990));
+    assert!(!imported.interpreted_entities().contains(&99990));
+    assert_eq!(
+        imported.bodies()[0].solid().volume().unwrap(),
+        ratio(24, 1_000_000_000)
+    );
+}
+
+/// Resolve conversion factors from the authored measure and reject cycles and inconsistent dimensional exponents.
 #[test]
 fn conversion_units_use_declared_factors_and_detect_cycles_and_dimensions() {
     let source=BOX.replace("#9000=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));",
@@ -319,6 +361,7 @@ fn conversion_units_use_declared_factors_and_detect_cycles_and_dimensions() {
     ));
 }
 
+/// Check Unicode and Latin-1 directives against decoded text while retaining the original lexeme bytes.
 #[test]
 fn header_decoding_retains_original_tokens_and_rejects_invalid_text() {
     let source = BOX.replace(
@@ -344,6 +387,7 @@ fn header_decoding_retains_original_tokens_and_rejects_invalid_text() {
     }
 }
 
+/// Compare topology and volume for a hole and an oblique tetrahedron, then classify a point in the through-hole.
 #[test]
 fn inner_bounds_and_oblique_planes_construct_complete_exact_solids() {
     for (source, vertices, edges, faces, volume) in
@@ -384,6 +428,7 @@ fn inner_bounds_and_oblique_planes_construct_complete_exact_solids() {
     );
 }
 
+/// Check omitted and projected placement axes, metadata-only items and failure to normalize degenerate directions.
 #[test]
 fn placement_defaults_projection_and_metadata_have_step_semantics() {
     for (old, new) in [
@@ -439,6 +484,7 @@ fn placement_defaults_projection_and_metadata_have_step_semantics() {
     }
 }
 
+/// Retain a sub-tolerance coordinate discrepancy as a real validation failure under strict import, including within an approximate outer scope.
 #[test]
 fn authored_uncertainty_never_closes_an_exact_gap() {
     let source = BOX.replace(
@@ -476,6 +522,7 @@ fn authored_uncertainty_never_closes_an_exact_gap() {
     ));
 }
 
+/// Import a width-two box at an X coordinate beyond binary64 integer precision and classify its exact interior.
 #[test]
 fn geometry_above_binary64_integer_precision_keeps_its_exact_extent() {
     let source = BOX

@@ -44,10 +44,11 @@ use hyperreal::Real;
 let input = b"ISO-10303-21;HEADER;FILE_DESCRIPTION((),'2;1');FILE_NAME('','',(),(),'','','');FILE_SCHEMA(('TEST'));ENDSEC;DATA;#1=POINT(9007199254740993.0);ENDSEC;END-ISO-10303-21;";
 let exchange = parse(input, &ReadLimits::default())?;
 let component = exchange.entity(1).unwrap().components().next().unwrap();
-if let ValueKind::Real(number) = component.arguments().next().unwrap().kind() {
-    assert_eq!(number.to_real(&NumberLimits::default())?,
-               Real::from(9_007_199_254_740_993_u64));
-}
+let ValueKind::Real(number) = component.arguments().next().unwrap().kind() else {
+    panic!("expected a STEP real lexeme");
+};
+assert_eq!(number.to_real(&NumberLimits::default())?,
+           Real::from(9_007_199_254_740_993_u64));
 assert_eq!(exchange.unresolved_references().count(), 0);
 let output = exchange.to_step(4096)?;
 assert!(output.contains("9007199254740993.0"));
@@ -56,10 +57,15 @@ assert!(output.contains("9007199254740993.0"));
 
 ## Import a selected representation
 
-`StepFile::read` adds header, text and unit interpretation. The caller selects a
-representation; unselected entities remain accounted for in the source exchange.
-Import uses the ordinary native model builder and strict validation, without
-healing, welding, fitting or applying uncertainty values as tolerances.
+`StepFile::read` parses the exchange and checks the header and DATA-section
+declarations. Selecting a representation resolves its unit dependencies and
+builds its native geometry. Use `context_units` to resolve one context
+independently. Unselected records remain available in the exchange.
+
+Within each faceted body, source points with exactly equal rational
+coordinates share a native vertex and retain each source ID. Advanced import preserves
+explicit vertex identity. Both paths validate the solid under the native
+builder’s rules and retain authored uncertainties as metadata.
 
 ```rust
 use hyperbrep::{OperationContext, WorkBudget};
@@ -139,9 +145,10 @@ cargo test --locked -p hyperbrep-io --all-features
 cargo run -p hyperbrep-io --example region_extrusion_step --release -- /tmp/region-step
 ```
 
-The [region extrusion example](examples/region_extrusion_step.rs) consumes
-native line/circle regions through exchange and later operations. Other runnable
-examples cover [faceted output](examples/faceted_step.rs),
+The [region extrusion example](examples/region_extrusion_step.rs) strokes a
+line with butt or round caps, extrudes it, and reimports the solid for further
+Boolean operations. Its [modeling code](tests/support/region_extrusion.rs)
+also runs in the acceptance tests. Other examples cover [faceted output](examples/faceted_step.rs),
 [advanced planar import](examples/advanced_step.rs),
 [analytic export](examples/analytic_step.rs),
 [supplied pcurves](examples/supplied_step.rs), [tori](examples/torus_step.rs)

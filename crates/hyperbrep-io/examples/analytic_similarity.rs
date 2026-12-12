@@ -2,6 +2,8 @@
 use hyperbrep::{Matrix4, OperationContext, Real, WorkBudget, builder};
 use hyperbrep_io::step::{StepBody, StepWriteOptions, WriteLengthUnit, write_advanced};
 
+/// Scale a radius-five, height-seven cylinder to millimetre and inch dimensions, with and without reflection.
+/// Write four advanced STEP files in the selected directory, defaulting to a subdirectory of the system temp directory.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = std::env::args_os()
         .nth(1)

@@ -52515,6 +52515,104 @@ suites passed.
 Of the 3,164 tracked Rust paths, 1,147 still lack an exact-path reference
 in this ledger. Generated and configuration-specific coverage remains open.
 
+## STEP consumer examples and supplied curve evidence (12 December 2026)
+
+Reviewed the crate entry point `crates/hyperbrep-io/src/lib.rs` and its
+included `crates/hyperbrep-io/README.md` against both public decoding
+stages. The read operation checks syntax, header and section declarations.
+The selected representation or explicit context query resolves unit
+dependencies. Faceted points with exactly equal rational coordinates may
+share a native vertex while each source ID survives. The numeric doctest
+now requires its decimal lexeme to have the advertised real token type.
+
+Reviewed `crates/hyperbrep-io/tests/step.rs` from the independent box and
+tetrahedron inputs to exact coordinates, holes, face-bound reversal, model
+ownership, refusal and replay. A public regression leaves a broken second
+context in an otherwise valid box file. Its direct query locates the absent
+unit in that context. The original representation still imports with its
+independent volume, and retains the other context as uninterpreted.
+
+Reviewed `crates/hyperbrep-io/tests/cone_exchange.rs`,
+`crates/hyperbrep-io/tests/support/cone_exchange.rs` and
+`crates/hyperbrep-io/tests/support/cone_inputs.rs`, including both generator
+branches, oblique cuts and reunions, shifted finite anchors, and separate
+linear and angular units. For P15, P19 and P26 the supplied cone fixture
+must recover each authored edge, geometry, spatial curve, pcurve and master.
+At `8052606dd` an isolated change replaced the reported pcurve ID #201 with
+#99201. The old regression passed because it filtered on the returned IDs.
+The revised test failed on the master identity. It now requires all three
+associations and checks both endpoints of each wrapper against its selected
+master. The rim intervals have the expected full turn at two different
+authored speeds. The slant pcurve runs from 1/2 to 3/4. Five independent
+world-space image checks per edge still run in radians and milliradians.
+
+Reviewed `crates/hyperbrep-io/tests/step_circles.rs`,
+`crates/hyperbrep-io/tests/step_pcurves.rs`,
+`crates/hyperbrep-io/tests/support/analytic_cylinder.rs` and
+`crates/hyperbrep-io/tests/support/supplied_pcurves.rs`. The cylinder
+witness now selects by authored edge and master, includes the additional
+straight edge in the partitioned solid, and requires every curve ID before
+evaluating its parameter interval. Each authored association is checked
+even if the returned geometry ID would previously have excluded the edge. In
+a separate parent build the axial edge reported its spatial line #33 as
+its geometry in place of the authored surface curve #260. The old cylinder
+test passed. The amended test rejected that same build with the exact
+geometry/master pair (33, 261) where (260, 261) was required.
+
+Reviewed `crates/hyperbrep-io/examples/advanced_step.rs`,
+`crates/hyperbrep-io/examples/analytic_similarity.rs`,
+`crates/hyperbrep-io/examples/analytic_step.rs`,
+`crates/hyperbrep-io/examples/circular_step.rs`,
+`crates/hyperbrep-io/examples/cone_step.rs`,
+`crates/hyperbrep-io/examples/faceted_step.rs` and
+`crates/hyperbrep-io/examples/supplied_step.rs` through their command-line
+entry points. The cone example checks that each mapped support names a
+revolution and verifies the unit-speed generator and full angular turn
+against independent scales in its emitted metre/radian exchange.
+
+Reviewed `crates/hyperbrep-io/examples/region_extrusion_step.rs`,
+`crates/hyperbrep-io/tests/region_extrusion.rs` and
+`crates/hyperbrep-io/tests/support/region_extrusion.rs`. The example, tests
+and benchmark now execute one stroke, extrusion, replay and Boolean
+workflow. The two directions and both end caps produce eight complete files.
+Compared with the parent example, all four STEP files and four native JSON
+archives matched byte for byte. The eight files totalled 215,424 bytes.
+In separate native processes with dispatch tracing enabled, the parent and
+shared implementations produced identical files and identical counts for
+all 155 observed dispatch rows under both STRICT and APPROXIMATE_512 outer
+policies. Both outer scopes certified the result. The example explicitly
+selects strict predicates for stroke and exchange. The traced debug harness
+binaries measured 79,779,960 and 79,780,704 bytes respectively.
+
+Reviewed `crates/hyperbrep-io/benches/circles.rs`,
+`crates/hyperbrep-io/benches/pcurves.rs`,
+`crates/hyperbrep-io/benches/cone_exchange.rs` and
+`crates/hyperbrep-io/benches/region_exchange.rs`. Fresh-document and
+reused-document imports rebuild native geometry on every iteration. The
+region benchmark hashes both materialized artifacts. The cone benchmark
+combines its exchange receipts and checks continued cuts and empty recovery.
+The allocator counts requests during the timed section and includes the
+full new size on reallocation.
+
+All 36 cases in the five integration suites passed on native Linux and
+WASI Preview 1. The eight reviewed examples ran, and all 17 optimized
+benchmark cases completed with their embedded checks. The package file
+list includes both the region example and its shared source. Four README
+doctests passed.
+
+A private HTML build covered the library and example targets. Using the
+same source files as explicit executable roots in a temporary manifest
+produced private Rustdoc JSON for eight examples, five integration roots
+and four benchmarks. Across those 17 target inclusions, 333 of 337 named
+item occurrences in the changed files had attached prose. The other four
+were derived trait members. All 36 test functions had attached prose in
+source and ran on both platforms. Repeated inclusion of shared modules
+contributes more than one occurrence in this inventory. Package-wide Clippy,
+workspace formatting and both audit-inventory suites passed.
+
+Of the 3,164 tracked Rust paths, 1,124 still lack an exact-path reference
+in this ledger.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

@@ -1,3 +1,5 @@
+//! Exact circle import, source parameter and native replay workloads.
+
 use hyperbrep::Real;
 use hyperbrep_io::step::{ErrorKind, ImportLimits, ImportedRepresentation};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -5,10 +7,15 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Forward allocations to the system allocator while optionally counting requests for one complete workload.
 struct CountingAllocator;
+/// Enables counting only during the measured iterations.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Number of allocation, zeroed allocation and reallocation requests in the measurement window.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Cumulative requested bytes, including the full new size of each reallocation.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Add the requested size and one call when the process-wide counter is enabled.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -17,25 +24,31 @@ fn record(size: usize) {
 }
 // SAFETY: delegation preserves System's layout/pointer contract. Counters do not access memory.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the requested layout and forward the allocation to the system.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count the requested layout and obtain zeroed storage from the system.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Count the new size and forward the original block and layout to the system.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Free the original system allocation without adding a new allocation request.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
+/// Installs the forwarding allocator for this benchmark executable.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Time the complete operation and sum its returned sizes or occurrence counts while counting allocation requests.
 fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) {
     CALLS.store(0, Ordering::Relaxed);
     BYTES.store(0, Ordering::Relaxed);
@@ -61,6 +74,7 @@ fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) 
 #[path = "../tests/support/analytic_cylinder.rs"]
 mod fixture;
 
+/// Require the expected topology, measure and source parameter intervals, then serialize the validated cylinder to native JSON.
 fn materialize(
     imported: ImportedRepresentation,
     vertices: usize,
@@ -95,11 +109,13 @@ fn materialize(
     }
     body.model().to_json().unwrap()
 }
+/// Compute FNV-1a over the full native archive bytes for a reproducible fixture identifier.
 fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     })
 }
+/// Measure fresh and reused documents for whole and partitioned rims, native edits and replay, and the expected exact off-circle refusal.
 fn main() {
     let partial = fixture::partitioned();
     for (name, text, vertices, edges, faces, span) in [

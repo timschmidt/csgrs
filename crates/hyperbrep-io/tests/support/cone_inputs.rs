@@ -4,8 +4,10 @@ use analytic::cylinder::{append, argument, read};
 use hyperbrep::*;
 use hyperbrep_io::step::*;
 
+/// Independent millimetre frustum with an oriented unit-speed line generator.
 const LINE: &str = include_str!("../fixtures/cone-unit-line.step");
 
+/// Exercise both STEP writers for plane faces and the advanced writer for cylinders and tori, changing length and angular scales separately.
 pub fn existing_surface_maps() {
     // The new public face map also covers existing faceted/elementary imports.
     // Check source formulas independently, including both angular torus axes.
@@ -60,6 +62,7 @@ pub fn existing_surface_maps() {
     }
 }
 
+/// Select representation 60 from a syntactically valid cone fixture using strict predicates and default import limits.
 fn import(text: &str) -> Result<ImportedRepresentation, Error> {
     read(text)
         .import_representation(60, &ImportLimits::default(), &analytic::context())
@@ -67,6 +70,7 @@ fn import(text: &str) -> Result<ImportedRepresentation, Error> {
         .unwrap()
 }
 
+/// Reverse the source axis and generator independently, vary both unit categories and check the reimported chart geometry, volume and material.
 pub fn reversed_generators_axes_units_and_source_maps() {
     for reverse_axis in [false, true] {
         for reverse_line in [false, true] {
@@ -148,6 +152,7 @@ pub fn reversed_generators_axes_units_and_source_maps() {
     }
 }
 
+/// Construct the reversed-axis, height-four fixture with two circular-edge UV lines and a slant-edge UV line, each with its own source speed.
 pub fn supplied() -> String {
     // A 3-4-5 generator with authored speed 5 and a finite shifted origin.
     // Source V runs from 0 at radius 5 to 1 at radius 2. The axis is -Z;
@@ -192,6 +197,7 @@ pub fn supplied() -> String {
     )
 }
 
+/// Require every authored edge association and master, check the full-turn or slant interval, and evaluate five points on each curve in both angular units.
 pub fn supplied_pcurve_parameters() {
     for angle_prefix in ["$", ".MILLI."] {
         let text = supplied().replace(
@@ -206,37 +212,56 @@ pub fn supplied_pcurve_parameters() {
             &(Real::from(52) * Real::pi() * q(1, 1000) * q(1, 1000) * q(1, 1000)),
         );
         let angle = &imported.units().plane_angle.as_ref().unwrap().scale_to_si;
-        for edge in body.explicit_edges() {
-            for map in edge
-                .parameters
-                .iter()
-                .filter(|m| [201, 211, 221].contains(&m.curve))
-            {
-                for i in 0..=4 {
-                    let s = q(i, 4);
-                    let t = &map.start + (&map.end - &map.start) * &s;
-                    let (u, v) = match map.curve {
-                        201 => (-Real::from(2) * t * angle, Real::one()),
-                        211 => (-Real::from(3) * t * angle, Real::zero()),
-                        221 => (Real::zero(), -Real::from(2) + Real::from(4) * t),
-                        _ => unreachable!(),
-                    };
-                    let radius = Real::from(5) - Real::from(3) * &v;
-                    let c = u.clone().cos();
-                    let sin = u.sin();
-                    let expected = Point3::new(
-                        &radius * (q(3, 5) * &c + q(4, 5) * &sin) * q(1, 1000),
-                        radius * (q(4, 5) * c - q(3, 5) * sin) * q(1, 1000),
-                        Real::from(4) * v * q(1, 1000),
-                    );
-                    let (a, b) = edge.edge.domain().try_real_endpoints().unwrap();
-                    let native = edge
-                        .edge
-                        .curve()
-                        .point_at(&(a + (b - a) * s).into())
-                        .unwrap();
-                    assert!(native.coincides_with(&expected.into()).unwrap());
-                }
+        assert_eq!(body.explicit_edges().len(), 3);
+        for (edge_id, geometry, spatial, pcurve, master) in [
+            (20, 200, 19, 201, 201),
+            (34, 210, 33, 211, 33),
+            (27, 220, 26, 221, 221),
+        ] {
+            let edge = body.explicit_edges().find(|e| e.source == edge_id).unwrap();
+            assert_eq!(edge.geometry, geometry);
+            assert_eq!(edge.master, master);
+            assert_eq!(edge.parameters.len(), 3);
+            let interval = |id| edge.parameters.iter().find(|m| m.curve == id).unwrap();
+            let map = interval(pcurve);
+            let spatial_map = interval(spatial);
+            let selected = if master == pcurve { map } else { spatial_map };
+            equal(&interval(geometry).start, &selected.start);
+            equal(&interval(geometry).end, &selected.end);
+            if pcurve == 221 {
+                // The slant line starts at V=-2 and advances four units per parameter.
+                equal(&map.start, &q(1, 2));
+                equal(&map.end, &q(3, 4));
+            } else {
+                // Each circular edge traverses a full turn. Authored U decreases
+                // at two or three source angle units per pcurve parameter.
+                let speed = Real::from(if pcurve == 201 { 2 } else { 3 });
+                equal(&((&map.end - &map.start) * speed * angle), &Real::tau());
+            }
+            for i in 0..=4 {
+                let s = q(i, 4);
+                let t = &map.start + (&map.end - &map.start) * &s;
+                let (u, v) = match map.curve {
+                    201 => (-Real::from(2) * t * angle, Real::one()),
+                    211 => (-Real::from(3) * t * angle, Real::zero()),
+                    221 => (Real::zero(), -Real::from(2) + Real::from(4) * t),
+                    _ => unreachable!(),
+                };
+                let radius = Real::from(5) - Real::from(3) * &v;
+                let c = u.clone().cos();
+                let sin = u.sin();
+                let expected = Point3::new(
+                    &radius * (q(3, 5) * &c + q(4, 5) * &sin) * q(1, 1000),
+                    radius * (q(4, 5) * c - q(3, 5) * sin) * q(1, 1000),
+                    Real::from(4) * v * q(1, 1000),
+                );
+                let (a, b) = edge.edge.domain().try_real_endpoints().unwrap();
+                let native = edge
+                    .edge
+                    .curve()
+                    .point_at(&(a + (b - a) * s).into())
+                    .unwrap();
+                assert!(native.coincides_with(&expected.into()).unwrap());
             }
         }
         round_trip(
@@ -247,6 +272,7 @@ pub fn supplied_pcurve_parameters() {
     }
 }
 
+/// Probe singular, skew, nonconical and displaced generators, inconsistent supplied curves and import/export limits, then re-exchange an ordinary native cone.
 pub fn failures_and_limits() {
     let apex_only = argument(&argument(LINE, 13, 1, "(0.,0.,10.)"), 22, 1, "(0.,0.,10.)");
     assert!(matches!(

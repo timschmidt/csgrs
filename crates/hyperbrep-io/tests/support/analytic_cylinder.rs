@@ -7,24 +7,30 @@ use hyperbrep_io::step::{
 use hyperlimit::{PredicateOutcome, compare_reals};
 use std::cmp::Ordering;
 
+/// Independently authored radius-five, height-seven cylinder in metres with a closed circular edge on each cap.
 pub const CYLINDER: &str = include_str!("../fixtures/exact-cylinder.step");
+/// External off-carrier fixture retained for the exact circle incidence rejection.
 const OCCT: &str = include_str!("../fixtures/occt-cylinder-off-carrier.step");
 
+/// Use strict predicates with finite refinement and promotion budgets for this exchange.
 pub fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000,
         promotions: 1_000,
     })
 }
+/// Parse the fixture header and syntax with the default read limits.
 pub fn read(text: &str) -> StepFile<'_> {
     StepFile::read(text.as_bytes(), &StepReadOptions::default()).unwrap()
 }
+/// Import representation 10 under strict predicates, returning its typed mapping outcome.
 pub fn import(text: &str) -> Result<ImportedRepresentation, Error> {
     read(text)
         .import_representation(10, &ImportLimits::default(), &context())
         .result
         .unwrap()
 }
+/// Require a decided strict comparison for rational or symbolic measures and parameters.
 pub fn equal(a: &Real, b: &Real) {
     assert!(
         matches!(
@@ -37,6 +43,7 @@ pub fn equal(a: &Real, b: &Real) {
         "{a:?} != {b:?}"
     );
 }
+/// Replace one zero-indexed argument of an existing fixture record by its original byte span.
 pub fn argument(text: &str, id: u64, index: usize, value: &str) -> String {
     let file = read(text);
     let span = file
@@ -54,11 +61,13 @@ pub fn argument(text: &str, id: u64, index: usize, value: &str) -> String {
     result.replace_range(span.start..span.end, value);
     result
 }
+/// Insert raw definitions before the final section terminator, preserving forward references.
 pub fn append(text: &str, records: &str) -> String {
     let mut result = text.to_string();
     result.insert_str(result.rfind("ENDSEC;").unwrap(), records);
     result
 }
+/// Reverse an initially forward fixture edge, swapping its vertices and flipping every referring oriented use.
 pub fn reverse_edge(text: &str, edge: u64) -> String {
     use hyperbrep_io::part21::ValueKind;
     let file = read(text);
@@ -89,6 +98,7 @@ pub fn reverse_edge(text: &str, edge: u64) -> String {
     result
 }
 
+/// Split both circular rims at opposite points and add the second axial edge and side face in the source topology.
 pub fn partitioned() -> String {
     let mut text = argument(CYLINDER, 16, 1, "(#17,#117,#50,#59)");
     text = argument(&text, 21, 2, "#122");
@@ -121,6 +131,7 @@ pub fn partitioned() -> String {
     )
 }
 
+/// Check exact volume, boundary area, cap and radial membership, including points a trillionth inside and outside the cylinder.
 pub fn check(model: &Model) {
     assert_eq!(model.solids().count(), 1);
     let solid = model.solids().next().unwrap();
@@ -167,6 +178,7 @@ pub fn check(model: &Model) {
         );
     }
 }
+/// Validate a freshly parsed native archive and require deterministic reserialization.
 pub fn replay(model: &Model) -> Model {
     let text = model.to_json().unwrap();
     let replay = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -177,6 +189,7 @@ pub fn replay(model: &Model) -> Model {
     replay
 }
 
+/// Check the three-edge cylinder topology, analytic supports, measures and archive replay on two independent imports.
 pub fn closed_circle() {
     for _ in 0..2 {
         let result = import(CYLINDER).unwrap();
@@ -204,6 +217,7 @@ pub fn closed_circle() {
     }
 }
 
+/// Check a signed full turn against five known spatial positions, its edge-use inverses and the two UV lifts of the axial seam.
 pub fn parameters() {
     for reverse in [false, true] {
         let text = if reverse {
@@ -311,6 +325,7 @@ pub fn parameters() {
     }
 }
 
+/// Verify the cylinder across alternate axes, endpoint quadrants, partitioned arcs, edge reversal and bound or shell reordering.
 pub fn representations() {
     let partitioned = partitioned();
     let mut rotated = CYLINDER.to_string();
@@ -374,6 +389,7 @@ pub fn representations() {
     }
 }
 
+/// Verify native and reloaded oriented cylinders with rational or radical frames against their measures and world-space point classifications.
 pub fn oblique_frames() {
     let fraction = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
     for (text, height, inside, boundary, outside, beyond) in [
@@ -452,6 +468,7 @@ pub fn oblique_frames() {
     }
 }
 
+/// Vary length and angle units independently, including a conversion whose authored name and factor have different conventional meanings.
 pub fn units() {
     for (length, multiplier) in [("$", Real::one()), (".MILLI.", Real::from(1_000_000_000))] {
         let text = CYLINDER.replace("SI_UNIT($,.METRE.)", &format!("SI_UNIT({length},.METRE.)"));
@@ -497,6 +514,7 @@ pub fn units() {
     }
 }
 
+/// Split a circle and a line, reflect and archive the result, then exercise translated Boolean operands, empty identities and faceted export refusal.
 pub fn composition() {
     let imported = import(CYLINDER).unwrap();
     let model = imported.bodies()[0].model();
@@ -582,6 +600,7 @@ pub fn composition() {
     ));
 }
 
+/// Reject incidence gaps, inconsistent topology, bad axes, missing definitions and unsupported curves while retaining strict diagnoses inside an approximate scope.
 pub fn failures() {
     for text in [
         OCCT.to_string(),
@@ -658,6 +677,7 @@ pub fn failures() {
     check(import(CYLINDER).unwrap().bodies()[0].model());
 }
 
+/// Check two body-local topologies, the interpreted/retained partition and the six-use threshold, including refusal and retry.
 pub fn admission() {
     let two = append(
         &argument(CYLINDER, 10, 1, "(#15,#90)"),

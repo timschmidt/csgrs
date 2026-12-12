@@ -4,6 +4,7 @@ use hyperbrep_io::step::{ImportLimits, StepFile, StepReadOptions};
 use hyperlimit::{PredicateOutcome, compare_reals};
 use std::cmp::Ordering;
 
+/// Select the closed cylinder, split one circular edge a half-turn from its start, validate native JSON replay and prove the volume is 175π.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = include_bytes!("../tests/fixtures/exact-cylinder.step");
     let file = StepFile::read(source, &StepReadOptions::default())?;

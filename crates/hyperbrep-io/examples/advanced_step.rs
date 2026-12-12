@@ -8,12 +8,14 @@ use hyperbrep_io::step::{
 };
 use std::{error::Error, path::Path};
 
+/// Use strict predicates with finite refinement and promotion budgets for this exchange.
 fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000,
         promotions: 1000,
     })
 }
+/// Export a planar solid in millimetres, reimport it, check volume and solid count, then write the STEP file.
 fn save(directory: &Path, name: &str, solid: SolidRef<'_>) -> Result<(), Box<dyn Error>> {
     let file_name = format!("{name}.step");
     let mut options = StepWriteOptions::new(&file_name, "2026-10-15T00:00:00");
@@ -47,6 +49,7 @@ fn save(directory: &Path, name: &str, solid: SolidRef<'_>) -> Result<(), Box<dyn
     );
     Ok(())
 }
+/// Import the three OCCT fixtures, verify their volumes and also export a split, reflected through-hole body.
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = std::env::args_os()
         .nth(1)

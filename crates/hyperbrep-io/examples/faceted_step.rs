@@ -4,15 +4,18 @@ use hyperbrep::{Matrix4, OperationContext, Point2, Point3, Real, SolidRef, WorkB
 use hyperbrep_io::step::{StepBody, StepWriteOptions, WriteLengthUnit, write_faceted};
 use std::{error::Error, path::Path};
 
+/// Construct an exact dimension or parameter from integers with a nonzero denominator.
 fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Convert an authored polygon from integer millimetres to native metre coordinates in input order.
 fn profile(points: &[(i32, i32)]) -> Vec<Point2> {
     points
         .iter()
         .map(|&(x, y)| Point2::new(ratio(x, 1000), ratio(y, 1000)))
         .collect()
 }
+/// Write all selected solid occurrences in the supplied length unit and report body count, bytes and representation ID.
 fn save(
     directory: &Path,
     name: &str,
@@ -48,6 +51,7 @@ fn save(
     );
     Ok(())
 }
+/// Export native boxes, a split edge, a translated occurrence, extruded holes and concavity, a reflection and an inch cube to the requested directory.
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = std::env::args_os()
         .nth(1)

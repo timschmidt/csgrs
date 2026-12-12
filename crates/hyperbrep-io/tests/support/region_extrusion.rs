@@ -6,14 +6,17 @@ use hypercurve::{
 };
 use std::error::Error;
 
+/// Form an exact rational fixture coordinate with a nonzero denominator.
 fn q(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
 
+/// Require the exact rational normal form of the difference to exist and equal zero.
 fn equal(a: Real, b: Real) {
     assert!((a - b).exact_rational_normal_form().unwrap().is_zero());
 }
 
+/// Serialize the native model, validate a fresh read and require byte-identical serialization.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let result = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -24,6 +27,8 @@ fn replay(model: &Model) -> Model {
     result
 }
 
+/// Check the expected volume and surface area of the height-three stroke extrusion, opposing uses of every edge,
+/// and inside, boundary and outside classifications after applying the supplied placement to the probes.
 fn verify(model: &Model, cap: OffsetCap, map: &Matrix4) {
     let solids = model.solids().collect::<Vec<_>>();
     assert_eq!(solids.len(), 1);
@@ -104,6 +109,9 @@ fn verify(model: &Model, cap: OffsetCap, map: &Matrix4) {
     }
 }
 
+/// Stroke the directed 3–4–5 segment at radius one with a butt or round cap under strict predicates.
+/// Extrude, translate, archive, exchange through STEP, then compare the two solids by Boolean operations.
+/// Return the emitted STEP text and the imported native archive after the fixture assertions pass.
 pub fn round_trip(cap: OffsetCap, reverse: bool) -> Result<(String, String), Box<dyn Error>> {
     let context = OperationContext::strict(WorkBudget {
         refinements: 10_000,

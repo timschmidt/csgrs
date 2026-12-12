@@ -4,6 +4,7 @@ use hyperbrep_io::step::{ImportLimits, StepFile, StepReadOptions};
 use hyperlimit::{PredicateOutcome, compare_reals};
 use std::cmp::Ordering;
 
+/// Read the supplied cylinder, list all four source parameterizations of a closed edge and split it. Check archive replay and the exact cylinder volume.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = include_bytes!("../tests/fixtures/supplied-cylinder.step");
     let file = StepFile::read(source, &StepReadOptions::default())?;

@@ -4,22 +4,31 @@ use hyperbrep_io::step::*;
 #[allow(dead_code)]
 #[path = "analytic_export.rs"]
 pub mod analytic;
+/// Strict comparison and exact ratios shared with the independent analytic STEP checks.
 pub use analytic::{equal, ratio as q};
 #[path = "cone_inputs.rs"]
 pub mod inputs;
 
+/// Expected material subset of the radius-five to radius-two, height-six frustum.
 #[derive(Clone, Copy, Debug)]
 pub enum Part {
+    /// Entire frustum before cutting or after reuniting the oblique halves.
     Whole,
+    /// Half inside the rotated positive-X cutter.
     Positive,
+    /// Complementary oblique half.
     Negative,
+    /// Portion of the positive half between heights one and six.
     Band,
+    /// Portion of the positive half between heights zero and one.
     Lower,
 }
 
+/// Place an integer point in native metre coordinates.
 pub fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Return the exact 3–4–5 rotation about Z used for cutters and classification probes.
 pub fn rotation() -> Matrix4 {
     Matrix4::from_row_major([
         q(3, 5),
@@ -40,12 +49,14 @@ pub fn rotation() -> Matrix4 {
         1.into(),
     ])
 }
+/// Rotate a box that selects the positive half of the frustum about its axis.
 pub fn cutter() -> BodySet {
     builder::cuboid(p(0, -20, -20), p(20, 20, 20))
         .unwrap()
         .transformed(&rotation())
         .unwrap()
 }
+/// Return the analytic volume and total boundary area for this piece, including its exposed cut faces.
 pub fn measures(part: Part) -> (Real, Real) {
     let root = Real::from(5).sqrt().unwrap();
     let pi = Real::pi();
@@ -68,6 +79,7 @@ pub fn measures(part: Part) -> (Real, Real) {
         ),
     }
 }
+/// Require one solid, the expected measures, two opposite uses per edge and exact material classifications around the cuts and lateral surface.
 pub fn verify(model: &Model, part: Part) {
     use SolidPointLocation::{Boundary as B, Inside as I, Outside as O};
     assert_eq!(model.solids().count(), 1);
@@ -127,6 +139,7 @@ pub fn verify(model: &Model, part: Part) {
         assert_ne!(uses[0].direction(), uses[1].direction());
     }
 }
+/// Validate a new native model from its serialized archive and check deterministic reserialization.
 pub fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let replay = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -136,6 +149,7 @@ pub fn replay(model: &Model) -> Model {
     assert_eq!(replay.to_json().unwrap(), json);
     replay
 }
+/// Export one occurrence, check the reimported surface maps against the source records, and return its validated archive replay and STEP text.
 pub fn round_trip(
     solid: SolidRef<'_>,
     name: &str,
@@ -151,6 +165,7 @@ pub fn round_trip(
         output.into_text(),
     )
 }
+/// Check both sides of a round trip against the same part expectations and hash the complete exchange bytes for the workload receipt.
 fn exchange(body: &BodySet, part: Part, name: &str) -> (BodySet, u64) {
     verify(body.model(), part);
     let (result, text) = round_trip(
@@ -164,6 +179,7 @@ fn exchange(body: &BodySet, part: Part, name: &str) -> (BodySet, u64) {
     });
     (result, receipt)
 }
+/// Exercise successive cuts, ordered unions, empty identities and recuts, combining the materialized STEP hashes into one benchmark receipt.
 pub fn complete_workflows() -> u64 {
     let source = builder::cone_frustum(5.into(), 2.into(), 6.into()).unwrap();
     let (source, mut receipt) = exchange(&source, Part::Whole, "whole");
@@ -218,6 +234,7 @@ pub fn complete_workflows() -> u64 {
     receipt
 }
 
+/// Require metre and millimetre export of the height-seven frustum, checking the reimported exact volume and area.
 pub fn shifted_apex_and_units() {
     let body = builder::cone_frustum(5.into(), 2.into(), 7.into()).unwrap();
     for unit in [
@@ -252,6 +269,7 @@ pub fn shifted_apex_and_units() {
     }
 }
 
+/// Check translation, rotation and reflected scaling, then reject export of an irrational split while retaining its exact native Boolean behavior.
 pub fn transformed_frames_and_explicit_encoding_limits() {
     let reflected = Matrix4::from_row_major([
         -q(6, 5),
@@ -359,6 +377,7 @@ pub fn transformed_frames_and_explicit_encoding_limits() {
     exchange(&source, Part::Whole, "recovery");
 }
 
+/// Import two authored line-revolution fixtures in millimetres and verify their measures, topology and exact re-export.
 pub fn manual_line_inputs() {
     for (text, height) in [
         (include_str!("../fixtures/cone-unit-line.step"), 6),

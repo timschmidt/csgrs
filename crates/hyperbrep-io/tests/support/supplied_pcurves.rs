@@ -3,6 +3,7 @@ use super::cylinder::{self, append, argument, equal, import, read, replay};
 use hyperbrep::*;
 use hyperbrep_io::step::{ErrorKind, ImportLimits, ImportedBody, Resource};
 
+/// Add two supplied UV representations per circular rim and an axial UV line. Reuse the same source geometry for supplementary half circles.
 pub fn supplied(base: &str) -> String {
     let mut text = argument(base, 21, 3, "#200");
     text = argument(&text, 38, 3, "#230");
@@ -53,7 +54,8 @@ pub fn supplied(base: &str) -> String {
     )
 }
 
-fn point(body: &ImportedBody, source: u64, t: &Real, length: &Real, angle: &Real) -> Point3 {
+/// Evaluate the fixture’s authored circular, spatial-line and UV-line parameterizations directly in physical coordinates.
+fn point(source: u64, t: &Real, length: &Real, angle: &Real) -> Point3 {
     let circle = |theta: Real, z: i32| {
         Point3::new(
             Real::from(5) * theta.clone().cos() * length,
@@ -91,27 +93,65 @@ fn point(body: &ImportedBody, source: u64, t: &Real, length: &Real, angle: &Real
             )
         }
         241 => cylinder(t.clone(), Real::zero()),
-        200 | 230 | 260 => {
-            let master = body
-                .explicit_edges()
-                .find(|edge| edge.geometry == source)
-                .unwrap()
-                .master;
-            point(body, master, t, length, angle)
-        }
+        133 => Point3::new(
+            Real::from(-3) * length,
+            Real::from(-4) * length,
+            Real::from(2) * t * length,
+        ),
         _ => panic!("unexpected source {source}"),
     }
 }
 
-fn maps(body: &ImportedBody, length: &Real, angle: &Real) {
-    for edge in body
-        .explicit_edges()
-        .filter(|edge| [200, 230, 260].contains(&edge.geometry))
-    {
-        assert_eq!(
-            edge.parameters.len(),
-            if edge.geometry == 260 { 3 } else { 4 }
-        );
+/// Require each authored edge, association and selected master. Compare the wrapper interval with its master
+/// and independently evaluate all source maps at five fractions of each native edge.
+fn maps(text: &str, body: &ImportedBody, length: &Real, angle: &Real) {
+    use hyperbrep_io::part21::ValueKind;
+    let file = read(text);
+    let basis = file
+        .syntax()
+        .entity(200)
+        .unwrap()
+        .components()
+        .next()
+        .unwrap();
+    let top_master = match basis.arguments().nth(3).unwrap().kind() {
+        ValueKind::Enumeration("CURVE_3D") => 24,
+        ValueKind::Enumeration("PCURVE_S1") => 201,
+        ValueKind::Enumeration("PCURVE_S2") => 211,
+        other => panic!("unexpected master selector {other:?}"),
+    };
+    let partitioned = file.syntax().entity(121).is_some();
+    let edges: &[u64] = if partitioned {
+        &[21, 38, 30, 121, 138, 130]
+    } else {
+        &[21, 38, 30]
+    };
+    assert_eq!(body.explicit_edges().len(), edges.len());
+    for &source in edges {
+        let edge = body.explicit_edges().find(|e| e.source == source).unwrap();
+        let (geometry, master, curves): (_, _, &[u64]) = match source {
+            21 | 121 => (200, top_master, &[200, 24, 201, 211]),
+            38 | 138 => (230, 231, &[230, 39, 231, 241]),
+            30 => (260, 261, &[260, 33, 261]),
+            130 => (133, 133, &[133]),
+            _ => unreachable!(),
+        };
+        assert_eq!((edge.geometry, edge.master), (geometry, master));
+        assert_eq!(edge.parameters.len(), curves.len());
+        for id in curves {
+            assert!(
+                edge.parameters.iter().any(|m| m.curve == *id),
+                "edge #{source} lacks source map #{id}"
+            );
+        }
+        let wrapper = edge
+            .parameters
+            .iter()
+            .find(|m| m.curve == geometry)
+            .unwrap();
+        let chosen = edge.parameters.iter().find(|m| m.curve == master).unwrap();
+        equal(&wrapper.start, &chosen.start);
+        equal(&wrapper.end, &chosen.end);
         let domain = edge.edge.curve().domain().clone();
         for fraction in 0..=4 {
             let s = (Real::from(fraction) / Real::from(4)).unwrap();
@@ -128,7 +168,12 @@ fn maps(body: &ImportedBody, length: &Real, angle: &Real) {
                 .unwrap();
             for map in edge.parameters {
                 let source_parameter = &map.start + (&map.end - &map.start) * &s;
-                let expected = point(body, map.curve, &source_parameter, length, angle);
+                let curve = if map.curve == geometry {
+                    master
+                } else {
+                    map.curve
+                };
+                let expected = point(curve, &source_parameter, length, angle);
                 assert!(native.coincides_with(&expected.into()).unwrap_or_else(|error| panic!("source {} edge {} fraction {fraction}, length={length:?} angle={angle:?} parameter={source_parameter:?}: {error:?}", map.curve, edge.source)), "source {} fraction {fraction}", map.curve);
             }
         }
@@ -136,6 +181,7 @@ fn maps(body: &ImportedBody, length: &Real, angle: &Real) {
     }
 }
 
+/// Recreate the committed fixture and verify all three master choices under both senses of the top edge.
 pub fn source_maps() {
     assert_eq!(
         supplied(cylinder::CYLINDER),
@@ -162,13 +208,14 @@ pub fn source_maps() {
                     .master,
                 chosen
             );
-            maps(body, &Real::one(), &Real::one());
+            maps(&text, body, &Real::one(), &Real::one());
             cylinder::check(body.model());
             cylinder::check(&replay(body.model()));
         }
     }
 }
 
+/// Check source maps after partition, reversal, reordering and independent unit changes, including an omitted planar direction.
 pub fn representations() {
     let partial = supplied(&cylinder::partitioned());
     let mut reversed_bound = argument(
@@ -194,7 +241,7 @@ pub fn representations() {
         argument(&supplied(cylinder::CYLINDER), 19, 1, "(#29,#37,#44,#20)"),
     ] {
         let imported = import(&text).unwrap();
-        maps(&imported.bodies()[0], &Real::one(), &Real::one());
+        maps(&text, &imported.bodies()[0], &Real::one(), &Real::one());
         cylinder::check(&replay(imported.bodies()[0].model()));
     }
     for (length_unit, length) in [
@@ -216,7 +263,7 @@ pub fn representations() {
                 );
             let imported = import(&text).unwrap();
             let body = &imported.bodies()[0];
-            maps(body, &length, &angle);
+            maps(&text, body, &length, &angle);
             equal(
                 &body.solid().volume().unwrap(),
                 &(Real::from(175) * Real::pi() * &length * &length * &length),
@@ -243,6 +290,7 @@ pub fn representations() {
     );
     let result = import(&degree).unwrap();
     maps(
+        &degree,
         &result.bodies()[0],
         &Real::one(),
         &(Real::one() / Real::from(50)).unwrap(),
@@ -250,6 +298,7 @@ pub fn representations() {
     cylinder::check(result.bodies()[0].model());
 }
 
+/// Split and reflect the imported cylinder, replay its archive and use separated copies in Boolean operations through empty recovery.
 pub fn composition() {
     let text = supplied(cylinder::CYLINDER);
     let imported = import(&text).unwrap();
@@ -292,6 +341,7 @@ pub fn composition() {
     assert_eq!(model.to_json().unwrap(), original);
 }
 
+/// Require typed refusals for bad UV geometry, missing master choices, inconsistent bases, duplicate seam lifts and a decimal approximation to a period.
 pub fn failures() {
     let good = supplied(cylinder::CYLINDER);
     for (index, text) in [
@@ -359,6 +409,7 @@ pub fn failures() {
     ));
 }
 
+/// Check the accounting of supplied pcurve records and preserve a successful retry after edge-use exhaustion.
 pub fn admission() {
     let text = supplied(cylinder::CYLINDER);
     let file = read(&text);

@@ -3,18 +3,23 @@ use hyperbrep::*;
 use hyperbrep_io::step::*;
 use std::{error::Error, path::Path};
 
+/// Construct an exact fixture ratio from integers with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Place an integer cutter corner in native metre coordinates.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Require a strict predicate decision proving equality of two symbolic or rational measures.
 fn equal(a: &Real, b: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(a, b, STRICT_PREDICATES).value(),
         Some(std::cmp::Ordering::Equal)
     );
 }
+/// Write one frustum or cut as STEP, verify its reimported area, volume and source parameter scales,
+/// then save the exchange and return the validated native replay for the next cut.
 fn save(
     directory: &Path,
     name: &str,
@@ -58,12 +63,23 @@ fn save(
     let mut mapped_cones = 0;
     for face in imported_body.faces() {
         if face.face.surface().kind() == SurfaceKind::Cone {
-            let uv = Point2::new(Real::zero(), Real::one());
-            let source_uv = face.parameters.map(&uv);
-            assert!(file.syntax().entity(face.parameters.surface).is_some());
-            let expected = face.parameters.origin.clone() + &face.parameters.v;
-            equal(&source_uv.x, &expected.x);
-            equal(&source_uv.y, &expected.y);
+            let surface = file.syntax().entity(face.parameters.surface).unwrap();
+            assert_eq!(
+                surface.components().next().unwrap().name(),
+                "SURFACE_OF_REVOLUTION"
+            );
+            // The writer used metres and a unit-speed generator. One metre of
+            // native slant moves one line parameter from the (possibly shifted) origin.
+            let origin = face.parameters.map(&Point2::origin());
+            let along = face.parameters.map(&Point2::new(Real::zero(), Real::one()));
+            equal(&along.x, &origin.x);
+            let delta = along.y - &origin.y;
+            equal(&(&delta * &delta), &Real::one());
+            // One native turn is also one source turn, in either chart orientation.
+            let turn = face.parameters.map(&Point2::new(Real::tau(), Real::zero()));
+            equal(&turn.y, &origin.y);
+            let sweep = turn.x - origin.x;
+            equal(&(&sweep * &sweep), &(Real::tau() * Real::tau()));
             mapped_cones += 1;
         }
     }
@@ -80,6 +96,7 @@ fn save(
     Ok(BodySet::from_solid(replay.solids().next().unwrap()))
 }
 
+/// Export the full frustum, oblique halves, axial bands and their ordered reunions. Exercise further cuts, empty identities and a shifted generator anchor.
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = std::env::args_os()
         .nth(1)

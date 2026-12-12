@@ -6,12 +6,14 @@ use hyperbrep_io::step::{
 };
 use std::{error::Error, path::Path};
 
+/// Use strict predicates with finite refinement and promotion budgets for this exchange.
 fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000,
         promotions: 1000,
     })
 }
+/// Export one analytic solid and reimport it. Check volume and reported vertex and edge counts before saving the file.
 fn save(directory: &Path, name: &str, solid: SolidRef<'_>) -> Result<(), Box<dyn Error>> {
     let file_name = format!("{name}.step");
     let output = write_advanced(
@@ -48,6 +50,7 @@ fn save(directory: &Path, name: &str, solid: SolidRef<'_>) -> Result<(), Box<dyn
     );
     Ok(())
 }
+/// Select a representation from a known single-body fixture and return its owned native model.
 fn imported(text: &str, id: u64) -> Result<Model, Box<dyn Error>> {
     let file = StepFile::read(text.as_bytes(), &StepReadOptions::default())?;
     let imported = file
@@ -56,6 +59,7 @@ fn imported(text: &str, id: u64) -> Result<Model, Box<dyn Error>> {
         .map_err(|e| format!("solver budget: {e:?}"))??;
     Ok(imported.bodies()[0].model().clone())
 }
+/// Write the native cylinder and five imported fixtures, including a second cylinder after a circular split and reflection.
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = std::env::args_os()
         .nth(1)
