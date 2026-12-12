@@ -61,7 +61,9 @@ impl RealBall {
         }
     }
 
-    /// Exact Minkowski difference; the radii add because inputs are independent.
+    /// The set of all `x - y` with `x` in this ball and `y` in the other.
+    /// The center is the difference of the centers. The radii add because the
+    /// two points vary independently, even when both arguments are the same ball.
     pub fn sub(&self, other: &Self) -> Self {
         Self {
             center: &self.center - &other.center,
@@ -86,8 +88,10 @@ impl RealBall {
     /// the exact radius. Precision is center-grid spacing `2^precision`, not a
     /// promise about output width or radius. The radius need not be dyadic.
     ///
-    /// Evaluation retains Hyperreal's existing cancellation/precision behavior;
-    /// this method has no total-work bound and adds no separate cache.
+    /// For example, at spacing 1/4 a center of 1/3 has bounds [1/4, 1/2].
+    /// Expanding by radius 1/3 gives rational endpoints −1/12 and 5/6.
+    /// An unavailable center enclosure returns [`IntervalError::EnclosureUnavailable`].
+    /// Center evaluation and rational expansion have no total-work bound here.
     pub fn to_rational(&self, precision: i32) -> Result<RationalInterval, IntervalError> {
         let [lower, upper] = self
             .center
@@ -102,8 +106,35 @@ impl RealBall {
     }
 
     /// Outward dyadic enclosure at grid spacing `2^precision`.
-    /// The budget covers the rational-to-dyadic conversion, not center evaluation
-    /// or the arbitrary-precision rational radius expansion.
+    /// First reserves `|precision| + 1` magnitude bits and the same number of
+    /// work units. A refused reservation leaves the counter intact. An admitted
+    /// reservation remains charged if the center enclosure is unavailable.
+    /// Conversion then rounds the expanded rational endpoints outward using the
+    /// remaining budget. Hyperreal center evaluation and rational radius expansion
+    /// take place outside that counter.
+    ///
+    /// ```
+    /// use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError, RealBall};
+    /// use hyperreal::{Rational, Real};
+    /// use std::sync::{Arc, atomic::AtomicBool};
+    ///
+    /// let mut root = Real::from(2).sqrt().unwrap();
+    /// root.abort(Arc::new(AtomicBool::new(true)));
+    /// let stopped = RealBall::point(root);
+    /// let mut short = DyadicBudget::new(9, 8);
+    /// assert_eq!(stopped.to_dyadic(-8, &mut short), Err(IntervalError::WorkExhausted));
+    /// assert_eq!(short.remaining_work(), 8);
+    /// let mut admitted = DyadicBudget::new(9, 9);
+    /// assert_eq!(stopped.to_dyadic(-8, &mut admitted), Err(IntervalError::EnclosureUnavailable));
+    /// assert_eq!(admitted.remaining_work(), 0);
+    ///
+    /// let third = Rational::fraction(1, 3).unwrap();
+    /// let ball = RealBall::new(Real::from(third.clone()), third).unwrap();
+    /// let mut work = DyadicBudget::new(128, 1_000_000);
+    /// let image = ball.to_dyadic(-2, &mut work).unwrap();
+    /// // Rounding −1/12 down and 5/6 up to quarters gives [−1/4, 1].
+    /// assert_eq!(image, DyadicInterval::new((-1).into(), 4.into(), -2).unwrap());
+    /// ```
     pub fn to_dyadic(
         &self,
         precision: i32,

@@ -39,6 +39,10 @@ pub(crate) fn reserve_reduction(
 /// addition/subtraction reserve one more carry bit. Comparison costs `4*n²`
 /// units and arithmetic costs `16*n²`, with n clamped to one for charging.
 /// Charges precede all delegated arithmetic and do not depend on cache warmth.
+/// A width above the caller's limit returns [`IntervalError::SizeExhausted`].
+/// If the width fits but the charge overflows or exceeds the remaining work,
+/// the operation returns [`IntervalError::WorkExhausted`]. Either refusal
+/// leaves the shared counter available for a cheaper operation.
 ///
 /// These are deterministic admission weights and input/result coefficient
 /// envelopes, not a count of Hyperreal's GCD steps, CPU instructions, internal
@@ -109,7 +113,30 @@ impl RationalArithmetic<'_> {
     }
 
     /// Construct an exact closed interval after one admitted endpoint comparison.
-    /// Ordering is not rechecked through an unaccounted second comparison.
+    /// Equal endpoints form a singleton. If the lower endpoint exceeds the
+    /// upper endpoint, the comparison stays charged and the result is
+    /// [`IntervalError::ReversedEndpoints`]. A size or work refusal precedes
+    /// the order check and preserves the remaining work.
+    ///
+    /// ```
+    /// use hyperinterval::{DyadicBudget, IntervalError};
+    /// use hyperreal::Rational;
+    ///
+    /// let half = Rational::fraction(1, 2).unwrap();
+    /// let three_halves = Rational::fraction(3, 2).unwrap();
+    /// // Each fraction has stored width two, so comparing costs 4 × (2 + 2)².
+    /// let mut short = DyadicBudget::new(4, 63);
+    /// assert_eq!(short.rational().interval(three_halves.clone(), half.clone()),
+    ///            Err(IntervalError::WorkExhausted));
+    /// assert_eq!(short.remaining_work(), 63);
+    /// let mut work = DyadicBudget::new(4, 128);
+    /// assert_eq!(work.rational().interval(three_halves.clone(), half.clone()),
+    ///            Err(IntervalError::ReversedEndpoints));
+    /// assert_eq!(work.remaining_work(), 64);
+    /// let range = work.rational().interval(half.clone(), three_halves.clone()).unwrap();
+    /// assert_eq!(range.bounds(), Some((&half, &three_halves)));
+    /// assert_eq!(work.remaining_work(), 0);
+    /// ```
     pub fn interval(
         &mut self,
         lower: Rational,

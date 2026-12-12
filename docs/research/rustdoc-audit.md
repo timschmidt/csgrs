@@ -52613,6 +52613,48 @@ workspace formatting and both audit-inventory suites passed.
 Of the 3,164 tracked Rust paths, 1,124 still lack an exact-path reference
 in this ledger.
 
+## Hyperinterval work charges and directed quotient regressions (12 December 2026)
+
+Reviewed the admission paths in `crates/hyperinterval/src/rational_admission.rs`,
+`crates/hyperinterval/src/real_ball.rs` and `crates/hyperinterval/src/dyadic_affine.rs`
+against the shared counter in `crates/hyperinterval/src/dyadic.rs`.
+Three executable API examples cover the following P6 and P20 boundaries.
+
+- Comparing 3/2 with 1/2 costs 64 work units in either order. A budget of
+  63 refuses the comparison without a debit. A reversed interval consumes the
+  comparison charge and leaves the remaining units available for a valid interval.
+- A real ball at precision −8 first reserves nine work units. An active stop
+  on the symbolic center exposes the order of work refusal and enclosure
+  failure. At precision −2 the ball with center and radius 1/3 gives center
+  bounds [1/4, 1/2], expanded bounds [−1/12, 5/6] and dyadic bounds [−1/4, 1].
+- Scaling the dyadic singleton 3 by −3 reserves two four-bit products.
+  Thirty-one units leave the counter intact. Thirty-two suffice for the
+  exact singleton −9.
+
+Rechecked the complete fixtures in `crates/hyperinterval/src/dyadic_quotient_tests.rs`,
+`crates/hyperinterval/tests/dyadic_affine.rs`,
+`crates/hyperinterval/tests/rational_admission.rs`,
+`crates/hyperinterval/tests/real_ball_boundary.rs`,
+`crates/hyperinterval/tests/real_ball_enclosure.rs`,
+`crates/hyperinterval/tests/translated_real_ball_signal.rs` and
+`crates/hyperinterval/tests/real_bridge.rs`. At `f83ce2e65` the quotient
+trace fixture still passed with its work budget reduced to zero. It discarded
+the operation result. With the new assertion, the same mutation failed on
+(−7, −3) with work exhaustion in place of the directed bounds (0, 1).
+The restored fixture checks all nine signed input pairs, including zero
+divisors, while retaining the empty dispatch trace assertion.
+
+The native real-ball and dispatch-trace configuration passed 24 unit and
+integration tests and seven Rustdoc tests. The dyadic-only configuration
+passed three Rustdoc tests. Standalone WASI Preview 1 harnesses passed
+14 unit and integration tests and the same seven Rustdoc tests. The ordinary
+guest Cargo test build stopped in Rug because its GMP header specified
+64-bit limbs for the 32-bit target. The GMP/MPFR fixtures ran natively.
+Warning-denied all-feature private HTML and JSON builds covered the library.
+The three reviewed implementation modules had 35 documented named items
+and six derived trait methods without attached prose. Focused all-feature
+Clippy, formatting and the 18 scope and field audit tests passed.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

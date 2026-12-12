@@ -6,13 +6,29 @@ impl DyadicInterval {
     /// Exact image under multiplication by a dyadic scalar.
     ///
     /// The scalar is a borrowed mantissa and a base-two exponent. Its sign
-    /// determines which endpoint is the minimum. A nonconstant product uses
-    /// two endpoint multiplications and shares any exponent repair with the
-    /// same budget. Empty maps to empty, and zero times a nonempty set is zero.
+    /// determines which endpoint is the minimum. Empty maps to empty. A zero
+    /// factor or a singleton source at zero gives zero for a nonempty source.
+    /// These cases return before charging the budget. All other products reserve
+    /// two endpoint multiplications, including a nonzero singleton times a
+    /// nonzero factor. Exponent repair draws on the same budget first.
     /// A product below the minimum grid exponent requires enough factors of two in the
     /// scalar mantissa to repair the exponent exactly, otherwise it yields [`IntervalError::Overflow`].
     /// A reservation can return [`IntervalError::SizeExhausted`] for its bit bound or
     /// [`IntervalError::WorkExhausted`] for its work charge.
+    ///
+    /// ```
+    /// use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
+    ///
+    /// let source = DyadicInterval::point(3.into(), 0).unwrap();
+    /// let factor = (-3).into();
+    /// // Each product reserves four bits for two two-bit magnitudes.
+    /// let mut short = DyadicBudget::new(4, 31);
+    /// assert_eq!(source.scale((&factor, 0), &mut short), Err(IntervalError::WorkExhausted));
+    /// assert_eq!(short.remaining_work(), 31);
+    /// let mut exact = DyadicBudget::new(4, 32);
+    /// assert_eq!(source.scale((&factor, 0), &mut exact), DyadicInterval::point((-9).into(), 0));
+    /// assert_eq!(exact.remaining_work(), 0);
+    /// ```
     #[inline]
     pub fn scale(
         &self,

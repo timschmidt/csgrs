@@ -130,13 +130,14 @@ fn quotient_admission_preserves_failure_precedence_and_exact_work_boundary() {
 
 #[cfg(all(feature = "rational", feature = "dispatch-trace"))]
 #[test]
-/// Require the integer-only quotient path to emit zero Hyperreal dispatch events on signed inputs and domain errors.
+/// Check the outward integer endpoints or zero-divisor error as well as the empty
+/// Hyperreal trace. Each nonzero quotient has magnitude below one at this shift.
 fn directed_quotient_never_enters_real_dispatch() {
     use hyperreal::dispatch_trace;
-    for n in [-7, 0, 8] {
+    for n in [-7_i32, 0, 8] {
         for d in [-3, 0, 2] {
             dispatch_trace::reset();
-            let _ = dispatch_trace::with_recording(|| {
+            let result = dispatch_trace::with_recording(|| {
                 scaled_quotient(
                     &BigInt::from(n),
                     &BigInt::from(d),
@@ -145,6 +146,13 @@ fn directed_quotient_never_enters_real_dispatch() {
                 )
             });
             assert!(dispatch_trace::take_trace().dispatch.is_empty());
+            let expected = if d == 0 {
+                Err(IntervalError::ContainsZero)
+            } else {
+                let sign = (n * d).signum();
+                Ok((sign.min(0).into(), sign.max(0).into()))
+            };
+            assert_eq!(result, expected, "numerator {n}, denominator {d}");
         }
     }
 }
