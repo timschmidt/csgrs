@@ -507,7 +507,7 @@ pub(crate) fn plane_value(plane: &Plane3, point: &Point3) -> Real {
 
 /// Resolve the authored box for scalar evaluation, preserving the failed axis
 /// comparison’s refinement request if the corners cannot be ordered.
-fn ordered_core(
+pub(crate) fn ordered_core(
     evidence: &mut ConstructionEvidence,
     a: &Point3,
     b: &Point3,
@@ -521,6 +521,19 @@ fn ordered_core(
         })
 }
 
+/// Signed lower and upper face residuals in x, y, z order for an ordered box.
+/// Their maximum defines the box field, and a unique maximizer selects its gradient.
+pub(crate) fn face_residuals(min: &Point3, max: &Point3, point: &Point3) -> [Real; 6] {
+    [
+        &min.x - &point.x,
+        &point.x - &max.x,
+        &min.y - &point.y,
+        &point.y - &max.y,
+        &min.z - &point.z,
+        &point.z - &max.z,
+    ]
+}
+
 /// Maximum of the six signed face residuals for a componentwise ordered box.
 fn aabb_value(
     evidence: &mut ConstructionEvidence,
@@ -528,14 +541,7 @@ fn aabb_value(
     max: &Point3,
     point: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
-    let candidates = [
-        &min.x - &point.x,
-        &point.x - &max.x,
-        &min.y - &point.y,
-        &point.y - &max.y,
-        &min.z - &point.z,
-        &point.z - &max.z,
-    ];
+    let candidates = face_residuals(min, max, point);
     let mut value = candidates[0].clone();
     for candidate in candidates.iter().skip(1) {
         if evidence.scalar_decision(compare_reals(&value, candidate), "AABB maximum")?
@@ -569,7 +575,8 @@ fn rounded_aabb_value(
             aabb_value(evidence, &min, &max, point).map(|value| &value - radius_squared)
         }
         Aabb3PointLocation::Outside => {
-            Ok(&squared_distance_to_aabb(evidence, point, &min, &max)? - radius_squared)
+            let closest = closest_point_on_aabb(evidence, point, &min, &max)?;
+            Ok(&squared_distance3(point, &closest) - radius_squared)
         }
     }
 }
@@ -599,23 +606,40 @@ fn cylinder_value(
     half_height: &Real,
     point: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
+    let (radial, axial, _) =
+        cylinder_residuals(evidence, axis, center, radius_squared, half_height, point)?;
+    match evidence.scalar_decision(compare_reals(&radial, &axial), "cylinder maximum")? {
+        Ordering::Less => Ok(axial),
+        _ => Ok(radial),
+    }
+}
+
+/// Validate both dimensions, then form the transverse and cap residuals in
+/// evaluation order. Retain the axial sign so a derivative can distinguish
+/// the two cap directions and the cusp without repeating the decision.
+pub(crate) fn cylinder_residuals(
+    evidence: &mut ConstructionEvidence,
+    axis: SdfCoordinate,
+    center: &Point3,
+    radius_squared: &Real,
+    half_height: &Real,
+    point: &Point3,
+) -> Result<(Real, Real, Ordering), SdfEvaluationError> {
     evidence.scalar_domain(
         cylinder_domain(radius_squared, half_height),
         "cylinder parameters",
     )?;
     let radial = &radial_squared(axis, center, point) - radius_squared;
     let axis_delta = axis_value(axis, point) - axis_value(axis, center);
-    let axial = match evidence.scalar_decision(
+    let axial_sign = evidence.scalar_decision(
         compare_reals(&axis_delta, &Real::zero()),
         "cylinder absolute value",
-    )? {
+    )?;
+    let axial = match axial_sign {
         Ordering::Less => -&axis_delta - half_height,
         _ => &axis_delta - half_height,
     };
-    match evidence.scalar_decision(compare_reals(&radial, &axial), "cylinder maximum")? {
-        Ordering::Less => Ok(axial),
-        _ => Ok(radial),
-    }
+    Ok((radial, axial, axial_sign))
 }
 
 /// Subtract the squared radius from the squared distance to the capped axial segment.
@@ -745,19 +769,18 @@ pub(crate) fn farthest_squared_distance3_to_aabb(
     evidence.finish(Ok(distance_squared))
 }
 
-/// Project onto an ordered core box and compute squared distance to the nearest point.
-fn squared_distance_to_aabb(
+/// Project onto an ordered closed box by clamping each coordinate under strict policy.
+pub(crate) fn closest_point_on_aabb(
     evidence: &mut ConstructionEvidence,
     point: &Point3,
     min: &Point3,
     max: &Point3,
-) -> Result<Real, SdfEvaluationError> {
-    let closest = Point3::new(
+) -> Result<Point3, SdfEvaluationError> {
+    Ok(Point3::new(
         clamp_to_interval(evidence, &point.x, &min.x, &max.x)?,
         clamp_to_interval(evidence, &point.y, &min.y, &max.y)?,
         clamp_to_interval(evidence, &point.z, &min.z, &max.z)?,
-    );
-    Ok(squared_distance3(point, &closest))
+    ))
 }
 
 /// Clamp to an already ordered closed interval. An unresolved branch retains its evaluation

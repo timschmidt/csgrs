@@ -258,12 +258,11 @@ fn diagnostic_plane_has_independently_known_coordinates_and_counts() {
 }
 
 #[test]
-/// Runs an unresolved plane through strict failure, qualified extraction and strict failure again.
-/// Preview retains nine unknown sample signs; an approximate meshing policy still cannot decide an
-/// unresolved expression branch. A positive constant provides a certified local control.
+/// A terminal zero touching an active edge still needs a closed-edge proof.
+/// A separate unresolved sample layer can qualify a completed mesh when its
+/// incident edges have no crossing. Retain strict retry and branch failures.
 fn approximate_samples_do_not_certify_expression_branches_or_poison_strict_queries() {
-    let expr = SdfExpr::x().add_expr(SdfExpr::constant(unknown_zero()));
-    let sample = |context| {
+    let sample = |expr: &SdfExpr, context| {
         solid::sdf_expr_with_context(
             expr.clone(),
             (3, 3, 3),
@@ -274,11 +273,43 @@ fn approximate_samples_do_not_certify_expression_branches_or_poison_strict_queri
             csgrs::solid::SampleOptions::with_diagnostics(),
         )
     };
+    let hidden = SdfExpr::constant(unknown_zero());
+    let plane = SdfExpr::x().add_expr(hidden.clone());
     assert_eq!(
-        sample(GeometryContext::STRICT).failure_kind(),
+        sample(&plane, GeometryContext::STRICT).failure_kind(),
         Some(ValidationErrorKind::Undecided)
     );
-    let approximate = sample(GeometryContext::APPROXIMATE_512).unwrap();
+    assert!(matches!(
+        sample(&plane, GeometryContext::APPROXIMATE_512),
+        Err(ValidationError::SurfaceNets(
+            hypermesh::SurfaceNetsError::PredicateUndecided {
+                operation: "closed edge parameter"
+            }
+        ))
+    ));
+    assert_eq!(
+        sample(&plane, GeometryContext::STRICT).failure_kind(),
+        Some(ValidationErrorKind::Undecided)
+    );
+
+    // At x = −1, 0, 1 the values are respectively twice the opaque zero, 1, −2.
+    // The only crossing lies one third of the way from the middle to the last layer.
+    let x = SdfExpr::x();
+    let one = SdfExpr::constant(1.into());
+    let decreasing = one.clone().sub_expr(x.clone().add_expr(x.clone()));
+    let left_layer_weight = x.clone().mul_expr(x.clone().sub_expr(one.clone()));
+    let field = x
+        .add_expr(one)
+        .mul_expr(decreasing)
+        .add_expr(hidden.mul_expr(left_layer_weight));
+    assert_eq!(
+        sample(&field, GeometryContext::STRICT).failure_kind(),
+        Some(ValidationErrorKind::Undecided)
+    );
+    let approximate = sample(&field, GeometryContext::APPROXIMATE_512).unwrap();
+    let third = Real::from(hyperreal::Rational::fraction(1, 3).unwrap());
+    assert!(!approximate.value.mesh.triangles.is_empty());
+    assert!(approximate.value.mesh.positions.iter().all(|p| p.x == third));
     assert_eq!(
         approximate.certainty,
         csgrs::GeometryCertainty::Approximate512Consumed
@@ -292,7 +323,7 @@ fn approximate_samples_do_not_certify_expression_branches_or_poison_strict_queri
     assert!(preview.is_self_consistent());
     assert_eq!(preview.grid_samples.samples.unknown_sign_count, 9);
     assert_eq!(
-        sample(GeometryContext::STRICT).failure_kind(),
+        sample(&field, GeometryContext::STRICT).failure_kind(),
         Some(ValidationErrorKind::Undecided)
     );
     // Choosing an approximate meshing policy does not authorize an approximate min branch.

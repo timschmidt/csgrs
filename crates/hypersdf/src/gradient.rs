@@ -7,6 +7,8 @@
 //! branches. Differential data may guide adapters and solvers, but topology
 //! still replays through predicates.
 
+mod piecewise;
+
 use core::cmp::Ordering;
 
 use hyperlattice::Vector3;
@@ -302,10 +304,47 @@ fn gradient_primitive_point(primitive: &SdfPrimitive, point: &Point3) -> Predica
                 decided(Vector3(core::array::from_fn(|i| scales[i] * &delta.0[i])))
             },
         ),
-        SdfPrimitive::Aabb { .. }
-        | SdfPrimitive::RoundedAabb { .. }
-        | SdfPrimitive::Cylinder { .. }
-        | SdfPrimitive::Capsule { .. } => unsupported(),
+        SdfPrimitive::Aabb { min, max } => {
+            piecewise::certify(|evidence| piecewise::box_gradient(evidence, min, max, None, point))
+        }
+        SdfPrimitive::RoundedAabb {
+            min,
+            max,
+            radius_squared,
+        } => piecewise::certify(|evidence| {
+            piecewise::box_gradient(evidence, min, max, Some(radius_squared), point)
+        }),
+        SdfPrimitive::Cylinder {
+            axis,
+            center,
+            radius_squared,
+            half_height,
+        } => piecewise::certify(|evidence| {
+            piecewise::cylinder_gradient(
+                evidence,
+                *axis,
+                center,
+                radius_squared,
+                half_height,
+                point,
+            )
+        }),
+        SdfPrimitive::Capsule {
+            axis,
+            center,
+            radius_squared,
+            half_length,
+        } => in_valid_domain(
+            crate::primitive::capsule_domain(radius_squared, half_length),
+            || {
+                decided(piecewise::capsule_gradient(
+                    *axis,
+                    center,
+                    half_length,
+                    point,
+                ))
+            },
+        ),
         SdfPrimitive::Slab { plane, half_width } => {
             in_valid_domain(half_width_domain(half_width), || {
                 let value = plane_value(plane, point);

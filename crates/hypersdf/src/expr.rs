@@ -191,14 +191,20 @@ impl SdfExpr {
     }
 
     /// Construct a closed AABB from two opposite corners, in either order on each axis.
+    /// Its field is the maximum of the six signed face residuals. A unique
+    /// maximal face gives its outward unit normal as the point derivative.
+    /// Multiple maximal faces have different slopes.
     pub fn aabb(min: hyperlimit::Point3, max: hyperlimit::Point3) -> Self {
         Self::Primitive(SdfPrimitive::aabb(min, max))
     }
 
     /// Construct a rounded AABB from opposite core corners and a squared radius.
     ///
-    /// The squared radius keeps exact classification square-root-free; the
-    /// primitive remains sign-equivalent rather than a metric-distance field.
+    /// The field preserves the dilation sign using a nonnegative squared radius.
+    /// Its magnitude follows the active residual. The point gradient outside the core is twice the displacement from its
+    /// closest point. Inside the core the maximal face determines the slope.
+    /// A full-dimensional core has a crease on its boundary. A collapsed
+    /// core has zero gradient everywhere on the core.
     pub fn rounded_aabb(
         min: hyperlimit::Point3,
         max: hyperlimit::Point3,
@@ -207,7 +213,10 @@ impl SdfExpr {
         Self::Primitive(SdfPrimitive::rounded_aabb(min, max, radius_squared))
     }
 
-    /// Construct a finite axis-aligned cylinder.
+    /// Construct a finite axis-aligned cylinder with nonnegative squared radius and half-height.
+    /// The larger of the squared radial residual and the absolute axial
+    /// residual determines the derivative. A tie or an active axial cusp
+    /// gives no gradient.
     pub fn cylinder(
         axis: SdfCoordinate,
         center: hyperlimit::Point3,
@@ -222,7 +231,10 @@ impl SdfExpr {
         ))
     }
 
-    /// Construct an axis-aligned capsule or segment tube.
+    /// Construct the squared distance to an axis-aligned segment minus the squared radius.
+    /// Both squared radius and half-length must be nonnegative. The gradient is
+    /// twice the displacement from the segment projection, including at the
+    /// cap joins. Zero half-length gives the squared-distance sphere field.
     pub fn capsule(
         axis: SdfCoordinate,
         center: hyperlimit::Point3,

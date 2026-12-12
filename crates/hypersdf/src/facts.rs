@@ -325,17 +325,17 @@ fn gradient_status_expr(expr: &SdfExpr) -> SdfGradientStatus {
     }
 }
 
-/// Distinguish plane, sphere and torus polynomial derivatives from piecewise-family scheduling
-/// labels.
+/// Separate globally defined formulas on admitted domains from fields whose
+/// derivatives require selecting a smooth branch at the query point.
 fn gradient_status_primitive(primitive: &SdfPrimitive) -> SdfGradientStatus {
     match primitive {
-        SdfPrimitive::Plane { .. } | SdfPrimitive::Sphere { .. } | SdfPrimitive::Torus { .. } => {
-            SdfGradientStatus::ExactSymbolic
-        }
+        SdfPrimitive::Plane { .. }
+        | SdfPrimitive::Sphere { .. }
+        | SdfPrimitive::Torus { .. }
+        | SdfPrimitive::Capsule { .. } => SdfGradientStatus::ExactSymbolic,
         SdfPrimitive::Aabb { .. }
         | SdfPrimitive::RoundedAabb { .. }
         | SdfPrimitive::Cylinder { .. }
-        | SdfPrimitive::Capsule { .. }
         | SdfPrimitive::Slab { .. } => SdfGradientStatus::PiecewiseExact,
     }
 }

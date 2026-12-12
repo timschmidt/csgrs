@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersdf native piecewise gradients (2026-12-12)
+
+Box, rounded-box, cylinder and capsule queries previously returned an
+unsupported differential at every point. Use the point report to distinguish
+a certified vector, including zero, from a missing derivative. Use the normal
+report for a nonzero direction. Capsule facts now report `ExactSymbolic`
+because the squared segment distance has a continuous derivative across its
+cap joins. The other three families retain `PiecewiseExact`. A normal at a
+nonlinear contour endpoint still requires separate proof of edge-root
+uniqueness before it can contribute a complete Hermite row.
+
 ## STEP missing-reference locations (2026-12-12)
 
 When reporting `ErrorKind::MissingEntity(id)`, STEP import now locates the

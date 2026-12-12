@@ -189,6 +189,26 @@ fn bench_point_classification(c: &mut Criterion) {
             Vector3([r(0), r(1), r(0)]),
         ),
         (
+            "hypersdf native box point gradient",
+            &aabb,
+            Vector3([r(0), r(0), r(1)]),
+        ),
+        (
+            "hypersdf native rounded box point gradient",
+            &rounded_aabb,
+            Vector3([r(0), r(0), r(1)]),
+        ),
+        (
+            "hypersdf native cylinder point gradient",
+            &cylinder,
+            Vector3([r(0), r(0), r(1)]),
+        ),
+        (
+            "hypersdf native capsule point gradient",
+            &capsule,
+            Vector3([r(6), r(8), r(0)]),
+        ),
+        (
             "hypersdf torus point gradient",
             &torus,
             Vector3([r(252), r(336), r(1420)]),

@@ -52655,6 +52655,69 @@ The three reviewed implementation modules had 35 documented named items
 and six derived trait methods without attached prose. Focused all-feature
 Clippy, formatting and the 18 scope and field audit tests passed.
 
+## Hypersdf box and axial point derivatives (12 December 2026)
+
+At `30a8ec59e`, all five initial witnesses in
+`crates/hypersdf/tests/piecewise_gradients.rs` failed. Four native
+families returned Unsupported at smooth points, and the differential query
+also hid an unresolved dimension. The P6, P8 and P19 checks now exercise the
+retained field, strict parameter admission, world-space gradient and
+unnormalized normal.
+
+Reviewed the complete new rules in `crates/hypersdf/src/gradient/piecewise.rs`
+and the whole new test target. Traced their calls through
+`crates/hypersdf/src/primitive.rs`, `crates/hypersdf/src/gradient.rs`,
+`crates/hypersdf/src/policy.rs`, `crates/hypersdf/src/facts.rs`,
+`crates/hypersdf/src/expr.rs`, `crates/hypersdf/src/sdf.rs`,
+`crates/hypersdf/src/status.rs` and `crates/hypersdf/src/dual_contour.rs`.
+
+- The box maximum differentiates to the outward unit normal of its unique
+  maximizing face. A higher residual supersedes ties among earlier faces.
+  A full-dimensional rounded core uses that rule in its interior and has a
+  crease at its boundary. Outside, its derivative is twice the displacement
+  from the nearest box point. A collapsed core has zero derivative on the core.
+- A cylinder uses the radial quadratic or the signed axial cap. An active
+  absolute-value cusp or a tie between those branches yields no derivative.
+  Both value and derivative consume the same signed residuals.
+- For a capsule with axial displacement t and half-length h, the axial
+  gradient component is 2t − |t+h| + |t−h|. Its transverse components are
+  twice the transverse displacement. Exact absolute values allow the
+  continuous vector to be represented even when the cap side is undecided.
+  Squared radius and half-length still require domain evidence. Fixtures
+  cover all three axes, both cap joins, zero-length segments, strictly
+  interior transcendental coordinates and a certified zero normal status.
+- The sheared box retains the refined ordering of its transcendental
+  corners through an offset and world-space normal. The contour consumer
+  keeps the capsule endpoint normal (2,0,0) and still reports
+  `ExactEndpointWithoutUniqueness` for the nonlinear edge.
+
+Compared all scalar dispatch rows of seven box, rounded-box and cylinder
+fixtures with the parent library. Values and rows matched.
+`crates/hypersdf/tests/dispatch_trace.rs` fixes their strict rational
+comparison counts at 8, 9, 9, 9, 2, 2 and 2. The four completed gradient
+benchmarks in `crates/hypersdf/benches/classification.rs` check all vector
+components. Measurements are in the feature tradeoff ledger.
+
+The parent revision also failed the qualified plane extraction in
+`tests/sdf_failures.rs`. Under the 11 December Surface Nets migration the
+unresolved closed-edge parameter requires typed failure. The original input
+now asserts that failure and strict retry. A second input keeps nine
+unresolved sample signs away from the crossing, checks the qualified mesh
+at x = 1/3, then retries strictly. Expression branch uncertainty and
+certified constant controls are retained.
+
+Native all-feature Hypersdf tests passed 243 cases. The two csgrs SDF targets
+passed 21. Six WASI Preview 1 targets passed 44. The public gradient example
+passed on both targets. Warning-denied private HTML and JSON covered the
+all-feature library. Its seven reviewed or changed implementation files
+listed in the item inventory (piecewise, gradient, primitive, expr, facts,
+sdf and status) contained 333 documented named items and 53 derived methods
+without attached prose. Standalone JSON against Cargo's compiled libraries
+covered the five and three emitted declarations in the new gradient and
+dispatch test sources. The test functions themselves were read and executed.
+Cargo's direct test-target Rustdoc invocation did not link the package
+library on this toolchain. Focused Clippy, formatting and audit checks passed.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52714,8 +52777,7 @@ of PCB geometry as their owning modules are audited. Review GPU resource release
 partial initialization and application exit in the Hypermesh UI consumer.
 Trace homogeneous conversion errors in the separate symbolic transform
 fixture. Its general reciprocal-error mapping needs its own reproduction.
-Review face uniqueness storage in geometric manifold validation. Follow the remaining box, rounded-box, cylinder and capsule point
-derivatives through their branch rules and normal consumers.
+Review face uniqueness storage in geometric manifold validation.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

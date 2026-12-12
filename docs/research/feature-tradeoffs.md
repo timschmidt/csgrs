@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypersdf native box, cylinder and capsule gradients (12 December 2026)
+
+Retain the four point rules and the shared box projection, face residuals
+and cylinder residuals. At `30a8ec59e` none of these queries produced a vector.
+At (3,4,5) the classification benchmark checks certification and all three
+components of each returned report. The two box fixtures select the positive
+z face, the cylinder selects its positive cap and the capsule returns (6,8,0).
+Native optimized Criterion intervals were 899.7–900.3 ns for the box, 1.058–1.062 µs for the rounded box, 769–778 ns for
+the cylinder and 924–935 ns for the capsule. Each had 20 samples, 250 ms
+warm-up and a one-second measurement window during concurrent builds.
+These timings measure newly completed queries. Peak allocation, linked size
+and relative cost on symbolic workloads remain unmeasured. Revisit when the
+scalar absolute-value representation or strict branch scheduler changes.
+
 ### STEP missing-reference provenance (12 December 2026)
 
 Retain the borrowed syntax token through typed lookup. After an absent ID

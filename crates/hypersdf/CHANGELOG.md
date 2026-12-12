@@ -4,6 +4,11 @@
 
 Initial release.
 
+- Box, rounded-box and cylinder point queries differentiate their smooth
+  branches. Capsule gradients use the segment projection and now carry
+  `ExactSymbolic` structural status. Contour replay can retain these normals
+  at an exact endpoint while edge uniqueness still requires its own proof.
+
 - Torus point gradients and normals use the exact derivative of the retained
   quartic in all three axis frames. The sign checks for both squared radii
   also govern differentiation.

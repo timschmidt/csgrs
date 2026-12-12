@@ -198,7 +198,9 @@ topology. Classification and preview APIs retain their separate report contracts
   square roots and tangent away from its poles use the child derivative.
   The torus rule differentiates the retained quartic for every admitted pair
   of squared radii, including a zero minor radius. A certified nonzero
-  gradient supplies an unnormalized normal direction.
+  gradient supplies an unnormalized normal direction. Box and cylinder
+  gradients follow the active face or residual. Rounded boxes use squared
+  distance outside the core. Capsule gradients extend across both cap joins.
 - `lipschitz_cell` reports a supported local Lipschitz bound.
 - `SdfDomainStatus`, `SdfEvidenceStatus`, `SdfMetricStatus`,
   `SdfGradientStatus`, `SdfNormalStatus`, and `SdfLipschitzStatus` keep

@@ -89,8 +89,8 @@ pub enum SdfGradientStatus {
     /// and successful evaluation of its arguments are still required.
     ExactSymbolic,
     /// Conservative class for compositions and primitive families whose
-    /// derivative may require a domain or branch decision. A point query
-    /// can also encounter an unimplemented primitive rule.
+    /// derivative may require a domain or branch decision. A tie between active slopes can
+    /// leave the field without a derivative at the query point.
     PiecewiseExact,
     /// Gradient data is not available for this expression.
     Unavailable,

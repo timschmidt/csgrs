@@ -141,6 +141,25 @@ impl Sdf {
     /// requires a positive radicand for its reciprocal derivative. All four
     /// rules require a child gradient. CSG ties, unsupported derivatives
     /// and unresolved branch choices carry unknown evidence.
+    ///
+    /// Boxes and cylinders differentiate the strictly active face or residual.
+    /// Outside a rounded box core, and throughout a capsule, the gradient
+    /// is twice the displacement from the closest core or segment point.
+    /// A stationary point gives a certified zero vector when the required
+    /// domain and branch proofs succeed. See [`Self::normal_point`] for direction evidence.
+    ///
+    /// ```
+    /// use hyperlimit::Point3;
+    /// use hyperlattice::Vector3;
+    /// use hypersdf::{Sdf, SdfCoordinate::Z, SdfExpr, SdfNormalStatus};
+    ///
+    /// let capsule = Sdf::new(SdfExpr::capsule(Z, Point3::origin(), 1.into(), 2.into()));
+    /// let join = Point3::new(1.into(), 0.into(), 2.into());
+    /// assert_eq!(capsule.normal_point(&join).normal, Some(Vector3([2.into(), 0.into(), 0.into()])));
+    /// let axis = capsule.normal_point(&Point3::origin());
+    /// assert_eq!(axis.normal_status, SdfNormalStatus::ZeroGradient);
+    /// assert!(axis.evidence.is_certified());
+    /// ```
     pub fn gradient_point(&self, point: &Point3) -> SdfGradientReport {
         let outcome = gradient_expr_point(&self.expr, point);
         SdfGradientReport {

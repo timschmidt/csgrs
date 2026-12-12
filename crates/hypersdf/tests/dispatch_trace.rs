@@ -170,3 +170,42 @@ fn voxel_rows_preserve_cell_query_comparison_counts() {
         9
     );
 }
+
+/// Sharing face residuals, box projection and signed cap terms with the
+/// differential queries preserves each scalar branch and its strict comparison count.
+#[test]
+fn native_scalar_residual_comparisons() {
+    use hyperreal::dispatch_trace as trace;
+    let a = p(1, -2, 3);
+    let b = p(-1, 2, -3);
+    let plain = Sdf::new(SdfExpr::aabb(a.clone(), b.clone()));
+    let rounded = Sdf::new(SdfExpr::rounded_aabb(a, b, r(1)));
+    let cylinder = Sdf::new(SdfExpr::cylinder(
+        hypersdf::SdfCoordinate::Z,
+        p(0, 0, 0),
+        r(4),
+        r(2),
+    ));
+    for (field, q, expected, comparisons) in [
+        (&plain, p(0, 0, 0), -1, 8),
+        (&rounded, p(0, 0, 0), -2, 9),
+        (&rounded, p(1, 0, 0), -1, 9),
+        (&rounded, p(-2, 3, 1), 1, 9),
+        (&cylinder, p(3, 0, 0), 5, 2),
+        (&cylinder, p(0, 0, -3), 1, 2),
+        (&cylinder, p(2, 0, 2), 0, 2),
+    ] {
+        trace::reset();
+        let result = trace::with_recording(|| field.evaluate_point(&q));
+        assert_eq!(result.unwrap(), r(expected));
+        let snapshot = trace::take_trace();
+        assert_eq!(
+            snapshot.operation_count("hyperlimit", "compare_reals"),
+            comparisons
+        );
+        assert_eq!(
+            snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+    }
+}
