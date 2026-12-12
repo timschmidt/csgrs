@@ -1,3 +1,5 @@
+//! Exact two-operand modeling and its display-only projection for the egui demo.
+
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
@@ -12,28 +14,54 @@ use hypermesh::{
     BooleanMeshBatch, BooleanOp, BooleanProgram, MeshCertainty, MeshContext, MeshOutcome, Point3,
     PredicatePolicy, Real, Triangle, TriangleMesh, TriangleMeshRef, boolean,
 };
+use scopeguard::{ScopeGuard, guard};
 use web_time::{Duration, Instant};
 
+/// Use the 512-bit approximate predicate terminal when required. The completed Boolean supplies
+/// its own local certainty.
 const GEOMETRY_CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Two native operands, their last Boolean outcome, and display data shared with the paint
+/// callback.
 pub struct MainApp {
+    /// Fixed side-two cube centered at the origin.
     cube_a: TriangleMesh,
+    /// Side-two cube translated along x by the current slider setting.
     cube_b: TriangleMesh,
+    /// Selected set operation, including the order of a directed difference.
     operation: DemoOperation,
+    /// Draw the first input's translucent faces and permit its wire overlay.
     show_cube_a: bool,
+    /// Draw the translated input's translucent faces and permit its wire overlay.
     show_cube_b: bool,
+    /// Draw the selected solid's boundary and permit its wire overlay.
     show_boolean_result: bool,
+    /// Enable triangle edges for visible meshes, including face diagonals.
     show_wireframe: bool,
+    /// Signed x translation in quarter units. The slider ranges from −2 to 8 quarters.
     offset_quarters: i32,
+    /// Display yaw in radians modulo one turn.
     spin: f32,
+    /// Previous update time used to advance the animation with a capped step.
     last_frame: Instant,
+    /// Last successful single-root native batch, including successful empty geometry. Cleared
+    /// on solve failure.
     result: Option<BooleanMeshBatch>,
+    /// Exact-position display primitives rebuilt after each solve attempt.
     render_scene: RenderScene,
+    /// Lazy renderer slot shared with paint callbacks and drained during shutdown.
     render_resources: Arc<Mutex<Option<RenderResources>>>,
+    /// Owner of the canvas objects on the browser thread. WebRunner drops the app without
+    /// invoking the native exit hook.
+    #[cfg(target_arch = "wasm32")]
+    web_gl: Option<Arc<eframe::glow::Context>>,
+    /// Counts, elapsed solve time, certainty or error from the last attempt.
     stats: DemoStats,
 }
 
 impl MainApp {
+    /// Configure text sizes, build the two cubes and solve their default union before the first
+    /// frame.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.style_mut(|style| {
             for font_id in style.text_styles.values_mut() {
@@ -42,7 +70,8 @@ impl MainApp {
         });
 
         let cube_a = cube_mesh(-1, 1);
-        let cube_b = shifted_cube_mesh(1);
+        let offset_quarters = 4;
+        let cube_b = shifted_cube_mesh(offset_quarters);
         let mut app = Self {
             cube_a,
             cube_b,
@@ -51,18 +80,22 @@ impl MainApp {
             show_cube_b: true,
             show_boolean_result: true,
             show_wireframe: true,
-            offset_quarters: 4,
+            offset_quarters,
             spin: 0.0,
             last_frame: Instant::now(),
             result: None,
             render_scene: RenderScene::empty(),
             render_resources: Arc::new(Mutex::new(None)),
+            #[cfg(target_arch = "wasm32")]
+            web_gl: cc.gl.clone(),
             stats: DemoStats::default(),
         };
         app.recompute();
         app
     }
 
+    /// Rebuild the translated operand, solve with the selected order and replace both the
+    /// statistics and display scene. Failures clear any previous result.
     fn recompute(&mut self) {
         let started = Instant::now();
         self.cube_b = shifted_cube_mesh(self.offset_quarters);
@@ -95,7 +128,12 @@ impl MainApp {
                 self.result = Some(result.value);
             }
             Err(error) => {
-                self.stats = DemoStats::failed(started.elapsed(), error.to_string());
+                self.stats = DemoStats::failed(
+                    started.elapsed(),
+                    &self.cube_a,
+                    &self.cube_b,
+                    error.to_string(),
+                );
                 self.result = None;
             }
         }
@@ -103,6 +141,22 @@ impl MainApp {
             RenderScene::from_demo(&self.cube_a, &self.cube_b, self.result.as_ref());
     }
 
+    /// Take the renderer once and delete its GL objects while the app's owning context is
+    /// available.
+    fn release_resources(&self, gl: &eframe::glow::Context) {
+        let mut slot = self
+            .render_resources
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(resources) = slot.take() {
+            // The native exit hook supplies the paint context. On web the app keeps
+            // its WebGL context on the JS thread until its renderer is dropped.
+            unsafe { resources.destroy(gl) };
+        }
+    }
+
+    /// Aim at x = 1/2 with fixed pitch and zoom. Import the animated binary yaw for the display
+    /// projection.
     fn camera(&self) -> ExactCamera {
         ExactCamera {
             yaw: Real::try_from(self.spin as f64).unwrap_or_else(|_| Real::zero()),
@@ -114,7 +168,26 @@ impl MainApp {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+impl Drop for MainApp {
+    /// Release canvas resources on the WebGL thread when eframe drops the web app.
+    fn drop(&mut self) {
+        if let Some(gl) = &self.web_gl {
+            self.release_resources(gl);
+        }
+    }
+}
+
 impl eframe::App for MainApp {
+    /// Release any initialized renderer through the native Glow runner's current context.
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(gl) = gl {
+            self.release_resources(gl);
+        }
+    }
+
+    /// Advance the display orbit, apply controls and schedule the GL callback for a positive
+    /// viewport and exportable scene. Show solver errors beside the input counts.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
@@ -126,7 +199,7 @@ impl eframe::App for MainApp {
             ui.horizontal_wrapped(|ui| {
                 ui.heading("hypermesh exact CSG");
                 ui.separator();
-                ui.label("Exact booleans over hyperreal coordinates");
+                ui.label("Mesh Booleans over exact coordinates");
             });
         });
 
@@ -151,7 +224,7 @@ impl eframe::App for MainApp {
                             .custom_formatter(|value, _| format!("{:.2}", value / 4.0)),
                     )
                     .changed();
-                if ui.button("Run exact boolean").clicked() {
+                if ui.button("Run Boolean").clicked() {
                     changed = true;
                 }
                 if changed {
@@ -190,20 +263,31 @@ impl eframe::App for MainApp {
 
         CentralPanel::default().show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+            if !rect.is_positive() {
+                return;
+            }
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 0.0, Color32::from_rgb(17, 20, 24));
-            let render_frame = self.render_scene.render_frame().unwrap_or_else(|error| {
-                log::warn!("hypergraphics export failed: {error}");
-                RenderFrame::empty()
-            });
-            let projection = self
-                .camera()
-                .projection64(
-                    Viewport::new(0.0, 0.0, f64::from(rect.width()), f64::from(rect.height()))
-                        .expect("finite egui viewport"),
-                    GEOMETRY_CONTEXT.predicate_policy(),
-                )
-                .ok();
+            let projection =
+                Viewport::new(0.0, 0.0, f64::from(rect.width()), f64::from(rect.height()))
+                    .and_then(|viewport| {
+                        self.camera()
+                            .projection64(viewport, GEOMETRY_CONTEXT.predicate_policy())
+                    });
+            let projection = match projection {
+                Ok(projection) => projection,
+                Err(error) => {
+                    log::warn!("hypergraphics projection failed: {error}");
+                    return;
+                }
+            };
+            let render_frame = match self.render_scene.render_frame() {
+                Ok(frame) => frame,
+                Err(error) => {
+                    log::warn!("hypergraphics export failed: {error}");
+                    return;
+                }
+            };
             let visibility = RenderVisibility {
                 show_cube_a: self.show_cube_a,
                 show_cube_b: self.show_cube_b,
@@ -213,16 +297,11 @@ impl eframe::App for MainApp {
             let resources = Arc::clone(&self.render_resources);
             painter.add(egui::PaintCallback {
                 rect,
-                callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
+                callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, painter| {
                     let gl = painter.gl();
-                    if let Err(error) = render_hypergraphics(
-                        gl,
-                        info,
-                        &resources,
-                        &render_frame,
-                        projection.as_ref(),
-                        visibility,
-                    ) {
+                    if let Err(error) =
+                        render_hypergraphics(gl, &resources, &render_frame, &projection, visibility)
+                    {
                         log::warn!("hypergraphics render failed: {error}");
                     }
                 })),
@@ -241,19 +320,29 @@ impl eframe::App for MainApp {
     }
 }
 
+/// Independent display layers retaining exact model positions and per-vertex display colors.
 #[derive(Clone, Debug)]
 struct RenderScene {
+    /// Exact-position ground grid lines.
     grid: ExactMesh,
+    /// Exact-position coordinate axes.
     axes: ExactMesh,
+    /// Exact-position shaded fixed-cube triangles.
     input_a_faces: ExactMesh,
+    /// Exact-position shaded translated-cube triangles.
     input_b_faces: ExactMesh,
+    /// Exact-position fixed-cube triangle edges.
     input_a_wire: ExactMesh,
+    /// Exact-position translated-cube triangle edges.
     input_b_wire: ExactMesh,
+    /// Exact-position shaded output triangles.
     result_faces: ExactMesh,
+    /// Exact-position output triangle edges.
     result_wire: ExactMesh,
 }
 
 impl RenderScene {
+    /// Build the grid and axes with empty operand and result layers.
     fn empty() -> Self {
         let grid_color = Color3::new(0.18, 0.21, 0.25).expect("finite grid color");
         Self {
@@ -268,6 +357,7 @@ impl RenderScene {
         }
     }
 
+    /// Expand both inputs into shaded faces and edges. Add the first Boolean root when present.
     fn from_demo(
         cube_a: &TriangleMesh,
         cube_b: &TriangleMesh,
@@ -289,6 +379,8 @@ impl RenderScene {
         scene
     }
 
+    /// Export every layer to binary64 for one paint callback. Return the first projection
+    /// failure before publishing the frame.
     fn render_frame(&self) -> hypergraphics::Result<RenderFrame> {
         Ok(RenderFrame {
             grid: self.grid.to_render_vertices64()?,
@@ -303,81 +395,154 @@ impl RenderScene {
     }
 }
 
+/// Owned binary64 geometry captured by the callback. Each triangle uses three vertices and each
+/// line uses two.
 #[derive(Clone, Debug, Default)]
 struct RenderFrame {
+    /// Binary64 ground grid lines.
     grid: Vec<RenderVertex64>,
+    /// Binary64 coordinate axes.
     axes: Vec<RenderVertex64>,
+    /// Binary64 shaded fixed-cube triangles.
     input_a_faces: Vec<RenderVertex64>,
+    /// Binary64 shaded translated-cube triangles.
     input_b_faces: Vec<RenderVertex64>,
+    /// Binary64 fixed-cube triangle edges.
     input_a_wire: Vec<RenderVertex64>,
+    /// Binary64 translated-cube triangle edges.
     input_b_wire: Vec<RenderVertex64>,
+    /// Binary64 shaded output triangles.
     result_faces: Vec<RenderVertex64>,
+    /// Binary64 output triangle edges.
     result_wire: Vec<RenderVertex64>,
 }
 
-impl RenderFrame {
-    fn empty() -> Self {
-        Self::default()
-    }
-}
-
+/// One linked program and eight vertex array/buffer pairs belonging to the same context.
+/// Initialization either acquires the whole set or deletes the successful prefix.
 struct RenderResources {
+    /// Shader and uniform bindings shared across all scene layers.
     program: UnlitProgram,
+    /// GPU ground grid lines.
     grid: GpuColoredMesh,
+    /// GPU coordinate axes.
     axes: GpuColoredMesh,
+    /// GPU shaded fixed-cube triangles.
     input_a_faces: GpuColoredMesh,
+    /// GPU shaded translated-cube triangles.
     input_b_faces: GpuColoredMesh,
+    /// GPU fixed-cube triangle edges.
     input_a_wire: GpuColoredMesh,
+    /// GPU translated-cube triangle edges.
     input_b_wire: GpuColoredMesh,
+    /// GPU shaded output triangles.
     result_faces: GpuColoredMesh,
+    /// GPU output triangle edges.
     result_wire: GpuColoredMesh,
 }
 
+/// Fragment opacity in the result color pass after the nearest-depth prepass.
 const RESULT_FACE_ALPHA: f32 = 0.92;
 
+/// Copy of the four display switches used by one deferred paint callback.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RenderVisibility {
+    /// Permit drawing faces of the fixed cube.
     show_cube_a: bool,
+    /// Permit drawing faces of the translated cube.
     show_cube_b: bool,
+    /// Permit drawing faces of the selected result.
     show_boolean_result: bool,
+    /// Permit edge layers when their corresponding surface is visible.
     show_wireframe: bool,
 }
 
 impl RenderVisibility {
+    /// Draw the fixed cube edges only when both switches are enabled.
     const fn show_cube_a_wire(self) -> bool {
         self.show_cube_a && self.show_wireframe
     }
 
+    /// Draw the translated cube edges only when both switches are enabled.
     const fn show_cube_b_wire(self) -> bool {
         self.show_cube_b && self.show_wireframe
     }
 
+    /// Draw the result edges only when both switches are enabled.
     const fn show_boolean_result_wire(self) -> bool {
         self.show_boolean_result && self.show_wireframe
     }
 
+    /// Whether any enabled surface layer uses alpha blending.
     const fn has_translucent_faces(self) -> bool {
         self.show_cube_a || self.show_cube_b || self.show_boolean_result
     }
 }
 
 impl RenderResources {
+    /// Allocate a program and each scene layer, deleting prior allocations if a later mesh
+    /// fails.
+    ///
+    /// # Safety
+    ///
+    /// Use the owning current GL context on its render thread.
     unsafe fn new(gl: &eframe::glow::Context) -> hypergraphics::Result<Self> {
         unsafe {
+            // Keep each object armed for deletion until every layer exists.
+            let program = guard(UnlitProgram::new(gl)?, |program| program.destroy(gl));
+            let mesh = |kind| {
+                GpuColoredMesh::new(gl, kind).map(|mesh| guard(mesh, |mesh| mesh.destroy(gl)))
+            };
+            let grid = mesh(Primitive::Lines)?;
+            let axes = mesh(Primitive::Lines)?;
+            let input_a_faces = mesh(Primitive::Triangles)?;
+            let input_b_faces = mesh(Primitive::Triangles)?;
+            let input_a_wire = mesh(Primitive::Lines)?;
+            let input_b_wire = mesh(Primitive::Lines)?;
+            let result_faces = mesh(Primitive::Triangles)?;
+            let result_wire = mesh(Primitive::Lines)?;
             Ok(Self {
-                program: UnlitProgram::new(gl)?,
-                grid: GpuColoredMesh::new(gl, Primitive::Lines)?,
-                axes: GpuColoredMesh::new(gl, Primitive::Lines)?,
-                input_a_faces: GpuColoredMesh::new(gl, Primitive::Triangles)?,
-                input_b_faces: GpuColoredMesh::new(gl, Primitive::Triangles)?,
-                input_a_wire: GpuColoredMesh::new(gl, Primitive::Lines)?,
-                input_b_wire: GpuColoredMesh::new(gl, Primitive::Lines)?,
-                result_faces: GpuColoredMesh::new(gl, Primitive::Triangles)?,
-                result_wire: GpuColoredMesh::new(gl, Primitive::Lines)?,
+                program: ScopeGuard::into_inner(program),
+                grid: ScopeGuard::into_inner(grid),
+                axes: ScopeGuard::into_inner(axes),
+                input_a_faces: ScopeGuard::into_inner(input_a_faces),
+                input_b_faces: ScopeGuard::into_inner(input_b_faces),
+                input_a_wire: ScopeGuard::into_inner(input_a_wire),
+                input_b_wire: ScopeGuard::into_inner(input_b_wire),
+                result_faces: ScopeGuard::into_inner(result_faces),
+                result_wire: ScopeGuard::into_inner(result_wire),
             })
         }
     }
 
+    /// Consume every layer and the program and delete them in the owning GL context.
+    ///
+    /// # Safety
+    ///
+    /// Use the owning current GL context on its render thread.
+    unsafe fn destroy(self, gl: &eframe::glow::Context) {
+        unsafe {
+            for mesh in [
+                self.grid,
+                self.axes,
+                self.input_a_faces,
+                self.input_b_faces,
+                self.input_a_wire,
+                self.input_b_wire,
+                self.result_faces,
+                self.result_wire,
+            ] {
+                mesh.destroy(gl);
+            }
+            self.program.destroy(gl);
+        }
+    }
+
+    /// Upload all layers in scene order. A narrowing or count failure aborts the draw. The
+    /// following frame retries every layer.
+    ///
+    /// # Safety
+    ///
+    /// Use the owning current GL context on its render thread.
     unsafe fn upload(
         &mut self,
         gl: &eframe::glow::Context,
@@ -402,6 +567,12 @@ impl RenderResources {
         Ok(())
     }
 
+    /// Bind the finite GPU projection, draw the grid and axes, then blend enabled meshes and
+    /// draw their requested wire overlays.
+    ///
+    /// # Safety
+    ///
+    /// Use the owning current GL context on its render thread.
     unsafe fn draw(
         &self,
         gl: &eframe::glow::Context,
@@ -444,17 +615,15 @@ impl RenderResources {
     }
 }
 
+/// Lazily allocate, clear the paint region and upload and draw one frame. Reset the callback's
+/// depth, polygon offset and blending state on returned errors as well as success.
 fn render_hypergraphics(
     gl: &eframe::glow::Context,
-    _info: egui::PaintCallbackInfo,
     resources: &Arc<Mutex<Option<RenderResources>>>,
     frame: &RenderFrame,
-    projection: Option<&Projection64>,
+    projection: &Projection64,
     visibility: RenderVisibility,
 ) -> hypergraphics::Result<()> {
-    let Some(projection) = projection else {
-        return Ok(());
-    };
     let mut guard = resources.lock().expect("render resources mutex poisoned");
     if guard.is_none() {
         *guard = Some(unsafe { RenderResources::new(gl)? });
@@ -467,15 +636,23 @@ fn render_hypergraphics(
         gl.clear(eframe::glow::COLOR_BUFFER_BIT | eframe::glow::DEPTH_BUFFER_BIT);
         gl.enable(eframe::glow::POLYGON_OFFSET_FILL);
         gl.polygon_offset(1.0, 1.0);
-        resources.upload(gl, frame)?;
-        resources.draw(gl, projection, visibility)?;
+        let result = resources
+            .upload(gl, frame)
+            .and_then(|()| resources.draw(gl, projection, visibility));
+        gl.use_program(None);
         gl.disable(eframe::glow::POLYGON_OFFSET_FILL);
         gl.disable(eframe::glow::DEPTH_TEST);
         gl.disable(eframe::glow::BLEND);
+        result
     }
-    Ok(())
 }
 
+/// Populate depth without writing color, then blend fragments at equal depth. Reset the depth
+/// write mask and comparison function after the color pass.
+///
+/// # Safety
+///
+/// Use the owning current GL context on its render thread.
 unsafe fn draw_depth_prepassed_mesh(
     gl: &eframe::glow::Context,
     program: &UnlitProgram,
@@ -501,6 +678,11 @@ unsafe fn draw_depth_prepassed_mesh(
     }
 }
 
+/// Set finite fragment opacity on the bound program and issue the mesh's draw call.
+///
+/// # Safety
+///
+/// Use the owning current GL context on its render thread.
 unsafe fn draw_mesh(
     gl: &eframe::glow::Context,
     program: &UnlitProgram,
@@ -514,16 +696,23 @@ unsafe fn draw_mesh(
     Ok(())
 }
 
+/// Choices offered by the operation selector for the two displayed cubes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DemoOperation {
+    /// Material belonging to either cube.
     Union,
+    /// Material common to both cubes.
     Intersection,
+    /// Remove the translated cube from the fixed cube.
     CubeAMinusB,
+    /// Remove the fixed cube from the translated cube.
     CubeBMinusA,
+    /// Material belonging to exactly one cube.
     SymmetricDifference,
 }
 
 impl DemoOperation {
+    /// Selector order, also exercised by the demo's operation tests.
     const ALL: [Self; 5] = [
         Self::Union,
         Self::Intersection,
@@ -532,6 +721,7 @@ impl DemoOperation {
         Self::SymmetricDifference,
     ];
 
+    /// Visible operation name, including minuend and subtrahend for a difference.
     const fn label(self) -> &'static str {
         match self {
             Self::Union => "Union",
@@ -543,18 +733,28 @@ impl DemoOperation {
     }
 }
 
+/// Last attempt's native input and output sizes, local predicate certainty and time measured
+/// before rendering.
 #[derive(Clone, Debug)]
 struct DemoStats {
+    /// Wall time from starting operand preparation through the return of the Boolean call.
     elapsed: Duration,
+    /// Actual input triangle count on the fixed operand.
     cube_a_triangles: usize,
+    /// Actual input triangle count on the translated operand.
     cube_b_triangles: usize,
+    /// Number of oriented triangles in the single output, or zero without an output.
     result_triangles: usize,
+    /// Length of the native single-root position arena, or zero without an output.
     result_vertices: usize,
+    /// Completion receipt for a successful operation, including empty results.
     certainty: Option<MeshCertainty>,
+    /// Display text from the kernel error on a failed attempt.
     error: Option<String>,
 }
 
 impl Default for DemoStats {
+    /// Initial zero counters with neither a completion receipt nor an error.
     fn default() -> Self {
         Self {
             elapsed: Duration::ZERO,
@@ -569,6 +769,8 @@ impl Default for DemoStats {
 }
 
 impl DemoStats {
+    /// Record actual input sizes, output row and shared arena lengths and the operation
+    /// receipt. A single-operation program must supply its root row.
     fn ok(
         elapsed: Duration,
         cube_a: &TriangleMesh,
@@ -591,8 +793,16 @@ impl DemoStats {
         }
     }
 
-    fn failed(elapsed: Duration, error: String) -> Self {
+    /// Record elapsed time, operand sizes and error text with zero output counts and no receipt.
+    fn failed(
+        elapsed: Duration,
+        cube_a: &TriangleMesh,
+        cube_b: &TriangleMesh,
+        error: String,
+    ) -> Self {
         Self {
+            cube_a_triangles: cube_a.triangles.len(),
+            cube_b_triangles: cube_b.triangles.len(),
             elapsed,
             error: Some(error),
             ..Self::default()
@@ -600,17 +810,16 @@ impl DemoStats {
     }
 }
 
+/// Run one native operation on the ordered borrowed meshes under the demo policy, forwarding
+/// typed errors and local certainty.
 fn run_boolean(
     meshes: &[TriangleMeshRef<'_>],
     op: BooleanOp,
 ) -> hypermesh::HypermeshResult<MeshOutcome<BooleanMeshBatch>> {
-    boolean(
-        &GEOMETRY_CONTEXT,
-        meshes,
-        BooleanProgram::Operation(op),
-    )
+    boolean(&GEOMETRY_CONTEXT, meshes, BooleanProgram::Operation(op))
 }
 
+/// Distinguish certified completion from use of the approximate terminal in the status panel.
 fn certainty_label(certainty: MeshCertainty) -> &'static str {
     match certainty {
         MeshCertainty::Certified => "certified",
@@ -618,6 +827,7 @@ fn certainty_label(certainty: MeshCertainty) -> &'static str {
     }
 }
 
+/// Triangulate an axis-aligned cube between two integer extents in increasing order.
 fn cube_mesh(min: i32, max: i32) -> TriangleMesh {
     TriangleMesh::new(
         vec![
@@ -634,6 +844,8 @@ fn cube_mesh(min: i32, max: i32) -> TriangleMesh {
     )
 }
 
+/// Center the side-two cube at the exact quarter-unit x offset, retaining y and z extents of
+/// ±1.
 fn shifted_cube_mesh(offset_quarters: i32) -> TriangleMesh {
     let offset = real_ratio(offset_quarters, 4);
     let min = &offset - &Real::one();
@@ -653,6 +865,8 @@ fn shifted_cube_mesh(offset_quarters: i32) -> TriangleMesh {
     )
 }
 
+/// Twelve outward-oriented triangles over the shared eight-corner numbering of both
+/// constructors.
 fn cube_triangles() -> Vec<Triangle> {
     vec![
         Triangle::new(4, 5, 6),
@@ -670,6 +884,8 @@ fn cube_triangles() -> Vec<Triangle> {
     ]
 }
 
+/// Expand indexed input faces with one display color per triangle. Skip rows with missing
+/// corners.
 fn input_mesh_faces(mesh: &TriangleMesh, color: Color3) -> ExactMesh {
     let mut out = ExactMesh::empty(Primitive::Triangles);
     for triangle in mesh.triangles.iter() {
@@ -687,6 +903,8 @@ fn input_mesh_faces(mesh: &TriangleMesh, color: Color3) -> ExactMesh {
     out
 }
 
+/// Emit the three edges of each addressable input triangle, retaining shared edges once per
+/// incident face.
 fn input_mesh_wire(mesh: &TriangleMesh, color: Color3) -> ExactMesh {
     let mut out = ExactMesh::empty(Primitive::Lines);
     for triangle in mesh.triangles.iter() {
@@ -701,6 +919,8 @@ fn input_mesh_wire(mesh: &TriangleMesh, color: Color3) -> ExactMesh {
     out
 }
 
+/// Expand the first output's oriented triangles from the shared native arena. An absent root
+/// contributes no faces and incomplete rows are skipped.
 fn boolean_mesh_faces(batch: &BooleanMeshBatch, color: Color3) -> ExactMesh {
     let mut out = ExactMesh::empty(Primitive::Triangles);
     let Some(result) = batch.results.first() else {
@@ -720,10 +940,14 @@ fn boolean_mesh_faces(batch: &BooleanMeshBatch, color: Color3) -> ExactMesh {
     out
 }
 
+/// Estimate a face normal at the binary64 display boundary for ambient and diffuse lighting.
+/// Unprojectable, tiny or nonfinite normals fall back to the base color.
 fn flat_shaded_color(base: Color3, [a, b, c]: [&Point3; 3]) -> Color3 {
+    /// Base fraction of the surface color independent of light direction.
     const AMBIENT: f64 = 0.28;
+    /// Maximum additional color fraction from the front-facing light term.
     const DIFFUSE: f64 = 0.72;
-    // Unit vector from the surface toward a fixed world-space key light.
+    /// Fixed unit vector from a surface toward the world-space light.
     const LIGHT: [f64; 3] = [
         0.365_148_371_670_110_7,
         -0.182_574_185_835_055_36,
@@ -761,6 +985,8 @@ fn flat_shaded_color(base: Color3, [a, b, c]: [&Point3; 3]) -> Color3 {
     .unwrap_or(base)
 }
 
+/// Use only the first root's triangle indices to emit unshaded edges from the shared position
+/// arena.
 fn boolean_mesh_wire(batch: &BooleanMeshBatch, color: Color3) -> ExactMesh {
     let mut out = ExactMesh::empty(Primitive::Lines);
     let Some(result) = batch.results.first() else {
@@ -776,6 +1002,7 @@ fn boolean_mesh_wire(batch: &BooleanMeshBatch, color: Color3) -> ExactMesh {
     out
 }
 
+/// Append all three oriented line segments only when all three endpoints are present.
 fn push_wire_triangle(out: &mut ExactMesh, vertices: [Option<Point3>; 3], color: Color3) {
     let [Some(a), Some(b), Some(c)] = vertices else {
         return;
@@ -788,18 +1015,23 @@ fn push_wire_triangle(out: &mut ExactMesh, vertices: [Option<Point3>; 3], color:
     out.push(ExactVertex::new(a, color));
 }
 
+/// Construct a model point at integer Cartesian coordinates.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     point(r(x), r(y), r(z))
 }
 
+/// Assemble three native scalars without projecting them through a display type.
 fn point(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Promote an integer literal to its exact native scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct the small signed rational used for camera and fixture coordinates. All callers use
+/// a positive denominator. Integral ratios take the integer path.
 fn real_ratio(numerator: i32, denominator: i32) -> Real {
     if numerator % denominator == 0 {
         return r(numerator / denominator);
@@ -807,10 +1039,13 @@ fn real_ratio(numerator: i32, denominator: i32) -> Real {
     Real::from_str(&format!("{numerator}/{denominator}")).expect("literal rational should parse")
 }
 
+/// Headless UI, cube topology, certainty and display regressions.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Check that hiding a surface also hides its edges and disabling wireframe leaves visible
+    /// faces enabled.
     #[test]
     fn display_visibility_gates_each_wireframe_and_the_boolean_result() {
         let visible = RenderVisibility {
@@ -849,6 +1084,44 @@ mod tests {
         assert!(!hidden.has_translucent_faces());
     }
 
+    /// A narrow panel can consume the whole screen before the central viewport is laid out.
+    #[test]
+    fn empty_viewport_skips_the_gl_callback() {
+        let ctx = egui::Context::default();
+        let mut app = MainApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1.0, 1.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            eframe::App::update(&mut app, ctx, &mut eframe::Frame::_new_kittest());
+        });
+        assert!(
+            output
+                .shapes
+                .iter()
+                .all(|shape| !matches!(shape.shape, egui::Shape::Callback(_)))
+        );
+    }
+
+    /// A failed operation retains operand counts and clears the previous successful result.
+    #[test]
+    fn failure_stats_preserve_the_actual_operand_sizes() {
+        let ctx = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = MainApp::new(&ctx);
+        app.cube_a = TriangleMesh::new(vec![p(0, 0, 0)], vec![Triangle::new(0, 1, 2)]);
+        app.recompute();
+        assert!(app.result.is_none() && app.stats.error.is_some() && app.stats.certainty.is_none());
+        assert_eq!(
+            (app.stats.cube_a_triangles, app.stats.cube_b_triangles),
+            (1, 12)
+        );
+    }
+
+    /// Check input counts and two exact x extrema of the cube translated one unit.
     #[test]
     fn demo_primitives_are_exact_cubes() {
         let cube = cube_mesh(-1, 1);
@@ -861,28 +1134,70 @@ mod tests {
         assert_eq!(shifted.positions[1].x, r(2));
     }
 
+    /// Solve through the UI selector. Check certified receipts and the signed double
+    /// areas of the x-normal caps at x = −1, 0, 1 and 2 for the default overlap.
     #[test]
     fn demo_boolean_operations_materialize() {
-        let cube_a = cube_mesh(-1, 1);
-        let cube_b = shifted_cube_mesh(4);
-
+        let mut app = MainApp::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
         for operation in DemoOperation::ALL {
-            let refs = match operation {
-                DemoOperation::CubeBMinusA => vec![cube_b.as_ref(), cube_a.as_ref()],
-                _ => vec![cube_a.as_ref(), cube_b.as_ref()],
+            app.operation = operation;
+            app.recompute();
+            assert_eq!(
+                app.stats.certainty,
+                Some(MeshCertainty::Certified),
+                "{operation:?}"
+            );
+            let batch = app.result.as_ref().unwrap();
+            let triangles = &batch.results[0].triangles;
+            assert_eq!(
+                app.render_scene.result_faces.vertex_count(),
+                3 * triangles.len()
+            );
+            let caps = match operation {
+                DemoOperation::Union => [-8, 0, 0, 8],
+                DemoOperation::Intersection => [0, -8, 8, 0],
+                DemoOperation::CubeAMinusB => [-8, 8, 0, 0],
+                DemoOperation::CubeBMinusA => [0, 0, -8, 8],
+                DemoOperation::SymmetricDifference => [-8, 8, -8, 8],
             };
-            let op = match operation {
-                DemoOperation::Union => BooleanOp::Union,
-                DemoOperation::Intersection => BooleanOp::Intersection,
-                DemoOperation::CubeAMinusB | DemoOperation::CubeBMinusA => BooleanOp::Difference,
-                DemoOperation::SymmetricDifference => BooleanOp::SymmetricDifference,
-            };
-            let result = run_boolean(&refs, op)
-                .unwrap_or_else(|error| panic!("{} failed: {error}", operation.label()));
-            assert_eq!(result.certainty, MeshCertainty::Certified);
+            for (x, expected) in [-1, 0, 1, 2].map(r).into_iter().zip(caps) {
+                let mut twice_area = Real::zero();
+                for triangle in triangles {
+                    let [a, b, c] = triangle.map(|i| &batch.vertices[i as usize]);
+                    if a.x == x && b.x == x && c.x == x {
+                        twice_area += (&b.y - &a.y) * (&c.z - &a.z) - (&b.z - &a.z) * (&c.y - &a.y);
+                    }
+                }
+                assert_eq!(twice_area, r(expected), "{operation:?} cap at {x}");
+            }
         }
     }
 
+    /// Coincident inputs have a successful empty difference with a receipt and no display faces.
+    #[test]
+    fn empty_difference_keeps_its_receipt() {
+        let mut app = MainApp::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        app.offset_quarters = 0;
+        app.operation = DemoOperation::CubeBMinusA;
+        app.recompute();
+        let batch = app.result.as_ref().unwrap();
+        assert!(batch.vertices.is_empty() && batch.results[0].triangles.is_empty());
+        assert_eq!(app.stats.certainty, Some(MeshCertainty::Certified));
+        assert!(app.stats.error.is_none());
+        assert_eq!(
+            (
+                app.render_scene.result_faces.vertex_count(),
+                app.render_scene.result_wire.vertex_count()
+            ),
+            (0, 0)
+        );
+    }
+
+    /// Check a rectangle's two coplanar triangles receive identical display colors.
     #[test]
     fn flat_shading_is_consistent_across_coplanar_triangles() {
         let base = Color3::new(0.41, 0.86, 0.60).unwrap();
@@ -897,6 +1212,8 @@ mod tests {
         );
     }
 
+    /// Check differently oriented coordinate faces receive distinct colors under the fixed
+    /// light.
     #[test]
     fn flat_shading_distinguishes_surface_orientations() {
         let base = Color3::new(0.41, 0.86, 0.60).unwrap();
@@ -911,15 +1228,13 @@ mod tests {
         );
     }
 
+    /// Require a certified union and check each triangle lies on an exterior plane of the
+    /// combined box.
     #[test]
     fn default_union_contains_only_exterior_boundary_triangles() {
         let cube_a = cube_mesh(-1, 1);
         let cube_b = shifted_cube_mesh(4);
-        let result = run_boolean(
-            &[cube_a.as_ref(), cube_b.as_ref()],
-            BooleanOp::Union,
-        )
-        .unwrap();
+        let result = run_boolean(&[cube_a.as_ref(), cube_b.as_ref()], BooleanOp::Union).unwrap();
         assert_eq!(result.certainty, MeshCertainty::Certified);
         let result = result.value;
         let output = &result.results[0];
@@ -941,15 +1256,13 @@ mod tests {
         }
     }
 
+    /// Check uniform triangle and plane colors and observe all six exterior planes in the
+    /// default union.
     #[test]
     fn default_union_shades_each_exterior_plane_consistently() {
         let cube_a = cube_mesh(-1, 1);
         let cube_b = shifted_cube_mesh(4);
-        let result = run_boolean(
-            &[cube_a.as_ref(), cube_b.as_ref()],
-            BooleanOp::Union,
-        )
-        .unwrap();
+        let result = run_boolean(&[cube_a.as_ref(), cube_b.as_ref()], BooleanOp::Union).unwrap();
         assert_eq!(result.certainty, MeshCertainty::Certified);
         let result = result.value;
         let green = Color3::new(0.41, 0.86, 0.60).unwrap();
@@ -987,11 +1300,14 @@ mod tests {
         assert!(plane_colors.into_iter().all(|color| color.is_some()));
     }
 
+    /// Model two depth layers and check blend order and opacity independently of a driver.
     #[test]
     fn result_depth_prepass_preserves_alpha_without_accumulating_hidden_faces() {
+        /// Apply the result opacity to one scalar source and destination color channel.
         fn blend(source: f32, destination: f32) -> f32 {
             source * RESULT_FACE_ALPHA + destination * (1.0 - RESULT_FACE_ALPHA)
         }
+        /// Select the nearer of the two depths before blending its color with the background.
         fn depth_prepass(draw_order: [(f32, f32); 2], background: f32) -> f32 {
             let (_, visible_color) = draw_order
                 .into_iter()
@@ -1015,3 +1331,8 @@ mod tests {
         );
     }
 }
+
+/// Offscreen tests of the same Glow resource constructors and exit hook as the native demo.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "gl_tests.rs"]
+mod gl_tests;

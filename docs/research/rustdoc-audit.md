@@ -53013,6 +53013,69 @@ benchmarks and Hypermesh examples. The warning-denied private library docs,
 workspace formatting, and eighteen audit-tool tests passed. The file inventory
 lists 1,108 tracked Rust paths without an exact ledger reference.
 
+## Hypermesh UI native and browser display consumers
+
+Reviewed `crates/hypermesh/examples/hypermesh_ui/src/app.rs` and
+`crates/hypermesh/examples/hypermesh_ui/src/main.rs` from the native operands
+through the status panel, scene export, deferred paint callback and both
+entry points. The application requests one bounded Boolean root under
+`APPROXIMATE_512`. It displays that operation's certainty. Flat lighting,
+binary64 scene export and binary32 GPU attributes are display operations.
+Projection failures can prevent a frame from being drawn independently of a
+successful geometric solve. The five-operation selector regression runs the
+app's own recompute path and compares oriented areas on the four x cuts of the
+overlapping-cube fixture. Coincident inputs also exercise a certified empty
+difference through the scene and status panel.
+
+On `c95550325`, an injected VBO failure left a live program and no exit hook
+consumed the renderer. A late upload overflow left depth testing enabled.
+A one-point-wide window panicked constructing a zero-width central viewport.
+Invalid operand indices cleared both reported input sizes. The native options
+requested zero depth bits despite a depth prepass for translucent faces.
+These are UI consumer and diagnostic failures under P6, P19 and P26. Scope
+guards now release partially initialized objects in their owning context.
+The native exit hook takes the complete renderer once. The pinned web runner
+drops the app without invoking that hook, so the web app retains its canvas
+context for destruction on the browser thread.
+
+Reviewed the new `crates/hypermesh/examples/hypermesh_ui/src/gl_tests.rs`
+driver witness. It forwards real EGL calls, returns a null buffer name at each
+of eight acquisition stages, checks driver object liveness, retries and invokes
+native teardown twice. A late binary32 narrowing failure exercises callback
+state cleanup and a successful redraw. A one-pixel depth-buffer test compares
+readback with the independently expected alpha-blended front surface in both
+triangle orders. The ordinary UI regressions check actual operand counts
+on error and skip drawing an empty viewport.
+
+The host canvas and optional loading message come from
+`crates/hypermesh/examples/hypermesh_ui/index.html`. Reviewed the build and
+host settings in `crates/hypermesh/examples/hypermesh_ui/Trunk.toml`, the
+native and web dependencies in `crates/hypermesh/examples/hypermesh_ui/Cargo.toml`,
+the corresponding dependency changes in `crates/hypermesh/examples/hypermesh_ui/Cargo.lock`,
+the `dist` and `target` exclusions in `crates/hypermesh/examples/hypermesh_ui/.gitignore`,
+and the commands in `crates/hypermesh/examples/hypermesh_ui/README.md`. Cargo's WebAssembly
+dependency tree showed that the application was the only consumer of its
+direct getrandom 0.2 entry. The locked release build also succeeded after
+removing that dependency. The browser regression is
+`crates/hypermesh/examples/hypermesh_ui/tests/browser.html`. Headless Chromium
+drew scene triangles using WebGL with depth storage. A separate frame denied
+WebGL while omitting the loading element. The starting build timed out waiting
+for the startup diagnostic. The corrected build reported the error. These
+checks exercise real startup and paint. Browser page destruction and GPU
+context loss were not instrumented.
+
+All fifteen Linux tests passed, including the three opt-in EGL cases. The
+native and wasm32-unknown-unknown private HTML builds passed with warnings
+denied. Private Rustdoc JSON attached prose to 108 of 121 named items on
+Linux and 109 of 122 on WebAssembly. The thirteen remaining entries on each
+target are compiler-derived clone, debug, default and equality methods. The
+conditional web context field and destructor are included in the web inventory.
+The Linux test configuration emitted 14 documented items in the driver witness
+and one derived default method without attached prose. Function-local lighting
+constants and libtest bodies were also read in source. Focused native and web
+Clippy, formatting and eighteen audit-tool tests passed.
+The inventory lists 1,106 tracked Rust paths without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -53068,8 +53131,8 @@ the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
-of PCB geometry as their owning modules are audited. Review GPU resource release on
-partial initialization and application exit in the Hypermesh UI consumer.
+of PCB geometry as their owning modules are audited. Review the other interactive demo
+entry points and their handling of startup, projection and context loss.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

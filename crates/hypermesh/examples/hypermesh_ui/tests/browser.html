@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hypermesh browser startup checks</title>
+<pre id="result">Running</pre>
+<script type="module">
+// Serve this page beside a Trunk-built index.html. Each case starts the real
+// Wasm binary inside a fresh same-origin frame.
+const result = document.querySelector("#result");
+
+async function check(page, name, setup) {
+    const frame = document.createElement("iframe");
+    frame.width = 800;
+    frame.height = 600;
+    let finish;
+    const observed = new Promise(resolve => { finish = resolve; });
+    const receive = event => {
+        if (event.source === frame.contentWindow && event.data === name) finish(true);
+    };
+    window.addEventListener("message", receive);
+    const timer = setTimeout(() => finish(false), 30000);
+    try {
+        frame.srcdoc = page.replace("<head>", () =>
+            '<head><script>(' + setup.toString() + ')(' + JSON.stringify(name) + ')<\/script>');
+        document.body.append(frame);
+        if (!(await observed)) throw new Error(name + " timed out");
+    } finally {
+        clearTimeout(timer);
+        window.removeEventListener("message", receive);
+        frame.remove();
+    }
+}
+
+try {
+    const page = await fetch("./index.html");
+    if (!page.ok) throw new Error("Could not load the built demo: HTTP " + page.status);
+    const source = await page.text();
+    await check(source, "WebGL drew the scene", name => {
+        for (const gl of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+            if (!gl) continue;
+            const draw = gl.prototype.drawArrays;
+            gl.prototype.drawArrays = function(mode, first, count) {
+                draw.call(this, mode, first, count);
+                if (mode === this.TRIANGLES && count > 0 &&
+                    this.getParameter(this.DEPTH_BITS) > 0 && !document.querySelector("#loading_text")) {
+                    parent.postMessage(name, window.origin);
+                }
+            };
+        }
+    });
+    const missingOverlay = source.replace('id="loading_text"', 'id="unused_overlay"');
+    await check(missingOverlay, "Missing WebGL reported without a loading overlay", name => {
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(kind, ...options) {
+            return kind.includes("webgl") ? null : getContext.call(this, kind, ...options);
+        };
+        const report = console.error;
+        console.error = (...args) => {
+            report.apply(console, args);
+            if (!document.querySelector("#loading_text") && args.some(value => String(value).includes("failed to start eframe"))) {
+                parent.postMessage(name, window.origin);
+            }
+        };
+    });
+    result.textContent = "PASS";
+} catch (error) {
+    result.textContent = "FAIL " + error.message;
+    throw error;
+}
+</script>
