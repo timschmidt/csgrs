@@ -1,3 +1,5 @@
+//! Wall-clock workloads for exact fitness, search, variation, GP validation and oracle admission.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -9,9 +11,11 @@ use hyperevolution::{
     hill_climb_exact, mutate_exact_delta, select_exact_best,
 };
 
+/// Report the square of the first gene with accepted replay and an ID-derived cache key.
 struct BenchOracle;
 
 impl FitnessOracle for BenchOracle {
+    /// Charge one objective call for the nonempty benchmark genome.
     fn evaluate(&self, candidate: &Candidate) -> BlackBoxEvaluationReport {
         let x = candidate.genome.genes[0].clone();
         BlackBoxEvaluationReport {
@@ -32,6 +36,7 @@ impl FitnessOracle for BenchOracle {
     }
 }
 
+/// Time the mixed workload, interval overlap, GP validation and a single first-improvement scan on 32 genes.
 fn main() {
     let left = FitnessReport {
         candidate: CandidateId::new("left").unwrap(),
@@ -84,7 +89,7 @@ fn main() {
     ];
     let mut selected = 0_usize;
     let mut variation_genes = 0_usize;
-    let mut distinct_pairs = 0_usize;
+    let mut distinct_pairs = 0_u128;
     let oracle = BenchOracle;
     let mut oracle_promoted = 0_usize;
     let gp_expr = GpRealExpr::Mul(
@@ -121,7 +126,8 @@ fn main() {
                 let x = candidate.genome.genes[0].clone();
                 FitnessReport::scalar(candidate.id.clone(), x.clone() * x, ReplayStatus::Accepted)
             },
-        );
+        )
+        .unwrap();
         hill_steps += hill_report.accepted_steps;
         let selection = select_exact_best(
             &selection_candidates,
@@ -153,7 +159,10 @@ fn main() {
         if gp_report.is_valid() {
             gp_nodes += gp_report.nodes;
         }
-        if evaluate_candidate_with_oracle(&oracle, black_box(&hill_start)).is_promotable() {
+        if evaluate_candidate_with_oracle(&oracle, black_box(&hill_start))
+            .unwrap()
+            .is_promotable()
+        {
             oracle_promoted += 1;
         }
     }
@@ -212,7 +221,8 @@ fn main() {
                 let x = candidate.genome.genes[0].clone();
                 FitnessReport::scalar(candidate.id.clone(), x.clone() * x, ReplayStatus::Accepted)
             },
-        );
+        )
+        .unwrap();
         wide_hill_checksum ^= report.evaluations;
     }
     let elapsed = started.elapsed();

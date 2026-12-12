@@ -11,7 +11,8 @@
 use hyperreal::Real;
 
 use crate::{
-    CandidateId, FitnessComparison, FitnessDirection, FitnessReport, FitnessValue, ParetoRelation,
+    CandidateId, CandidateReportMismatch, FitnessComparison, FitnessDirection, FitnessReport,
+    FitnessValue, ParetoRelation,
 };
 
 /// Exact replay status for a proposed candidate.
@@ -25,32 +26,32 @@ pub enum ReplayStatus {
     Unknown,
 }
 
-/// Exact genome encoding.
+/// Ordered exact-valued coordinates. Their units and admissible values belong to the evaluator.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Genome {
-    /// Exact genes.
+    /// Coordinates indexed from zero by variation operators. An empty genome has no hill-climb neighbors.
     pub genes: Vec<Real>,
 }
 
 /// Candidate and reproducible proposal state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
-    /// Candidate id.
+    /// Identity the evaluator must return with this proposal’s fitness.
     pub id: CandidateId,
-    /// Candidate genome.
+    /// Coordinates passed to the evaluator for this proposal.
     pub genome: Genome,
-    /// Seed used to reproduce proposal generation.
+    /// Caller-supplied seed carried through mutation and hill climbing. Crossover preserves the prefix parent’s seed.
     pub proposal_seed: u64,
 }
 
 /// Candidate population.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Population {
-    /// Candidate set.
+    /// Proposals in insertion order. Duplicate IDs or genomes are permitted.
     pub candidates: Vec<Candidate>,
 }
 
-/// Selection policy carrier.
+/// Description of a selection rule. The tournament caller supplies the actual index sequence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SelectionPolicy {
     /// Deterministic best-by-exact-fitness selection.
@@ -123,7 +124,7 @@ pub struct SelectionReport {
     pub candidate: Candidate,
     /// Selected candidate fitness.
     pub fitness: FitnessReport,
-    /// Number of candidates inspected.
+    /// Number of visited indices, including repeated tournament entries and skipped replays.
     pub inspected: usize,
 }
 
@@ -169,19 +170,33 @@ pub enum DiversityRelation {
     },
 }
 
-/// Pairwise exact diversity report for a population.
+/// Pairwise structural genome counts for one population. The four pair counts
+/// can reach `n * (n - 1) / 2` for `n` candidates, which fits in `u128` on
+/// all supported index widths.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DiversityReport {
     /// Number of candidates inspected.
     pub candidate_count: usize,
     /// Number of pairwise comparisons.
-    pub pair_count: usize,
+    pub pair_count: u128,
     /// Pairs that are exactly identical.
-    pub identical_pairs: usize,
+    pub identical_pairs: u128,
     /// Equal-length pairs where structural comparison failed to establish identity.
-    pub distinct_pairs: usize,
+    pub distinct_pairs: u128,
     /// Pairs with incompatible genome lengths.
-    pub shape_mismatch_pairs: usize,
+    pub shape_mismatch_pairs: u128,
+}
+
+impl DiversityReport {
+    /// Count a visited unordered pair in the total and exactly one structural category.
+    fn record_pair(&mut self, relation: DiversityRelation) {
+        self.pair_count += 1;
+        match relation {
+            DiversityRelation::Identical => self.identical_pairs += 1,
+            DiversityRelation::Distinct => self.distinct_pairs += 1,
+            DiversityRelation::ShapeMismatch { .. } => self.shape_mismatch_pairs += 1,
+        }
+    }
 }
 
 /// Simulated annealing proposal schedule.
@@ -221,7 +236,7 @@ pub enum AnnealingAcceptance {
 /// Hill-climbing proposal policy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HillClimbPolicy {
-    /// Exact step size.
+    /// Signed increment used in both directions. Zero yields only the current genome.
     pub step: Real,
     /// Maximum number of neighborhood scans. Each can evaluate several proposals.
     pub max_steps: usize,
@@ -248,6 +263,9 @@ pub enum HillClimbStrategy {
 pub enum HillClimbStopReason {
     /// No eligible neighbor was selected under the replay, comparison, plateau and history rules.
     LocalOptimum,
+    /// Accepted replay evidence left an order needed for the scan undecided.
+    /// The incumbent and the history contain only previously accepted moves.
+    UnknownComparison,
     /// The configured number of neighborhood scans was used.
     BudgetExhausted,
     /// The initial candidate did not replay as accepted.
@@ -271,7 +289,8 @@ pub struct HillClimbReport {
     pub evaluations: usize,
     /// Number of accepted moves.
     pub accepted_steps: usize,
-    /// Fitness reports for accepted candidates, including the initial report.
+    /// Reports in acceptance order, starting with the initial evaluation only
+    /// if its replay was accepted. A refused initial replay leaves this empty.
     pub accepted_reports: Vec<FitnessReport>,
 }
 
@@ -321,31 +340,42 @@ impl HillClimbPolicy {
 /// returns [`ReplayStatus::Accepted`] and the exact fitness comparison reports
 /// an improvement, or an exact tie when plateau moves are enabled. Unknown,
 /// overlapping interval, rejected, or lossy-surrogate-only evidence never
-/// becomes an implicit improvement. The evaluator must return a report for the
-/// supplied candidate and provide its replay evidence. The search trusts that binding.
+/// becomes an implicit improvement. A best-improvement scan must also establish
+/// that every other replay-accepted, non-tabu neighbor is no better than the
+/// selected move. A still-unresolved order stops the scan with its incumbent.
+/// A first-improvement scan may continue past an undecided neighbor to a
+/// certified move. The evaluator owns the replay evidence. A mismatched
+/// candidate ID terminates the call with [`CandidateReportMismatch`].
+///
+/// The initial evaluation runs even with zero scans. Each scan visits at most
+/// two neighbors per gene. First improvement builds genomes on demand. Best
+/// improvement materializes the neighborhood and retains unresolved fitness
+/// values until it can check the final choice. The step limit does not bound
+/// time or memory inside the evaluator.
 pub fn hill_climb_exact<F>(
     initial: Candidate,
     policy: &HillClimbPolicy,
     direction: FitnessDirection,
     mut evaluate: F,
-) -> HillClimbReport
+) -> Result<HillClimbReport, CandidateReportMismatch>
 where
     F: FnMut(&Candidate) -> FitnessReport,
 {
     let initial_report = evaluate(&initial);
+    initial_report.check_candidate(&initial.id)?;
     if initial_report.replay != ReplayStatus::Accepted {
-        return HillClimbReport {
+        return Ok(HillClimbReport {
             initial: initial.clone(),
             final_candidate: initial,
-            final_fitness: initial_report.clone(),
+            final_fitness: initial_report,
             reason: HillClimbStopReason::InitialReplayRejected,
             evaluations: 1,
             accepted_steps: 0,
-            accepted_reports: vec![initial_report],
-        };
+            accepted_reports: Vec::new(),
+        });
     }
     if !fitness_supports_total_order(&initial_report.value) {
-        return HillClimbReport {
+        return Ok(HillClimbReport {
             initial: initial.clone(),
             final_candidate: initial,
             final_fitness: initial_report.clone(),
@@ -353,7 +383,7 @@ where
             evaluations: 1,
             accepted_steps: 0,
             accepted_reports: vec![initial_report],
-        };
+        });
     }
 
     let mut current = initial.clone();
@@ -363,60 +393,79 @@ where
     let mut evaluations = 1_usize;
     let mut accepted_steps = 0_usize;
 
+    let mut reason = HillClimbStopReason::BudgetExhausted;
     for _ in 0..policy.max_steps {
         let mut selected: Option<(Candidate, FitnessReport)> = None;
+        let mut saw_unknown = false;
+        let mut unresolved = Vec::new();
+        let mut inspect = |neighbor: Candidate| -> Result<bool, CandidateReportMismatch> {
+            if recent_contains(&recent, &neighbor.genome) {
+                return Ok(false);
+            }
+            let report = evaluate(&neighbor);
+            evaluations += 1;
+            report.check_candidate(&neighbor.id)?;
+            if report.replay != ReplayStatus::Accepted {
+                return Ok(false);
+            }
+            match report.value.compare_total(&current_report.value, direction) {
+                FitnessComparison::Unknown => {
+                    saw_unknown = true;
+                    if policy.strategy == HillClimbStrategy::BestImprovement {
+                        unresolved.push(report.value);
+                    }
+                    return Ok(false);
+                }
+                FitnessComparison::Equal if !policy.accept_equal_plateau => return Ok(false),
+                FitnessComparison::Worse => return Ok(false),
+                FitnessComparison::Better | FitnessComparison::Equal => {}
+            }
+            if let Some((_, leader)) = &selected {
+                match report.value.compare_total(&leader.value, direction) {
+                    FitnessComparison::Equal | FitnessComparison::Worse => return Ok(false),
+                    FitnessComparison::Unknown => {
+                        unresolved.push(report.value);
+                        return Ok(false);
+                    }
+                    FitnessComparison::Better => {}
+                }
+            }
+            selected = Some((neighbor, report));
+            Ok(true)
+        };
         match policy.strategy {
             HillClimbStrategy::FirstImprovement => {
                 for neighbor in first_step_neighbors(&current, &policy.step) {
-                    if recent_contains(&recent, &neighbor.genome) {
-                        continue;
+                    if inspect(neighbor)? {
+                        break;
                     }
-                    let report = evaluate(&neighbor);
-                    evaluations += 1;
-                    if !is_acceptable_neighbor(&current_report, &report, direction, policy) {
-                        continue;
-                    }
-                    selected = Some((neighbor, report));
-                    break;
                 }
             }
             HillClimbStrategy::BestImprovement => {
                 for neighbor in one_step_neighbors(&current, &policy.step) {
-                    if recent_contains(&recent, &neighbor.genome) {
-                        continue;
-                    }
-                    let report = evaluate(&neighbor);
-                    evaluations += 1;
-                    if !is_acceptable_neighbor(&current_report, &report, direction, policy) {
-                        continue;
-                    }
-                    let replace = selected
-                        .as_ref()
-                        .map(|(_, selected_report)| {
-                            report
-                                .value
-                                .compare_total(&selected_report.value, direction)
-                                == FitnessComparison::Better
-                        })
-                        .unwrap_or(true);
-                    if replace {
-                        selected = Some((neighbor, report));
-                    }
+                    inspect(neighbor)?;
                 }
             }
         }
 
         let Some((candidate, report)) = selected else {
-            return HillClimbReport {
-                initial,
-                final_candidate: current,
-                final_fitness: current_report,
-                reason: HillClimbStopReason::LocalOptimum,
-                evaluations,
-                accepted_steps,
-                accepted_reports,
+            reason = if saw_unknown {
+                HillClimbStopReason::UnknownComparison
+            } else {
+                HillClimbStopReason::LocalOptimum
             };
+            break;
         };
+        // A later leader can strictly separate intervals that overlapped earlier.
+        if unresolved.iter().any(|value| {
+            !matches!(
+                value.compare_total(&report.value, direction),
+                FitnessComparison::Worse | FitnessComparison::Equal
+            )
+        }) {
+            reason = HillClimbStopReason::UnknownComparison;
+            break;
+        }
         current = candidate;
         current_report = report;
         accepted_steps += 1;
@@ -427,19 +476,21 @@ where
         }
     }
 
-    HillClimbReport {
+    Ok(HillClimbReport {
         initial,
         final_candidate: current,
         final_fitness: current_report,
-        reason: HillClimbStopReason::BudgetExhausted,
+        reason,
         evaluations,
         accepted_steps,
         accepted_reports,
-    }
+    })
 }
 
 /// Classifies one simulated-annealing neighbor acceptance decision.
 ///
+/// The schedule must certify a positive temperature and a cooling ratio in (0, 1].
+/// The caller supplies the incumbent fitness. Only the neighbor’s replay status is checked.
 /// This helper deliberately does not approximate `exp(-delta / T)` with a
 /// primitive float. Exact improvements and ties are accepted immediately;
 /// worse accepted-replay neighbors return
@@ -490,7 +541,8 @@ pub fn select_exact_best(
 ///
 /// The caller owns randomness and can store/replay the chosen indices. This
 /// helper only performs exact ranking and replay gating; it does not sample
-/// hidden random bits.
+/// hidden random bits. Repeated indices count separately, and only visited IDs are checked.
+/// An empty schedule on a nonempty population returns `NoAcceptedReplay`.
 pub fn select_tournament_by_indices(
     candidates: &[Candidate],
     reports: &[FitnessReport],
@@ -500,7 +552,7 @@ pub fn select_tournament_by_indices(
     select_best_from_indices(candidates, reports, indices.iter().copied(), direction)
 }
 
-/// Applies an exact additive mutation to one gene.
+/// Clone the genome, add the signed delta at the given index, and assign the child ID. An absent index is an error.
 pub fn mutate_exact_delta(
     candidate: &Candidate,
     gene: usize,
@@ -579,24 +631,22 @@ pub fn exact_structural_diversity(candidates: &[Candidate]) -> DiversityReport {
     };
     for left in 0..candidates.len() {
         for right in (left + 1)..candidates.len() {
-            report.pair_count += 1;
-            match compare_genome_structure(&candidates[left].genome, &candidates[right].genome) {
-                DiversityRelation::Identical => report.identical_pairs += 1,
-                DiversityRelation::Distinct => report.distinct_pairs += 1,
-                DiversityRelation::ShapeMismatch { .. } => report.shape_mismatch_pairs += 1,
-            }
+            report.record_pair(compare_genome_structure(
+                &candidates[left].genome,
+                &candidates[right].genome,
+            ));
         }
     }
     report
 }
 
 impl Archive {
-    /// Returns archived reports.
+    /// Borrow surviving reports in insertion order. Duplicate IDs and fitness values can occur.
     pub fn reports(&self) -> &[FitnessReport] {
         &self.reports
     }
 
-    /// Inserts a report when exact replay permits it.
+    /// Append a report marked accepted by its producer. Return false for rejected or unknown replay.
     pub fn insert_replayed(&mut self, report: FitnessReport) -> bool {
         if report.replay != ReplayStatus::Accepted {
             return false;
@@ -605,7 +655,11 @@ impl Archive {
         true
     }
 
-    /// Inserts a Pareto report while removing dominated accepted reports.
+    /// Reject an unaccepted report or one dominated by an archived report.
+    /// Otherwise remove reports it provably dominates and append it. Equal,
+    /// incomparable and undecided comparisons keep both entries. A caller
+    /// maintaining a Pareto frontier must use consistent objective shapes and
+    /// direction throughout insertion.
     pub fn insert_non_dominated(
         &mut self,
         report: FitnessReport,
@@ -628,7 +682,7 @@ impl Archive {
 }
 
 impl FitnessReport {
-    /// Creates a scalar fitness report.
+    /// Pair the scalar objective with the supplied subject and replay status, initially without evidence strings.
     pub fn scalar(candidate: CandidateId, value: Real, replay: ReplayStatus) -> Self {
         Self {
             candidate,
@@ -689,23 +743,6 @@ fn one_step_neighbors(candidate: &Candidate, step: &Real) -> Vec<Candidate> {
         }
     }
     neighbors
-}
-
-/// Require accepted replay and a favorable comparison, including a decided tie only when plateaus are enabled.
-fn is_acceptable_neighbor(
-    current: &FitnessReport,
-    neighbor: &FitnessReport,
-    direction: FitnessDirection,
-    policy: &HillClimbPolicy,
-) -> bool {
-    if neighbor.replay != ReplayStatus::Accepted {
-        return false;
-    }
-    match neighbor.value.compare_total(&current.value, direction) {
-        FitnessComparison::Better => true,
-        FitnessComparison::Equal => policy.accept_equal_plateau,
-        FitnessComparison::Worse | FitnessComparison::Unknown => false,
-    }
 }
 
 /// Identify families admitted to the hill-climb comparison. Individual comparisons can remain unknown.
@@ -790,4 +827,42 @@ where
         fitness: reports[index].clone(),
         inspected,
     })
+}
+
+/// Regression coverage for pair counts wider than a population index.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Exercise the counting step after a prefix of pairs fills a machine word.
+    #[test]
+    fn diversity_pair_counts_cross_index_width() {
+        for relation in [
+            DiversityRelation::Identical,
+            DiversityRelation::Distinct,
+            DiversityRelation::ShapeMismatch { left: 0, right: 1 },
+        ] {
+            let prefix = usize::MAX as u128;
+            let mut report = DiversityReport {
+                candidate_count: usize::MAX,
+                pair_count: prefix,
+                identical_pairs: 0,
+                distinct_pairs: 0,
+                shape_mismatch_pairs: 0,
+            };
+            let category = match relation {
+                DiversityRelation::Identical => &mut report.identical_pairs,
+                DiversityRelation::Distinct => &mut report.distinct_pairs,
+                DiversityRelation::ShapeMismatch { .. } => &mut report.shape_mismatch_pairs,
+            };
+            *category = prefix;
+            report.record_pair(relation);
+            let expected = usize::MAX as u128 + 1;
+            assert_eq!(report.pair_count, expected);
+            assert_eq!(
+                report.identical_pairs + report.distinct_pairs + report.shape_mismatch_pairs,
+                expected
+            );
+        }
+    }
 }

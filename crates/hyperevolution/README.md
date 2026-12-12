@@ -43,11 +43,14 @@ archives an accepted replay.
 
 <!-- quickstart:start -->
 ```rust
+//! Mutate the first gene, compare its squared fitness, and archive the accepted child.
+
 use hyperevolution::{
     Archive, Candidate, CandidateId, FitnessComparison, FitnessDirection, FitnessReport, Genome,
     Real, ReplayStatus, mutate_exact_delta,
 };
 
+/// Minimize the square of gene zero with one deterministic additive proposal.
 fn main() {
     let seed = Candidate {
         id: CandidateId::new("seed").expect("non-empty id"),
@@ -131,7 +134,10 @@ cannot silently enter the accepted archive.
 - `exact_structural_diversity` counts structurally equal pairs, distinct
   equal-length pairs and pairs with different lengths.
 - `HillClimbPolicy::{first_improvement, best_improvement}` and
-  `hill_climb_exact` run a bounded exact hill climb with replay reports.
+  `hill_climb_exact` run a deterministic search with a limit on neighborhood scans.
+  A mismatched evaluator ID returns `CandidateReportMismatch`. An unresolved
+  comparison needed to select a move leaves the incumbent in place and returns
+  `HillClimbStopReason::UnknownComparison`.
 - `classify_simulated_annealing_neighbor` checks a positive temperature and a
   cooling ratio in `(0, 1]`, then classifies the neighbor's replay and fitness.
   A worse neighbor returns `RequiresProbabilisticProposal`. The caller owns
@@ -146,9 +152,9 @@ cannot silently enter the accepted archive.
 - `eval_gp_batch` evaluates a list of expressions against one sparse input
   map. Each expression has its own result in input order, including an error
   for a missing slot.
-- `FitnessOracle` and `evaluate_candidate_with_oracle` attach
-  `BlackBoxEvaluationReport`, `EvaluationCost`, dependencies, cache key, and
-  replay hook to an evaluation.
+- `FitnessOracle::evaluate` supplies fitness, cost, dependencies, cache key
+  and replay hooks. `evaluate_candidate_with_oracle` checks the returned
+  candidate ID before exposing the report.
 - `SurrogateScreen` returns a `SurrogateScreenReport` with stage and
   `SurrogateDecision`; it can reject or defer a proposal but cannot certify
   domain truth.

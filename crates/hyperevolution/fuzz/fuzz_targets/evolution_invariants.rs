@@ -4,7 +4,7 @@
 
 use hyperevolution::{
     Archive, Candidate, CandidateId, FitnessDirection, FitnessReport, FitnessValue, Genome,
-    GpRealExpr, GpValidationLimits, Population, ReplayStatus, crossover_one_point,
+    GpRealExpr, GpValidationLimits, Population, ReplayStatus, SelectionError, crossover_one_point,
     domain_replay_manifest, exact_structural_diversity, mutate_exact_delta, select_exact_best,
 };
 use hyperreal::{Rational, Real, StructuralKind};
@@ -33,15 +33,29 @@ fuzz_target!(|data: &[u8]| {
             let left_report = report(&left_candidate, left.clone());
             let right_report = report(&right_candidate, right.clone());
 
-            let _ = left_report
-                .value
-                .compare_total(&right_report.value, FitnessDirection::Minimize);
+            let unordered = values_are_not_ordered(left, right);
             let selected = select_exact_best(
                 &[left_candidate.clone(), right_candidate.clone()],
                 &[left_report.clone(), right_report.clone()],
                 FitnessDirection::Minimize,
             );
-            assert!(selected.is_ok() || values_are_not_ordered(left, right));
+            match selected {
+                Ok(winner) => {
+                    // sin(π/5) < sin(1) < ln(3) < √2 < 3/2 < e < π < π²e.
+                    let ranks = [4, 6, 5, 3, 2, 0, 7, 1];
+                    let (expected, fitness) = if ranks[left_index] <= ranks[right_index] {
+                        (&left_candidate, &left_report)
+                    } else {
+                        (&right_candidate, &right_report)
+                    };
+                    assert_eq!((&winner.candidate, &winner.fitness), (expected, fitness));
+                    assert_eq!(winner.inspected, 2);
+                }
+                Err(error) => {
+                    assert_eq!(error, SelectionError::UnknownComparison);
+                    assert!(unordered);
+                }
+            }
 
             let child = mutate_exact_delta(
                 &left_candidate,
@@ -87,6 +101,7 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
+/// Check whether strict minimization leaves these scalar representations unordered.
 fn values_are_not_ordered(left: &Real, right: &Real) -> bool {
     FitnessValue::Scalar(Box::new(left.clone())).compare_total(
         &FitnessValue::Scalar(Box::new(right.clone())),
@@ -94,6 +109,7 @@ fn values_are_not_ordered(left: &Real, right: &Real) -> bool {
     ) == hyperevolution::FitnessComparison::Unknown
 }
 
+/// Combine two exact coordinates with a reproducible ID and seed for this ordered pair.
 fn candidate(prefix: &str, index: usize, first: &Real, second: &Real) -> Candidate {
     Candidate {
         id: id(prefix, index),
@@ -104,6 +120,7 @@ fn candidate(prefix: &str, index: usize, first: &Real, second: &Real) -> Candida
     }
 }
 
+/// Mark the fixture value accepted for precisely the supplied candidate.
 fn report(candidate: &Candidate, value: Real) -> FitnessReport {
     FitnessReport {
         candidate: candidate.id.clone(),
@@ -113,10 +130,12 @@ fn report(candidate: &Candidate, value: Real) -> FitnessReport {
     }
 }
 
+/// Generate a nonempty ID from an operator label and a fixture index.
 fn id(prefix: &str, index: usize) -> CandidateId {
     CandidateId::new(format!("{prefix}-{index}")).expect("nonempty id")
 }
 
+/// Build and verify one instance of each of the eight expected structural kinds in corpus order.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![

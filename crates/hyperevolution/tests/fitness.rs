@@ -1,3 +1,5 @@
+//! Verify exact fitness decisions, evaluator identity, search history and domain replay handoff.
+
 use hyperevolution::{
     AnnealingAcceptance, Archive, BlackBoxEvaluationReport, Candidate, CandidateId,
     ConstructionDependency, DomainReplayReport, DomainReplayTarget, EvaluationCacheKey,
@@ -13,10 +15,12 @@ use hyperevolution::{
 use proptest::prelude::*;
 use std::collections::HashMap;
 
+/// Require a nonempty fixture ID.
 fn id(value: &str) -> CandidateId {
     CandidateId::new(value).unwrap()
 }
 
+/// Pair the supplied coordinates and ID with a deterministic zero seed.
 fn candidate(name: &str, genes: Vec<Real>) -> Candidate {
     Candidate {
         id: id(name),
@@ -25,14 +29,38 @@ fn candidate(name: &str, genes: Vec<Real>) -> Candidate {
     }
 }
 
+/// Return accepted fitness x² for a nonempty genome with first coordinate x.
 fn square_fitness(candidate: &Candidate) -> FitnessReport {
     let x = candidate.genome.genes[0].clone();
     FitnessReport::scalar(candidate.id.clone(), x.clone() * x, ReplayStatus::Accepted)
 }
 
+/// Supply one exact square evaluation with dependency, cache and replay metadata.
 struct SquareOracle;
 
+/// Return an otherwise promotable report for the wrong candidate.
+struct MisboundOracle;
+
+impl FitnessOracle for MisboundOracle {
+    /// Preserve the square fixture's value and replay status while changing its subject.
+    fn evaluate(&self, candidate: &Candidate) -> BlackBoxEvaluationReport {
+        let mut report = SquareOracle.evaluate(candidate);
+        report.fitness.candidate = id("other");
+        report
+    }
+}
+
+/// The public oracle adapter must reject evidence for a different candidate.
+#[test]
+fn oracle_rejects_a_misbound_report() {
+    let supplied = candidate("queried", vec![Real::one()]);
+    let error = evaluate_candidate_with_oracle(&MisboundOracle, &supplied).unwrap_err();
+    assert_eq!(error.expected, supplied.id);
+    assert_eq!(error.reported, id("other"));
+}
+
 impl FitnessOracle for SquareOracle {
+    /// Bind the square, cache label and replay target to the queried candidate ID.
     fn evaluate(&self, candidate: &Candidate) -> BlackBoxEvaluationReport {
         let x = candidate.genome.genes[0].clone();
         BlackBoxEvaluationReport {
@@ -56,6 +84,7 @@ impl FitnessOracle for SquareOracle {
     }
 }
 
+/// Check opposite objective directions, the second lexicographic component and an arity mismatch.
 #[test]
 fn exact_scalar_and_lexicographic_fitness_compare_without_float_surrogates() {
     let low = FitnessValue::Scalar(Box::new(Real::from(1)));
@@ -83,6 +112,7 @@ fn exact_scalar_and_lexicographic_fitness_compare_without_float_surrogates() {
     );
 }
 
+/// Replace (5,5) by (3,4) while excluding a rejected (1,1) report.
 #[test]
 fn pareto_archive_keeps_only_accepted_non_dominated_reports() {
     let mut archive = Archive::default();
@@ -112,6 +142,7 @@ fn pareto_archive_keeps_only_accepted_non_dominated_reports() {
     assert_eq!(archive.reports()[0].candidate.as_str(), "dominant");
 }
 
+/// Require a tradeoff when the first objective improves and the second worsens.
 #[test]
 fn pareto_relation_reports_non_dominated_vectors() {
     let left = FitnessValue::Pareto(vec![Real::from(1), Real::from(5)]);
@@ -122,6 +153,7 @@ fn pareto_relation_reports_non_dominated_vectors() {
     );
 }
 
+/// Distinguish separated, overlapping and reversed endpoint intervals.
 #[test]
 fn interval_fitness_comparison_reports_overlap_and_invalid_bounds() {
     let certain_low = FitnessInterval::new(Real::from(1), Real::from(2));
@@ -155,6 +187,7 @@ fn interval_fitness_comparison_reports_overlap_and_invalid_bounds() {
     );
 }
 
+/// Require exactly three accepted unit moves from x = 3 to the minimizer of x².
 #[test]
 fn exact_hill_climb_reaches_integer_quadratic_local_optimum() {
     let policy = HillClimbPolicy::best_improvement(Real::from(1), 8);
@@ -163,7 +196,8 @@ fn exact_hill_climb_reaches_integer_quadratic_local_optimum() {
         &policy,
         FitnessDirection::Minimize,
         square_fitness,
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.reason, HillClimbStopReason::LocalOptimum);
     assert_eq!(report.accepted_steps, 3);
@@ -203,12 +237,209 @@ fn plateau_revisits_follow_the_requested_tabu_memory() {
                     };
                     FitnessReport::scalar(neighbor.id.clone(), Real::zero(), replay)
                 },
-            );
+            )
+            .unwrap();
             assert_eq!((report.accepted_steps, report.reason), (steps, reason));
         }
     }
 }
 
+/// An initial replay refusal records the evaluator's diagnostic without admitting a candidate.
+#[test]
+fn unaccepted_initial_evaluation_has_no_accepted_history() {
+    for replay in [ReplayStatus::Unknown, ReplayStatus::Rejected] {
+        let initial = candidate("start", vec![Real::one()]);
+        let report = hill_climb_exact(
+            initial.clone(),
+            &HillClimbPolicy::best_improvement(Real::one(), 1),
+            FitnessDirection::Minimize,
+            |c| FitnessReport::scalar(c.id.clone(), Real::zero(), replay),
+        )
+        .unwrap();
+        assert_eq!(report.reason, HillClimbStopReason::InitialReplayRejected);
+        assert_eq!(report.final_fitness.replay, replay);
+        assert_eq!(report.evaluations, 1);
+        assert_eq!(report.accepted_steps, 0);
+        assert!(report.accepted_reports.is_empty());
+    }
+}
+
+/// Neither overlapping improvement interval certifies the best move.
+#[test]
+fn overlapping_improvements_cannot_win_a_best_improvement_scan() {
+    let initial = candidate("start", vec![Real::zero()]);
+    let report = hill_climb_exact(
+        initial.clone(),
+        &HillClimbPolicy::best_improvement(Real::one(), 1),
+        FitnessDirection::Minimize,
+        |c| {
+            let (lo, hi) = if c.genome.genes[0] == Real::zero() {
+                (10, 11)
+            } else if c.genome.genes[0] == Real::one() {
+                (2, 4)
+            } else {
+                (0, 3)
+            };
+            FitnessReport {
+                candidate: c.id.clone(),
+                replay: ReplayStatus::Accepted,
+                evidence: Vec::new(),
+                value: FitnessValue::Interval(Box::new(FitnessInterval::new(lo.into(), hi.into()))),
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(report.evaluations, 3);
+    assert_eq!(report.reason, HillClimbStopReason::UnknownComparison);
+    assert_eq!(report.accepted_steps, 0);
+    assert_eq!(report.final_candidate, initial);
+}
+
+/// A later strictly separated interval can beat both overlapping challengers.
+/// A neighbor overlapping the incumbent alone cannot certify an optimum.
+#[test]
+fn interval_scans_distinguish_uncertainty_from_a_later_certified_winner() {
+    for direction in [FitnessDirection::Minimize, FitnessDirection::Maximize] {
+        for (strategy, bounds, expected, steps, calls, reason) in [
+            (
+                HillClimbPolicy::best_improvement as fn(_, _) -> _,
+                [(10, 11), (0, 3), (2, 4), (-2, -1), (13, 15)],
+                [0, -1],
+                1,
+                5,
+                HillClimbStopReason::BudgetExhausted,
+            ),
+            (
+                HillClimbPolicy::best_improvement,
+                [(10, 11), (5, 12), (0, 4), (13, 15), (13, 15)],
+                [1, 0],
+                1,
+                5,
+                HillClimbStopReason::BudgetExhausted,
+            ),
+            (
+                HillClimbPolicy::first_improvement,
+                [(10, 11), (5, 12), (0, 4), (13, 15), (13, 15)],
+                [1, 0],
+                1,
+                3,
+                HillClimbStopReason::BudgetExhausted,
+            ),
+            (
+                HillClimbPolicy::first_improvement,
+                [(10, 11), (5, 12), (13, 15), (13, 15), (13, 15)],
+                [0, 0],
+                0,
+                5,
+                HillClimbStopReason::UnknownComparison,
+            ),
+            (
+                HillClimbPolicy::best_improvement,
+                [(10, 11), (5, 12), (13, 15), (13, 15), (13, 15)],
+                [0, 0],
+                0,
+                5,
+                HillClimbStopReason::UnknownComparison,
+            ),
+        ] {
+            let mut scores = bounds.into_iter();
+            let result = hill_climb_exact(
+                candidate("origin", vec![Real::zero(); 2]),
+                &strategy(Real::one(), 1),
+                direction,
+                |c| {
+                    let (lo, hi): (i32, i32) = scores.next().unwrap();
+                    let (lo, hi) = if direction == FitnessDirection::Minimize {
+                        (lo, hi)
+                    } else {
+                        (-hi, -lo)
+                    };
+                    FitnessReport {
+                        candidate: c.id.clone(),
+                        replay: ReplayStatus::Accepted,
+                        evidence: Vec::new(),
+                        value: FitnessValue::Interval(Box::new(FitnessInterval::new(
+                            lo.into(),
+                            hi.into(),
+                        ))),
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                (result.accepted_steps, result.evaluations, result.reason),
+                (steps, calls, reason)
+            );
+            assert_eq!(
+                result.final_candidate.genome.genes,
+                expected.map(Real::from)
+            );
+        }
+    }
+}
+
+/// A misbound initial or neighbor report stops the evaluator on that call.
+#[test]
+fn mismatched_evaluation_cannot_enter_hill_climb_history() {
+    let initial = candidate("start", vec![Real::zero()]);
+    for strategy in [
+        HillClimbPolicy::first_improvement,
+        HillClimbPolicy::best_improvement,
+    ] {
+        for bad_call in [0, 1, 2] {
+            let mut calls = 0;
+            let mut expected = initial.id.clone();
+            let error = hill_climb_exact(
+                initial.clone(),
+                &strategy(Real::one(), 1),
+                FitnessDirection::Minimize,
+                |c| {
+                    let mut report = square_fitness(c);
+                    if calls == bad_call {
+                        expected = c.id.clone();
+                        report.candidate = id("other");
+                    }
+                    calls += 1;
+                    report
+                },
+            )
+            .unwrap_err();
+            assert_eq!(calls, bad_call + 1);
+            assert_eq!(error.expected, expected);
+            assert_eq!(error.reported, id("other"));
+        }
+    }
+}
+
+/// A refused second scan keeps the first move and its attached evidence intact.
+#[test]
+fn uncertain_scan_preserves_previous_accepted_evidence() {
+    let mut intervals = [(10, 11), (5, 6), (12, 14), (1, 3), (2, 4)].into_iter();
+    let result = hill_climb_exact(
+        candidate("origin", vec![Real::zero()]),
+        &HillClimbPolicy::best_improvement(Real::one(), 2),
+        FitnessDirection::Minimize,
+        |c| {
+            let (lo, hi) = intervals.next().unwrap();
+            FitnessReport {
+                candidate: c.id.clone(),
+                value: FitnessValue::Interval(Box::new(FitnessInterval::new(lo.into(), hi.into()))),
+                replay: ReplayStatus::Accepted,
+                evidence: vec![format!("{lo}..{hi}")],
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(result.reason, HillClimbStopReason::UnknownComparison);
+    assert_eq!((result.evaluations, result.accepted_steps), (5, 1));
+    assert_eq!(result.final_candidate.genome.genes, [-Real::one()]);
+    assert_eq!(result.accepted_reports.len(), 2);
+    assert_eq!(result.final_fitness, result.accepted_reports[1]);
+    assert_eq!(result.final_fitness.candidate, result.final_candidate.id);
+    assert_eq!(result.final_fitness.evidence, ["5..6"]);
+}
+
+/// Keep the incumbent when the improving neighbor has a rejected replay.
 #[test]
 fn exact_hill_climb_rejects_uncertified_neighbors() {
     let policy = HillClimbPolicy::first_improvement(Real::from(1), 4);
@@ -225,13 +456,15 @@ fn exact_hill_climb_rejects_uncertified_neighbors() {
             };
             FitnessReport::scalar(candidate.id.clone(), x, replay)
         },
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.reason, HillClimbStopReason::LocalOptimum);
     assert_eq!(report.accepted_steps, 0);
     assert_eq!(report.final_candidate.genome.genes, vec![Real::from(1)]);
 }
 
+/// Count one initial evaluation and one neighbor evaluation for a 32-gene first-improvement scan.
 #[test]
 fn first_improvement_does_not_evaluate_the_unvisited_neighborhood_tail() {
     let policy = HillClimbPolicy::first_improvement(Real::from(1), 1);
@@ -244,13 +477,15 @@ fn first_improvement_does_not_evaluate_the_unvisited_neighborhood_tail() {
             calls += 1;
             square_fitness(candidate)
         },
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.accepted_steps, 1);
     assert_eq!(report.evaluations, 2);
     assert_eq!(calls, 2);
 }
 
+/// Check exact improvement, rejection, probabilistic deferral and invalid cooling schedules.
 #[test]
 fn simulated_annealing_acceptance_keeps_worse_moves_report_bearing() {
     let policy = SimulatedAnnealingPolicy {
@@ -319,6 +554,7 @@ fn simulated_annealing_acceptance_keeps_worse_moves_report_bearing() {
     );
 }
 
+/// Select the accepted minimum in a population and a tournament, then reject bad indices and IDs.
 #[test]
 fn exact_selection_uses_replay_gated_fitness_without_float_fallback() {
     let candidates = vec![
@@ -359,6 +595,7 @@ fn exact_selection_uses_replay_gated_fitness_without_float_fallback() {
     );
 }
 
+/// Check child coordinates, retained parent seeds, index bounds and unequal parent lengths.
 #[test]
 fn exact_mutation_and_one_point_crossover_preserve_genome_shape() {
     let left = candidate("left", vec![Real::from(1), Real::from(2), Real::from(3)]);
@@ -395,6 +632,7 @@ fn exact_mutation_and_one_point_crossover_preserve_genome_shape() {
     );
 }
 
+/// Partition six unordered pairs by equality, different genes and different arity.
 #[test]
 fn exact_structural_diversity_counts_equal_distinct_and_shape_mismatch_pairs() {
     let report = exact_structural_diversity(&[
@@ -411,6 +649,7 @@ fn exact_structural_diversity_counts_equal_distinct_and_shape_mismatch_pairs() {
     assert_eq!(report.shape_mismatch_pairs, 3);
 }
 
+/// Require separate diagnostics for the input index, tree depth, node count and zero divisor.
 #[test]
 fn gp_real_expr_validates_arity_bloat_and_zero_division_before_eval() {
     let expression = GpRealExpr::Div(
@@ -448,6 +687,7 @@ fn gp_real_expr_validates_arity_bloat_and_zero_division_before_eval() {
     assert!(report.issues.contains(&GpValidationIssue::DivisionByZero));
 }
 
+/// Validate the supported arithmetic tree and evaluate (3 + 2) × 4.
 #[test]
 fn gp_real_expr_evaluates_exactly_after_validation() {
     let expression = GpRealExpr::Mul(
@@ -470,6 +710,7 @@ fn gp_real_expr_evaluates_exactly_after_validation() {
     );
 }
 
+/// Keep the observed value for slot zero and return a missing-input error for slot one.
 #[test]
 fn gp_batch_keeps_sparse_inputs_missing_instead_of_filling_zero() {
     let expressions = [GpRealExpr::Input(0), GpRealExpr::Input(1)];
@@ -483,10 +724,11 @@ fn gp_batch_keeps_sparse_inputs_missing_instead_of_filling_zero() {
     );
 }
 
+/// Check the square oracle’s bound ID, exact value, cost, cache label and replay metadata.
 #[test]
 fn black_box_oracle_reports_cache_cost_dependencies_and_replay_hooks() {
     let candidate = candidate("oracle", vec![Real::from(4)]);
-    let report = evaluate_candidate_with_oracle(&SquareOracle, &candidate);
+    let report = evaluate_candidate_with_oracle(&SquareOracle, &candidate).unwrap();
 
     assert!(report.is_promotable());
     assert!(!report.requires_replay());
@@ -506,6 +748,7 @@ fn black_box_oracle_reports_cache_cost_dependencies_and_replay_hooks() {
     );
 }
 
+/// Keep the lossy screen’s decision to send a proposal for domain replay.
 #[test]
 fn surrogate_screening_promotes_only_to_replay() {
     let report = SurrogateScreenReport {
@@ -522,6 +765,7 @@ fn surrogate_screening_promotes_only_to_replay() {
     assert!(report.stage.lossy);
 }
 
+/// Check the solver replay hook, target-derived cache label and unresolved report.
 #[test]
 fn domain_replay_manifest_names_hyper_owner_without_taking_domain_truth() {
     let manifest = domain_replay_manifest(
@@ -547,6 +791,7 @@ fn domain_replay_manifest_names_hyper_owner_without_taking_domain_truth() {
 }
 
 proptest! {
+    /// Accept generated nonempty text and reject the empty identifier.
     #[test]
     fn empty_candidate_ids_are_rejected(id in "\\PC*") {
         if id.is_empty() {
@@ -556,6 +801,7 @@ proptest! {
         }
     }
 
+    /// Order two integer intervals separated by a positive generated gap in both directions.
     #[test]
     fn generated_disjoint_interval_ordering_is_exact(
         left_low in -100_i16..=100,
@@ -585,6 +831,7 @@ proptest! {
         );
     }
 
+    /// Reach zero from each sampled integer with enough unit-step scans to classify its neighbors.
     #[test]
     fn generated_integer_square_hill_climb_reaches_zero(start in -20_i16..=20) {
         let policy = HillClimbPolicy::best_improvement(Real::from(1), usize::from(start.unsigned_abs()) + 2);
@@ -593,12 +840,13 @@ proptest! {
             &policy,
             FitnessDirection::Minimize,
             square_fitness,
-        );
+        ).unwrap();
 
         prop_assert_eq!(report.reason, HillClimbStopReason::LocalOptimum);
         prop_assert_eq!(report.final_candidate.genome.genes, vec![Real::from(0)]);
     }
 
+    /// Compare both child coordinates with the independently requested signed increment.
     #[test]
     fn generated_exact_delta_mutation_changes_only_one_gene(
         a in -20_i16..=20,
@@ -624,10 +872,11 @@ proptest! {
         }
     }
 
+    /// Check that each returned square report carries its input ID in its cache and replay labels.
     #[test]
     fn generated_oracle_cache_keys_replay_candidate_ids(value in -20_i16..=20) {
         let candidate = candidate(&format!("oracle-{value}"), vec![Real::from(i64::from(value))]);
-        let report = evaluate_candidate_with_oracle(&SquareOracle, &candidate);
+        let report = evaluate_candidate_with_oracle(&SquareOracle, &candidate).unwrap();
 
         prop_assert_eq!(
             report.cache_key.clone(),

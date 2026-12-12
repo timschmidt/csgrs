@@ -4,6 +4,15 @@
 
 ### Breaking
 
+- `hill_climb_exact` and `evaluate_candidate_with_oracle` now return
+  `Result<_, CandidateReportMismatch>`. Both check the subject of each
+  evaluator report. An unresolved order needed for a move stops the climb
+  with `HillClimbStopReason::UnknownComparison`. Exhaustive matches must
+  handle this variant. Rejected or unknown initial replays leave the
+  accepted history empty.
+
+- The four pair counters in `DiversityReport` use `u128` so pair totals can
+  exceed the target’s index width.
 - `Candidate::replay_policy` and the `ReplayPolicy` struct are replaced by
   `Candidate::proposal_seed: u64`. The former `require_exact_replay` flag was
   never consulted: archive admission always requires an accepted replay on the

@@ -1,3 +1,5 @@
+//! Count exact arithmetic events for a rational expression and overlapping rational intervals.
+
 #![cfg(feature = "dispatch-trace")]
 
 use hyperevolution::{
@@ -5,10 +7,12 @@ use hyperevolution::{
 };
 use hyperreal::Rational;
 
+/// Construct a rational scalar with a nonzero fixture denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Require rational reductions and zero approximation or unknown-fact events in the recorded scope.
 #[test]
 fn exact_gp_and_interval_replay_do_not_request_approximation() {
     let expression = GpRealExpr::Mul(

@@ -2,9 +2,9 @@
 //!
 //! `hyperevolution` owns candidate encodings, populations, fitness reports,
 //! exact comparison policies, archives, and replay evidence for the Hyper
-//! ecosystem. It treats stochastic search as proposal generation: accepted
-//! candidates must replay through exact/certified predicates, residuals, or
-//! domain reports.
+//! ecosystem. A search evaluator supplies a candidate ID, fitness value and
+//! replay status. Selection uses strict comparisons and the domain owner's
+//! replay status. The owner supplies the underlying certificate.
 //!
 //! Search heuristics can propose candidates, but exact ranking and replay
 //! evidence remain first-class data. The README collects the search,
@@ -22,8 +22,8 @@ pub use domain::{
     DomainReplayManifest, DomainReplayReport, DomainReplayTarget, domain_replay_manifest,
 };
 pub use fitness::{
-    FitnessComparison, FitnessDirection, FitnessInterval, FitnessIntervalComparison, FitnessReport,
-    FitnessValue, ParetoRelation,
+    CandidateReportMismatch, FitnessComparison, FitnessDirection, FitnessInterval,
+    FitnessIntervalComparison, FitnessReport, FitnessValue, ParetoRelation,
 };
 pub use gp::{
     GpRealExpr, GpValidationIssue, GpValidationLimits, GpValidationReport, eval_gp_batch,

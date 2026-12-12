@@ -127,7 +127,7 @@ fn value_reals(value: &FitnessValue) -> Vec<&Real> {
 }
 
 /// Retain the incumbent after scan exhaustion or a scan with no eligible move.
-/// Surface a rejected or unsupported initial state as a failed measurement.
+/// Surface refused initial replay, unsupported fitness or unresolved ordering as a failed measurement.
 fn climbed(report: HillClimbReport) -> Checked<HillClimbReport> {
     match report.reason {
         HillClimbStopReason::LocalOptimum | HillClimbStopReason::BudgetExhausted => Ok(report),
@@ -220,18 +220,15 @@ fn climb(kind: &str, dimension: usize, max_steps: usize, distance: i64) -> Climb
 
 /// Minimize the sphere with this scan policy, marking each synthetic fitness report replay-accepted.
 fn run_climb(c: &Climb) -> Checked<HillClimbReport> {
-    climbed(hill_climb_exact(
-        c.start.clone(),
-        &c.policy,
-        MIN,
-        |candidate| {
-            FitnessReport::scalar(
-                candidate.id.clone(),
-                sphere(&candidate.genome.genes, &c.target),
-                ReplayStatus::Accepted,
-            )
-        },
-    ))
+    let report = hill_climb_exact(c.start.clone(), &c.policy, MIN, |candidate| {
+        FitnessReport::scalar(
+            candidate.id.clone(),
+            sphere(&candidate.genome.genes, &c.target),
+            ReplayStatus::Accepted,
+        )
+    })
+    .map_err(|error| error.to_string())?;
+    climbed(report)
 }
 
 // ---------------------------------------------------------- genetic search

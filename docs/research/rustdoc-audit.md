@@ -53540,6 +53540,62 @@ respectively. Formatting, standalone all-target Clippy and all eighteen
 Rustdoc audit-tool tests passed. The inventory still lists 1,080 tracked
 Rust files without an explicit ledger reference.
 
+## Hyperevolution search evidence and genome diversity (2026-12-12)
+
+Reviewed the crate root and complete search implementation in
+`crates/hyperevolution/src/lib.rs` and `crates/hyperevolution/src/search.rs`.
+Followed evaluator identity through `crates/hyperevolution/src/fitness.rs`
+and `crates/hyperevolution/src/oracle.rs`. Reviewed the full executable
+fixtures in `crates/hyperevolution/benches/fitness.rs`,
+`crates/hyperevolution/examples/basic.rs`,
+`crates/hyperevolution/tests/dispatch_trace.rs` and
+`crates/hyperevolution/fuzz/fuzz_targets/evolution_invariants.rs`.
+Rechecked `crates/hyperevolution/tests/fitness.rs` including its generated
+property tests, plus the affected atlas and README consumers.
+
+On `7faeb262d`, deterministic witnesses admitted a report with the wrong
+candidate ID at both the hill-climb and oracle boundaries, included an
+unaccepted initial evaluation in accepted history, and selected one of two
+overlapping improving intervals as the best move. Under P6, P9 and P19,
+replay belongs to the evaluated candidate and an unresolved comparison
+cannot establish neighborhood optimality. Both evaluators now check the
+report ID before consuming it. The initial evaluation remains inspectable
+after rejection. First improvement can continue to a certified move, while
+best improvement rechecks unresolved alternatives against its final choice.
+Regression cases cover both scan strategies, both objective directions,
+an eventual separated winner and refusal after a previously accepted step.
+The domain evaluator owns the truth of the evidence it attaches to an ID.
+
+The diversity scan visits every unordered pair. Its three categories use
+genome arity and scalar structural equality. The original machine-word
+accumulator panicked when recording one further pair after a word-sized
+prefix. The regression exercises that transition for all three categories.
+A separate four-candidate traversal checks the actual partition. The
+`u128` fields can represent the total pair count for a 64-bit slice length.
+The algorithm still visits quadratically many pairs. The release benchmark
+completed its four workloads. No comparative speed claim was measured.
+
+Rechecked archive insertion and dominance, explicit-index tournament
+selection, exact mutation and crossover, tabu memory and positive cooling
+schedule classification. The fuzz target checks all 64 ordered pairs of
+representations against an independent ranking for decided selections.
+The target passed 256 instrumented libFuzzer iterations with seed 1.
+
+Private HTML and hidden/private library JSON built for all features. The
+search module has attached documentation on all 120 authored named items.
+Its 65 derived trait methods and the crate root’s 56 named re-exports
+lack separately attached prose. Private target JSON documented the four
+benchmark items, two quickstart items, two dispatch integration items,
+eight fitness integration items and six items sourced to the fuzz target.
+Expanded native harnesses registered all 29 fitness tests and the dispatch
+test. Native default and all-feature suites passed 39 and 40 tests including
+the doctest. The library, dispatch and fitness suites passed 32 tests on
+WASI Preview 1 with property cases running in process. The workflow now
+runs those suites on the 32-bit target. Native and fuzz Clippy, formatting,
+the runnable quickstart and the audit-tool suites passed. Zizmor’s pedantic
+strict-collection offline scan reported no findings. The scope inventory lists
+1,074 tracked Rust files without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

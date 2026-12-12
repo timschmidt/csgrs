@@ -1,8 +1,11 @@
+//! Mutate the first gene, compare its squared fitness, and archive the accepted child.
+
 use hyperevolution::{
     Archive, Candidate, CandidateId, FitnessComparison, FitnessDirection, FitnessReport, Genome,
     Real, ReplayStatus, mutate_exact_delta,
 };
 
+/// Minimize the square of gene zero with one deterministic additive proposal.
 fn main() {
     let seed = Candidate {
         id: CandidateId::new("seed").expect("non-empty id"),

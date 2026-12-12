@@ -69,6 +69,46 @@ pub struct FitnessReport {
     pub evidence: Vec<String>,
 }
 
+/// An evaluator returned evidence for a candidate other than the one queried.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CandidateReportMismatch {
+    /// Identity supplied to the evaluator.
+    pub expected: CandidateId,
+    /// Identity attached to the returned fitness.
+    pub reported: CandidateId,
+}
+
+impl std::fmt::Display for CandidateReportMismatch {
+    /// Identify both sides of the failed binding.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "expected fitness for {:?}, received fitness for {:?}",
+            self.expected.as_str(),
+            self.reported.as_str()
+        )
+    }
+}
+
+impl std::error::Error for CandidateReportMismatch {}
+
+impl FitnessReport {
+    /// Check the evaluator's subject before consuming its replay status or score.
+    pub(crate) fn check_candidate(
+        &self,
+        expected: &CandidateId,
+    ) -> Result<(), CandidateReportMismatch> {
+        if &self.candidate == expected {
+            Ok(())
+        } else {
+            Err(CandidateReportMismatch {
+                expected: expected.clone(),
+                reported: self.candidate.clone(),
+            })
+        }
+    }
+}
+
 /// Total comparison for scalar and lexicographic reports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FitnessComparison {

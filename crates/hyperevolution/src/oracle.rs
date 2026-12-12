@@ -10,7 +10,7 @@
 //! exact/certified evidence decides promotion. The README lists the benchmark
 //! and exact-computation references.
 
-use crate::{Candidate, FitnessReport, ReplayStatus};
+use crate::{Candidate, CandidateReportMismatch, FitnessReport, ReplayStatus};
 
 /// Stable cache key returned by a black-box evaluator.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -125,10 +125,14 @@ pub struct SurrogateScreenReport {
     pub cache_key: Option<EvaluationCacheKey>,
 }
 
-/// Evaluate a candidate through an oracle.
+/// Call the oracle once and verify that its fitness names the supplied candidate.
+/// A matching ID preserves the returned report, including any surrogate stage.
+/// The oracle owns the evidence behind its replay and cost claims.
 pub fn evaluate_candidate_with_oracle<O: FitnessOracle>(
     oracle: &O,
     candidate: &Candidate,
-) -> BlackBoxEvaluationReport {
-    oracle.evaluate(candidate)
+) -> Result<BlackBoxEvaluationReport, CandidateReportMismatch> {
+    let report = oracle.evaluate(candidate);
+    report.fitness.check_candidate(&candidate.id)?;
+    Ok(report)
 }

@@ -87,8 +87,8 @@ jobs:
           ARGS: ${{ matrix.args }}
           HYPERDRC_REQUIRE_COMPLEX_FIXTURES: "1"
         run: cargo test --locked -p "${CRATE}" ${ARGS}
-      - name: Install Node for WASI range tests
-        if: matrix.crate == 'hyperbrep' || matrix.crate == 'hypersdf'
+      - name: Install Node for WASI tests
+        if: matrix.crate == 'hyperbrep' || matrix.crate == 'hypersdf' || matrix.crate == 'hyperevolution'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.22.3"
@@ -111,6 +111,14 @@ jobs:
           rustup target add wasm32-wasip1
           cargo test --locked -p hypersdf --target wasm32-wasip1 \
             --test torus_enclosure --test adversarial
+      - name: Test exact search evidence and diversity counters on WASI
+        if: matrix.crate == 'hyperevolution'
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ../hyperlattice-interval/conformance/run-wasi-test.mjs
+        run: |
+          rustup target add wasm32-wasip1
+          cargo test --locked -p hyperevolution --target wasm32-wasip1 --all-features \
+            --lib --test fitness --test dispatch_trace -- --test-threads=1
       - name: Check the range benchmarks’ sample schedule
         if: matrix.crate == 'hyperbrep'
         run: cargo test --locked -p perf-atlas --doc sample_indices

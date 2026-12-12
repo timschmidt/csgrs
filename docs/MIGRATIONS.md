@@ -2170,6 +2170,22 @@ simplifier’s size hint. Use `perfect_nth_root(2)` to test for and obtain an
 exact rational square root. The previous name `extract_square_will_succeed`
 remains available as a deprecated forwarding method during the 0.14 release.
 
+## Hyperevolution evaluator binding and uncertain hill-climb moves
+
+In the unreleased 0.3.0 API, use `?` or match on the result of
+`hill_climb_exact` and `evaluate_candidate_with_oracle` before reading the
+report. `CandidateReportMismatch` carries the expected and returned IDs.
+Correct a stale or misrouted evaluation at its producer.
+
+Handle `HillClimbStopReason::UnknownComparison` when consuming a completed
+scan. The last accepted incumbent remains available. A rejected or unknown
+initial evaluation remains available in `final_fitness` with an empty
+`accepted_reports` history.
+
+The four pair counters in `DiversityReport` now use `u128`. Keep accumulated
+counts in that type and use checked conversion at interfaces with a narrower
+range. Population size and indices continue to use `usize`.
+
 ## Hyperevolution hill-climb history (2026-11-29)
 
 Zero `tabu_memory` now retains only the current genome. Earlier versions
