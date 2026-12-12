@@ -27,7 +27,8 @@ pub enum ErrorKind {
         /// Original Part 21 diagnostic with its own byte offset.
         crate::part21::Error,
     ),
-    /// Missing entity definition.
+    /// No definition for the selected ID. A consumed reference reports the owning instance and token offset.
+    /// A direct numeric selection without a source token reports no owning instance and byte zero.
     MissingEntity(
         /// Referenced instance number absent from the input.
         u64,
@@ -88,7 +89,7 @@ pub enum ErrorKind {
 /// A source-addressable STEP error.
 #[derive(Debug)]
 pub struct Error {
-    /// Originating entity, or `None` for HEADER/input errors.
+    /// Source entity when available. Header errors and missing direct numeric selections have no owning instance.
     pub entity: Option<u64>,
     /// Byte offset in the original exchange; zero when no closer site is available.
     pub offset: usize,

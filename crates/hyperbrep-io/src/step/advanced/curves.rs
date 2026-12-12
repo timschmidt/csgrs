@@ -3,12 +3,17 @@ use super::super::decode::{component, parts};
 use super::*;
 use crate::part21::ValueKind;
 
+/// An infinite oriented affine line parameterized by its authored vector magnitude.
 pub(super) struct Line {
+    /// Instance supplying this parameterization.
     pub source: u64,
+    /// Position at source parameter zero in metres.
     pub origin: Point3,
+    /// Metric displacement per unit of source parameter.
     pub velocity: Vector3,
 }
 impl Line {
+    /// Project onto the velocity, then check exact incidence in all three coordinates.
     fn parameter(&self, point: &Point3, site: Site) -> Result<Real, Error> {
         let delta = point - &self.origin;
         let parameter = (delta.dot(&self.velocity) / self.velocity.dot(&self.velocity))
@@ -18,6 +23,7 @@ impl Line {
         }
         Ok(parameter)
     }
+    /// Require a shared line image and a strictly positive velocity ratio, allowing different parameter origins and speeds.
     pub(super) fn same_oriented_image(&self, other: &Self, site: Site) -> Result<(), Error> {
         self.parameter(&other.origin, site)?;
         let scale = (other.velocity.dot(&self.velocity) / self.velocity.dot(&self.velocity))
@@ -29,6 +35,7 @@ impl Line {
         }
         Ok(())
     }
+    /// Recover both directed endpoint parameters on the original infinite line.
     pub(super) fn parameters(
         &self,
         start: &Point3,
@@ -43,7 +50,12 @@ impl Line {
     }
 }
 impl Resolver<'_, '_, '_> {
-    pub(super) fn vector(&mut self, id: u64, dimension: usize) -> Result<Vector3, Error> {
+    /// Combine a normalized 2D or 3D direction with its positive authored magnitude.
+    pub(super) fn vector(
+        &mut self,
+        id: ReferenceToken<'_>,
+        dimension: usize,
+    ) -> Result<Vector3, Error> {
         let mut args = self.simple(id, "VECTOR")?;
         let site = args.site;
         self.text(args.next()?, site)?;
@@ -55,7 +67,12 @@ impl Resolver<'_, '_, '_> {
         }
         Ok(self.vector_direction(direction, dimension)? * magnitude)
     }
-    pub(super) fn vector_direction(&mut self, id: u64, dimension: usize) -> Result<Vector3, Error> {
+    /// Read direction ratios for a 2D or 3D caller, zero-fill the unused axis and normalize.
+    pub(super) fn vector_direction(
+        &mut self,
+        id: ReferenceToken<'_>,
+        dimension: usize,
+    ) -> Result<Vector3, Error> {
         let mut args = self.simple(id, "DIRECTION")?;
         let site = args.site;
         self.text(args.next()?, site)?;
@@ -75,7 +92,8 @@ impl Resolver<'_, '_, '_> {
             .normalize_checked()
             .map_err(|e| site.error(ErrorKind::Numeric(e)))
     }
-    pub(super) fn point2(&mut self, id: u64) -> Result<Point2, Error> {
+    /// Read exactly two Cartesian coordinates in the source chart units.
+    pub(super) fn point2(&mut self, id: ReferenceToken<'_>) -> Result<Point2, Error> {
         let mut args = self.simple(id, "CARTESIAN_POINT")?;
         let site = args.site;
         self.text(args.next()?, site)?;
@@ -95,7 +113,8 @@ impl Resolver<'_, '_, '_> {
         args.finish()?;
         Ok(result)
     }
-    pub(super) fn parametric_context(&mut self, id: u64) -> Result<(), Error> {
+    /// Check a simple or complex parametric context and require dimension two when explicitly supplied.
+    pub(super) fn parametric_context(&mut self, id: ReferenceToken<'_>) -> Result<(), Error> {
         let entity = self.entity(id)?;
         let site = Site::entity(entity);
         let record = entity.components().next().expect("syntax component");
@@ -137,7 +156,8 @@ impl Resolver<'_, '_, '_> {
         self.text(args.next()?, site)?;
         args.finish()
     }
-    pub(super) fn line3(&mut self, id: u64, scale: &Real) -> Result<Line, Error> {
+    /// Decode a spatial LINE, scaling its origin and velocity together to preserve the authored parameter.
+    pub(super) fn line3(&mut self, id: ReferenceToken<'_>, scale: &Real) -> Result<Line, Error> {
         let entity = self.entity(id)?;
         let site = Site::entity(entity);
         let record = entity.components().next().expect("syntax component");
@@ -150,12 +170,13 @@ impl Resolver<'_, '_, '_> {
         let velocity = self.vector(args.reference()?, 3)? * scale;
         args.finish()?;
         Ok(Line {
-            source: id,
+            source: id.id(),
             origin: Point3::new(&point.x * scale, &point.y * scale, &point.z * scale),
             velocity,
         })
     }
 }
+/// Require strict endpoint parameter order matching the declared edge sense.
 pub(super) fn require_sense(
     parameters: &SourceCurveParameters,
     same_sense: bool,
@@ -174,13 +195,15 @@ pub(super) fn require_sense(
 }
 
 impl Builder {
+    /// Resolve a shared directed edge, check every supplied pcurve and retain the source parameter map chosen by the master selector.
     pub(super) fn edge(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        id: u64,
+        target: ReferenceToken<'_>,
         scale: &Real,
     ) -> Result<Edge, Error> {
-        let mut args = resolver.simple(id, "EDGE_CURVE")?;
+        let mut args = resolver.simple(target, "EDGE_CURVE")?;
+        let id = target.id();
         if let Some(edge) = self.by_edge.get(&id) {
             return Ok(edge.clone());
         }
@@ -193,6 +216,7 @@ impl Builder {
         args.finish()?;
         let first = self.vertex(resolver, start, scale)?;
         let second = self.vertex(resolver, end, scale)?;
+        let (start, end) = (start.id(), end.id());
         let entity = resolver.entity(geometry)?;
         let record = entity.components().next().expect("syntax component");
         let geometry_site = Site::entity(entity);
@@ -237,7 +261,7 @@ impl Builder {
         } else {
             (geometry, 0)
         };
-        let spatial_entity = if spatial == geometry {
+        let spatial_entity = if spatial.id() == geometry.id() {
             entity
         } else {
             resolver.entity(spatial)?
@@ -249,9 +273,9 @@ impl Builder {
         let mut source_line = None;
         let (edge, spatial_parameters) =
             if !spatial_entity.is_complex() && spatial_record.name() == "CIRCLE" {
-                self.circular_edge(resolver, spatial, start, end, same_sense, scale)?
+                self.circular_edge(resolver, spatial.id(), start, end, same_sense, scale)?
             } else if spline::is_spline(spatial_entity) {
-                self.spline_edge(resolver, spatial, start, end, same_sense, scale)?
+                self.spline_edge(resolver, spatial.id(), start, end, same_sense, scale)?
             } else {
                 let line = resolver.line3(spatial, scale)?;
                 let parameters = line.parameters(&first.point, &second.point, site)?;
@@ -305,7 +329,7 @@ impl Builder {
         let master = parameters[master_index].curve;
         if count != 0 {
             let mut selected = parameters[master_index].clone();
-            selected.curve = geometry;
+            selected.curve = geometry.id();
             push(&mut parameters, selected).map_err(|kind| site.error(kind))?;
             parameters.rotate_right(1);
         }
@@ -314,7 +338,7 @@ impl Builder {
             &mut self.edges,
             EdgeSource {
                 source: id,
-                geometry,
+                geometry: geometry.id(),
                 master,
                 parameters,
                 key: edge.key.clone(),

@@ -1,11 +1,15 @@
+//! Directed STEP edge-loop assembly and classification of bounds in the support chart.
+
 use super::*;
 use crate::part21::ValueKind;
 
 impl Builder {
+    /// Resolve the support and cone branch, apply chart orientation, and require exactly one material outer bound.
+    /// Attach each remaining bound as a hole and retain the authored face and chart map.
     pub(super) fn face(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        id: u64,
+        id: ReferenceToken<'_>,
         scale: &Real,
     ) -> Result<FaceSource, Error> {
         let mut args = resolver.simple(id, "ADVANCED_FACE")?;
@@ -21,7 +25,7 @@ impl Builder {
             }
             None => None,
         };
-        let surface = self.surface(resolver, surface_id, scale, branch)?;
+        let surface = self.surface(resolver, surface_id.id(), scale, branch)?;
         let forward = forward
             ^ matches!(&surface.support, surfaces::Support::Cone(chart) if chart.reverses_orientation());
         let orientation = if forward {
@@ -34,10 +38,11 @@ impl Builder {
         let mut holes = Vec::new();
         for value in bounds {
             let bound_id = reference(value, site)?;
-            if !insert(&mut bound_ids, bound_id).map_err(|kind| site.error(kind))? {
+            if !insert(&mut bound_ids, bound_id.id()).map_err(|kind| site.error(kind))? {
                 return Err(site.invalid("duplicate face bound"));
             }
             let entity = resolver.entity(bound_id)?;
+            let bound_id = entity.id();
             let bound_site = Site::entity(entity);
             let record = entity.components().next().expect("syntax component");
             if entity.is_complex() || !matches!(record.name(), "FACE_BOUND" | "FACE_OUTER_BOUND") {
@@ -63,7 +68,7 @@ impl Builder {
             if declared_outer && !is_outer {
                 return Err(bound_site.invalid("declared outer bound has inner orientation"));
             }
-            push(&mut self.loops, (bound_id, loop_id, wire.clone()))
+            push(&mut self.loops, (bound_id, loop_id.id(), wire.clone()))
                 .map_err(|kind| site.error(kind))?;
             if is_outer {
                 if outer.replace(wire).is_some() {
@@ -83,16 +88,18 @@ impl Builder {
             .face(&surface.key, orientation, &outer, &holes)
             .map_err(|e| site.error(ErrorKind::Build(e)))?;
         Ok(FaceSource {
-            source: id,
+            source: id.id(),
             key,
             parameters: surface.parameters,
         })
     }
+    /// Charge uses in source order and retain their reference tokens through bound reversal. Check directed
+    /// vertex identity, construct pcurves and correspondences, and return the signed chart winding with its wire.
     fn edge_loop(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
         bound: u64,
-        id: u64,
+        id: ReferenceToken<'_>,
         forward: bool,
         surface: &FaceSurface,
         scale: &Real,
@@ -105,7 +112,7 @@ impl Builder {
         for value in args.list()? {
             resolver.edge_use(site)?;
             let oriented = reference(value, site)?;
-            if !insert(&mut oriented_ids, oriented).map_err(|kind| site.error(kind))? {
+            if !insert(&mut oriented_ids, oriented.id()).map_err(|kind| site.error(kind))? {
                 return Err(site.invalid("edge loop repeats one oriented-edge entity"));
             }
             let mut args = resolver.simple(oriented, "ORIENTED_EDGE")?;
@@ -119,7 +126,7 @@ impl Builder {
             let edge = args.reference()?;
             let sense = args.boolean()?;
             args.finish()?;
-            push(&mut ordered, (oriented, edge, sense == forward))
+            push(&mut ordered, (oriented.id(), edge, sense == forward))
                 .map_err(|kind| site.error(kind))?;
         }
         args.finish()?;
@@ -212,10 +219,10 @@ impl Builder {
                 &mut self.edge_uses,
                 UseSource {
                     bound,
-                    loop_id: id,
+                    loop_id: id.id(),
                     source: EdgeUseSource::OrientedEdge {
                         oriented_edge: oriented,
-                        edge_curve: edge_id,
+                        edge_curve: edge_id.id(),
                         from_vertex: from,
                         to_vertex: to,
                     },
@@ -259,6 +266,7 @@ impl Builder {
     }
 }
 
+/// Lift a native line or circular contour segment into the corresponding exact curve variant.
 fn segment_curve(segment: &Segment2) -> Curve2 {
     match segment {
         Segment2::Line(line) => line.clone().into(),

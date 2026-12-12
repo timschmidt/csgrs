@@ -10,9 +10,11 @@ mod decode;
 mod error;
 mod faceted;
 mod geometry;
+/// Standard header fields, cardinalities and declared DATA schemas.
 mod header;
 mod imported;
 mod representation;
+/// STEP string directives, decoded byte limits and original source positions.
 mod text;
 mod units;
 mod write;
@@ -44,6 +46,7 @@ pub struct StepReadOptions {
     pub header_text_bytes: usize,
 }
 impl Default for StepReadOptions {
+    /// Use default syntax limits and allow four MiB of decoded header and section text.
     fn default() -> Self {
         Self {
             syntax: ReadLimits::default(),
@@ -76,6 +79,8 @@ pub struct ImportLimits {
     pub unit_scale_bits: usize,
 }
 impl Default for ImportLimits {
+    /// Allow one million visits, scalar attempts and expanded knots each, 250,000 edge uses,
+    /// four MiB of text and 65,536 bits per resolved scale component.
     fn default() -> Self {
         Self {
             number: NumberLimits::default(),
@@ -92,7 +97,9 @@ impl Default for ImportLimits {
 /// Original exchange plus a structurally checked, decoded standard header.
 #[derive(Debug)]
 pub struct StepFile<'a> {
+    /// Complete exchange borrowing the input, including unselected and unknown records.
     syntax: Exchange<'a>,
+    /// Decoded standard header checked when this file was read.
     header: Header,
 }
 impl<'a> StepFile<'a> {
@@ -123,6 +130,8 @@ impl<'a> StepFile<'a> {
     /// Unsupported items, missing geometry and inconsistent face/loop senses
     /// fail the whole selected import. No healing, fitting or tolerance merging
     /// occurs. Other file entities remain addressable in [`Self::syntax`].
+    /// Missing dependencies identify the referring record and exact token in that record.
+    /// An absent directly selected representation has no referring record.
     pub fn import_representation(
         &self,
         representation: u64,
@@ -133,7 +142,9 @@ impl<'a> StepFile<'a> {
     }
 
     /// Resolves a 3D context's units and uncertainty metadata without geometry.
+    /// A missing directly selected context has no source location. Missing dependencies
+    /// carry the referring entity and the original reference-token offset.
     pub fn context_units(&self, entity: u64, limits: &ImportLimits) -> Result<ContextUnits, Error> {
-        decode::Resolver::new(self, limits).context_units(entity)
+        decode::Resolver::new(self, limits).context_units(entity.into())
     }
 }

@@ -158,7 +158,7 @@ impl Builder {
     pub(super) fn torus_loop(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        ordered: &[(u64, u64, bool)],
+        ordered: &[(u64, ReferenceToken<'_>, bool)],
         surface: &FaceSurface,
         scale: &Real,
         site: Site,

@@ -4,10 +4,12 @@ use super::*;
 use crate::part21::{Entity, Value, ValueKind};
 use hyperbrep::CurveParameterLocation;
 
+/// Recognize the explicit-knot component for dispatch. Full component and attribute validation follows in spline3.
 pub(super) fn is_spline(entity: Entity<'_, '_>) -> bool {
     component(entity, "B_SPLINE_CURVE_WITH_KNOTS").is_some()
 }
 
+/// Consume a three-valued logical flag and preserve an authored unknown as None.
 fn logical(args: &mut Args<'_, '_>) -> Result<Option<bool>, Error> {
     match args.next()?.kind() {
         ValueKind::Enumeration("T") => Ok(Some(true)),
@@ -20,6 +22,7 @@ fn logical(args: &mut Args<'_, '_>) -> Result<Option<bool>, Error> {
 }
 
 impl Resolver<'_, '_, '_> {
+    /// Charge an exact numeric read, then require an integer lexeme representable as a native count.
     fn spline_integer(&mut self, value: Value<'_, '_>, site: Site) -> Result<usize, Error> {
         // Charge and check the shared exact-number contract before converting
         // a count. Integer overflow cannot drive a vector allocation.
@@ -33,7 +36,14 @@ impl Resolver<'_, '_, '_> {
             .map_err(|_| site.invalid("spline integer is outside usize"))
     }
 
-    pub(super) fn spline3(&mut self, id: u64, scale: &Real) -> Result<Curve3, Error> {
+    /// Build the native spline from scaled 3D controls, exact knots and positive weights (unit weights by default).
+    /// Validate multiplicities against degree and control count before charging expanded knots. A known closure flag
+    /// must agree with both evaluated endpoints. Form and self-intersection hints supply no topology proof.
+    pub(super) fn spline3(
+        &mut self,
+        id: impl Into<EntityTarget>,
+        scale: &Real,
+    ) -> Result<Curve3, Error> {
         let entity = self.entity(id)?;
         let site = Site::entity(entity);
         let knot_record = component(entity, "B_SPLINE_CURVE_WITH_KNOTS")
@@ -197,6 +207,8 @@ impl Resolver<'_, '_, '_> {
     }
 }
 
+/// Require one represented preimage on the finite carrier. A missing point, ambiguous preimage and
+/// a unique parameter that cannot be materialized have distinct diagnostics.
 pub(super) fn unique_parameter(
     location: CurveParameterLocation,
     site: Site,
@@ -215,6 +227,8 @@ pub(super) fn unique_parameter(
 }
 
 impl Builder {
+    /// Locate both vertices on the finite spline, check authored sense, and build the directed trim.
+    /// Return its two original spline parameters in edge order, including descending order after reversal.
     pub(super) fn spline_edge(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,

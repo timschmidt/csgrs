@@ -1,3 +1,5 @@
+//! Source identities and parameter maps retained alongside validated native STEP bodies.
+
 use super::ContextUnits;
 use hyperbrep::{
     EdgeKey, EdgeRef, EdgeUseKey, EdgeUseRef, FaceKey, FaceRef, Model, Point2, Real, SolidKey,
@@ -65,10 +67,14 @@ impl SourceSurfaceParameters {
         self.origin.clone() + self.u.clone() * &point.x + self.v.clone() * &point.y
     }
 }
+/// Associates an authored face with its model key and native-to-source chart.
 #[derive(Debug)]
 pub(super) struct FaceSource {
+    /// STEP face instance in the closed shell.
     pub source: u64,
+    /// Face in the published body model.
     pub key: FaceKey,
+    /// Support identity and affine map from native to source UV.
     pub parameters: SourceSurfaceParameters,
 }
 /// Source description of one directed boundary use.
@@ -107,11 +113,16 @@ pub struct SourceEdgeUse<'a> {
     /// Native face-local use in the imported body.
     pub edge_use: EdgeUseRef<'a>,
 }
+/// Binds one directed occurrence in a source loop to its own native edge-use key.
 #[derive(Debug)]
 pub(super) struct UseSource {
+    /// Face bound selecting this use and its orientation.
     pub(super) bound: u64,
+    /// Polygon or explicit edge loop containing the use.
     pub(super) loop_id: u64,
+    /// Directed source endpoints and segment or oriented-edge identity.
     pub(super) source: EdgeUseSource,
+    /// Face-local edge use in the published body.
     pub(super) key: EdgeUseKey,
 }
 /// Exact affine map from the directed edge fraction `s` in `[0,1]` to a source
@@ -142,25 +153,40 @@ pub struct SourceEdge<'a> {
     /// Native edge, directed from the original start to the original end vertex.
     pub edge: EdgeRef<'a>,
 }
+/// Stored provenance for one explicit edge, shared by every boundary use of that edge.
 #[derive(Debug)]
 pub(super) struct EdgeSource {
+    /// Original EDGE_CURVE identity.
     pub source: u64,
+    /// Instance referenced by the edge_geometry attribute.
     pub geometry: u64,
+    /// Curve selected as the source parameter authority.
     pub master: u64,
+    /// Source parameter intervals for the accepted curve representations.
     pub parameters: Vec<SourceCurveParameters>,
+    /// Model edge directed from the authored start to end vertex.
     pub key: EdgeKey,
 }
 /// One strictly validated body, with source ownership retained outside the kernel.
 #[derive(Debug)]
 pub struct ImportedBody {
+    /// Body instance in the selected representation.
     pub(super) source: u64,
+    /// Decoded body name.
     pub(super) name: String,
+    /// Validated model owning all keys in this report.
     pub(super) model: Model,
+    /// Solid built from the imported closed shell.
     pub(super) solid: SolidKey,
+    /// Source identities and their keys, including coincident faceted point aliases.
     pub(super) vertices: Vec<(VertexSource, VertexKey)>,
+    /// Face provenance in source shell order.
     pub(super) faces: Vec<FaceSource>,
+    /// Bound and loop identities with their model wire.
     pub(super) loops: Vec<(u64, u64, WireKey)>,
+    /// Occurrence-specific provenance for each directed boundary use.
     pub(super) edge_uses: Vec<UseSource>,
+    /// Explicit source edges in first-use order, empty for faceted bodies.
     pub(super) edges: Vec<EdgeSource>,
 }
 impl ImportedBody {
@@ -234,12 +260,19 @@ impl ImportedBody {
 /// source record remains in the input [`StepFile`](super::StepFile) and is listed separately.
 #[derive(Debug)]
 pub struct ImportedRepresentation {
+    /// Selected shape representation instance.
     pub(super) source: u64,
+    /// Decoded representation name.
     pub(super) name: String,
+    /// Resolved units and authored uncertainty metadata.
     pub(super) units: ContextUnits,
+    /// Completed bodies in representation item order.
     pub(super) bodies: Vec<ImportedBody>,
+    /// Sorted unique IDs visited during successful mapping.
     pub(super) interpreted: Vec<u64>,
+    /// IDs outside the interpreted set in original source order.
     pub(super) retained: Vec<u64>,
+    /// Validated standalone placement items in item order.
     pub(super) placements: Vec<u64>,
 }
 impl ImportedRepresentation {

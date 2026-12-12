@@ -1,7 +1,10 @@
+//! Exact STEP unit-chain conversion, resource and diagnostic regression fixtures.
+
 mod support;
 use hyperbrep_io::step::{ErrorKind, ImportLimits, Resource, StepFile, StepReadOptions, UnitKind};
 use hyperreal::Real;
 
+/// Read the fixture and resolve its geometric context #1 under fresh mapping limits.
 fn units(
     source: &str,
     limits: &ImportLimits,
@@ -11,6 +14,7 @@ fn units(
         .context_units(1, limits)
 }
 
+/// Resolve twenty thousand links on a small stack and distinguish a back edge from visit exhaustion.
 #[test]
 fn deep_conversion_graph_uses_bounded_native_stack_and_detects_back_edges() {
     let source = support::unit_chain(20_000, "1.");
@@ -50,6 +54,7 @@ fn deep_conversion_graph_uses_bounded_native_stack_and_detects_back_edges() {
         .unwrap();
 }
 
+/// Exercise the inclusive component-width bound before multiplying conversion factors.
 #[test]
 fn resolved_scale_growth_is_admitted_before_multiplication() {
     let source = support::unit_chain(4, "2.");
@@ -113,6 +118,7 @@ fn resolved_scale_growth_is_admitted_before_multiplication() {
     ));
 }
 
+/// Compare simple and complex measures and reject inconsistent dimensions, units and context structure.
 #[test]
 fn measure_variants_and_invalid_graphs_have_typed_results() {
     let source = support::unit_chain(1, "25.4");
@@ -176,6 +182,7 @@ fn measure_variants_and_invalid_graphs_have_typed_results() {
     ));
 }
 
+/// Verify exact decimal prefixes from yotta through yocto and separate plane-angle and solid-angle units.
 #[test]
 fn si_prefixes_are_exact_and_angle_categories_stay_distinct() {
     let source = support::unit_chain(0, "1.");
@@ -224,4 +231,27 @@ fn si_prefixes_are_exact_and_angle_categories_stay_distinct() {
     let units = units(&source, &ImportLimits::default()).unwrap();
     assert_eq!(units.plane_angle.unwrap().kind, UnitKind::PlaneAngle);
     assert_eq!(units.solid_angle.unwrap().kind, UnitKind::SolidAngle);
+}
+
+/// A missing base unit belongs to the measure that references it, even across
+/// several conversion steps and an earlier unrelated raw use.
+#[test]
+fn missing_base_unit_points_to_the_consumed_measure() {
+    let valid = support::unit_chain(2, "1.");
+    let source = valid
+        .replace("DATA;", "DATA;\n#99000=UNUSED(#99999);")
+        .replace("LENGTH_MEASURE(1.),#3);", "LENGTH_MEASURE(1.),#99999);");
+    let error = units(&source, &ImportLimits::default()).unwrap_err();
+    assert!(matches!(error.kind, ErrorKind::MissingEntity(99999)));
+    assert_eq!(
+        (error.entity, error.offset),
+        (Some(103), source.rfind("#99999").unwrap())
+    );
+    assert_eq!(
+        units(&valid, &ImportLimits::default())
+            .unwrap()
+            .length
+            .scale_to_si,
+        Real::one()
+    );
 }

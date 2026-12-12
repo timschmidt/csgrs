@@ -1,16 +1,21 @@
 use super::{Error, ErrorKind, Resource, decode::Site, error::charge};
 use crate::part21::{Value, ValueKind};
 
-// Ignore physical control octets at every position, including inside directives.
-// Preserve original byte positions without a normalized copy or offset map.
+/// Cursor over the interior of a quoted STEP token. Skip physical control bytes even inside directives and retain original byte positions.
 struct Reader<'a> {
+    /// Byte-indexed characters of the quoted body.
     chars: std::str::CharIndices<'a>,
+    /// Enclosing entity identity for text diagnostics.
     site: Site,
+    /// Original input byte immediately following the opening quote.
     base: usize,
+    /// Byte index in the body of the latest character, or the body length at exhaustion.
     offset: usize,
+    /// Byte length of the quoted body, excluding both delimiters.
     length: usize,
 }
 impl Reader<'_> {
+    /// Return the next non-control character, or move the error position to the closing quote at exhaustion.
     fn next(&mut self) -> Option<char> {
         for (offset, character) in self.chars.by_ref() {
             self.offset = offset;
@@ -21,19 +26,23 @@ impl Reader<'_> {
         self.offset = self.length;
         None
     }
+    /// Locate a string error at the last physical position inspected in the original exchange.
     fn error(&self, kind: ErrorKind) -> Error {
         Error::at(self.site.id, self.base + self.offset, kind)
     }
+    /// Require another non-control character in a directive and diagnose a truncated directive at the closing quote.
     fn required(&mut self) -> Result<char, Error> {
         self.next()
             .ok_or_else(|| self.error(ErrorKind::Invalid("incomplete string directive")))
     }
+    /// Consume one required literal character of a directive or doubled quote.
     fn expect(&mut self, expected: char) -> Result<(), Error> {
         if self.required()? != expected {
             return Err(self.error(ErrorKind::Invalid("invalid string directive")));
         }
         Ok(())
     }
+    /// Decode an ASCII digit or uppercase A through F at the current source position.
     fn hex_digit(&self, character: char) -> Result<u32, Error> {
         match character {
             '0'..='9' => Ok(character as u32 - '0' as u32),
@@ -41,12 +50,15 @@ impl Reader<'_> {
             _ => Err(self.error(ErrorKind::Invalid("invalid hexadecimal character"))),
         }
     }
+    /// Consume one required hexadecimal digit from a directive.
     fn hex(&mut self) -> Result<u32, Error> {
         let character = self.required()?;
         self.hex_digit(character)
     }
 }
 
+/// Decode one quoted token under the shared UTF-8 byte allowance. Accept escaped quotes, Latin-1 and
+/// Unicode scalar groups, ignore print-layout directives and reject malformed or unsupported encodings at their source.
 pub(super) fn decode(
     value: Value<'_, '_>,
     site: Site,
@@ -160,6 +172,7 @@ pub(super) fn decode(
     }
     Ok(output)
 }
+/// Charge the UTF-8 width and reserve space before emitting one decoded character.
 fn append(
     out: &mut String,
     character: char,

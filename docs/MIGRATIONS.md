@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## STEP missing-reference locations (2026-12-12)
+
+When reporting `ErrorKind::MissingEntity(id)`, STEP import now locates the
+reference it actually consumed. Use `Error.entity` for the referring instance
+and `Error.offset` for the byte position of its `#`. A direct numeric query for
+an absent representation or context returns `None` and byte zero. The missing
+target ID is available in the variant in both cases.
+
 ## STEP export checks stored rational widths (2026-12-12)
 
 Faceted and advanced STEP export now apply `WriteLimits::number_bits` to

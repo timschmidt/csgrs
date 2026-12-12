@@ -3,27 +3,49 @@ use super::*;
 use hyperbrep::Surface;
 use hypercurve::CircularArc2;
 
+/// Axial and angular references for constructing continuous UV segments on a cylinder.
 #[derive(Clone)]
 pub(super) struct Cylinder {
+    /// Unit axis for metric heights and circle orientation.
     axis: Vector3,
     /// Exact zero-height circle used by the native point-location query.
     iso: Curve3,
 }
 
+/// Per-family data for constructing face-boundary candidates and converting their parameter units.
 #[derive(Clone)]
 pub(super) enum Support {
+    /// Planar UV uses metric coordinates along the placement axes.
     Plane,
-    Cylinder(Cylinder),
-    Torus(torus::Torus),
-    Cone(hyperbrep::ConicalRevolutionChart),
-    Extrusion(Surface),
+    /// Cylinder with an angular U and an axial V.
+    Cylinder(
+        /// Axis and zero-height circle for this chart.
+        Cylinder,
+    ),
+    /// Ring torus with two angular coordinates.
+    Torus(
+        /// Native major circle, axis and tube radius.
+        torus::Torus,
+    ),
+    /// Selected cone branch with angular and slant coordinates.
+    Cone(
+        /// Native chart of the selected generator branch.
+        hyperbrep::ConicalRevolutionChart,
+    ),
+    /// Spline extrusion with source generator parameter U and extrusion-vector multiplier V.
+    Extrusion(
+        /// Native extrusion used to locate both endpoint parameters.
+        Surface,
+    ),
 }
 
 impl FaceSurface {
+    /// Identify charts that support exact orthogonal projection into the placement frame.
     pub(super) fn is_plane(&self) -> bool {
         matches!(self.support, Support::Plane)
     }
 
+    /// Return which source coordinates require conversion from the context plane-angle unit.
     pub(super) fn angular_coordinates(&self) -> [bool; 2] {
         match self.support {
             Support::Plane | Support::Extrusion(_) => [false, false],
@@ -35,6 +57,8 @@ impl FaceSurface {
 }
 
 impl Builder {
+    /// Reuse a body-local surface or decode its chart and native-to-source parameter map. A conical revolution
+    /// requires a branch witness. Unsupported source surfaces fail before face construction.
     pub(super) fn surface(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
@@ -156,6 +180,8 @@ impl Builder {
 }
 
 impl FaceSurface {
+    /// Project a directed spline into a plane after checking containment. Carry the affine parameter
+    /// correspondence back to the original edge domain, including reversed uses.
     pub(super) fn spline_boundary_curve(
         &self,
         curve: &Curve3,
@@ -208,6 +234,8 @@ impl FaceSurface {
         Ok((materialized.curve().clone(), correspondence))
     }
 
+    /// Construct a chart-space line or circular arc and its map to the spatial edge parameters.
+    /// Continue periodic lifts at shared vertices. Extrusions require uniquely located endpoints on an isoparametric segment.
     pub(super) fn boundary_segment(
         &self,
         edge: &Edge,
@@ -326,6 +354,7 @@ impl FaceSurface {
     }
 }
 
+/// Require the exact dot product of the two unit normals to equal +1 or −1 and return the orientation sign.
 pub(super) fn aligned_normals(a: &Vector3, b: &Vector3, site: Site) -> Result<Real, Error> {
     let sign = a.dot(b);
     if order(site, &sign, &Real::one())? == Ordering::Equal

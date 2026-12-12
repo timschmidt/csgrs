@@ -1,16 +1,26 @@
+//! Cartesian point and direction decoding for unit-aware STEP placement frames.
+
 use super::{Error, ErrorKind, decode::Resolver};
+use crate::part21::ReferenceToken;
 use hyperbrep::{Point3, Real, Surface, Vector3};
 
+/// A checked right-handed placement frame and its native planar surface.
 #[derive(Clone)]
 pub(super) struct Plane {
+    /// Native plane constructed from the origin and in-plane axes.
     pub surface: Surface,
+    /// Placement origin in metres.
     pub origin: Point3,
+    /// Normalized projection of the reference direction.
     pub x: Vector3,
+    /// Normalized cross product of the Z and X axes.
     pub y: Vector3,
 }
 impl Resolver<'_, '_, '_> {
-    pub fn point(&mut self, id: u64) -> Result<Point3, Error> {
-        let mut args = self.simple(id, "CARTESIAN_POINT")?;
+    /// Read exactly three coordinates in source length units. Reuse values by instance ID after charging the lookup.
+    pub fn point(&mut self, target: ReferenceToken<'_>) -> Result<Point3, Error> {
+        let mut args = self.simple(target, "CARTESIAN_POINT")?;
+        let id = target.id();
         if let Some(point) = self.points.get(&id) {
             return Ok(point.clone());
         }
@@ -33,7 +43,8 @@ impl Resolver<'_, '_, '_> {
         self.points.insert(id, point.clone());
         Ok(point)
     }
-    fn direction(&mut self, id: u64) -> Result<Vector3, Error> {
+    /// Normalize three exact direction ratios, propagating arithmetic failure for an unusable direction.
+    fn direction(&mut self, id: ReferenceToken<'_>) -> Result<Vector3, Error> {
         let mut args = self.simple(id, "DIRECTION")?;
         self.text(args.next()?, args.site)?;
         let mut values = args.list()?;
@@ -56,7 +67,9 @@ impl Resolver<'_, '_, '_> {
             .normalize_checked()
             .map_err(|problem| site.error(ErrorKind::Numeric(problem)))
     }
-    pub fn placement(&mut self, id: u64, scale: &Real) -> Result<Plane, Error> {
+    /// Scale the origin into metres, normalize the Z axis and project the reference direction into its normal plane.
+    /// Omitted directions use STEP placement defaults. Parallel supplied directions fail normalization.
+    pub fn placement(&mut self, id: ReferenceToken<'_>, scale: &Real) -> Result<Plane, Error> {
         let mut args = self.simple(id, "AXIS2_PLACEMENT_3D")?;
         let site = args.site;
         self.text(args.next()?, site)?;
@@ -89,7 +102,8 @@ impl Resolver<'_, '_, '_> {
             y,
         })
     }
-    pub fn plane(&mut self, id: u64, scale: &Real) -> Result<Plane, Error> {
+    /// Require a simple PLANE record and construct its referenced placement in model units.
+    pub fn plane(&mut self, id: ReferenceToken<'_>, scale: &Real) -> Result<Plane, Error> {
         let mut args = self.simple(id, "PLANE")?;
         self.text(args.next()?, args.site)?;
         let placement = args.reference()?;

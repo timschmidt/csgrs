@@ -1,8 +1,11 @@
+//! Resolve typed measures, SI conversions and uncertainty metadata in the selected 3D context.
+
 use super::{
     Error, ErrorKind,
-    decode::{Args, Resolver, Site, component, parts, reference},
+    decode::{Args, EntityTarget, Resolver, Site, component, parts, reference},
     error::{insert, push},
 };
+use crate::part21::ReferenceToken;
 use crate::part21::{Value, ValueKind};
 use hyperbrep::Real;
 use std::collections::HashSet;
@@ -18,6 +21,7 @@ pub enum UnitKind {
     SolidAngle,
 }
 impl UnitKind {
+    /// Return the required STEP component for this category, keeping the two angular categories distinct.
     fn marker(self) -> &'static str {
         match self {
             Self::Length => "LENGTH_UNIT",
@@ -68,21 +72,30 @@ pub struct ContextUnits {
     pub uncertainties: Vec<Uncertainty>,
 }
 
+/// A conversion step waiting for the exact scale of the unit named by its measure.
 struct Pending {
+    /// Conversion-based unit whose scale is pending.
     id: u64,
+    /// Required dimension of the referenced unit.
     kind: UnitKind,
+    /// Positive exact multiplier relative to the referenced unit.
     factor: Real,
+    /// Authored conversion-unit name.
     name: String,
+    /// Definition used to locate dimension and scale-limit failures.
     site: Site,
 }
-impl Resolver<'_, '_, '_> {
-    pub(super) fn unit(&mut self, start: u64) -> Result<Unit, Error> {
-        let mut id = start;
+impl<'e> Resolver<'e, '_, '_> {
+    /// Follow conversion references iteratively to an SI unit or completed cache entry, rejecting active-path cycles.
+    /// Unwind in reverse dependency order, checking dimensions and scale growth before each multiplication.
+    pub(super) fn unit(&mut self, start: ReferenceToken<'e>) -> Result<Unit, Error> {
+        let mut target = start;
         let mut path = Vec::<Pending>::new();
         let mut active = HashSet::new();
         let mut resolved;
         loop {
-            let entity = self.entity(id)?;
+            let entity = self.entity(target)?;
+            let id = entity.id();
             let site = Site::entity(entity);
             if let Some(unit) = self.units.get(&id) {
                 resolved = unit.clone();
@@ -174,7 +187,7 @@ impl Resolver<'_, '_, '_> {
                     let name = self.text(args.next()?, site)?;
                     let measure = args.reference()?;
                     args.finish()?;
-                    let (measure_kind, factor, target) = self.measure(measure)?;
+                    let (measure_kind, factor, next) = self.measure(measure)?;
                     if measure_kind != kind {
                         return Err(site.invalid("conversion measure has the wrong dimension"));
                     }
@@ -192,7 +205,7 @@ impl Resolver<'_, '_, '_> {
                         },
                     )
                     .map_err(|kind| site.error(kind))?;
-                    id = target;
+                    target = next;
                 }
                 _ => {
                     return Err(site.error(ErrorKind::Expected(
@@ -218,6 +231,7 @@ impl Resolver<'_, '_, '_> {
         }
         Ok(resolved)
     }
+    /// Bound the larger rational component width, adding operand widths before forming a conversion product.
     fn scale_bits(&self, left: &Real, right: Option<&Real>, site: Site) -> Result<(), Error> {
         let bits = |value: &Real| {
             let value = value
@@ -241,6 +255,7 @@ impl Resolver<'_, '_, '_> {
         }
         Ok(())
     }
+    /// Publish an already resolved scale in the query-local cache after reserving its slot.
     fn cache_unit(&mut self, unit: &Unit, site: Site) -> Result<(), Error> {
         self.units
             .try_reserve(1)
@@ -248,7 +263,8 @@ impl Resolver<'_, '_, '_> {
         self.units.insert(unit.source, unit.clone());
         Ok(())
     }
-    fn dimensions(&mut self, id: u64, kind: UnitKind) -> Result<(), Error> {
+    /// Require seven exact exponents in SI base order, with only the length exponent nonzero for length units.
+    fn dimensions(&mut self, id: ReferenceToken<'_>, kind: UnitKind) -> Result<(), Error> {
         let mut args = self.simple(id, "DIMENSIONAL_EXPONENTS")?;
         for index in 0..7 {
             let exponent = self.scalar(args.next()?, args.site)?;
@@ -265,7 +281,11 @@ impl Resolver<'_, '_, '_> {
         }
         args.finish()
     }
-    fn measure(&mut self, id: u64) -> Result<(UnitKind, Real, u64), Error> {
+    /// Read the typed amount and retain the original target-unit token. Verify any declared measure subtype.
+    fn measure(
+        &mut self,
+        id: ReferenceToken<'_>,
+    ) -> Result<(UnitKind, Real, ReferenceToken<'e>), Error> {
         let entity = self.entity(id)?;
         let site = Site::entity(entity);
         let record = if entity.is_complex() {
@@ -313,6 +333,7 @@ impl Resolver<'_, '_, '_> {
         }
         Ok((kind, amount, target))
     }
+    /// Decode one supported length or angle measure, enforcing positivity when required by the subtype.
     fn measure_value(
         &mut self,
         value: Value<'_, '_>,
@@ -332,7 +353,9 @@ impl Resolver<'_, '_, '_> {
         }
         Ok((kind, amount))
     }
-    pub(super) fn context_units(&mut self, id: u64) -> Result<ContextUnits, Error> {
+    /// Require a 3D context with one length unit and at most one of each angle category.
+    /// Resolve distinct, nonnegative uncertainty records in source order and retain their SI magnitudes as metadata.
+    pub(super) fn context_units(&mut self, id: EntityTarget) -> Result<ContextUnits, Error> {
         let entity = self.entity(id)?;
         let site = Site::entity(entity);
         parts(
@@ -389,7 +412,7 @@ impl Resolver<'_, '_, '_> {
             let mut args = Args::new(record, site);
             for value in args.list()? {
                 let id = reference(value, site)?;
-                if !insert(&mut uncertainty_ids, id).map_err(|kind| site.error(kind))? {
+                if !insert(&mut uncertainty_ids, id.id()).map_err(|kind| site.error(kind))? {
                     return Err(site.invalid("duplicate uncertainty reference"));
                 }
                 let mut uncertainty = self.simple(id, "UNCERTAINTY_MEASURE_WITH_UNIT")?;
@@ -406,7 +429,7 @@ impl Resolver<'_, '_, '_> {
                 push(
                     &mut uncertainties,
                     Uncertainty {
-                        source: id,
+                        source: id.id(),
                         kind,
                         value_in_si: amount * unit.scale_to_si,
                         name,
@@ -421,7 +444,7 @@ impl Resolver<'_, '_, '_> {
             args.finish()?;
         }
         Ok(ContextUnits {
-            source: id,
+            source: entity.id(),
             length,
             plane_angle,
             solid_angle,
@@ -429,16 +452,19 @@ impl Resolver<'_, '_, '_> {
         })
     }
 }
+/// Test strict positivity for the exact rational scales and measure values accepted by this mapping.
 fn positive(value: &Real) -> bool {
     value
         .exact_rational_ref()
         .is_some_and(|value| !value.is_zero() && !value.is_negative())
 }
+/// Admit a zero or positive rational uncertainty magnitude.
 fn nonnegative(value: &Real) -> bool {
     value
         .exact_rational_ref()
         .is_some_and(|value| !value.is_negative())
 }
+/// Map a supported STEP SI prefix to its signed power of ten.
 fn prefix(name: &str) -> Option<i32> {
     Some(match name {
         "YOTTA" => 24,

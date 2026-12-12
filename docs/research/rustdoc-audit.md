@@ -52435,6 +52435,86 @@ Focused Clippy, formatting and both audit inventory suites passed.
 Of the 3,164 tracked Rust paths, 1,166 still lack an exact-path reference
 in this ledger.
 
+## STEP import reference locations and chart provenance (12 December 2026)
+
+In `crates/hyperbrep-io/src/part21/mod.rs` and
+`crates/hyperbrep-io/src/step/decode.rs` a typed lookup formerly searched
+all references for the first occurrence of the missing instance number.
+At `d174278a6` a selected polygon in #104 and a preceding unused record in
+#99100 both named #99999. The error blamed #99100. P5, P6, P19 and P26
+require the evidence for the selected operation to survive lookup. The
+decoder now borrows the consumed syntax node, including through bound
+reversal, and finds the referring instance by byte position in the ordered
+definition spans. Duplicate detection and native topology sharing still use
+numeric source identity.
+
+Reviewed `crates/hyperbrep-io/src/step/mod.rs`,
+`crates/hyperbrep-io/src/step/header.rs`,
+`crates/hyperbrep-io/src/step/text.rs`,
+`crates/hyperbrep-io/src/step/error.rs`,
+`crates/hyperbrep-io/src/step/units.rs` and
+`crates/hyperbrep-io/src/step/representation.rs` through the public read,
+unit query and selected representation entry points. Recorded physical byte
+locations in text directives, cumulative decode allowances, active-path unit
+cycles, conservative rational scale bounds and context-before-item lookups.
+A numeric selection of an absent context or representation has no referring
+entity. A visit refusal still precedes attempted lookup.
+
+Reviewed `crates/hyperbrep-io/src/step/geometry.rs`,
+`crates/hyperbrep-io/src/step/faceted.rs`,
+`crates/hyperbrep-io/src/step/imported.rs`,
+`crates/hyperbrep-io/src/step/advanced/mod.rs` and
+`crates/hyperbrep-io/src/step/advanced/faces.rs` for metric placements,
+source point aliases, explicit vertex identity, shared edges, face-local
+direction, signed chart bounds and native-to-source parameter maps.
+The report retains the authored directed endpoints after bound reversal
+and publishes native body keys only after model validation.
+
+In `crates/hyperbrep-io/src/step/advanced/spline.rs` the explicit knot
+component selects dispatch. Full admission checks degree and multiplicities,
+charges expanded knots before reserving their vector and tests a known
+closure flag against the actual endpoints. A trim needs one representable
+preimage per vertex and keeps the original directed parameters. Reviewed the
+consumers and other carriers in `crates/hyperbrep-io/src/step/advanced/curves.rs`,
+`crates/hyperbrep-io/src/step/advanced/pcurves.rs`,
+`crates/hyperbrep-io/src/step/advanced/surfaces.rs`,
+`crates/hyperbrep-io/src/step/advanced/cone.rs` and
+`crates/hyperbrep-io/src/step/advanced/cone_tests.rs`. Rechecked the circle
+endpoint lifts in `crates/hyperbrep-io/src/step/advanced/circles.rs` and
+ordered loop preparation in `crates/hyperbrep-io/src/step/advanced/torus.rs`.
+A planar line admits an oriented whole-line certificate. Other supplied
+pcurves proceed through native image validation. The cone test checks both
+source parameter signs and both surface images for one source ID.
+
+Reviewed `crates/hyperbrep-io/tests/step_admission.rs` and
+`crates/hyperbrep-io/tests/step_units.rs`. Four permanent public regressions
+cover a raw record and selected polygon naming the same absent ID, repeated
+uses in different attributes, a missing direct selection, exhausted visits,
+reversed oriented-edge order, a missing middle spline control and a missing
+base unit two conversion links deep. Each missing dependency asserts both
+the referring instance and the original byte offset.
+
+All four new tests failed against the parent for the expected wrong source
+locations. With the fix, 80 cases across the final eleven native targets
+passed. The broader native package run passed 139 cases before the last
+two regressions were added. On WASI Preview 1, all 27 cases in the five
+selected targets passed. The small-native-thread-stack unit test ran on the
+native host. The optimized advanced benchmark matched all five baseline
+model digests and all six allocation-count and requested-byte totals.
+
+The warning-denied private HTML build and library JSON inventory covered
+20 source files in the Part 21 interface and STEP import path. Of 629
+named entries, 508 had attached prose, 46 re-exports resolved to documented
+targets and 75 were derived trait members. The integration JSON inventories
+included seven documented entries across the two roots and their unit-chain
+helper. All eleven test functions had source documentation and appeared in
+the executed native harnesses. The cone branch cache test also ran in the
+library harness. Formatting, package Clippy and both audit-inventory test
+suites passed.
+
+Of the 3,164 tracked Rust paths, 1,147 still lack an exact-path reference
+in this ledger. Generated and configuration-specific coverage remains open.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

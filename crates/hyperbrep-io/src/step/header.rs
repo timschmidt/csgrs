@@ -31,6 +31,8 @@ pub struct Header {
     /// Declared schema names, including any version/OID suffix.
     pub schemas: Vec<String>,
 }
+/// Require the three standard records in order and check implementation level and DATA/schema declarations.
+/// Header and named-section strings share a decoded-byte budget. Extra nonstandard header records remain available in the syntax.
 pub(super) fn read(exchange: &Exchange<'_>, limit: usize) -> Result<Header, Error> {
     let site = Site {
         id: None,
@@ -126,6 +128,7 @@ pub(super) fn read(exchange: &Exchange<'_>, limit: usize) -> Result<Header, Erro
         schemas,
     })
 }
+/// Decode a nonempty aggregate of strings in source order under the caller’s shared text limit.
 fn strings(value: Value<'_, '_>, total: &mut usize, limit: usize) -> Result<Vec<String>, Error> {
     let site = Site {
         id: None,

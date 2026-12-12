@@ -292,20 +292,21 @@ impl<'a> Exchange<'a> {
             let ValueKind::Reference(target) = node.kind else {
                 return None;
             };
-            let index = self
-                .entities
-                .partition_point(|e| e.span.start <= node.span.start);
-            let source = index.checked_sub(1).and_then(|i| {
-                let entity = &self.entities[i];
-                (node.span.start < entity.span.end).then_some(entity.id)
-            });
             Some(Reference {
-                source,
+                source: self.entity_id_at(node.span.start),
                 target,
                 span: node.span.clone(),
             })
         })
     }
+    /// Find the DATA instance containing a source byte. HEADER records, DATA section
+    /// arguments and bytes between definitions have no owning instance.
+    pub(crate) fn entity_id_at(&self, offset: usize) -> Option<u64> {
+        let index = self.entities.partition_point(|e| e.span.start <= offset);
+        let entity = self.entities.get(index.checked_sub(1)?)?;
+        (offset < entity.span.end).then_some(entity.id)
+    }
+
     /// References with no definition; syntax success does not hide these issues.
     pub fn unresolved_references(&self) -> impl Iterator<Item = Reference> + '_ {
         self.references()
@@ -337,6 +338,29 @@ pub struct Reference {
     pub span: Range<usize>,
 }
 
+/// A borrowed reference node. Deferring its lookup keeps the target ID and original
+/// byte position together in the immutable syntax arena.
+#[derive(Clone, Copy)]
+pub(crate) struct ReferenceToken<'e>(
+    /// Immutable syntax node checked to contain a reference.
+    &'e Node<'e>,
+);
+
+impl ReferenceToken<'_> {
+    /// Return the instance number spelled by this token, including unresolved targets.
+    pub(crate) fn id(self) -> u64 {
+        let ValueKind::Reference(id) = self.0.kind else {
+            unreachable!("only reference nodes can form a reference token")
+        };
+        id
+    }
+
+    /// Byte position of the token’s leading number sign.
+    pub(crate) fn offset(self) -> usize {
+        self.0.span.start
+    }
+}
+
 /// Borrowed parameter value scoped to its exchange.
 #[derive(Clone, Copy)]
 pub struct Value<'e, 'a> {
@@ -349,6 +373,11 @@ impl<'e, 'a> Value<'e, 'a> {
     /// Parameter category and borrowed literal contents.
     pub fn kind(self) -> ValueKind<'a> {
         self.exchange.nodes[self.index].kind
+    }
+    /// Borrow a reference token for deferred typed resolution when the parameter is a reference.
+    pub(crate) fn reference_token(self) -> Option<ReferenceToken<'e>> {
+        let node = &self.exchange.nodes[self.index];
+        matches!(node.kind, ValueKind::Reference(_)).then_some(ReferenceToken(node))
     }
     /// Complete input span, including all descendants.
     pub fn span(self) -> Range<usize> {

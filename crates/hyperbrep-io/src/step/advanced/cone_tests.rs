@@ -1,5 +1,7 @@
 use super::*;
 
+/// Require opposite source-generator parameters and distinct native surfaces for the two charts of one cone.
+/// Verify both map to the exact generator image and that mutating a returned map leaves the cached chart intact.
 #[test]
 fn shared_source_identity_never_aliases_opposite_native_cone_branches() {
     let text = include_str!("../../../tests/fixtures/cone-unit-line.step");

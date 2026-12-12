@@ -38,6 +38,13 @@ are `CONFIG_CONTROL_DESIGN`, `AUTOMOTIVE_DESIGN` and
 `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF`, optionally followed by a
 whitespace-separated suffix. Recognizing a schema name is not conformance proof.
 
+`ErrorKind::MissingEntity(id)` carries the absent target number. When mapping
+an authored reference, `Error.entity` identifies the record that contained
+the consumed token and `Error.offset` locates its leading `#` in the original
+input. A direct numeric selection of a missing representation or context has
+no referring instance and uses byte zero. The visit allowance is charged
+before lookup, including a lookup that would encounter a missing definition.
+
 ## Implemented mapping
 
 The selected simple `FACETED_BREP_SHAPE_REPRESENTATION` contains one or more

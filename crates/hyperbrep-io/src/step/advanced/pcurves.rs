@@ -2,13 +2,17 @@
 use super::*;
 use hypercurve::CircularArc2;
 
+/// Source chart and parameter evidence retained after admitting a supplied edge representation.
 pub(super) struct CheckedPcurve {
+    /// Original pcurve instance and parameters at the directed edge endpoints.
     pub parameters: SourceCurveParameters,
+    /// Source basis surface used to compare the two sides of a seam.
     surface: u64,
     /// Constant angular coordinate and its axis (0 for U, 1 for V).
     seam: Option<(usize, Real)>,
 }
 
+/// Require two curves on one support at opposite exact zero and full-turn bounds of the same angular coordinate.
 pub(super) fn validate_seam(pcurves: &[Option<CheckedPcurve>; 2], site: Site) -> Result<(), Error> {
     let [Some(first), Some(second)] = pcurves else {
         return Err(site.invalid("seam curve requires two pcurves"));
@@ -33,18 +37,21 @@ pub(super) fn validate_seam(pcurves: &[Option<CheckedPcurve>; 2], site: Site) ->
 }
 
 impl Builder {
+    /// Check a supplied UV line or planar circle against the 3D edge. Planar lines admit a direct oriented-line proof.
+    /// For other admitted pairs validate the parameter correspondence over the edge image before returning its source interval.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn supplied_pcurve(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        id: u64,
+        target: ReferenceToken<'_>,
         edge: &Edge,
         source_line: Option<&curves::Line>,
         same_sense: bool,
         scale: &Real,
         geometry_site: Site,
     ) -> Result<CheckedPcurve, Error> {
-        let mut args = resolver.simple(id, "PCURVE")?;
+        let mut args = resolver.simple(target, "PCURVE")?;
+        let id = target.id();
         let site = args.site;
         resolver.text(args.next()?, site)?;
         let surface_id = args.reference()?;
@@ -64,6 +71,7 @@ impl Builder {
             }
             None => None,
         };
+        let surface_id = surface_id.id();
         let surface = self.surface(resolver, surface_id, scale, branch)?;
         let mut args = resolver.simple(representation, "DEFINITIONAL_REPRESENTATION")?;
         let representation_site = args.site;

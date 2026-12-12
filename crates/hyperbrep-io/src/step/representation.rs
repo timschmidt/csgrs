@@ -1,3 +1,5 @@
+//! Selection, validation and source accounting for one STEP shape representation.
+
 use super::{
     Error, ErrorKind, ImportLimits, StepFile,
     decode::{Args, Resolver, Site, reference},
@@ -6,6 +8,9 @@ use super::{
 };
 use std::collections::HashSet;
 
+/// Resolve the context first, then import distinct items in authored order under one shared allowance.
+/// A selected representation needs at least one supported body. Placements are validated metadata.
+/// Publish sorted interpreted IDs and source-order retained IDs only after every selected item succeeds.
 pub(super) fn import(
     file: &StepFile<'_>,
     id: u64,
@@ -44,14 +49,14 @@ pub(super) fn import(
     let site = args.site;
     let name = resolver.text(args.next()?, site)?;
     let items = args.list()?;
-    let units = resolver.context_units(args.reference()?)?;
+    let units = resolver.context_units(args.reference()?.into())?;
     args.finish()?;
     let mut bodies = Vec::new();
     let mut placements = Vec::new();
     let mut item_ids = HashSet::new();
     for value in items {
         let item_id = reference(value, site)?;
-        if !insert(&mut item_ids, item_id).map_err(|kind| site.error(kind))? {
+        if !insert(&mut item_ids, item_id.id()).map_err(|kind| site.error(kind))? {
             return Err(site.invalid("duplicate representation item"));
         }
         let item = resolver.entity(item_id)?;
@@ -62,16 +67,17 @@ pub(super) fn import(
         }
         match item.components().next().expect("syntax component").name() {
             "FACETED_BREP" if !advanced => {
-                let body = super::faceted::body(&mut resolver, item_id, &units.length.scale_to_si)?;
+                let body =
+                    super::faceted::body(&mut resolver, item_id.id(), &units.length.scale_to_si)?;
                 push(&mut bodies, body).map_err(|kind| site.error(kind))?;
             }
             "MANIFOLD_SOLID_BREP" if advanced => {
-                let body = super::advanced::body(&mut resolver, item_id, &units)?;
+                let body = super::advanced::body(&mut resolver, item_id.id(), &units)?;
                 push(&mut bodies, body).map_err(|kind| site.error(kind))?;
             }
             "AXIS2_PLACEMENT_3D" => {
                 resolver.placement(item_id, &units.length.scale_to_si)?;
-                push(&mut placements, item_id).map_err(|kind| site.error(kind))?;
+                push(&mut placements, item_id.id()).map_err(|kind| site.error(kind))?;
             }
             _ => {
                 return Err(

@@ -4,6 +4,7 @@ use crate::part21::{ValueKind, Values};
 use hyperbrep::{ConicalRevolutionChart, Vector2};
 
 impl Builder {
+    /// Recognize a surface of revolution and certify its line generator and axis as a native cone.
     /// Successful proofs live only for this body import. Source identity, units
     /// and policy are fixed by that import; failures are never cached. The
     /// separate surface cache also keys the selected branch. Parser visit and
@@ -11,10 +12,11 @@ impl Builder {
     pub(super) fn conical_source(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        id: u64,
+        id: impl Into<EntityTarget>,
         scale: &Real,
     ) -> Result<Option<ConicalRevolution>, Error> {
         let entity = resolver.entity(id)?;
+        let id = entity.id();
         let site = Site::entity(entity);
         let record = entity.components().next().expect("syntax component");
         if entity.is_complex() || record.name() != "SURFACE_OF_REVOLUTION" {
@@ -45,6 +47,7 @@ impl Builder {
         Ok(Some(source))
     }
 
+    /// Select the branch at the first non-apex boundary vertex, propagating other location errors.
     /// Only vertex coordinates are read here. Constructing an edge could
     /// recurse through a supplied PCURVE on this same support. Each lookup is
     /// charged to the ordinary resolver limits; edge-use admission is charged
@@ -107,6 +110,7 @@ impl Builder {
         Err(site.error(ErrorKind::Geometry(GeometryError::SingularSurfaceParameter)))
     }
 
+    /// Build or reuse the selected branch chart and convert its angular and slant coordinates back to source parameters.
     pub(super) fn conical_surface(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
@@ -158,6 +162,8 @@ impl Builder {
     }
 }
 
+/// Construct a candidate UV segment, continuing the previous angular lift and using zero slant at an apex.
+/// The native builder checks the image of the entire edge against the retained carrier.
 pub(super) fn boundary_segment(
     chart: &ConicalRevolutionChart,
     edge: &Edge,

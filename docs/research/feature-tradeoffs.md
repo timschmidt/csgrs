@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### STEP missing-reference provenance (12 December 2026)
+
+Retain the borrowed syntax token through typed lookup. After an absent ID
+lookup the decoder finds the token’s owning record by binary search over
+source-ordered entity spans. The previous search could visit unrelated
+references and return the wrong byte position. Deferred loop resolution
+retains one pointer per edge target in its ordering buffer.
+
+Compared with `d174278a6`, the optimized native advanced-import benchmark
+matched all five serialized model digests and all six allocation-call and
+requested-byte totals. Across 100 imports of the box with pcurves, both
+versions requested 82,855,500 bytes in 298,700 allocation calls. The
+alternate-sense refusal matched across 1,000 iterations. These counters
+measure cumulative requests. Peak memory, linked size and isolated timing
+deltas were unmeasured. Revisit if the Part 21 syntax arena or loop ordering
+storage changes.
+
 ### STEP writer rational width admission (12 December 2026)
 
 Retain the borrowed width check before decimal and direction encoding.
