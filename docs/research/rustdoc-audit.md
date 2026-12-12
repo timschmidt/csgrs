@@ -52951,8 +52951,10 @@ The real optional corpus passed the five ordinary external cases, including
 single and shared expressions, and the release 3,360/13,440-triangle union
 stress test. The latter ran under an 8 GiB address-space limit. All sixteen
 ordinary competitive cases passed in release, and the corpus checker resolved
-41 migration test names in five harnesses. This evidence
-does not cover the separate 65-line grid or full-resolution rotated Boolean.
+41 migration test names in five harnesses. A separate release run intersected
+the full 11,894-triangle control and its rotated copy and certified the empty
+result under the same 8 GiB address-space limit. The manual 65-line
+crossing-grid case was outside these checks.
 
 Warning-denied private HTML built for the library and arrangement example.
 Private JSON contained attached prose for all four named items in each of the
