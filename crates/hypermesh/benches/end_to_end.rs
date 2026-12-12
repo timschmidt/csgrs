@@ -2,7 +2,7 @@
 //! hulls and terminal GPU conversion.
 mod common;
 
-use hypermesh::{MeshCertainty, MeshOutcome};
+use common::certified;
 
 use std::hint::black_box;
 use std::time::Duration;
@@ -44,12 +44,6 @@ fn curved_shell(segments: usize, stacks: usize) -> Vec<Point3> {
         points.extend(unique.iter().cloned());
     }
     points
-}
-
-/// Extract a completed geometry result only after checking its measured certainty.
-fn certified<T>(outcome: MeshOutcome<T>) -> T {
-    assert_eq!(outcome.certainty, MeshCertainty::Certified);
-    outcome.value
 }
 
 /// Register construction, native and borrowed Boolean inputs, all-root evaluation,

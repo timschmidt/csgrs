@@ -1,6 +1,7 @@
 //! Measure repeated Boolean evaluations of one competitive mesh pair. The
-//! command accepts a registered fixture, workload, predicate policy and positive
-//! repetition count. Fixture construction and polygon-soup validation precede timing.
+//! command accepts a named fixture or positive shift/depth selector, a workload,
+//! a predicate policy and a positive repetition count. The report preserves the
+//! accepted selector. Fixture construction and polygon-soup validation precede timing.
 
 /// Fixture constructors and exact conversion used by the competitive mesh runners.
 #[path = "../competitive/support.rs"]
@@ -157,7 +158,6 @@ fn main() {
                 .unwrap_or_else(|| panic!("unknown competitive fixture {fixture}")),
         })
     };
-    let name = case.name;
     let inputs = [case.left, case.right];
     let context = MeshContext::new(policy);
     polygon_soup(&context, &[inputs[0].as_ref(), inputs[1].as_ref()])
@@ -188,8 +188,7 @@ fn main() {
         .map(|result| result.triangles.len())
         .collect::<Vec<_>>();
     println!(
-        "fixture={} operation={operation_name} policy={policy_name} certainty={:?} repetitions={repetitions} elapsed_ns={} ns_per_iteration={} vertices={} triangles={triangles:?}",
-        name,
+        "fixture={fixture} operation={operation_name} policy={policy_name} certainty={:?} repetitions={repetitions} elapsed_ns={} ns_per_iteration={} vertices={} triangles={triangles:?}",
         output.certainty,
         elapsed.as_nanos(),
         elapsed.as_nanos() / repetitions as u128,

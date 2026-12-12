@@ -4,8 +4,8 @@ mod yeahright;
 
 use boolmesh::prelude::{Manifold as BoolmeshManifold, OpType as BoolmeshOp, compute_boolean};
 use hypermesh::{
-    BooleanExpression, BooleanMeshBatch, BooleanOp, BooleanProgram, MeshContext, Point3,
-    PredicatePolicy, Real, Triangle, TriangleMesh, boolean, certify_convex_mesh,
+    BooleanExpression, BooleanMeshBatch, BooleanOp, BooleanProgram, MeshContext, MeshOutcome,
+    Point3, PredicatePolicy, Real, Triangle, TriangleMesh, boolean, certify_convex_mesh,
 };
 use hyperreal::Rational;
 use manifold_rust::{
@@ -696,19 +696,25 @@ pub fn prepare_yeahright(case: &MeshPair) -> PreparedInputs {
     }
 }
 
+/// Project the first native result to binary64 for cross-engine measurements.
+/// This adapter returns only the projected comparison mesh.
 pub fn run_hypermesh(inputs: &[TriangleMesh; 2], operation: Operation) -> RawMesh {
     let batch = run_hypermesh_batch(inputs, operation);
-    raw_from_hypermesh_batch(&batch, 0)
+    raw_from_hypermesh_batch(&batch.value, 0)
 }
 
-pub fn run_hypermesh_batch(inputs: &[TriangleMesh; 2], operation: Operation) -> BooleanMeshBatch {
+/// Evaluate one operation on the two prepared native meshes. Preserve the
+/// local receipt so exact-batch workloads can require certified completion.
+pub fn run_hypermesh_batch(
+    inputs: &[TriangleMesh; 2],
+    operation: Operation,
+) -> MeshOutcome<BooleanMeshBatch> {
     boolean(
         &APPROXIMATE_CONTEXT,
         &[inputs[0].as_ref(), inputs[1].as_ref()],
         BooleanProgram::Operation(operation.hypermesh()),
     )
     .unwrap_or_else(|error| panic!("hypermesh {} failed: {error}", operation.name()))
-    .into_value()
 }
 
 /// Materializes the four bounded two-operand results emitted by CGAL's

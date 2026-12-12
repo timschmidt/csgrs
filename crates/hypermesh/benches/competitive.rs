@@ -1,10 +1,17 @@
+//! Criterion comparisons on prepared binary64 fixtures and their native mesh
+//! conversions. Single-operation rows return projected meshes. The shared
+//! arrangement rows retain native batches with four roots (union, intersection
+//! and both differences). Policy names select the predicate policy; Criterion
+//! reports elapsed work and does not emit per-sample certainty receipts.
+
+/// Operand construction, competitor adapters, projected measurements and opt-in fixtures.
 #[path = "../competitive/support.rs"]
 #[allow(dead_code)]
 mod support;
 
 use std::{hint::black_box, time::Duration};
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion};
 use support::{
     APPROXIMATE_CONTEXT, Operation, STRICT_CONTEXT, corpus, large_boolean_case, prepare,
     prepare_yeahright, run_boolmesh, run_hypermesh, run_hypermesh_all, run_hypermesh_batch,
@@ -12,6 +19,10 @@ use support::{
     validate_with_tri_mesh, yeahright_boolean_case, yeahright_control_mesh, yeahright_enabled,
 };
 
+/// Register prepared Boolean workloads, timed mesh imports and diagnostics on
+/// a projected box union. With YeahRight enabled, compare its subdivided hull
+/// against a box, require a certified local receipt for the exact-batch row,
+/// and time import of the separate full-resolution control mesh.
 fn competitive(c: &mut Criterion) {
     let cases = corpus();
     let mut boolean_group = c.benchmark_group("competitive_boolean");
@@ -123,7 +134,10 @@ fn competitive(c: &mut Criterion) {
                 BenchmarkId::new("exact_batch", operation.name()),
                 |benchmark| {
                     benchmark.iter(|| {
-                        run_hypermesh_batch(black_box(&yeahright_inputs.hypermesh), operation)
+                        let batch =
+                            run_hypermesh_batch(black_box(&yeahright_inputs.hypermesh), operation);
+                        assert_eq!(batch.certainty, hypermesh::MeshCertainty::Certified);
+                        batch.value
                     });
                 },
             );
@@ -232,5 +246,14 @@ fn competitive(c: &mut Criterion) {
     topology_group.finish();
 }
 
-criterion_group!(benches, competitive);
-criterion_main!(benches);
+/// Apply Criterion's command-line filters and execute the comparison groups.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    competitive(&mut criterion);
+}
+
+/// Run the groups and write Criterion's configured final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

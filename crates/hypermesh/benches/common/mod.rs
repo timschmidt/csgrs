@@ -1,7 +1,27 @@
 //! Exact mesh and coordinate fixtures shared by the benchmark targets.
 
-use hypermesh::{Point3, Real, Triangle, TriangleMesh};
+use hypermesh::{MeshCertainty, MeshOutcome, Point3, Real, Triangle, TriangleMesh};
 use std::collections::BTreeMap;
+
+/// Extract a completed geometry result only after checking its measured certainty.
+pub fn certified<T>(outcome: MeshOutcome<T>) -> T {
+    assert_eq!(
+        outcome.certainty,
+        MeshCertainty::Certified,
+        "benchmark requires certified geometry"
+    );
+    outcome.value
+}
+
+/// A successful 512-bit terminal classification cannot enter a certified workload.
+#[test]
+#[should_panic(expected = "benchmark requires certified geometry")]
+fn qualified_geometry_is_rejected_before_measurement() {
+    certified(MeshOutcome {
+        value: (),
+        certainty: MeshCertainty::Approximate512Consumed,
+    });
+}
 
 /// Lift an integer exactly.
 pub fn r(value: i32) -> Real {

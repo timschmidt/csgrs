@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check kernel comparison target selection and runner arguments without timing geometry."""
+"""Check benchmark target selection, runner arguments and reported fixture identities."""
 
 import json
 import os
@@ -69,6 +69,24 @@ class KernelSelection(unittest.TestCase):
                             if flag == "--features":
                                 enabled.update(value.replace(",", " ").split())
                         self.assertFalse(required - enabled, f"missing {required - enabled} in {args}")
+
+
+class ArrangementProbe(unittest.TestCase):
+    """Exercise fixture identity through the example's command-line entry point."""
+
+    def test_custom_symbolic_depth_survives_reporting(self):
+        """The generic symbolic generator label loses the requested depth of two."""
+        selector = "deep_symbolic_translated_boxes_2"
+        run = subprocess.run(
+            ["cargo", "run", "--quiet", "--locked", "-p", "hypermesh",
+             "--example", "competitive_arrangement_probe", "--", selector,
+             "intersection", "strict", "1"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        )
+        fields = dict(field.split("=", 1) for field in run.stdout.splitlines()[0].split())
+        self.assertEqual(fields["fixture"], selector)
+        self.assertEqual(fields["certainty"], "Certified")
+        self.assertEqual((fields["vertices"], fields["triangles"]), ("8", "[12]"))
 
 
 if __name__ == "__main__":

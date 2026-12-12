@@ -52883,6 +52883,86 @@ on all 20 named items in the two fixture modules. Both driver regressions, the
 pedantic workflow scan reported no findings. The local file inventory still
 lists 1,112 tracked Rust paths without an exact ledger reference.
 
+## Geometric face uniqueness and competitive benchmark evidence (12 December 2026)
+
+On `be37a7822` an allocator refusal for the first 280-byte B-tree node
+aborted a native process checking one valid triangle. In
+`crates/hypermesh/src/mesh.rs`, canonical unordered triples now enter a
+fallibly reserved identity table after the existing nondegeneracy decision.
+A duplicate at capacity needs no reservation. Both geometric queries preserve
+the native allocation cause through the modeling layer (P6, P20). The plain
+indexed closure query has a separate Boolean-only contract.
+
+Read the face registration and both query paths, their surface and closed-mesh
+consumers in the modeling layer, and the shared one-shot test allocator.
+`crates/hypermesh/src/test_allocation.rs` returns the layout it actually
+refused. The section allocation sweep still examines every refusal and the
+final success. In `tests/storage_failures.rs` the public regression learns the
+face table's first layout on the running ABI, refuses it inside both queries,
+checks the modeling category and allocator source, and retries the same mesh.
+The kernel tests cover initial allocation, later growth, known membership at
+full capacity, empty input, reversed faces with independent indices, and a
+closed tetrahedron. Across both policies the tetrahedron and duplicate
+fixtures retained eight and ten nondegeneracy dispatches for the paired
+queries. The regression in `crates/hypermesh/tests/predicate_policy.rs`
+requires a qualified false decision when equality needs the 512-bit terminal
+and an undecided strict replay after it.
+
+Reviewed all of `crates/hypermesh/benches/dispatch_trace.rs`,
+`crates/hypermesh/benches/competitive.rs` and
+`crates/hypermesh/tests/competitive.rs`. The dispatch benchmark previously
+accepted success without inspecting local certainty, and it discarded its
+segment-intersection check. It now checks the receipts it consumes and asserts
+that the intersection is a noncoplanar segment. The debug run reproduced all
+1,360 lines of ordinary counts, correlations and mesh sizes from the parent.
+The shared benchmark assertion also rejects an injected qualified outcome.
+The competitive exact-batch row now checks its native receipt before
+returning the batch. Projected cross-engine rows still measure binary64
+output. The competitive Criterion entry points preserve the two configuration
+calls from the previous macro expansion.
+
+Three bad comparisons passed the translated-output witness on the parent code:
+a spare source row, two actual vertices matched to one reference, and an
+equality admitted only at the 512-bit terminal. The new tests reproduced
+all three before the witness changed. It now validates both batch shapes,
+proves a bijection with certified comparisons and checks oriented facets
+with their source rows. The four symbolic depths still pass under both
+policies. The coplanar five-root check now verifies the root count before
+zipping expectations. The optional stress-size check used to compare the
+left triangle count to itself. Its independent scale witness exercised the
+published 840, 3,360 and 13,440 triangles against the twelve-triangle box.
+The batch and single-output corpus checks require certified local Boolean
+and face-nondegeneracy receipts wherever they claim exact completion.
+
+The shared support review covers the changed batch adapter and its consumers.
+The remaining generators and conversion functions have separate review scope.
+The arrangement example accepted `deep_symbolic_translated_boxes_2` but printed
+only the family name. It now reports the accepted selector. The driver test
+exercises the actual example, strict intersection and its eight-vertex,
+twelve-triangle result for that unlisted depth.
+
+Native checks passed all 270 all-feature Hypermesh library tests, the predicate,
+reduction and repeated-operation suites, the trace-cache example, and two
+modeling integration cases for extrusion and flat triangulation. All thirteen
+modeling storage tests passed on native and WASI Preview 1. The WASI Hypermesh
+libtest build was blocked by the wait-timeout dev dependency. The WASI test
+executables linked against Cargo's target libraries and ran with Node 24.22.3.
+The real optional corpus passed the five ordinary external cases, including
+single and shared expressions, and the release 3,360/13,440-triangle union
+stress test. The latter ran under an 8 GiB address-space limit. All sixteen
+ordinary competitive cases passed in release, and the corpus checker resolved
+41 migration test names in five harnesses. This evidence
+does not cover the separate 65-line grid or full-resolution rotated Boolean.
+
+Warning-denied private HTML built for the library and arrangement example.
+Private JSON contained attached prose for all four named items in each of the
+two benchmark drivers and eleven in the competitive test source. Libtest cases
+were reviewed in source and exercised separately. The mesh source had 117
+documented items and seventeen derived members without attached prose. The
+allocator test module had eighteen and one respectively. Focused Clippy,
+formatting, driver regressions and audit-tool tests passed. The inventory
+still lists 1,109 tracked Rust paths without an exact ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52940,7 +53020,7 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
-Review face uniqueness storage in geometric manifold validation.
+Continue the semantic review of the shared competitive corpus generators and projection adapters.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

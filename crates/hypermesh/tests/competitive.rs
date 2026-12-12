@@ -1,6 +1,15 @@
+//! Cross-engine measurements and native exact witnesses for two-operand mesh
+//! Booleans. Rational volume identities, translated oriented facets and source
+//! rows exercise different contracts from projected summaries and welded topology.
+
+/// Construct inputs, run the three engines and compute projected diagnostics.
 #[path = "../competitive/support.rs"]
 #[allow(dead_code)]
 mod support;
+
+/// Supply a mathematically zero scalar which needs the 512-bit terminal.
+#[path = "../src/test_uncertainty.rs"]
+mod test_uncertainty;
 
 use std::collections::BTreeMap;
 
@@ -19,6 +28,7 @@ use support::{
     yeahright_boolean_case_with_subdivisions, yeahright_control_mesh, yeahright_full_rotated_case,
 };
 
+/// Four built-in two-operand operators in the order used by the single/batch checks.
 const HYPERMESH_OPERATIONS: [(&str, BooleanOp); 4] = [
     ("union", BooleanOp::Union),
     ("intersection", BooleanOp::Intersection),
@@ -26,6 +36,7 @@ const HYPERMESH_OPERATIONS: [(&str, BooleanOp); 4] = [
     ("symmetric difference", BooleanOp::SymmetricDifference),
 ];
 
+/// Four built-in operations and the operand nodes needed to express right minus left.
 const ALL_BOOLEAN_NODES: [BooleanExpression; 8] = [
     BooleanExpression::Operation(BooleanOp::Union),
     BooleanExpression::Operation(BooleanOp::Intersection),
@@ -36,8 +47,11 @@ const ALL_BOOLEAN_NODES: [BooleanExpression; 8] = [
     BooleanExpression::Not(4),
     BooleanExpression::And([5, 6]),
 ];
+/// Union, intersection, left difference, right difference and symmetric difference.
 const ALL_BOOLEAN_ROOTS: [u32; 5] = [0, 1, 2, 7, 3];
 
+/// Strict runs precede approximate-policy runs so the first result can serve as a
+/// reference.
 fn predicate_contexts() -> [(&'static str, MeshContext); 2] {
     [
         ("STRICT", MeshContext::new(PredicatePolicy::STRICT)),
@@ -48,6 +62,8 @@ fn predicate_contexts() -> [(&'static str, MeshContext); 2] {
     ]
 }
 
+/// Compare directional multiplicities on each indexed edge. Empty boundaries pass; higher
+/// balanced valences are permitted.
 fn boundary_is_balanced(result: &BooleanMeshResult) -> bool {
     let mut edges = BTreeMap::<[u32; 2], [usize; 2]>::new();
     for triangle in &result.triangles {
@@ -67,6 +83,8 @@ fn boundary_is_balanced(result: &BooleanMeshResult) -> bool {
     edges.values().all(|uses| uses[0] == uses[1])
 }
 
+/// Sum oriented origin-tetrahedron determinants, then take the absolute value. The closed
+/// fixture must admit a rational result.
 fn exact_six_volume(batch: &hypermesh::BooleanMeshBatch, output: usize) -> Rational {
     let mut total = Real::zero();
     for triangle in &batch.results[output].triangles {
@@ -82,6 +100,8 @@ fn exact_six_volume(batch: &hypermesh::BooleanMeshBatch, output: usize) -> Ratio
         .expect("exact-rational mesh has an exact-rational volume")
 }
 
+/// Rotate a nondegenerate index triple to start at its least corner while preserving
+/// winding.
 fn canonical_oriented_triangle([a, b, c]: [u32; 3]) -> [u32; 3] {
     if a <= b && a <= c {
         [a, b, c]
@@ -92,6 +112,8 @@ fn canonical_oriented_triangle([a, b, c]: [u32; 3]) -> [u32; 3] {
     }
 }
 
+/// Undo the translation, prove a bijection of vertex arenas and compare each exterior
+/// flag and sorted multiset of oriented facets with its provenance.
 fn assert_translated_batch_equivalent(
     context: &MeshContext,
     actual: &hypermesh::BooleanMeshBatch,
@@ -102,6 +124,9 @@ fn assert_translated_batch_equivalent(
     assert_eq!(actual.results.len(), expected.results.len(), "{label}");
     assert_eq!(actual.vertices.len(), expected.vertices.len(), "{label}");
 
+    actual.validate().expect("invalid actual batch");
+    expected.validate().expect("invalid reference batch");
+    let mut matched = vec![false; expected.vertices.len()];
     let mut vertex_map = Vec::with_capacity(actual.vertices.len());
     for point in actual.vertices.iter() {
         let translated = [
@@ -118,14 +143,27 @@ fn assert_translated_batch_equivalent(
                     .iter()
                     .zip([&candidate.x, &candidate.y, &candidate.z])
                     .all(|(coordinate, candidate)| {
-                        hypermesh::geometry::compare_real(context, coordinate, candidate)
-                            .is_ok_and(|comparison| comparison.value.is_eq())
+                        let comparison =
+                            hypermesh::geometry::compare_real(context, coordinate, candidate)
+                                .expect("undecided vertex comparison");
+                        assert_eq!(
+                            comparison.certainty,
+                            hypermesh::MeshCertainty::Certified,
+                            "{label}: uncertified vertex comparison"
+                        );
+                        comparison.value.is_eq()
                     });
-                equal.then_some(index as u32)
+                equal.then_some(index)
             })
             .collect::<Vec<_>>();
         assert_eq!(matches.len(), 1, "{label} translated vertex identity");
-        vertex_map.push(matches[0]);
+        let reference = matches[0];
+        assert!(
+            !matched[reference],
+            "{label}: reference vertex matched twice"
+        );
+        matched[reference] = true;
+        vertex_map.push(u32::try_from(reference).expect("reference vertex index must fit u32"));
     }
 
     for (output, (actual, expected)) in actual
@@ -161,6 +199,67 @@ fn assert_translated_batch_equivalent(
     }
 }
 
+/// The equivalence witness must reject a dangling provenance row even when
+/// both triangle lists are empty.
+#[test]
+#[should_panic(expected = "invalid actual batch")]
+fn translated_equivalence_rejects_extra_source_rows() {
+    use hypermesh::{BooleanMeshBatch, TriangleSource};
+    let mut bad = BooleanMeshResult::default();
+    bad.sources.push(TriangleSource::default());
+    let actual = BooleanMeshBatch::new(vec![], vec![bad]);
+    let expected = BooleanMeshBatch::new(vec![], vec![BooleanMeshResult::default()]);
+    assert_translated_batch_equivalent(
+        &support::STRICT_CONTEXT,
+        &actual,
+        &std::array::from_fn(|_| Real::zero()),
+        &expected,
+        "extra source",
+    );
+}
+
+/// Matching two actual vertices to the same reference cannot prove a bijection.
+#[test]
+#[should_panic(expected = "reference vertex matched twice")]
+fn translated_equivalence_rejects_reused_reference_vertices() {
+    use hypermesh::{BooleanMeshBatch, Point3};
+    let actual = BooleanMeshBatch::new(vec![Point3::origin(); 2], vec![]);
+    let expected = BooleanMeshBatch::new(
+        vec![
+            Point3::origin(),
+            Point3::new(Real::one(), 0.into(), 0.into()),
+        ],
+        vec![],
+    );
+    assert_translated_batch_equivalent(
+        &support::STRICT_CONTEXT,
+        &actual,
+        &std::array::from_fn(|_| Real::zero()),
+        &expected,
+        "repeated point",
+    );
+}
+
+/// Two coordinates which compare equal only at the 512-bit terminal cannot
+/// establish exact translation equivalence.
+#[test]
+#[should_panic(expected = "uncertified vertex comparison")]
+fn translated_equivalence_rejects_terminal_equality() {
+    use hypermesh::{BooleanMeshBatch, Point3};
+    let zero = test_uncertainty::terminal_zero(Real::zero());
+    let actual = BooleanMeshBatch::new(vec![Point3::new(zero, 0.into(), 0.into())], vec![]);
+    let expected = BooleanMeshBatch::new(vec![Point3::origin()], vec![]);
+    assert_translated_batch_equivalent(
+        &APPROXIMATE_CONTEXT,
+        &actual,
+        &std::array::from_fn(|_| Real::zero()),
+        &expected,
+        "terminal equality",
+    );
+}
+
+/// Compare projected volumes, bounds and surface areas on the three-engine corpus,
+/// including union and difference volume identities.
 #[test]
 fn boolmesh_and_manifold_match_hypermesh_on_shared_boolean_corpus() {
     for case in corpus() {
@@ -210,6 +309,8 @@ fn boolmesh_and_manifold_match_hypermesh_on_shared_boolean_corpus() {
     }
 }
 
+/// Check welded vertex, face and component counts against the independent half-edge
+/// import of each projected output.
 #[test]
 fn hypermesh_boolean_outputs_are_valid_tri_mesh_half_edge_inputs() {
     for case in corpus() {
@@ -243,6 +344,8 @@ fn hypermesh_boolean_outputs_are_valid_tri_mesh_half_edge_inputs() {
     }
 }
 
+/// Check the four operations in CGAL comparison order against fixture volumes and edge
+/// balance. This test executes Hypermesh under each policy.
 #[test]
 fn shared_arrangement_matches_all_four_cgal_boolean_outputs_under_both_policies() {
     for case in corpus() {
@@ -276,6 +379,8 @@ fn shared_arrangement_matches_all_four_cgal_boolean_outputs_under_both_policies(
     }
 }
 
+/// Require certified, identical five-root outputs with per-shell vertex, triangle, volume
+/// and edge-balance expectations.
 #[test]
 fn sparse_multishell_arrangement_scales_componentwise_under_both_policies() {
     for shell_count in support::SPARSE_MULTISHELL_COUNTS {
@@ -322,6 +427,8 @@ fn sparse_multishell_arrangement_scales_componentwise_under_both_policies() {
     }
 }
 
+/// Check every five-root output against the affine count and rational volume formulas for
+/// the transverse cluster fixture.
 #[test]
 fn transverse_self_pwn_clusters_scale_under_both_policies() {
     for cluster_count in support::SELF_PWN_CLUSTER_COUNTS {
@@ -380,17 +487,22 @@ fn transverse_self_pwn_clusters_scale_under_both_policies() {
     }
 }
 
+/// Run the two ordinary crossing grids through certified intersection and compare exact
+/// volumes.
 #[test]
 fn dense_crossing_grid_exhausts_the_public_arrangement_under_both_policies() {
     assert_dense_crossing_grid(&support::DENSE_CROSSING_GRID_LINE_COUNTS[..2]);
 }
 
+/// Extend the same crossing-grid witness to the opt-in largest exact intersection.
 #[test]
 #[ignore = "manual 1,572-triangle / 16,900-crossing exact policy-equality gate"]
 fn dense_crossing_grid_large_policy_outputs_are_exactly_equal() {
     assert_dense_crossing_grid(&support::DENSE_CROSSING_GRID_LINE_COUNTS[2..]);
 }
 
+/// For each selected line count require certified policy agreement, balanced edges and
+/// six times the analytic intersection volume.
 fn assert_dense_crossing_grid(line_counts: &[usize]) {
     for &line_count in line_counts {
         let case = support::dense_crossing_grid_case(line_count);
@@ -420,6 +532,8 @@ fn assert_dense_crossing_grid(line_counts: &[usize]) {
     }
 }
 
+/// Require identical certified five-root batches for opposite diagonals on the same cube;
+/// check triangle counts, balances and projected volumes.
 #[test]
 fn opposite_diagonal_coplanar_overlay_is_exact_under_both_policies() {
     let case = support::dense_coplanar_box_case(4);
@@ -447,6 +561,7 @@ fn opposite_diagonal_coplanar_overlay_is_exact_under_both_policies() {
             strict = Some(outcome.value.clone());
         }
 
+        assert_eq!(outcome.value.results.len(), expected_triangles.len());
         for (output_index, ((output, expected_triangles), expected_volume)) in outcome
             .value
             .results
@@ -476,6 +591,8 @@ fn opposite_diagonal_coplanar_overlay_is_exact_under_both_policies() {
     }
 }
 
+/// Normalize vertices by the rational scale and volumes by its cube. Compare indexed
+/// topology across shifts and batches across policies.
 #[test]
 fn wide_rational_similarity_preserves_every_boolean_under_both_policies() {
     let normalized_six_volumes = [504, 72, 312, 120, 432];
@@ -547,6 +664,8 @@ fn wide_rational_similarity_preserves_every_boolean_under_both_policies() {
     }
 }
 
+/// Undo the z compression and x shear. Check scaled exact volumes and normalized vertex
+/// and face tables across embeddings.
 #[test]
 fn thin_dyadic_affine_embedding_preserves_every_boolean_under_both_policies() {
     let normalized_six_volumes = [504, 72, 312, 120, 432];
@@ -615,6 +734,8 @@ fn thin_dyadic_affine_embedding_preserves_every_boolean_under_both_policies() {
     }
 }
 
+/// Compare the five translated outputs with the rational reference, including vertex
+/// identities, oriented faces and source rows at every registered depth.
 #[test]
 fn deep_symbolic_translation_obeys_policy_at_every_depth() {
     let base = support::exact_mesh_pair(
@@ -688,6 +809,8 @@ fn deep_symbolic_translation_obeys_policy_at_every_depth() {
     }
 }
 
+/// Check certified five-root contact outputs, edge balance and finite nondegenerate
+/// projections with expected regularized volumes.
 #[test]
 fn lower_dimensional_closed_pwn_contacts_are_total_under_both_policies() {
     for case in lower_dimensional_contact_corpus() {
@@ -749,6 +872,8 @@ fn lower_dimensional_closed_pwn_contacts_are_total_under_both_policies() {
     }
 }
 
+/// Check projected components and triangle counts, Boolmesh manifoldness and manifold-
+/// rust volume for each operand.
 #[test]
 fn competitor_input_adapters_preserve_fixture_geometry() {
     for case in corpus() {
@@ -780,6 +905,8 @@ fn competitor_input_adapters_preserve_fixture_geometry() {
     }
 }
 
+/// Check both 3,072-triangle operands for projected closure and nondegeneracy and inspect
+/// each competitor import.
 #[test]
 fn large_boolean_benchmark_inputs_are_closed_and_keep_the_intended_scale() {
     let case = large_boolean_case();
@@ -801,6 +928,8 @@ fn large_boolean_benchmark_inputs_are_closed_and_keep_the_intended_scale() {
     );
 }
 
+/// Require certified native convexity of the subdivided hull and check both projected
+/// operands and all three engine imports.
 #[test]
 #[ignore = "requires the opt-in external benchmark fixture (YEAHRIGHT_BENCH=1)"]
 fn yeahright_benchmark_inputs_reach_every_competitor() {
@@ -843,6 +972,8 @@ fn yeahright_benchmark_inputs_reach_every_competitor() {
     );
 }
 
+/// Check single-root policy agreement, indexed balance and certified nondegeneracy.
+/// Quantized closure is tested separately for the three non-XOR operations.
 #[test]
 #[ignore = "requires the opt-in external benchmark fixture (YEAHRIGHT_BENCH=1)"]
 fn yeahright_exact_hypermesh_outputs_remain_boundaryless_for_every_operation() {
@@ -861,8 +992,9 @@ fn yeahright_exact_hypermesh_outputs_remain_boundaryless_for_every_operation() {
                 ],
                 BooleanProgram::Operation(boolean_op),
             )
-            .unwrap_or_else(|error| panic!("HyperMesh {policy} {operation} failed: {error}"))
-            .into_value();
+            .unwrap_or_else(|error| panic!("HyperMesh {policy} {operation} failed: {error}"));
+            assert_eq!(exact.certainty, hypermesh::MeshCertainty::Certified);
+            let exact = exact.value;
             if policy == "STRICT" {
                 strict_outputs.push(exact.clone());
             } else {
@@ -880,9 +1012,10 @@ fn yeahright_exact_hypermesh_outputs_remain_boundaryless_for_every_operation() {
                 .iter()
                 .filter(|triangle| {
                     let [a, b, c] = triangle.map(|index| exact.vertices[index as usize].clone());
-                    !Plane::points_are_nondegenerate(&context, &a, &b, &c)
-                        .expect("YeahRight output triangle predicate must decide")
-                        .into_value()
+                    let area = Plane::points_are_nondegenerate(&context, &a, &b, &c)
+                        .expect("YeahRight output triangle predicate must decide");
+                    assert_eq!(area.certainty, hypermesh::MeshCertainty::Certified);
+                    !area.value
                 })
                 .count();
             assert_eq!(
@@ -909,6 +1042,8 @@ fn yeahright_exact_hypermesh_outputs_remain_boundaryless_for_every_operation() {
     }
 }
 
+/// Check balanced four-root boundaries and compare their projected area and volume with
+/// the corresponding single calls under both policies.
 #[test]
 #[ignore = "requires the opt-in external benchmark fixture (YEAHRIGHT_BENCH=1)"]
 fn yeahright_single_and_multi_expression_results_remain_consistent() {
@@ -930,17 +1065,18 @@ fn yeahright_single_and_multi_expression_results_remain_consistent() {
                 roots: &roots,
             },
         )
-        .unwrap_or_else(|error| panic!("HyperMesh batch {policy} failed: {error}"))
-        .into_value();
+        .unwrap_or_else(|error| panic!("HyperMesh batch {policy} failed: {error}"));
+        assert_eq!(batch.certainty, hypermesh::MeshCertainty::Certified);
+        let batch = batch.value;
         for (output, (operation, boolean_op)) in HYPERMESH_OPERATIONS.into_iter().enumerate() {
             let single = boolean(&context, &views, BooleanProgram::Operation(boolean_op))
                 .unwrap_or_else(|error| {
                     panic!("HyperMesh single {policy} {operation} failed: {error}")
-                })
-                .into_value();
+                });
+            assert_eq!(single.certainty, hypermesh::MeshCertainty::Certified);
             assert!(boundary_is_balanced(&batch.results[output]));
             let batch_summary = summarize(&raw_from_hypermesh_batch(&batch, output));
-            let single_summary = summarize(&raw_from_hypermesh_batch(&single, 0));
+            let single_summary = summarize(&raw_from_hypermesh_batch(&single.value, 0));
             if boolean_op != BooleanOp::SymmetricDifference {
                 assert!(batch_summary.closed);
             }
@@ -959,6 +1095,8 @@ fn yeahright_single_and_multi_expression_results_remain_consistent() {
     }
 }
 
+/// Import the original control, check its published sizes and projected diagnostics, and
+/// validate it as a closed PWN operand.
 #[test]
 #[ignore = "requires the opt-in external benchmark fixture (YEAHRIGHT_BENCH=1)"]
 fn full_resolution_yeahright_reaches_and_validates_in_hypermesh() {
@@ -977,6 +1115,8 @@ fn full_resolution_yeahright_reaches_and_validates_in_hypermesh() {
         .expect("full-resolution YeahRight must satisfy Hypermesh's closed-PWN input contract");
 }
 
+/// Require certified empty materialization on the full control and its transformed copy
+/// under the terminal-permitting policy.
 #[test]
 #[ignore = "manual 11,894-by-11,894 certified-empty memory-ceiling test"]
 fn full_resolution_yeahright_rotated_intersection_certifies_empty() {
@@ -994,18 +1134,32 @@ fn full_resolution_yeahright_rotated_intersection_certifies_empty() {
     assert!(outcome.value.results[0].triangles.is_empty());
 }
 
+/// Check the advertised scale of both stress inputs without paying the cost
+/// of either stress Boolean. The pinned hull has 210 triangles before subdivision.
+#[test]
+#[ignore = "requires YEAHRIGHT_BENCH=1 and the external benchmark fixture"]
+fn yeahright_hull_subdivisions_match_published_counts() {
+    for (subdivisions, expected) in [(2, 840), (4, 3_360), (8, 13_440)] {
+        let case = yeahright_boolean_case_with_subdivisions(subdivisions);
+        assert_eq!(case.left.triangles.len(), expected);
+        assert_eq!(case.right.triangles.len(), 12);
+    }
+}
+
+/// Check the input sizes and adapter topology, then require the native union
+/// to retain a certified receipt and have no boundary edges at either scale.
 #[test]
 #[ignore = "manual 3,360/13,440-triangle memory-pressure stress"]
 fn larger_yeahright_fixtures_expose_memory_pressure() {
     let cases = YEAHRIGHT_STRESS_SUBDIVISIONS.map(yeahright_boolean_case_with_subdivisions);
     let prepared = cases.iter().map(prepare_yeahright).collect::<Vec<_>>();
 
-    for ((case, inputs), _subdivisions) in cases
+    for ((case, inputs), subdivisions) in cases
         .iter()
         .zip(&prepared)
         .zip(YEAHRIGHT_STRESS_SUBDIVISIONS)
     {
-        let triangle_count = case.left.triangles.len();
+        let triangle_count = 210 * subdivisions * subdivisions;
         assert_eq!(case.left.triangles.len(), triangle_count);
         let summary = summarize(&case.left);
         assert!(summary.closed, "{} is open", case.name);
@@ -1016,14 +1170,16 @@ fn larger_yeahright_fixtures_expose_memory_pressure() {
         assert_eq!(inputs.manifold[0].num_tri(), triangle_count);
 
         let exact = run_hypermesh_batch(&inputs.hypermesh, Operation::Union);
+        assert_eq!(exact.certainty, hypermesh::MeshCertainty::Certified);
         assert!(
-            boolean_mesh_closure_evidence(&exact.results[0]).has_no_boundary(),
+            boolean_mesh_closure_evidence(&exact.value.results[0]).has_no_boundary(),
             "{} exact union has a boundary",
             case.name
         );
     }
 }
 
+/// Map the three cross-engine operations to their fixture expectation and metric columns.
 fn operation_index(operation: Operation) -> usize {
     match operation {
         Operation::Union => 0,
