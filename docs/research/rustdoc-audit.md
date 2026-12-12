@@ -53496,6 +53496,50 @@ harnesses register all six curve-range tests, three pcurve tests and eleven
 procedural-profile tests. The repository inventory still lists 1,083
 tracked Rust files without an explicit ledger reference.
 
+## Native coverage reporter and its source-selection fixtures
+
+Reviewed all of `scripts/coverage-lines/src/main.rs`,
+`scripts/coverage-lines/tests/report.rs` and
+`scripts/coverage-lines/tests/fixture/src/lib.rs`. Traced their use by the
+shared shell reporter and the five crate coverage wrappers. The standalone
+tool measures native execution at mapped physical lines. Ordinary library
+depfiles determine source eligibility. The syntax visitor excludes test
+modules and free functions while keeping lines shared with production code.
+Unknown feature conditions stay eligible. Expression-level conditions,
+separately guarded associated items and macro expansions can still contribute
+counts. The optional minimum applies to the aggregate before display rounding.
+
+On `6f1b11512`, a native library with one mapped source and an extra
+unmapped Rust file failed with an empty denominator. LLVM omitted the
+filename heading in its annotated text. A first-line test following a UTF-8
+BOM also received production credit in the CLI fixture. A module loaded
+through `nested/../part.rs` appeared in the object's coverage export but
+disappeared from the raw report's explicit file selection. These are
+measurement and failure-reporting defects under P6 and P35.
+
+The gate now consumes named LCOV line records from each executable, while
+the annotated CLI input remains available. Ordinary dependency paths and
+mapped paths resolve to the same physical line key. The raw views select
+from the actual mapped filenames. The syntax visitor checks span columns
+against the same BOM-free text that the parser sees.
+
+The standalone suite passed all four CLI tests. The Cargo/LLVM runner
+verified a 1/2 boundary pass, a higher threshold failure, rejection of a
+build failure, the 1/3 aliased-source result and the same counts through a
+symlinked crate root. Its temporary profiles were removed and the unrelated
+profile remained. The Hyperlimit all-feature wrapper passed 405 tests and
+doctests and measured 10,525 hits in 10,592 eligible lines in the final run.
+
+Private HTML and hidden/private JSON built with warnings denied. All 22
+authored reporter items have attached prose, including both visitor methods.
+Two derived trait methods lack separately attached prose. The integration
+JSON documents the target and subprocess helper, and its expanded harness
+registers all four reviewed tests. The fixture's ordinary, production-feature
+and test-plus-feature JSON inventories documented four, six and nine items
+respectively. Formatting, standalone all-target Clippy and all eighteen
+Rustdoc audit-tool tests passed. The inventory still lists 1,080 tracked
+Rust files without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

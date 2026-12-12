@@ -1,4 +1,4 @@
-//! Summarize annotated LLVM lines in one crate's src tree. Exclude test-only
+//! Summarize LLVM line counts in one crate's src tree. Exclude test-only
 //! modules and functions by Rust syntax span. Source without a mapping has no
 //! execution count. This tool does not measure documentation or branch coverage.
 use std::{
@@ -80,6 +80,7 @@ impl TestLines<'_> {
 }
 
 impl<'ast> Visit<'ast> for TestLines<'_> {
+    /// Exclude a test-only module as one span, or search its nested items.
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         if test_only(&item.attrs) {
             self.mark(item.span());
@@ -88,6 +89,7 @@ impl<'ast> Visit<'ast> for TestLines<'_> {
         }
     }
 
+    /// Exclude a test function or search its body for nested definitions.
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         if test_only(&item.attrs) {
             self.mark(item.span());
@@ -110,7 +112,9 @@ impl FileCounts {
     /// Parse a source file once. A syntax or read error invalidates the report.
     fn read(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let text = fs::read_to_string(path)?;
-        let syntax = syn::parse_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        // syn strips a leading BOM before assigning span columns.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let syntax = syn::parse_file(text).map_err(|e| format!("{}: {e}", path.display()))?;
         let source: Vec<_> = text.lines().collect();
         let mut tests = TestLines {
             excluded: vec![false; source.len()],
@@ -129,8 +133,10 @@ impl FileCounts {
 }
 
 /// Read the source-only make targets rustc emits after the dependency rules.
-/// Cargo runs rustc at the workspace root. Union all configurations so a
-/// feature-gated file used by any ordinary library build stays eligible.
+/// Resolve escaped spaces and relative paths against the workspace root.
+/// Canonical names unite ordinary library configurations and LLVM path aliases.
+/// An unresolved dependency keeps its spelling so a matching listing still
+/// reports a source read failure.
 fn library_sources(workspace: &Path, deps: &str) -> BTreeSet<PathBuf> {
     deps.lines()
         .filter_map(|line| {
@@ -138,7 +144,8 @@ fn library_sources(workspace: &Path, deps: &str) -> BTreeSet<PathBuf> {
             if !name.ends_with(".rs") {
                 return None;
             }
-            Some(workspace.join(name.replace("\\ ", " ")))
+            let path = workspace.join(name.replace("\\ ", " "));
+            Some(path.canonicalize().unwrap_or(path))
         })
         .collect()
 }
@@ -157,49 +164,107 @@ fn executed(count: &str) -> Result<bool, Box<dyn std::error::Error>> {
     Err(format!("invalid LLVM execution count: {count}").into())
 }
 
-/// Aggregate populated count columns in llvm-cov show text. Ignore foreign
-/// sections, union repeated measurements and reject stale line numbers.
+/// LLVM's named LCOV records or its human-readable annotated source listing.
+#[derive(Clone, Copy)]
+enum Listing {
+    /// Per-object export with SF source paths and DA line/count pairs.
+    Lcov,
+    /// Absolute file headings followed by line, count and text columns.
+    Annotated,
+}
+
+impl Listing {
+    /// Return a new source section even if it lies outside the eligible crate.
+    fn source(self, line: &str) -> Option<&Path> {
+        match self {
+            Self::Lcov => line.strip_prefix("SF:").map(Path::new),
+            Self::Annotated => line
+                .strip_suffix(':')
+                .map(Path::new)
+                .filter(|p| p.is_absolute()),
+        }
+    }
+
+    /// Extract a mapped line and its hit flag. Blank count columns and
+    /// unrelated record types carry no measurement. Invalid counts fail.
+    fn measurement(
+        self,
+        line: &str,
+    ) -> Result<Option<(usize, bool)>, Box<dyn std::error::Error>> {
+        match self {
+            Self::Lcov => {
+                let Some(record) = line.strip_prefix("DA:") else {
+                    return Ok(None);
+                };
+                let (number, count) =
+                    record.split_once(',').ok_or("missing LCOV line count")?;
+                let count = count
+                    .split_once(',')
+                    .map_or(count, |(count, _checksum)| count);
+                Ok(Some((number.parse()?, count.parse::<u64>()? != 0)))
+            },
+            Self::Annotated => {
+                let mut fields = line.splitn(3, '|');
+                let Some(number) = fields.next().and_then(|n| n.trim().parse().ok()) else {
+                    return Ok(None);
+                };
+                let Some(count) = fields.next().map(str::trim).filter(|n| !n.is_empty())
+                else {
+                    return Ok(None);
+                };
+                if fields.next().is_none() {
+                    return Err(format!("invalid annotated source line: {line}").into());
+                }
+                Ok(Some((number, executed(count)?)))
+            },
+        }
+    }
+}
+
+/// Union hits by physical source path and line. Foreign sections and
+/// test-only lines do not enter the denominator. Stale line numbers fail.
 fn summarize(
     crate_dir: &Path,
     library: &BTreeSet<PathBuf>,
     input: impl BufRead,
+    listing: Listing,
 ) -> Result<BTreeMap<PathBuf, FileCounts>, Box<dyn std::error::Error>> {
     let mut files = BTreeMap::new();
     let mut current: Option<&mut FileCounts> = None;
     for line in input.lines() {
         let line = line?;
-        if let Some(path) = line
-            .strip_suffix(':')
-            .map(Path::new)
-            .filter(|path| path.is_absolute())
-        {
+        if let Some(path) = listing.source(&line) {
             current = None;
-            if let Ok(relative) = path.strip_prefix(crate_dir) {
-                if relative.starts_with("src") && library.contains(path) {
-                    current = Some(match files.entry(relative.to_owned()) {
-                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                        std::collections::btree_map::Entry::Vacant(e) => {
-                            e.insert(FileCounts::read(path)?)
-                        },
-                    });
-                }
+            if !path.starts_with(crate_dir) {
+                continue;
+            }
+            let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+            let Ok(relative) = canonical.strip_prefix(crate_dir) else {
+                continue;
+            };
+            if relative.starts_with("src") && library.contains(&canonical) {
+                current = Some(match files.entry(relative.to_owned()) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert(FileCounts::read(&canonical)?)
+                    },
+                });
             }
             continue;
         }
         let Some(file) = current.as_deref_mut() else {
             continue;
         };
-        let mut fields = line.splitn(3, '|');
-        let Some(number) = fields.next().and_then(|n| n.trim().parse::<usize>().ok()) else {
+        if matches!(listing, Listing::Lcov) && line == "end_of_record" {
+            current = None;
             continue;
-        };
-        let Some(count) = fields.next().map(str::trim).filter(|n| !n.is_empty()) else {
-            continue;
-        };
-        if fields.next().is_none() || number == 0 || number > file.excluded.len() {
-            return Err(format!("invalid annotated source line: {line}").into());
         }
-        let hit = executed(count)?;
+        let Some((number, hit)) = listing.measurement(&line)? else {
+            continue;
+        };
+        if number == 0 || number > file.excluded.len() {
+            return Err(format!("invalid source line: {line}").into());
+        }
         if !file.excluded[number - 1] {
             *file.mapped.entry(number).or_default() |= hit;
         }
@@ -207,22 +272,30 @@ fn summarize(
     Ok(files)
 }
 
-/// Print per-file and total hit counts, then enforce the optional percentage on the
-/// unrounded aggregate. Empty input cannot satisfy any threshold.
+/// Read stdin as annotated text, or as an LLVM export with `--lcov`. The
+/// positional arguments select the crate, workspace, combined rustc depfile
+/// and optional minimum percentage. Print per-file and aggregate counts,
+/// then fail on an empty denominator or a percentage below the minimum
+/// before rounding for display.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
+    let listing = if args.next_if(|arg| arg == "--lcov").is_some() {
+        Listing::Lcov
+    } else {
+        Listing::Annotated
+    };
     let crate_dir = fs::canonicalize(args.next().ok_or("expected crate directory")?)?;
     let workspace = fs::canonicalize(args.next().ok_or("expected Cargo workspace root")?)?;
     let deps = fs::read_to_string(args.next().ok_or("expected rustc library depfile")?)?;
     let library = library_sources(&workspace, &deps);
-    if !library.contains(&crate_dir.join("src/lib.rs")) {
+    if !library.contains(&crate_dir.join("src/lib.rs").canonicalize()?) {
         return Err("ordinary library depfile does not contain this crate root".into());
     }
     let threshold = args.next().map(|arg| arg.parse::<f64>()).transpose()?;
     if args.next().is_some() || threshold.is_some_and(|n| !(0.0..=100.0).contains(&n)) {
         return Err("expected an optional percentage in [0,100]".into());
     }
-    let files = summarize(&crate_dir, &library, io::stdin().lock())?;
+    let files = summarize(&crate_dir, &library, io::stdin().lock(), listing)?;
     println!(
         "{:<52} {:>8} {:>8} {:>8} {:>9}",
         "Source", "Lines", "Hit", "Missed", "Coverage"

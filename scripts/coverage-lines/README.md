@@ -2,7 +2,7 @@
 
 Run `scripts/coverage.sh` from the Hyperlattice, Hyperlimit, Hyperreal,
 Hypersolve or Hypertri crate. Each command selects that crate's features and
-test targets. The shared reporter requires Bash with `mapfile -d`, jq, Cargo
+test targets. The shared reporter requires Bash with `mapfile -d`, jq, realpath, Cargo
 and the host toolchain's `llvm-tools-preview` component.
 
 The raw LLVM table, HTML and annotated text include mapped Rust files under
@@ -18,10 +18,12 @@ functions and excludes lines wholly inside a test definition. It recognizes
 mixed production/test lines and treats other feature and target predicates
 as unknown. Macro-generated code, associated items with separate cfg guards
 and expression-level cfg can contribute counts when LLVM maps them to a
-retained source line. The gate streams a separate listing for each executable. This preserves
-object-local mappings that LLVM can conceal when rendering the combined
-annotated report. It counts a mapped physical line once across configurations
-and credits a hit if any mapping executed it. Rustdoc item
+retained source line. The gate streams LLVM's LCOV export for each executable.
+Each record names its source even when the executable maps just one file.
+Paths from LLVM and the ordinary library depfiles resolve to the same physical
+source, including modules loaded through a relative `#[path]` attribute.
+The gate counts each mapped physical line once across configurations and
+credits a hit if any mapping executed it. Rustdoc item
 coverage, branches and correctness need separate checks.
 
 Empty reports fail. Hypersolve defaults to an 85% minimum and Hypertri to

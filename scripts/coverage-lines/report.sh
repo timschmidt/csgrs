@@ -1,6 +1,7 @@
 # Shared by the crate-local native LLVM coverage commands. Each caller sets
 # crate_dir and then selects the Cargo configurations and optional line threshold.
 : "${crate_dir:?expected the crate directory from the coverage wrapper}"
+crate_dir=$(cd -P -- "$crate_dir" && pwd -P)
 package=${crate_dir##*/}
 if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
     target_dir=$CARGO_TARGET_DIR
@@ -75,7 +76,7 @@ finish_coverage() {
     local text=$report_root/coverage.txt
     local manifest=$report_root/test-objects.txt
     local html=$report_root/html
-    local -a objects profiles sources args
+    local -a objects profiles filters args
     sort -u "$run_dir/objects" > "$manifest"
     mapfile -t objects < "$manifest"
     shopt -s nullglob
@@ -88,18 +89,34 @@ finish_coverage() {
     args=("${objects[0]}" "--instr-profile=$profile")
     local object
     for object in "${objects[@]:1}"; do args+=(--object "$object"); done
-    find "$crate_dir/src" -type f -name '*.rs' -print0 > "$run_dir/sources"
-    mapfile -d '' -t sources < "$run_dir/sources"
-    if (( ! ${#sources[@]} )); then echo "no crate sources to measure" >&2; return 1; fi
+    # LLVM normalizes --sources arguments but can store an unnormalized
+    # #[path] spelling in the mapping. Select by physical location, excluding
+    # the other mapped names verbatim when rendering the raw reports.
+    "$llvm/llvm-cov" export "${args[@]}" --summary-only |
+        jq -j '.data[].files[].filename | ., "\u0000"' > "$run_dir/sources"
+    local source physical pattern has_source=false
+    filters=()
+    while IFS= read -r -d '' source; do
+        if [[ $source = "$crate_dir/"* && $source = *.rs ]]; then
+            physical=$(realpath "$source")
+            if [[ $physical = "$crate_dir/src/"* ]]; then
+                has_source=true
+                continue
+            fi
+        fi
+        pattern=$(printf '%s' "$source" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+        filters+=("--ignore-filename-regex=^$pattern$")
+    done < "$run_dir/sources"
+    if [[ $has_source = false ]]; then echo "no crate sources to measure" >&2; return 1; fi
 
     echo "Instrumented crate source (including mapped tests):"
-    "$llvm/llvm-cov" report "${args[@]}" --sources "${sources[@]}"
+    "$llvm/llvm-cov" report "${args[@]}" "${filters[@]}"
     mkdir -p "$html"
     find "$html" -mindepth 1 -delete
     "$llvm/llvm-cov" show "${args[@]}" --format=html "--output-dir=$html" \
-        --show-instantiations=false --show-line-counts-or-regions --sources "${sources[@]}"
+        --show-instantiations=false --show-line-counts-or-regions "${filters[@]}"
     "$llvm/llvm-cov" show "${args[@]}" --format=text --use-color=false \
-        --show-instantiations=false --show-line-counts-or-regions --sources "${sources[@]}" > "$text"
+        --show-instantiations=false --show-line-counts-or-regions "${filters[@]}" > "$text"
 
     echo "HTML report: $html/index.html"
     echo "Annotated text report: $text"
@@ -107,14 +124,15 @@ finish_coverage() {
     # LLVM can select just one of several object-local mappings of the same
     # function in a combined view. Union separate listings in the gate so
     # object order cannot hide a hit. Stream them to bound temporary storage.
+    local diagnostic empty_object
     for object in "${objects[@]}"; do
-        # llvm-cov omits the heading when exactly one source is requested.
-        if (( ${#sources[@]} == 1 )); then printf '%s:\n' "${sources[0]}"; fi
-        if ! "$llvm/llvm-cov" show "$object" "--instr-profile=$profile" --format=text --use-color=false \
-            --show-instantiations=false --show-line-counts-or-regions --sources "${sources[@]}" 2> "$run_dir/llvm.err"; then
+        if ! "$llvm/llvm-cov" export "$object" "--instr-profile=$profile" --format=lcov \
+            --skip-functions --skip-expansions 2> "$run_dir/llvm.err"; then
             # A cfg-disabled test harness can link zero instrumented functions.
             # It contributes no mappings. Preserve every other LLVM error.
-            if [[ $(< "$run_dir/llvm.err") == "error: failed to load coverage: '$object': no coverage data found" ]]; then
+            diagnostic=$(< "$run_dir/llvm.err")
+            empty_object="error: failed to load coverage: '$object': no coverage data found"
+            if [[ $diagnostic == "$empty_object" || $diagnostic == "$empty_object"$'\nerror: could not load coverage information' ]]; then
                 continue
             fi
             cat "$run_dir/llvm.err" >&2
@@ -123,5 +141,5 @@ finish_coverage() {
         cat "$run_dir/llvm.err" >&2
     done | env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u LLVM_PROFILE_FILE \
         cargo run --quiet --locked --manifest-path "$coverage_tool/Cargo.toml" --target "$host" -- \
-        "$crate_dir" "$workspace_dir" "$run_dir/library-deps" "$@"
+        --lcov "$crate_dir" "$workspace_dir" "$run_dir/library-deps" "$@"
 }

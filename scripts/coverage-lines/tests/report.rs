@@ -7,9 +7,10 @@ use std::{
 };
 
 /// Execute the public CLI against the fixture with source text supplied on stdin.
-fn report(listing: &str, threshold: &str) -> Output {
+fn report(options: &[&str], listing: &str, threshold: &str) -> Output {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
     let mut child = Command::new(env!("CARGO_BIN_EXE_coverage-lines"))
+        .args(options)
         .args([&root, &root, &root.join("dependencies.txt")])
         .arg(threshold)
         .stdin(Stdio::piped())
@@ -46,7 +47,7 @@ fn preserves_production_after_tests_and_counts_shared_lines_once() {
         root.join("src/test_only.rs").display()
     ));
     listing.push_str("/other/crate/src/lib.rs:\n1|1|fn dependency() {}\n");
-    let passed = report(&listing, "75");
+    let passed = report(&[], &listing, "75");
     assert!(passed.status.success(), "{:?}", passed.stderr);
     let text = String::from_utf8(passed.stdout).unwrap();
     assert_eq!(
@@ -57,21 +58,21 @@ fn preserves_production_after_tests_and_counts_shared_lines_once() {
             .collect::<Vec<_>>(),
         ["TOTAL", "4", "3", "1", "75.00%"]
     );
-    assert!(!report(&listing, "75.001").status.success());
+    assert!(!report(&[], &listing, "75.001").status.success());
 }
 
 /// Both no data and invalid thresholds must fail explicitly at the CLI.
 #[test]
 fn empty_reports_and_invalid_thresholds_cannot_pass() {
     for threshold in ["0", "95"] {
-        let result = report("", threshold);
+        let result = report(&[], "", threshold);
         assert!(!result.status.success());
         assert!(String::from_utf8(result.stderr)
             .unwrap()
             .contains("no mapped executable"));
     }
     for threshold in ["NaN", "-1", "100.1", "disabled"] {
-        assert!(!report("", threshold).status.success());
+        assert!(!report(&[], "", threshold).status.success());
     }
 }
 
@@ -80,12 +81,42 @@ fn empty_reports_and_invalid_thresholds_cannot_pass() {
 fn recognizes_display_counts_and_rejects_malformed_measurements() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/src/lib.rs");
     let listing = |count: &str| format!("{}:\n4|{count}|fn before() {{}}\n", root.display());
-    assert!(report(&listing("1.02k"), "100").status.success());
+    assert!(report(&[], &listing("1.02k"), "100").status.success());
     for count in ["unknown", "NaNM", "-1"] {
-        let output = report(&listing(count), "0");
+        let output = report(&[], &listing(count), "0");
         assert!(!output.status.success());
         assert!(String::from_utf8(output.stderr)
             .unwrap()
             .contains("invalid LLVM execution count"));
+    }
+}
+
+/// Two objects name the same production line differently. Credit its later
+/// hit exactly once and keep the missed line, excluding the cfg(test) body.
+#[test]
+fn lcov_unions_physical_lines_across_path_spellings() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
+    let record =
+        |name, counts| format!("SF:{}\n{counts}\nend_of_record\n", root.join(name).display());
+    let listing = record("src/lib.rs", "DA:4,0\nDA:13,1\nDA:17,0")
+        + &record("src/../src/lib.rs", "DA:4,9");
+    let output = report(&["--lcov"], &listing, "50");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        ["TOTAL", "2", "1", "1", "50.00%"]
+    );
+    for invalid in ["DA:4", "DA:4,x", "DA:0,1", "DA:1000,1"] {
+        let input = listing.clone() + &record("src/lib.rs", invalid);
+        assert!(
+            !report(&["--lcov"], &input, "0").status.success(),
+            "{invalid}"
+        );
     }
 }
