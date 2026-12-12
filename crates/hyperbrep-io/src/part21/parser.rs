@@ -1,20 +1,35 @@
+//! Build an exchange and its lookup index after validating the complete supported envelope.
+
 use super::*;
 use error::{check, push};
 use lexer::{Kind, Lexer, Token};
 
+/// Incremental builder for a single document. Its partial exchange stays private until parsing
+/// and duplicate-ID checks succeed.
 struct Parser<'a, 'l> {
+    /// Scanner providing the next physical-file token.
     lexer: Lexer<'a, 'l>,
+    /// One charged token retained for repeated lookahead.
     pending: Option<Token<'a>>,
+    /// Inclusive record, section, entity, value and nesting allowances.
     limits: &'l ReadLimits,
+    /// Flat syntax tables under construction.
     exchange: Exchange<'a>,
+    /// Open containers from the root argument list to the current nested value.
     frames: Vec<Frame>,
 }
+/// State of one open aggregate or typed parameter in the iterative list parser.
 struct Frame {
+    /// Arena position of the owning aggregate or typed node.
     index: usize,
+    /// Number of fully consumed immediate children.
     count: usize,
+    /// True at opening or just after a comma. Only an empty aggregate may close in this state.
     expect_value: bool,
 }
 
+/// Read the header, DATA sections and closing envelope. Sort the sparse ID index, reject
+/// duplicate definitions and return the complete exchange.
 pub(super) fn parse<'a>(source: &'a str, limits: &ReadLimits) -> Result<Exchange<'a>, Error> {
     let mut parser = Parser {
         lexer: Lexer::new(source, limits),
@@ -93,6 +108,7 @@ pub(super) fn parse<'a>(source: &'a str, limits: &ReadLimits) -> Result<Exchange
 }
 
 impl<'a> Parser<'a, '_> {
+    /// Reject an unsupported ANCHOR, REFERENCE or SIGNATURE section at its starting token.
     fn reject_extended_section(&mut self) -> Result<(), Error> {
         if let Kind::Word("ANCHOR" | "REFERENCE" | "SIGNATURE") = self.peek()?.kind {
             return Err(Error::new(
@@ -102,6 +118,7 @@ impl<'a> Parser<'a, '_> {
         }
         Ok(())
     }
+    /// Cache one lexer token so repeated lookahead consumes its allowance only once.
     fn peek(&mut self) -> Result<Token<'a>, Error> {
         if let Some(token) = self.pending {
             return Ok(token);
@@ -110,14 +127,18 @@ impl<'a> Parser<'a, '_> {
         self.pending = Some(token);
         Ok(token)
     }
+    /// Consume the pending or next token and clear the lookahead slot.
     fn take(&mut self) -> Result<Token<'a>, Error> {
         let token = self.peek()?;
         self.pending = None;
         Ok(token)
     }
+    /// Locate a syntax error at the next token. A lexical failure during lookahead takes
+    /// precedence.
     fn syntax(&mut self, message: &'static str) -> Result<Error, Error> {
         Ok(Error::new(self.peek()?.start, ErrorKind::Syntax(message)))
     }
+    /// Consume one token of the required kind or report its actual start as the error position.
     fn expect(&mut self, kind: Kind<'a>) -> Result<Token<'a>, Error> {
         let token = self.take()?;
         if token.kind == kind {
@@ -129,9 +150,11 @@ impl<'a> Parser<'a, '_> {
             ))
         }
     }
+    /// Require the exact keyword spelling at the current position.
     fn word(&mut self, word: &'static str) -> Result<(), Error> {
         self.expect(Kind::Word(word)).map(|_| ())
     }
+    /// Charge one record, then retain its keyword and complete argument list.
     fn record(&mut self) -> Result<(), Error> {
         let token = self.take()?;
         check(
@@ -153,6 +176,8 @@ impl<'a> Parser<'a, '_> {
             token.start,
         )
     }
+    /// Charge one definition, read its nonempty component sequence and retain the source span
+    /// and sparse lookup entry.
     fn entity(&mut self) -> Result<(), Error> {
         let token = self.take()?;
         check(
@@ -198,6 +223,8 @@ impl<'a> Parser<'a, '_> {
             token.start,
         )
     }
+    /// Append one value within the node allowance. Its initial subtree end covers the node
+    /// alone.
     fn node(&mut self, kind: ValueKind<'a>, start: usize, end: usize) -> Result<usize, Error> {
         let index = self.exchange.nodes.len();
         check(Resource::Values, index + 1, self.limits.values, start)?;
@@ -212,6 +239,7 @@ impl<'a> Parser<'a, '_> {
         )?;
         Ok(index)
     }
+    /// Admit another open parameter container and prepare to consume its first child.
     fn frame(&mut self, index: usize, offset: usize) -> Result<(), Error> {
         check(
             Resource::NestingDepth,
@@ -229,6 +257,8 @@ impl<'a> Parser<'a, '_> {
             offset,
         )
     }
+    /// Build one aggregate iteratively, updating each container’s span and exclusive subtree
+    /// end on closing. Typed wrappers require exactly one child.
     fn list(&mut self) -> Result<usize, Error> {
         let open = self.expect(Kind::Open)?;
         let root = self.node(ValueKind::Aggregate, open.start, open.end)?;

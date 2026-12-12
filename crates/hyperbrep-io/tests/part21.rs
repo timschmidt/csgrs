@@ -1,12 +1,17 @@
+//! Syntax preservation, exact scalar conversion, document ownership and parser limits.
+
 use hyperbrep_io::part21::{ErrorKind, NumberLimits, ReadLimits, Resource, ValueKind, parse};
 use hyperreal::Real;
 
+/// Wrap DATA records in one complete exchange with a fixed three-record header.
 fn file(records: &str) -> String {
     format!(
         "ISO-10303-21;HEADER;FILE_DESCRIPTION(('Hyper test'),'2;1');FILE_NAME('','',(),(),'','','');FILE_SCHEMA(('TEST'));ENDSEC;DATA;{records}ENDSEC;END-ISO-10303-21;"
     )
 }
 
+/// Check original token spellings and exact values beyond binary64 integer, overflow and
+/// underflow boundaries.
 #[test]
 fn exact_numbers_retain_spelling_and_never_round_through_float() {
     let source =
@@ -52,6 +57,8 @@ fn exact_numbers_retain_spelling_and_never_round_through_float() {
     assert_ne!(numbers[5].to_real(&limits).unwrap(), Real::zero());
 }
 
+/// Pin digit and signed-exponent allowances at and below the required magnitude, including an
+/// authored zero with an overflowing exponent.
 #[test]
 fn scalar_conversion_has_separate_inclusive_digit_and_exponent_limits() {
     let source = file("#1=A(12.50E-2,0.E99999999999999999999999999999999);");
@@ -119,6 +126,8 @@ fn scalar_conversion_has_separate_inclusive_digit_and_exponent_limits() {
     ));
 }
 
+/// Preserve component order, single-child typed values, empty containers and the exact span of
+/// an unresolved forward reference.
 #[test]
 fn complex_instances_forward_references_and_unknown_records_are_retained() {
     let source = file("#9=UNKNOWN_VENDOR_ENTITY(#2,#404);#2=(A()B(LENGTH_MEASURE(1.0),(),$,*));");
@@ -151,6 +160,8 @@ fn complex_instances_forward_references_and_unknown_records_are_retained() {
     assert_eq!(replay.entity(2).unwrap().components().count(), 2);
 }
 
+/// Check raw string, binary and logical tokens across two writes and enumerate every first hex
+/// digit at each possible padding count.
 #[test]
 fn strings_binary_and_logical_spellings_survive_deterministic_writing() {
     let source = file(
@@ -203,6 +214,8 @@ fn strings_binary_and_logical_spellings_survive_deterministic_writing() {
     }
 }
 
+/// Check the two DATA partitions and distinguish references inside entity definitions from
+/// those in section and header parameters.
 #[test]
 fn sections_and_header_reference_ownership_are_explicit() {
     let source = "ISO-10303-21;HEADER;H(#8);ENDSEC;DATA('first',(#9));#8=A();ENDSEC;DATA;#9=B(#8);ENDSEC;END-ISO-10303-21;";
@@ -230,6 +243,8 @@ fn sections_and_header_reference_ownership_are_explicit() {
     assert_eq!(exchange.unresolved_references().count(), 0);
 }
 
+/// Query records with matching instance IDs in two live documents and require independent names
+/// and arguments.
 #[test]
 fn equal_ids_in_different_exchanges_cannot_cross_index_parameters() {
     let a = file("#1=A(1);");
@@ -242,6 +257,8 @@ fn equal_ids_in_different_exchanges_cannot_cross_index_parameters() {
     assert_eq!((right.name(), right.arguments().count()), ("B", 2));
 }
 
+/// Refuse duplicate numeric identities across spellings and sections, admit the largest u64,
+/// and reject zero or overflowing IDs.
 #[test]
 fn duplicate_ids_and_id_overflow_fail_without_sparse_allocation() {
     for body in ["#1=A();#001=B();", "#1=A();ENDSEC;DATA;#1=B();"] {
@@ -276,6 +293,8 @@ fn duplicate_ids_and_id_overflow_fail_without_sparse_allocation() {
     );
 }
 
+/// Count the fixture tokens and value nodes independently, lower each allowance by one, and
+/// retry at the original boundary.
 #[test]
 fn every_resource_accepts_its_boundary_and_rejects_a_smaller_allowance() {
     // Independently enumerated lexical stream; eight flat value nodes:
@@ -369,6 +388,8 @@ fn every_resource_accepts_its_boundary_and_rejects_a_smaller_allowance() {
     }
 }
 
+/// On a 64 KiB thread stack, check a depth refusal and the complete parse, write, replay and
+/// drop of a 20,000-level aggregate.
 #[test]
 fn deep_parse_write_clone_and_drop_use_no_recursive_tree() {
     std::thread::Builder::new()
@@ -405,6 +426,8 @@ fn deep_parse_write_clone_and_drop_use_no_recursive_tree() {
         .unwrap();
 }
 
+/// Reject incomplete or misplaced tokens, invalid typed arities and envelope markers used as
+/// values.
 #[test]
 fn malformed_delimiters_numbers_and_typed_values_are_rejected() {
     for body in [
@@ -435,6 +458,8 @@ fn malformed_delimiters_numbers_and_typed_values_are_rejected() {
     }
 }
 
+/// Require every strict byte prefix to fail, reject trailing tokens, and charge the input size
+/// before decoding UTF-8.
 #[test]
 fn truncation_trailing_data_and_invalid_utf8_never_publish_partial_syntax() {
     let source = file("#1=(A('π''quote')B((1.,T(#2)),()));#2=C();");
@@ -468,6 +493,7 @@ fn truncation_trailing_data_and_invalid_utf8_never_publish_partial_syntax() {
     ));
 }
 
+/// Keep unsupported extended sections and reference forms distinct from a successful parse.
 #[test]
 fn unsupported_sections_and_references_are_not_silently_discarded() {
     for section in ["ANCHOR", "REFERENCE", "SIGNATURE"] {
@@ -494,4 +520,70 @@ fn unsupported_sections_and_references_are_not_silently_discarded() {
             .kind,
         ErrorKind::Unsupported(_)
     ));
+}
+
+/// Walk a mixed aggregate without descending into a sibling, and retain byte
+/// spans across multibyte text, comments and a typed parameter's delimiters.
+#[test]
+fn source_spans_and_numeric_receipts_survive_nested_traversal() {
+    let source = file("#7=A('π',T /* key */ ( ( +001.20E-1,() ) ),#007);");
+    let exchange = parse(source.as_bytes(), &ReadLimits::default()).unwrap();
+    let entity = exchange.entity(7).unwrap();
+    let mut arguments = entity.components().next().unwrap().arguments();
+    let text = arguments.next().unwrap();
+    assert_eq!(&source[text.span()], "'π'");
+    assert!(text.children().next().is_none());
+    let typed = arguments.next().unwrap();
+    assert_eq!(typed.kind(), ValueKind::Typed("T"));
+    assert_eq!(&source[typed.span()], "T /* key */ ( ( +001.20E-1,() ) )");
+    let mut children = typed.children();
+    let aggregate = children.next().unwrap();
+    assert!(children.next().is_none());
+    assert_eq!(&source[aggregate.span()], "( +001.20E-1,() )");
+    let mut inner = aggregate.children();
+    let literal = inner.next().unwrap();
+    let ValueKind::Real(number) = literal.kind() else {
+        panic!("real token")
+    };
+    assert_eq!(&source[literal.span()], number.lexeme());
+    assert_eq!(
+        number
+            .to_real(&NumberLimits {
+                digits: 5,
+                exponent: 1
+            })
+            .unwrap(),
+        (Real::from(3) / Real::from(25)).unwrap()
+    );
+    assert!(matches!(
+        number
+            .to_real(&NumberLimits {
+                digits: 4,
+                exponent: 1
+            })
+            .unwrap_err()
+            .kind,
+        ErrorKind::Limit {
+            resource: Resource::DecimalDigits,
+            observed: 5,
+            limit: 4
+        }
+    ));
+    let empty = inner.next().unwrap();
+    assert_eq!(&source[empty.span()], "()");
+    assert!(empty.children().next().is_none());
+    assert!(inner.next().is_none());
+    let reference = arguments.next().unwrap();
+    assert_eq!(reference.kind(), ValueKind::Reference(7));
+    assert_eq!(&source[reference.span()], "#007");
+    assert!(arguments.next().is_none());
+    let written = exchange.to_step(source.len() + 64).unwrap();
+    assert!(written.contains("#7=A('π',T((+001.20E-1,())),#007);"));
+    assert_eq!(
+        parse(written.as_bytes(), &ReadLimits::default())
+            .unwrap()
+            .to_step(written.len())
+            .unwrap(),
+        written
+    );
 }

@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### STEP writer rational width admission (12 December 2026)
+
+Retain the borrowed width check before decimal and direction encoding.
+At `5bf219519`, reading canonical parts could perform a reduction before
+testing the allowance and let a 98-bit component through a 97-bit limit.
+Both writers now refuse the original components even after a cached reduction.
+With 98 bits, the generated scale produces the same representation identifier
+and bytes as the integer 3 and reimports with the expected volume and face.
+
+On the optimized native export workload a 2,965-byte box took 69.5 µs per
+iteration over 1,000 iterations and the 63,172-byte, 32-body selection took
+2.00 ms over 30 iterations. Both include full output materialization.
+Relative timing, peak memory and linked-size deltas were unmeasured.
+Reassess the cost if the scalar storage or the writer admission policy changes.
+
 ### Native torus point gradients (11 December 2026)
 
 Retain the Hypersdf quartic derivative. The native point query at `54c5c1ca7`

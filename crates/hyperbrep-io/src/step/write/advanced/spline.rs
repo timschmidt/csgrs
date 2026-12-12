@@ -2,6 +2,9 @@
 use super::*;
 use hyperbrep::Curve3;
 
+/// Convert spatial controls to output units, group consecutive equal NURBS knots, and retain
+/// rational weights. Bézier curves use endpoint knot multiplicities of degree plus one. Finite
+/// decimal and numeric limits apply to the emitted data.
 pub(super) fn curve(out: &mut Output, curve: &Curve3, scale: &Real) -> Result<u64, WriteError> {
     let endpoint_knots;
     let (degree, controls, weights, knots) = if let Some(data) = curve.rational_bezier_geometry() {

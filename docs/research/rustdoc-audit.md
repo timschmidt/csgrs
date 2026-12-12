@@ -52297,6 +52297,68 @@ HyperBRep IO doctests and both inventory test suites passed.
 The repository inventory now includes 3,164 tracked Rust files, with
 1,194 still lacking an explicit reference in this ledger.
 
+## Part 21 traversal and STEP writer numeric admission (12 December 2026)
+
+Reviewed borrowed byte spans, flat subtree boundaries, typed parameters,
+lexeme retention and exact numeric conversion in
+`crates/hyperbrep-io/src/part21/mod.rs`,
+`crates/hyperbrep-io/src/part21/lexer.rs`,
+`crates/hyperbrep-io/src/part21/parser.rs`,
+`crates/hyperbrep-io/src/part21/number.rs` and
+`crates/hyperbrep-io/src/part21/writer.rs`.
+The fixture in `crates/hyperbrep-io/tests/part21.rs` checks source byte
+slices after a multibyte character, a typed aggregate with an empty sibling,
+and the reference spelling `#007`. The authored significand of
+`+001.20E-1` charges five digits and converts to exactly 3/25.
+
+Reviewed the two public exports in `crates/hyperbrep-io/src/step/write/mod.rs`,
+unit and product records in `crates/hyperbrep-io/src/step/write/metadata.rs`,
+physical string escaping and entity reservations in
+`crates/hyperbrep-io/src/step/write/output.rs`, decimal and homogeneous
+direction admission in `crates/hyperbrep-io/src/step/write/number.rs` and
+the knot multiplicities, weights and unit-scaled controls emitted by
+`crates/hyperbrep-io/src/step/write/advanced/spline.rs`.
+The regression in `crates/hyperbrep-io/tests/step_write_limits.rs` exercises
+an internally unreduced intersection coordinate as a unit scale. On
+`5bf219519` faceted export emitted a completed artifact despite a 97-bit
+limit on a 98-bit component. Both writers now report the exact observed
+width. A retry produces the integer-scale artifact and reimports a cube
+of volume 27 with (3,1,1) on its boundary.
+
+Reviewed the advanced scalar and direction encoders, surface dispatch and
+chart maps in `crates/hyperbrep-io/src/step/write/advanced/geometry.rs`
+and their witnesses in
+`crates/hyperbrep-io/src/step/write/advanced/geometry_tests.rs`. The
+projective test distinguishes a shared radical, an oversized directly retained
+component and a ratio without a recognized rational form. The extrusion
+tests check parameter reversal and output units independently of byte replay.
+
+Reviewed the fixture and allocator accounting in
+`crates/hyperbrep-io/benches/part21.rs` and
+`crates/hyperbrep-io/benches/export.rs`. Both optimized targets completed.
+The 10,000-entity syntax workload and 20,000-level nesting workload took
+7.03 ms and 1.06 ms per iteration, respectively, over 20 iterations.
+The zero-byte allowance rejected before any measured allocation.
+See the [writer cost record](feature-tradeoffs.md).
+
+The 41 native library and integration tests passed across Part 21, scalar
+limits, faceted and advanced export, and spline exchange. The four library
+doctests passed. WASI Preview 1 passed seven library tests, 16 integration
+tests and a separate dispatch-trace probe. The probe measured zero lazy
+coordinate reductions during either writer’s width refusal and one on the
+subsequent first canonical read. The 64 KiB thread-stack fixture ran on the
+native host. Both benchmark targets had prose on every crate-local named
+item in private Rustdoc JSON (14 syntax and 16 export entries). Checked the
+17 native test registrations for the two integration fixtures.
+Private library Rustdoc JSON included 277 named entries across the eleven
+reviewed library source modules in the ordinary build. Each authored entry
+had attached prose. The entries without item-specific prose were derived
+`clone`, `eq` and `fmt` methods. Focused Clippy, formatting and both audit
+inventory suites passed.
+
+Of 3,164 tracked Rust paths, 1,178 still lack an exact-path reference in this
+ledger. Whole-repository semantic and configuration coverage remain open.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

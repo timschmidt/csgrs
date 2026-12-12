@@ -37,6 +37,7 @@ pub struct ReadLimits {
     pub sections: usize,
 }
 impl Default for ReadLimits {
+    /// Set independent caps on input, tokens, flat storage and nesting for a single parse.
     fn default() -> Self {
         Self {
             input_bytes: 64 * 1024 * 1024,
@@ -55,17 +56,35 @@ impl Default for ReadLimits {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueKind<'a> {
     /// Arbitrarily long signed integer lexeme.
-    Integer(Number<'a>),
+    Integer(
+        /// Validated integer spelling borrowed from the input.
+        Number<'a>,
+    ),
     /// Decimal/exponent lexeme, with no binary floating-point conversion.
-    Real(Number<'a>),
+    Real(
+        /// Validated decimal spelling with an optional signed exponent.
+        Number<'a>,
+    ),
     /// Entire quoted string token, including apostrophe/control escapes.
-    String(&'a str),
+    String(
+        /// Raw quoted token, before STEP text decoding.
+        &'a str,
+    ),
     /// Entire quoted binary token, including its checked leading-zero padding.
-    Binary(&'a str),
+    Binary(
+        /// Raw quoted padding count and hexadecimal payload.
+        &'a str,
+    ),
     /// Enumeration name, without dots; `.T.`, `.F.` and `.U.` are preserved.
-    Enumeration(&'a str),
+    Enumeration(
+        /// Name between the delimiting dots.
+        &'a str,
+    ),
     /// Nonzero numeric entity identifier. Forward references remain valid syntax.
-    Reference(u64),
+    Reference(
+        /// Target instance number, which may be undefined in this exchange.
+        u64,
+    ),
     /// `$`: unspecified value.
     Omitted,
     /// `*`: derived attribute placeholder.
@@ -73,38 +92,58 @@ pub enum ValueKind<'a> {
     /// A possibly empty aggregate.
     Aggregate,
     /// A named typed parameter containing exactly one child value.
-    Typed(&'a str),
+    Typed(
+        /// Type keyword introducing the single enclosed parameter.
+        &'a str,
+    ),
 }
 
+/// One preorder value with an exclusive subtree end for constant-time sibling traversal.
 #[derive(Clone, Debug)]
 struct Node<'a> {
+    /// Borrowed token contents or the category of a container.
     kind: ValueKind<'a>,
+    /// Half-open input byte range, including the closing delimiter of a complete container.
     span: Range<usize>,
+    /// Index of the next sibling or the first value after the enclosing subtree.
     end: usize,
 }
 
+/// A named component or header record whose argument list lives in the value arena.
 #[derive(Clone, Debug)]
 struct RecordData<'a> {
+    /// Keyword spelling borrowed from the source token.
     name: &'a str,
+    /// Index of the aggregate holding this record’s immediate arguments.
     arguments: usize,
 }
+/// One instance definition in input order, potentially comprising several component records.
 #[derive(Clone, Debug)]
 struct EntityData {
+    /// Nonzero numeric instance identifier shared by its reference tokens.
     id: u64,
+    /// Half-open range of component records in input order.
     components: Range<usize>,
+    /// Whether the component records appeared inside complex-instance parentheses.
     complex: bool,
+    /// Byte range from the ID token through the terminating semicolon.
     span: Range<usize>,
 }
+/// A DATA section with optional arguments and a contiguous range of instances.
 #[derive(Clone, Debug)]
 struct SectionData {
+    /// Root aggregate of the section parameters, when the DATA keyword was followed by a list.
     arguments: Option<usize>,
+    /// Half-open range of entity occurrences in this section.
     entities: Range<usize>,
 }
 
 /// A simple record scoped to the exchange that owns its parameters.
 #[derive(Clone, Copy)]
 pub struct Record<'e, 'a> {
+    /// Borrowed owner that gives the stored index its meaning.
     exchange: &'e Exchange<'a>,
+    /// Position in the owning exchange’s record table.
     index: usize,
 }
 impl<'e, 'a> Record<'e, 'a> {
@@ -122,7 +161,9 @@ impl<'e, 'a> Record<'e, 'a> {
 /// An entity instance scoped to its exchange; it cannot index another document.
 #[derive(Clone, Copy)]
 pub struct Entity<'e, 'a> {
+    /// Borrowed owner that gives the stored index its meaning.
     exchange: &'e Exchange<'a>,
+    /// Position in the owning exchange’s entity table.
     index: usize,
 }
 impl<'e, 'a> Entity<'e, 'a> {
@@ -153,7 +194,9 @@ impl<'e, 'a> Entity<'e, 'a> {
 /// DATA section scoped to the exchange that owns its instances.
 #[derive(Clone, Copy)]
 pub struct DataSection<'e, 'a> {
+    /// Borrowed owner that gives the stored index its meaning.
     exchange: &'e Exchange<'a>,
+    /// Position in the owning exchange’s DATA section table.
     index: usize,
 }
 impl<'e, 'a> DataSection<'e, 'a> {
@@ -178,12 +221,20 @@ impl<'e, 'a> DataSection<'e, 'a> {
 /// Parsed syntax with immutable, flat storage; dropping deep input is iterative.
 #[derive(Clone, Debug)]
 pub struct Exchange<'a> {
+    /// Complete UTF-8 input backing the borrowed tokens and byte spans.
     source: &'a str,
+    /// Preorder parameter arena shared by headers, DATA parameters and entity records.
     nodes: Vec<Node<'a>>,
+    /// Header and entity component records in input order.
     records: Vec<RecordData<'a>>,
+    /// Range of records between HEADER and its ENDSEC.
     header: Range<usize>,
+    /// Instance definitions grouped by section and ordered by source position.
     entities: Vec<EntityData>,
+    /// The DATA sections in declaration order.
     sections: Vec<SectionData>,
+    /// Sorted pairs of numeric ID and entity position. Published only after checking
+    /// uniqueness.
     index: Vec<(u64, usize)>,
 }
 
@@ -265,6 +316,8 @@ impl<'a> Exchange<'a> {
     pub fn to_step(&self, output_bytes: usize) -> Result<String, Error> {
         writer::write(self, output_bytes)
     }
+    /// Start at the next preorder node and stop at the parent’s exclusive subtree end. A leaf
+    /// gives an empty range.
     fn children(&self, index: usize) -> Values<'_, 'a> {
         Values {
             exchange: self,
@@ -287,7 +340,9 @@ pub struct Reference {
 /// Borrowed parameter value scoped to its exchange.
 #[derive(Clone, Copy)]
 pub struct Value<'e, 'a> {
+    /// Borrowed owner that gives the stored index its meaning.
     exchange: &'e Exchange<'a>,
+    /// Position in the owning exchange’s preorder parameter arena.
     index: usize,
 }
 impl<'e, 'a> Value<'e, 'a> {
@@ -308,11 +363,16 @@ impl<'e, 'a> Value<'e, 'a> {
 /// Immediate children in source order, skipping nested subtrees without recursion.
 #[derive(Clone)]
 pub struct Values<'e, 'a> {
+    /// Owner of the preorder nodes visited by this iterator.
     exchange: &'e Exchange<'a>,
+    /// Remaining sibling indices and intervening descendants. Each step skips the returned
+    /// subtree.
     range: Range<usize>,
 }
 impl<'e, 'a> Iterator for Values<'e, 'a> {
+    /// An exchange-scoped view of one immediate child.
     type Item = Value<'e, 'a>;
+    /// Return the next sibling and advance directly past all its descendants.
     fn next(&mut self) -> Option<Self::Item> {
         if self.range.is_empty() {
             return None;

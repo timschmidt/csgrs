@@ -1,3 +1,5 @@
+//! Faceted export costs including report materialization, topology counts and deterministic text.
+
 use hyperbrep::{OperationContext, Point2, Point3, Real, WorkBudget, builder};
 use hyperbrep_io::step::{StepBody, StepWriteOptions, WriteErrorKind, write_faceted};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -5,10 +7,15 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Forward requests to the system allocator while measuring request counts and sizes.
 struct CountingAllocator;
+/// Whether allocator calls are currently included in the measurements.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Count of allocations and reallocations requested in the measured window.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Cumulative requested sizes, including the full new size for each reallocation.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Record one request before forwarding it if counting is active.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -17,25 +24,32 @@ fn record(size: usize) {
 }
 // SAFETY: System receives the original layout/pointer; counters do not access allocations.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the layout size and delegate allocation.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count the layout size and request zeroed storage.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Count the new size and forward the original allocation and layout.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Release system storage without subtracting from cumulative request totals.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
+/// Collect request statistics for the complete benchmark process.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Time checked iterations, sum their returned byte counts or refusal receipts, and print
+/// allocator requests for that window.
 fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) {
     CALLS.store(0, Ordering::Relaxed);
     BYTES.store(0, Ordering::Relaxed);
@@ -57,14 +71,18 @@ fn measure(name: &str, iterations: usize, mut operation: impl FnMut() -> usize) 
         elapsed / iterations as u32
     );
 }
+/// Construct an exact fixture dimension from integers with a nonzero denominator.
 fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Compute the wrapping FNV-1a hash of the emitted STEP bytes for the fixture summary.
 fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     })
 }
+/// Warm one complete export, require the expected topology counts per occurrence, and compare
+/// repeated artifacts byte for byte under a zero solver-work allowance.
 fn export(
     name: &str,
     inputs: &[StepBody<'_>],
@@ -106,6 +124,8 @@ fn export(
         output.len()
     });
 }
+/// Build exact box, hole, concave, split and repeated-body selections. Check their completed
+/// exports and the typed refusal of a one-third coordinate.
 fn main() {
     let box_body = builder::cuboid(
         Point3::origin(),

@@ -36,13 +36,15 @@ pub struct WriteLimits {
     /// All directed boundary segments, including closing segments and holes.
     pub edge_uses: usize,
     /// Rational source/converted components and decimal/direction integer buffers.
-    /// Integer products in the encoders use conservative pre-product bounds.
+    /// Source and converted ratios are checked before reduction, including when a
+    /// canonical form has already been cached. Products use conservative bounds.
     /// Native unit conversion and plane-vector arithmetic are not precharged here.
     pub number_bits: usize,
     /// Decimal mantissa and exponent allowances; denominator factorization also uses the exponent allowance.
     pub number: NumberLimits,
 }
 impl Default for WriteLimits {
+    /// Use the default scalar text limits, 65,536-bit numbers and a 64 MiB output ceiling.
     fn default() -> Self {
         Self {
             output_bytes: 64 * 1024 * 1024,
@@ -107,7 +109,9 @@ pub fn write_faceted<'a>(
     context.evaluate(|| faceted::write(bodies, options))
 }
 
-/// Writes selected plane/cylinder/ring-torus solids with explicit line/circle topology.
+/// Write selected solids with explicit oriented edge topology. Supported faces
+/// include planes, cylinders, cones, ring tori and selected linear extrusions.
+/// The mapped edges include lines, circular arcs and supported rational splines.
 ///
 /// Every emitted scalar is exact. Other carriers, cavity shells and values
 /// without an admitted finite decimal encoding fail with source diagnostics.

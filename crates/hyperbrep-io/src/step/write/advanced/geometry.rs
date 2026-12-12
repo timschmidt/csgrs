@@ -1,3 +1,5 @@
+//! Exact scalar, direction and surface encodings for selected advanced faces and edges.
+
 use super::super::{WriteError, WriteErrorKind, error::Site, number, output::Output};
 use super::WrittenSurfaceParameters;
 use hyperbrep::{
@@ -6,10 +8,12 @@ use hyperbrep::{
 use hyperlimit::{PredicateOutcome, compare_reals};
 use std::cmp::Ordering;
 
+/// Chart, direction and reconstruction witnesses for the encoders below.
 #[cfg(test)]
 #[path = "geometry_tests.rs"]
 mod tests;
 
+/// Compare with strict native predicates and retain the requested refinement and stage on refusal.
 pub(super) fn order(a: &Real, b: &Real, site: Site) -> Result<Ordering, WriteError> {
     match compare_reals(a, b, hyperbrep::STRICT_PREDICATES) {
         PredicateOutcome::Decided { value, .. } => Ok(value),
@@ -19,8 +23,9 @@ pub(super) fn order(a: &Real, b: &Real, site: Site) -> Result<Ordering, WriteErr
     }
 }
 
-/// The scalar layer owns this value certificate. Materialization here selects
-/// an exact STEP encoding; it never substitutes a nearby rational.
+/// Preserve a directly retained ratio or ask the scalar layer for an exact rational normal
+/// form. A declined recognition returns `NonRational`. The width limit applies to the ratio
+/// obtained here and does not bound the recognition work.
 pub(super) fn rational(value: &Real, out: &Output) -> Result<Real, WriteError> {
     let value = if value.exact_rational_ref().is_some() {
         value.clone()
@@ -35,6 +40,7 @@ pub(super) fn rational(value: &Real, out: &Output) -> Result<Real, WriteError> {
     Ok(value)
 }
 
+/// Admit the native length, divide by metres per output unit and admit the converted ratio.
 pub(super) fn length(value: &Real, scale: &Real, out: &Output) -> Result<Real, WriteError> {
     let value = rational(value, out)?;
     let value =
@@ -42,6 +48,7 @@ pub(super) fn length(value: &Real, scale: &Real, out: &Output) -> Result<Real, W
     rational(&value, out)
 }
 
+/// Convert all three native Cartesian lengths to rational coordinates in the selected unit.
 pub(super) fn converted(point: &Point3, scale: &Real, out: &Output) -> Result<Point3, WriteError> {
     Ok(Point3::new(
         length(&point.x, scale, out)?,
@@ -63,6 +70,10 @@ pub(super) fn point(out: &mut Output, point: &Point3) -> Result<u64, WriteError>
     })
 }
 
+/// Admit directly retained component widths, then find primitive integer direction ratios.
+/// When components lack a direct rational view, divide by the absolute first strictly
+/// nonzero component. This can cancel a common irrational factor while preserving orientation.
+/// Reject an undecided pivot, unrecognized rational ratio, zero vector or exceeded allowance.
 pub(super) fn direction_values(vector: &Vector3, out: &Output) -> Result<Vector3, WriteError> {
     // Check every directly retained rational component before any projective
     // division. Normalized rational directions may share an irrational factor.
@@ -101,6 +112,7 @@ pub(super) fn direction_values(vector: &Vector3, out: &Output) -> Result<Vector3
     Ok(ratios)
 }
 
+/// Emit an oriented DIRECTION using the admitted primitive integer ratios.
 pub(super) fn direction(out: &mut Output, vector: &Vector3) -> Result<u64, WriteError> {
     let ratios = direction_values(vector, out)?;
     out.entity("DIRECTION", |out| {
@@ -114,6 +126,7 @@ pub(super) fn direction(out: &mut Output, vector: &Vector3) -> Result<u64, Write
     })
 }
 
+/// Emit a scaled origin and two directions, then reference them from an AXIS2_PLACEMENT_3D.
 pub(super) fn placement(
     out: &mut Output,
     origin: &Point3,
@@ -135,6 +148,8 @@ pub(super) fn placement(
     })
 }
 
+/// Project native chart vectors onto the orthonormal STEP plane axes in output units.
+/// The cross product of the source chart vectors fixes the orientation.
 fn plane(
     out: &mut Output,
     origin: &Point3,
@@ -169,6 +184,7 @@ fn plane(
     Ok((id, parameters, false))
 }
 
+/// Emit a placed cylindrical support with its radius converted to the selected length unit.
 fn cylinder(
     out: &mut Output,
     origin: &Point3,
@@ -187,7 +203,9 @@ fn cylinder(
     })
 }
 
-/// The Boolean reports whether the exact native-to-output chart reverses orientation.
+/// Emit a plane, cylinder, torus or supported line, circle or spline extrusion and its
+/// native-to-STEP parameter map. The Boolean records an orientation reversal. Cones use
+/// a face-dependent encoder in the caller. Oblique circular sweeps cannot use this cylinder map.
 pub(super) fn surface(
     out: &mut Output,
     source: &Surface,
@@ -338,6 +356,7 @@ pub(super) fn surface(
     }
 }
 
+/// Reference an existing origin and emit a LINE with the given orientation and unit vector magnitude.
 pub(super) fn line(out: &mut Output, origin: u64, velocity: &Vector3) -> Result<u64, WriteError> {
     let direction = direction(out, velocity)?;
     let vector = out.entity("VECTOR", |out| {

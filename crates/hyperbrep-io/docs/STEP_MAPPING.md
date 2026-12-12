@@ -359,7 +359,10 @@ succeed together; no partial artifact escapes failure or solver-budget exhaustio
 
 `WriteLimits` bounds total output bytes, all DATA entities, all directed segments,
 source/converted rational component bits, decimal significand/exponent sizes and
-the integer buffers used by decimal/direction encoding. Denominator factor counts
+the integer buffers used by decimal/direction encoding. At scalar admission,
+`number_bits` bounds the larger stored numerator or denominator magnitude
+before reduction. A cached canonical form has no effect on this charge. Two
+equal values can therefore require different allowances. Denominator factor counts
 also charge the exponent limit. Integer products in these encoders check a
 conservative bound before multiplication; it may reject a product that would fit
 after cancellation. IO collection reservations are fallible. Native unit-conversion

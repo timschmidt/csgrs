@@ -1,10 +1,16 @@
+//! Write common deterministic envelope, units and product records for both geometry encodings.
+
 use super::{StepWriteOptions, WriteError, WriteErrorKind, number, output::Output};
 
+/// Selects the fixed FILE_DESCRIPTION label for the exported geometry.
 pub(super) enum GeometryEncoding {
+    /// Polygonal boundary representation with implicit straight edges.
     Faceted,
+    /// Faces with explicit oriented edges and mapped surface geometry.
     Advanced,
 }
 
+/// Emit the exchange and HEADER, encode caller-supplied labels, then open the DATA section.
 pub(super) fn header(
     out: &mut Output,
     options: &StepWriteOptions<'_>,
@@ -26,6 +32,8 @@ pub(super) fn header(
     out.string(concat!("hyperbrep-io ", env!("CARGO_PKG_VERSION")))?;
     out.put(",'HyperBRep','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n")
 }
+/// Admit the exact positive metre conversion factor and write a 3D geometric context using that
+/// length unit, radians and steradians.
 pub(super) fn context(out: &mut Output, options: &StepWriteOptions<'_>) -> Result<u64, WriteError> {
     let scale = number::exact(&options.length_unit.metres_per_unit, &out.limits, out.site)?;
     if scale.is_zero() || scale.is_negative() {
@@ -66,6 +74,8 @@ pub(super) fn context(out: &mut Output, options: &StepWriteOptions<'_>) -> Resul
         out.put(")REPRESENTATION_CONTEXT('','3D')")
     })
 }
+/// Link the emitted shape representation to its product definition and AP214 application
+/// context.
 pub(super) fn product(out: &mut Output, name: &str, representation: u64) -> Result<(), WriteError> {
     let application = out.entity("APPLICATION_CONTEXT", |out| out.string("mechanical design"))?;
     out.entity("APPLICATION_PROTOCOL_DEFINITION", |out| {

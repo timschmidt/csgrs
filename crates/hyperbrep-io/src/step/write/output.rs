@@ -1,14 +1,24 @@
+//! Shared output buffer and physical record limits for faceted and advanced STEP writers.
+
 use super::{WriteError, WriteErrorKind, WriteLimits, WriteResource, error::Site, number};
 use hyperbrep::Real;
 
+/// Partial exchange owned by one export attempt. Public writers release the text only after
+/// every body succeeds.
 pub(super) struct Output {
+    /// ASCII exchange prefix accumulated by admitted writes.
     pub text: String,
+    /// Current body occurrence and native entity for diagnostics.
     pub site: Site,
+    /// Caller-selected ceilings shared across the output operation.
     pub limits: WriteLimits,
+    /// Count of charged DATA definitions, also the last assigned ID.
     entities: usize,
+    /// Total directed segment occurrences charged across the selection.
     edge_uses: usize,
 }
 impl Output {
+    /// Start with empty text and zero entity and segment counts at the global site.
     pub fn new(limits: WriteLimits) -> Self {
         Self {
             text: String::new(),
@@ -18,6 +28,8 @@ impl Output {
             edge_uses: 0,
         }
     }
+    /// Check the cumulative byte count and reserve capacity before appending one complete
+    /// fragment.
     pub fn put(&mut self, text: &str) -> Result<(), WriteError> {
         let size = self.text.len().checked_add(text.len()).ok_or_else(|| {
             self.site.error(WriteErrorKind::Limit {
@@ -34,6 +46,8 @@ impl Output {
         self.text.push_str(text);
         Ok(())
     }
+    /// Charge and assign the next ID, then write the name and parenthesized attributes.
+    /// Attribute errors propagate with the partial text still private.
     pub fn entity(
         &mut self,
         name: &str,
@@ -61,6 +75,7 @@ impl Output {
         self.put(");\n")?;
         Ok(id)
     }
+    /// Emit the supplied identifier as an octothorpe and unsigned decimal digits.
     pub fn reference(&mut self, id: u64) -> Result<(), WriteError> {
         self.put("#")?;
         self.put(&id.to_string())
@@ -72,6 +87,7 @@ impl Output {
     ) -> Result<u64, WriteError> {
         self.entity("", components)
     }
+    /// Emit a parenthesized list of instance references in the order supplied.
     pub fn references(&mut self, ids: &[u64]) -> Result<(), WriteError> {
         self.put("(")?;
         for (index, id) in ids.iter().enumerate() {
@@ -82,10 +98,14 @@ impl Output {
         }
         self.put(")")
     }
+    /// Obtain an admitted exact decimal encoding before appending the token.
     pub fn number(&mut self, value: &Real) -> Result<(), WriteError> {
         let text = number::decimal(value, &self.limits, self.site)?;
         self.put(&text)
     }
+    /// Enclose the text in apostrophes and encode quotes, backslashes, controls and Unicode.
+    /// Check the 32,769-byte physical string limit including delimiters and the total output
+    /// allowance.
     pub fn string(&mut self, text: &str) -> Result<(), WriteError> {
         self.site.check(
             WriteResource::StringBytes,
@@ -120,6 +140,7 @@ impl Output {
         }
         self.put("'")
     }
+    /// Charge one directed boundary occurrence before adding its geometry to the output.
     pub fn segment(&mut self) -> Result<(), WriteError> {
         let count = self.edge_uses.checked_add(1).ok_or_else(|| {
             self.site.error(WriteErrorKind::Limit {

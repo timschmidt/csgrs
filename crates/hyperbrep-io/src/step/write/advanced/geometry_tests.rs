@@ -1,6 +1,9 @@
+//! Exact advanced-writer directions, extrusion charts and topology after interchange.
+
 use super::*;
 use hyperbrep::Curve3;
 
+/// Require a certified equality decision under the strict native predicate policy.
 fn equal(actual: &Real, expected: &Real) {
     assert_eq!(
         compare_reals(actual, expected, hyperbrep::STRICT_PREDICATES).value(),
@@ -8,6 +11,7 @@ fn equal(actual: &Real, expected: &Real) {
     );
 }
 
+/// Build a radius-five arc whose authored angles span one turn from 2π to 4π.
 fn circle() -> Curve3 {
     Curve3::circle_arc(
         Point3::new(2.into(), 3.into(), 4.into()),
@@ -20,6 +24,7 @@ fn circle() -> Curve3 {
     .unwrap()
 }
 
+/// Check the unwrapped angle and signed axial scale against evaluated native geometry.
 #[test]
 fn extrusion_charts_keep_shifted_reversed_angles_and_signed_axial_units() {
     let scale = (Real::one() / Real::from(1000)).unwrap();
@@ -75,6 +80,7 @@ fn extrusion_charts_keep_shifted_reversed_angles_and_signed_axial_units() {
     }
 }
 
+/// Check the projected chart of an oblique ruled plane in millimetres.
 #[test]
 fn line_extrusion_maps_an_oblique_nonunit_chart_exactly() {
     let profile = Curve3::line(
@@ -100,6 +106,7 @@ fn line_extrusion_maps_an_oblique_nonunit_chart_exactly() {
     equal(&mapped.y, &Real::from(6000));
 }
 
+/// Refuse an oblique circular and an elliptic sweep before emission and reuse the output buffer.
 #[test]
 fn other_extrusions_remain_typed_and_leave_a_valid_retry_possible() {
     let ellipse = Curve3::ellipse_arc(
@@ -128,6 +135,7 @@ fn other_extrusions_remain_typed_and_leave_a_valid_retry_possible() {
     }
 }
 
+/// Check the quadratic profile’s weights, knots and chart, then verify exact volume and membership after STEP and native replay.
 #[test]
 fn original_bezier_extrusion_fixture_now_keeps_its_chart_and_complete_solid() {
     use crate::step::{ImportLimits, StepFile, StepReadOptions, StepWriteOptions, write_advanced};
@@ -227,4 +235,35 @@ fn original_bezier_extrusion_fixture_now_keeps_its_chart_and_complete_solid() {
             location
         );
     }
+}
+
+/// A recognizable common radical cancels without reversing the direction. A retained
+/// component must fit before the writer attempts to recognize an irrational ratio.
+#[test]
+fn direction_admits_components_before_projective_normalization() {
+    use crate::step::{WriteLimits, WriteResource};
+
+    let root = Real::from(2).sqrt().unwrap();
+    let mut out = Output::new(WriteLimits {
+        number_bits: 7,
+        ..WriteLimits::default()
+    });
+    let common = Vector3::new([-root.clone(), Real::from(2) * &root, Real::zero()]);
+    let actual = direction_values(&common, &out).unwrap();
+    assert_eq!(actual, Vector3::new([(-1).into(), 2.into(), 0.into()]));
+
+    let mixed = Vector3::new([root, 128.into(), 0.into()]);
+    assert!(matches!(
+        direction_values(&mixed, &out).unwrap_err().kind,
+        WriteErrorKind::Limit {
+            resource: WriteResource::NumberBits,
+            observed: 8,
+            limit: 7,
+        }
+    ));
+    out.limits.number_bits = 8;
+    assert!(matches!(
+        direction_values(&mixed, &out).unwrap_err().kind,
+        WriteErrorKind::NonRational
+    ));
 }

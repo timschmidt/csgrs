@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## STEP export checks stored rational widths (2026-12-12)
+
+Faceted and advanced STEP export now apply `WriteLimits::number_bits` to
+the stored numerator and denominator before reducing a rational. An exact
+intersection coordinate equal to 3 can retain a 98-bit component. A 97-bit
+allowance now returns `WriteResource::NumberBits` even if a previous caller
+has already read the reduced value. The error reports the observed width
+so callers can choose whether to retry. At 98 bits the regression fixture
+exports the same STEP bytes as an integer scale of 3.
+
 ## Torus point derivatives and STEP error sources (2026-12-11)
 
 Hypersdf now classifies the torus polynomial gradient as `ExactSymbolic`.

@@ -1,14 +1,22 @@
+//! Measure syntax parsing and deterministic serialization against independently authored output.
+
 use hyperbrep_io::part21::{ErrorKind, ReadLimits, Resource, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Forward requests to the system allocator, counting calls and requested bytes during
+/// measurement.
 struct CountingAllocator;
+/// Process-wide flag controlling request accounting.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Number of allocation and reallocation requests in the active measurement window.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Sum of requested sizes, counting a reallocation at its full new size.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
 
+/// Add one request before the allocator is called when measurement is active.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -19,26 +27,33 @@ fn record(size: usize) {
 // SAFETY: every allocation operation delegates unchanged to System; the extra
 // atomic counters neither inspect nor alter allocated memory or pointer ownership.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the layout size and forward the allocation.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count the layout size and request zeroed storage.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Count the new size and forward the original pointer and layout.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Release the allocation without subtracting it from cumulative request totals.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
 
+/// Install process-wide request accounting for this standalone benchmark.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Time all iterations including fixture checks, sum their receipts and optionally require no
+/// allocation requests.
 fn measure(
     name: &str,
     iterations: usize,
@@ -67,6 +82,8 @@ fn measure(
     );
 }
 
+/// Parse and check entity and unresolved-reference counts, then compare every output byte with
+/// the independent serialization.
 fn run(name: &str, fixture: &(String, String), iterations: usize, expected: usize) {
     let (source, canonical) = fixture;
     let limits = ReadLimits {
@@ -88,6 +105,8 @@ fn run(name: &str, fixture: &(String, String), iterations: usize, expected: usiz
         output.len()
     });
 }
+/// Exercise small numeric tokens, ten thousand entities, twenty thousand nested aggregates and
+/// allocation-free rejection before scanning.
 fn main() {
     // Expected output is authored independently, never obtained from the parser.
     let envelope = |body: &str| {

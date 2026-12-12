@@ -1,8 +1,12 @@
+//! Exact decimal and homogeneous direction encodings for selected STEP output.
+
 use super::{WriteError, WriteErrorKind, WriteLimits, WriteResource, error::Site};
 use hyperbrep::{Real, Vector3};
 use hyperreal::Rational;
 use num::{BigInt, BigUint, Integer, One, Zero, bigint::Sign};
 
+/// Borrow a directly retained rational after admitting the larger stored component width.
+/// Reading the raw parts leaves deferred reductions and their caches untouched.
 pub(super) fn exact<'a>(
     value: &'a Real,
     limits: &WriteLimits,
@@ -11,16 +15,12 @@ pub(super) fn exact<'a>(
     let rational = value
         .exact_rational_ref()
         .ok_or_else(|| site.error(WriteErrorKind::NonRational))?;
-    bits(
-        rational
-            .numerator()
-            .bits()
-            .max(rational.denominator().bits()),
-        limits,
-        site,
-    )?;
+    let (_, numerator, denominator) = rational.ratio_parts();
+    bits(numerator.bits().max(denominator.bits()), limits, site)?;
     Ok(rational)
 }
+/// Check a component or product-width bound against the inclusive allowance. Saturate the
+/// diagnostic count when the native size cannot represent it.
 fn bits(count: u64, limits: &WriteLimits, site: Site) -> Result<(), WriteError> {
     let count = usize::try_from(count).map_err(|_| {
         site.error(WriteErrorKind::Limit {
@@ -31,6 +31,8 @@ fn bits(count: u64, limits: &WriteLimits, site: Site) -> Result<(), WriteError> 
     })?;
     site.check(WriteResource::NumberBits, count, limits.number_bits)
 }
+/// Admit a conservative width before multiplying unsigned integers. Exact zero and unit factors
+/// use their known product widths.
 fn product(
     left: &BigUint,
     right: &BigUint,
@@ -50,6 +52,9 @@ fn product(
     Ok(left * right)
 }
 
+/// Factor the reduced denominator into twos and fives, then emit a signed decimal coefficient
+/// and power of ten. Enforce the bit, digit and exponent allowances and reject any remaining
+/// denominator factor.
 pub(super) fn decimal(
     value: &Real,
     limits: &WriteLimits,
@@ -182,10 +187,13 @@ pub(super) fn primitive_direction(
     Ok(Vector3::new(values))
 }
 
+/// Exact rational fixtures for finite decimal serialization and its failure domain.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Check both signs and zero across denominator powers of two and five. Pin canonical
+    /// spellings and refuse denominators with a residual prime factor.
     #[test]
     fn finite_decimal_factorization_preserves_reduced_rationals_and_signs() {
         let limits = WriteLimits::default();

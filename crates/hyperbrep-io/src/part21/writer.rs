@@ -1,12 +1,20 @@
+//! Serialize flat Part 21 syntax in source order while bounding the returned text.
+
 use super::*;
 use error::{check, push};
 
+/// Buffer and reusable traversal state for one deterministic serialization.
 struct Output {
+    /// UTF-8 prefix built so far, discarded on failure.
     text: String,
+    /// Inclusive maximum number of bytes in the returned string.
     limit: usize,
+    /// For each open container, store its exclusive subtree end and whether a preceding child
+    /// needs a comma before the next.
     frames: Vec<(usize, bool)>,
 }
 impl Output {
+    /// Check the new byte count before reserving and appending a fragment.
     fn add(&mut self, text: &str) -> Result<(), Error> {
         let observed = self.text.len().saturating_add(text.len());
         check(Resource::OutputBytes, observed, self.limit, 0)?;
@@ -18,6 +26,8 @@ impl Output {
     }
 }
 
+/// Emit one preorder subtree with an explicit stack. Copy primitive tokens from the source span
+/// and regenerate container punctuation.
 fn value(exchange: &Exchange<'_>, index: usize, out: &mut Output) -> Result<(), Error> {
     let mut index = index;
     debug_assert!(out.frames.is_empty());
@@ -57,10 +67,14 @@ fn value(exchange: &Exchange<'_>, index: usize, out: &mut Output) -> Result<(), 
     }
     Ok(())
 }
+/// Emit the original record keyword and its argument list. The enclosing construct emits any
+/// terminator.
 fn record(exchange: &Exchange<'_>, record: &RecordData<'_>, out: &mut Output) -> Result<(), Error> {
     out.add(record.name)?;
     value(exchange, record.arguments, out)
 }
+/// Emit all headers, section parameters and instance definitions, including the original ID
+/// spellings. Return the string only after writing the closing envelope.
 pub(super) fn write(exchange: &Exchange<'_>, limit: usize) -> Result<String, Error> {
     let mut out = Output {
         text: String::new(),
