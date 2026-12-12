@@ -52770,6 +52770,64 @@ Cargo's test build included a host-only wait-timeout development dependency,
 so the WASI tests were linked directly against Cargo's all-feature libraries.
 No fuzz campaign or workspace-wide validation was required for this batch.
 
+## Hypermesh source query tables and corpus references (12 December 2026)
+
+On `595029536` an injected allocator refusal for two retained rational queries
+reported `CapacityOverflow`. The source-position constructor in
+`crates/hypermesh/src/polygon.rs` discarded the reservation error for both
+the query rows and their optional sparse ID map. Each table now uses the
+checked mesh reservation helper (P6, P20). The public regression in
+`tests/storage_failures.rs` refuses each allocation through polygon soup
+preparation, observes the modeling category and allocator source, then
+replays the exact tetrahedron face coordinates under both policies.
+
+A sparse map had also assigned u32::MAX both to an absent query and to the
+last query of a full u32 source domain followed by an unused position.
+Trimming the usage mask after its last reference admits the full prefix
+as a dense table and retains the entire position owner. Any interior hole
+then leaves at most u32::MAX referenced rows for u32 source IDs. The sparse
+range uses an exclusive end and its largest ID is u32::MAX minus one.
+The tests exercise dense and sparse prefixes, absent rows, the two extreme
+counts on 64-bit hosts, and two lookup signs on opposite sides of x = 5.
+The count boundary is tested without materializing billions of positions.
+
+Read all of `crates/hypermesh/tests/corpus_manifest.rs`. Documented its
+registry validation, generated input checks, expected sizes, source
+mappings and seed byte checks. The fixed pairwise record claimed 12 cases
+while `crates/hypermesh/tests/intersection_corpus.rs` exercised 20.
+The manifest now names all 20. An executable check compares the complete ID
+set, uniqueness, cardinality and per-oracle generation count. Both closed
+interval oracles execute under both policies and eight orientation/order
+combinations. The symbolic box and polygon contact records now describe
+the sine-addition construction used by their current tests.
+
+Three replacement names in the engine migration ledger were absent from
+the compiled test lists. The corrected mappings include the compact shared
+arena and the separate dispatch-trace regression for shared intersections.
+The manifest target checks fixture ID membership.
+`crates/hypermesh/benchmarks/corpus/check_migration.py` resolved all 41
+distinct replacement names across five all-feature libtest harnesses. It
+also runs in the native all-feature Hypermesh CI job. Listing verifies
+registration, including ignored tests. The historical source hash entries
+were not independently recomputed in this review.
+
+Native all-feature Hypermesh ran 267 library tests and 52 integration tests
+across the Boolean, manifest, intersection and policy targets. All 12
+no-default-feature modeling storage tests passed on native and WASI Preview 1.
+The WASI harness linked against Cargo's target libraries. Cargo emitted
+unused-dependency warnings for doc-image-embed and hashbrown in this root
+configuration. The three pinned box contact seeds also passed fixed-input
+replay in the Boolean box oracle. Private warning-denied HTML and JSON
+built for the all-feature mesh library. The polygon JSON contained 222
+documented named items and 55 derived members without attached prose.
+Standalone private JSON for the manifest and intersection test sources
+contained four and 25 documented named items respectively, with one
+additional derived member in the intersection source. The library and
+test inventories omit test functions that were reviewed and executed.
+The shared competitive support module has a separate review scope.
+Focused Clippy, formatting and audit-tool tests passed. The workflow
+security scan reported no findings.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -52827,8 +52885,7 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
-Check reservation errors in retained source-position predicate query storage and
-the sparse query index at its reserved sentinel value.
+Check cleanup and simultaneous consumers of the opt-in YeahRight fixture cache.
 Review face uniqueness storage in geometric manifold validation.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.

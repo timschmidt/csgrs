@@ -1,3 +1,8 @@
+//! Verify that the Hypermesh fixture registry describes its named inputs, selectors and
+//! expected results. Generator checks exercise source geometry. The Boolean and fuzz
+//! harnesses consume the resulting meshes and seeds in separate executable tests.
+
+/// Shared fixture generators and input summaries used by the competitive benchmarks.
 #[path = "../competitive/support.rs"]
 #[allow(dead_code)]
 mod support;
@@ -7,11 +12,13 @@ use std::path::Path;
 
 use toml::Value;
 
+/// Parse the checked-in fixture registry. Invalid TOML fails the test before lookup.
 fn manifest() -> Value {
     toml::from_str(include_str!("../benchmarks/corpus/fixtures.toml"))
         .expect("fixture manifest must be valid TOML")
 }
 
+/// Read the historical source counts and their mappings to current fixtures and tests.
 fn migration_ledger() -> Value {
     toml::from_str(include_str!(
         "../benchmarks/corpus/implementation-test-migration.toml"
@@ -19,6 +26,7 @@ fn migration_ledger() -> Value {
     .expect("implementation-test migration ledger must be valid TOML")
 }
 
+/// Borrow the string entries of a required array, rejecting a missing field or wrong type.
 fn string_array<'a>(fixture: &'a Value, field: &str) -> Vec<&'a str> {
     fixture[field]
         .as_array()
@@ -33,6 +41,7 @@ fn string_array<'a>(fixture: &'a Value, field: &str) -> Vec<&'a str> {
 }
 
 #[test]
+/// Require unique permanent IDs, descriptive fields, exact asset paths and heap-tier selectors.
 fn fixture_manifest_is_complete_unique_and_reproducible() {
     let manifest = manifest();
     assert_eq!(manifest["schema"].as_integer(), Some(1));
@@ -105,6 +114,7 @@ fn fixture_manifest_is_complete_unique_and_reproducible() {
 }
 
 #[test]
+/// Look up each generated competitive or contact case and the large box control by ID.
 fn every_in_process_competitive_case_has_a_manifest_record() {
     let manifest = manifest();
     let registered = manifest["fixture"]
@@ -131,6 +141,7 @@ fn every_in_process_competitive_case_has_a_manifest_record() {
 }
 
 #[test]
+/// Require the registry to name every listed topology across its fixtures.
 fn corpus_spans_initial_replacement_path_classes() {
     let manifest = manifest();
     let tags = manifest["fixture"]
@@ -217,6 +228,7 @@ fn corpus_spans_initial_replacement_path_classes() {
 }
 
 #[test]
+/// Pin the declared pairwise classes and the case, order and orientation counts.
 fn exact_pairwise_microcases_cover_every_public_intersection_variant() {
     let manifest = manifest();
     let fixture = manifest["fixture"]
@@ -226,7 +238,7 @@ fn exact_pairwise_microcases_cover_every_public_intersection_variant() {
         .find(|fixture| fixture["id"].as_str() == Some("exact_pairwise_intersection_microcases"))
         .expect("exact pairwise intersection microcase fixture");
 
-    assert_eq!(fixture["case_count"].as_integer(), Some(12));
+    assert_eq!(fixture["case_count"].as_integer(), Some(20));
     assert_eq!(
         fixture["orientation_order_variants_per_case"].as_integer(),
         Some(8)
@@ -253,6 +265,7 @@ fn exact_pairwise_microcases_cover_every_public_intersection_variant() {
 }
 
 #[test]
+/// Check the two heap selectors and combined input triangle count for the large box case.
 fn large_box_heap_fixture_covers_certified_and_general_paths() {
     let manifest = manifest();
     let fixture = manifest["fixture"]
@@ -270,6 +283,7 @@ fn large_box_heap_fixture_covers_certified_and_general_paths() {
 }
 
 #[test]
+/// Require each heap selector to identify one fixture and compare the complete selector set.
 fn every_large_heap_fixture_has_a_distinct_probe_selector() {
     let manifest = manifest();
     let mut selectors = BTreeSet::new();
@@ -316,6 +330,7 @@ fn every_large_heap_fixture_has_a_distinct_probe_selector() {
 }
 
 #[test]
+/// Pin the generator name, operand counts, expected empty boundary, selector and OFF digests.
 fn full_yeahright_fixture_pins_one_shared_exact_generator() {
     let manifest = manifest();
     let fixture = manifest["fixture"]
@@ -362,7 +377,8 @@ fn full_yeahright_fixture_pins_one_shared_exact_generator() {
 }
 
 #[test]
-fn dense_crossing_grid_scales_complete_public_cavity_recovery() {
+/// Check generated grid mesh sizes and closure, then compare the declared crossing counts and volumes.
+fn dense_crossing_grid_inputs_match_registered_scale_formulas() {
     let manifest = manifest();
     let family = manifest["fixture"]
         .as_array()
@@ -413,6 +429,7 @@ fn dense_crossing_grid_scales_complete_public_cavity_recovery() {
 }
 
 #[test]
+/// Check integral tetrahedral shell inputs, component counts, volumes and declared Boolean sizes.
 fn sparse_multishell_family_scales_components_at_fixed_local_topology() {
     let manifest = manifest();
     let family = manifest["fixture"]
@@ -487,6 +504,7 @@ fn sparse_multishell_family_scales_components_at_fixed_local_topology() {
 }
 
 #[test]
+/// Check both input sizes, integral coordinates, left shell counts and the five declared root sizes.
 fn transverse_self_pwn_family_scales_same_operand_intersections() {
     let manifest = manifest();
     let family = manifest["fixture"]
@@ -555,6 +573,7 @@ fn transverse_self_pwn_family_scales_same_operand_intersections() {
 }
 
 #[test]
+/// Check the depth selector, structurally nonrational offsets and identical index rows across depths.
 fn deep_symbolic_family_scales_construction_depth_at_fixed_topology() {
     let manifest = manifest();
     let family = manifest["fixture"]
@@ -615,6 +634,7 @@ fn deep_symbolic_family_scales_construction_depth_at_fixed_topology() {
 }
 
 #[test]
+/// Compare exact scale widths and binary64 projections, then check rational positions and fixed indices.
 fn wide_rational_family_scales_scalar_width_without_changing_topology() {
     let manifest = manifest();
     let family = manifest["fixture"]
@@ -680,6 +700,7 @@ fn wide_rational_family_scales_scalar_width_without_changing_topology() {
 }
 
 #[test]
+/// Check exact dyadic thickness, binary64 underflow and preserved index rows at all registered scales.
 fn thin_dyadic_family_scales_exact_near_degeneracy_without_changing_topology() {
     let manifest = manifest();
     let family = manifest["fixture"]
@@ -757,6 +778,7 @@ fn thin_dyadic_family_scales_exact_near_degeneracy_without_changing_topology() {
 }
 
 #[test]
+/// Check closed subdivided box inputs, volume, triangle counts and the eighth-unit coordinate grid.
 fn dense_coplanar_family_scales_mesh_work_at_fixed_coordinate_complexity() {
     let manifest = manifest();
     let family = manifest["fixture"]
@@ -814,6 +836,7 @@ fn dense_coplanar_family_scales_mesh_work_at_fixed_coordinate_complexity() {
 }
 
 #[test]
+/// Generate each torus extent and compare its triangle count and declared size tier.
 fn clipped_voxel_torus_family_spans_medium_large_and_xl_exactly() {
     let manifest = manifest();
     let family = manifest["fixture"]
@@ -857,7 +880,8 @@ fn clipped_voxel_torus_family_spans_medium_large_and_xl_exactly() {
 }
 
 #[test]
-fn lower_dimensional_contact_fuzz_seeds_are_pinned_and_executable() {
+/// Check the registered path and all 32 bytes of each permanent lower-dimensional box contact seed.
+fn lower_dimensional_contact_seed_paths_and_bytes_are_pinned() {
     let manifest = manifest();
     let fixtures = manifest["fixture"].as_array().expect("fixture records");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -894,6 +918,7 @@ fn lower_dimensional_contact_fuzz_seeds_are_pinned_and_executable() {
 }
 
 #[test]
+/// Check the cutover revision, historical counts, catch-all mappings and current fixture references.
 fn removed_engine_tests_have_complete_pinned_migration_coverage() {
     let ledger = migration_ledger();
     assert_eq!(ledger["schema"].as_integer(), Some(1));
@@ -940,15 +965,26 @@ fn removed_engine_tests_have_complete_pinned_migration_coverage() {
         );
     }
 
+    let registry = manifest();
+    let fixtures = registry["fixture"]
+        .as_array()
+        .expect("fixture records")
+        .iter()
+        .map(|fixture| fixture["id"].as_str().expect("fixture id"))
+        .collect::<BTreeSet<_>>();
     for mapping in mappings {
         let id = mapping["id"].as_str().expect("mapping id");
         assert!(
             !string_array(mapping, "replacement_tests").is_empty(),
             "mapping {id} must name current invariant tests"
         );
-        assert!(
-            !string_array(mapping, "fixture_ids").is_empty(),
-            "mapping {id} must name permanent fixtures"
-        );
+        let ids = string_array(mapping, "fixture_ids");
+        assert!(!ids.is_empty(), "mapping {id} must name permanent fixtures");
+        for fixture in ids {
+            assert!(
+                fixtures.contains(fixture),
+                "mapping {id} names absent fixture {fixture}"
+            );
+        }
     }
 }

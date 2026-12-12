@@ -749,10 +749,11 @@ right_exact_off_sha256 = "c10b3a3d0774126a664e8880c01f38a6a9765c2ab1a6be7dc3a938
 [[fixture]]
 id = "symbolic_terminal_box_contact"
 status = "permanent"
-provenance = "operations::tests::exact_box_cell_boolean_obeys_terminal_equality_policy"
+provenance = "tests/boolean.rs::boolean_terminal_equality_obeys_strict_and_approximate_512"
+historical_provenance = "operations::tests::exact_box_cell_boolean_obeys_terminal_equality_policy"
 license = "MIT"
 source_kind = "unit-generator"
-generator = "pi + e versus e + pi box boundary"
+generator = "Touching unit boxes at x = sin(e); the second boundary adds the sine-addition zero for e + 1."
 coordinate_class = "symbolic-computable"
 topology = ["closed-pwn", "face-contact", "terminal-equality"]
 operations = ["union"]
@@ -863,7 +864,29 @@ tiers = ["micro", "regression", "fuzz-seed"]
 size = "small"
 cgal_eligible = true
 expected_certainty = "Certified"
-case_count = 12
+case_count = 20
+case_ids = [
+  "subdivided_side_transverse_slice",
+  "subdivided_side_point_contact",
+  "contact_across_subdivided_side",
+  "parallel_support_disjoint",
+  "noncoplanar_vertex_contact",
+  "noncoplanar_transverse_segment",
+  "noncoplanar_disjoint_support_line_intervals",
+  "noncoplanar_crossing_crossing_point_contact",
+  "noncoplanar_contained_support_line_interval",
+  "noncoplanar_z_axis_support_line",
+  "noncoplanar_convex_quad_containment",
+  "noncoplanar_shared_edge",
+  "coplanar_disjoint",
+  "coplanar_vertex_vertex_contact",
+  "coplanar_vertex_edge_t_junction",
+  "coplanar_full_edge_contact",
+  "coplanar_partial_edge_contact",
+  "coplanar_contained_area",
+  "coplanar_identical_area",
+  "coplanar_crossing_area_without_contained_vertex",
+]
 orientation_order_variants_per_case = 8
 exact_rectangle_oracle_cases = 256
 rectangle_orientation_order_variants_per_case = 8
@@ -875,7 +898,7 @@ status = "permanent"
 provenance = "tests/predicate_policy.rs::pairwise_contact_classification_obeys_terminal_equality_policy"
 license = "MIT"
 source_kind = "unit-generator"
-generator = "pi + e versus e + pi coplanar vertex contact"
+generator = "Coplanar triangles touch at x = sin(e) + 2; the second vertex adds the sine-addition zero for e + 1."
 coordinate_class = "symbolic-computable"
 topology = ["triangle-pair", "coplanar-vertex-contact", "terminal-equality"]
 operations = ["pairwise-intersection"]

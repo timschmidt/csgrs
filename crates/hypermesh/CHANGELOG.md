@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Preserve allocation failures while preparing source predicate queries for
+  polygon soups. See the [storage migration](../../docs/MIGRATIONS.md#hypermesh-source-predicate-query-storage-2026-12-12).
 - Require complementary triangles on each face before recognizing a box and
   reusing its closure. See the [box migration](../../docs/MIGRATIONS.md#hypermesh-box-face-recognition-2026-12-12).
 - Distinguish an undecided homogeneous weight or direction, a null tuple,

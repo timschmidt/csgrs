@@ -97,8 +97,9 @@ selectors = [
   "algebraic_shortcuts_*",
 ]
 replacement_tests = [
-  "tests/boolean.rs::public_boolean_reports_every_program_and_input_rejection",
-  "tests/boolean.rs::one_program_reuses_the_arrangement_for_all_builtin_results",
+  "tests/boolean.rs::public_boolean_rejects_invalid_programs_and_meshes_in_order",
+  "tests/boolean.rs::four_builtin_results_share_one_compact_vertex_arena",
+  "tests/boolean.rs::additional_roots_share_pairwise_intersections",
   "tests/boolean.rs::unary_disjoint_containment_and_contact_paths_are_total",
   "mesh::tests::strict_soup_validation_upgrades_an_approximate_cached_pwn_fact",
 ]
@@ -117,12 +118,13 @@ selectors = [
 ]
 replacement_tests = [
   "tests/intersection_corpus.rs::exact_pairwise_intersection_corpus_covers_policy_order_and_orientation",
-  "tests/intersection_corpus.rs::coplanar_rectangle_classifier_matches_exact_open_interval_oracle",
+  "tests/intersection_corpus.rs::coplanar_rectangle_classifier_matches_exact_closed_interval_oracle",
+  "tests/intersection_corpus.rs::noncoplanar_rectangle_slices_match_exact_closed_interval_oracle",
   "intersection::tests::compact_graph_retains_every_pairwise_intersection_dimension",
   "bvh::tests::compact_query_hierarchy_matches_full_bvh_under_both_policies",
 ]
 fixture_ids = ["exact_pairwise_intersection_microcases", "symbolic_terminal_pairwise_contact"]
-rationale = "The current matrix crosses all six public intersection variants with operand order, polygon orientation, exact geometry payload, both policies, and 256 rectangle-oracle cases."
+rationale = "The current matrix crosses all six public intersection variants with operand order, polygon orientation, exact geometry payload, both policies, and 256 generated cases for each of the coplanar and transverse closed-interval rectangle oracles."
 
 [[mapping]]
 id = "canonical_boolean_regressions"

@@ -727,3 +727,68 @@ fn sampled_field_storage_cause_survives_modeling_and_retry() {
     assert!(mesh.construction_evidence().source_sampled());
     assert!(mesh.positions.is_empty() && mesh.triangles.is_empty());
 }
+
+/// A shared source arena with interior holes needs both filter rows and an ID map.
+/// Refuse each table after validation, then replay the soup with the same source IDs.
+#[test]
+fn source_query_tables_preserve_modeling_storage_causes() {
+    use hypermesh::{
+        HypermeshError, MeshCertainty, MeshContext, Point3, PredicatePolicy, Triangle,
+        TriangleMesh, polygon_soup,
+    };
+    use std::{alloc::Layout, error::Error};
+
+    let mut positions = vec![Point3::origin(); 27];
+    positions[1] = Point3::new(1.into(), 0.into(), 0.into());
+    positions[2] = Point3::new(0.into(), 1.into(), 0.into());
+    positions[26] = Point3::new(0.into(), 0.into(), 1.into());
+    let faces = [[0, 2, 1], [0, 1, 26], [0, 26, 2], [1, 2, 26]];
+    let mesh = TriangleMesh::new(
+        positions,
+        faces.map(|[a, b, c]| Triangle::new(a, b, c)).to_vec(),
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        mesh.validate_closed_pwn(&context).unwrap();
+        let run = || polygon_soup(&context, &[mesh.as_ref()]);
+        for (layout, expected) in [
+            (
+                Layout::array::<hyperreal::RationalLinearForm4Query>(4).unwrap(),
+                "retained source point predicate queries",
+            ),
+            (
+                Layout::array::<u32>(27).unwrap(),
+                "retained source point predicate query indices",
+            ),
+        ] {
+            let error = ValidationError::from(refuse(Some(layout), 0, run).unwrap_err());
+            assert_eq!(
+                error.kind(),
+                ValidationErrorKind::ResourceUnavailable,
+                "{error}"
+            );
+            assert!(
+                matches!(&error, ValidationError::Mesh(HypermeshError::ReservationFailed { operation,.. }) if *operation==expected),
+                "{error}"
+            );
+            assert!(
+                error
+                    .source()
+                    .unwrap()
+                    .source()
+                    .unwrap()
+                    .is::<std::collections::TryReserveError>()
+            );
+            let result = run().unwrap();
+            assert_eq!(result.certainty, MeshCertainty::Certified);
+            assert_eq!(result.value.polygons.len(), faces.len());
+            for (index, polygon) in result.value.polygons.iter().enumerate() {
+                assert_eq!(polygon.polygon_index, index as isize);
+                assert_eq!(
+                    polygon.vertices(&context).unwrap().value,
+                    faces[index].map(|i| mesh.positions[i].clone())
+                );
+            }
+        }
+    }
+}

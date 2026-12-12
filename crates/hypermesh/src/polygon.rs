@@ -136,20 +136,26 @@ impl ApproxBoundsRef<'_> {
 /// Sparse query index reserved for a source position unused by all input triangles.
 const NO_RETAINED_SOURCE_PREDICATE_QUERY: u32 = u32::MAX;
 
+/// Generate zero-based sparse IDs with an exclusive upper bound. A count of
+/// u32::MAX uses every ID below the absence sentinel. With u32 source IDs,
+/// one more referenced position can occur only in a fully referenced prefix,
+/// which uses dense storage and does not need this range.
+fn sparse_predicate_query_ids(count: usize) -> HypermeshResult<std::ops::Range<u32>> {
+    Ok(0..compact_construction_index(count, "retained source point predicate query index")?)
+}
+
 #[derive(Debug)]
 /// Lookup from immutable mesh position IDs to prepared rational plane-filter queries.
 enum RetainedSourcePredicateQueries {
-    /// Every source position is referenced, so its source index is the query
-    /// index and no indirection table is needed.
+    /// Referenced positions form a prefix. Each source ID directly indexes its query.
     Dense(
-        /// One prepared query per source position, in source order.
+        /// Prepared queries in source order, ending at the last referenced position.
         Box<[RationalLinearForm4Query]>,
     ),
     /// Unused source positions retain no query. The compact index preserves
     /// direct source-ID lookup without storing a 32-byte query for each one.
     Indexed {
-        /// One compact query index per source position, with a sentinel for unused
-        /// positions.
+        /// Map through the last referenced source position, with a sentinel for interior gaps.
         indices: Box<[u32]>,
         /// Prepared queries in increasing order of the referenced source position IDs.
         queries: Box<[RationalLinearForm4Query]>,
@@ -180,7 +186,9 @@ impl RetainedSourcePositions {
         })
     }
 
-    /// Builds one compact certified query per referenced source position.
+    /// Prepare one certified query per referenced position. Trailing unused rows
+    /// keep their source IDs and coordinates without consuming index storage.
+    /// A refused query or indirection table retains the native reservation error.
     ///
     /// This schedule is representation-driven: if any referenced point cannot
     /// supply Hyperreal's certified rational filter query, it retains no
@@ -194,13 +202,13 @@ impl RetainedSourcePositions {
                 reason: "source position and usage schedules differ",
             });
         }
+        let span = referenced
+            .iter()
+            .rposition(|&used| used)
+            .map_or(0, |last| last + 1);
+        let referenced = &referenced[..span];
         let referenced_count = referenced.iter().filter(|&&used| used).count();
-        let mut queries = Vec::new();
-        queries.try_reserve_exact(referenced_count).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "retained source point predicate queries",
-            }
-        })?;
+        let mut queries = reserved(referenced_count, "retained source point predicate queries")?;
         for (point, &used) in positions.iter().zip(referenced) {
             if !used {
                 continue;
@@ -213,32 +221,21 @@ impl RetainedSourcePositions {
             };
             queries.push(query);
         }
+        debug_assert_eq!(queries.len(), referenced_count);
         let predicate_queries = if queries.is_empty() {
             None
-        } else if queries.len() == positions.len() {
+        } else if queries.len() == span {
             Some(RetainedSourcePredicateQueries::Dense(
                 queries.into_boxed_slice(),
             ))
         } else {
-            let mut indices = Vec::new();
-            indices.try_reserve_exact(positions.len()).map_err(|_| {
-                HypermeshError::CapacityOverflow {
-                    operation: "retained source point predicate query indices",
-                }
-            })?;
-            indices.resize(positions.len(), NO_RETAINED_SOURCE_PREDICATE_QUERY);
-            let mut query = 0_usize;
-            for (position, &used) in referenced.iter().enumerate() {
-                if !used {
-                    continue;
-                }
-                indices[position] =
-                    u32::try_from(query).map_err(|_| HypermeshError::CapacityOverflow {
-                        operation: "retained source point predicate query index",
-                    })?;
-                query += 1;
+            let ids = sparse_predicate_query_ids(queries.len())?;
+            let mut indices = reserved(span, "retained source point predicate query indices")?;
+            indices.resize(span, NO_RETAINED_SOURCE_PREDICATE_QUERY);
+            let used_positions = referenced.iter().enumerate().filter(|(_, used)| **used);
+            for ((position, _), query) in used_positions.zip(ids) {
+                indices[position] = query;
             }
-            debug_assert_eq!(query, queries.len());
             Some(RetainedSourcePredicateQueries::Indexed {
                 indices: indices.into_boxed_slice(),
                 queries: queries.into_boxed_slice(),
@@ -2157,6 +2154,109 @@ mod tests {
                 reason: "source position and usage schedules differ"
             })
         ));
+    }
+
+    /// Exercise the last assignable ID without allocating the corresponding query table.
+    #[test]
+    fn sparse_query_ids_exclude_the_absence_sentinel() {
+        let count = u32::MAX as usize;
+        assert_eq!(
+            sparse_predicate_query_ids(count).unwrap().next_back(),
+            Some(NO_RETAINED_SOURCE_PREDICATE_QUERY - 1)
+        );
+        if let Some(too_many) = count.checked_add(1) {
+            assert_eq!(
+                sparse_predicate_query_ids(too_many),
+                Err(HypermeshError::CapacityOverflow {
+                    operation: "retained source point predicate query index"
+                })
+            );
+        }
+    }
+
+    /// Refuse the prepared filter rows and their sparse source-ID table separately.
+    /// Each refusal must retain the allocator cause and leave the source usable for retry.
+    #[test]
+    fn retained_query_reservations_preserve_source_and_retry() {
+        use std::{alloc::Layout, error::Error};
+        let positions: Arc<[Point3]> = (0..11).map(|i| point(i, 0, 0)).collect();
+        let mut used = [false; 11];
+        used[3] = true;
+        used[10] = true;
+        let prepare =
+            || RetainedSourcePositions::shared_with_predicate_queries(positions.clone(), &used);
+        for (layout, expected) in [
+            (
+                Layout::array::<RationalLinearForm4Query>(2).unwrap(),
+                "retained source point predicate queries",
+            ),
+            (
+                Layout::array::<u32>(11).unwrap(),
+                "retained source point predicate query indices",
+            ),
+        ] {
+            let error = crate::test_allocation::refuse(Some(layout), 0, prepare).unwrap_err();
+            assert!(
+                matches!(&error, HypermeshError::ReservationFailed { operation, .. } if *operation == expected),
+                "{error}"
+            );
+            assert!(
+                error
+                    .source()
+                    .unwrap()
+                    .is::<std::collections::TryReserveError>()
+            );
+            let retry = prepare().unwrap();
+            assert!(Arc::ptr_eq(&retry.positions, &positions));
+            for (i, present) in used.iter().enumerate() {
+                assert_eq!(retry.predicate_query(i).is_some(), *present);
+            }
+            // The exact form x - 5 separates the two retained source rows.
+            let coefficients = [1, 0, 0, -5].map(Real::from);
+            let filter =
+                hyperreal::RationalLinearForm4Filter::from_reals(coefficients.each_ref()).unwrap();
+            assert_eq!(
+                filter.sign(retry.predicate_query(3).unwrap()),
+                Some(hyperreal::RealSign::Negative)
+            );
+            assert_eq!(
+                filter.sign(retry.predicate_query(10).unwrap()),
+                Some(hyperreal::RealSign::Positive)
+            );
+        }
+    }
+
+    /// Trailing unused positions retain their coordinates but never require sparse
+    /// indirection. A missing position inside the referenced prefix still does.
+    #[test]
+    fn retained_query_schedule_excludes_unused_suffix() {
+        let positions: Arc<[Point3]> = (0..5).map(|i| point(i, 0, 0)).collect();
+        for usage in [
+            [true, true, true, false, false],
+            [true, false, true, false, false],
+            [false; 5],
+        ] {
+            let retained =
+                RetainedSourcePositions::shared_with_predicate_queries(positions.clone(), &usage)
+                    .unwrap();
+            match &retained.predicate_queries {
+                Some(RetainedSourcePredicateQueries::Dense(rows)) => {
+                    assert_eq!(usage, [true, true, true, false, false]);
+                    assert_eq!(rows.len(), 3);
+                }
+                Some(RetainedSourcePredicateQueries::Indexed { indices, queries }) => {
+                    assert_eq!(usage, [true, false, true, false, false]);
+                    assert_eq!(**indices, [0, NO_RETAINED_SOURCE_PREDICATE_QUERY, 1]);
+                    assert_eq!(queries.len(), 2);
+                }
+                None => assert_eq!(usage, [false; 5]),
+            }
+            for (i, present) in usage.iter().enumerate() {
+                assert_eq!(retained.get(i), positions.get(i));
+                assert_eq!(retained.predicate_query(i).is_some(), *present);
+            }
+            assert!(retained.predicate_query(usage.len()).is_none());
+        }
     }
 
     #[test]

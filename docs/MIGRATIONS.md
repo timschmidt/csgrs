@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh source predicate query storage (2026-12-12)
+
+Polygon soup preparation now reports `HypermeshError::ReservationFailed`
+if the allocator refuses an addressable table of rational point filters or
+their sparse source indices. The modeling error category is
+`ResourceUnavailable` and its cause chain retains the native
+`TryReserveError`. Callers can retry with the original mesh. An
+unrepresentable count still reports `CapacityOverflow`.
+
 ## Hypermesh box face recognition (2026-12-12)
 
 `TriangleMesh::axis_aligned_box_bounds` now requires the two triangles

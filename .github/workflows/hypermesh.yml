@@ -83,6 +83,9 @@ jobs:
         env:
           COMMAND: ${{ matrix.command }}
         run: $COMMAND
+      - name: Verify registered migration test names
+        if: matrix.name == 'all-features'
+        run: python3 benchmarks/corpus/check_migration.py
 
   demo:
     name: demo-wasm

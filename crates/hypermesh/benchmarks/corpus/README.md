@@ -22,15 +22,22 @@ Current tiers are intentionally explicit:
 - `fuzz-seed`: a permanent seed for mutation/reduction campaigns.
 
 `tests/corpus_manifest.rs` rejects duplicate/incomplete records, missing exact
-assets, competitive cases absent from the Rust benchmark corpus, and heap rows
+assets, generated competitive cases absent from the registry, and heap rows
 without a large size tier. `implementation-test-migration.toml` records the
 committed historical source snapshot and maps the removed engine-specific test
 families to current public behavior cases or stronger arrangement invariants.
+The manifest test resolves each mapped fixture ID. From the Hypermesh crate,
+`python3 benchmarks/corpus/check_migration.py` checks every replacement name
+against its compiled all-feature test harness, including macro-generated and
+opt-in tests. The check lists the cases. Their ordinary and opt-in runs
+supply the behavioral evidence.
 
 `tests/intersection_corpus.rs` permanently exercises every public pairwise
-intersection class across both predicate policies, both operand orders, and
-both polygon orientations. Its exact rectangle oracle distinguishes disjoint,
-point, segment, and positive-area coplanar intersections, and the
+intersection class in 20 named cases across both predicate policies, both operand
+orders and both polygon orientations. Two closed-interval oracles each generate
+256 rectangle pairs. The coplanar oracle distinguishes disjoint, point, segment
+and positive-area intersections. The transverse oracle checks the contact on the
+common support line. The
 `polygon_predicates` fuzz target mutates the same dimensional contract while
 checking geometry, order/orientation invariance, policy certainty, and payload
 indices.

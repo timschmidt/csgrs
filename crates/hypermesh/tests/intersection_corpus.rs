@@ -279,9 +279,37 @@ fn vertical_rectangle(
     polygon(context, &vertices, false)
 }
 
+/// Cases generated independently for each of the planar and transverse interval oracles.
+const RECTANGLE_ORACLE_CASES: u32 = 256;
+
+/// Cross-check the permanent manifest against the executed case table and the
+/// per-oracle generator count. Replacing one named case cannot preserve the list.
+#[test]
+fn registered_pairwise_cases_match_executable_inputs() {
+    use std::collections::BTreeSet;
+    let manifest: toml::Value =
+        toml::from_str(include_str!("../benchmarks/corpus/fixtures.toml")).unwrap();
+    let row = manifest["fixture"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"].as_str() == Some("exact_pairwise_intersection_microcases"))
+        .unwrap();
+    assert_eq!(row["case_count"].as_integer(), Some(CASES.len() as i64));
+    let ids = row["case_ids"].as_array().unwrap();
+    assert_eq!(ids.len(), CASES.len());
+    let actual: BTreeSet<_> = CASES.iter().map(|case| case.id).collect();
+    assert_eq!(actual.len(), CASES.len());
+    assert_eq!(actual, ids.iter().map(|id| id.as_str().unwrap()).collect());
+    assert_eq!(
+        row["exact_rectangle_oracle_cases"].as_integer(),
+        Some(i64::from(RECTANGLE_ORACLE_CASES))
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 256,
+        cases: RECTANGLE_ORACLE_CASES,
         failure_persistence: None,
         ..ProptestConfig::default()
     })]
