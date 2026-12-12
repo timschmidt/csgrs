@@ -564,18 +564,32 @@ impl Curve2 {
         end: CurveParameter2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
+        self.authored_subrange(start, end, policy)?
+            .ok_or_else(|| subdivision_error(self.family(), CurveError::InvalidCurveRange))
+    }
+
+    /// Restrict an authored chart when it contains the selected interval.
+    /// An endpoint strictly beyond the corresponding chart bound yields
+    /// `None`, so a caller with an independently admitted exterior range can
+    /// keep that carrier. Ordering and endpoint evaluation failures propagate.
+    pub(crate) fn authored_subrange(
+        &self,
+        start: CurveParameter2,
+        end: CurveParameter2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<Option<Self>> {
         let family = self.family();
         let domain = self.parameter_domain();
         let start_order = compare(&start, domain.start(), family, policy)?;
         let end_order = compare(&end, domain.end(), family, policy)?;
-        if start_order.is_lt()
-            || end_order.is_gt()
-            || compare(&start, &end, family, policy)? != Ordering::Less
-        {
+        if start_order.is_lt() || end_order.is_gt() {
+            return Ok(None);
+        }
+        if compare(&start, &end, family, policy)? != Ordering::Less {
             return Err(subdivision_error(family, CurveError::InvalidCurveRange));
         }
         if start_order.is_eq() && end_order.is_eq() {
-            return Ok(self.clone());
+            return Ok(Some(self.clone()));
         }
         let (source, reversed) = self
             .source_range()
@@ -597,14 +611,14 @@ impl Curve2 {
         if CurveContext::STRICT.accepts_retained_policy(policy.retained_object_policy()) {
             validation.certify(());
         }
-        Ok(Self::from_source_range(CurveSourceRange2 {
+        Ok(Some(Self::from_source_range(CurveSourceRange2 {
             source: source.clone(),
             range: CurveParameterRange2::new_validated(start, end),
             endpoints,
             reversed,
             validation,
             spans: PolicyEvaluationCache::new(),
-        }))
+        })))
     }
 
     /// Validate the authored range and flip traversal, reusing its ascending interval and endpoints.

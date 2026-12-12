@@ -53447,6 +53447,55 @@ and hidden/private JSON built with warnings denied. The affected Clippy checks,
 formatting and all eighteen audit-tool tests passed. Repository-wide,
 1,088 tracked Rust files still lack an explicit ledger reference.
 
+## Scalar curve charts and their spatial consumers
+
+Reviewed all of `crates/hypercurve/src/curve_scalar_chart.rs`, including its
+private transport representation, affine and rational query provenance, and
+the chord support, endpoint order and inverse map. Traced the containment
+and whole-range shortcut in `crates/hypercurve/src/curve_subdivision.rs`
+and extended the existing witnesses in
+`crates/hypercurve/tests/hypercurve_curve_range.rs`.
+
+On `e10a84fb2`, both an algebraically trimmed exterior quadratic and a
+pole-free exterior interval of a rational Bézier failed chart construction
+with `InvalidCurveRange`. A descending full quadratic evaluated the wrong
+point at 1/4. A descending point-ordered chord transported its endpoint to
+the opposite end of the complete native line. These affect P17–P19 at
+the Hypercurve boundary. The chart now retains exterior intervals on their
+admitted support. Native control reversal transports a parameter by 1 − t,
+a proper source restriction keeps its coordinate, and a chord projects onto
+the line in the returned chart's orientation. Subdivision still rejects
+out-of-domain restrictions. The witnesses exercise both predicate policies.
+
+Reviewed `crates/hyperbrep/tests/pcurve_parameters.rs` and
+`crates/hyperbrep/tests/support/pcurve_parameters.rs`. The fixtures check
+selected endpoint correspondence, exact scalar bounds, translated replay and
+recovery after promotion exhaustion. The exterior quadratic fixture
+evaluates both spatial traversals against the affine frame equations.
+Reviewed `crates/hyperbrep/tests/selected_procedural_profiles.rs` and
+`crates/hyperbrep/tests/support/selected_procedural_profiles.rs`, including the
+optional archive writer, selected chord charts, split edge uses, slab
+reassembly, orientation-reversing transforms, archive corruption and
+budget recovery. The reflected archive witness now checks both a missing
+coefficient vector (`InvalidCurveParameter`) and a zero denominator polynomial
+(`ZeroRationalPointDenominator`), following the replay distinction introduced
+in `fa89fd8c4`. Exterior range coverage here concerns chart construction,
+transport and spatial evaluation. Archive replay of an arbitrary exterior
+Bézier source remains a separate consumer obligation.
+
+The native Hypercurve range, parameter-chart and rational-form integration
+targets passed 19 tests, and the four downstream Hyperbrep targets passed 23.
+The Hypercurve library filters for source ranges and subdivision passed
+three and 39 tests respectively, with overlap. Clippy, formatting, private
+HTML for both libraries, and all eighteen audit-tool tests passed. The
+private Hypercurve JSON attaches documentation to all eighteen authored
+scalar-chart items. The four derived Clone and Debug methods have no
+separately attached prose. Private JSON for the three integration targets
+contains prose for each emitted item in the reviewed files. The expanded
+harnesses register all six curve-range tests, three pcurve tests and eleven
+procedural-profile tests. The repository inventory still lists 1,083
+tracked Rust files without an explicit ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly

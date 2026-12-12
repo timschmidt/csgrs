@@ -1,3 +1,6 @@
+//! Selected parameter, topology and replay witnesses for a clipped parallel profile.
+
+/// Access nested archive records through their shared selection references.
 #[path = "archive_graph.rs"]
 mod archive_graph;
 use hyperbrep::*;
@@ -8,14 +11,17 @@ use hypercurve::{
 };
 use std::cmp::Ordering;
 
+/// Build the unclipped parallel cap used as the Boolean operand.
 #[allow(dead_code)]
 #[path = "parallel_profile_extrusion.rs"]
 pub(super) mod original;
 
+/// Construct an exact fixture ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Offset the quadratic by one to the left and retain its interval from 1/4 to the positive cube root of 1/2.
 fn source() -> Curve2 {
     let root = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -45,10 +51,12 @@ fn source() -> Curve2 {
     .unwrap()
 }
 
+/// Embed the planar chart in the world xy-plane with its original parameter domain.
 fn lift(source: Curve2) -> Curve3 {
     Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
 }
 
+/// Encode, validate, and re-encode a model. Native runs optionally write numbered archives to the requested fixture directory.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().expect("encode retained definitions");
     let restored = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -59,6 +67,7 @@ fn replay(model: &Model) -> Model {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(folder) = std::env::var_os("HYPERBREP_SELECTED_PROCEDURAL_ARTIFACT_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Reserve a distinct output filename for each archive written by this process.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let folder = std::path::PathBuf::from(folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -68,6 +77,7 @@ fn replay(model: &Model) -> Model {
     restored
 }
 
+/// Split and reverse a translation from a selected origin, then reload and transform its retained definition.
 pub fn selected_origin_lines_retain_source_and_replay() {
     let source = lift(source());
     let origin = source.point_at(source.domain().end()).unwrap();
@@ -161,6 +171,7 @@ pub fn selected_origin_lines_retain_source_and_replay() {
     );
 }
 
+/// Compare the lifted and projected endpoint domains, split at one half, and evaluate the extrusion.
 pub fn selected_profile_domains_retain_endpoints_and_projection() {
     let source = source();
     let pcurve = Pcurve::new(source.clone());
@@ -249,6 +260,7 @@ pub fn selected_profile_domains_retain_endpoints_and_projection() {
     assert_eq!(sample, Point3::new(2.into(), 2.into(), 3.into()));
 }
 
+/// Check the negated selected domain, double reversal, projection and archived affine vertex images.
 pub fn selected_profile_domains_reverse_transform_and_replay() {
     let curve = lift(source());
     let reversed = curve.reversed().unwrap();
@@ -350,6 +362,7 @@ pub fn selected_profile_domains_reverse_transform_and_replay() {
     }
 }
 
+/// Intersect the original cap with the closed rectangle [0, 1] × [−3, 3] under nonzero fill.
 pub fn clipped_parallel_cap() -> CurveRegion2 {
     let points = [
         Uv::from_values(0, -3),
@@ -378,6 +391,7 @@ pub fn clipped_parallel_cap() -> CurveRegion2 {
         .unwrap()
 }
 
+/// Extrude one clipped cap and check interior, exterior and boundary points before and after reload.
 pub fn full_clipped_parallel_cap_constructs_and_replays() {
     let region = clipped_parallel_cap();
     assert!(
@@ -411,6 +425,7 @@ pub fn full_clipped_parallel_cap_constructs_and_replays() {
     }
 }
 
+/// Classify six points against the union of the solids, optionally mapping each point into the transformed frame.
 fn check_selected_cap(model: &Model, transform: Option<&Matrix4>) {
     let gap: Real = "1e-12".parse().unwrap();
     for (point, expected) in [
@@ -458,6 +473,7 @@ fn check_selected_cap(model: &Model, transform: Option<&Matrix4>) {
     }
 }
 
+/// Split an axial edge at one half and a profile edge at a plane contact. Check both uses and replay each result.
 pub fn selected_profile_solids_split_both_edge_directions() {
     let bodies =
         builder::extrude_curve_region(&clipped_parallel_cap(), 0.into(), 3.into()).unwrap();
@@ -495,6 +511,7 @@ pub fn selected_profile_solids_split_both_edge_directions() {
     check_selected_cap(&replay(split.model()), None);
 }
 
+/// Apply an orientation-reversing affine map and classify the transformed cap witnesses before and after reload.
 pub fn selected_profile_solids_reflect_and_replay() {
     let bodies =
         builder::extrude_curve_region(&clipped_parallel_cap(), 0.into(), 3.into()).unwrap();
@@ -521,6 +538,7 @@ pub fn selected_profile_solids_reflect_and_replay() {
     check_selected_cap(&replay(&mapped), Some(&transform));
 }
 
+/// Cut and rejoin the same slab twice, replay the pieces, and check mutual differences and empty operands.
 pub fn selected_profile_solids_continue_slab_booleans() {
     let region = clipped_parallel_cap();
     let original = builder::extrude_curve_region(&region, 0.into(), 3.into()).unwrap();
@@ -575,6 +593,7 @@ pub fn selected_profile_solids_continue_slab_booleans() {
     );
 }
 
+/// Transport both endpoints of every clipped boundary in both directions, including four point-ordered chord traversals.
 pub fn selected_chord_charts_keep_original_boundary() {
     let region = clipped_parallel_cap();
     let mut changed = 0;
@@ -630,6 +649,7 @@ pub fn selected_chord_charts_keep_original_boundary() {
     assert_eq!(changed, 4);
 }
 
+/// Find the first matching object key depth-first in a fixture archive so one definition can be corrupted in isolation.
 fn first_record_mut<'a>(
     value: &'a mut serde_json::Value,
     key: &str,
@@ -648,6 +668,7 @@ fn first_record_mut<'a>(
     }
 }
 
+/// Reject corrupted correspondence, geometry and selection records, check resource limits and readmit the valid archive.
 pub fn selected_profile_archives_reject_forged_proofs_and_recover() {
     use serde_json::{Value, json};
     let bodies =
@@ -755,17 +776,26 @@ pub fn selected_profile_archives_reject_forged_proofs_and_recover() {
         ]))
         .unwrap();
     let mut raw: Value = serde_json::from_str(&reflected.to_json().unwrap()).unwrap();
-    first_record_mut(&mut raw, "RationalExpression").expect("reflected correlated expression")["denominator"] =
-        json!([Real::zero()]);
-    assert!(matches!(
-        admit(&raw),
-        Err(PersistenceError::Build(BuildError::Geometry(
-            GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
-                cause: hypercurve::CurveError::InvalidCurveParameter,
-                ..
-            })
-        )))
-    ));
+    for (denominator, expected) in [
+        (json!([]), hypercurve::CurveError::InvalidCurveParameter),
+        (
+            json!([Real::zero()]),
+            hypercurve::CurveError::ZeroRationalPointDenominator,
+        ),
+    ] {
+        first_record_mut(&mut raw, "RationalExpression")
+            .expect("reflected correlated expression")["denominator"] = denominator;
+        let error = admit(&raw).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                PersistenceError::Build(BuildError::Geometry(
+                    GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid { cause, .. })
+                )) if cause == &expected
+            ),
+            "{error:?}"
+        );
+    }
     let limits = ArchiveLimits {
         records: 0,
         ..ArchiveLimits::default()
@@ -793,6 +823,7 @@ pub fn selected_profile_archives_reject_forged_proofs_and_recover() {
     check_selected_cap(&admit(&good).unwrap(), None);
 }
 
+/// Extrude a perforated cap and a distant component in both loop orientations and classify points around the hole.
 pub fn selected_profiles_keep_holes_components_and_reversal() {
     let original = clipped_parallel_cap();
     let outer = CurvePath2::try_new(original.boundary_loops()[0].curves().to_vec()).unwrap();
@@ -870,6 +901,7 @@ pub fn selected_profiles_keep_holes_components_and_reversal() {
     }
 }
 
+/// Exhaust a zero-work validation budget and replay the valid cap with certified receipts under both policies.
 pub fn selected_profiles_preserve_certainty_and_budget_recovery() {
     let bodies =
         builder::extrude_curve_region(&clipped_parallel_cap(), 0.into(), 3.into()).unwrap();

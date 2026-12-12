@@ -1,3 +1,5 @@
+//! Exact parameter correspondence for trimmed quadratics and chords from selected fibers.
+
 use hyperbrep::*;
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -6,14 +8,17 @@ use hypercurve::{
 };
 use std::cmp::Ordering;
 
+/// Construct the jointly selected planar coordinates used by the chord fixture.
 #[allow(dead_code)]
 #[path = "../../../hypercurve/tests/support/selected_fiber_images.rs"]
 mod fibers;
 
+/// Construct an exact ratio from fixture integers with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Isolate the positive root of 2t³ − 1 between 3/4 and 7/8.
 fn selected() -> CurveParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -31,6 +36,7 @@ fn selected() -> CurveParameter2 {
     .into()
 }
 
+/// Build a trimmed parabola and a scalar chart for a chord whose starting abscissa is a selected coordinate sum.
 fn sources() -> Vec<Curve2> {
     let quadratic = Curve2::from(QuadraticBezier2::new(
         Uv::from_values(0, 0),
@@ -53,6 +59,7 @@ fn sources() -> Vec<Curve2> {
     vec![quadratic, chord.scalar_chart().unwrap().curve().clone()]
 }
 
+/// Use the plane with chart (1 + 2u, 2 + 2v, 3).
 fn frame() -> Surface {
     Surface::plane(
         Point3::new(1.into(), 2.into(), 3.into()),
@@ -62,6 +69,7 @@ fn frame() -> Surface {
     .unwrap()
 }
 
+/// Embed the finite source in the same translated and scaled plane as the projection fixture.
 fn lifted(source: Curve2) -> Curve3 {
     Curve3::planar_image(
         source,
@@ -72,6 +80,38 @@ fn lifted(source: Curve2) -> Curve3 {
     .unwrap()
 }
 
+/// Lift Q(t) = (t, t²) on [2, 3] in each direction and evaluate three points
+/// in the spatial unit chart against the affine frame's Cartesian equations.
+pub fn exterior_bezier_charts_lift_in_traversal_order() {
+    let source = hypercurve::CurveGeometry2::QuadraticBezier(QuadraticBezier2::new(
+        Uv::from_values(0, 0),
+        Uv::new(q(1, 2), Real::zero()),
+        Uv::from_values(1, 1),
+    ));
+    for (start, end) in [(2, 3), (3, 2)] {
+        let range = CurveParameterRange2::try_new(Real::from(start).into(), Real::from(end).into())
+            .unwrap();
+        let curve = Curve2::try_from_bezier_range(source.clone(), range).unwrap();
+        let spatial = lifted(curve.scalar_chart().unwrap().curve().clone());
+        for s in [Real::zero(), q(1, 4), Real::one()] {
+            let t = Real::from(start) + Real::from(end - start) * &s;
+            let expected = Point3::new(
+                Real::one() + Real::from(2) * &t,
+                Real::from(2) + Real::from(2) * &t * &t,
+                Real::from(3),
+            );
+            assert!(
+                spatial
+                    .point_at(&s.into())
+                    .unwrap()
+                    .coincides_with(&expected.into())
+                    .unwrap()
+            );
+        }
+    }
+}
+
+/// Check both parameter endpoints, their scalar availability, and coincidence after an independent lift of the projected curve.
 fn check_map(plane: &Surface, curve: &Curve3) {
     let map = plane.planar_pcurve(curve).unwrap().unwrap();
     let (first, last) = map.curve().parameter_endpoints();
@@ -111,6 +151,7 @@ fn check_map(plane: &Surface, curve: &Curve3) {
     }
 }
 
+/// Check the endpoint correspondence in both traversals through three validated reloads and a spatial translation.
 pub fn selected_pcurve_maps_compose_and_replay() {
     for (index, source) in sources().into_iter().enumerate() {
         for reverse in [false, true] {
@@ -191,6 +232,7 @@ pub fn selected_pcurve_maps_compose_and_replay() {
     }
 }
 
+/// Invert affine maps on scalar and selected parameters, reject exterior queries, and distinguish zero-work replay from promotion exhaustion.
 pub fn pcurve_maps_check_domains_and_recover_after_exhaustion() {
     // The scalar owner supplies bounds directly, including exterior charts.
     // No spatial/planar point or separate coordinate root is needed.

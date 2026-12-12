@@ -39,6 +39,22 @@ fn same(actual: &CurvePoint2, expected: &CurvePoint2, policy: &PredicatePolicy) 
     )));
 }
 
+/// Check the chart consumer's point against an independent exact expectation.
+fn check_chart_point(
+    chart: &CurveScalarChart2<'_>,
+    parameter: &CurveParameter2,
+    expected: &CurvePoint2,
+    policy: &PredicatePolicy,
+) {
+    let actual = certified(
+        crate::support::under(policy, || {
+            chart.curve().point_at(&chart.parameter(parameter)?)
+        })
+        .unwrap(),
+    );
+    same(&actual, expected, policy);
+}
+
 /// Intersect Q(t) = (t − 2, (t − 2)²) on `[2, 3]` with y = 1/2 and compare the selected
 /// parameter to 2 + √(1/2). Cut back the other end sixteen times in both
 /// traversal directions and check endpoint identity after reversal.
@@ -107,6 +123,9 @@ fn exterior_selected_bezier_ranges_retain_their_chart_through_repeated_cuts() {
             );
             for cut in 1..=16 {
                 assert_eq!(curve.parameter_domain().end(), &selected);
+                let chart =
+                    certified(crate::support::under(&policy, || curve.scalar_chart()).unwrap());
+                check_chart_point(&chart, &selected, &expected, &policy);
                 same(
                     &certified(
                         crate::support::under(&policy, || curve.point_at(&selected)).unwrap(),
@@ -140,6 +159,51 @@ fn exterior_selected_bezier_ranges_retain_their_chart_through_repeated_cuts() {
             same(&reversed.start(), &curve.end(), &policy);
             same(&reversed.end(), &curve.start(), &policy);
         }
+    }
+}
+
+/// Transport both endpoint markers of ascending and descending point-ordered chords.
+#[test]
+fn chord_endpoint_parameters_agree_with_the_directed_scalar_chart() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (start, end) in [(p(0, 1), p(3, 4)), (p(3, 4), p(0, 1))] {
+            let curve = certified(
+                crate::support::under(&policy, || {
+                    Curve2::try_line(start.clone().into(), end.clone().into())
+                })
+                .unwrap(),
+            );
+            let chart = certified(crate::support::under(&policy, || curve.scalar_chart()).unwrap());
+            let (a, b) = curve.parameter_endpoints();
+            for (parameter, expected) in [(a, start), (b, end)] {
+                check_chart_point(&chart, parameter, &expected.into(), &policy);
+            }
+        }
+    }
+}
+
+/// Reversing traversal of Q(t) = (2t, t²) must preserve the image of each
+/// original parameter when a scalar consumer requests the whole unit chart.
+#[test]
+fn descending_full_bezier_chart_preserves_parameter_images() {
+    let source = CurveGeometry2::QuadraticBezier(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1)));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let curve = certified(
+            crate::support::under(&policy, || {
+                Curve2::try_from_bezier_range(
+                    source.clone(),
+                    range(Real::one().into(), Real::zero().into(), &policy),
+                )
+            })
+            .unwrap(),
+        );
+        let chart = certified(crate::support::under(&policy, || curve.scalar_chart()).unwrap());
+        for t in [q(1, 4), Real::one(), Real::zero()] {
+            let expected = Point2::new(Real::from(2) * &t, &t * &t).into();
+            check_chart_point(&chart, &t.into(), &expected, &policy);
+        }
+        same(&chart.curve().start(), &p(2, 1).into(), &policy);
+        same(&chart.curve().end(), &p(0, 0).into(), &policy);
     }
 }
 
@@ -179,12 +243,15 @@ fn rational_range_admission_checks_only_the_retained_interval() {
                     curve.parameter_domain().scalar_endpoints(),
                     Some((&start, &end))
                 );
+                let chart =
+                    certified(crate::support::under(&policy, || curve.scalar_chart()).unwrap());
                 for t in [start.clone(), (&start + &end) * q(1, 2), end.clone()] {
                     let weight = Real::one() - Real::from(4) * &t + Real::from(2) * &t * &t;
                     let expected = Point2::new(
                         (-(&t * &t) / &weight).unwrap(),
                         (-Real::from(2) * &t * (Real::one() - &t) / &weight).unwrap(),
                     );
+                    check_chart_point(&chart, &t.clone().into(), &expected.clone().into(), &policy);
                     same(
                         &certified(
                             crate::support::under(&policy, || curve.point_at(&t.into())).unwrap(),

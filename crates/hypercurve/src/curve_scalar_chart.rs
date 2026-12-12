@@ -26,8 +26,12 @@ impl CurveParameter2 {
             .and_then(|parameter| parameter.affine_form_source())
             .or_else(|| self.as_recursive_projective()?.affine_form_source())
     }
+
     /// Evaluates `(x_scale*t + x_offset, y_scale*t + y_offset)` while retaining
-    /// the parameter's selected authority. No finite source interval is implied.
+    /// the parameter's selected authority. The two unit weights make the
+    /// denominator one for every finite scalar parameter, including exterior
+    /// values. Evaluation can still block on a parameter without a usable
+    /// rational evaluation chart or when its proof exhausts the active budget.
     pub fn affine_point(
         &self,
         x_scale: Real,
@@ -70,9 +74,26 @@ impl CurveParameter2 {
 /// This view carries no claim about an earlier construction's fidelity.
 #[derive(Clone, Debug)]
 pub struct CurveScalarChart2<'a> {
+    /// Original finite curve used to check membership before transporting a parameter.
     source: &'a Curve2,
+    /// Same directed image, expressed in the chart consumed by scalar operations.
     curve: Cow<'a, Curve2>,
-    line: Option<LineSeg2>,
+    /// How an incident parameter on the original curve reaches the image chart.
+    transport: ParameterTransport,
+}
+
+/// Exact coordinate changes used when exposing the finite image.
+#[derive(Clone, Debug)]
+enum ParameterTransport {
+    /// Retain the original parameter and its selection evidence.
+    Identity,
+    /// Evaluate at 1 − t on a native Bézier with reversed controls.
+    ReflectedUnit,
+    /// Recover the affine coordinate of the incident point on this oriented line.
+    IncidentLine(
+        /// The line whose zero and one define the chart's affine coordinate.
+        LineSeg2,
+    ),
 }
 
 impl<'a> CurveScalarChart2<'a> {
@@ -90,8 +111,12 @@ impl<'a> CurveScalarChart2<'a> {
     /// Source membership is checked before reusing the complete support proof.
     pub fn parameter(&self, parameter: &CurveParameter2) -> ExactCurveResult<CurveParameter2> {
         let point = self.source.point_at(parameter)?;
-        let Some(line) = &self.line else {
-            return Ok(parameter.clone());
+        let line = match &self.transport {
+            ParameterTransport::Identity => return Ok(parameter.clone()),
+            ParameterTransport::ReflectedUnit => {
+                return parameter.affine_image(&Real::from(-1), &Real::one());
+            }
+            ParameterTransport::IncidentLine(line) => line,
         };
         crate::policy::resolve_certified_operation(&CurveContext::STRICT, |policy| {
             crate::bezier_offset::affine_line_parameter_at_incident_point(line, &point, policy)
@@ -108,11 +133,12 @@ impl<'a> CurveScalarChart2<'a> {
 impl Curve2 {
     /// Proves a complete finite scalar parameterization without fitting.
     ///
-    /// Existing scalar charts are borrowed. Retained rational fragments use
-    /// checked restrictions of their authored sources. Point-ordered chords
-    /// require a certified authored affine support; unsupported geometric charts remain
-    /// typed blockers. Endpoint coordinates are never approximated or projected
-    /// into independent roots. The returned view retains the original source.
+    /// In the authored unit interval, retained Béziers use checked native
+    /// restrictions. A reversed full native chart maps the original parameter
+    /// to 1 − t. Exterior intervals keep their finite source chart and its
+    /// denominator guards. Point-ordered chords require a certified affine
+    /// support. A chart with no supported scalar conversion returns a typed
+    /// blocker. The view retains the original source and endpoint selections.
     pub fn scalar_chart(&self) -> ExactCurveResult<CurveScalarChart2<'_>> {
         let authored = match self.retained_fragment() {
             Some(BezierSplitFragment2::RetainedBezier { source_curve, .. }) => {
@@ -123,17 +149,27 @@ impl Curve2 {
             }
             _ => None,
         };
-        if let Some(source) = authored {
-            let curve = source.restrict_source(self.parameter_domain().clone())?;
-            let curve = if self.source_traversal_is_reversed() {
-                curve.reversed()?
+        if let Some(source) = authored
+            && let Some(curve) = source.authored_subrange(
+                self.parameter_domain().start().clone(),
+                self.parameter_domain().end().clone(),
+                &CurveContext::STRICT,
+            )?
+        {
+            let (curve, transport) = if self.source_traversal_is_reversed() {
+                let transport = if curve.geometry().is_some() {
+                    ParameterTransport::ReflectedUnit
+                } else {
+                    ParameterTransport::Identity
+                };
+                (curve.reversed()?, transport)
             } else {
-                curve
+                (curve, ParameterTransport::Identity)
             };
             return Ok(CurveScalarChart2 {
                 source: self,
                 curve: Cow::Owned(curve),
-                line: None,
+                transport,
             });
         }
         // Exact endpoint markers 0 and 1 do not make a point-ordered chord
@@ -148,7 +184,7 @@ impl Curve2 {
             return Ok(CurveScalarChart2 {
                 source: self,
                 curve: Cow::Borrowed(self),
-                line: None,
+                transport: ParameterTransport::Identity,
             });
         }
         crate::policy::resolve_certified_operation(&CurveContext::STRICT, |policy| {
@@ -157,6 +193,9 @@ impl Curve2 {
         .map(crate::CurveOutcome::into_value)
     }
 
+    /// Enclose a certified chord on its affine support, then trim to the
+    /// incident endpoints. An unproved support or endpoint order blocks
+    /// construction. A full native line uses its traversal as its parameter axis.
     fn scalar_chord_chart(&self, policy: &CurveContext) -> ExactCurveResult<CurveScalarChart2<'_>> {
         let operation = CurveOperation2::NativeTopology;
         let invalid = |cause| ExactCurveError::invalid(operation, self.family(), cause);
@@ -223,10 +262,14 @@ impl Curve2 {
         let range = CurveParameterRange2::try_new(start, end)?;
         let curve = Curve2::from(line.clone()).restrict_source(range)?;
         let curve = if reversed { curve.reversed()? } else { curve };
+        let line = match curve.geometry() {
+            Some(crate::CurveGeometry2::Line(native)) => native.clone(),
+            _ => line,
+        };
         Ok(CurveScalarChart2 {
             source: self,
             curve: Cow::Owned(curve),
-            line: Some(line),
+            transport: ParameterTransport::IncidentLine(line),
         })
     }
 }
