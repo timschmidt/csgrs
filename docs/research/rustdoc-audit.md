@@ -52965,6 +52965,54 @@ allocator test module had eighteen and one respectively. Focused Clippy,
 formatting, driver regressions and audit-tool tests passed. The inventory
 still lists 1,109 tracked Rust paths without an exact ledger reference.
 
+## Hypermesh competitive fixtures and projected output
+
+Reviewed the complete `crates/hypermesh/competitive/support.rs` source, including
+the local hull-snap scale, the diagnostic edge traversal, engine imports, and
+every fixture constructor. Traced the projection and metric checks through
+`crates/hypermesh/tests/competitive.rs`, the Criterion driver, and the
+corresponding finite-metric comparison in `benchmarks/support/competitive.rs`
+and `tests/competitive.rs`. These adapters own the cross-engine diagnostics.
+Native Boolean semantics and per-triangle provenance remain with Hypermesh.
+
+On the starting revision, projecting one disjoint box reported sixteen
+positions for its eight corners. An unbounded exterior with no faces could
+enter the same summary as an empty solid. The regression constructs a native
+multi-root program under both policies, checks the selected box's bounds and
+oriented corners, and requires an empty position table for the intersection.
+An independent all-space case checks rejection at the bounded projection edge.
+The 64-bit index regression reproduced a half-edge import aliasing vertex
+index 2^32 to zero. Both comparison harnesses accepted infinity against one.
+Their tests now check nonfinite values as observations and expectations and
+exercise both the absolute floor and relative scaling on finite inputs.
+
+The box oracle also reported the original extent after subtracting a slab
+covering a complete end face. Its regression covers both ends on every axis,
+a middle cut, and a partial transverse cut. The shared four-root native
+adapter now returns its predicate receipt and the corpus checks certified
+completion. The opt-in control hull and subdivided fixture convexity checks
+inspect their own receipts before use. These assertions concern the actual
+imported or snapped coordinates. They do not prove that snapping preserves
+the unsnapped control surface.
+
+Private Rustdoc JSON from the integration target contained attached prose for
+137 named declarations in the shared adapter. Sixteen compiler-derived clone,
+equality and debug methods had no individually attached prose. Their receivers
+and fields were reviewed in source. Libtest-only bodies and the function-local
+scale were reviewed separately. The checker also reported 25 anonymous records.
+
+The release all-feature Hypermesh competitive harness passed 28 cases with
+the verified external fixture enabled and an 8 GiB address-space cap. Only
+the manual 65-line crossing grid was excluded. All seven YeahRight cases
+passed again after the final receipt assertions. The root competitive suite
+passed its five ordinary and one opt-in case with `obj-io` and no default
+features. Criterion smoke mode completed all 163 Hypermesh comparison rows.
+These runs check completion and assertions, without a timing comparison.
+Focused warning-denied Clippy passed for both crates, including the affected
+benchmarks and Hypermesh examples. The warning-denied private library docs,
+workspace formatting, and eighteen audit-tool tests passed. The file inventory
+lists 1,108 tracked Rust paths without an exact ledger reference.
+
 ## Next work
 
 Check opportunities to reuse a certified proper-crossing witness directly
@@ -53022,7 +53070,6 @@ promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
 of PCB geometry as their owning modules are audited. Review GPU resource release on
 partial initialization and application exit in the Hypermesh UI consumer.
-Continue the semantic review of the shared competitive corpus generators and projection adapters.
 
 Reconcile partial Hypersolve reviews and configuration coverage against the existing whole-file records.
 Consult existing whole-file records before selecting the next batch, and maintain

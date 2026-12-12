@@ -1,3 +1,6 @@
+//! Shared mesh Boolean fixtures and measurement adapters for tests, examples and benchmarks.
+//! Native expression results and projected binary64 diagnostics have separate evidence.
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod yeahright;
@@ -15,36 +18,63 @@ use manifold_rust::{
 use three_d_asset::{Indices, Positions, TriMesh};
 use tri_mesh::Mesh as TriMeshHalfEdge;
 
+/// Relative tolerance with an absolute floor for metric comparisons, also the absolute threshold
+/// for doubled triangle area.
 const METRIC_TOLERANCE: f64 = 1.0e-8;
+/// Multiply projected coordinates by this factor before rounding to integer diagnostic keys.
 const KEY_SCALE: f64 = 1.0e9;
+/// Permit the 512-bit approximate predicate terminal for native comparisons. Results carry their
+/// own certainty.
 pub const APPROXIMATE_CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
+/// Require the strict predicate policy for the corresponding native comparison rows.
 pub const STRICT_CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
+/// Number of equal segments per original edge of each large overlapping box.
 pub const LARGE_SUBDIVISIONS: usize = 16;
+/// Expected surface size after subdividing all twelve box triangles.
 pub const LARGE_TRIANGLES_PER_MESH: usize = 12 * LARGE_SUBDIVISIONS * LARGE_SUBDIVISIONS;
+/// Edge subdivision schedules for coincident boxes with competing face diagonals.
 pub const DENSE_COPLANAR_DIVISIONS: [usize; 3] = [4, 16, 32];
+/// Strip counts per direction in the slab crossing stress family.
 pub const DENSE_CROSSING_GRID_LINE_COUNTS: [usize; 3] = [5, 17, 65];
+/// Number of disjoint grid cells contributing one shell to each operand.
 pub const SPARSE_MULTISHELL_COUNTS: [usize; 3] = [8, 64, 512];
+/// Numbers of separated crossing-shell pairs inside the self-intersecting operand.
 pub const SELF_PWN_CLUSTER_COUNTS: [usize; 3] = [8, 64, 512];
+/// Construction depths counting the initial square root and successive sine applications.
 pub const DEEP_SYMBOLIC_TRANSLATION_DEPTHS: [usize; 4] = [1, 8, 32, 128];
+/// Box edge segments held fixed while the exact similarity coefficient grows in width.
 pub const WIDE_RATIONAL_DIVISIONS: usize = 16;
+/// Binary denominator exponents for the near-unit exact similarity.
 pub const WIDE_RATIONAL_SHIFTS: [u32; 3] = [64, 512, 2048];
+/// Box edge segments held fixed while the z thickness decreases.
 pub const THIN_DYADIC_DIVISIONS: usize = 16;
+/// Powers of two dividing the exact z coordinates of sheared boxes.
 pub const THIN_DYADIC_SHIFTS: [u32; 3] = [64, 512, 2048];
+/// Initial edge segmentation of the snapped control hull before midpoint refinement.
 pub const YEAHRIGHT_SUBDIVISIONS: usize = 2;
+/// Position records expected in the original verified control OBJ.
 pub const YEAHRIGHT_CONTROL_VERTICES: usize = 5_687;
+/// Triangle rows expected from the original control OBJ before hull construction.
 pub const YEAHRIGHT_CONTROL_TRIANGLES: usize = 11_894;
+/// Final segments per original hull edge in the two larger memory workloads.
 pub const YEAHRIGHT_STRESS_SUBDIVISIONS: [usize; 2] = [4, 8];
 
+/// Bounded binary set operations common to the three comparison engines.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
+    /// Retain material belonging to either operand.
     Union,
+    /// Retain the common solid material.
     Intersection,
+    /// Retain the left solid after removing the right.
     Difference,
 }
 
 impl Operation {
+    /// Fixture expectation order shared by volume and bounds tables.
     pub const ALL: [Self; 3] = [Self::Union, Self::Intersection, Self::Difference];
 
+    /// Stable lowercase operation label used in benchmark IDs and failure messages.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Union => "union",
@@ -53,6 +83,7 @@ impl Operation {
         }
     }
 
+    /// Select the native two-operand program operator.
     fn hypermesh(self) -> BooleanOp {
         match self {
             Self::Union => BooleanOp::Union,
@@ -61,6 +92,7 @@ impl Operation {
         }
     }
 
+    /// Translate the comparison operation into boolmesh's add, intersect or subtract selector.
     fn boolmesh(self) -> BoolmeshOp {
         match self {
             Self::Union => BoolmeshOp::Add,
@@ -70,35 +102,57 @@ impl Operation {
     }
 }
 
+/// Binary64 indexed surface for fixture exchange and projected measurements. Carries no native
+/// predicate receipt or source-triangle mapping.
 #[derive(Clone, Debug)]
 pub struct RawMesh {
+    /// Cartesian coordinates in vertex-index order. Distinct indices may have identical
+    /// coordinates.
     pub positions: Vec<[f64; 3]>,
+    /// Oriented zero-based triples referencing the position table.
     pub triangles: Vec<[usize; 3]>,
 }
 
+/// Two comparison surfaces with independently specified regularized volume and bounds
+/// expectations for each common operation.
 #[derive(Clone, Debug)]
 pub struct Case {
+    /// Corpus label shared by benchmark rows and diagnostic messages.
     pub name: &'static str,
+    /// First input and the material retained by left-minus-right.
     pub left: RawMesh,
+    /// Second input and the cutter for left-minus-right.
     pub right: RawMesh,
+    /// Solid volumes in union, intersection and left-difference order.
     pub expected_volumes: [f64; 3],
+    /// Cartesian extents in operation order, with no bounds for an empty result.
     pub expected_bounds: [Option<Bounds>; 3],
 }
 
+/// Named pair of projected fixture surfaces without analytic output tables.
 #[derive(Clone, Debug)]
 pub struct MeshPair {
+    /// Fixture identifier used to select and report the workload.
     pub name: &'static str,
+    /// Control surface or its subdivided hull, depending on the fixture.
     pub left: RawMesh,
+    /// Clipping box or transformed control paired with the left surface.
     pub right: RawMesh,
 }
 
+/// Native inputs retaining their Real coordinate expressions through the Boolean call.
 #[derive(Clone, Debug)]
 pub struct ExactMeshPair {
+    /// Workload label, including the parameter suffix at published stress sizes.
     pub name: &'static str,
+    /// First native operand in the shared expression program.
     pub left: TriangleMesh,
+    /// Second native operand in the shared expression program.
     pub right: TriangleMesh,
 }
 
+/// Import each fixture coordinate as its exact binary value and keep the case name. The returned
+/// pair omits the measurement oracle.
 pub fn exact_mesh_pair(case: Case) -> ExactMeshPair {
     ExactMeshPair {
         name: case.name,
@@ -107,14 +161,18 @@ pub fn exact_mesh_pair(case: Case) -> ExactMeshPair {
     }
 }
 
+/// Read the nonzero denominator exponent from a parameterized wide-rational fixture name.
 pub fn wide_rational_shift(name: &str) -> Option<u32> {
     fixture_shift(name, "wide_rational_boxes_")
 }
 
+/// Read the nonzero thickness exponent from a parameterized thin-box fixture name.
 pub fn thin_dyadic_shift(name: &str) -> Option<u32> {
     fixture_shift(name, "thin_dyadic_boxes_")
 }
 
+/// Parse a matching prefix followed by a positive u32, returning None for a missing prefix,
+/// overflow or invalid suffix.
 fn fixture_shift(name: &str, prefix: &str) -> Option<u32> {
     name.strip_prefix(prefix)?
         .parse::<u32>()
@@ -122,6 +180,8 @@ fn fixture_shift(name: &str, prefix: &str) -> Option<u32> {
         .filter(|shift| *shift != 0)
 }
 
+/// Read a positive usize depth from the symbolic translation workload label. Unparameterized or
+/// malformed labels yield None.
 pub fn deep_symbolic_translation_depth(name: &str) -> Option<usize> {
     name.strip_prefix("deep_symbolic_translated_boxes_")?
         .parse::<usize>()
@@ -130,45 +190,74 @@ pub fn deep_symbolic_translation_depth(name: &str) -> Option<usize> {
 }
 
 impl Case {
+    /// Select the analytic volume for the requested Boolean.
     pub fn expected_volume(&self, operation: Operation) -> f64 {
         self.expected_volumes[operation_index(operation)]
     }
 
+    /// Select the analytic bounding box, including the empty result.
     pub fn expected_bounds(&self, operation: Operation) -> Option<Bounds> {
         self.expected_bounds[operation_index(operation)]
     }
 }
 
+/// Axis-aligned extrema of a nonempty fixture or projected surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
+    /// Lower Cartesian extent on each axis.
     pub min: [f64; 3],
+    /// Upper Cartesian extent on each axis.
     pub max: [f64; 3],
 }
 
+/// Diagnostic measurements of projected triangles. Quantized edge adjacency and floating
+/// arithmetic limit what these checks establish about native geometry.
 #[derive(Clone, Debug)]
 pub struct Summary {
+    /// Distinct quantized position keys, or the number of stored positions when there are no
+    /// faces.
     pub vertices: usize,
+    /// Number of input face triples, including degenerate rows.
     pub triangles: usize,
+    /// Face components connected by shared undirected quantized edges.
     pub components: usize,
+    /// Magnitude of the sum of signed origin-tetrahedron volumes. Interpreting it as solid
+    /// volume requires consistent boundary winding.
     pub volume: f64,
+    /// Sum of unsigned projected triangle areas.
     pub surface_area: f64,
+    /// Extrema of all stored positions when faces are present. A faceless mesh has no bounds.
     pub bounds: Option<Bounds>,
+    /// Every quantized undirected edge occurs twice with opposite directions. The empty surface
+    /// passes.
     pub closed: bool,
+    /// Every stored coordinate is finite. Derived metric arithmetic is checked separately where
+    /// consumed.
     pub finite: bool,
+    /// Every triangle has doubled area above the absolute metric threshold.
     pub nondegenerate: bool,
 }
 
+/// Engine-specific imports of the same ordered pair, reusable across operation timings.
 pub struct PreparedInputs {
+    /// Native triangle meshes built from the exact binary coordinates.
     pub hypermesh: [TriangleMesh; 2],
+    /// Manifold inputs constructed by boolmesh from flattened coordinates and indices.
     pub boolmesh: [BoolmeshManifold; 2],
+    /// Validated Manifold imports carrying three double-precision position properties per
+    /// vertex.
     pub manifold: [ManifoldRs; 2],
 }
 
+/// Multiply side lengths for ordered corners of an axis-aligned box.
 fn box_volume(min: [f64; 3], max: [f64; 3]) -> f64 {
     (0..3).map(|axis| max[axis] - min[axis]).product()
 }
 
-fn box_case(name: &'static str, inputs: [([f64; 3], [f64; 3]); 2]) -> Case {
+/// Build the corpus's two positive-volume boxes with ordered corners, inclusion-exclusion
+/// volumes, and regularized bounds. Only a cut spanning both transverse directions can
+/// remove a whole extremal face.
+pub(super) fn box_case(name: &'static str, inputs: [([f64; 3], [f64; 3]); 2]) -> Case {
     let [(left_min, left_max), (right_min, right_max)] = inputs;
     let intersection_min = std::array::from_fn(|axis| left_min[axis].max(right_min[axis]));
     let intersection_max = std::array::from_fn(|axis| left_max[axis].min(right_max[axis]));
@@ -177,6 +266,23 @@ fn box_case(name: &'static str, inputs: [([f64; 3], [f64; 3]); 2]) -> Case {
         .product::<f64>();
     let left_volume = box_volume(left_min, left_max);
     let right_volume = box_volume(right_min, right_max);
+    let covered: [bool; 3] = std::array::from_fn(|axis| {
+        right_min[axis] <= left_min[axis] && left_max[axis] <= right_max[axis]
+    });
+    let mut difference = Bounds {
+        min: left_min,
+        max: left_max,
+    };
+    for axis in 0..3 {
+        if covered[(axis + 1) % 3] && covered[(axis + 2) % 3] {
+            if right_min[axis] <= left_min[axis] {
+                difference.min[axis] = left_min[axis].max(right_max[axis]);
+            }
+            if left_max[axis] <= right_max[axis] {
+                difference.max[axis] = left_max[axis].min(right_min[axis]);
+            }
+        }
+    }
     Case {
         name,
         left: box_mesh(left_min, left_max),
@@ -195,14 +301,13 @@ fn box_case(name: &'static str, inputs: [([f64; 3], [f64; 3]); 2]) -> Case {
                 min: intersection_min,
                 max: intersection_max,
             }),
-            (left_volume > intersection_volume).then_some(Bounds {
-                min: left_min,
-                max: left_max,
-            }),
+            (!covered.into_iter().all(|full| full)).then_some(difference),
         ],
     }
 }
 
+/// Map each position once and preserve face indices and winding order. Callers choose an
+/// orientation-preserving map for solid fixtures.
 fn transform_mesh(mesh: &RawMesh, transform: impl Fn([f64; 3]) -> [f64; 3]) -> RawMesh {
     RawMesh {
         positions: mesh.positions.iter().copied().map(transform).collect(),
@@ -237,8 +342,8 @@ pub fn crossing_octahedra_case() -> Case {
 }
 
 /// Two boxes under the integer affine map `(u, v, w) -> (2u + v, 2v, 2w)`.
-/// This preserves a closed convex oracle while making every side plane
-/// non-axis-aligned in at least one coordinate pair.
+/// The determinant is eight. Constant-u faces become oblique while the y and z
+/// bounds can still be read directly from the scaled operand intervals.
 pub fn affine_boxes_case() -> Case {
     let affine = |mesh: &RawMesh| transform_mesh(mesh, |[u, v, w]| [2.0 * u + v, 2.0 * v, 2.0 * w]);
     Case {
@@ -263,6 +368,8 @@ pub fn affine_boxes_case() -> Case {
     }
 }
 
+/// Build the partially overlapping axis-aligned pair used as the base for subdivision and exact
+/// scalar stress cases.
 pub fn overlapping_boxes_case() -> Case {
     box_case(
         "overlapping_boxes",
@@ -273,6 +380,8 @@ pub fn overlapping_boxes_case() -> Case {
     )
 }
 
+/// Assemble bounded competitor cases covering containment, contact, crossings, disconnected
+/// shells and a clipped torus.
 pub fn corpus() -> Vec<Case> {
     vec![
         overlapping_boxes_case(),
@@ -441,6 +550,9 @@ pub fn dense_coplanar_box_case(divisions: usize) -> Case {
     case
 }
 
+/// Enumerate a square ring of occupied lattice cells, emit only exposed quads as oriented
+/// triangle pairs and share their integer corners. Requires positive depth and walls with a
+/// nonempty central hole.
 fn voxel_torus_mesh(outer: usize, wall: usize, depth: usize) -> RawMesh {
     assert!(wall > 0 && depth > 0 && wall * 2 < outer);
     let outer = i32::try_from(outer).expect("voxel torus extent fits i32");
@@ -495,6 +607,7 @@ fn voxel_torus_mesh(outer: usize, wall: usize, depth: usize) -> RawMesh {
     }
 }
 
+/// Subdivide each base box into the published 3,072 triangles and assert both input sizes.
 pub fn large_boolean_case() -> Case {
     let mut case = subdivided_overlapping_boxes(LARGE_SUBDIVISIONS);
     case.name = "subdivided_overlapping_boxes_3072_each";
@@ -503,6 +616,8 @@ pub fn large_boolean_case() -> Case {
     case
 }
 
+/// Split each base triangle into a square number of faces using a positive power-of-two edge
+/// count. Retain the original solid expectations.
 fn subdivided_overlapping_boxes(divisions: usize) -> Case {
     assert!(divisions > 0 && divisions.is_power_of_two());
     let mut case = overlapping_boxes_case();
@@ -511,11 +626,15 @@ fn subdivided_overlapping_boxes(divisions: usize) -> Case {
     case
 }
 
+/// Construct the exact factor one plus two to the negative shift for the wide-rational box
+/// similarity.
 pub fn wide_rational_scale(shift: u32) -> Real {
     let denominator = fixture_power_of_two(shift);
     Real::new((&denominator + Rational::one()) / &denominator)
 }
 
+/// Raise rational two to the supplied exponent, panicking if the fixture exceeds the eager exact
+/// power budget.
 fn fixture_power_of_two(shift: u32) -> Rational {
     Rational::new(2)
         .powi(i64::from(shift).into())
@@ -552,6 +671,7 @@ pub fn wide_rational_overlapping_box_case(divisions: usize, shift: u32) -> Exact
     }
 }
 
+/// Construct the positive exact z scale two to the negative shift.
 pub fn thin_dyadic_scale(shift: u32) -> Real {
     let denominator = fixture_power_of_two(shift);
     Real::new(Rational::one() / denominator)
@@ -588,14 +708,18 @@ pub fn thin_dyadic_overlapping_box_case(divisions: usize, shift: u32) -> ExactMe
     }
 }
 
+/// Build the opt-in hull and clipping box at the initial subdivision level.
 pub fn yeahright_boolean_case() -> MeshPair {
     yeahright_boolean_case_with_subdivisions(YEAHRIGHT_SUBDIVISIONS)
 }
 
+/// Read the opt-in environment switch for external control-mesh acquisition.
 pub fn yeahright_enabled() -> bool {
     yeahright::enabled()
 }
 
+/// Parse the verified opt-in OBJ and require the published position and triangle counts.
+/// Acquisition and parse failures abort fixture setup.
 pub fn yeahright_control_mesh() -> RawMesh {
     let mesh = parse_triangle_obj(&yeahright::control_mesh_source());
     assert_eq!(mesh.positions.len(), YEAHRIGHT_CONTROL_VERTICES);
@@ -622,6 +746,8 @@ pub fn yeahright_full_rotated_case() -> MeshPair {
     }
 }
 
+/// Import both full-resolution surfaces after the rotated copy has been constructed in binary64.
+/// Native coordinates are exact relative to those inputs.
 pub fn exact_yeahright_full_rotated_case() -> ExactMeshPair {
     let case = yeahright_full_rotated_case();
     ExactMeshPair {
@@ -631,13 +757,21 @@ pub fn exact_yeahright_full_rotated_case() -> ExactMeshPair {
     }
 }
 
+/// Require a certified control-point hull under the approximate policy, project and snap its vertices,
+/// then subdivide against a fixed clipping box. Accept powers of two from two upward. The
+/// published grid precision assumes at most eight segments per edge.
 pub fn yeahright_boolean_case_with_subdivisions(subdivisions: usize) -> MeshPair {
     assert!(subdivisions.is_power_of_two());
     assert!(subdivisions >= YEAHRIGHT_SUBDIVISIONS);
     let control = yeahright_control_mesh();
     let hull = hypermesh::convex_hull(&APPROXIMATE_CONTEXT, &to_hypermesh(&control).positions)
-        .expect("YeahRight control points span a three-dimensional hull")
-        .into_value();
+        .expect("YeahRight control points span a three-dimensional hull");
+    assert_eq!(
+        hull.certainty,
+        hypermesh::MeshCertainty::Certified,
+        "YeahRight control hull"
+    );
+    let hull = hull.value;
     let base = RawMesh {
         positions: hull
             .positions
@@ -673,10 +807,13 @@ pub fn yeahright_boolean_case_with_subdivisions(subdivisions: usize) -> MeshPair
     }
 }
 
+/// Import both corpus operands for each engine before timing their Booleans.
 pub fn prepare(case: &Case) -> PreparedInputs {
     prepare_meshes(&case.left, &case.right)
 }
 
+/// Build all three engine-specific pairs in left/right order. Competitor import errors abort
+/// fixture setup.
 pub fn prepare_meshes(left: &RawMesh, right: &RawMesh) -> PreparedInputs {
     PreparedInputs {
         hypermesh: [to_hypermesh(left), to_hypermesh(right)],
@@ -685,10 +822,17 @@ pub fn prepare_meshes(left: &RawMesh, right: &RawMesh) -> PreparedInputs {
     }
 }
 
+/// Require certified convexity of the imported, snapped left hull before preparing the
+/// competitor inputs. This check concerns the fixture after projection and subdivision.
 pub fn prepare_yeahright(case: &MeshPair) -> PreparedInputs {
     let exact_hull = to_hypermesh(&case.left);
-    certify_convex_mesh(&APPROXIMATE_CONTEXT, exact_hull.as_ref())
-        .expect("the dyadic YeahRight benchmark hull is exactly convex");
+    let convexity = certify_convex_mesh(&APPROXIMATE_CONTEXT, exact_hull.as_ref())
+        .expect("the dyadic YeahRight benchmark hull is convex");
+    assert_eq!(
+        convexity.certainty,
+        hypermesh::MeshCertainty::Certified,
+        "YeahRight subdivided hull convexity"
+    );
     PreparedInputs {
         hypermesh: [exact_hull, to_hypermesh(&case.right)],
         boolmesh: [to_boolmesh(&case.left), to_boolmesh(&case.right)],
@@ -718,8 +862,12 @@ pub fn run_hypermesh_batch(
 }
 
 /// Materializes the four bounded two-operand results emitted by CGAL's
-/// `corefine_and_compute_boolean_operations` from one shared arrangement.
-pub fn run_hypermesh_all(context: &MeshContext, inputs: &[TriangleMesh; 2]) -> BooleanMeshBatch {
+/// `corefine_and_compute_boolean_operations` from one shared arrangement. Roots are union,
+/// intersection, left difference and right difference. The outcome retains local certainty.
+pub fn run_hypermesh_all(
+    context: &MeshContext,
+    inputs: &[TriangleMesh; 2],
+) -> MeshOutcome<BooleanMeshBatch> {
     let nodes = [
         BooleanExpression::Operand(0),
         BooleanExpression::Operand(1),
@@ -740,9 +888,10 @@ pub fn run_hypermesh_all(context: &MeshContext, inputs: &[TriangleMesh; 2]) -> B
         },
     )
     .expect("hypermesh shared four-result arrangement failed")
-    .into_value()
 }
 
+/// Run the binary operation and copy its indexed boundary. Normalize boolmesh's empty-position
+/// error to an empty result and panic on other failures.
 pub fn run_boolmesh(inputs: &[BoolmeshManifold; 2], operation: Operation) -> RawMesh {
     let result = match compute_boolean(&inputs[0], &inputs[1], operation.boolmesh()) {
         Ok(result) => result,
@@ -771,6 +920,7 @@ pub fn run_boolmesh(inputs: &[BoolmeshManifold; 2], operation: Operation) -> Raw
     }
 }
 
+/// Run the ordered Manifold operation, require successful status and copy the exported boundary.
 pub fn run_manifold(inputs: &[ManifoldRs; 2], operation: Operation) -> RawMesh {
     let result = match operation {
         Operation::Union => inputs[0].union(&inputs[1]),
@@ -786,6 +936,9 @@ pub fn run_manifold(inputs: &[ManifoldRs; 2], operation: Operation) -> RawMesh {
     raw_from_manifold(&result)
 }
 
+/// Measure oriented volume and unsigned area from projected corners. Round vertex keys for edge
+/// balance and connectivity. Out-of-range indices panic. The edge-to-face adjacency can grow
+/// quadratically at high-valence edges.
 pub fn summarize(mesh: &RawMesh) -> Summary {
     if mesh.triangles.is_empty() {
         return Summary {
@@ -873,6 +1026,8 @@ pub fn summarize(mesh: &RawMesh) -> Summary {
     }
 }
 
+/// Require finite coordinates, positive nondegenerate face areas, paired edge uses and the
+/// fixture volume and bounds. These are projected diagnostics for the shared corpus.
 pub fn assert_summary(engine: &str, case: &Case, operation: Operation, summary: &Summary) {
     assert!(summary.finite, "{engine} produced non-finite coordinates");
     assert!(
@@ -906,14 +1061,19 @@ pub fn assert_summary(engine: &str, case: &Case, operation: Operation, summary: 
     );
 }
 
+/// Require finite operands and absolute error at most the tolerance times the larger magnitude,
+/// with a scale floor of one. A mismatch panics with the caller's context.
 pub fn assert_close(actual: f64, expected: f64, context: &str) {
     let scale = actual.abs().max(expected.abs()).max(1.0);
     assert!(
-        (actual - expected).abs() <= METRIC_TOLERANCE * scale,
+        actual.is_finite()
+            && expected.is_finite()
+            && (actual - expected).abs() <= METRIC_TOLERANCE * scale,
         "{context}: expected {expected}, got {actual}"
     );
 }
 
+/// Require equal presence of bounds and apply the finite metric tolerance to all six extrema.
 pub fn assert_bounds_close(actual: Option<Bounds>, expected: Option<Bounds>, context: &str) {
     match (actual, expected) {
         (None, None) => {}
@@ -937,6 +1097,8 @@ pub fn assert_bounds_close(actual: Option<Bounds>, expected: Option<Bounds>, con
     }
 }
 
+/// Import indexed topology into a half-edge mesh and require validity and closure. Return
+/// vertex, face and component counts, or three zeros for a faceless input.
 pub fn validate_with_tri_mesh(mesh: &RawMesh) -> (usize, usize, usize) {
     if mesh.triangles.is_empty() {
         return (0, 0, 0);
@@ -954,6 +1116,8 @@ pub fn validate_with_tri_mesh(mesh: &RawMesh) -> (usize, usize, usize) {
     )
 }
 
+/// Import finite binary64 coordinates exactly and preserve face indices. Nonfinite coordinates
+/// panic at the scalar boundary.
 pub fn to_hypermesh(mesh: &RawMesh) -> TriangleMesh {
     TriangleMesh::new(
         mesh.positions
@@ -967,12 +1131,15 @@ pub fn to_hypermesh(mesh: &RawMesh) -> TriangleMesh {
     )
 }
 
+/// Flatten positions and triangle indices for boolmesh's manifold constructor. Invalid fixture
+/// input panics.
 pub fn to_boolmesh(mesh: &RawMesh) -> BoolmeshManifold {
     let positions = mesh.positions.iter().flatten().copied().collect::<Vec<_>>();
     let indices = mesh.triangles.iter().flatten().copied().collect::<Vec<_>>();
     BoolmeshManifold::new(&positions, &indices).expect("fixture is valid boolmesh input")
 }
 
+/// Import an indexed binary64 position-only mesh and require successful Manifold status.
 pub fn to_manifold(mesh: &RawMesh) -> ManifoldRs {
     let manifold = ManifoldRs::from_mesh_gl64(&MeshGL64 {
         num_prop: 3,
@@ -993,6 +1160,8 @@ pub fn to_manifold(mesh: &RawMesh) -> ManifoldRs {
     manifold
 }
 
+/// Copy projected positions and flatten each oriented face for the half-edge importer. An index
+/// exceeding the asset's u32 representation panics.
 pub fn to_three_d_asset(mesh: &RawMesh) -> TriMesh {
     TriMesh {
         positions: Positions::F64(
@@ -1005,35 +1174,46 @@ pub fn to_three_d_asset(mesh: &RawMesh) -> TriMesh {
             mesh.triangles
                 .iter()
                 .flatten()
-                .map(|&index| index as u32)
+                .map(|&index| u32::try_from(index).expect("vertex index exceeds u32"))
                 .collect(),
         ),
         ..TriMesh::default()
     }
 }
 
+/// Project one bounded root for measurement. Compact referenced vertices in native index order
+/// and preserve triangle order and winding. Empty roots have no positions. An absent root,
+/// invalid index, unbounded selection or unavailable projection panics. The raw surface omits
+/// provenance and certainty.
 pub fn raw_from_hypermesh_batch(batch: &BooleanMeshBatch, output: usize) -> RawMesh {
     let result = &batch.results[output];
+    assert!(!result.exterior_inside, "unbounded Boolean output {output}");
+    let mut indices: BTreeMap<_, _> = result.triangles.iter().flatten().map(|&i| (i, 0)).collect();
+    let positions = indices
+        .iter_mut()
+        .enumerate()
+        .map(|(local, (&global, index))| {
+            *index = local;
+            let vertex = &batch.vertices[global as usize];
+            [
+                approximate(&vertex.x),
+                approximate(&vertex.y),
+                approximate(&vertex.z),
+            ]
+        })
+        .collect();
     RawMesh {
-        positions: batch
-            .vertices
-            .iter()
-            .map(|vertex| {
-                [
-                    approximate(&vertex.x),
-                    approximate(&vertex.y),
-                    approximate(&vertex.z),
-                ]
-            })
-            .collect(),
+        positions,
         triangles: result
             .triangles
             .iter()
-            .map(|triangle| triangle.map(|index| index as usize))
+            .map(|row| row.map(|i| indices[&i]))
             .collect(),
     }
 }
 
+/// Copy xyz from each exported property row and group Manifold's triangle indices in threes.
+/// Assumes a valid position-bearing export with indices representable on the host.
 fn raw_from_manifold(manifold: &ManifoldRs) -> RawMesh {
     let mesh = manifold.get_mesh_gl64(-1);
     let stride = mesh.num_prop as usize;
@@ -1059,6 +1239,7 @@ fn raw_from_manifold(manifold: &ManifoldRs) -> RawMesh {
     }
 }
 
+/// Triangulate the six outward-oriented faces of the axis-aligned box between ordered corners.
 pub fn box_mesh(min: [f64; 3], max: [f64; 3]) -> RawMesh {
     RawMesh {
         positions: vec![
@@ -1088,6 +1269,7 @@ pub fn box_mesh(min: [f64; 3], max: [f64; 3]) -> RawMesh {
     }
 }
 
+/// Flip each box quad's diagonal while retaining its corner positions and outward winding.
 fn box_mesh_with_alternate_diagonals(min: [f64; 3], max: [f64; 3]) -> RawMesh {
     let mut mesh = box_mesh(min, max);
     for pair in mesh.triangles.as_chunks_mut::<2>().0 {
@@ -1100,6 +1282,7 @@ fn box_mesh_with_alternate_diagonals(min: [f64; 3], max: [f64; 3]) -> RawMesh {
     mesh
 }
 
+/// Place a right tetrahedron at the supplied corner, extending a positive size along each axis.
 fn tetrahedron(origin: [f64; 3], size: f64) -> RawMesh {
     let [x, y, z] = origin;
     RawMesh {
@@ -1113,6 +1296,7 @@ fn tetrahedron(origin: [f64; 3], size: f64) -> RawMesh {
     }
 }
 
+/// Triangulate the boundary of the L1 ball with the given center and positive radius.
 fn octahedron(center: [f64; 3], radius: f64) -> RawMesh {
     let [x, y, z] = center;
     RawMesh {
@@ -1137,6 +1321,8 @@ fn octahedron(center: [f64; 3], radius: f64) -> RawMesh {
     }
 }
 
+/// Append a disconnected indexed surface by translating its vertex indices by the original
+/// position count. Checked index addition panics on overflow.
 fn append_raw_mesh(target: &mut RawMesh, source: RawMesh) {
     let vertex_offset = target.positions.len();
     target.positions.extend(source.positions);
@@ -1151,6 +1337,8 @@ fn append_raw_mesh(target: &mut RawMesh, source: RawMesh) {
         }));
 }
 
+/// Find the smallest positive integer side whose cube accommodates the requested cells, treating
+/// a cubing overflow as sufficient capacity.
 fn cubic_grid_side(item_count: usize) -> usize {
     let mut side = 1_usize;
     while side
@@ -1164,10 +1352,13 @@ fn cubic_grid_side(item_count: usize) -> usize {
     side
 }
 
+/// Decode a zero-based grid index in x-fastest order for a positive side length.
 fn grid_cell(item: usize, side: usize) -> [usize; 3] {
     [item % side, (item / side) % side, item / side / side]
 }
 
+/// Map a cell to an eight-unit lattice spacing. Scaled indices must fit u32 before exact
+/// binary64 conversion.
 fn grid_origin(cell: [usize; 3]) -> [f64; 3] {
     cell.map(|coordinate| {
         f64::from(
@@ -1444,6 +1635,8 @@ pub fn deep_symbolic_translated_box_case(depth: usize) -> (ExactMeshPair, [Real;
     )
 }
 
+/// Split each face on a positive barycentric edge grid into divisions squared triangles. Weld
+/// coincident diagnostic keys across faces, keeping the first position at each rounded key.
 fn subdivide(mesh: &RawMesh, divisions: usize) -> RawMesh {
     assert!(divisions > 0);
     let mut positions = Vec::<[f64; 3]>::new();
@@ -1491,6 +1684,8 @@ fn subdivide(mesh: &RawMesh, divisions: usize) -> RawMesh {
     }
 }
 
+/// Quarter each face using one binary64 midpoint per unordered pair of source vertex indices.
+/// Existing vertices retain their indices.
 fn subdivide_raw_midpoints(mesh: &RawMesh) -> RawMesh {
     let mut positions = mesh.positions.to_vec();
     let mut edge_midpoints = BTreeMap::<[usize; 2], usize>::new();
@@ -1520,6 +1715,10 @@ fn subdivide_raw_midpoints(mesh: &RawMesh) -> RawMesh {
     }
 }
 
+/// Read the first three binary64 coordinates of vertex rows and fan-triangulate faces in file
+/// order. Face references use positive one-based position indices with optional slash fields.
+/// Other record types are ignored. Malformed rows and unresolved indices panic. Coordinate
+/// finiteness is checked at later import.
 pub fn parse_triangle_obj(source: &str) -> RawMesh {
     let mut positions = Vec::new();
     let mut triangles = Vec::new();
@@ -1582,6 +1781,7 @@ pub fn parse_triangle_obj(source: &str) -> RawMesh {
     }
 }
 
+/// Index the fixture oracle in union, intersection and left-difference order.
 fn operation_index(operation: Operation) -> usize {
     match operation {
         Operation::Union => 0,
@@ -1590,20 +1790,26 @@ fn operation_index(operation: Operation) -> usize {
     }
 }
 
+/// Import the exact binary value of a finite fixture coordinate, panicking otherwise.
 fn real(value: f64) -> Real {
     Real::try_from(value).expect("fixture coordinate is finite")
 }
 
+/// Request a finite lossy coordinate for comparative measurements, panicking if projection
+/// overflows.
 fn approximate(value: &Real) -> f64 {
     value
         .to_f64_lossy()
         .expect("competitive fixture result has a finite approximation")
 }
 
+/// Round finite hull coordinates of magnitude at most 512 to multiples of two to the negative
+/// fortieth power for the midpoint stress corpus.
 fn snap_yeahright_coordinate(value: f64) -> f64 {
     // The largest stress subdivision has eight segments per source edge.
     // Keeping source coordinates on a 2^-40 grid leaves three exact midpoint
     // bits below binary64's 53-bit significand throughout this corpus.
+    /// Grid units per coordinate unit before rounding a hull vertex.
     const SCALE: f64 = (1_u64 << 40) as f64;
     assert!(
         value.is_finite() && value.abs() <= 512.0,
@@ -1612,14 +1818,18 @@ fn snap_yeahright_coordinate(value: f64) -> f64 {
     (value * SCALE).round() / SCALE
 }
 
+/// Round projected coordinates on the diagnostic billionth-unit grid. The integer cast saturates
+/// out-of-range values and maps NaN to zero.
 fn quantize(value: f64) -> i64 {
     (value * KEY_SCALE).round() as i64
 }
 
+/// Compute a projected triangle edge by componentwise subtraction.
 fn subtract(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
     [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
 }
 
+/// Compute the oriented binary64 cross product used in projected area and volume measurements.
 fn cross(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
     [
         left[1] * right[2] - left[2] * right[1],
@@ -1628,10 +1838,13 @@ fn cross(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+/// Accumulate three component products for a squared length or oriented determinant.
 fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
 }
 
+/// Reduce each position axis independently to its extrema. The summary calls this for nonempty
+/// face data with addressable corners.
 fn bounds(positions: &[[f64; 3]]) -> Bounds {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
@@ -1644,6 +1857,8 @@ fn bounds(positions: &[[f64; 3]]) -> Bounds {
     Bounds { min, max }
 }
 
+/// Count face components by breadth-first traversal of shared quantized edges. All incident
+/// faces become neighbors, including on non-manifold edges.
 fn component_count<'a>(
     face_count: usize,
     edge_faces: impl Iterator<Item = &'a Vec<usize>>,

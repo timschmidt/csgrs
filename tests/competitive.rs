@@ -166,3 +166,18 @@ fn operation_index(operation: Operation) -> usize {
         Operation::Difference => 2,
     }
 }
+
+/// Reject nonfinite observations and expectations on either side of the scaled tolerance.
+#[test]
+fn competitive_metric_requires_finite_values() {
+    for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        for (actual, expected) in [(value, 1.0), (1.0, value), (value, value)] {
+            assert!(
+                std::panic::catch_unwind(|| assert_close(actual, expected, "metric")).is_err(),
+                "accepted {actual} against {expected}"
+            );
+        }
+    }
+    assert_close(0.0, 1e-9, "absolute floor");
+    assert_close(1e9, 1e9 + 1.0, "relative scale");
+}

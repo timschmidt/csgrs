@@ -792,12 +792,14 @@ fn assert_bounds(actual: Option<Bounds>, expected: Option<Bounds>, context: &str
 }
 
 /// Checks absolute error against `10^-8 * max(1, |actual|, |expected|)`.
-/// Intended for finite benchmark values; does not independently reject every
-/// nonfinite case or certify rounding error. Failure includes the context label.
+/// Both values must be finite. A nonfinite value or tolerance failure panics with the
+/// context label.
 pub fn assert_close(actual: f64, expected: f64, context: &str) {
     let scale = actual.abs().max(expected.abs()).max(1.0);
     assert!(
-        (actual - expected).abs() <= TOLERANCE * scale,
+        actual.is_finite()
+            && expected.is_finite()
+            && (actual - expected).abs() <= TOLERANCE * scale,
         "{context}: expected {expected}, got {actual}"
     );
 }

@@ -351,7 +351,14 @@ fn shared_arrangement_matches_all_four_cgal_boolean_outputs_under_both_policies(
     for case in corpus() {
         let inputs = prepare(&case);
         for (policy, context) in predicate_contexts() {
-            let batch = run_hypermesh_all(&context, &inputs.hypermesh);
+            let outcome = run_hypermesh_all(&context, &inputs.hypermesh);
+            assert_eq!(
+                outcome.certainty,
+                hypermesh::MeshCertainty::Certified,
+                "{} {policy}",
+                case.name
+            );
+            let batch = outcome.value;
             assert_eq!(batch.results.len(), 4, "{} {policy}", case.name);
             for (output, expected_volume) in [
                 case.expected_volumes[0],
@@ -1185,5 +1192,135 @@ fn operation_index(operation: Operation) -> usize {
         Operation::Union => 0,
         Operation::Intersection => 1,
         Operation::Difference => 2,
+    }
+}
+
+/// Project disjoint operands and their empty intersection from one shared arena.
+/// Each root retains just its own indexed points and oriented corners.
+#[test]
+fn competitive_projection_measures_only_the_requested_root() {
+    let boxes = [
+        support::box_mesh([0.0; 3], [1.0; 3]),
+        support::box_mesh([4.0; 3], [5.0; 3]),
+    ];
+    let inputs = boxes.each_ref().map(to_hypermesh);
+    let nodes = [
+        BooleanExpression::Operand(0),
+        BooleanExpression::Operand(1),
+        BooleanExpression::Operation(BooleanOp::Intersection),
+        BooleanExpression::Not(0),
+    ];
+    for (_, context) in predicate_contexts() {
+        let outcome = boolean(
+            &context,
+            &inputs.each_ref().map(|mesh| mesh.as_ref()),
+            BooleanProgram::Expressions {
+                nodes: &nodes,
+                roots: &[0, 1, 2, 3],
+            },
+        )
+        .unwrap();
+        let batch = &outcome.value;
+        for (root, original) in boxes.iter().enumerate() {
+            let projected = raw_from_hypermesh_batch(batch, root);
+            assert_eq!(projected.positions.len(), original.positions.len());
+            assert_eq!(summarize(&projected).bounds, summarize(original).bounds);
+            assert_eq!(
+                projected.triangles.len(),
+                batch.results[root].triangles.len()
+            );
+            for (local, global) in projected
+                .triangles
+                .iter()
+                .zip(&batch.results[root].triangles)
+            {
+                assert_eq!(
+                    local.map(|i| projected.positions[i]),
+                    global.map(|i| {
+                        let point = &batch.vertices[i as usize];
+                        [&point.x, &point.y, &point.z].map(|v| v.to_f64_lossy().unwrap())
+                    })
+                );
+            }
+        }
+        let empty = raw_from_hypermesh_batch(batch, 2);
+        assert!(empty.positions.is_empty() && empty.triangles.is_empty());
+    }
+}
+
+/// Even a boundary-free exterior selection denotes all space and cannot enter a bounded summary.
+#[test]
+#[should_panic(expected = "unbounded Boolean output 0")]
+fn competitive_projection_rejects_unbounded_output() {
+    let batch = hypermesh::BooleanMeshBatch::new(
+        Vec::new(),
+        vec![BooleanMeshResult {
+            exterior_inside: true,
+            ..Default::default()
+        }],
+    );
+    let _ = raw_from_hypermesh_batch(&batch, 0);
+}
+
+/// A raw vertex index outside the half-edge exchange width cannot alias vertex zero.
+#[cfg(target_pointer_width = "64")]
+#[test]
+#[should_panic(expected = "vertex index exceeds u32")]
+fn competitive_projection_rejects_truncated_index() {
+    let mesh = support::RawMesh {
+        positions: vec![[0.0; 3]; 3],
+        triangles: vec![[1_usize << 32, 1, 2]],
+    };
+    let _ = support::to_three_d_asset(&mesh);
+}
+
+/// Reject nonfinite observations and expectations on either side of the scaled tolerance.
+#[test]
+fn competitive_metric_requires_finite_values() {
+    for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        for (actual, expected) in [(value, 1.0), (1.0, value), (value, value)] {
+            assert!(
+                std::panic::catch_unwind(|| assert_close(actual, expected, "metric")).is_err(),
+                "accepted {actual} against {expected}"
+            );
+        }
+    }
+    assert_close(0.0, 1e-9, "absolute floor");
+    assert_close(1e9, 1e9 + 1.0, "relative scale");
+}
+
+/// A cutter covering a whole end face moves the corresponding difference extent.
+/// A middle slab leaves both outer faces and a transverse notch leaves the far corners.
+#[test]
+fn competitive_box_difference_bounds_follow_surviving_faces() {
+    for axis in 0..3 {
+        for (start, end, remaining_min, remaining_max) in [
+            (-1.0, 1.0, 1.0, 4.0),
+            (3.0, 5.0, 0.0, 3.0),
+            (1.0, 3.0, 0.0, 4.0),
+        ] {
+            let mut cutter_min = [-1.0; 3];
+            let mut cutter_max = [5.0; 3];
+            cutter_min[axis] = start;
+            cutter_max[axis] = end;
+            let mut min = [0.0; 3];
+            let mut max = [4.0; 3];
+            min[axis] = remaining_min;
+            max[axis] = remaining_max;
+            let case = support::box_case("slab", [([0.0; 3], [4.0; 3]), (cutter_min, cutter_max)]);
+            assert_eq!(
+                case.expected_bounds(Operation::Difference),
+                Some(support::Bounds { min, max })
+            );
+            cutter_min[(axis + 1) % 3] = 2.0;
+            let case = support::box_case("notch", [([0.0; 3], [4.0; 3]), (cutter_min, cutter_max)]);
+            assert_eq!(
+                case.expected_bounds(Operation::Difference),
+                Some(support::Bounds {
+                    min: [0.0; 3],
+                    max: [4.0; 3]
+                })
+            );
+        }
     }
 }
