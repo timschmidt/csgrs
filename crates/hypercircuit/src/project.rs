@@ -17,32 +17,63 @@ pub enum ModuleBuildError {
     /// A stable module or instance identity could not be constructed.
     InvalidIdentifier,
     /// Two direct child instances share one identity.
-    DuplicateInstance(String),
+    DuplicateInstance(
+        /// Conflicting child instance name.
+        String,
+    ),
     /// A parent-net handle belongs to another checked design.
     ForeignParentNet,
     /// A child-port handle belongs to another checked design.
     ForeignChildPort,
     /// A parent-net handle no longer addresses the parent circuit.
-    UnknownParentNet(String),
+    UnknownParentNet(
+        /// Net named by the stale parent handle.
+        String,
+    ),
     /// A child-port handle no longer addresses the child circuit.
-    UnknownChildPort(String),
+    UnknownChildPort(
+        /// Port named by the stale child handle.
+        String,
+    ),
     /// One child port was bound more than once.
-    DuplicatePortBinding(String),
+    DuplicatePortBinding(
+        /// Repeated child port name.
+        String,
+    ),
     /// A required child port has no parent binding.
-    MissingRequiredPort(String),
+    MissingRequiredPort(
+        /// Required child port without a parent net.
+        String,
+    ),
     /// Two ports exposing one child net were bound to different parent nets.
-    ConflictingChildNetBinding(String),
+    ConflictingChildNetBinding(
+        /// Child net exposed by the incompatible port bindings.
+        String,
+    ),
     /// One circuit id was supplied with different retained definitions.
-    ConflictingCircuitDefinition(CircuitId),
+    ConflictingCircuitDefinition(
+        /// Circuit identity with different logical or schematic definitions.
+        CircuitId,
+    ),
     /// One layout-module id was supplied with different retained definitions.
-    ConflictingLayoutDefinition(LayoutModuleId),
+    ConflictingLayoutDefinition(
+        /// Module identity with different retained layouts.
+        LayoutModuleId,
+    ),
     /// Circuit hierarchy validation or flattening failed.
-    Hierarchy(HierarchyError),
+    Hierarchy(
+        /// Original circuit library or flattening diagnostic.
+        HierarchyError,
+    ),
     /// Layout-module composition failed.
-    Layout(LayoutCompositionError),
+    Layout(
+        /// Original error from composing the flat board.
+        LayoutCompositionError,
+    ),
 }
 
 impl Display for ModuleBuildError {
+    /// Describe a rejected binding, conflicting definition or nested compilation failure.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidIdentifier => formatter.write_str("module hierarchy identity is empty"),
@@ -82,7 +113,16 @@ impl Display for ModuleBuildError {
     }
 }
 
-impl std::error::Error for ModuleBuildError {}
+impl std::error::Error for ModuleBuildError {
+    /// Expose the original validation or composition error to diagnostic consumers.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Hierarchy(source) => Some(source),
+            Self::Layout(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// One recursive child-module instantiation.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,7 +174,9 @@ impl DesignModule {
         self.instantiate_with_overrides(id, child, bindings, transform, Vec::new())
     }
 
-    /// Instantiates a checked child with exact module-parameter overrides.
+    /// Check handle ownership, port coverage and agreement of shared child nets
+    /// before appending the child. Store the transform and parameter overrides
+    /// for hierarchy elaboration during compilation.
     pub fn instantiate_with_overrides<'a, I>(
         &mut self,
         id: impl Into<String>,
@@ -222,7 +264,9 @@ impl DesignModule {
         Ok(id)
     }
 
-    /// Compiles arbitrary nested module intent through the retained hierarchy carriers.
+    /// Collect compatible reusable definitions, compose child-to-root transforms
+    /// and validate the flattened circuit and board. The root supplies the board
+    /// outline and stackup. Recursive traversal has no configured depth limit.
     pub fn compile(&self) -> Result<CheckedProject, ModuleBuildError> {
         let mut circuits = BTreeMap::new();
         let mut layouts = BTreeMap::new();
@@ -241,11 +285,14 @@ impl DesignModule {
             circuits: circuits.into_values().collect(),
         };
         let mut layout_instances = Vec::new();
+        let mut source_overrides = BTreeMap::new();
         collect_layout_instances(
             self,
             &[],
             &LayoutTransform::default(),
             &mut layout_instances,
+            &sources,
+            &mut source_overrides,
         );
         let assembly = LayoutAssembly {
             board: self.design.layout.clone(),
@@ -261,6 +308,7 @@ impl DesignModule {
             composed,
             schematics,
             sources,
+            source_overrides,
         })
     }
 }
@@ -276,10 +324,37 @@ pub struct CheckedProject {
     pub composed: LayoutCompositionReport,
     /// Per-definition schematic review models.
     pub schematics: BTreeMap<CircuitId, SchematicLayout>,
-    /// Per-definition Rust authoring provenance.
+    /// First authoring history encountered for each circuit definition in depth-first declaration order.
     pub sources: BTreeMap<CircuitId, DesignSourceMap>,
+    /// Full source maps at instance paths whose declarations differ from their definition's first history.
+    pub source_overrides: BTreeMap<Vec<SubcircuitInstanceId>, DesignSourceMap>,
 }
 
+impl CheckedProject {
+    /// Borrow the ordered authoring history for a compiled design module.
+    /// An empty path selects the root. Unknown module paths return `None`.
+    pub fn source_map_at(&self, path: &[SubcircuitInstanceId]) -> Option<&DesignSourceMap> {
+        if path.is_empty() {
+            return self.sources.get(&self.circuits.root);
+        }
+        let instance = self
+            .layouts
+            .instances
+            .iter()
+            .find(|instance| instance.hierarchy_path == path)?;
+        let module = self
+            .layouts
+            .modules
+            .iter()
+            .find(|module| module.id == instance.module)?;
+        self.source_overrides
+            .get(path)
+            .or_else(|| self.sources.get(&module.circuit))
+    }
+}
+
+/// Collect the root and all children in declaration order. Circuit, schematic and
+/// module geometry must agree on reuse. The first source map becomes the definition default.
 fn collect_definitions(
     module: &DesignModule,
     is_root: bool,
@@ -318,7 +393,7 @@ fn collect_definitions(
         .entry(module.design.circuit.id.clone())
         .or_insert_with(|| module.design.source_map.clone());
     if !is_root {
-        let layout = module_layout(module)?;
+        let layout = module_layout(module);
         if layouts
             .insert(layout.id.clone(), layout.clone())
             .is_some_and(|existing| existing != layout)
@@ -339,7 +414,9 @@ fn collect_definitions(
     Ok(())
 }
 
-fn module_layout(module: &DesignModule) -> Result<LayoutModule, ModuleBuildError> {
+/// Extract reusable child copper, components and constraints in local coordinates.
+/// The root board supplies the substrate and stackup for assembly.
+fn module_layout(module: &DesignModule) -> LayoutModule {
     let PcbLayout {
         land_patterns,
         placements,
@@ -351,7 +428,7 @@ fn module_layout(module: &DesignModule) -> Result<LayoutModule, ModuleBuildError
         rules,
         ..
     } = module.design.layout.clone();
-    Ok(LayoutModule {
+    LayoutModule {
         id: module.id.clone(),
         circuit: module.design.circuit.id.clone(),
         land_patterns,
@@ -363,14 +440,18 @@ fn module_layout(module: &DesignModule) -> Result<LayoutModule, ModuleBuildError
         zones,
         keepouts,
         rules,
-    })
+    }
 }
 
+/// Emit each child at its full instance path with its composed transform. Keep
+/// a path-specific source history only where the per-definition default differs.
 fn collect_layout_instances(
     module: &DesignModule,
     parent_path: &[SubcircuitInstanceId],
     parent_transform: &LayoutTransform,
     instances: &mut Vec<LayoutModuleInstance>,
+    sources: &BTreeMap<CircuitId, DesignSourceMap>,
+    source_overrides: &mut BTreeMap<Vec<SubcircuitInstanceId>, DesignSourceMap>,
 ) {
     for child in &module.instances {
         let mut path = parent_path.to_vec();
@@ -381,6 +462,17 @@ fn collect_layout_instances(
             module: child.module.id.clone(),
             transform: transform.clone(),
         });
-        collect_layout_instances(&child.module, &path, &transform, instances);
+        let design = &child.module.design;
+        if sources[&design.circuit.id] != design.source_map {
+            source_overrides.insert(path.clone(), design.source_map.clone());
+        }
+        collect_layout_instances(
+            &child.module,
+            &path,
+            &transform,
+            instances,
+            sources,
+            source_overrides,
+        );
     }
 }

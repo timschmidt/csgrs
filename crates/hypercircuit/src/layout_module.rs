@@ -266,7 +266,15 @@ impl Display for LayoutCompositionError {
     }
 }
 
-impl std::error::Error for LayoutCompositionError {}
+impl std::error::Error for LayoutCompositionError {
+    /// Preserve the circuit elaboration diagnostic when layout composition stops at flattening.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Hierarchy(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// Evidence for one composed reusable module instance.
 #[derive(Clone, Debug, Eq, PartialEq)]

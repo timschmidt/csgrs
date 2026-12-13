@@ -1,3 +1,4 @@
+//! Recursive circuit and PCB compilation, exact layout transforms and per-instance authoring provenance.
 #![cfg(feature = "layout")]
 
 use hypercircuit::{
@@ -7,10 +8,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Construct exact integer coordinates for a layout placement or transform.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Check two reflections, the composed position and the sign of a reflected child rotation.
 #[test]
 fn nested_layout_transforms_compose_mirroring_and_orientation_exactly() {
     let parent = LayoutTransform {
@@ -45,6 +48,7 @@ fn nested_layout_transforms_compose_mirroring_and_orientation_exactly() {
     assert_eq!(rotated.side, BoardSide::Front);
 }
 
+/// Compile a three-level hierarchy with a resistor and verify the qualified placement and source inventory.
 #[test]
 fn recursive_checked_modules_compile_through_circuit_and_layout_hierarchy() {
     let mut leaf = Design::new(
@@ -160,6 +164,7 @@ fn recursive_checked_modules_compile_through_circuit_and_layout_hierarchy() {
     assert_eq!(project.sources.len(), 3);
 }
 
+/// Check that missing, duplicate and foreign bindings leave the parent instance list empty.
 #[test]
 fn module_bindings_reject_missing_duplicate_and_foreign_interfaces_atomically() {
     let mut child_design = Design::new(
@@ -224,4 +229,93 @@ fn module_bindings_reject_missing_duplicate_and_foreign_interfaces_atomically() 
         Err(ModuleBuildError::ForeignParentNet)
     );
     assert!(parent.instances.is_empty());
+}
+
+/// Two independently authored instances can reuse equal circuit and layout data
+/// while recording different call sites for their signal declarations.
+#[test]
+fn reused_definition_retains_each_instance_source_map() {
+    let design = |id| {
+        Design::new(
+            id,
+            BoardOutline::rectangle(Real::from(10), Real::from(10)).unwrap(),
+            PcbStackup::single_layer(Real::one(), None),
+        )
+        .unwrap()
+    };
+    let mut first = design("leaf");
+    first.signal("DATA").unwrap();
+    let first = DesignModule::new("cell", first.finish().unwrap()).unwrap();
+    let mut second = design("leaf");
+    second.signal("DATA").unwrap();
+    let second = DesignModule::new("cell", second.finish().unwrap()).unwrap();
+    let first_sources = first.design.source_map.clone();
+    let second_sources = second.design.source_map.clone();
+    assert_ne!(first_sources, second_sources);
+    let mut root = DesignModule::new("root-layout", design("root").finish().unwrap()).unwrap();
+    let a = root
+        .instantiate("a", first.clone(), [], LayoutTransform::default())
+        .unwrap();
+    let b = root
+        .instantiate("b", second, [], LayoutTransform::default())
+        .unwrap();
+    let c = root
+        .instantiate("c", first, [], LayoutTransform::default())
+        .unwrap();
+    let project = root.compile().unwrap();
+    assert_eq!(project.source_overrides.len(), 1);
+    assert_eq!(project.source_map_at(&[]), Some(&root.design.source_map));
+    assert_eq!(project.source_map_at(&[a]), Some(&first_sources));
+    assert_eq!(
+        project.source_map_at(std::slice::from_ref(&b)),
+        Some(&second_sources)
+    );
+    assert_eq!(
+        project.source_map_at(std::slice::from_ref(&c)),
+        Some(&first_sources)
+    );
+    assert_eq!(project.source_map_at(&[c.clone(), c]), None);
+    let mut top = DesignModule::new("top-layout", design("top").finish().unwrap()).unwrap();
+    let assembly = top
+        .instantiate("assembly", root, [], LayoutTransform::default())
+        .unwrap();
+    let nested = top.compile().unwrap();
+    assert_eq!(
+        nested.source_map_at(&[assembly, b.clone()]),
+        Some(&second_sources)
+    );
+    assert_eq!(nested.source_map_at(&[b]), None);
+}
+
+/// Flattening failures retain the library validation report through module composition.
+#[test]
+fn failed_module_compilation_exposes_hierarchy_source() {
+    use std::error::Error;
+    let design = Design::new(
+        "root",
+        BoardOutline::rectangle(10.into(), 10.into()).unwrap(),
+        PcbStackup::single_layer(Real::one(), None),
+    )
+    .unwrap()
+    .finish()
+    .unwrap();
+    let mut module = DesignModule::new("layout", design).unwrap();
+    module
+        .design
+        .circuit
+        .subcircuits
+        .push(hypercircuit::SubcircuitInstance {
+            id: hypercircuit::SubcircuitInstanceId::new("absent-child").unwrap(),
+            circuit: hypercircuit::CircuitId::new("missing").unwrap(),
+            ports: Vec::new(),
+            parameter_overrides: Vec::new(),
+        });
+    let failure = module.compile().unwrap_err();
+    let hierarchy = failure
+        .source()
+        .and_then(|source| source.source())
+        .and_then(|source| source.downcast_ref::<hypercircuit::HierarchyError>());
+    assert!(
+        matches!(hierarchy, Some(hypercircuit::HierarchyError::InvalidLibrary(report)) if !report.issues.is_empty())
+    );
 }
