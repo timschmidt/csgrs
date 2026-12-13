@@ -15,8 +15,8 @@ use crate::{
     Assertion, AssertionConfidence, AssertionValue, ElectricalFactStatus, ElectronicPackage,
     GeneralPartAssertion, GeometryHandle, GeometryHandoffReport, GeometryStatus, ImportIssue,
     ImportIssueKind, ImportReport, ImportTargetKind, Interface, InterfaceKind, PartAspect,
-    PartAssertion, PartFamily, PartGraph, PartId, PartQueryEvidence, PartVariant, PinFunction,
-    ProcessKind, SourceRef, Terminal, TerminalId, VariantId, VoltageEnvelope,
+    PartAssertion, PartFamily, PartGraph, PartId, PartQueryEvidence, PartVariant, PartsError,
+    PinFunction, ProcessKind, SourceRef, Terminal, TerminalId, VariantId, VoltageEnvelope,
 };
 
 /// Overall status for an EDA authoring intake.
@@ -388,7 +388,7 @@ impl DrcFabricationHandoff {
 
 /// Compare a route spacing to zero under the part graph's strict scalar policy.
 fn grid_sign(value: &Real) -> Option<std::cmp::Ordering> {
-    crate::predicate::compare(value, &Real::zero())
+    crate::predicate::compare(value, &Real::zero()).value()
 }
 
 impl EdaAuthoringImportResult {
@@ -1246,32 +1246,45 @@ fn parse_pin_voltage(
     pin: &EdaPackagePin,
     issues: &mut ImportIssueBuilder,
 ) -> Option<VoltageEnvelope> {
-    let mut parse_bound = |bound: &Option<String>, label: &str| {
-        bound.as_deref().map(|text| {
-            parse_exact_value(
-                &format!("{path}/{label}"),
-                text,
-                NumericDomain::Scalar,
-                issues,
-            )
-        })
+    let mut parse_bound = |token, label| {
+        parse_exact_value(
+            &format!("{path}/{label}"),
+            token,
+            NumericDomain::Scalar,
+            issues,
+        )
     };
-    match (
-        parse_bound(&pin.voltage_min, "voltage_min"),
-        parse_bound(&pin.voltage_max, "voltage_max"),
-    ) {
-        (Some(ParsedExactField::Exact(min)), Some(ParsedExactField::Exact(max))) => {
-            match VoltageEnvelope::new(min, max) {
-                Ok(voltage) => Some(voltage),
-                Err(_) => {
-                    issues.reject(
-                        path,
-                        "pin voltage bounds could not be certified in ascending order",
-                    );
-                    None
-                }
+    let min = pin
+        .voltage_min
+        .as_deref()
+        .map(|s| (s, parse_bound(s, "voltage_min")));
+    let max = pin
+        .voltage_max
+        .as_deref()
+        .map(|s| (s, parse_bound(s, "voltage_max")));
+    match (min, max) {
+        (
+            Some((min_token, ParsedExactField::Exact(min))),
+            Some((max_token, ParsedExactField::Exact(max))),
+        ) => match VoltageEnvelope::new(min, max) {
+            Ok(voltage) => Some(voltage),
+            Err(error) => {
+                let destination = if matches!(error, PartsError::UndecidedIntervalOrder { .. }) {
+                    &mut issues.review_requirements
+                } else {
+                    &mut issues.rejected_fields
+                };
+                destination.push(ImportIssue {
+                    field: path.into(),
+                    detail: format!("pin voltage interval construction returned {error:?}"),
+                    kind: ImportIssueKind::VoltageInterval {
+                        endpoints: Box::new([min_token.to_owned(), max_token.to_owned()]),
+                        error,
+                    },
+                });
+                None
             }
-        }
+        },
         (Some(_), None) | (None, Some(_)) => {
             issues.review(path, "pin supplied only one voltage bound");
             None

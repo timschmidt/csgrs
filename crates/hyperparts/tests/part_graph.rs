@@ -648,6 +648,13 @@ fn physics_readiness_rechecks_property_handle_identity() {
     assert!(report.is_certified_ready());
 }
 
+/// A zero by the sine addition formula whose strict scalar sign currently requires refinement.
+fn unresolved_sine_sum_identity() -> Real {
+    (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin()
+}
+
 /// A reversed requirement or an unresolved condition cannot supply an exact closed interval.
 #[test]
 fn physics_readiness_rechecks_current_interval_order() {
@@ -662,12 +669,13 @@ fn physics_readiness_rechecks_current_interval_order() {
     assert!(!report.is_certified_ready());
 
     report.requirements[0].value = AssertionValue::Text("specified by supplier".into());
-    let zero = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    let zero = unresolved_sine_sum_identity();
     assert_eq!(
         AssertionValue::interval(zero.clone(), Real::zero()),
-        Err(hyperparts::PartsError::InvalidAssertionRange)
+        Err(hyperparts::PartsError::UndecidedIntervalOrder {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        })
     );
     report.requirements[0].conditions.push(AssertionCondition {
         label: "temperature".into(),
@@ -1756,6 +1764,95 @@ fn package_bundle(
         routes: Vec::new(),
         fabrication: Vec::new(),
     }
+}
+
+/// A strict refusal leaves both endpoints parsed, the pin unrated and the package under review.
+#[test]
+fn pin_interval_with_unresolved_order_requires_review() {
+    let bundle = package_bundle(Some(1), Some(" 9e-2000001 "), Some("1e-2000000"));
+    let result = import_eda_authoring_bundle(bundle.clone());
+    let report = &result.import_report;
+    assert!(report.rejected_fields.is_empty());
+    assert_eq!(report.unknown_field_count, 0);
+    for bound in ["voltage_min", "voltage_max"] {
+        assert!(
+            report
+                .parsed_assertions
+                .iter()
+                .any(|i| i.field == format!("package/pins/vcc/{bound}"))
+        );
+    }
+    let variant = result
+        .graph
+        .family(&bundle.part)
+        .unwrap()
+        .variant(&bundle.variant)
+        .unwrap();
+    let pin = variant.terminal(&terminal("vcc")).unwrap();
+    // Both tokens denote positive rationals and 9 is less than 10 at their common scale.
+    // Accept a future strict proof while requiring a receipt for today's unresolved order.
+    match hyperlimit::compare_reals(
+        &"9e-2000001".parse().unwrap(),
+        &"1e-2000000".parse().unwrap(),
+        hyperlimit::PredicatePolicy::STRICT,
+    ) {
+        hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+            assert!(pin.voltage().is_none());
+            assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+            assert!(!result.is_exact_ready());
+            assert_eq!(report.review_requirements.len(), 1);
+            let issue = &report.review_requirements[0];
+            assert_eq!(issue.field, "package/pins/vcc");
+            assert_eq!(
+                issue.kind,
+                ImportIssueKind::VoltageInterval {
+                    endpoints: Box::new([" 9e-2000001 ".into(), "1e-2000000".into()]),
+                    error: hyperparts::PartsError::UndecidedIntervalOrder { needed, stage },
+                }
+            );
+            assert_eq!(
+                result.graph.import_reports()[0].review_requirements,
+                report.review_requirements
+            );
+        }
+        hyperlimit::PredicateOutcome::Decided { value, .. } => {
+            assert_eq!(value, std::cmp::Ordering::Less);
+            assert!(pin.voltage().is_some());
+            assert_eq!(result.status, EdaIntakeStatus::Accepted);
+        }
+    }
+
+    let reversed = import_eda_authoring_bundle(package_bundle(Some(1), Some("4"), Some("3")));
+    assert!(reversed.import_report.review_requirements.is_empty());
+    assert_eq!(
+        reversed.import_report.rejected_fields[0].kind,
+        ImportIssueKind::VoltageInterval {
+            endpoints: Box::new(["4".into(), "3".into()]),
+            error: hyperparts::PartsError::InvalidVoltageEnvelope,
+        }
+    );
+}
+
+/// An unresolved trigonometric identity gives the same strict diagnostic in each constructor.
+#[test]
+fn unresolved_interval_order_is_distinct_from_reversal() {
+    let zero = unresolved_sine_sum_identity();
+    let expected = hyperparts::PartsError::UndecidedIntervalOrder {
+        needed: hyperlimit::RefinementNeed::RealRefinement,
+        stage: hyperlimit::Escalation::Undecided,
+    };
+    assert_eq!(
+        VoltageEnvelope::new(zero.clone(), Real::zero()).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        VoltageRange::new(zero.clone(), Real::zero()).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        AssertionValue::interval(zero, Real::zero()).unwrap_err(),
+        expected
+    );
 }
 
 /// An absent peer endpoint leaves a pin unrated while the supplied endpoint still receives its own diagnostic.

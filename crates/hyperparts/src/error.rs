@@ -10,10 +10,17 @@ pub enum PartsError {
     EmptyIdentifier,
     /// A source authority or locator was empty.
     EmptySource,
-    /// A voltage envelope was not certified to have `min <= max`.
+    /// Strict comparison proved that the lower voltage exceeds the upper voltage.
     InvalidVoltageEnvelope,
-    /// An assertion interval had `min > max` or an undecidable ordering.
+    /// Strict comparison proved that the lower assertion endpoint exceeds the upper endpoint.
     InvalidAssertionRange,
+    /// The strict scalar predicate could not establish the order of two closed endpoints.
+    UndecidedIntervalOrder {
+        /// Additional capability requested by the scalar predicate.
+        needed: hyperlimit::RefinementNeed,
+        /// Stage reported by the unsuccessful comparison.
+        stage: hyperlimit::Escalation,
+    },
     /// A requested part family was not present.
     MissingPart,
     /// A requested variant was not present.

@@ -49,3 +49,31 @@ fn exact_eda_numeric_intake_does_not_request_approximation() {
     assert_eq!(correlation.approximation_events, 0);
     assert_eq!(correlation.unknown_fact_events, 0);
 }
+
+/// Check each public constructor calls the strict rational-order kernel exactly once.
+#[test]
+fn interval_construction_checks_each_pair_once() {
+    use hyperparts::{AssertionValue, Real, VoltageEnvelope, VoltageRange};
+
+    hyperreal::dispatch_trace::reset();
+    let _recording = hyperreal::dispatch_trace::recording_scope();
+    for (min, max) in [(1, 1), (2, 1)] {
+        assert_eq!(
+            VoltageEnvelope::new(Real::from(min), Real::from(max)).is_ok(),
+            min <= max
+        );
+        assert_eq!(
+            VoltageRange::new(Real::from(min), Real::from(max)).is_ok(),
+            min <= max
+        );
+        assert_eq!(
+            AssertionValue::interval(Real::from(min), Real::from(max)).is_ok(),
+            min <= max
+        );
+    }
+    let trace = hyperreal::dispatch_trace::snapshot_trace();
+    assert_eq!(
+        trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+        6
+    );
+}

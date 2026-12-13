@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::PredicatePolicy;
+use hyperlimit::{PredicateOutcome, PredicatePolicy};
 use hyperreal::Real;
 
 use crate::{PartsError, PartsResult};
@@ -10,16 +10,35 @@ use crate::{PartsError, PartsResult};
 /// Part graph comparisons use only certified Hyperlimit stages.
 const POLICY: PredicatePolicy = PredicatePolicy::STRICT;
 
-/// Compare exact reals under the part graph policy, projecting unresolved outcomes to None.
+/// Compare exact reals under the part graph policy, retaining the deciding stage or refinement request.
 #[inline]
-pub(crate) fn compare(left: &Real, right: &Real) -> Option<Ordering> {
-    hyperlimit::compare_reals(left, right, POLICY).value()
+pub(crate) fn compare(left: &Real, right: &Real) -> PredicateOutcome<Ordering> {
+    hyperlimit::compare_reals(left, right, POLICY)
+}
+
+/// Admit closed endpoints only on a proof of ascending order. Preserve the
+/// caller's domain error on reversal and Hyperlimit's diagnostic on refusal.
+pub(crate) fn require_interval_order(
+    min: &Real,
+    max: &Real,
+    reversed: PartsError,
+) -> PartsResult<()> {
+    match compare(min, max) {
+        PredicateOutcome::Decided {
+            value: Ordering::Greater,
+            ..
+        } => Err(reversed),
+        PredicateOutcome::Decided { .. } => Ok(()),
+        PredicateOutcome::Unknown { needed, stage } => {
+            Err(PartsError::UndecidedIntervalOrder { needed, stage })
+        }
+    }
 }
 
 /// Return the decided truth of the non-strict inequality, or None if ordering is unresolved.
 #[inline]
 pub(crate) fn leq(left: &Real, right: &Real) -> Option<bool> {
-    Some(!compare(left, right)?.is_gt())
+    Some(!compare(left, right).value()?.is_gt())
 }
 
 /// Compare the current bounds of two closed voltage intervals under strict policy.
@@ -75,7 +94,10 @@ mod tests {
         let residual = Real::pi() - Real::new(truncated_pi);
 
         assert_eq!(residual.refine_sign_until(-64), None);
-        assert_eq!(compare(&residual, &Real::zero()), Some(Ordering::Greater));
+        assert_eq!(
+            compare(&residual, &Real::zero()).value(),
+            Some(Ordering::Greater)
+        );
         assert_eq!(residual.refine_sign_until(-512), Some(RealSign::Positive));
     }
 

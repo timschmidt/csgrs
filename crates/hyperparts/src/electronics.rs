@@ -303,13 +303,11 @@ pub struct SafeConnectionReport {
 /// Validate and compare exact voltage bounds used in ratings.
 impl VoltageRange {
     /// Construct a closed interval, including a singleton, when strict comparison
-    /// proves `min <= max`. A reversed or unresolved ordering returns
-    /// [`PartsError::InvalidVoltageEnvelope`].
+    /// proves `min <= max`. Reversed bounds return [`PartsError::InvalidVoltageEnvelope`].
+    /// An unresolved order returns [`PartsError::UndecidedIntervalOrder`].
     pub fn new(min: Real, max: Real) -> PartsResult<Self> {
-        match crate::predicate::compare(&min, &max) {
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(Self { min, max }),
-            Some(std::cmp::Ordering::Greater) | None => Err(PartsError::InvalidVoltageEnvelope),
-        }
+        crate::predicate::require_interval_order(&min, &max, PartsError::InvalidVoltageEnvelope)?;
+        Ok(Self { min, max })
     }
 
     /// Compare the current endpoints under strict policy. A proved reversal yields

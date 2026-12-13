@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperparts interval order diagnostics (2026-12-13)
+
+Handle `PartsError::UndecidedIntervalOrder { needed, stage }` when constructing
+a voltage envelope, voltage rating or closed assertion interval. It carries
+the strict predicate's refinement request and stopping stage.
+`InvalidVoltageEnvelope` and `InvalidAssertionRange` now identify a proved
+reversal.
+
+For a pin with two parsed voltage tokens, inspect
+`ImportIssueKind::VoltageInterval { endpoints, error }`. A reversal appears in
+`rejected_fields`. An undecided order appears in `review_requirements`.
+Both keep the source spellings in lower, upper order. The terminal receives a
+voltage envelope only when strict comparison proves the endpoints are ordered.
+
 ## Hyperparts numeric import diagnostics (2026-12-13)
 
 Handle `ImportIssueKind::Numeric(problem)` when matching import issues.

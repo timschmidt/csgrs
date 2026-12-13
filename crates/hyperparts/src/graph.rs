@@ -70,6 +70,14 @@ pub enum ImportIssueKind {
         /// Original failure returned by Hyperreal for the supplied token.
         hyperreal::Problem,
     ),
+    /// Both pin voltage endpoints parsed. A proved reversal rejects the interval
+    /// and an unresolved comparison places it in the review list.
+    VoltageInterval {
+        /// Original lower and upper tokens, respectively, for inspection or retry.
+        endpoints: Box<[String; 2]>,
+        /// Construction diagnostic for this pin's voltage interval.
+        error: PartsError,
+    },
     /// Lossy conversion.
     LossyConversion,
     /// Stale source or cache.

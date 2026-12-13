@@ -256,11 +256,10 @@ impl AssertionValue {
     }
 
     /// Store boxed closed endpoints when strict comparison proves their order.
-    /// Reversed or unresolved bounds return [`PartsError::InvalidAssertionRange`].
+    /// Reversed bounds return [`PartsError::InvalidAssertionRange`]. An unresolved
+    /// order returns [`PartsError::UndecidedIntervalOrder`].
     pub fn interval(min: Real, max: Real) -> PartsResult<Self> {
-        if crate::predicate::leq(&min, &max) != Some(true) {
-            return Err(PartsError::InvalidAssertionRange);
-        }
+        crate::predicate::require_interval_order(&min, &max, PartsError::InvalidAssertionRange)?;
         Ok(Self::ExactInterval {
             min: Box::new(min),
             max: Box::new(max),

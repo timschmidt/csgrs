@@ -119,7 +119,8 @@ unknown; generated or imported artifacts do not become exact source geometry.
   `SourceRevision::new` adds revision/date context.
 - `Assertion::{known, unknown, status, value, source}` retains typed facts.
 - `AssertionValue::{exact_scalar, interval}` stores exact numeric metadata;
-  intervals validate endpoint ordering.
+  intervals require proof of endpoint ordering. An unresolved comparison
+  carries the strict predicate's reason and stage in `UndecidedIntervalOrder`.
 - `PartVariant::{new, add_assertion, add_aspect, add_terminal, add_interface,
   add_subpart, add_process}` builds one revision/variant record.
   `PartVariant::processes` returns its process statements in insertion order.
@@ -135,8 +136,8 @@ RoHS/REACH evidence is not treated as timeless.
 
 - `PartAspect::new`, `Terminal::new`, and `Interface::new` describe named
   electrical, mechanical, fluidic, optical, assembly, and material surfaces.
-- `VoltageEnvelope::new` and `VoltageRange::new` validate exact voltage ranges;
-  `overlaps` rechecks the current public bounds. A proved reversal yields
+- `VoltageEnvelope::new` and `VoltageRange::new` distinguish a proved reversal
+  from an unresolved comparison. `overlaps` rechecks the current public bounds. A proved reversal yields
   `None`. A proved gap yields `Some(false)` even if a comparison is unresolved.
 - `ElectronicPart`, `ElectronicPackage`, `Pinout`, `PinMap`, `DiePort`,
   `DieNet`, `PowerDomain`, `SupplyRail`, `GroundReference`, ratings, and power
@@ -192,7 +193,9 @@ persist records without discarding source evidence.
 - `EdaExactField` carries the original source text into intake. The importer validates
   numeric tokens and places accepted `hyperreal::Real` values in the handoff.
   When that parser fails, the field entry in `ImportReport::rejected_fields`
-  carries `ImportIssueKind::Numeric` with the original Hyperreal cause.
+  carries `ImportIssueKind::Numeric` with the original Hyperreal cause. When
+  both pin voltage endpoints parse but their order cannot be proved, the
+  review entry keeps both tokens and the interval construction diagnostic.
   In a compact footprint expression, `pitch=1e-3mm` gives an exact coefficient
   of 1/1000 and unit `mm`. Whitespace can separate an ambiguous unit suffix.
 - `EdaAuthoringBundle` accepts Circuit-JSON-like source records, footprint

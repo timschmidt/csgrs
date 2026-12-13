@@ -58573,10 +58573,42 @@ test functions were reviewed separately from the emitted declaration count.
 Workspace formatting and all 19 Rustdoc audit-script tests passed.
 The ledger references 2,779 of 3,207 tracked Rust paths, including partial reviews.
 
+## Hyperparts closed interval admission (2026-12-13)
+
+On revision `5ff74bc3a`, both package voltage tokens `9e-2000001` and
+`1e-2000000` parsed, but the importer rejected the pin interval. At a common
+decimal scale their coefficients are 9 and 10. Hyperlimit's strict comparison
+requested real refinement. The voltage and assertion constructors discarded
+that reason and reported a reversed interval.
+
+Reviewed the ordering predicate and its consumers in
+`crates/hyperparts/src/predicate.rs`, `crates/hyperparts/src/assertion.rs`,
+`crates/hyperparts/src/interface.rs` and `crates/hyperparts/src/electronics.rs`.
+All three constructors now preserve the refinement request and stopping stage.
+Reviewed the diagnostic through `crates/hyperparts/src/error.rs`,
+`crates/hyperparts/src/eda_intake.rs` and `crates/hyperparts/src/graph.rs`.
+The importer retains both source spellings and the typed error. It routes a
+proved reversal to rejected fields and an unresolved order to review. Both
+endpoints retain their parse records and the terminal receives no voltage
+envelope in either case. The package README and migration guide describe the
+new public outcomes (P6, P19).
+
+Public regressions in `crates/hyperparts/tests/part_graph.rs` cover the
+decimal pair, verbatim whitespace, the copied graph report, reversal and an
+unproved trigonometric identity through all three constructors.
+`crates/hyperparts/tests/dispatch_trace.rs` requires six exact rational
+comparisons across six singleton and reversed constructions. All 42 graph,
+three library and two dispatch tests passed natively and on 32-bit WASI.
+Native README, example and doctest targets passed. The queries benchmark,
+three EDA resource sweeps and eight fixed EDA replay inputs completed.
+Private all-feature Rustdoc JSON found attached docs on all 950 library
+declarations, ten graph-test declarations and one dispatch-test declaration.
+Authored test bodies were checked separately.
+
 ## Next work
 
-Trace interval-order diagnostics at package admission when both tokens parse
-but the strict comparison cannot decide.
+Trace strict comparison of separately retained scientific powers whose
+coefficients can be compared at a common scale without expanding either power.
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
 that cross a knot even though the selected root lies strictly inside a cell.
