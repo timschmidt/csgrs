@@ -4,14 +4,12 @@
 //! clearance planning. Lines translate along the chosen normal. Circular arcs
 //! retain their center and change radius. Bézier samples retain differential
 //! facts at one parameter. Contour joins, intersections and topology require
-//! subsequent operations. Decisions use the supplied predicate policy. These
-//! candidate types do not carry individual predicate certainty receipts.
+//! subsequent operations. Each local offset requires a certified nonnegative
+//! distance under either policy.
 
 use std::cmp::Ordering;
 
-use hyperlimit::{
-    Certainty, Point2, PredicateOutcome, PredicatePolicy, Sign, classify_real_sign, compare_reals,
-};
+use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals};
 use hyperreal::Real;
 
 use crate::arc::{ArcDirection, CircularArc, CircularArcError, ExplicitCircularArc};
@@ -45,7 +43,7 @@ pub enum LineOffsetError {
     NotAxisAligned,
     /// The source segment direction could not be certified.
     UnknownDirection,
-    /// The selected policy classified the distance as negative.
+    /// The distance has certified negative sign.
     NegativeDistance,
     /// The distance sign or the reconstructed segment could not be decided.
     PredicateUnresolved,
@@ -76,7 +74,7 @@ pub struct ExplicitArcOffsetCandidate {
 /// Errors while constructing an exact arc offset candidate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArcOffsetError {
-    /// The selected policy classified the distance as negative.
+    /// The distance has certified negative sign.
     NegativeDistance,
     /// Inward offset would make the radius zero or negative.
     RadiusWouldCollapse,
@@ -87,7 +85,7 @@ pub enum ArcOffsetError {
         /// Validation failure reported by the reconstructed arc.
         CircularArcError,
     ),
-    /// The distance sign or the sign of the remaining inward radius was undecided.
+    /// The distance, remaining radius or source endpoint evidence lacks a certificate.
     PredicateUnresolved,
 }
 
@@ -125,7 +123,7 @@ pub struct BezierOffsetSampleCandidate {
 /// Errors while constructing exact Bezier offset sample candidates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BezierOffsetError {
-    /// The selected policy classified the distance as negative.
+    /// The distance has certified negative sign.
     NegativeDistance,
     /// A certified comparison found nonpositive squared speed at a non-identity sample.
     DegenerateTangent,
@@ -135,25 +133,33 @@ pub enum BezierOffsetError {
 
 /// Offset a certified axis-aligned line segment by an exact distance.
 ///
-/// This does not claim that the resulting path is a valid pocket, trace, or
-/// contour offset. It only constructs the local candidate exactly; arrangement,
-/// winding, gouge, and clearance predicates must still certify the candidate
-/// before it becomes output.
+/// Zero distance retains an axis-aligned source, including a point segment.
+/// Positive distance requires an ordered direction to select the normal.
+/// Winding, gouge and clearance predicates are separate contour-level checks.
 pub fn offset_axis_aligned_segment(
     segment: &LinePathSegment,
     distance: Real,
     side: OffsetSide,
     policy: PredicatePolicy,
 ) -> Result<LineOffsetCandidate, LineOffsetError> {
-    match classify_real_sign(&distance, policy).value() {
+    let policy = policy.certified_only();
+    let identity = match classify_real_sign(&distance, policy).value() {
         Some(Sign::Negative) => return Err(LineOffsetError::NegativeDistance),
-        Some(Sign::Zero | Sign::Positive) => {}
+        Some(Sign::Zero) => true,
+        Some(Sign::Positive) => false,
         None => return Err(LineOffsetError::PredicateUnresolved),
-    }
+    };
     let axis = segment
         .facts()
         .axis_aligned
         .ok_or(LineOffsetError::NotAxisAligned)?;
+    if identity {
+        return Ok(LineOffsetCandidate {
+            side,
+            distance,
+            segment: segment.clone(),
+        });
+    }
     let direction = segment_direction(segment, axis, policy)?;
     let (dx, dy) = normal_delta(axis, direction, side, distance.clone());
     let start = Point2::new(
@@ -181,6 +187,7 @@ pub fn offset_cardinal_arc(
     side: OffsetSide,
     policy: PredicatePolicy,
 ) -> Result<ArcOffsetCandidate, ArcOffsetError> {
+    let policy = policy.certified_only();
     let radius = offset_radius(arc.radius(), arc.direction(), &distance, side, policy)?;
     let offset_arc = CircularArc::cardinal(
         arc.center().clone(),
@@ -204,14 +211,19 @@ pub fn offset_cardinal_arc(
 /// coordinates are rebuilt by scaling each retained radial vector by
 /// `new_radius / old_radius`, then the explicit arc constructor replays the
 /// circle equation under the supplied policy. The side convention and
-/// inward radius guard match [`offset_cardinal_arc`].
+/// inward radius guard match [`offset_cardinal_arc`]. Source endpoints and
+/// the reconstructed arc both require certified incidence and chord decisions.
 pub fn offset_explicit_arc(
     arc: &ExplicitCircularArc,
     distance: Real,
     side: OffsetSide,
     policy: PredicatePolicy,
 ) -> Result<ExplicitArcOffsetCandidate, ArcOffsetError> {
+    let policy = policy.certified_only();
     let radius = offset_radius(arc.radius(), arc.direction(), &distance, side, policy)?;
+    if !arc.facts().has_certified_endpoints() {
+        return Err(ArcOffsetError::PredicateUnresolved);
+    }
     let scale =
         (radius.clone() / arc.radius().clone()).map_err(|_| ArcOffsetError::EndpointScaleFailed)?;
     let start = scaled_radial_point(arc.center(), arc.start(), &scale);
@@ -304,7 +316,7 @@ fn offset_radius(
         return Ok(radius + distance);
     }
     let remaining = radius - distance;
-    match compare_reals(&remaining, &Real::zero(), policy.certified_only()).value() {
+    match compare_reals(&remaining, &Real::zero(), policy).value() {
         Some(Ordering::Greater) => Ok(remaining),
         Some(Ordering::Equal | Ordering::Less) => Err(ArcOffsetError::RadiusWouldCollapse),
         None => Err(ArcOffsetError::PredicateUnresolved),
@@ -337,20 +349,13 @@ fn bezier_offset_sample_from_parts(
     side: OffsetSide,
     policy: PredicatePolicy,
 ) -> Result<BezierOffsetSampleCandidate, BezierOffsetError> {
-    let sign = classify_real_sign(&distance, policy);
-    let identity = matches!(
-        sign,
-        PredicateOutcome::Decided {
-            value: Sign::Zero,
-            certainty: Certainty::Exact | Certainty::Filtered,
-            ..
-        }
-    );
-    match sign.value() {
+    let policy = policy.certified_only();
+    let identity = match classify_real_sign(&distance, policy).value() {
         Some(Sign::Negative) => return Err(BezierOffsetError::NegativeDistance),
-        Some(Sign::Zero | Sign::Positive) => {}
+        Some(Sign::Zero) => true,
+        Some(Sign::Positive) => false,
         None => return Err(BezierOffsetError::PredicateUnresolved),
-    }
+    };
     let speed_squared = Real::signed_product_sum(
         [true, true],
         [[&tangent.x, &tangent.x], [&tangent.y, &tangent.y]],
@@ -360,7 +365,7 @@ fn bezier_offset_sample_from_parts(
     let offset_point = if identity {
         Some(point.clone())
     } else {
-        match compare_reals(&speed_squared, &Real::zero(), policy.certified_only()).value() {
+        match compare_reals(&speed_squared, &Real::zero(), policy).value() {
             Some(Ordering::Greater) => {}
             Some(Ordering::Equal | Ordering::Less) => {
                 return Err(BezierOffsetError::DegenerateTangent);

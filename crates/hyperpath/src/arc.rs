@@ -1,16 +1,17 @@
 //! Exact circular arc path carriers.
 //!
-//! Controller-level CAM and PCB routing both need arcs as first-class path
-//! objects instead of tolerance-polylines. This module starts with cardinal
-//! circular arcs, whose endpoints are exact axis points around a center. That
-//! limited construction is still useful for G2/G3-style paths and gives
-//! offset generation a precise radius update. The arrangement/arc-kernel
-//! discipline preserves curve structure first,
-//! then ask exact predicates to certify topology.
+//! Cardinal arcs use a certified positive radius, axis endpoints and traversal.
+//! Explicit arcs store both authored endpoints and the decisions admitting them.
+//! Sweep membership, clipped intersections and arrangements that report exact
+//! geometry require certified endpoint evidence. Supporting-circle predicates
+//! depend only on centers and radii.
 
 use std::cmp::Ordering;
 
-use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals};
+use hyperlimit::{
+    Point2, PredicateOutcome, PredicatePolicy, Sign, classify_real_sign, compare_reals,
+    point2_equal,
+};
 use hyperreal::{Rational, Real, RealExactSetFacts, RealSign};
 
 use crate::segment::{Axis, LinePathSegment};
@@ -78,12 +79,12 @@ pub enum ExplicitArcPointClassification {
     Unknown,
 }
 
-/// Exact intersection class for an axis-aligned segment and explicit arc.
+/// Intersection count for a finite line segment and explicit arc.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineExplicitArcIntersectionClass {
     /// The segment and retained arc are certified disjoint.
     Disjoint,
-    /// The segment touches the arc at exactly one certified point.
+    /// One intersection survives segment and sweep clipping, including a transverse endpoint.
     Tangent,
     /// The segment crosses the arc at two certified points.
     Secant,
@@ -91,16 +92,11 @@ pub enum LineExplicitArcIntersectionClass {
     Unknown,
 }
 
-/// Exact intersection report for an axis-aligned segment and explicit arc.
+/// Intersection report for a finite line segment and explicit arc.
 ///
-/// This is the first line/arc arrangement handoff for `hyperpath`. It uses the
-/// retained axis alignment to solve the line/circle equation exactly, then
-/// filters candidate points through segment bounds and
-/// [`ExplicitCircularArc::classify_point`]. General line/circle quadratics and
-/// full arc/arc arrangements remain later kernels; this report refuses to
-/// choose topology from sampled coordinates. That is the Yap boundary and the
-/// same object-then-predicate discipline used by CGAL circular-arc
-/// arrangements.
+/// Witnesses satisfy both the closed segment bounds and the directed arc sweep.
+/// The legacy class names distinguish zero, one and two retained points. A
+/// single retained point can be a transverse crossing clipped at a boundary.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineExplicitArcIntersectionReport {
     /// Certified relation class.
@@ -132,13 +128,11 @@ pub enum ExplicitArcOverlapClass {
 
 /// Exact same-circle explicit-arc overlap report.
 ///
-/// This is a deliberately conservative arrangement predicate. It first
-/// certifies that the circles match exactly, then uses endpoint equality and
-/// [`ExplicitCircularArc::classify_point`] to classify interval overlap on the
-/// retained circle. It does not sample angles or flatten arcs. Ambiguous
-/// complementary-endpoint cases are reported as endpoint-only contact unless a
-/// retained endpoint lies in the other arc's interior, preserving Yap's rule
-/// that uncertain topology stays explicit.
+/// On a common supporting circle, compare the closed sweep images and retain
+/// their shared authored endpoints in first-operand order. Proper arcs with
+/// the same two endpoint images are equal or complementary according to
+/// traversal. Either unresolved support identity or an undetermined endpoint
+/// witness can leave the relation unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExplicitArcOverlapReport {
     /// Certified overlap relation.
@@ -324,46 +318,72 @@ pub struct ExplicitCircularArcFacts {
     pub radial_dot: Real,
     /// Exact cross product of start and end radial vectors.
     pub radial_cross: Real,
-    /// Exact sweep class certified from radial-vector signs.
+    /// Comparison of the squared start radius with the squared declared radius.
+    pub start_incidence: PredicateOutcome<Ordering>,
+    /// Comparison of the squared end radius with the squared declared radius.
+    pub end_incidence: PredicateOutcome<Ordering>,
+    /// Comparison of the squared chord with zero used to distinguish a full turn.
+    pub chord_order: PredicateOutcome<Ordering>,
+    /// Sweep selected from the chord decision and the structural radial cross sign.
     pub sweep_class: ExplicitArcSweepClass,
-    /// Whether start and end are structurally the same point.
+    /// Whether the chord comparison selected coincident endpoints under the construction policy.
     pub known_full_circle: bool,
+}
+
+impl ExplicitCircularArcFacts {
+    /// Return whether both circle equations and the endpoint coincidence decision
+    /// have certified evidence. A terminal decision can select a candidate sweep.
+    pub fn has_certified_endpoints(&self) -> bool {
+        [self.start_incidence, self.end_incidence, self.chord_order]
+            .into_iter()
+            .all(|outcome| matches!(outcome, PredicateOutcome::Decided { certainty, .. } if PredicatePolicy::STRICT.accepts(certainty)))
+    }
 }
 
 /// Exact cardinal circular arc.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircularArc {
+    /// Origin for cardinal endpoints and radial tangents.
     center: Point2,
+    /// Certified positive radius.
     radius: Real,
+    /// Axis direction of the departure point.
     start_cardinal: CardinalPoint,
+    /// Axis direction of the arrival point.
     end_cardinal: CardinalPoint,
+    /// Orientation used to count quarter turns and rotate tangents.
     direction: ArcDirection,
+    /// Squared radius, directed turn count and source scalar inventory.
     facts: CircularArcFacts,
 }
 
-/// Exact circular arc with explicit endpoints on a retained circle.
+/// Directed circular candidate defined by a center, radius and two authored endpoints.
 ///
-/// This carrier is the non-cardinal companion to [`CircularArc`]. It preserves
-/// the exact center, radius, endpoints, and direction without deriving an
-/// approximate angle. That matches Yap's exact-geometric-computation boundary
-/// and CGAL's circular-arc kernel discipline: store the object exactly first,
-/// then let exact predicates decide arrangement/topology later.
+/// The scalar expressions are retained exactly. The endpoint and chord comparisons
+/// in [`ExplicitCircularArcFacts`] record whether the sweep was certified or
+/// selected with a policy-authorized approximation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExplicitCircularArc {
+    /// Origin of the two retained radial vectors.
     center: Point2,
+    /// Certified positive radius used in endpoint admission.
     radius: Real,
+    /// Authored departure point checked against the supporting circle.
     start: Point2,
+    /// Authored arrival point checked against the supporting circle.
     end: Point2,
+    /// Orientation used to select the sweep between endpoints.
     direction: ArcDirection,
+    /// Cached radial products, sweep decision and endpoint evidence.
     facts: ExplicitCircularArcFacts,
 }
 
 /// Errors while constructing exact circular arcs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CircularArcError {
-    /// Radius was structurally negative.
+    /// Radius has certified negative sign.
     NegativeRadius,
-    /// Radius was structurally zero.
+    /// Radius has certified zero sign.
     DegenerateRadius,
     /// Start endpoint is not exactly on the retained circle.
     StartPointOffCircle,
@@ -374,7 +394,7 @@ pub enum CircularArcError {
 }
 
 impl CircularArc {
-    /// Construct a cardinal circular arc with an explicit predicate policy.
+    /// Require a certified positive radius. Identical cardinal directions describe a full turn.
     pub fn cardinal(
         center: Point2,
         radius: Real,
@@ -385,7 +405,7 @@ impl CircularArc {
     ) -> Result<Self, CircularArcError> {
         let start_cardinal = start;
         let end_cardinal = end;
-        match classify_real_sign(&radius, policy).value() {
+        match classify_real_sign(&radius, policy.certified_only()).value() {
             Some(Sign::Negative) => return Err(CircularArcError::NegativeRadius),
             Some(Sign::Zero) => return Err(CircularArcError::DegenerateRadius),
             Some(Sign::Positive) => {}
@@ -492,7 +512,10 @@ impl CircularArc {
 }
 
 impl ExplicitCircularArc {
-    /// Construct an explicit circular arc with an explicit predicate policy.
+    /// Require a certified positive radius, then compare each squared endpoint
+    /// radius with its square. Equal endpoints select one full turn. Under
+    /// `APPROXIMATE_512` these three comparisons can use a terminal decision.
+    /// Inspect the retained receipts before consuming the sweep as exact.
     pub fn new(
         center: Point2,
         radius: Real,
@@ -501,42 +524,40 @@ impl ExplicitCircularArc {
         direction: ArcDirection,
         policy: PredicatePolicy,
     ) -> Result<Self, CircularArcError> {
-        match classify_real_sign(&radius, policy).value() {
+        match classify_real_sign(&radius, policy.certified_only()).value() {
             Some(Sign::Negative) => return Err(CircularArcError::NegativeRadius),
             Some(Sign::Zero) => return Err(CircularArcError::DegenerateRadius),
             Some(Sign::Positive) => {}
             None => return Err(CircularArcError::PredicateUnresolved),
         }
         let radius_squared = radius.clone() * radius.clone();
-        match compare_reals(
+        let start_incidence = compare_reals(
             &point_radius_squared(&center, &start),
             &radius_squared,
             policy,
-        )
-        .value()
-        {
+        );
+        match start_incidence.value() {
             Some(Ordering::Equal) => {}
             Some(_) => return Err(CircularArcError::StartPointOffCircle),
             None => return Err(CircularArcError::PredicateUnresolved),
         }
-        match compare_reals(
+        let end_incidence = compare_reals(
             &point_radius_squared(&center, &end),
             &radius_squared,
             policy,
-        )
-        .value()
-        {
+        );
+        match end_incidence.value() {
             Some(Ordering::Equal) => {}
             Some(_) => return Err(CircularArcError::EndPointOffCircle),
             None => return Err(CircularArcError::PredicateUnresolved),
         }
         let chord_length_squared = point_distance_squared(&start, &end);
-        let known_full_circle =
-            match compare_reals(&chord_length_squared, &Real::zero(), policy).value() {
-                Some(Ordering::Equal) => true,
-                Some(_) => false,
-                None => return Err(CircularArcError::PredicateUnresolved),
-            };
+        let chord_order = compare_reals(&chord_length_squared, &Real::zero(), policy);
+        let known_full_circle = match chord_order.value() {
+            Some(Ordering::Equal) => true,
+            Some(_) => false,
+            None => return Err(CircularArcError::PredicateUnresolved),
+        };
         let (radial_dot, radial_cross) = radial_dot_cross(&center, &start, &end);
         let sweep_class = classify_explicit_sweep(&radial_cross, known_full_circle, direction);
         let facts = ExplicitCircularArcFacts {
@@ -545,6 +566,9 @@ impl ExplicitCircularArc {
             ]),
             radius_squared,
             chord_length_squared,
+            start_incidence,
+            end_incidence,
+            chord_order,
             radial_dot,
             radial_cross,
             sweep_class,
@@ -617,7 +641,7 @@ impl ExplicitCircularArc {
         )
     }
 
-    /// Return exact arc length when the retained sweep certifies it.
+    /// Return the arc length when the endpoints and sweep are certified and the scalar expression is available.
     ///
     /// Full circles and half turns have exact symbolic lengths `2*pi*r` and
     /// `pi*r`. Minor and major non-cardinal arcs use the retained radial dot
@@ -628,6 +652,9 @@ impl ExplicitCircularArc {
     /// metric expression from retained facts, reporting `None` if the exact
     /// division or inverse-trig domain cannot be represented.
     pub fn certified_sweep_length(&self) -> Option<Real> {
+        if !self.facts.has_certified_endpoints() {
+            return None;
+        }
         match self.facts.sweep_class {
             ExplicitArcSweepClass::FullCircle => {
                 Some(self.radius.clone() * Real::pi() * Real::from(2))
@@ -657,6 +684,10 @@ impl ExplicitCircularArc {
         point: &Point2,
         policy: PredicatePolicy,
     ) -> ExplicitArcPointClassification {
+        let policy = policy.certified_only();
+        if !self.facts.has_certified_endpoints() {
+            return ExplicitArcPointClassification::Unknown;
+        }
         match compare_reals(
             &point_radius_squared(&self.center, point),
             &self.facts.radius_squared,
@@ -742,6 +773,10 @@ impl ExplicitCircularArc {
         segment: &LinePathSegment,
         policy: PredicatePolicy,
     ) -> LineExplicitArcIntersectionReport {
+        let policy = policy.certified_only();
+        if !self.facts.has_certified_endpoints() {
+            return line_arc_unknown_report();
+        }
         let dx = segment.end().x.clone() - segment.start().x.clone();
         let dy = segment.end().y.clone() - segment.start().y.clone();
         let sx = segment.start().x.clone() - self.center.x.clone();
@@ -820,6 +855,10 @@ impl ExplicitCircularArc {
         segment: &LinePathSegment,
         policy: PredicatePolicy,
     ) -> LineExplicitArcIntersectionReport {
+        let policy = policy.certified_only();
+        if !self.facts.has_certified_endpoints() {
+            return line_arc_unknown_report();
+        }
         let Some(axis) = segment.facts().axis_aligned else {
             return line_arc_unknown_report();
         };
@@ -887,77 +926,35 @@ impl ExplicitCircularArc {
         other: &ExplicitCircularArc,
         policy: PredicatePolicy,
     ) -> ExplicitArcOverlapReport {
-        if !same_circle(self, other, policy).unwrap_or(false) {
+        let policy = policy.certified_only();
+        if !self.facts.has_certified_endpoints() || !other.facts.has_certified_endpoints() {
+            return arc_overlap_unknown_report();
+        }
+        let Some(common_support) = same_circle(self, other, policy) else {
+            return arc_overlap_unknown_report();
+        };
+        if !common_support {
             return ExplicitArcOverlapReport {
                 class: ExplicitArcOverlapClass::DifferentCircle,
                 shared_endpoints: Vec::new(),
             };
         }
 
-        let shared_endpoints = shared_arc_endpoints(self, other, policy);
-        if self.facts.known_full_circle && other.facts.known_full_circle {
-            return ExplicitArcOverlapReport {
-                class: ExplicitArcOverlapClass::Equal,
-                shared_endpoints,
-            };
-        }
-        if self.facts.known_full_circle {
-            return ExplicitArcOverlapReport {
-                class: ExplicitArcOverlapClass::FirstCoversSecond,
-                shared_endpoints,
-            };
-        }
-        if other.facts.known_full_circle {
-            return ExplicitArcOverlapReport {
-                class: ExplicitArcOverlapClass::SecondCoversFirst,
-                shared_endpoints,
-            };
-        }
-        if same_arc_orientation_and_endpoints(self, other, policy).unwrap_or(false) {
-            return ExplicitArcOverlapReport {
-                class: ExplicitArcOverlapClass::Equal,
-                shared_endpoints,
-            };
-        }
-
-        let Some(first_start_on_second) = point_on_arc_bool(other, &self.start, policy) else {
+        let Some(shared_endpoints) = shared_arc_endpoints(self, other, policy) else {
             return arc_overlap_unknown_report();
         };
-        let Some(first_end_on_second) = point_on_arc_bool(other, &self.end, policy) else {
-            return arc_overlap_unknown_report();
-        };
-        let Some(second_start_on_first) = point_on_arc_bool(self, &other.start, policy) else {
-            return arc_overlap_unknown_report();
-        };
-        let Some(second_end_on_first) = point_on_arc_bool(self, &other.end, policy) else {
-            return arc_overlap_unknown_report();
-        };
-
-        let first_interior_on_second = (first_start_on_second
-            && !point_is_arc_endpoint(other, &self.start, policy))
-            || (first_end_on_second && !point_is_arc_endpoint(other, &self.end, policy));
-        let second_interior_on_first = (second_start_on_first
-            && !point_is_arc_endpoint(self, &other.start, policy))
-            || (second_end_on_first && !point_is_arc_endpoint(self, &other.end, policy));
-
-        let class = if second_start_on_first
-            && second_end_on_first
-            && !first_interior_on_second
-            && !same_arc_orientation_and_endpoints(self, other, policy).unwrap_or(false)
-        {
-            ExplicitArcOverlapClass::FirstCoversSecond
-        } else if first_start_on_second
-            && first_end_on_second
-            && !second_interior_on_first
-            && !same_arc_orientation_and_endpoints(self, other, policy).unwrap_or(false)
-        {
-            ExplicitArcOverlapClass::SecondCoversFirst
-        } else if first_interior_on_second || second_interior_on_first {
-            ExplicitArcOverlapClass::Overlap
-        } else if !shared_endpoints.is_empty() {
-            ExplicitArcOverlapClass::EndpointTouch
-        } else {
-            ExplicitArcOverlapClass::Disjoint
+        let class = match (self.facts.known_full_circle, other.facts.known_full_circle) {
+            (true, true) => ExplicitArcOverlapClass::Equal,
+            (true, false) => ExplicitArcOverlapClass::FirstCoversSecond,
+            (false, true) => ExplicitArcOverlapClass::SecondCoversFirst,
+            (false, false) => {
+                let Some(class) =
+                    proper_arc_overlap_class(self, other, shared_endpoints.len(), policy)
+                else {
+                    return arc_overlap_unknown_report();
+                };
+                class
+            }
         };
         ExplicitArcOverlapReport {
             class,
@@ -977,6 +974,7 @@ impl ExplicitCircularArc {
         other: &ExplicitCircularArc,
         policy: PredicatePolicy,
     ) -> ExplicitCircleRelationReport {
+        let policy = policy.certified_only();
         let center_distance_squared = point_distance_squared(&self.center, &other.center);
         let radius_sum = self.radius.clone() + other.radius.clone();
         let radius_sum_squared = radius_sum.clone() * radius_sum;
@@ -1075,13 +1073,22 @@ impl ExplicitCircularArc {
         other: &ExplicitCircularArc,
         policy: PredicatePolicy,
     ) -> ExplicitArcIntersectionReport {
+        let policy = policy.certified_only();
         let circle_report = self.classify_circle_relation(other, policy);
+        if !self.facts.has_certified_endpoints() || !other.facts.has_certified_endpoints() {
+            return arc_intersection_unknown_report(circle_report.class);
+        }
         match circle_report.class {
-            ExplicitCircleRelationClass::SameCircle => ExplicitArcIntersectionReport {
-                class: ExplicitArcIntersectionClass::SameCircle,
-                circle_relation: circle_report.class,
-                points: shared_arc_endpoints(self, other, policy),
-            },
+            ExplicitCircleRelationClass::SameCircle => {
+                let Some(points) = shared_arc_endpoints(self, other, policy) else {
+                    return arc_intersection_unknown_report(circle_report.class);
+                };
+                ExplicitArcIntersectionReport {
+                    class: ExplicitArcIntersectionClass::SameCircle,
+                    circle_relation: circle_report.class,
+                    points,
+                }
+            }
             ExplicitCircleRelationClass::Separate | ExplicitCircleRelationClass::Contained => {
                 ExplicitArcIntersectionReport {
                     class: ExplicitArcIntersectionClass::Disjoint,
@@ -1147,10 +1154,8 @@ impl ExplicitCircularArc {
     /// Equal retained circles are classified by
     /// [`Self::classify_same_circle_overlap`]. Different circles are
     /// classified by [`Self::intersect_arc`], which handles disjoint,
-    /// tangent, and secant point witnesses. The method keeps both source
-    /// reports available so downstream CAM/EDA code can choose whether it
-    /// needs point contacts, overlap intervals, or conservative `Unknown`
-    /// propagation.
+    /// tangent, and secant point witnesses. The result retains the report used for classification. Common supports carry the overlap report. Other
+    /// cases retain the point-intersection report, including unresolved queries.
     pub fn arrange_with(
         &self,
         other: &ExplicitCircularArc,
@@ -1208,6 +1213,7 @@ impl ExplicitCircularArc {
     }
 }
 
+/// Rotate the radial displacement one quarter turn in the traversal direction, retaining its length.
 fn tangent_from_radial(rx: &Real, ry: &Real, direction: ArcDirection) -> Point2 {
     match direction {
         ArcDirection::Ccw => Point2::new(-ry.clone(), rx.clone()),
@@ -1215,6 +1221,7 @@ fn tangent_from_radial(rx: &Real, ry: &Real, direction: ArcDirection) -> Point2 
     }
 }
 
+/// Translate the center by the signed radius along the selected coordinate axis.
 fn cardinal_point(center: &Point2, radius: &Real, cardinal: CardinalPoint) -> Point2 {
     match cardinal {
         CardinalPoint::East => Point2::new(center.x.clone() + radius.clone(), center.y.clone()),
@@ -1224,16 +1231,19 @@ fn cardinal_point(center: &Point2, radius: &Real, cardinal: CardinalPoint) -> Po
     }
 }
 
+/// Evaluate the circle equation’s squared radial term at one Cartesian point.
 fn point_radius_squared(center: &Point2, point: &Point2) -> Real {
     point_distance_squared(center, point)
 }
 
+/// Sum the squares of the two coordinate differences in one scalar product sum.
 fn point_distance_squared(first: &Point2, second: &Point2) -> Real {
     let dx = second.x.clone() - first.x.clone();
     let dy = second.y.clone() - first.y.clone();
     Real::signed_product_sum([true, true], [[&dx, &dx], [&dy, &dy]])
 }
 
+/// Recover a line/circle root from its signed displacement along the varying axis.
 fn point_on_axis_line(
     axis: Axis,
     segment: &LinePathSegment,
@@ -1246,6 +1256,7 @@ fn point_on_axis_line(
     }
 }
 
+/// Evaluate the affine segment chart before testing its closed bounds.
 fn point_on_segment_parameter(segment: &LinePathSegment, parameter: &Real) -> Point2 {
     Point2::new(
         segment.start().x.clone()
@@ -1255,6 +1266,7 @@ fn point_on_segment_parameter(segment: &LinePathSegment, parameter: &Real) -> Po
     )
 }
 
+/// Test both closed coordinate ranges of a candidate already constructed on the supporting line.
 fn point_inside_segment_bounds(
     point: &Point2,
     segment: &LinePathSegment,
@@ -1275,6 +1287,7 @@ fn point_inside_segment_bounds(
     )
 }
 
+/// Check an inclusive scalar interval, propagating an undecided bound comparison.
 fn real_between_closed(
     value: &Real,
     min: &Real,
@@ -1289,6 +1302,7 @@ fn real_between_closed(
     )
 }
 
+/// Append the candidate unless both coordinates match an earlier point under the supplied comparisons.
 fn push_unique_point(points: &mut Vec<Point2>, candidate: Point2, policy: PredicatePolicy) {
     if points.iter().any(|point| {
         compare_reals(&point.x, &candidate.x, policy).value() == Some(Ordering::Equal)
@@ -1299,6 +1313,7 @@ fn push_unique_point(points: &mut Vec<Point2>, candidate: Point2, policy: Predic
     points.push(candidate);
 }
 
+/// Compare the two center coordinates and radii in order, propagating an unresolved comparison.
 fn same_circle(
     first: &ExplicitCircularArc,
     second: &ExplicitCircularArc,
@@ -1311,33 +1326,51 @@ fn same_circle(
     )
 }
 
-fn same_arc_orientation_and_endpoints(
+/// Classify two proper arcs on one certified circle. Two common endpoints cut
+/// the circle into complementary interiors. With fewer common endpoints,
+/// containment requires both ends inside and no interior endpoint of the
+/// containing arc inside the candidate.
+fn proper_arc_overlap_class(
     first: &ExplicitCircularArc,
     second: &ExplicitCircularArc,
+    shared_count: usize,
     policy: PredicatePolicy,
-) -> Option<bool> {
-    Some(
-        first.direction == second.direction
-            && point_equal_with_policy(&first.start, &second.start, policy)?
-            && point_equal_with_policy(&first.end, &second.end, policy)?,
-    )
+) -> Option<ExplicitArcOverlapClass> {
+    use ExplicitArcOverlapClass as Class;
+    if shared_count == 2 {
+        let same_start = point2_equal(first.start(), second.start(), policy).value()?;
+        return Some(if same_start == (first.direction == second.direction) {
+            Class::Equal
+        } else {
+            Class::EndpointTouch
+        });
+    }
+    let a_start = point_on_arc_bool(second, first.start(), policy)?;
+    let a_end = point_on_arc_bool(second, first.end(), policy)?;
+    let b_start = point_on_arc_bool(first, second.start(), policy)?;
+    let b_end = point_on_arc_bool(first, second.end(), policy)?;
+    // Each shared endpoint occurs once on either proper arc.
+    let a_inside = usize::from(a_start) + usize::from(a_end) > shared_count;
+    let b_inside = usize::from(b_start) + usize::from(b_end) > shared_count;
+    Some(if b_start && b_end && !a_inside {
+        Class::FirstCoversSecond
+    } else if a_start && a_end && !b_inside {
+        Class::SecondCoversFirst
+    } else if a_inside || b_inside {
+        Class::Overlap
+    } else if shared_count != 0 {
+        Class::EndpointTouch
+    } else {
+        Class::Disjoint
+    })
 }
 
+/// Map a decided scalar ordering to equality and retain an undecided comparison as `None`.
 fn same_real_with_policy(first: &Real, second: &Real, policy: PredicatePolicy) -> Option<bool> {
     Some(compare_reals(first, second, policy).value()? == Ordering::Equal)
 }
 
-fn point_equal_with_policy(
-    first: &Point2,
-    second: &Point2,
-    policy: PredicatePolicy,
-) -> Option<bool> {
-    Some(
-        same_real_with_policy(&first.x, &second.x, policy)?
-            && same_real_with_policy(&first.y, &second.y, policy)?,
-    )
-}
-
+/// Project the arc location to membership, retaining an unresolved circle or sweep decision.
 fn point_on_arc_bool(
     arc: &ExplicitCircularArc,
     point: &Point2,
@@ -1351,6 +1384,7 @@ fn point_on_arc_bool(
     }
 }
 
+/// Require membership in both operand sweeps at a supporting-circle intersection.
 fn point_on_both_arcs(
     first: &ExplicitCircularArc,
     second: &ExplicitCircularArc,
@@ -1360,29 +1394,31 @@ fn point_on_both_arcs(
     Some(point_on_arc_bool(first, point, policy)? && point_on_arc_bool(second, point, policy)?)
 }
 
-fn point_is_arc_endpoint(
-    arc: &ExplicitCircularArc,
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> bool {
-    point_equal_with_policy(point, &arc.start, policy).unwrap_or(false)
-        || point_equal_with_policy(point, &arc.end, policy).unwrap_or(false)
-}
-
+/// Collect shared endpoint images in first-operand order. A full turn has one
+/// endpoint image. Unknown equality with either end can prevent a complete list.
 fn shared_arc_endpoints(
     first: &ExplicitCircularArc,
     second: &ExplicitCircularArc,
     policy: PredicatePolicy,
-) -> Vec<Point2> {
+) -> Option<Vec<Point2>> {
     let mut endpoints = Vec::new();
-    for point in [&first.start, &first.end] {
-        if point_is_arc_endpoint(second, point, policy) {
-            push_unique_point(&mut endpoints, point.clone(), policy);
+    for point in [first.start(), first.end()] {
+        let at_start = point2_equal(point, second.start(), policy);
+        if at_start.value() == Some(true)
+            || at_start
+                .or(point2_equal(point, second.end(), policy))
+                .value()?
+        {
+            endpoints.push(point.clone());
+        }
+        if first.facts.known_full_circle {
+            break;
         }
     }
-    endpoints
+    Some(endpoints)
 }
 
+/// Retain the supporting-circle classification when the arc point list cannot be certified.
 fn arc_intersection_unknown_report(
     circle_relation: ExplicitCircleRelationClass,
 ) -> ExplicitArcIntersectionReport {
@@ -1393,6 +1429,7 @@ fn arc_intersection_unknown_report(
     }
 }
 
+/// Compute the radical-axis foot and its two perpendicular displacements. Unresolved signs or failed scalar operations return `None`.
 fn circle_secant_points(
     first: &ExplicitCircularArc,
     second: &ExplicitCircularArc,
@@ -1439,6 +1476,7 @@ fn circle_secant_points(
     Some(points)
 }
 
+/// Return an unresolved sweep relation with no asserted shared endpoints.
 fn arc_overlap_unknown_report() -> ExplicitArcOverlapReport {
     ExplicitArcOverlapReport {
         class: ExplicitArcOverlapClass::Unknown,
@@ -1446,6 +1484,7 @@ fn arc_overlap_unknown_report() -> ExplicitArcOverlapReport {
     }
 }
 
+/// Compare squared center distance with the squared radius sum and difference after checking common support.
 fn classify_circle_relation_from_squares(
     center_distance_squared: &Real,
     radius_sum_squared: &Real,
@@ -1479,6 +1518,7 @@ fn classify_circle_relation_from_squares(
     }
 }
 
+/// Select the signed center-line divisor for the internal or external tangency construction.
 fn circle_tangent_point(
     first: &ExplicitCircularArc,
     second: &ExplicitCircularArc,
@@ -1496,6 +1536,7 @@ fn circle_tangent_point(
     }
 }
 
+/// Translate the first center by its radius times the center displacement divided by the selected divisor.
 fn circle_affine_point(
     first: &ExplicitCircularArc,
     second: &ExplicitCircularArc,
@@ -1509,6 +1550,7 @@ fn circle_affine_point(
     ))
 }
 
+/// Classify the number of accepted finite witnesses after segment and sweep clipping.
 fn line_arc_report(points: Vec<Point2>) -> LineExplicitArcIntersectionReport {
     let class = match points.len() {
         0 => LineExplicitArcIntersectionClass::Disjoint,
@@ -1519,6 +1561,7 @@ fn line_arc_report(points: Vec<Point2>) -> LineExplicitArcIntersectionReport {
     LineExplicitArcIntersectionReport { class, points }
 }
 
+/// Return an undecided intersection without a provisional witness list.
 fn line_arc_unknown_report() -> LineExplicitArcIntersectionReport {
     LineExplicitArcIntersectionReport {
         class: LineExplicitArcIntersectionClass::Unknown,
@@ -1526,6 +1569,7 @@ fn line_arc_unknown_report() -> LineExplicitArcIntersectionReport {
     }
 }
 
+/// Compute the dot product and signed determinant of the departure and arrival radial vectors.
 fn radial_dot_cross(center: &Point2, start: &Point2, end: &Point2) -> (Real, Real) {
     let sx = start.x.clone() - center.x.clone();
     let sy = start.y.clone() - center.y.clone();
@@ -1536,6 +1580,7 @@ fn radial_dot_cross(center: &Point2, start: &Point2, end: &Point2) -> (Real, Rea
     (dot, cross)
 }
 
+/// Form the principal central angle as the arccosine of the radial dot product divided by the squared radius.
 fn explicit_arc_minor_angle(arc: &ExplicitCircularArc) -> Option<Real> {
     (arc.facts.radial_dot.clone() / arc.facts.radius_squared.clone())
         .ok()?
@@ -1543,6 +1588,7 @@ fn explicit_arc_minor_angle(arc: &ExplicitCircularArc) -> Option<Real> {
         .ok()
 }
 
+/// Order two radial vectors by their determinant sign adjusted for traversal direction.
 fn directed_cross_sign(
     center: &Point2,
     first: &Point2,
@@ -1562,14 +1608,17 @@ fn directed_cross_sign(
     compare_reals(&directed, &Real::zero(), policy).value()
 }
 
+/// Include equality when testing the boundary of a directed sweep.
 fn is_nonnegative(ordering: Ordering) -> bool {
     matches!(ordering, Ordering::Equal | Ordering::Greater)
 }
 
+/// Exclude equality when testing the open complement of a major sweep.
 fn is_positive(ordering: Ordering) -> bool {
     ordering == Ordering::Greater
 }
 
+/// Select a full turn for coincident ends. Otherwise classify the oriented structural cross sign, leaving an unavailable sign unresolved.
 fn classify_explicit_sweep(
     radial_cross: &Real,
     known_full_circle: bool,
@@ -1590,6 +1639,7 @@ fn classify_explicit_sweep(
     }
 }
 
+/// Count directed cardinal intervals modulo four, assigning four intervals to coincident ends.
 fn quarter_turns(start: CardinalPoint, end: CardinalPoint, direction: ArcDirection) -> u8 {
     let start_index = cardinal_index(start);
     let end_index = cardinal_index(end);
@@ -1600,6 +1650,7 @@ fn quarter_turns(start: CardinalPoint, end: CardinalPoint, direction: ArcDirecti
     if turns == 0 { 4 } else { turns }
 }
 
+/// Number the four axis directions counterclockwise from east.
 fn cardinal_index(cardinal: CardinalPoint) -> u8 {
     match cardinal {
         CardinalPoint::East => 0,

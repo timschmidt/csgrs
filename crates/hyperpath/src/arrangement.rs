@@ -49,6 +49,11 @@ pub enum LineArrangementEventClass {
 /// Errors that prevent line arrangement cleanup from producing trusted splits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineArrangementError {
+    /// The source arc used approximate evidence for endpoint incidence or full-turn selection.
+    UncertifiedArc {
+        /// Zero-based index in the input arc slice.
+        arc: usize,
+    },
     /// A retained line segment is degenerate and cannot induce a 1D parameter order.
     DegenerateSegment { segment: usize },
     /// A point used as a split witness did not lie on the referenced segment.
@@ -74,6 +79,11 @@ pub enum LineArrangementError {
 /// Errors that prevent explicit-arc arrangement cleanup from producing trusted splits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExplicitArcArrangementError {
+    /// The source arc used approximate evidence for endpoint incidence or full-turn selection.
+    UncertifiedArc {
+        /// Zero-based index in the input arc slice.
+        arc: usize,
+    },
     /// A split witness was not certified on the referenced arc.
     SplitPointOffArc { arc: usize },
     /// Exact ordering along an arc sweep was undecidable.
@@ -93,7 +103,7 @@ pub enum ExplicitArcArrangementError {
 pub enum LineArcArrangementEventClass {
     /// The retained segment and arc are certified disjoint.
     Disjoint,
-    /// The line segment touches the arc at one certified point.
+    /// One point survives line and arc clipping, including a transverse endpoint.
     Tangent,
     /// The line segment crosses the arc at two certified points.
     Secant,
@@ -475,6 +485,7 @@ pub fn arrange_line_segments_with_explicit_arcs(
     arcs: &[ExplicitCircularArc],
     policy: PredicatePolicy,
 ) -> Result<LineArcArrangementReport, LineArrangementError> {
+    let policy = policy.certified_only();
     for (index, line) in lines.iter().enumerate() {
         if line.facts().known_degenerate == Some(true) {
             return Err(LineArrangementError::DegenerateSegment { segment: index });
@@ -570,6 +581,7 @@ pub fn arrange_explicit_arcs(
     arcs: &[ExplicitCircularArc],
     policy: PredicatePolicy,
 ) -> Result<ExplicitArcSetArrangementReport, ExplicitArcArrangementError> {
+    let policy = policy.certified_only();
     let mut breakpoints = seed_arc_endpoint_breakpoints(arcs, policy)?;
     let mut events = Vec::new();
     for first in 0..arcs.len() {
@@ -721,6 +733,9 @@ fn classify_line_arc_arrangement_event(
 
 fn line_arc_error_from_arc_error(error: ExplicitArcArrangementError) -> LineArrangementError {
     match error {
+        ExplicitArcArrangementError::UncertifiedArc { arc } => {
+            LineArrangementError::UncertifiedArc { arc }
+        }
         ExplicitArcArrangementError::SplitPointOffArc { arc } => {
             LineArrangementError::SplitPointOffArc { arc }
         }
@@ -891,6 +906,7 @@ fn classify_line_arrangement_event(
     }
 }
 
+/// Admit both endpoint receipts and the chord decision before seeding each arc’s two boundary visits.
 fn seed_arc_endpoint_breakpoints(
     arcs: &[ExplicitCircularArc],
     policy: PredicatePolicy,
@@ -898,6 +914,9 @@ fn seed_arc_endpoint_breakpoints(
     arcs.iter()
         .enumerate()
         .map(|(index, arc)| {
+            if !arc.facts().has_certified_endpoints() {
+                return Err(ExplicitArcArrangementError::UncertifiedArc { arc: index });
+            }
             Ok(vec![
                 make_arc_breakpoint(index, arc, arc.start().clone(), policy)?,
                 make_arc_breakpoint(index, arc, arc.end().clone(), policy)?,

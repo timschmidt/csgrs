@@ -56692,6 +56692,58 @@ checked their source and expanded test registration separately. All 115
 integration review digests match. Of 3,200 tracked Rust files, 660 still
 lack an exact-path reference in this ledger.
 
+### Hyperpath circular sweeps and local offset admission (2026-12-13)
+
+Baseline `d0cf585bc`. Reviewed the following authored files, with P6, P8,
+P9 and P17 governing domain validation, certainty and reuse.
+
+| File | Scope checked |
+| --- | --- |
+| `crates/hyperpath/src/arc.rs` | Cardinal and explicit constructors, public facts and errors, radial tangents, full-turn selection, sweep metric and membership, clipped line witnesses, circle relations and proper/full circle overlap, intersection and arrangement dispatch. Reviewed private scalar, comparison and witness helpers. |
+| `crates/hyperpath/src/offset.rs` | Directed axis translation, inward and outward concentric supports, radial endpoint reconstruction, quadratic through quintic sample derivatives, stationary identities and optional unit-normal witnesses. |
+| `crates/hyperpath/tests/offset_domain.rs` | Hidden signed distances, radius and endpoint admission, qualified sources in both operand orders, exact queries and indexed arrangement errors, independent quadrant-set oracle, detour identity, addressability and successful retry. |
+| `crates/hyperpath/fuzz/fuzz_targets/line_arrangement.rs` | Signed-byte decoding, first degenerate source index, source and breakpoint identities, translated axis crossing, four square edges and bounded face area. |
+
+The baseline accepted negative distances on regular offset sources after
+terminal comparison, misclassified an unresolved positive radius as zero
+and rejected the stationary line identity. Arc admission now retains both
+incidence receipts and the full-turn comparison. The original
+policy-authorized construction witness remains in the suite. Reproduced a
+qualified off-circle endpoint being accepted for sweep length and exact
+point membership. Traced the correction through both arrangement entry
+points and their shared breakpoint seeding.
+
+The baseline also classified an unresolved support comparison as different
+circles and a quarter turn as covering its complementary three-quarter turn.
+The regression independently enumerates all four open quadrants and their
+incident poles, testing 1,024 ordered sweep pairs per policy, including
+reversal and full turns. The arbitrary line fuzz case now checks the first
+degenerate input index as well as successful fragment attribution.
+
+Reviewed the downstream routing branches that decide detour signs and
+reserve count-derived buffers. Positive subterminal extra length took the
+zero-length branch. Requesting `i64::MAX` positive detours overflowed the
+three-segment count on the native host. Fixed input-sign admission and
+checked each affected segment, candidate and slot buffer before filling it.
+The addressability fixture checks count/layout refusal and a smaller retry.
+A separate regression refuses the exact 21-segment layout on the test thread,
+checks its reported size, and retries the identical seven-detour route.
+
+All 519 Hyperpath native tests and doctests passed, as did the 13 new
+regressions on 32-bit WASI, all-target Hyperpath Clippy, the HyperDRC and
+HyperCircuit layout library checks, workspace formatting and 19 audit-script
+tests. Ran four fixed inputs on each of the line, explicit-arc and mixed
+line/arc fuzz executables. Inspected the expanded line-fuzz callback and
+all 13 generated test registrations.
+
+Private Hyperpath Rustdoc HTML and JSON built with warnings denied. In the
+arc and offset modules 243 of 330 named items had attached documentation.
+All 87 remaining items were generated trait members. The line fuzz target
+had prose on all four named items emitted in its private JSON. All 115
+integration review digests match. Of 3,201 tracked Rust files, 657 still
+lack an exact-path reference in this ledger. The targeted routing and
+arrangement reviews above cover the affected paths only.
+
 ## Next work
 
 Trace how the noncoplanar rational-pair projection handles simultaneous

@@ -474,14 +474,21 @@ impl NonUniformDetourMeander {
 pub enum MeanderError {
     /// The source segment was not a nondegenerate certified axis-aligned line.
     UnsupportedSourceGeometry,
-    /// Extra length was structurally negative.
+    /// Extra length has certified negative sign.
     NegativeExtraLength,
-    /// One retained per-bump amplitude was structurally negative.
+    /// One retained per-bump amplitude has certified negative sign.
     NegativeAmplitude,
     /// Requested zero detour bumps for a repeated meander.
     ZeroBumps,
-    /// Bump count cannot be represented in the exact scalar constructor.
+    /// A bump index, element count or array byte layout exceeds the supported range.
     BumpCountTooLarge,
+    /// The allocator declined a representable segment, candidate or placement buffer.
+    StorageUnavailable {
+        /// Requested number of entries.
+        elements: usize,
+        /// Size in bytes of one entry on this target.
+        element_bytes: usize,
+    },
     /// Exact division by two failed.
     UnsupportedDivision,
     /// Offset construction failed.
@@ -559,7 +566,9 @@ pub enum RouteCertificationError {
 
 /// Create a one-bump rectangular meander from an exact extra length.
 ///
-/// For a nonzero extra length, this replaces one axis-aligned source segment by
+/// Certified zero extra length retains the original segment. An unresolved sign
+/// returns [`MeanderError::PredicateUnresolved`] under either policy.
+/// For a positive extra length, this replaces one axis-aligned source segment by
 /// three axis-aligned segments: connector, parallel offset run, connector. The
 /// added path length is exactly `2 * amplitude`, so `amplitude = extra / 2`.
 /// The topology is intentionally simple; clearance against other traces, pads,
@@ -570,6 +579,7 @@ pub fn single_detour_meander(
     side: OffsetSide,
     policy: PredicatePolicy,
 ) -> Result<SingleDetourMeander, MeanderError> {
+    let policy = policy.certified_only();
     match classify_real_sign(&extra_length, policy).value() {
         Some(Sign::Negative) => return Err(MeanderError::NegativeExtraLength),
         Some(Sign::Zero) => {
@@ -682,6 +692,7 @@ pub fn obstacle_aware_detour_meander(
     obstacles: Vec<MeanderObstacle>,
     policy: PredicatePolicy,
 ) -> Result<ObstacleAwareDetourMeander, MeanderError> {
+    let policy = policy.certified_only();
     validate_obstacles(&obstacles, policy)?;
     if bump_count == 0 {
         return Err(MeanderError::ZeroBumps);
@@ -770,6 +781,7 @@ pub fn keepout_aware_detour_meander(
     keepouts: Vec<MeanderKeepout>,
     policy: PredicatePolicy,
 ) -> Result<KeepoutAwareDetourMeander, MeanderError> {
+    let policy = policy.certified_only();
     validate_meander_keepouts(&keepouts, policy)?;
     if bump_count == 0 {
         return Err(MeanderError::ZeroBumps);
@@ -857,6 +869,7 @@ pub fn classify_meander_placement_slots(
     obstacles: Vec<MeanderObstacle>,
     policy: PredicatePolicy,
 ) -> Result<MeanderPlacementReport, MeanderError> {
+    let policy = policy.certified_only();
     validate_obstacles(&obstacles, policy)?;
     if bump_count == 0 {
         return Err(MeanderError::ZeroBumps);
@@ -912,6 +925,7 @@ pub fn classify_meander_candidate_slots(
     obstacles: Vec<MeanderObstacle>,
     policy: PredicatePolicy,
 ) -> Result<MeanderCandidatePlacementReport, MeanderError> {
+    let policy = policy.certified_only();
     validate_obstacles(&obstacles, policy)?;
     if candidates.is_empty() {
         return Err(MeanderError::ZeroBumps);
@@ -933,6 +947,7 @@ pub fn classify_meander_placement_slots_with_keepouts(
     keepouts: Vec<MeanderKeepout>,
     policy: PredicatePolicy,
 ) -> Result<MeanderKeepoutPlacementReport, MeanderError> {
+    let policy = policy.certified_only();
     validate_meander_keepouts(&keepouts, policy)?;
     if bump_count == 0 {
         return Err(MeanderError::ZeroBumps);
@@ -984,6 +999,7 @@ pub fn classify_meander_candidate_slots_with_keepouts(
     keepouts: Vec<MeanderKeepout>,
     policy: PredicatePolicy,
 ) -> Result<MeanderKeepoutCandidatePlacementReport, MeanderError> {
+    let policy = policy.certified_only();
     validate_meander_keepouts(&keepouts, policy)?;
     if candidates.is_empty() {
         return Err(MeanderError::ZeroBumps);
@@ -1122,12 +1138,37 @@ pub fn certify_acceleration_limited_feed_time(
     })
 }
 
+/// Reserve an entire count-derived buffer before splitting the source segment.
+/// Check host indexing and byte layout separately from allocator refusal.
+fn meander_buffer<T>(
+    bumps: impl TryInto<usize>,
+    entries_per_bump: usize,
+) -> Result<Vec<T>, MeanderError> {
+    let bumps = bumps
+        .try_into()
+        .map_err(|_| MeanderError::BumpCountTooLarge)?;
+    let elements = bumps
+        .checked_mul(entries_per_bump)
+        .ok_or(MeanderError::BumpCountTooLarge)?;
+    std::alloc::Layout::array::<T>(elements).map_err(|_| MeanderError::BumpCountTooLarge)?;
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(elements)
+        .map_err(|_| MeanderError::StorageUnavailable {
+            elements,
+            element_bytes: std::mem::size_of::<T>(),
+        })?;
+    Ok(buffer)
+}
+
+/// Build one source subdivision per supplied amplitude, omitting the excursion at certified zero.
 fn build_nonuniform_detour_meander_with_side(
     source: &LinePathSegment,
     amplitudes: Vec<Real>,
     policy: PredicatePolicy,
     side_for_index: impl Fn(u64) -> OffsetSide,
 ) -> Result<NonUniformDetourMeander, MeanderError> {
+    let policy = policy.certified_only();
     if amplitudes.is_empty() {
         return Err(MeanderError::ZeroBumps);
     }
@@ -1179,7 +1220,7 @@ fn build_nonuniform_detour_meander_with_side(
             .map_err(|_| MeanderError::UnsupportedDivision)?,
     };
 
-    let mut segments = Vec::with_capacity(amplitudes.len() * 3);
+    let mut segments = meander_buffer(amplitudes.len(), 3)?;
     for (index, amplitude) in amplitudes.iter().enumerate() {
         if classify_real_sign(amplitude, policy).value() == Some(Sign::Zero) {
             let index = u64::try_from(index).map_err(|_| MeanderError::BumpCountTooLarge)?;
@@ -1223,6 +1264,7 @@ fn build_multi_detour_meander_with_side(
     policy: PredicatePolicy,
     side_for_index: impl Fn(u64) -> OffsetSide,
 ) -> Result<MultiDetourMeander, MeanderError> {
+    let policy = policy.certified_only();
     if bump_count == 0 {
         return Err(MeanderError::ZeroBumps);
     }
@@ -1264,7 +1306,7 @@ fn build_multi_detour_meander_with_side(
             .map_err(|_| MeanderError::UnsupportedDivision)?,
     };
 
-    let mut segments = Vec::with_capacity(bump_count as usize * 3);
+    let mut segments = meander_buffer(bump_count, 3)?;
     for index in 0..bump_count {
         let start = meander_split_point(source.start(), &step_x, &step_y, index)?;
         let end = meander_split_point(source.start(), &step_x, &step_y, index + 1)?;
@@ -1312,7 +1354,7 @@ fn classify_meander_placement_slots_with_step(
     step_y: Real,
     policy: PredicatePolicy,
 ) -> Result<MeanderPlacementReport, MeanderError> {
-    let mut candidates = Vec::with_capacity(bump_count as usize);
+    let mut candidates = meander_buffer(bump_count, 1)?;
     for index in 0..bump_count {
         let start = meander_split_point(source.start(), &step_x, &step_y, index)?;
         let end = meander_split_point(source.start(), &step_x, &step_y, index + 1)?;
@@ -1342,7 +1384,7 @@ fn classify_meander_placement_slots_with_keepout_step(
     step_y: Real,
     policy: PredicatePolicy,
 ) -> Result<MeanderKeepoutPlacementReport, MeanderError> {
-    let mut candidates = Vec::with_capacity(bump_count as usize);
+    let mut candidates = meander_buffer(bump_count, 1)?;
     for index in 0..bump_count {
         let start = meander_split_point(source.start(), &step_x, &step_y, index)?;
         let end = meander_split_point(source.start(), &step_x, &step_y, index + 1)?;
@@ -1378,7 +1420,7 @@ fn classify_meander_candidates_with_keepouts(
     keepouts: &[MeanderKeepout],
     policy: PredicatePolicy,
 ) -> Result<Vec<MeanderPlacementSlot>, MeanderError> {
-    let mut slots = Vec::with_capacity(candidates.len());
+    let mut slots = meander_buffer(candidates.len(), 1)?;
     let opposite = opposite_side(preferred_side);
     for (index, candidate) in candidates.iter().enumerate() {
         match classify_real_sign(&candidate.amplitude, policy).value() {

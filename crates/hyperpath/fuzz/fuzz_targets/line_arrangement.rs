@@ -1,4 +1,8 @@
 #![no_main]
+//! Interpret the first twelve bytes as three signed-coordinate segments.
+//! Check source attribution on their fragments, then use the last four bytes
+//! for an axis crossing with a known intersection. The fixed square must
+//! have four edges and a bounded face of doubled signed area 32.
 
 use hyperlimit::PredicatePolicy;
 use hyperpath::{
@@ -8,14 +12,17 @@ use hyperpath::{
 use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
 
+/// Lift an integer fixture value into the exact rational scalar domain.
 fn r(value: i64) -> Real {
     Real::new(Rational::new(value))
 }
 
+/// Pair two exact integer coordinates for endpoints and intersection witnesses.
 fn p(x: i64, y: i64) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(r(x), r(y))
 }
 
+/// Interpret the input byte as a signed eight-bit coordinate before widening.
 fn signed(byte: u8) -> i64 {
     i64::from(i8::from_ne_bytes([byte]))
 }
@@ -44,8 +51,11 @@ fuzz_target!(|data: &[u8]| {
     )
     .expect("strict fuzz segment");
 
-    match arrange_line_segments(&[first, second, third], PredicatePolicy::STRICT) {
+    let segments = [first, second, third];
+    let degenerate = segments.iter().position(|line| line.start() == line.end());
+    match arrange_line_segments(&segments, PredicatePolicy::STRICT) {
         Ok(report) => {
+            assert_eq!(degenerate, None);
             assert_eq!(report.breakpoints.len(), 3);
             assert_eq!(report.events.len(), 3);
             for (index, points) in report.breakpoints.iter().enumerate() {
@@ -60,7 +70,9 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(fragment.source_segment, fragment.end.segment);
             }
         }
-        Err(LineArrangementError::DegenerateSegment { .. }) => {}
+        Err(LineArrangementError::DegenerateSegment { segment }) => {
+            assert_eq!(Some(segment), degenerate)
+        }
         Err(error) => panic!("unexpected exact arrangement error: {error:?}"),
     }
 

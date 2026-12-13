@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath arc evidence, local offsets and detours (2026-12-13)
+
+Explicit arc construction under `APPROXIMATE_512` still accepts endpoint
+comparisons decided by the permitted terminal. Inspect `start_incidence`,
+`end_incidence` and `chord_order` in the arc facts, or use
+`has_certified_endpoints()` when an exact sweep is required. Radius admission
+requires a certified positive sign for both arc carriers. A qualified sweep
+can yield `None` from `certified_sweep_length`, an unresolved offset or an
+unknown membership or intersection report. Line/arc and arc-only arrangement
+errors now include `UncertifiedArc { arc }` with the input arc’s index.
+
+Same-circle overlap compares closed images. Two proper arcs with both
+endpoints in common have equal images when they follow the same portion of
+the circle, including opposite traversals. Complementary sweeps report
+`EndpointTouch` with both points. An unresolved support comparison reports
+`Unknown`.
+
+Local offsets require a certified nonnegative distance. Zero distance
+retains an axis-aligned point segment. A positive distance still requires a
+direction. Detour builders and placement queries now require certified sign
+and obstacle decisions before they can emit an unchanged source or select a
+side. For count-derived segment and placement buffers, handle
+`MeanderError::BumpCountTooLarge` for unaddressable indices or byte layouts
+and `StorageUnavailable { elements, element_bytes }` for a refused reservation.
+
 ## Hyperpath unit parameters and certified curve domains (2026-12-13)
 
 Construct a `BezierParameter` with `BezierParameter::new(numerator, denominator)`.
