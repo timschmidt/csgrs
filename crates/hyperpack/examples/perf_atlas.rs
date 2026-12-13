@@ -977,9 +977,10 @@ fn bounds_and_models(atlas: &mut Atlas) {
             &counts,
             |n, rng| sheet(kind, n as usize, 70.0, rng),
             |s| {
-                let report = hyperpack::capacity_bounds_2d(&s.bin, &s.items);
-                report.status == hyperpack::CapacityBoundStatus::Satisfied
-                    && report.checked_items == s.items.len()
+                hyperpack::capacity_bounds_2d(&s.bin, &s.items).is_ok_and(|report| {
+                    report.status == hyperpack::CapacityBoundStatus::Satisfied
+                        && report.checked_items == s.items.len()
+                })
             },
         );
     }
@@ -995,9 +996,10 @@ fn bounds_and_models(atlas: &mut Atlas) {
             &counts,
             |n, rng| cuboids(kind, n as usize, 70.0, rng),
             |c| {
-                let report = hyperpack::capacity_bounds_3d(&c.bin, &c.items);
-                report.status == hyperpack::CapacityBoundStatus::Satisfied
-                    && report.checked_items == c.items.len()
+                hyperpack::capacity_bounds_3d(&c.bin, &c.items).is_ok_and(|report| {
+                    report.status == hyperpack::CapacityBoundStatus::Satisfied
+                        && report.checked_items == c.items.len()
+                })
             },
         );
     }
@@ -1013,9 +1015,10 @@ fn bounds_and_models(atlas: &mut Atlas) {
             &pair_counts,
             |n, rng| sheet(kind, n as usize, 70.0, rng),
             |s| {
-                let report = hyperpack::pair_incompatibilities_2d(&s.bin, &s.items);
-                report.unknown_pairs == 0
-                    && report.checked_pairs == s.items.len() * (s.items.len() - 1) / 2
+                hyperpack::pair_incompatibilities_2d(&s.bin, &s.items).is_ok_and(|report| {
+                    report.unknown_pairs == 0
+                        && report.checked_pairs == s.items.len() * (s.items.len() - 1) / 2
+                })
             },
         );
     }
@@ -1031,9 +1034,10 @@ fn bounds_and_models(atlas: &mut Atlas) {
             &pair_counts,
             |n, rng| cuboids(kind, n as usize, 70.0, rng),
             |c| {
-                let report = hyperpack::pair_incompatibilities_3d(&c.bin, &c.items);
-                report.unknown_pairs == 0
-                    && report.checked_pairs == c.items.len() * (c.items.len() - 1) / 2
+                hyperpack::pair_incompatibilities_3d(&c.bin, &c.items).is_ok_and(|report| {
+                    report.unknown_pairs == 0
+                        && report.checked_pairs == c.items.len() * (c.items.len() - 1) / 2
+                })
             },
         );
     }
@@ -1050,8 +1054,7 @@ fn bounds_and_models(atlas: &mut Atlas) {
             |n, rng| cuboids(kind, n as usize, 70.0, rng),
             |c| {
                 hyperpack::analyze_packing_3d(&c.bin, &c.items)
-                    .demand_classes
-                    .len()
+                    .map(|report| report.demand_classes.len())
             },
         );
     }
@@ -1067,13 +1070,14 @@ fn bounds_and_models(atlas: &mut Atlas) {
             &pair_counts,
             |n, rng| sheet(kind, n as usize, 70.0, rng),
             |s| {
-                let report = hyperpack::export_no_overlap_model_2d(&s.bin, &s.items);
-                let checked: Checked<_> = match report.status {
-                    hyperpack::ModelExportStatus2::Unknown => {
-                        Err("unknown export status".to_owned())
-                    }
-                    _ => Ok(report),
-                };
+                let checked: Checked<_> = hyperpack::export_no_overlap_model_2d(&s.bin, &s.items)
+                    .map_err(|error| error.to_string())
+                    .and_then(|report| match report.status {
+                        hyperpack::ModelExportStatus2::Unknown => {
+                            Err("unknown export status".into())
+                        }
+                        _ => Ok(report),
+                    });
                 Shaped::new(checked, |report| {
                     report.as_ref().ok().map(|report| Shape {
                         nodes: (report.domains.len() + report.disjunctions.len()) as u64,
@@ -1096,13 +1100,14 @@ fn bounds_and_models(atlas: &mut Atlas) {
             &pair_counts,
             |n, rng| cuboids(kind, n as usize, 70.0, rng),
             |c| {
-                let report = hyperpack::export_no_overlap_model_3d(&c.bin, &c.items);
-                let checked: Checked<_> = match report.status {
-                    hyperpack::ModelExportStatus3::Unknown => {
-                        Err("unknown export status".to_owned())
-                    }
-                    _ => Ok(report),
-                };
+                let checked: Checked<_> = hyperpack::export_no_overlap_model_3d(&c.bin, &c.items)
+                    .map_err(|error| error.to_string())
+                    .and_then(|report| match report.status {
+                        hyperpack::ModelExportStatus3::Unknown => {
+                            Err("unknown export status".into())
+                        }
+                        _ => Ok(report),
+                    });
                 Shaped::new(checked, |report| {
                     report.as_ref().ok().map(|report| Shape {
                         nodes: (report.domains.len() + report.disjunctions.len()) as u64,

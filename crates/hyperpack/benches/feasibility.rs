@@ -1,3 +1,5 @@
+//! Elapsed time for a mixed workload over fixed integer stock, sheet and cuboid inventories.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -32,10 +34,12 @@ use hyperpack::{
     verify_packing_3d, verify_support_3d,
 };
 
+/// Enter a signed fixture integer as an exact packing scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Run one debug smoke iteration or ten release iterations and print time and accumulated report counters.
 fn main() {
     let bin = Bin3 {
         size: AxisBox3::new(r(100), r(100), r(10)).unwrap(),
@@ -163,7 +167,7 @@ fn main() {
         let order = order_placements_3d(&placements);
         let ordered_replay = verify_packing_3d(black_box(&bin), &items, &order.placements).unwrap();
         checks ^= ordered_replay.feasibility.no_overlap_checks;
-        let analysis = analyze_packing_3d(black_box(&bin), &items);
+        let analysis = analyze_packing_3d(black_box(&bin), &items).unwrap();
         checks ^= analysis.demand_classes.len();
         checks ^= analysis.scalar_value_count();
         let verification = verify_packing_3d(black_box(&bin), &items, &placements).unwrap();
@@ -228,7 +232,7 @@ fn main() {
         )
         .unwrap();
         checks ^= exact_search.nodes;
-        let model = export_no_overlap_model_3d(black_box(&bin), &items[..6]);
+        let model = export_no_overlap_model_3d(black_box(&bin), &items[..6]).unwrap();
         checks ^= model.domains.len();
         checks ^= model.disjunctions.len();
         let local_search = local_search_order_3d(
@@ -327,11 +331,11 @@ fn main() {
             verify_oriented_packing_3d(black_box(&bin), &oriented_items, &oriented_placements)
                 .unwrap();
         checks ^= oriented_3d.packing.feasibility.no_overlap_checks;
-        let bounds = capacity_bounds_3d(black_box(&bin), &items);
+        let bounds = capacity_bounds_3d(black_box(&bin), &items).unwrap();
         if !bounds.proves_infeasible() {
             waste_seen ^= bounds.checked_items;
         }
-        let pairs = pair_incompatibilities_3d(black_box(&bin), &items);
+        let pairs = pair_incompatibilities_3d(black_box(&bin), &items).unwrap();
         if !pairs.proves_infeasible() {
             checks ^= pairs.checked_pairs;
         }
@@ -345,15 +349,16 @@ fn main() {
         let sheet =
             verify_packing_2d(black_box(&sheet_bin), &sheet_items, &sheet_placements).unwrap();
         checks ^= sheet.no_overlap_checks;
-        let sheet_bounds = capacity_bounds_2d(black_box(&sheet_bin), &sheet_items);
+        let sheet_bounds = capacity_bounds_2d(black_box(&sheet_bin), &sheet_items).unwrap();
         if !sheet_bounds.proves_infeasible() {
             checks ^= sheet_bounds.checked_items;
         }
-        let sheet_pairs = pair_incompatibilities_2d(black_box(&sheet_bin), &sheet_items);
+        let sheet_pairs = pair_incompatibilities_2d(black_box(&sheet_bin), &sheet_items).unwrap();
         if !sheet_pairs.proves_infeasible() {
             checks ^= sheet_pairs.checked_pairs;
         }
-        let sheet_model = export_no_overlap_model_2d(black_box(&sheet_bin), &sheet_items[..6]);
+        let sheet_model =
+            export_no_overlap_model_2d(black_box(&sheet_bin), &sheet_items[..6]).unwrap();
         checks ^= sheet_model.domains.len();
         checks ^= sheet_model.disjunctions.len();
         let sheet_clearance =

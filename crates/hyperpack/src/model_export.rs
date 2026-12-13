@@ -11,8 +11,8 @@ use hyperreal::Real;
 
 use crate::heuristic2d::nonnegative;
 use crate::{
-    Bin3, CapacityBoundStatus, Item3, ItemId, SheetBin2, SheetItem2, capacity_bounds_2d,
-    capacity_bounds_3d,
+    AxisBox3, Bin3, CapacityBoundStatus, Item3, ItemId, PackResult, Rect2, SheetBin2, SheetItem2,
+    capacity_bounds_2d, capacity_bounds_3d,
 };
 
 /// Export status for a one-bin exact no-overlap model.
@@ -42,6 +42,8 @@ pub enum ModelExportStatus2 {
 pub struct PlacementDomain2 {
     /// Item id.
     pub item: ItemId,
+    /// Fixed item extents used as the coefficients of this item’s pairwise separation inequalities.
+    pub size: Rect2,
     /// Exact minimum x origin.
     pub x_min: Real,
     /// Exact maximum x origin.
@@ -87,7 +89,7 @@ pub struct NoOverlapModelReport2 {
     pub disjunctions: Vec<PairNoOverlapDisjunction2>,
     /// Capacity/lower-bound status checked before export.
     pub lower_bound_status: CapacityBoundStatus,
-    /// Exact comparisons performed while constructing the model.
+    /// Origin-bound and pair-axis comparisons, excluding admission and the capacity check.
     pub exact_comparisons: usize,
     /// Human-readable model facts.
     pub facts: Vec<String>,
@@ -98,6 +100,8 @@ pub struct NoOverlapModelReport2 {
 pub struct PlacementDomain3 {
     /// Item id.
     pub item: ItemId,
+    /// Fixed item extents used as the coefficients of this item’s pairwise separation inequalities.
+    pub size: AxisBox3,
     /// Exact minimum x origin.
     pub x_min: Real,
     /// Exact maximum x origin.
@@ -151,7 +155,7 @@ pub struct NoOverlapModelReport3 {
     pub disjunctions: Vec<PairNoOverlapDisjunction3>,
     /// Capacity/lower-bound status checked before export.
     pub lower_bound_status: CapacityBoundStatus,
-    /// Exact comparisons performed while constructing the model.
+    /// Origin-bound and pair-axis comparisons, excluding admission and the capacity check.
     pub exact_comparisons: usize,
     /// Human-readable model facts.
     pub facts: Vec<String>,
@@ -165,8 +169,14 @@ pub struct NoOverlapModelReport3 {
 /// with no feasible separating axis makes the report infeasible. The returned
 /// model is only a solver-adapter input; any solver placement must still be
 /// checked by [`crate::verify_packing_2d`].
-pub fn export_no_overlap_model_2d(bin: &SheetBin2, items: &[SheetItem2]) -> NoOverlapModelReport2 {
-    let lower_bound = capacity_bounds_2d(bin, items);
+///
+/// Reject duplicate IDs and uncertified positive extents before exporting any variables.
+/// An unknown report can contain an incomplete list of separating axes.
+pub fn export_no_overlap_model_2d(
+    bin: &SheetBin2,
+    items: &[SheetItem2],
+) -> PackResult<NoOverlapModelReport2> {
+    let lower_bound = capacity_bounds_2d(bin, items)?;
     let mut exact_comparisons = 0_usize;
     let mut facts = Vec::new();
     let mut domains = Vec::new();
@@ -209,6 +219,7 @@ pub fn export_no_overlap_model_2d(bin: &SheetBin2, items: &[SheetItem2]) -> NoOv
         }
         domains.push(PlacementDomain2 {
             item: item.id.clone(),
+            size: item.size.clone(),
             x_min: Real::zero(),
             x_max,
             y_min: Real::zero(),
@@ -260,14 +271,14 @@ pub fn export_no_overlap_model_2d(bin: &SheetBin2, items: &[SheetItem2]) -> NoOv
         }
     }
 
-    NoOverlapModelReport2 {
+    Ok(NoOverlapModelReport2 {
         status,
         domains,
         disjunctions,
         lower_bound_status: lower_bound.status,
         exact_comparisons,
         facts,
-    }
+    })
 }
 
 /// Exports an exact one-bin 3D no-overlap model skeleton.
@@ -278,8 +289,14 @@ pub fn export_no_overlap_model_2d(bin: &SheetBin2, items: &[SheetItem2]) -> NoOv
 /// no feasible separating axis makes the report infeasible. The returned model
 /// is only a solver-adapter input; any solver placement must still be checked by
 /// [`crate::verify_packing_3d`].
-pub fn export_no_overlap_model_3d(bin: &Bin3, items: &[Item3]) -> NoOverlapModelReport3 {
-    let lower_bound = capacity_bounds_3d(bin, items);
+///
+/// Reject duplicate IDs and uncertified positive extents before exporting any variables.
+/// An unknown report can contain an incomplete list of separating axes.
+pub fn export_no_overlap_model_3d(
+    bin: &Bin3,
+    items: &[Item3],
+) -> PackResult<NoOverlapModelReport3> {
+    let lower_bound = capacity_bounds_3d(bin, items)?;
     let mut exact_comparisons = 0_usize;
     let mut facts = Vec::new();
     let mut domains = Vec::new();
@@ -323,6 +340,7 @@ pub fn export_no_overlap_model_3d(bin: &Bin3, items: &[Item3]) -> NoOverlapModel
         }
         domains.push(PlacementDomain3 {
             item: item.id.clone(),
+            size: item.size.clone(),
             x_min: Real::zero(),
             x_max,
             y_min: Real::zero(),
@@ -384,16 +402,17 @@ pub fn export_no_overlap_model_3d(bin: &Bin3, items: &[Item3]) -> NoOverlapModel
         }
     }
 
-    NoOverlapModelReport3 {
+    Ok(NoOverlapModelReport3 {
         status,
         domains,
         disjunctions,
         lower_bound_status: lower_bound.status,
         exact_comparisons,
         facts,
-    }
+    })
 }
 
+/// Append both cuboid orderings for a certified usable axis. Return true for an unresolved extent sum.
 fn push_axis_disjuncts(
     disjuncts: &mut Vec<NoOverlapDisjunct3>,
     combined_extent: Real,
@@ -414,6 +433,7 @@ fn push_axis_disjuncts(
     }
 }
 
+/// Append both rectangle orderings for a certified usable axis. Return true for an unresolved extent sum.
 fn push_axis_disjuncts_2d(
     disjuncts: &mut Vec<NoOverlapDisjunct2>,
     combined_extent: Real,
@@ -434,6 +454,7 @@ fn push_axis_disjuncts_2d(
     }
 }
 
+/// Compare the combined extents to the container width along one axis, allowing face contact.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }

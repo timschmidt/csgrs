@@ -8,7 +8,7 @@
 
 use hyperreal::Real;
 
-use crate::{Bin3, Item3, ItemId, SheetBin2, SheetItem2};
+use crate::{Bin3, Item3, ItemId, PackResult, SheetBin2, SheetItem2};
 
 /// Certification state for necessary capacity lower bounds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,7 +148,15 @@ impl PairIncompatibilityReport3 {
 /// Passing these checks does not prove that a layout exists. Failing either
 /// total-volume capacity or per-axis maximum item dimensions proves that no
 /// axis-aligned one-bin packing can satisfy the current model.
-pub fn capacity_bounds_3d(bin: &Bin3, items: &[Item3]) -> CapacityBoundReport3 {
+///
+/// Admission requires unique item IDs and certified positive extents for the container and every item.
+pub fn capacity_bounds_3d(bin: &Bin3, items: &[Item3]) -> PackResult<CapacityBoundReport3> {
+    bin.validated_items(items)?;
+    Ok(capacity_bounds_3d_admitted(bin, items))
+}
+
+/// Evaluate the volume and individual fit bounds after the caller has admitted the entire inventory.
+pub(crate) fn capacity_bounds_3d_admitted(bin: &Bin3, items: &[Item3]) -> CapacityBoundReport3 {
     let mut total_item_volume = Real::zero();
     let mut facts = Vec::new();
     let mut max_dimension_ok = Some(true);
@@ -204,7 +212,13 @@ pub fn capacity_bounds_3d(bin: &Bin3, items: &[Item3]) -> CapacityBoundReport3 {
 /// total-area capacity or per-axis maximum item dimensions proves that no
 /// fixed-orientation one-sheet rectangular packing can satisfy the current
 /// model.
-pub fn capacity_bounds_2d(bin: &SheetBin2, items: &[SheetItem2]) -> CapacityBoundReport2 {
+///
+/// Admission requires unique item IDs and certified positive extents for the container and every item.
+pub fn capacity_bounds_2d(
+    bin: &SheetBin2,
+    items: &[SheetItem2],
+) -> PackResult<CapacityBoundReport2> {
+    bin.validated_items(items)?;
     let mut total_item_area = Real::zero();
     let mut facts = Vec::new();
     let mut max_dimension_ok = Some(true);
@@ -241,7 +255,7 @@ pub fn capacity_bounds_2d(bin: &SheetBin2, items: &[SheetItem2]) -> CapacityBoun
         _ => CapacityBoundStatus::Unknown,
     };
 
-    CapacityBoundReport2 {
+    Ok(CapacityBoundReport2 {
         status,
         checked_items: items.len(),
         total_item_area,
@@ -250,7 +264,7 @@ pub fn capacity_bounds_2d(bin: &SheetBin2, items: &[SheetItem2]) -> CapacityBoun
         area_capacity_ok,
         max_dimension_ok,
         facts,
-    }
+    })
 }
 
 /// Computes exact pair-incompatibility lower bounds before placement search.
@@ -259,7 +273,21 @@ pub fn capacity_bounds_2d(bin: &SheetBin2, items: &[SheetItem2]) -> CapacityBoun
 /// separate them. Therefore, if `left.axis + right.axis > bin.axis` is
 /// certified on every axis, the pair cannot coexist in this one bin. This is a
 /// necessary pruning certificate, not a complete multi-item feasibility proof.
-pub fn pair_incompatibilities_3d(bin: &Bin3, items: &[Item3]) -> PairIncompatibilityReport3 {
+///
+/// Admission requires unique item IDs and certified positive extents for the container and every item.
+pub fn pair_incompatibilities_3d(
+    bin: &Bin3,
+    items: &[Item3],
+) -> PackResult<PairIncompatibilityReport3> {
+    bin.validated_items(items)?;
+    Ok(pair_incompatibilities_3d_admitted(bin, items))
+}
+
+/// Evaluate the pair separation bounds after the caller has admitted the entire inventory.
+pub(crate) fn pair_incompatibilities_3d_admitted(
+    bin: &Bin3,
+    items: &[Item3],
+) -> PairIncompatibilityReport3 {
     let mut checked_pairs = 0_usize;
     let mut unknown_pairs = 0_usize;
     let mut incompatible_pairs = Vec::new();
@@ -332,10 +360,13 @@ pub fn pair_incompatibilities_3d(bin: &Bin3, items: &[Item3]) -> PairIncompatibi
 /// `left.y + right.y > sheet.y` are both certified, the pair cannot coexist in
 /// this one sheet. The check is necessary evidence only; exact replay still
 /// owns acceptance.
+///
+/// Admission requires unique item IDs and certified positive extents for the container and every item.
 pub fn pair_incompatibilities_2d(
     bin: &SheetBin2,
     items: &[SheetItem2],
-) -> PairIncompatibilityReport2 {
+) -> PackResult<PairIncompatibilityReport2> {
+    bin.validated_items(items)?;
     let mut checked_pairs = 0_usize;
     let mut unknown_pairs = 0_usize;
     let mut incompatible_pairs = Vec::new();
@@ -391,15 +422,16 @@ pub fn pair_incompatibilities_2d(
         CapacityBoundStatus::Satisfied
     };
 
-    PairIncompatibilityReport2 {
+    Ok(PairIncompatibilityReport2 {
         status,
         checked_pairs,
         incompatible_pairs,
         unknown_pairs,
         facts,
-    }
+    })
 }
 
+/// Decide an inclusive extent or capacity bound using the strict scalar comparison.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }

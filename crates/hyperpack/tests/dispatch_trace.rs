@@ -53,7 +53,7 @@ fn exact_replay_and_bounds_do_not_request_approximation() {
             .status,
         FeasibilityStatus::Feasible
     );
-    let bounds = pair_incompatibilities_3d(&bin, &items);
+    let bounds = pair_incompatibilities_3d(&bin, &items).unwrap();
     assert!(bounds.incompatible_pairs.is_empty());
 
     let correlation = hyperreal::dispatch_trace::snapshot_trace().correlation_summary();

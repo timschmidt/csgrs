@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack capacity bounds and solver-model export (2026-12-13)
+
+Propagate or handle `PackResult` from `capacity_bounds_2d`,
+`capacity_bounds_3d`, `pair_incompatibilities_2d`, `pair_incompatibilities_3d`,
+`export_no_overlap_model_2d`, `export_no_overlap_model_3d` and
+`analyze_packing_3d`. Their inventory admission now matches placement replay.
+Duplicate IDs, proved nonpositive extents and undecided extent signs have
+distinct errors. The existing fallible `height_objective_3d` applies the same
+inventory checks even for empty placements. Infeasible and undecided geometric comparisons on admitted
+inputs still produce reports.
+
+Each exported `PlacementDomain2` and `PlacementDomain3` now carries the
+item’s fixed `size`. Include it in struct literals and use its axis extents
+when constructing the pair separation inequalities. Two items can share
+identical origin ranges and require different separations.
+
+Placement ordering groups by stable ID and moves repeated-ID records past a
+neighbor only when the strict coordinate comparison certifies the move. This
+can change the partial order and comparison counts when coordinates are
+undecided. The estimated pair count saturates only when the pair count itself
+exceeds the target word size.
+
 ## Hyperpack model admission and support reports (2026-12-13)
 
 Handle `PackError::UndecidedSign { needed, stage }` when strict sign

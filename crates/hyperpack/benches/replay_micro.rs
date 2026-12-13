@@ -1,3 +1,5 @@
+//! Separate timings of fixed replay, clearance, irregular cache, analysis and bounded search fixtures.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -9,10 +11,12 @@ use hyperpack::{
     branch_and_bound_one_bin_3d, verify_clearance_3d, verify_packing_1d, verify_packing_2d,
 };
 
+/// Enter a signed fixture integer as an exact packing scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build a named counterclockwise rectangle from four directed line segments.
 fn irregular_rectangle(name: &str, width: i32, height: i32) -> IrregularSheetItem2 {
     let points = [(0, 0), (width, 0), (width, height), (0, height)]
         .into_iter()
@@ -35,6 +39,7 @@ fn irregular_rectangle(name: &str, width: i32, height: i32) -> IrregularSheetIte
     }
 }
 
+/// Measure each fixture with one debug iteration or its release repetition count and fold report fields into a checksum.
 fn main() {
     let bin = Bin3 {
         size: AxisBox3::new(r(200), r(200), r(2)).unwrap(),
@@ -221,7 +226,7 @@ fn main() {
     let analysis_iterations = if cfg!(debug_assertions) { 1 } else { 1_000 };
     let started = Instant::now();
     for _ in 0..analysis_iterations {
-        let analysis = analyze_packing_3d(black_box(&bin), black_box(&unique_items));
+        let analysis = analyze_packing_3d(black_box(&bin), black_box(&unique_items)).unwrap();
         checksum ^= analysis.demand_classes.len();
     }
     let elapsed = started.elapsed();
@@ -232,7 +237,7 @@ fn main() {
 
     let started = Instant::now();
     for _ in 0..analysis_iterations {
-        let analysis = analyze_packing_3d(black_box(&bin), black_box(&items));
+        let analysis = analyze_packing_3d(black_box(&bin), black_box(&items)).unwrap();
         checksum ^= analysis.demand_classes.len();
     }
     let elapsed = started.elapsed();

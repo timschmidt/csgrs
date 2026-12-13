@@ -1084,7 +1084,7 @@ fn packing_analysis_3d_collapses_demand_and_summarizes_exact_problem_facts() {
         },
     ];
 
-    let analysis = analyze_packing_3d(&bin, &items);
+    let analysis = analyze_packing_3d(&bin, &items).unwrap();
 
     assert_eq!(analysis.demand_classes.len(), 2);
     assert_eq!(analysis.demand_classes[0].item_ids[0].as_str(), "a");
@@ -1118,7 +1118,7 @@ fn packing_analysis_3d_preserves_lower_bound_violations() {
     };
     let items = [item("wide", 3, 1, 1), item("tall", 1, 1, 3)];
 
-    let analysis = analyze_packing_3d(&bin, &items);
+    let analysis = analyze_packing_3d(&bin, &items).unwrap();
 
     assert_eq!(
         analysis.capacity_bound.status,
@@ -2030,7 +2030,7 @@ fn capacity_bounds_reject_volume_and_dimension_impossibilities() {
         size: AxisBox3::new(r(4), r(4), r(1)).unwrap(),
     };
     let volume_items = [item("a", 4, 4, 1), item("b", 1, 1, 1)];
-    let volume = capacity_bounds_3d(&bin, &volume_items);
+    let volume = capacity_bounds_3d(&bin, &volume_items).unwrap();
     assert_eq!(volume.status, CapacityBoundStatus::Violated);
     assert_eq!(volume.checked_items, 2);
     assert_eq!(volume.total_item_volume, r(17));
@@ -2040,7 +2040,7 @@ fn capacity_bounds_reject_volume_and_dimension_impossibilities() {
     assert!(volume.proves_infeasible());
 
     let dimension_items = [item("too-wide", 5, 1, 1)];
-    let dimension = capacity_bounds_3d(&bin, &dimension_items);
+    let dimension = capacity_bounds_3d(&bin, &dimension_items).unwrap();
     assert_eq!(dimension.status, CapacityBoundStatus::Violated);
     assert_eq!(dimension.max_dimension_ok, Some(false));
     assert!(dimension.facts[0].contains("exceeds bin x"));
@@ -2051,7 +2051,7 @@ fn capacity_bounds_reject_volume_and_dimension_impossibilities() {
 fn capacity_bounds_2d_reject_area_and_dimension_impossibilities() {
     let bin = SheetBin2::new(Rect2::new(r(4), r(4)).unwrap());
     let area_items = [sheet_item("a", 4, 4), sheet_item("b", 1, 1)];
-    let area = capacity_bounds_2d(&bin, &area_items);
+    let area = capacity_bounds_2d(&bin, &area_items).unwrap();
     assert_eq!(area.status, CapacityBoundStatus::Violated);
     assert_eq!(area.checked_items, 2);
     assert_eq!(area.total_item_area, r(17));
@@ -2061,7 +2061,7 @@ fn capacity_bounds_2d_reject_area_and_dimension_impossibilities() {
     assert!(area.proves_infeasible());
 
     let dimension_items = [sheet_item("too-tall", 1, 5)];
-    let dimension = capacity_bounds_2d(&bin, &dimension_items);
+    let dimension = capacity_bounds_2d(&bin, &dimension_items).unwrap();
     assert_eq!(dimension.status, CapacityBoundStatus::Violated);
     assert_eq!(dimension.max_dimension_ok, Some(false));
     assert!(dimension.facts[0].contains("exceeds sheet y"));
@@ -2079,7 +2079,7 @@ fn pair_incompatibilities_reject_pairs_without_any_separating_axis() {
         item("skinny", 4, 1, 1),
     ];
 
-    let report = pair_incompatibilities_3d(&bin, &items);
+    let report = pair_incompatibilities_3d(&bin, &items).unwrap();
 
     assert_eq!(report.status, CapacityBoundStatus::Violated);
     assert_eq!(report.checked_pairs, 3);
@@ -2100,7 +2100,7 @@ fn pair_incompatibilities_2d_reject_pairs_without_any_separating_axis() {
         sheet_item("skinny", 4, 1),
     ];
 
-    let report = pair_incompatibilities_2d(&bin, &items);
+    let report = pair_incompatibilities_2d(&bin, &items).unwrap();
 
     assert_eq!(report.status, CapacityBoundStatus::Violated);
     assert_eq!(report.checked_pairs, 3);
@@ -2117,7 +2117,7 @@ fn no_overlap_model_export_2d_preserves_exact_domains_and_disjunctions() {
     let bin = SheetBin2::new(Rect2::new(r(4), r(2)).unwrap());
     let items = [sheet_item("left", 2, 2), sheet_item("right", 2, 2)];
 
-    let report = export_no_overlap_model_2d(&bin, &items);
+    let report = export_no_overlap_model_2d(&bin, &items).unwrap();
 
     assert_eq!(report.status, ModelExportStatus2::Ready);
     assert_eq!(report.domains.len(), 2);
@@ -2138,7 +2138,7 @@ fn no_overlap_model_export_2d_preserves_exact_domains_and_disjunctions() {
 fn no_overlap_model_export_2d_reports_impossible_domains_and_pairs() {
     let bin = SheetBin2::new(Rect2::new(r(4), r(4)).unwrap());
     let too_wide = [sheet_item("wide", 5, 1)];
-    let domain = export_no_overlap_model_2d(&bin, &too_wide);
+    let domain = export_no_overlap_model_2d(&bin, &too_wide).unwrap();
     assert_eq!(domain.status, ModelExportStatus2::Infeasible);
     assert_eq!(domain.lower_bound_status, CapacityBoundStatus::Violated);
     assert!(domain.facts.iter().any(|fact| fact.contains("capacity")));
@@ -2150,7 +2150,7 @@ fn no_overlap_model_export_2d_reports_impossible_domains_and_pairs() {
     );
 
     let pair_items = [sheet_item("left", 3, 3), sheet_item("right", 3, 3)];
-    let pair = export_no_overlap_model_2d(&bin, &pair_items);
+    let pair = export_no_overlap_model_2d(&bin, &pair_items).unwrap();
     assert_eq!(pair.status, ModelExportStatus2::Infeasible);
     assert!(pair.disjunctions[0].disjuncts.is_empty());
     assert!(pair.facts.iter().any(|fact| fact.contains("no feasible")));
@@ -2163,7 +2163,7 @@ fn no_overlap_model_export_preserves_exact_domains_and_disjunctions() {
     };
     let items = [item("left", 2, 2, 1), item("right", 2, 2, 1)];
 
-    let report = export_no_overlap_model_3d(&bin, &items);
+    let report = export_no_overlap_model_3d(&bin, &items).unwrap();
 
     assert_eq!(report.status, ModelExportStatus3::Ready);
     assert_eq!(report.domains.len(), 2);
@@ -2189,8 +2189,8 @@ fn no_overlap_model_export_reports_impossible_domains_and_pairs() {
     let too_large = [item("too-wide", 5, 1, 1)];
     let pair = [item("a", 3, 3, 1), item("b", 3, 3, 1)];
 
-    let domain_report = export_no_overlap_model_3d(&bin, &too_large);
-    let pair_report = export_no_overlap_model_3d(&bin, &pair);
+    let domain_report = export_no_overlap_model_3d(&bin, &too_large).unwrap();
+    let pair_report = export_no_overlap_model_3d(&bin, &pair).unwrap();
 
     assert_eq!(domain_report.status, ModelExportStatus3::Infeasible);
     assert!(domain_report.domains[0].x_max == r(-1));
@@ -3046,7 +3046,7 @@ proptest! {
         };
         let items = [item("only", item_x, item_y, item_z)];
 
-        let analysis = analyze_packing_3d(&bin, &items);
+        let analysis = analyze_packing_3d(&bin, &items).unwrap();
 
         prop_assert_eq!(analysis.demand_classes.len(), 1);
         prop_assert_eq!(analysis.demand_classes[0].count(), 1);
@@ -3974,7 +3974,7 @@ proptest! {
         };
         let items = [item("only", item_x, item_y, item_z)];
 
-        let report = capacity_bounds_3d(&bin, &items);
+        let report = capacity_bounds_3d(&bin, &items).unwrap();
 
         prop_assert_eq!(report.status, CapacityBoundStatus::Satisfied);
         prop_assert_eq!(report.checked_items, 1);
@@ -3996,7 +3996,7 @@ proptest! {
         let bin = SheetBin2::new(Rect2::new(r(bin_x), r(bin_y)).unwrap());
         let items = [sheet_item("only", item_x, item_y)];
 
-        let report = capacity_bounds_2d(&bin, &items);
+        let report = capacity_bounds_2d(&bin, &items).unwrap();
 
         prop_assert_eq!(report.status, CapacityBoundStatus::Satisfied);
         prop_assert_eq!(report.checked_items, 1);
@@ -4024,7 +4024,7 @@ proptest! {
         };
         let items = [item("left", left_x, y, z), item("right", right_x, y, z)];
 
-        let report = pair_incompatibilities_3d(&bin, &items);
+        let report = pair_incompatibilities_3d(&bin, &items).unwrap();
 
         prop_assert_eq!(report.status, CapacityBoundStatus::Satisfied);
         prop_assert_eq!(report.checked_pairs, 1);
@@ -4045,7 +4045,7 @@ proptest! {
         let bin = SheetBin2::new(Rect2::new(r(bin_x), r(bin_y)).unwrap());
         let items = [sheet_item("left", left_x, y), sheet_item("right", right_x, y)];
 
-        let report = pair_incompatibilities_2d(&bin, &items);
+        let report = pair_incompatibilities_2d(&bin, &items).unwrap();
 
         prop_assert_eq!(report.status, CapacityBoundStatus::Satisfied);
         prop_assert_eq!(report.checked_pairs, 1);
@@ -4062,7 +4062,7 @@ proptest! {
         let bin = SheetBin2::new(Rect2::new(r(left_x + right_x), r(y)).unwrap());
         let items = [sheet_item("left", left_x, y), sheet_item("right", right_x, y)];
 
-        let report = export_no_overlap_model_2d(&bin, &items);
+        let report = export_no_overlap_model_2d(&bin, &items).unwrap();
 
         prop_assert_eq!(report.status, ModelExportStatus2::Ready);
         prop_assert_eq!(report.domains.len(), 2);
@@ -4086,7 +4086,7 @@ proptest! {
         };
         let items = [item("left", left_x, y, z), item("right", right_x, y, z)];
 
-        let report = export_no_overlap_model_3d(&bin, &items);
+        let report = export_no_overlap_model_3d(&bin, &items).unwrap();
 
         prop_assert_eq!(report.status, ModelExportStatus3::Ready);
         prop_assert_eq!(report.domains.len(), 2);

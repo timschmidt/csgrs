@@ -168,6 +168,19 @@ impl Rect2 {
 }
 
 impl SheetBin2 {
+    /// Index a quantity-one inventory and certify positive sheet and item extents before replay or bounds.
+    pub(crate) fn validated_items<'a>(
+        &self,
+        items: &'a [SheetItem2],
+    ) -> PackResult<BTreeMap<ItemId, &'a SheetItem2>> {
+        let item_map = unique_item_map(items, |item| item.id.clone())?;
+        self.size.validate()?;
+        for item in items {
+            item.size.validate()?;
+        }
+        Ok(item_map)
+    }
+
     /// Wraps the supplied extents as a sheet. Replay checks their current values.
     pub fn new(size: Rect2) -> Self {
         Self { size }
@@ -222,11 +235,7 @@ pub fn verify_packing_2d(
     items: &[SheetItem2],
     placements: &[SheetPlacement2],
 ) -> PackResult<SheetVerification2> {
-    let item_map = unique_item_map(items, |item| item.id.clone())?;
-    bin.size.validate()?;
-    for item in items {
-        item.size.validate()?;
-    }
+    let item_map = bin.validated_items(items)?;
     let mut facts = Vec::new();
     let mut containment_checks = 0_usize;
     let mut no_overlap_checks = 0_usize;

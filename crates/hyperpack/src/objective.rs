@@ -9,9 +9,7 @@
 use hyperreal::Real;
 use std::cmp::Ordering;
 
-use crate::{
-    Bin3, Item3, PackError, PackResult, PackingVerification3, Placement3, model::unique_item_map,
-};
+use crate::{Bin3, Item3, PackError, PackResult, PackingVerification3, Placement3};
 
 /// Exact used-height objective report for a 3D packing proposal.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,7 +18,7 @@ pub struct HeightObjective3 {
     pub checked_placements: usize,
     /// Exact bin height.
     pub bin_height: Real,
-    /// Exact maximum `placement.z + item.height` if all max comparisons certified.
+    /// Largest top coordinate when at least one item is placed and every maximum comparison was certified.
     pub used_height: Option<Real>,
     /// Exact `bin_height - used_height` when used height is certified.
     pub remaining_height: Option<Real>,
@@ -52,7 +50,7 @@ pub enum ObjectiveTerm3 {
 /// Exact lexicographic comparison report for two 3D packing candidates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectiveComparison3 {
-    /// Certified ordering of the left candidate relative to the right candidate.
+    /// Ordering in preference order. Less favors the left candidate and greater favors the right.
     pub ordering: Option<Ordering>,
     /// First term that decided the ordering, if any.
     pub decisive_term: Option<ObjectiveTerm3>,
@@ -66,6 +64,7 @@ pub struct ObjectiveComparison3 {
 
 /// Computes exact used height for a proposed 3D layout.
 ///
+/// The bin and entire inventory must pass extent and ID admission, including on an empty layout.
 /// The report scans placement upper `z` coordinates, `placement.z + item.z`,
 /// and records the certified maximum. Duplicate placements are intentionally
 /// included because this is an objective scan over placement records, not a
@@ -76,7 +75,7 @@ pub fn height_objective_3d(
     items: &[Item3],
     placements: &[Placement3],
 ) -> PackResult<HeightObjective3> {
-    let item_map = unique_item_map(items, |item| item.id.clone())?;
+    let item_map = bin.validated_items(items)?;
     let mut used_height = None::<Real>;
     let mut exact_comparisons = 0_usize;
     let mut unknown_comparisons = 0_usize;
@@ -121,7 +120,8 @@ pub fn height_objective_3d(
 /// The comparison policy is explicit because bin count, unplaced demand,
 /// utilization, height, load, and cost can each be primary for different
 /// problem variants. Scalar comparisons return certified order/equality or
-/// explicit unknowns.
+/// explicit unknowns. An empty policy ties. An undecided term stops the comparison even if a later
+/// term would favor one candidate. The caller supplies the height report belonging to each layout.
 pub fn compare_objectives_3d(
     left: &PackingVerification3,
     left_height: Option<&HeightObjective3>,
@@ -194,6 +194,7 @@ pub fn compare_objectives_3d(
     }
 }
 
+/// Retain the greatest certified top and stop comparing after an unresolved candidate.
 fn update_max(
     current: &mut Option<Real>,
     candidate: &Real,
@@ -218,18 +219,22 @@ fn update_max(
     }
 }
 
+/// Prefer the smaller supplied height, leaving absent evidence undecided.
 fn compare_optional_real_ascending(left: Option<&Real>, right: Option<&Real>) -> Option<Ordering> {
     compare_real_ascending(left?, right?)
 }
 
+/// Prefer the larger supplied headroom, leaving absent evidence undecided.
 fn compare_optional_real_descending(left: Option<&Real>, right: Option<&Real>) -> Option<Ordering> {
     compare_real_descending(left?, right?)
 }
 
+/// Compare exact objective values in minimization order.
 fn compare_real_ascending(left: &Real, right: &Real) -> Option<Ordering> {
     crate::predicate::compare(left, right)
 }
 
+/// Reverse certified scalar order for maximization, preserving an undecided comparison.
 fn compare_real_descending(left: &Real, right: &Real) -> Option<Ordering> {
     compare_real_ascending(left, right).map(Ordering::reverse)
 }

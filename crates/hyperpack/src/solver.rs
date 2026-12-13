@@ -80,8 +80,7 @@ pub fn branch_and_bound_one_bin_3d(
     items: &[Item3],
     limit: ExactSearchLimit3,
 ) -> PackResult<ExactSearchReport3> {
-    bin.validated_items(items)?;
-    let lower_bound = capacity_bounds_3d(bin, items);
+    let lower_bound = capacity_bounds_3d(bin, items)?;
     if lower_bound.status == CapacityBoundStatus::Violated {
         return Ok(ExactSearchReport3 {
             status: ExactSearchStatus3::Infeasible,

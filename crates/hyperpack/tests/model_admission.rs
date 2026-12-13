@@ -441,3 +441,247 @@ fn unresolved_contact_preserves_known_weight_evidence() {
             .any(|fact| fact.contains("has no weight evidence"))
     );
 }
+
+/// Every public sheet preflight must refuse the same invalid inventory before making geometric claims.
+fn expect_sheet_error(bin: &SheetBin2, items: &[SheetItem2], error: PackError) {
+    assert_eq!(capacity_bounds_2d(bin, items).unwrap_err(), error);
+    assert_eq!(pair_incompatibilities_2d(bin, items).unwrap_err(), error);
+    assert_eq!(export_no_overlap_model_2d(bin, items).unwrap_err(), error);
+}
+
+/// Analysis, pruning, export and bounded search share cuboid inventory admission.
+fn expect_cuboid_error(bin: &Bin3, items: &[Item3], error: PackError) {
+    assert_eq!(capacity_bounds_3d(bin, items).unwrap_err(), error);
+    assert_eq!(pair_incompatibilities_3d(bin, items).unwrap_err(), error);
+    assert_eq!(export_no_overlap_model_3d(bin, items).unwrap_err(), error);
+    assert_eq!(analyze_packing_3d(bin, items).unwrap_err(), error);
+    assert_eq!(height_objective_3d(bin, items, &[]).unwrap_err(), error);
+    assert_eq!(
+        branch_and_bound_one_bin_3d(
+            bin,
+            items,
+            ExactSearchLimit3 {
+                max_items: 0,
+                max_nodes: 0
+            }
+        )
+        .unwrap_err(),
+        error
+    );
+}
+
+/// A collapsed bin or negative item cannot yield a satisfied bound, even when there are no pairs.
+#[test]
+fn preflight_rechecks_public_extents() {
+    let unit = Rect2::new(1.into(), 1.into()).unwrap();
+    let sheet = SheetBin2::new(unit.clone());
+    let mut invalid = unit;
+    invalid.x = (-2).into();
+    expect_sheet_error(
+        &sheet,
+        &[SheetItem2::new(id("a"), invalid)],
+        PackError::NonPositiveDimension,
+    );
+    let mut collapsed = sheet;
+    collapsed.size.y = Real::zero();
+    expect_sheet_error(&collapsed, &[], PackError::NonPositiveDimension);
+    let bin = Bin3 { size: cube() };
+    let mut item = Item3 {
+        id: id("a"),
+        size: cube(),
+    };
+    item.size.z = (-2).into();
+    expect_cuboid_error(&bin, &[item], PackError::NonPositiveDimension);
+    let mut collapsed = bin;
+    collapsed.size.x = Real::zero();
+    expect_cuboid_error(&collapsed, &[], PackError::NonPositiveDimension);
+}
+
+/// Equal item names cannot define two independent solver variables or demand records.
+#[test]
+fn preflight_rejects_ambiguous_item_ids() {
+    let sheet = SheetBin2::new(Rect2::new(8.into(), 8.into()).unwrap());
+    let items =
+        [1, 2].map(|width| SheetItem2::new(id("a"), Rect2::new(width.into(), 1.into()).unwrap()));
+    expect_sheet_error(&sheet, &items, PackError::DuplicateItem);
+    let bin = Bin3 {
+        size: AxisBox3::new(8.into(), 8.into(), 8.into()).unwrap(),
+    };
+    let items = [1, 2].map(|width| Item3 {
+        id: id("a"),
+        size: AxisBox3::new(width.into(), 1.into(), 1.into()).unwrap(),
+    });
+    expect_cuboid_error(&bin, &items, PackError::DuplicateItem);
+}
+
+/// An unresolved input sign retains its admission receipt, while unresolved fit of positive inputs is a report.
+#[test]
+fn preflight_distinguishes_unknown_extent_from_unknown_fit() {
+    let zero = unresolved_zero();
+    let error = StockBin1::new(zero.clone()).unwrap_err();
+    assert!(matches!(error, PackError::UndecidedSign { .. }));
+    let sheet = SheetBin2::new(Rect2::new(1.into(), 1.into()).unwrap());
+    let item = SheetItem2::new(
+        id("a"),
+        Rect2 {
+            x: zero.clone(),
+            y: 1.into(),
+        },
+    );
+    expect_sheet_error(&sheet, &[item], error.clone());
+    let bin = Bin3 { size: cube() };
+    let mut size = cube();
+    size.z = zero.clone();
+    expect_cuboid_error(&bin, &[Item3 { id: id("a"), size }], error);
+    let near_one = Real::one() + zero;
+    let items = [SheetItem2::new(
+        id("a"),
+        Rect2::new(near_one.clone(), 1.into()).unwrap(),
+    )];
+    assert_eq!(
+        capacity_bounds_2d(&sheet, &items).unwrap().status,
+        CapacityBoundStatus::Unknown
+    );
+    assert_eq!(
+        export_no_overlap_model_2d(&sheet, &items).unwrap().status,
+        ModelExportStatus2::Unknown
+    );
+    let items = [Item3 {
+        id: id("a"),
+        size: AxisBox3::new(1.into(), 1.into(), near_one).unwrap(),
+    }];
+    let analysis = analyze_packing_3d(&bin, &items).unwrap();
+    assert_eq!(analysis.capacity_bound.status, CapacityBoundStatus::Unknown);
+    assert!(!analysis.grid.scalar_facts.all_exact_rational);
+    assert!(
+        analysis
+            .facts
+            .iter()
+            .any(|fact| fact.contains("rational representation"))
+    );
+    assert!(
+        analysis
+            .grid
+            .facts
+            .iter()
+            .any(|fact| fact.contains("rational representation"))
+    );
+    assert_eq!(
+        export_no_overlap_model_3d(&bin, &items).unwrap().status,
+        ModelExportStatus3::Unknown
+    );
+}
+
+/// Equal origin ranges and axis labels can encode different inequalities. Exercise the exported coefficients.
+#[test]
+fn ready_exports_retain_separation_coefficients() {
+    for extent in [1, 2] {
+        let sheet = SheetBin2::new(Rect2::new((extent + 3).into(), 1.into()).unwrap());
+        let items = ["a", "b"]
+            .map(|name| SheetItem2::new(id(name), Rect2::new(extent.into(), 1.into()).unwrap()));
+        let report = export_no_overlap_model_2d(&sheet, &items).unwrap();
+        assert_eq!(report.status, ModelExportStatus2::Ready);
+        assert_eq!(report.domains[0].x_max, Real::from(3));
+        assert_eq!(
+            report.disjunctions[0].disjuncts,
+            [
+                NoOverlapDisjunct2::LeftBeforeRightX,
+                NoOverlapDisjunct2::RightBeforeLeftX
+            ]
+        );
+        for domain in &report.domains {
+            assert_eq!(domain.size.x, Real::from(extent));
+            assert_eq!(domain.size.y, Real::one());
+        }
+        let bin = Bin3 {
+            size: AxisBox3::new(1.into(), 1.into(), (extent + 3).into()).unwrap(),
+        };
+        let items = ["a", "b"].map(|name| Item3 {
+            id: id(name),
+            size: AxisBox3::new(1.into(), 1.into(), extent.into()).unwrap(),
+        });
+        let report = export_no_overlap_model_3d(&bin, &items).unwrap();
+        assert_eq!(report.status, ModelExportStatus3::Ready);
+        assert_eq!(
+            report.disjunctions[0].disjuncts,
+            [
+                NoOverlapDisjunct3::LeftBeforeRightZ,
+                NoOverlapDisjunct3::RightBeforeLeftZ
+            ]
+        );
+        assert_eq!(report.domains[0].z_max, Real::from(3));
+        for domain in &report.domains {
+            assert_eq!(domain.size.x, Real::one());
+            assert_eq!(domain.size.y, Real::one());
+            assert_eq!(domain.size.z, Real::from(extent));
+        }
+    }
+}
+
+/// Count unordered pairs up to the target word limit, including cases with an overflowing doubled count.
+#[test]
+fn replay_pair_count_saturates_only_the_final_value() {
+    let mut report = analyze_packing_3d(&Bin3 { size: cube() }, &[]).unwrap();
+    for n in [0, 1, 2, (1usize << (usize::BITS / 2)) + 1, usize::MAX] {
+        report.dimensions.item_count = n;
+        let pairs = (n as u128) * (n.saturating_sub(1) as u128) / 2;
+        assert_eq!(
+            report.expected_replay_pair_checks(),
+            usize::try_from(pairs).unwrap_or(usize::MAX)
+        );
+    }
+}
+
+/// An undecided height prevents a repeated item's lower or higher origins from crossing it during ordering.
+#[test]
+fn uncertified_coordinate_order_preserves_the_barrier() {
+    let unresolved = unresolved_zero();
+    for len in [16, 32, 63] {
+        let barrier = len / 2;
+        let placements = (0..len)
+            .map(|i| Placement3 {
+                item: id("a"),
+                x: Real::from(i),
+                y: Real::from((i * 13 + 5) % len),
+                z: if i == barrier {
+                    unresolved.clone()
+                } else {
+                    0.into()
+                },
+            })
+            .collect::<Vec<_>>();
+        let report = order_placements_3d(&placements);
+        assert!(report.unknown_orderings > 0);
+        assert_eq!(
+            report.placements[barrier as usize],
+            placements[barrier as usize]
+        );
+        for placement in &report.placements[..barrier as usize] {
+            assert!(placements[..barrier as usize].contains(placement));
+        }
+    }
+}
+
+/// Sort repeated rational origins by z, y and x independently of the input's interleaved IDs.
+#[test]
+fn certified_placement_order_uses_all_three_coordinates() {
+    let placement = |name: &str, x, y, z| Placement3 {
+        item: id(name),
+        x: Real::from(x),
+        y: Real::from(y),
+        z: Real::from(z),
+    };
+    let placements = [
+        placement("b", 0, 0, 0),
+        placement("a", 0, 0, 1),
+        placement("a", 0, 1, 0),
+        placement("a", 2, 0, 0),
+        placement("a", 1, 0, 0),
+    ];
+    let order = order_placements_3d(&placements);
+    assert_eq!(order.unknown_orderings, 0);
+    assert_eq!(
+        order.placements,
+        [4, 3, 2, 1, 0].map(|i| placements[i].clone())
+    );
+}

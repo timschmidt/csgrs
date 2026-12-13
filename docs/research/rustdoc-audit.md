@@ -55974,11 +55974,77 @@ example HTML, locked fuzz-target compilation and workspace formatting passed.
 The index contains 3,189 Rust paths, of which 714 still lack an exact-path
 reference in this ledger. Path references alone do not establish review.
 
+## Hyperpack capacity bounds, exported inequalities and placement order (2026-12-13)
+
+Reviewed all of `crates/hyperpack/src/bounds.rs`,
+`crates/hyperpack/src/model_export.rs`, `crates/hyperpack/src/analysis.rs`
+and `crates/hyperpack/src/objective.rs`. Traced their use in solver pruning,
+rectangle replay, the atlas, fuzz target and feasibility tests. Reviewed
+`crates/hyperpack/benches/feasibility.rs` and
+`crates/hyperpack/benches/replay_micro.rs` in full. The former times a mixed
+workload. The latter times replay, irregular cache construction and use,
+inventory analysis and bounded search separately. Their debug executions
+are smoke checks and their checksums do not establish geometry.
+
+At `fe8dc0634`, a rectangle of width −2 on a unit sheet yielded a satisfied
+capacity bound, total item area −2 and a ready export with maximum x origin 3.
+A duplicate cuboid ID generated two variables with the same key and a self-pair.
+Two rectangles of width 1 in a sheet of width 4 and two of width 2 in a sheet
+of width 5 exported identical reports. Both have x origin range [0, 3], but
+origins 0 and 1 satisfy the separation constraint only in the first model.
+The reports now retain each item's exact dimensions. Invalid inventory fails
+before any geometric conclusion or objective, including a height query
+without placements. An undecided extent sign carries the strict predicate
+receipt. After positive extents have been admitted, a fit comparison can still
+yield an unknown report. These are P6, P19, P30 and P37 obligations.
+Constructing a complete list of separation inequalities does not solve it.
+
+The analysis regressions include a trigonometric addition-formula residual
+whose mathematical value is zero. A dimension of one plus the residual has
+a certified positive sign and lacks an exposed rational form. Grid diagnostics
+describe that observation without inferring irrationality. On a 63-record
+same-ID fixture the old sort moved a placement across an undecided height.
+Replay order now stably groups IDs, then moves a record left only across
+certified lexicographic decreases. Tests also cover a fully ordered group.
+For a count of 4,294,967,297 items on a 64-bit target, the old pair estimate
+returned 9,223,372,036,854,775,807 instead of 9,223,372,039,002,259,456.
+The portable regression computes the independent expected result in u128.
+
+Reconciled the integration register against its recorded file contents.
+The Hypercircuit lock gained a tempfile dependency. Its manifest enables
+tempfile and Unicode normalization for interchange and tempfile for tests.
+Locked all-feature Cargo metadata confirmed those edges. The two changed
+Hyperdynamics files gained documentation for a graph-budget re-export and
+eight evolution trait methods. Checked the new descriptions against the
+borrowed counter, default options and error conversions. Reconciled the
+migration additions with their owning API and dated audit entries, and the
+Hyperpack atlas changes with its previously reviewed source.
+
+The all-feature, all-target Hyperpack run passed 187 tests and executed both
+debug benchmarks. All 21 admission tests passed with default features
+disabled. The quick resource atlas completed 24 measurements per export
+dimension. Each completed shape counted n domains and n(n−1)/2
+disjunctions. Each dimension also reported three ceiling points and nine
+skipped points. These observations establish no release performance bound.
+
+The all-feature private library inventory found attached prose on 191
+authored items in the four reviewed modules. The remaining 75 named
+members came from derives. Warning-denied private library and example HTML,
+all-target Clippy, the locked fuzz target build, workspace and fuzz formatting,
+and all 19 Rustdoc audit-script tests passed.
+
+Direct private Rustdoc using Cargo's test-profile dependencies found prose
+on all seven emitted benchmark items and all six emitted items in the
+admission integration root. The expanded harness registered the 21 tests
+with their authored descriptions. The repository contains 3,189 indexed
+Rust paths, of which 708 still lack an exact-path reference in this ledger.
+
 ## Next work
 
-Trace editable inventory into Hyperpack capacity bounds, pair incompatibility
-and solver-model export. These entry points return reports directly. Check
-their invalid-input behavior independently of placement replay.
+Continue the Hyperpack audit at the text and binary snapshot writers. Trace
+symbolic scalars and field escaping into their consumers and distinguish
+deterministic output from reconstructible exact geometry. Check candidate
+rejection and uncertainty accounting in the remaining heuristic and search modules.
 
 
 Follow stitching and grid-bound uncertainty through serialized release

@@ -11,11 +11,12 @@ use std::cmp::Ordering;
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::{
-    AxisBox3, Bin3, CapacityBoundReport3, FreeBox3, Item3, ItemId, PairIncompatibilityReport3,
-    Placement3, capacity_bounds_3d, pair_incompatibilities_3d,
+    AxisBox3, Bin3, CapacityBoundReport3, FreeBox3, Item3, ItemId, PackResult,
+    PairIncompatibilityReport3, Placement3,
+    bounds::{capacity_bounds_3d_admitted, pair_incompatibilities_3d_admitted},
 };
 
-/// Exact demand class for items with the same certified dimensions.
+/// Demand group whose extents compare equal under the scalar representation’s equality operator.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DemandClass3 {
     /// Representative exact dimensions for this class.
@@ -62,7 +63,7 @@ pub struct PackingGridFacts3 {
     pub integer_grid: bool,
     /// Whether all dimension scalars can use a dyadic exact schedule.
     pub dyadic_schedule: bool,
-    /// Whether all dimension scalars share one exact rational denominator.
+    /// Whether all dimensions expose exact rationals with the same reduced denominator.
     pub shared_denominator_schedule: bool,
     /// Human-readable grid facts.
     pub facts: Vec<String>,
@@ -108,13 +109,15 @@ impl PackingAnalysis3 {
             .saturating_sub(self.demand_classes.len())
     }
 
-    /// Pair checks required by a complete raw replay with one placement per item.
+    /// Unordered pairs in a complete replay with one placement per item, saturated at `usize::MAX`.
     #[must_use]
     pub fn expected_replay_pair_checks(&self) -> usize {
-        self.dimensions
-            .item_count
-            .saturating_mul(self.dimensions.item_count.saturating_sub(1))
-            / 2
+        let n = self.dimensions.item_count;
+        if n.is_multiple_of(2) {
+            (n / 2).saturating_mul(n.saturating_sub(1))
+        } else {
+            n.saturating_mul(n / 2)
+        }
     }
 }
 
@@ -133,14 +136,15 @@ pub struct PlacementOrder3 {
     pub facts: Vec<String>,
 }
 
-/// Analyze a 3D packing problem for exact-aware proposal engines.
+/// Analyze a fixed-orientation inventory with unique IDs and certified positive extents.
 ///
 /// The analysis pass collapses equal-dimension demand classes, scans
 /// dimension scalars through [`Real::exact_set_facts`] for common-scale
 /// scheduling evidence, caches necessary lower bounds, and records the initial
 /// full-bin free-space frontier. It deliberately does not certify feasibility;
 /// proposed placements still return through [`crate::verify_packing_3d`].
-pub fn analyze_packing_3d(bin: &Bin3, items: &[Item3]) -> PackingAnalysis3 {
+pub fn analyze_packing_3d(bin: &Bin3, items: &[Item3]) -> PackResult<PackingAnalysis3> {
+    bin.validated_items(items)?;
     let mut demand_classes = demand_classes_3d(items);
     demand_classes.sort_by(|left, right| left.item_ids[0].cmp(&right.item_ids[0]));
 
@@ -155,8 +159,8 @@ pub fn analyze_packing_3d(bin: &Bin3, items: &[Item3]) -> PackingAnalysis3 {
         total + class.total_volume.clone()
     });
     let dimensions = dimension_facts_3d(items, total_item_volume);
-    let capacity_bound = capacity_bounds_3d(bin, items);
-    let pair_bound = pair_incompatibilities_3d(bin, items);
+    let capacity_bound = capacity_bounds_3d_admitted(bin, items);
+    let pair_bound = pair_incompatibilities_3d_admitted(bin, items);
     let initial_free_boxes = vec![FreeBox3 {
         x: Real::zero(),
         y: Real::zero(),
@@ -178,10 +182,10 @@ pub fn analyze_packing_3d(bin: &Bin3, items: &[Item3]) -> PackingAnalysis3 {
         ));
     }
     if !scalar_facts.all_exact_rational {
-        facts.push("at least one dimension scalar is not an exact rational".into());
+        facts.push("at least one dimension lacks an exposed rational representation".into());
     }
 
-    PackingAnalysis3 {
+    Ok(PackingAnalysis3 {
         bin: bin.clone(),
         demand_classes,
         dimensions,
@@ -190,54 +194,36 @@ pub fn analyze_packing_3d(bin: &Bin3, items: &[Item3]) -> PackingAnalysis3 {
         capacity_bound,
         pair_bound,
         facts,
-    }
+    })
 }
 
 /// Order placement records for deterministic replay.
 ///
-/// Sorting is by item id, then exact `z`, `y`, and `x` coordinates. If a
-/// coordinate ordering cannot be certified, the original relative order is
-/// retained for that comparison and the report records an unknown ordering.
+/// A stable sort groups item IDs. Within each group a placement moves left
+/// across a neighbor only on a certified lexicographic decrease in z, y, x.
+/// An unresolved comparison ends that insertion. Distinct IDs require no
+/// coordinate comparisons. A group of m repeated IDs can take O(m²) comparisons.
 pub fn order_placements_3d(placements: &[Placement3]) -> PlacementOrder3 {
-    let mut indexed = placements
-        .iter()
-        .cloned()
-        .enumerate()
-        .collect::<Vec<(usize, Placement3)>>();
-    let mut exact_comparisons = 0_usize;
-    let mut unknown_orderings = 0_usize;
-    indexed.sort_by(|(left_index, left), (right_index, right)| {
-        left.item
-            .cmp(&right.item)
-            .then_with(|| {
-                compare_real(
-                    &left.z,
-                    &right.z,
+    let mut ordered = placements.to_vec();
+    ordered.sort_by(|left, right| left.item.cmp(&right.item));
+    let mut exact_comparisons = 0;
+    let mut unknown_orderings = 0;
+    for group in ordered.chunk_by_mut(|left, right| left.item == right.item) {
+        for i in 1..group.len() {
+            let mut dest = i;
+            while dest > 0
+                && placement_origin_order(
+                    &group[i],
+                    &group[dest - 1],
                     &mut exact_comparisons,
                     &mut unknown_orderings,
-                )
-                .unwrap_or_else(|| left_index.cmp(right_index))
-            })
-            .then_with(|| {
-                compare_real(
-                    &left.y,
-                    &right.y,
-                    &mut exact_comparisons,
-                    &mut unknown_orderings,
-                )
-                .unwrap_or_else(|| left_index.cmp(right_index))
-            })
-            .then_with(|| {
-                compare_real(
-                    &left.x,
-                    &right.x,
-                    &mut exact_comparisons,
-                    &mut unknown_orderings,
-                )
-                .unwrap_or_else(|| left_index.cmp(right_index))
-            })
-            .then_with(|| left_index.cmp(right_index))
-    });
+                ) == Some(Ordering::Less)
+            {
+                dest -= 1;
+            }
+            group[dest..=i].rotate_right(1);
+        }
+    }
     let mut facts = Vec::new();
     if unknown_orderings > 0 {
         facts.push(format!(
@@ -245,10 +231,7 @@ pub fn order_placements_3d(placements: &[Placement3]) -> PlacementOrder3 {
         ));
     }
     PlacementOrder3 {
-        placements: indexed
-            .into_iter()
-            .map(|(_, placement)| placement)
-            .collect(),
+        placements: ordered,
         input_placements: placements.len(),
         exact_comparisons,
         unknown_orderings,
@@ -256,6 +239,27 @@ pub fn order_placements_3d(placements: &[Placement3]) -> PlacementOrder3 {
     }
 }
 
+/// Decide z, then y, then x, stopping at the first strict difference or unresolved comparison.
+fn placement_origin_order(
+    left: &Placement3,
+    right: &Placement3,
+    exact_comparisons: &mut usize,
+    unknown_orderings: &mut usize,
+) -> Option<Ordering> {
+    for (a, b) in [
+        (&left.z, &right.z),
+        (&left.y, &right.y),
+        (&left.x, &right.x),
+    ] {
+        let order = compare_real(a, b, exact_comparisons, unknown_orderings)?;
+        if order != Ordering::Equal {
+            return Some(order);
+        }
+    }
+    Some(Ordering::Equal)
+}
+
+/// Charge one coordinate comparison and count a strict ordering refusal separately.
 fn compare_real(
     left: &Real,
     right: &Real,
@@ -272,6 +276,7 @@ fn compare_real(
     }
 }
 
+/// Group equal stored dimension triples, sort member IDs, and sum exact item volumes.
 fn demand_classes_3d(items: &[Item3]) -> Vec<DemandClass3> {
     let mut classes = Vec::<DemandClass3>::new();
     for item in items {
@@ -290,6 +295,7 @@ fn demand_classes_3d(items: &[Item3]) -> Vec<DemandClass3> {
     classes
 }
 
+/// Accumulate per-axis maxima independently, retaining an unresolved axis as absent.
 fn dimension_facts_3d(items: &[Item3], total_item_volume: Real) -> PackingDimensionFacts3 {
     let mut max_item_x = None::<Real>;
     let mut max_item_y = None::<Real>;
@@ -335,6 +341,7 @@ fn dimension_facts_3d(items: &[Item3], total_item_volume: Real) -> PackingDimens
     }
 }
 
+/// Track one maximum until an undecided ordering makes it unavailable for the rest of the scan.
 fn update_max(
     current: &mut Option<Real>,
     candidate: &Real,
@@ -364,6 +371,7 @@ fn update_max(
     }
 }
 
+/// Report integer, dyadic and shared-denominator schedules from the scalar inventory.
 fn grid_summary_3d(scalar_facts: RealExactSetFacts) -> PackingGridFacts3 {
     let integer_grid = scalar_facts.has_integer_grid_schedule();
     let dyadic_schedule = scalar_facts.has_dyadic_schedule();
@@ -378,7 +386,7 @@ fn grid_summary_3d(scalar_facts: RealExactSetFacts) -> PackingGridFacts3 {
     } else if scalar_facts.all_exact_rational {
         facts.push("dimension scalars are exact rationals with mixed denominators".into());
     } else {
-        facts.push("dimension scalar set includes non-rational exact values".into());
+        facts.push("a rational representation is unavailable for at least one dimension".into());
     }
 
     PackingGridFacts3 {

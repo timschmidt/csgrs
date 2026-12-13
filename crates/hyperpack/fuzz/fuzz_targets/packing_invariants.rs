@@ -74,10 +74,26 @@ fuzz_target!(|_data: &[u8]| {
 
             let replay = verify_packing_3d(&bin, &items, &placements).expect("valid item ids");
             assert_eq!(replay.objective.placed_items, 2);
-            assert_eq!(capacity_bounds_3d(&bin, &items).checked_items, 2);
-            assert_eq!(pair_incompatibilities_3d(&bin, &items).checked_pairs, 1);
-            assert_eq!(analyze_packing_3d(&bin, &items).scalar_value_count(), 9);
-            assert_eq!(export_no_overlap_model_3d(&bin, &items).domains.len(), 2);
+            assert_eq!(capacity_bounds_3d(&bin, &items).unwrap().checked_items, 2);
+            assert_eq!(
+                pair_incompatibilities_3d(&bin, &items)
+                    .unwrap()
+                    .checked_pairs,
+                1
+            );
+            assert_eq!(
+                analyze_packing_3d(&bin, &items)
+                    .unwrap()
+                    .scalar_value_count(),
+                9
+            );
+            assert_eq!(
+                export_no_overlap_model_3d(&bin, &items)
+                    .unwrap()
+                    .domains
+                    .len(),
+                2
+            );
             assert_eq!(
                 height_objective_3d(&bin, &items, &placements)
                     .expect("known items")

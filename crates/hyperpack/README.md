@@ -126,7 +126,8 @@ one conflicting definition.
 
 - `capacity_bounds_2d`, `capacity_bounds_3d`,
   `pair_incompatibilities_2d`, and `pair_incompatibilities_3d` provide exact
-  necessary infeasibility evidence.
+  necessary infeasibility evidence. Bounds, model export, and 3D analysis return
+  `PackResult` and require distinct item IDs and certified positive extents.
 - `analyze_packing_3d` retains demand classes, dimension/grid facts, initial
   free space, and lower bounds; `order_placements_3d` records deterministic
   order evidence.
@@ -141,8 +142,9 @@ one conflicting definition.
   `summarize_domain_handoffs` keep geometry/manufacturing/physics constraints
   explicit.
 - `export_no_overlap_model_2d` and `export_no_overlap_model_3d` retain exact
-  placement domains and pairwise axis-separation disjunctions for solver
-  adapters.
+  placement domains, item extents, and pairwise axis-separation disjunctions.
+  The extents supply the coefficients of the inequalities. An undecided axis
+  can leave the list incomplete in an `Unknown` report.
 
 ### Two-dimensional proposals
 
