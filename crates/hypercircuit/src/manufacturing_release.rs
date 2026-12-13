@@ -299,36 +299,94 @@ pub enum ManufacturingReleaseDifference {
 /// Failure to construct, verify, or write a release.
 #[derive(Debug)]
 pub enum ManufacturingReleaseError {
-    Release(ReleaseError),
-    Catalog(ArtifactCatalogError),
-    MissingArtifact(String),
-    UnexpectedArtifact(String),
-    ArtifactMismatch(String),
+    /// Building the design release report failed.
+    Release(
+        /// Source stage and its original evidence.
+        ReleaseError,
+    ),
+    /// The artifact inventory violates a naming or ordering rule.
+    Catalog(
+        /// Catalog diagnostic identifying the path.
+        ArtifactCatalogError,
+    ),
+    /// A file required by the release is missing.
+    MissingArtifact(
+        /// Required artifact path.
+        String,
+    ),
+    /// The bundle contains an unlisted file.
+    UnexpectedArtifact(
+        /// Unexpected artifact path.
+        String,
+    ),
+    /// File length or digest disagrees with its descriptor.
+    ArtifactMismatch(
+        /// Path of the mismatched file.
+        String,
+    ),
+    /// The core digest or manifest bytes disagree with the retained manifest.
     ManifestMismatch,
-    Io(String),
-    ManifestJson(String),
+    /// Release input, configuration or filesystem processing failed.
+    Io(
+        /// Diagnostic from the failing operation.
+        String,
+    ),
+    /// Manifest encoding or decoding failed.
+    ManifestJson(
+        /// Serialization diagnostic.
+        String,
+    ),
+    /// The release uses an unrecognized schema or version.
     UnsupportedManifest,
-    Evidence(String),
-    Signature(String),
-    Archive(String),
-    ArchiveLimit(String),
+    /// Packaged evidence could not be constructed or reconciled.
+    Evidence(
+        /// Evidence check and its observed failure.
+        String,
+    ),
+    /// Signing or verification of a signature envelope failed.
+    Signature(
+        /// Signature diagnostic.
+        String,
+    ),
+    /// Archive processing failed.
+    Archive(
+        /// Archive diagnostic.
+        String,
+    ),
+    /// An archive exceeds a configured read limit.
+    ArchiveLimit(
+        /// Limit diagnostic.
+        String,
+    ),
 }
 
 impl Display for ManufacturingReleaseError {
+    /// Display the variant and its retained diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{self:?}")
     }
 }
 
-impl std::error::Error for ManufacturingReleaseError {}
+impl std::error::Error for ManufacturingReleaseError {
+    /// Expose the typed cause when the design release or artifact catalog failed.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Release(error) => Some(error),
+            Self::Catalog(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl From<ReleaseError> for ManufacturingReleaseError {
+    /// Keep the stage error when reporting a bundle construction failure.
     fn from(value: ReleaseError) -> Self {
         Self::Release(value)
     }
 }
 
 impl From<ArtifactCatalogError> for ManufacturingReleaseError {
+    /// Keep the catalog admission error and its offending path.
     fn from(value: ArtifactCatalogError) -> Self {
         Self::Catalog(value)
     }
@@ -1062,7 +1120,9 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
+    /// Check the core digest, catalog ordering, file contents and serialized manifest.
     fn verify_integrity(&self) -> Result<(), ManufacturingReleaseError> {
+        self.manifest.core.artifacts.validate()?;
         if self.manifest.core.digest() != self.manifest.core_digest {
             return Err(ManufacturingReleaseError::ManifestMismatch);
         }

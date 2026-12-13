@@ -1,3 +1,5 @@
+//! Exercise the checked-design, hierarchical and native-document release entry points.
+
 #![cfg(feature = "drc")]
 
 use hypercircuit::{
@@ -26,10 +28,12 @@ use hyperphysics::{
     SourceSpec,
 };
 
+/// Construct a board-space fixture point from exact integer coordinates.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Use a six-by-eight rectangular package envelope with height three and standoff one fifth.
 fn body() -> LandPatternBody {
     LandPatternBody {
         outline: vec![point(-3, -4), point(3, -4), point(3, 4), point(-3, 4)],
@@ -38,6 +42,7 @@ fn body() -> LandPatternBody {
     }
 }
 
+/// Attribute exact relative permittivity 4.2 and loss tangent 0.018 to the test laminate source.
 fn fr4_properties() -> MaterialPropertyGraph {
     let mut graph = MaterialPropertyGraph::default();
     for (property, value) in [
@@ -62,6 +67,7 @@ fn fr4_properties() -> MaterialPropertyGraph {
     graph
 }
 
+/// Place two square front-copper pads above and below the package origin.
 fn two_pad_body() -> Footprint {
     let pad = |id: &str, y: i64| LandPatternPad {
         id: PadId::new(id).unwrap(),
@@ -83,6 +89,7 @@ fn two_pad_body() -> Footprint {
         .body(body())
 }
 
+/// Place two narrow rectangular pads on opposite sides of the package origin along the horizontal axis.
 fn narrow_horizontal_two_pad_body() -> Footprint {
     let pad = |id: &str, x: i64| LandPatternPad {
         id: PadId::new(id).unwrap(),
@@ -104,6 +111,7 @@ fn narrow_horizontal_two_pad_body() -> Footprint {
         .body(body())
 }
 
+/// Build the routed five-volt source and resistor with a fixed source, relative load and tented supply via.
 fn fluent_release_design() -> hypercircuit::CheckedDesign {
     let mut design = Design::new(
         "fluent-release",
@@ -199,6 +207,7 @@ fn fluent_release_design() -> hypercircuit::CheckedDesign {
     design.finish().unwrap()
 }
 
+/// Build the narrow-pad fixture whose route offsets used to leave a geometry-uncertainty finding.
 fn offset_uncertain_release_design() -> hypercircuit::CheckedDesign {
     let mut design = Design::new(
         "offset-uncertain-release",
@@ -287,6 +296,7 @@ fn offset_uncertain_release_design() -> hypercircuit::CheckedDesign {
     design.finish().unwrap()
 }
 
+/// Instantiate a resistor module in the source board and compile its translated placement and port bindings.
 fn hierarchical_release_project() -> CheckedProject {
     let stackup = || {
         hypercircuit::PcbStackup::two_layer(
@@ -375,6 +385,7 @@ fn hierarchical_release_project() -> CheckedProject {
     root.compile().unwrap()
 }
 
+/// Check five-volt DC replay, resolved placement, fabrication, CAM and assembly on the same design.
 #[test]
 fn checked_fluent_design_reports_cohesive_release_evidence() {
     let checked = fluent_release_design();
@@ -405,6 +416,7 @@ fn checked_fluent_design_reports_cohesive_release_evidence() {
     assert!(report.is_release_clean(), "{:?}", report.release_blockers());
 }
 
+/// Follow authored power-net and termination-role spans into the handoff and failed role check.
 #[cfg(feature = "interchange")]
 #[test]
 fn semantic_release_preserves_authored_intent_and_source_spans_in_drc_handoff() {
@@ -518,6 +530,7 @@ fn semantic_release_preserves_authored_intent_and_source_spans_in_drc_handoff() 
     assert!(role_finding.evidence_id.starts_with("sha256:"));
 }
 
+/// Check repeatable bundle bytes, the pinned ZIP, catalog ordering, integrity failures and signature policies.
 #[cfg(feature = "interchange")]
 #[test]
 fn default_manufacturing_release_is_unsigned_deterministic_and_self_verifying() {
@@ -536,6 +549,14 @@ fn default_manufacturing_release_is_unsigned_deterministic_and_self_verifying() 
         .unwrap();
 
     left.verify().unwrap();
+    let mut reordered = left.clone();
+    reordered.manifest.core.artifacts.artifacts.swap(0, 1);
+    assert!(matches!(
+        reordered.verify(),
+        Err(hypercircuit::ManufacturingReleaseError::Catalog(
+            hypercircuit::ArtifactCatalogError::OutOfOrderPath(_)
+        ))
+    ));
     assert!(left.manifest.signatures.is_empty());
     assert_eq!(left.manifest.core_digest, right.manifest.core_digest);
     assert_eq!(left.files, right.files);
@@ -637,26 +658,33 @@ fn default_manufacturing_release_is_unsigned_deterministic_and_self_verifying() 
         .remove(MANUFACTURING_RELEASE_MANIFEST_PATH);
     assert!(missing_manifest.verify().is_err());
 
+    /// Test signer emitting a fixed token for the external verification path.
     struct ExternalSigner;
     impl ReleaseSigner for ExternalSigner {
+        /// Identify the fixture-only signing scheme.
         fn algorithm(&self) -> &str {
             "fixture-hsm"
         }
 
+        /// Name the external test key.
         fn key_id(&self) -> &str {
             "external-key"
         }
 
+        /// Leave key lookup to the external verifier.
         fn public_key(&self) -> Option<Vec<u8>> {
             None
         }
 
+        /// Emit the fixed three-byte fixture token.
         fn sign(&self, _payload: &[u8]) -> Result<Vec<u8>, String> {
             Ok(vec![1, 2, 3])
         }
     }
+    /// Test verifier recognizing the fixture key, signature and release payload prefix.
     struct ExternalVerifier;
     impl ReleaseSignatureVerifier for ExternalVerifier {
+        /// Accept the fixture envelope only with the expected payload domain prefix.
         fn verify(&self, envelope: &SignatureEnvelope, payload: &[u8]) -> Result<(), String> {
             if envelope.algorithm == "fixture-hsm"
                 && envelope.key_id == "external-key"
@@ -680,6 +708,7 @@ fn default_manufacturing_release_is_unsigned_deterministic_and_self_verifying() 
     .unwrap();
 }
 
+/// Check panel geometry, transformed test access and the child identifier in canonical assembly output.
 #[cfg(feature = "interchange")]
 #[test]
 fn panel_release_expands_components_and_test_access_without_losing_child_identity() {
@@ -751,6 +780,7 @@ fn panel_release_expands_components_and_test_access_without_losing_child_identit
     assert_eq!(assembly["components"][0]["panel_child"], "unit-1");
 }
 
+/// Require source-attributed missing physical access, then satisfy that net using a named boundary-scan chain.
 #[cfg(feature = "interchange")]
 #[test]
 fn ordinary_release_runs_native_dft_requirements_with_source_evidence() {
@@ -813,6 +843,7 @@ fn ordinary_release_runs_native_dft_requirements_with_source_evidence() {
     ));
 }
 
+/// A missing package envelope leaves a finished report with handoff and DRC blockers.
 #[test]
 fn release_rule_failures_remain_inspectable_reports() {
     let mut checked = fluent_release_design();
@@ -835,6 +866,7 @@ fn release_rule_failures_remain_inspectable_reports() {
     );
 }
 
+/// Replace two unresolved dielectric properties with attributed laminate data and retain the impedance violation.
 #[test]
 fn release_resolves_controlled_impedance_materials_through_hyperphysics() {
     let mut checked = fluent_release_design();
@@ -916,6 +948,7 @@ fn release_resolves_controlled_impedance_materials_through_hyperphysics() {
     );
 }
 
+/// Require the narrow-pad fixture to complete release with no geometry-uncertainty finding.
 #[test]
 fn centered_pad_materialization_avoids_spurious_offset_uncertainty() {
     let report = offset_uncertain_release_design()
@@ -932,6 +965,7 @@ fn centered_pad_materialization_avoids_spurious_offset_uncertainty() {
     assert!(report.is_release_clean(), "{:?}", report.release_blockers());
 }
 
+/// Check the composed DC replay and the translated child resistor in placement and copper reports.
 #[test]
 fn checked_hierarchy_reports_release_from_its_path_qualified_flat_view() {
     let project = hierarchical_release_project();
@@ -964,4 +998,63 @@ fn checked_hierarchy_reports_release_from_its_path_qualified_flat_view() {
     assert!(report.is_release_clean(), "{:?}", report.release_blockers());
     assert_eq!(project.sources.len(), 2);
     assert_eq!(project.schematics.len(), 2);
+}
+
+/// A manufacturing caller can recover the exact failure in a geometry or fabrication
+/// stage through the standard error chain, including after a typed catalog refusal.
+#[cfg(feature = "interchange")]
+#[test]
+fn manufacturing_release_preserves_typed_stage_errors() {
+    use hypercircuit::{
+        ArtifactCatalogError, FabricationPackageError, GeometryMaterializationError,
+        ManufacturingReleaseError, ReleaseError,
+    };
+    use std::error::Error;
+    let checked = fluent_release_design();
+    let document = SemanticDocument::new(checked.circuit, Some(checked.schematic))
+        .unwrap()
+        .with_pcb(checked.layout)
+        .unwrap();
+    for options in [
+        MaterializationOptions {
+            circular_segments: 7,
+            ..Default::default()
+        },
+        MaterializationOptions {
+            aggregate_layer_images: false,
+            ..Default::default()
+        },
+    ] {
+        let invalid_segments = options.circular_segments == 7;
+        let error = document
+            .build_manufacturing_release(
+                ManufacturingReleaseOptions::for_document(&document),
+                ReleaseOptions {
+                    materialization: options,
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        let release = error
+            .source()
+            .unwrap()
+            .downcast_ref::<ReleaseError>()
+            .unwrap();
+        let stage = release.source().unwrap();
+        if invalid_segments {
+            assert_eq!(
+                stage.downcast_ref(),
+                Some(&GeometryMaterializationError::InvalidSourceModel)
+            );
+        } else {
+            assert_eq!(
+                stage.downcast_ref(),
+                Some(&FabricationPackageError::LayerImagesNotAggregated)
+            );
+        }
+    }
+    let cause = ArtifactCatalogError::DuplicatePath("assembly/bom.csv".into());
+    let error = ManufacturingReleaseError::from(cause.clone());
+    assert_eq!(error.source().unwrap().downcast_ref(), Some(&cause));
+    assert!(ReleaseError::MissingPcb.source().is_none());
 }

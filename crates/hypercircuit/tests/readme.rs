@@ -40,3 +40,24 @@ fn readme_release_metadata_matches_the_manifest() {
     assert!(!README.contains("\n## Current Status"));
     assert!(!README.contains("\n## Precision and performance"));
 }
+
+/// The portable release-path validator owns Unicode normalization. Keep this
+/// dependency optional and activate it with the interchange feature that uses it.
+#[cfg(feature = "interchange")]
+#[test]
+fn release_path_normalization_is_an_interchange_dependency() {
+    let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+    assert_eq!(
+        manifest["dependencies"]["unicode-normalization"]
+            .get("optional")
+            .and_then(toml::Value::as_bool),
+        Some(true)
+    );
+    assert!(
+        manifest["features"]["interchange"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|feature| feature.as_str() == Some("dep:unicode-normalization"))
+    );
+}

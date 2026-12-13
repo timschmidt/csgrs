@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Manufacturing release catalog order (2026-12-13)
+
+Catalog decoding and bundle verification now require artifact paths in strictly
+increasing lexical order. Construct catalogs with `ArtifactCatalog::new` to
+sort descriptors and reject duplicates. Call `validate` after editing the
+public list. Exhaustive matches on `ArtifactCatalogError` must handle
+`OutOfOrderPath`. Catalogs produced by the constructor retain their bytes.
+`ManufacturingReleaseError::source` exposes the underlying release or catalog
+error. Materialization and fabrication failures retain their typed causes at
+the next step in the chain.
+
 ## Dense solver work denial and electrothermal resistance (2026-12-13)
 
 Callers matching `BareissError`, `DenseResidualReplayError`,

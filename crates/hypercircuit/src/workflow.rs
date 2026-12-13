@@ -34,6 +34,8 @@ pub struct ReleaseOptions {
 }
 
 impl Default for ReleaseOptions {
+    /// Use strict geometry, aggregate layer images, default readiness and material
+    /// policies, and millimetre-authored fabrication coordinates.
     fn default() -> Self {
         Self {
             materialization_context: MaterializationContext::STRICT,
@@ -49,25 +51,55 @@ impl Default for ReleaseOptions {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReleaseBlocker {
     /// Electrical rule checking reported this many issues.
-    ElectricalRules(usize),
+    ElectricalRules(
+        /// Number of electrical-rule issues.
+        usize,
+    ),
     /// Retained intent could not be represented completely in HyperDRC.
-    DrcHandoffOmissions(usize),
+    DrcHandoffOmissions(
+        /// Number of omissions in the native handoff.
+        usize,
+    ),
     /// HyperDRC reported this many release-blocking errors.
-    DrcErrors(usize),
+    DrcErrors(
+        /// Number of findings with error severity.
+        usize,
+    ),
     /// HyperDRC could not certify this many required checks.
-    DrcCoverage(usize),
+    DrcCoverage(
+        /// Number of uncertain checks plus skipped checks lacking a reason.
+        usize,
+    ),
     /// Fabrication files or their manifest failed integrity checks.
-    FabricationIntegrity(usize),
+    FabricationIntegrity(
+        /// Number of file or manifest integrity issues.
+        usize,
+    ),
     /// Production geometry still has details requiring review.
-    FabricationProductionOmissions(usize),
+    FabricationProductionOmissions(
+        /// Number of recorded production omissions.
+        usize,
+    ),
     /// IPC-D-356 could not represent all retained connectivity.
-    FabricationConnectivityOmissions(usize),
+    FabricationConnectivityOmissions(
+        /// Number of connectivity omissions in the fabrication manifest.
+        usize,
+    ),
     /// Independent CAM re-import reported this many issues.
-    CamRoundTrip(usize),
+    CamRoundTrip(
+        /// Number of issues reported by the CAM audit.
+        usize,
+    ),
     /// Some fitted circuit instances have no placement output.
-    UnplacedInstances(usize),
+    UnplacedInstances(
+        /// Number of unplaced fitted instances.
+        usize,
+    ),
     /// Independent assembly CSV re-import reported this many issues.
-    AssemblyRoundTrip(usize),
+    AssemblyRoundTrip(
+        /// Number of assembly CSV reconciliation issues.
+        usize,
+    ),
 }
 
 /// Reviewable evidence produced from the exact retained layout used for release.
@@ -155,7 +187,7 @@ impl ReleaseReport {
         blockers
     }
 
-    /// True only when every electrical, geometry, DRC, CAM, and assembly gate is clean.
+    /// True when none of the gates enumerated by [`Self::release_blockers`] reports a blocker.
     pub fn is_release_clean(&self) -> bool {
         self.release_blockers().is_empty()
     }
@@ -167,14 +199,24 @@ pub enum ReleaseError {
     /// The retained semantic document has no PCB intent to release.
     MissingPcb,
     /// Placement constraints cannot establish one intended physical layout.
-    UnsatisfiedPlacement(PlacementResolutionReport),
-    /// Retained PCB intent could not be lowered into certified geometry.
-    Materialization(GeometryMaterializationError),
-    /// Certified geometry could not become a non-lossy fabrication package.
-    Fabrication(FabricationPackageError),
+    UnsatisfiedPlacement(
+        /// Resolution report retaining the placement issues.
+        PlacementResolutionReport,
+    ),
+    /// Lowering the retained PCB intent failed under the selected geometry policy.
+    Materialization(
+        /// Failure raised while lowering the resolved layout.
+        GeometryMaterializationError,
+    ),
+    /// Export of the materialized geometry failed under the selected fabrication policy.
+    Fabrication(
+        /// Failure raised by the fabrication exporter.
+        FabricationPackageError,
+    ),
 }
 
 impl Display for ReleaseError {
+    /// Identify the failed release stage and include its reported cause or placement issue count.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MissingPcb => formatter.write_str("semantic document has no PCB layout"),
@@ -189,15 +231,26 @@ impl Display for ReleaseError {
     }
 }
 
-impl std::error::Error for ReleaseError {}
+impl std::error::Error for ReleaseError {
+    /// Expose the original materialization or fabrication failure to error-chain consumers.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Materialization(error) => Some(error),
+            Self::Fabrication(error) => Some(error),
+            Self::MissingPcb | Self::UnsatisfiedPlacement(_) => None,
+        }
+    }
+}
 
 impl From<GeometryMaterializationError> for ReleaseError {
+    /// Preserve the materializer diagnostic when release reporting stops.
     fn from(error: GeometryMaterializationError) -> Self {
         Self::Materialization(error)
     }
 }
 
 impl From<FabricationPackageError> for ReleaseError {
+    /// Preserve the exporter diagnostic when package construction stops.
     fn from(error: FabricationPackageError) -> Self {
         Self::Fabrication(error)
     }
@@ -250,6 +303,9 @@ impl SemanticDocument {
     }
 }
 
+/// Resolve placement once, materialize the resulting layout, and use it for DRC,
+/// fabrication, CAM and assembly replay. Keep completed checks with findings in
+/// the report. Placement, materialization or fabrication failure stops the chain.
 fn release_report(
     circuit: &Circuit,
     layout: &PcbLayout,
