@@ -1,3 +1,5 @@
+//! Exercise branch incidence, angular lifts and world derivatives for line-generated cones.
+
 use hyperbrep::{
     ConeBranch, ConicalRevolution, GeometryError, NonConicalGeneratorReason, Point2, Point3, Real,
     STRICT_PREDICATES, Surface, SurfaceKind, Vector3,
@@ -5,10 +7,10 @@ use hyperbrep::{
 use hyperlimit::{PredicateOutcome, compare_reals};
 use std::cmp::Ordering;
 
+/// Require strict incidence even under ambient preview and check an ordinary zero-solver-work retry.
 #[test]
 fn unresolved_incidence_stays_typed_under_ambient_preview_and_recovery() {
-    let tiny: Real = "1e-2000".parse().unwrap();
-    let gap = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+    let gap = tiny_positive_difference();
     assert_eq!(
         compare_reals(&gap, &Real::zero(), STRICT_PREDICATES).value(),
         None
@@ -63,9 +65,11 @@ fn unresolved_incidence_stays_typed_under_ambient_preview_and_recovery() {
     }
 }
 
+/// Create a rational fixture coefficient with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Require certified equality under the kernel policy.
 fn equal(a: &Real, b: &Real) {
     assert!(
         matches!(
@@ -78,20 +82,24 @@ fn equal(a: &Real, b: &Real) {
         "{a:?} != {b:?}"
     );
 }
+/// Check all three components independently.
 fn equal_vector(a: &Vector3, b: &Vector3) {
     for i in 0..3 {
         equal(&a[i], &b[i]);
     }
 }
+/// Compare world position vectors relative to the same origin.
 fn equal_point(a: &Point3, b: &Point3) {
     equal_vector(&(a - &Point3::origin()), &(b - &Point3::origin()));
 }
+/// Rotate the radial component about a unit axis while retaining axial displacement.
 fn rotate(v: &Vector3, axis: &Vector3, u: &Real) -> Vector3 {
     let axial = axis.clone() * v.dot(axis);
     let radial = v - &axial;
     axial + radial.clone() * u.clone().cos() + axis.cross(&radial) * u.clone().sin()
 }
 
+/// Compare both native charts to rotated source points, mapped tangents and the oriented surface normal.
 #[test]
 fn conical_revolution_maps_both_branches_and_oriented_partials() {
     let center = Point3::new(Real::pi(), Real::e(), 2.into());
@@ -280,6 +288,7 @@ fn conical_revolution_maps_both_branches_and_oriented_partials() {
     }
 }
 
+/// Recover a negative authored parameter on the increasing side of a nonzero apex parameter.
 #[test]
 fn shifted_generator_keeps_negative_parameters_on_a_native_cone() {
     let source = ConicalRevolution::from_line(
@@ -325,6 +334,7 @@ fn shifted_generator_keeps_negative_parameters_on_a_native_cone() {
     equal(&chart.source_parameters(&uv).unwrap().y, &Real::from(-1));
 }
 
+/// Separate invalid frames, degenerate velocities, nonconical lines and off-carrier points.
 #[test]
 fn invalid_nonconical_and_nearby_sources_remain_distinct() {
     let make = |origin, velocity, axis| {
@@ -381,4 +391,45 @@ fn invalid_nonconical_and_nearby_sources_remain_distinct() {
             .conical_geometry()
             .is_none()
     );
+}
+
+/// Strictly positive separation that the ordinary strict comparison leaves unresolved.
+fn tiny_positive_difference() -> Real {
+    let tiny: Real = "1e-2000".parse().unwrap();
+    (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap()
+}
+
+/// Canonical cone longitude is continuous through pi, including points whose
+/// signed transverse coordinate cannot be separated by ordinary strict ordering.
+#[test]
+fn canonical_cone_longitude_crosses_the_principal_cut() {
+    let source = ConicalRevolution::from_line(
+        Point3::origin(),
+        Vector3::new([1.into(), 0.into(), 1.into()]),
+        Point3::origin(),
+        Vector3::z(),
+    )
+    .unwrap();
+    let chart = source.chart(ConeBranch::IncreasingParameter).unwrap();
+    for sign in [-1, 1] {
+        let y = tiny_positive_difference() * Real::from(sign);
+        let height = (Real::one() + &y * &y).sqrt().unwrap();
+        let seam = Point3::new(1.into(), y.clone(), height.clone());
+        assert!(matches!(
+            chart.canonical_parameters_of(&seam),
+            Err(GeometryError::PredicateUnresolved { .. })
+        ));
+        let point = Point3::new((-1).into(), y, height);
+        assert_eq!(source.branch_at(&point).unwrap(), chart.branch());
+        let parameter = chart.canonical_parameters_of(&point).unwrap();
+        let expected = if sign < 0 {
+            hyperreal::RealSign::Positive
+        } else {
+            hyperreal::RealSign::Negative
+        };
+        assert_eq!(
+            (parameter.x - Real::pi()).refine_sign_until(-8192),
+            Some(expected)
+        );
+    }
 }

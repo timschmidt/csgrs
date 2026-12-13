@@ -1,8 +1,8 @@
 //! Exact inverse queries on spatial curves, including selected roots.
 
 use super::{
-    Curve3, CurveParameterLocation, EllipseArc3, Line3, NurbsCurve3, RationalBezier3, any_proved,
-    certified_atan2, control_coordinate, decided_order, decompose_nurbs_into_bezier_segments,
+    AngleChart, Curve3, CurveParameterLocation, EllipseArc3, Line3, NurbsCurve3, RationalBezier3,
+    any_proved, control_coordinate, decided_order, decompose_nurbs_into_bezier_segments,
     ellipse_arc_parameters_at_angle, points_equal,
 };
 use crate::{GeometricPoint3, GeometryError, GeometryResult, Parameter, Point3, Real, Vector3};
@@ -410,13 +410,7 @@ fn ellipse_arc_parameters_at_point(
     normalized_x: Real,
     normalized_y: Real,
 ) -> GeometryResult<CurveParameterLocation> {
-    let angle = match certified_atan2(normalized_y.clone(), normalized_x.clone()) {
-        Ok(angle) => angle,
-        Err(error @ GeometryError::PredicateUnresolved { .. }) => {
-            conic_phase_from_half_plane(normalized_y, normalized_x, error)?
-        }
-        Err(error) => return Err(error),
-    };
+    let angle = AngleChart::Periodic.atan2(normalized_y, normalized_x)?;
     let parameters = ellipse_arc_parameters_at_angle(curve, arc, angle)?;
     if parameters.is_empty() {
         return Ok(CurveParameterLocation::None);
@@ -424,31 +418,4 @@ fn ellipse_arc_parameters_at_point(
     Ok(CurveParameterLocation::Parameters(
         parameters.into_iter().map(Parameter::from_real).collect(),
     ))
-}
-
-/// Return an angle modulo a full turn when just one coordinate sign can
-/// establish a half-plane. The conic's finite chart selects the actual lift.
-fn conic_phase_from_half_plane(
-    y: Real,
-    x: Real,
-    unresolved: GeometryError,
-) -> GeometryResult<Real> {
-    match compare_reals(&x, &Real::zero(), crate::STRICT_PREDICATES).value() {
-        Some(side @ (Ordering::Greater | Ordering::Less)) => {
-            let angle = (y / x)?.atan()?;
-            Ok(if side == Ordering::Less {
-                Real::pi() + angle
-            } else {
-                angle
-            })
-        }
-        _ => {
-            let half_pi = match compare_reals(&y, &Real::zero(), crate::STRICT_PREDICATES).value() {
-                Some(Ordering::Greater) => Real::pi() / Real::from(2),
-                Some(Ordering::Less) => -Real::pi() / Real::from(2),
-                _ => return Err(unresolved),
-            }?;
-            Ok(half_pi - (x / y)?.atan()?)
-        }
-    }
 }

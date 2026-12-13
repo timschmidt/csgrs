@@ -2,7 +2,7 @@
 //!
 //! Sweeping rectangle events needs linear storage in the rectangles and x cuts;
 //! it does not materialize the Cartesian product of the two coordinate grids.
-use crate::geometry::reserved_geometry_buffer;
+use crate::reservation::reserved_geometry_buffer;
 use crate::{BuildError, GeometryError};
 use hyperreal::Problem;
 

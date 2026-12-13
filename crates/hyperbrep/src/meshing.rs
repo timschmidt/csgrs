@@ -370,7 +370,7 @@ fn check_vertex_count(count: usize) -> Result<(), TessellationError> {
 
 /// Reserve one output array. Report allocator refusal separately from an impossible layout.
 fn mesh_buffer<T>(count: usize) -> Result<Vec<T>, TessellationError> {
-    crate::geometry::reserved_geometry_buffer(count).map_err(|error| match error {
+    crate::reservation::reserved_geometry_buffer(count).map_err(|error| match error {
         GeometryError::Numeric(hyperreal::Problem::OutOfRange) => {
             TessellationError::RefinementOverflow
         }

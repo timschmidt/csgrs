@@ -28,8 +28,8 @@ use crate::construction::{
     ConstructionError, SphereVoid, extrude_curve_region, sphere_pair_boolean, sphere_with_voids,
 };
 use crate::geometry::{
-    Curve3ExactData, EllipseArcExactData, SurfaceExactData, SurfaceIntersectionBoundaryContact,
-    certified_atan2,
+    AngleChart, Curve3ExactData, EllipseArcExactData, SurfaceExactData,
+    SurfaceIntersectionBoundaryContact,
 };
 use crate::topology::{
     CertifiedConeFrustumProfile, CertifiedCylinderProfile, CertifiedSpherePairKind,
@@ -5930,7 +5930,7 @@ fn surface_parameters_of_point(
         } => {
             let offset = point - &origin;
             periodic_parameters(
-                certified_atan2(offset.dot(&y), offset.dot(&x))?,
+                AngleChart::Periodic.atan2(offset.dot(&y), offset.dot(&x))?,
                 offset.dot(&axis),
             )?
         }
@@ -5946,7 +5946,10 @@ fn surface_parameters_of_point(
                 .map_err(GeometryError::Numeric)?
                 .asin()
                 .map_err(GeometryError::Numeric)?;
-            periodic_parameters(certified_atan2(offset.dot(&y), offset.dot(&x))?, latitude)?
+            periodic_parameters(
+                AngleChart::Periodic.atan2(offset.dot(&y), offset.dot(&x))?,
+                latitude,
+            )?
         }
         SurfaceExactData::Cone {
             apex,
@@ -5958,7 +5961,10 @@ fn surface_parameters_of_point(
             let offset = point - &apex;
             let parameter =
                 (offset.dot(&axis) / semi_angle.cos()).map_err(GeometryError::Numeric)?;
-            periodic_parameters(certified_atan2(offset.dot(&y), offset.dot(&x))?, parameter)?
+            periodic_parameters(
+                AngleChart::Periodic.atan2(offset.dot(&y), offset.dot(&x))?,
+                parameter,
+            )?
         }
         SurfaceExactData::Torus {
             center,
@@ -5974,8 +5980,8 @@ fn surface_parameters_of_point(
             let radial = (&x_coordinate * &x_coordinate + &y_coordinate * &y_coordinate)
                 .sqrt()
                 .map_err(GeometryError::Numeric)?;
-            let longitude = certified_atan2(y_coordinate, x_coordinate)?;
-            let latitude = certified_atan2(offset.dot(&axis), radial - major_radius)?;
+            let longitude = AngleChart::Periodic.atan2(y_coordinate, x_coordinate)?;
+            let latitude = AngleChart::Periodic.atan2(offset.dot(&axis), radial - major_radius)?;
             periodic_parameter_pairs(longitude, latitude)?
         }
         SurfaceExactData::Extrusion { .. }

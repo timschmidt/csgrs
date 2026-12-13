@@ -8,7 +8,9 @@ impl SurfaceIntersectionCurve {
     /// The plane incidence, axial direction and constant radial distance prove
     /// the whole segment image. The cylinder's angle is constant and its axial
     /// coordinate is affine in the original spatial parameter. Periodic face
-    /// lifts are applied later, against the actual authored trim chart.
+    /// lifts are applied later, against the actual authored trim chart. Carrier
+    /// mismatches return `None`. Unresolved incidence, unavailable represented
+    /// endpoints, and checked scalar failures propagate as geometry errors.
     pub(crate) fn on_plane_cylinder_line(
         curve: Curve3,
         first: &Surface,
@@ -50,7 +52,8 @@ impl SurfaceIntersectionCurve {
         if !zero(radial.norm_squared() - &cylinder.radius * &cylinder.radius)? {
             return Ok(None);
         }
-        let angle = certified_atan2(radial.dot(&cylinder.frame.y), radial.dot(&cylinder.frame.x))?;
+        let angle = AngleChart::Periodic
+            .atan2(radial.dot(&cylinder.frame.y), radial.dot(&cylinder.frame.x))?;
         let axial_delta = direction.dot(&cylinder.frame.z);
         let parameter_span =
             curve.domain().represented_end()? - curve.domain().represented_start()?;
@@ -73,13 +76,16 @@ impl SurfaceIntersectionCurve {
 }
 
 #[cfg(test)]
+/// Spatial and parameter-space witnesses for plane/cylinder line traces.
 mod tests {
     use super::*;
 
+    /// Lift integer Cartesian coordinates into a represented spatial point.
     fn p(x: i32, y: i32, z: i32) -> Point3 {
         Point3::new(x.into(), y.into(), z.into())
     }
 
+    /// Construct the radius-five cylinder about the world z axis.
     fn cylinder() -> Surface {
         Surface::cylinder(
             p(0, 0, 0),
@@ -91,6 +97,7 @@ mod tests {
         .unwrap()
     }
 
+    /// Construct the plane of constant x with local axes along z and y.
     fn plane(x: Real) -> Surface {
         Surface::plane(
             Point3::new(x, 2.into(), 7.into()),
@@ -100,6 +107,7 @@ mod tests {
         .unwrap()
     }
 
+    /// Evaluate both operand pcurves at five spatial parameters and compare their world images.
     fn check(trace: &SurfaceIntersectionCurve, first: &Surface, second: &Surface) {
         let domain = trace.curve().domain();
         for numerator in 0..=4 {
@@ -128,6 +136,60 @@ mod tests {
         }
     }
 
+    /// A nonzero radial x fixes a continuous longitude chart even when strict
+    /// refinement cannot separate the y coordinate from the meridian.
+    #[test]
+    fn axial_longitude_keeps_both_sides_of_the_meridian() {
+        let tiny: Real = "1e-2000".parse().unwrap();
+        let gap = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+        let mut offsets = Vec::new();
+        for x in [-1, 1] {
+            for side in [-1, 1] {
+                let y = &gap * Real::from(side);
+                assert_eq!(
+                    compare_reals(&y, &Real::zero(), crate::STRICT_PREDICATES).value(),
+                    None
+                );
+                let radius = (Real::one() + &y * &y).sqrt().unwrap();
+                let cylinder = Surface::cylinder(
+                    Point3::origin(),
+                    Vector3::x(),
+                    Vector3::y(),
+                    Vector3::z(),
+                    radius,
+                )
+                .unwrap();
+                let plane = plane(x.into());
+                let curve = Curve3::line(
+                    Point3::new(x.into(), y.clone(), 0.into()),
+                    Point3::new(x.into(), y, 4.into()),
+                )
+                .unwrap();
+                let trace =
+                    SurfaceIntersectionCurve::on_plane_cylinder_line(curve, &plane, &cylinder)
+                        .unwrap()
+                        .unwrap();
+                let uv = super::super::represented_test_surface_parameter(
+                    trace.second_pcurve().point_at(&Real::one().into()).unwrap(),
+                );
+                assert_eq!(uv.y, Real::from(4));
+                let meridian = if x > 0 { Real::zero() } else { Real::pi() };
+                let expected = if x * side > 0 {
+                    hyperreal::RealSign::Positive
+                } else {
+                    hyperreal::RealSign::Negative
+                };
+                offsets.push((uv.x - meridian, expected));
+            }
+        }
+        // Stronger observations can warm the shared scalar source. Issue all
+        // ordinary-policy queries before asking for the independent sign witnesses.
+        for (offset, expected) in offsets {
+            assert_eq!(offset.refine_sign_until(-8192), Some(expected));
+        }
+    }
+
+    /// Replay both operand slots through restrictions and reversed axial traversals.
     #[test]
     fn axial_line_correspondence_retains_direction_domain_and_operand_order() {
         let cylinder = cylinder();
@@ -175,6 +237,7 @@ mod tests {
         }
     }
 
+    /// Reject a transverse chord, displaced carriers and mismatched surface families.
     #[test]
     fn axial_line_proof_rejects_endpoint_fits_and_exact_near_misses() {
         let cylinder = cylinder();
@@ -226,6 +289,7 @@ mod tests {
         );
     }
 
+    /// Check the clipped cylinder/cuboid graph for endpoint witnesses and certificates on both operands.
     #[test]
     fn axial_trim_preserves_both_endpoint_contacts_and_image_certificates() {
         use crate::boolean::{FacePairRelation, FacePairTrim};

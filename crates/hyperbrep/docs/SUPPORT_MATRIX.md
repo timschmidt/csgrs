@@ -17,6 +17,17 @@ The [integration record](https://github.com/timschmidt/csgrs-evidence/blob/b2000
 retains current checks and open composition/delivery gates; no whole-stack or
 released-package qualification is inferred from the carrier inventory.
 
+## Angular chart selection
+
+An axial plane/cylinder intersection can retain an unwrapped longitude on
+either side of a meridian when the radial x coordinate proves the half-plane.
+The same construction gives a canonical cone longitude through π. Selecting a
+longitude in `[0, 2π)` still needs a strict comparison at the positive x-axis
+cut. A principal angle in `(−π, π]` needs that comparison at the negative
+x-axis cut. Incidence and face-trim decisions retain their own proof requirements.
+The [audit and regression cases](../../../docs/research/rustdoc-audit.md#angular-charts-for-axial-lines-and-conical-revolutions-2026-12-13)
+cover the cylinder trace, the cone inverse and the principal-angle decisions.
+
 ## Integrated continuation qualification (2026-11-05)
 
 The [integration admission](../../../docs/research/brep-continuation-2026-11-05.md)

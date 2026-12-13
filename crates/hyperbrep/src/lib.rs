@@ -21,6 +21,7 @@ mod geometry;
 pub use geometry::interval_ranges;
 mod parameter;
 mod persistence;
+mod reservation;
 mod topology;
 
 mod boolean_kernel;

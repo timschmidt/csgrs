@@ -87,6 +87,18 @@ fn event_order_and_invalid_ranges_never_hide_gaps_or_overlap() {
     assert!(exactly_covers(1, usize::MAX, &[[0, 1, 0, usize::MAX]]).unwrap());
 }
 
+/// The node count fits usize, but its byte extent exceeds the host's maximum allocation.
+#[test]
+fn unaddressable_tree_layout_is_out_of_range() {
+    let width = usize::MAX / 4;
+    assert!(matches!(
+        exactly_covers(width, 1, &[[0, width, 0, 1]]),
+        Err(BuildError::Geometry(GeometryError::Numeric(
+            Problem::OutOfRange
+        )))
+    ));
+}
+
 /// Check a 10,000-square staircase cover and expose the gap made by dropping its last rectangle.
 #[test]
 fn a_hundred_million_implicit_cells_need_only_linear_storage() {

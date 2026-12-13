@@ -3,8 +3,8 @@ use super::{Curve3, CurveGeometry3, Point3, Real, Surface, SurfaceGeometry, Vect
 
 /// A borrowed circular carrier and its exact angular parameterization.
 ///
-/// The axes are orthonormal. For a curve parameter `t`, its angle is
-/// `angle_at_start +/- (t - curve.domain().start())`, with the sign given by
+/// The axes are orthonormal. For a curve parameter `t` and domain start `t0`,
+/// its angle is `angle_at_start +/- (t - t0)`, with the sign given by
 /// `increasing_angle`. A topological edge may use a subinterval of that domain.
 /// This is immutable inspection data, not a second curve or a construction proof.
 #[derive(Clone, Copy, Debug)]
@@ -26,8 +26,9 @@ pub struct CircularArcGeometry<'a> {
 /// A borrowed exact cylinder frame and radius.
 ///
 /// The right-handed axes are orthonormal. Surface parameters `(u,v)` evaluate
-/// as `origin + radius*(x*cos(u) + y*sin(u)) + axis*v`. The finite source chart
-/// remains available through [`Surface::domain`].
+/// as `origin + radius*(x*cos(u) + y*sin(u)) + axis*v`. The canonical `u` coordinate is
+/// periodic with period 2π and `v` ranges over all reals. [`Surface::domain`]
+/// describes the carrier. Faces on this cylinder can have bounded trims.
 #[derive(Clone, Copy, Debug)]
 pub struct CylinderGeometry<'a> {
     /// Origin of the axial coordinate.
@@ -46,8 +47,8 @@ pub struct CylinderGeometry<'a> {
 ///
 /// The right-handed frame is orthonormal. Parameters `(u,v)` evaluate as
 /// `apex + v*(sin(semi_angle)*(x*cos(u)+y*sin(u)) + cos(semi_angle)*axis)`.
-/// V is nonnegative slant distance, not axial height or radius. The apex is
-/// singular; this view does not change the source parameter domain.
+/// Longitude is periodic with period 2π. The slant distance `v` ranges from
+/// zero to infinity. All longitudes at zero identify the singular apex.
 #[derive(Clone, Copy, Debug)]
 pub struct ConeGeometry<'a> {
     /// Cone apex at slant distance zero.
@@ -72,7 +73,7 @@ pub struct ConeGeometry<'a> {
 /// ```
 ///
 /// The major radius is strictly greater than the
-/// positive minor radius. This view does not change the surface's finite chart.
+/// positive minor radius. Both axes of [`Surface::domain`] have period 2π.
 #[derive(Clone, Copy, Debug)]
 pub struct TorusGeometry<'a> {
     /// Center of the major circle.

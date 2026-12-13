@@ -1,9 +1,11 @@
 //! Indexed rectangle coverage costs and native cylinder replay costs are separate.
-use hyperbrep::{ArchiveLimits, BuildError, GeometryError, RawModel};
+use hyperbrep::{ArchiveLimits, BuildError, GeometryError, GeometryResult, RawModel};
 #[path = "../tests/support/periodic_cylinder.rs"]
 mod fixture;
 #[path = "../src/topology/validation/rectangular_cover.rs"]
 mod rectangular_cover;
+#[path = "../src/reservation.rs"]
+mod reservation;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

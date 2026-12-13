@@ -1,10 +1,11 @@
 //! Exact conical line recognition and branch-preserving chart correspondence.
 use super::{
-    Arc, GeometryError, GeometryResult, Ordering, Point2, Point3, Real, Surface, SurfaceGeometry,
-    Vector3, certified_atan2, compare_reals, cone_section_parameters, decided_order,
+    AngleChart, Arc, GeometryError, GeometryResult, Ordering, Point2, Point3, Real, Surface,
+    SurfaceGeometry, Vector3, compare_reals, cone_section_parameters, decided_order,
 };
 use crate::NonConicalGeneratorReason;
 
+/// Require a strict scalar ordering and preserve any unresolved predicate receipt.
 fn order(a: &Real, b: &Real) -> GeometryResult<Ordering> {
     decided_order(compare_reals(a, b, crate::STRICT_PREDICATES))
 }
@@ -30,22 +31,36 @@ pub enum ConeBranch {
 /// construct its native cone with the exact parameter correspondence.
 #[derive(Clone, Debug)]
 pub struct ConicalRevolution {
+    /// Shared recognition proof and exact generator/axis coefficients.
     data: Arc<ConicalRevolutionData>,
 }
 
+/// Shared coefficients for a certified line meeting the revolution axis at one apex.
 #[derive(Debug)]
 struct ConicalRevolutionData {
+    /// Point at generator parameter zero.
     generator_origin: Point3,
+    /// Displacement for one unit of generator parameter.
     generator_velocity: Vector3,
+    /// Authored point on the axis, used to measure axial offsets.
     axis_origin: Point3,
+    /// Certified unit revolution axis.
     axis: Vector3,
+    /// World point where the generator meets the axis.
     apex: Point3,
+    /// Generator parameter of that meeting point.
     apex_parameter: Real,
+    /// Squared norm of the velocity component perpendicular to the axis.
     radial_squared: Real,
+    /// Unit direction of increasing generator parameter in the radial plane.
     radial_unit: Vector3,
+    /// Signed dot product of generator velocity with the unit axis.
     axial: Real,
+    /// Certified negative sign of that dot product, used in chart orientation.
     axial_negative: bool,
+    /// World distance per generator parameter unit.
     speed: Real,
+    /// Arctangent of radial speed divided by the magnitude of axial speed.
     semi_angle: Real,
 }
 
@@ -208,11 +223,17 @@ impl ConicalRevolution {
 /// A native cone branch with its owned exact source revolution and affine map.
 #[derive(Clone, Debug)]
 pub struct ConicalRevolutionChart {
+    /// Recognition data shared with the two-branch source.
     source: ConicalRevolution,
+    /// Side of the apex selected by this chart.
     branch: ConeBranch,
+    /// Native cone oriented along the selected branch.
     surface: Surface,
+    /// Signed unit multiplier from source rotation to native longitude.
     angular_scale: Real,
+    /// Signed generator speed converting source parameter differences to slant distance.
     slant_scale: Real,
+    /// Intercept placing the selected apex at native slant zero.
     slant_offset: Real,
 }
 
@@ -222,6 +243,8 @@ impl ConicalRevolutionChart {
     /// U lies in `[0,tau)` and V is native slant distance. The apex has no
     /// unique longitude and returns [`GeometryError::SingularSurfaceParameter`].
     /// A point on the opposite branch returns [`GeometryError::PointNotOnSurface`].
+    /// Choosing the canonical lift at its cut requires a strict comparison
+    /// against zero. An unresolved side propagates the predicate receipt.
     /// Boundary assembly must retain its own continuous periodic lifts; this
     /// single-point query does not prove a whole curve or trimmed face.
     pub fn canonical_parameters_of(&self, point: &Point3) -> GeometryResult<Point2> {
@@ -235,7 +258,8 @@ impl ConicalRevolutionChart {
             let delta = point - &cone.apex;
             let height = delta.dot(&cone.frame.z);
             let (v, _) = cone_section_parameters(cone, &height)?;
-            let mut u = certified_atan2(delta.dot(&cone.frame.y), delta.dot(&cone.frame.x))?;
+            let mut u =
+                AngleChart::Periodic.atan2(delta.dot(&cone.frame.y), delta.dot(&cone.frame.x))?;
             if order(&u, &Real::zero())? == Ordering::Less {
                 u += Real::tau();
             }

@@ -15,6 +15,9 @@ use crate::{Parameter, ParameterRange};
 
 mod affine_image;
 mod analytic;
+mod angle;
+/// Branch choice for analytic directions and periodic surface parameters.
+pub(crate) use angle::AngleChart;
 mod axial_lines;
 mod cone_atlas;
 mod conical_revolution;
@@ -5391,7 +5394,7 @@ fn intersect_ellipse_arc_scalar_equation(
         return Ok(CurveSurfaceIntersection::None);
     }
     let amplitude = amplitude_squared.sqrt().map_err(GeometryError::Numeric)?;
-    let phase = certified_atan2(sine_coefficient, cosine_coefficient)?;
+    let phase = AngleChart::Periodic.atan2(sine_coefficient, cosine_coefficient)?;
     let ratio = ((-center_value) / amplitude).map_err(GeometryError::Numeric)?;
     let offset = ratio.acos().map_err(GeometryError::Numeric)?;
     let angles = if relation == Ordering::Equal {
@@ -8328,7 +8331,8 @@ fn intersect_plane_cone(
                 &plane.v,
                 &(cone.apex.clone() + direction.clone()),
             )?;
-            let mut u = certified_atan2(radial.dot(&cone.frame.y), radial.dot(&cone.frame.x))?;
+            let mut u =
+                AngleChart::Periodic.atan2(radial.dot(&cone.frame.y), radial.dot(&cone.frame.x))?;
             if decided_order(compare_reals(&u, &Real::zero(), crate::STRICT_PREDICATES))?
                 == Ordering::Less
             {
@@ -8468,10 +8472,10 @@ fn intersect_plane_torus(
             )
         };
         let section = |radial: Vector3| -> GeometryResult<SurfaceIntersectionCurve> {
-            let u = normalize_angle(certified_atan2(
-                radial.dot(&torus.frame.y),
-                radial.dot(&torus.frame.x),
-            )?)?;
+            let u = normalize_angle(
+                AngleChart::Periodic
+                    .atan2(radial.dot(&torus.frame.y), radial.dot(&torus.frame.x))?,
+            )?;
             let curve = Curve3::circle_arc(
                 torus.center.clone() + radial.clone() * &torus.major_radius,
                 radial,
@@ -8549,17 +8553,17 @@ fn intersect_plane_torus(
                 crate::STRICT_PREDICATES,
             ))? == Ordering::Equal
             {
-                let v = normalize_angle(certified_atan2(axial_height, radial_offset)?)?;
+                let v = normalize_angle(AngleChart::Periodic.atan2(axial_height, radial_offset)?)?;
                 return Ok(SurfaceSurfaceIntersection::Curve(Box::new(section(
                     torus.major_radius.clone(),
                     v,
                 )?)));
             }
-            let outer_v = normalize_angle(certified_atan2(
-                axial_height.clone(),
-                radial_offset.clone(),
-            )?)?;
-            let inner_v = normalize_angle(certified_atan2(axial_height, -radial_offset.clone())?)?;
+            let outer_v = normalize_angle(
+                AngleChart::Periodic.atan2(axial_height.clone(), radial_offset.clone())?,
+            )?;
+            let inner_v =
+                normalize_angle(AngleChart::Periodic.atan2(axial_height, -radial_offset.clone())?)?;
             Ok(SurfaceSurfaceIntersection::Curves(vec![
                 section(&torus.major_radius + &radial_offset, outer_v)?,
                 section(&torus.major_radius - radial_offset, inner_v)?,
@@ -9300,8 +9304,8 @@ fn intersect_coaxial_sphere_torus(
             Real::tau(),
         )?;
         if retain_pcurves {
-            let sphere_v = certified_atan2(sphere_height, radial_distance.clone())?;
-            let torus_v = canonical_angle(certified_atan2(
+            let sphere_v = AngleChart::Principal.atan2(sphere_height, radial_distance.clone())?;
+            let torus_v = canonical_angle(AngleChart::Periodic.atan2(
                 (&center - &torus.center).dot(&torus.frame.z),
                 radial_distance - &torus.major_radius,
             )?)?;
@@ -9399,7 +9403,7 @@ fn intersect_coaxial_cylinder_torus(
             Real::tau(),
         )?;
         if retain_pcurves {
-            let torus_v = canonical_angle(certified_atan2(
+            let torus_v = canonical_angle(AngleChart::Periodic.atan2(
                 (&center - &torus.center).dot(&torus.frame.z),
                 radial_delta.clone(),
             )?)?;
@@ -9525,7 +9529,7 @@ fn intersect_coaxial_cone_torus(
             Real::tau(),
         )?;
         if retain_pcurves {
-            let torus_v = canonical_angle(certified_atan2(
+            let torus_v = canonical_angle(AngleChart::Periodic.atan2(
                 (&center - &torus.center).dot(&torus.frame.z),
                 radial_distance - &torus.major_radius,
             )?)?;
@@ -9662,11 +9666,10 @@ fn intersect_coaxial_tori(
             Real::tau(),
         )?;
         if retain_pcurves {
-            let first_v = canonical_angle(certified_atan2(
-                axial_height,
-                &radial_distance - &first.major_radius,
-            )?)?;
-            let second_v = canonical_angle(certified_atan2(
+            let first_v = canonical_angle(
+                AngleChart::Periodic.atan2(axial_height, &radial_distance - &first.major_radius)?,
+            )?;
+            let second_v = canonical_angle(AngleChart::Periodic.atan2(
                 (&center - &second.center).dot(&second.frame.z),
                 radial_distance - &second.major_radius,
             )?)?;
@@ -10252,35 +10255,6 @@ fn decided_order(outcome: PredicateOutcome<Ordering>) -> GeometryResult<Ordering
         PredicateOutcome::Unknown { needed, stage } => {
             Err(GeometryError::PredicateUnresolved { needed, stage })
         }
-    }
-}
-
-pub(crate) fn certified_atan2(y: Real, x: Real) -> GeometryResult<Real> {
-    let y_order = decided_order(compare_reals(&y, &Real::zero(), crate::STRICT_PREDICATES))?;
-    let x_order = decided_order(compare_reals(&x, &Real::zero(), crate::STRICT_PREDICATES))?;
-    match (y_order, x_order) {
-        (Ordering::Equal, Ordering::Equal | Ordering::Greater) => Ok(Real::zero()),
-        (Ordering::Equal, Ordering::Less) => Ok(Real::pi()),
-        (Ordering::Greater, Ordering::Equal) => {
-            (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)
-        }
-        (Ordering::Less, Ordering::Equal) => {
-            (-Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)
-        }
-        (_, Ordering::Greater) => (y / x)
-            .map_err(GeometryError::Numeric)?
-            .atan()
-            .map_err(GeometryError::Numeric),
-        (Ordering::Greater, Ordering::Less) => Ok((y / x)
-            .map_err(GeometryError::Numeric)?
-            .atan()
-            .map_err(GeometryError::Numeric)?
-            + Real::pi()),
-        (Ordering::Less, Ordering::Less) => Ok((y / x)
-            .map_err(GeometryError::Numeric)?
-            .atan()
-            .map_err(GeometryError::Numeric)?
-            - Real::pi()),
     }
 }
 
@@ -10897,19 +10871,7 @@ fn derivative_jet_buffer<T>(order: usize) -> GeometryResult<Vec<T>> {
     let count = order
         .checked_add(1)
         .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
-    reserved_geometry_buffer(count)
-}
-
-/// Reserve one empty array for a known number of geometry records. An
-/// impossible byte layout is out of range. A refused reservation is exhausted.
-pub(crate) fn reserved_geometry_buffer<T>(count: usize) -> GeometryResult<Vec<T>> {
-    std::alloc::Layout::array::<T>(count)
-        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(count)
-        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
-    Ok(values)
+    crate::reservation::reserved_geometry_buffer(count)
 }
 
 fn homogeneous_zero() -> HomogeneousPoint3 {
@@ -17209,7 +17171,7 @@ mod tests {
         ] {
             assert_eq!(
                 compare_reals(
-                    &certified_atan2(y, x).unwrap(),
+                    &AngleChart::Principal.atan2(y, x).unwrap(),
                     &expected,
                     crate::STRICT_PREDICATES
                 )
@@ -17222,7 +17184,9 @@ mod tests {
         let symbolic_zero = r(2) * &diagonal * diagonal - Real::one();
         assert_eq!(
             compare_reals(
-                &certified_atan2(Real::one(), symbolic_zero).unwrap(),
+                &AngleChart::Principal
+                    .atan2(Real::one(), symbolic_zero)
+                    .unwrap(),
                 &(Real::pi() / r(2)).unwrap(),
                 crate::STRICT_PREDICATES
             )

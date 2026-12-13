@@ -5738,6 +5738,39 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#periodic-charts-cylinder-atlas-bounds-and-face-coverage-13-december-2026",
       "limits": "Atlas sectioning still depends on exact patch topology and candidate comparisons. A certified finite scalar enclosure supplies a geometric bound, not total-work or memory accounting."
+    },
+    {
+      "id": "half-plane-angular-charts",
+      "source_base_revision": "716305470",
+      "properties": [
+        "P3",
+        "P6",
+        "P17",
+        "P19"
+      ],
+      "change": "Use a certified open half-plane to retain exact transverse displacement in principal angles and periodic phases. Cylinder traces and canonical cone inverses can cross the negative radial axis without deciding the sign of the transverse coordinate.",
+      "source": "../src/geometry/angle.rs",
+      "regressions": [
+        "axial_longitude_keeps_both_sides_of_the_meridian",
+        "canonical_cone_longitude_crosses_the_principal_cut",
+        "principal_half_planes_preserve_displacement_and_required_refusals"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#angular-charts-for-axial-lines-and-conical-revolutions-2026-12-13",
+      "limits": "Canonical lifts and principal angles still require a strict decision at their respective cuts. Incidence, trim membership and checked scalar operations have separate failure conditions."
+    },
+    {
+      "id": "periodic-cover-benchmark-reservation",
+      "source_base_revision": "716305470",
+      "properties": [
+        "P6"
+      ],
+      "change": "Compile the indexed rectangle sweep and its shared fallible reservation in both the library and periodic cylinder benchmark. Preserve the range error for an impossible byte layout when the node count fits.",
+      "source": "../src/reservation.rs",
+      "regressions": [
+        "unaddressable_tree_layout_is_out_of_range"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#angular-charts-for-axial-lines-and-conical-revolutions-2026-12-13",
+      "limits": "The native test and benchmark exercise layout checks and completed allocations. They do not induce allocator refusal or measure total retained memory."
     }
   ],
   "work_packages": [

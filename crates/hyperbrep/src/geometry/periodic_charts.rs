@@ -81,7 +81,7 @@ impl Surface {
             return Ok(None);
         }
         let sign = source.frame.z.dot(&target.frame.z);
-        let phase = certified_atan2(
+        let phase = AngleChart::Periodic.atan2(
             source.frame.x.dot(&target.frame.y),
             source.frame.x.dot(&target.frame.x),
         )?;

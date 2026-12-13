@@ -59204,6 +59204,92 @@ targets built private HTML with warnings denied. Their private Rustdoc JSON
 contains attached prose on all 20 emitted named items. The scope inventory
 references 2,830 of 3,211 tracked Rust paths, including partial reviews.
 
+## Angular charts for axial lines and conical revolutions (2026-12-13)
+
+Reviewed every authored item in `crates/hyperbrep/src/geometry/analytic.rs`,
+`crates/hyperbrep/src/geometry/angle.rs`,
+`crates/hyperbrep/src/geometry/axial_lines.rs` and
+`crates/hyperbrep/src/geometry/conical_revolution.rs`. Verified the borrowed
+carrier formulas against surface evaluation and domain construction. A cylinder
+has unrestricted axial height, a native cone has nonnegative slant distance
+and a ring torus has two angular coordinates. On a restricted circular arc the
+angular displacement is measured from the start of the current parameter domain.
+
+At `716305470` both a plane/cylinder axial trace and a canonical inverse on a
+line-generated cone returned an unresolved sign before constructing longitude.
+The fixtures use the transverse displacement
+`exp(π + 2δ) − exp(π + δ)` with `δ = 10⁻²⁰⁰⁰`. Strict comparison at ordinary
+precision cannot separate the displacement from zero. With radial x equal
+to −1 the periodic chart can retain `π + atan(y/x)` across the meridian.
+Its sign relative to π distinguishes the two sides on refinement. With x
+positive the cylinder can retain an unwrapped longitude across zero. The
+cone inverse still requires a side at that cut to return a value in
+`[0, 2π)`. A principal angle instead requires a side at the negative x-axis
+cut. The established scalar convention maps the zero vector to angle zero.
+Conical branch incidence independently rejects a singular apex.
+
+Reviewed the complete test targets `crates/hyperbrep/tests/analytic_geometry.rs`
+and `crates/hyperbrep/tests/conical_revolution.rs`, including their translated
+frames, oriented partials, opposite branches and typed failures. Reviewed the
+test entry points in `crates/hyperbrep/tests/coaxial_procedural.rs`,
+`crates/hyperbrep/tests/analytic_similarity.rs` and
+`crates/hyperbrep/tests/rotated_reconstruction.rs` against the assertions in
+their shared fixtures. The rotated reconstruction cases swap the union operands
+during reassembly and exercise native reload, an edge split and a subsequent cut.
+
+Traced the angle callers in `crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/boolean_kernel.rs`, `crates/hyperbrep/src/construction.rs`,
+`crates/hyperbrep/src/geometry/location.rs` and
+`crates/hyperbrep/src/geometry/periodic_charts.rs`. These caller checks cover
+cone and sphere angles, conic parameter lifts, torus sections and transitions
+between cylinder frames. A half-plane formula supplies a representative.
+Admission to a particular trim still requires its own endpoint decisions.
+
+All-feature private Rustdoc JSON for the four geometry modules showed attached
+prose on all 82 authored declarations (31 analytic, five angle, two axial
+line and 44 conical revolution). It also emitted 17 derived trait members
+without separate prose. The public cone and analytic-geometry tests passed
+on WASI Preview 1 with matching native and guest test names.
+
+The all-target check reproduced a missing private import in
+`crates/hyperbrep/benches/periodic_cylinder.rs`. Its rectangle sweep is
+compiled into the benchmark executable, whose crate root had no geometry
+module. `crates/hyperbrep/src/reservation.rs` now supplies the identical
+layout check and fallible reservation to both targets. Checked its uses in
+derivative jets, `crates/hyperbrep/src/meshing.rs` and
+`crates/hyperbrep/src/topology/validation/rectangular_cover.rs`. The fixture
+in `crates/hyperbrep/src/topology/validation/rectangular_cover_tests.rs`
+distinguishes an unaddressable byte layout with a representable node count
+from an allocator refusal. Both this case and the existing node-count
+overflow return the typed range error before allocating the tree.
+
+Native all-feature runs passed 63 integration cases across the analytic
+geometry, axial cuts, coaxial procedural, cone atlas, conical revolution,
+periodic cylinder, reflected charts, retained parameters, torus atlas,
+analytic similarity, rotated reconstruction and oblique targets. These include
+the canonical cone regression, comparisons against exact world coordinates and
+compositions through native archive replay. The axial trace regression and
+its three neighboring library tests also passed. All 31 downstream cone exchange,
+STEP circle, advanced writer and torus export tests passed. The inventory
+references 2,842 of 3,213 tracked Rust paths, including partial reviews.
+
+All ten coaxial library section tests, both periodic chart tests, the
+principal-angle axis and quadrant test and the new half-plane test passed.
+On WASI the five angle and axial-line library cases and four rectangle
+sweep tests passed. The derivative capacity case and nine native meshing
+tests passed. The `periodic_cylinder` benchmark executed both indexed
+staircases, three cylinder replays and the construction workload with its
+existing assertions. The eight public analytic and conical revolution tests
+also passed with default features.
+
+Expanded the five reviewed integration test targets. Their 24 top-level test
+functions retained their documentation and generated libtest descriptors.
+The similarity target also registers the shared periodic grid-height test.
+The private JSON inventory also contained documentation on both declarations
+in the reservation module. All-target HyperBREP Clippy, the HyperBREP-IO
+library Clippy check and private HyperBREP HTML passed with warnings denied.
+Workspace formatting and all 19 audit-script tests passed.
+
 ## Next work
 
 Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Review source attribution when numeric and nonnumeric rows share a source

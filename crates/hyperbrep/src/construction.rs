@@ -1454,7 +1454,8 @@ pub fn cone_frustum(
         let radial_drop = &base_radius - &top_radius;
         let apex_height =
             (&height * &base_radius / &radial_drop).map_err(GeometryError::Numeric)?;
-        let semi_angle = crate::geometry::certified_atan2(radial_drop.clone(), height.clone())?;
+        let semi_angle =
+            crate::geometry::AngleChart::Principal.atan2(radial_drop.clone(), height.clone())?;
         let sine = semi_angle.clone().sin();
         let cosine = semi_angle.clone().cos();
         let v_bottom = (&base_radius / &sine).map_err(GeometryError::Numeric)?;
