@@ -144,6 +144,42 @@ fn imported_rational_logs_preserve_enclosures_and_following_arithmetic() {
     }
 }
 
+/// Recover ln(1+x) after a binary shift nearly cancels the residual logarithm.
+/// For x = ±2⁻²⁰, integrating 1/t from 1 to 1+x gives strict bounds
+/// x/(1+x) < ln(1+x) < x. At precision -80 the enclosure fits between them.
+/// Both encodings must retain the small signed remainder through translation.
+#[test]
+fn binary_scaled_log_replay_preserves_small_signed_remainders() {
+    for sign in [-1, 1] {
+        let x = Rational::fraction(sign, 1 << 20).unwrap();
+        let lower = &x / (Rational::one() + &x);
+        for shift in [-40, 40] {
+            let scale = if shift > 0 {
+                Rational::fraction(1, 1_u64 << shift).unwrap()
+            } else {
+                Rational::new(1_i64 << -shift)
+            };
+            let residual = (Rational::one() + &x) * scale - Rational::one();
+            let graph = node(
+                "BinaryScaledLnRational",
+                json!({"residual": residual, "shift": shift}),
+            );
+            let wire = json!({"rational":q(1, 1),"class":"Irrational","computable":graph});
+            for value in [
+                Real::from_json(&wire.to_string()).unwrap(),
+                Real::from_bytes(&bytes(&wire)).unwrap(),
+            ] {
+                let [lo, hi] = value.certified_rational_interval(-80).unwrap();
+                assert!(lower < lo && lo <= hi && hi < x);
+                let [lo, hi] = (value + Real::one())
+                    .certified_rational_interval(-80)
+                    .unwrap();
+                assert!(Rational::one() + &lower < lo && lo <= hi && hi < Rational::one() + &x);
+            }
+        }
+    }
+}
+
 #[test]
 /// Reject residuals -1, -2 and -3/2 in three raw log forms, also beneath multiplication by zero.
 /// Eighteen graphs give 36 native JSON/CBOR deserialization-error assertions.

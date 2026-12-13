@@ -268,26 +268,21 @@ impl Rational {
     /// zero returns shift zero and zero. The extracted factor can become a
     /// binary scale instead of a generic rational expression.
     ///
-    /// Each trailing-zero count must fit `i32` and each allocation shift must
-    /// fit `usize`; failed conversions panic rather than report exhaustion.
-    /// Magnitude copies/reduction are not covered by a total resource budget.
-    pub(crate) fn factor_two_powers(&self) -> (i32, Self) {
+    /// The signed difference covers both full-width bigint trailing-zero counts.
+    /// Right shifts discard existing limbs. Canonicalization and copying the
+    /// retained odd parts have no total resource budget.
+    pub(crate) fn factor_two_powers(&self) -> (i128, Self) {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().factor_two_powers();
         }
-        // Split a rational into 2^shift * odd_part.  Computable multiplication consumes
-        // the shift as an Offset node, which is cheaper than a generic exact scale.
         let numerator_shift = self.numerator.trailing_zeros().unwrap_or(0);
         let denominator_shift = self
             .denominator
             .trailing_zeros()
             .expect("Rational denominators are never zero");
-        let shift = i32::try_from(numerator_shift).expect("shift should fit in i32")
-            - i32::try_from(denominator_shift).expect("shift should fit in i32");
-        let numerator =
-            &self.numerator >> usize::try_from(numerator_shift).expect("shift should fit in usize");
-        let denominator = &self.denominator
-            >> usize::try_from(denominator_shift).expect("shift should fit in usize");
+        let shift = i128::from(numerator_shift) - i128::from(denominator_shift);
+        let numerator = &self.numerator >> numerator_shift;
+        let denominator = &self.denominator >> denominator_shift;
 
         (
             shift,

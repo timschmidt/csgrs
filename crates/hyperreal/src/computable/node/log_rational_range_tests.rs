@@ -114,6 +114,39 @@ mod log_rational_range_tests {
         }
     }
 
+    /// Check ln(3/2^k) and its reciprocal against outward MPFR bounds on
+    /// ln(3) − k·ln(2). Construct one stored fraction at a time. The oracle
+    /// accepts k through 2³¹, including its most negative i32 shift.
+    fn check_dyadic_log_pair(k: u64) {
+        crate::mpfr_test::cleanup_on_thread_exit();
+        let shift = i32::try_from(-i128::from(k)).unwrap();
+        let bounds = oracle(&Q::from(2), shift);
+        let reciprocal_bounds = [-bounds[1].clone(), -bounds[0].clone()];
+        for (inverted, expected) in [(false, &bounds), (true, &reciprocal_bounds)] {
+            let fraction = if inverted {
+                Rational::from_bigint_fraction(BigInt::one() << k, BigUint::from(3_u8))
+            } else {
+                Rational::from_bigint_fraction(BigInt::from(3), BigUint::one() << k)
+            }
+            .unwrap();
+            let log = Computable::rational(fraction).ln();
+            encloses(&log, -64, expected);
+        }
+    }
+
+    /// Cover both directions of rational binary scaling across several native limbs.
+    #[test]
+    fn signed_dyadic_log_coefficients_enclose_both_reciprocals() {
+        check_dyadic_log_pair(257);
+    }
+
+    /// Exercise the first trailing-zero count above i32::MAX in both stored magnitudes.
+    #[test]
+    #[ignore = "allocates a rational magnitude with more than two billion bits"]
+    fn signed_dyadic_log_coefficients_cross_the_i32_boundary() {
+        check_dyadic_log_pair(1 + i32::MAX as u64);
+    }
+
     /// Recover (5/4)·2^shift as a positive uncached offset at both i32 limits.
     /// Inspect the retained exponent and its rational operand without expanding the power of two.
     #[test]

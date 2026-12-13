@@ -58605,6 +58605,46 @@ Private all-feature Rustdoc JSON found attached docs on all 950 library
 declarations, ten graph-test declarations and one dispatch-test declaration.
 Authored test bodies were checked separately.
 
+## Hyperreal rational logarithms and near-pole replay (2026-12-13)
+
+Reviewed `crates/hyperreal/src/computable/node/logarithms.rs` and the
+binary-factor extraction helper in
+`crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`. On
+`5ff74bc3a`, constructing ln(3 / 2^(2^31)) panicked when the denominator's
+trailing-zero count was narrowed to i32. The bigint supplies a u64 count.
+Factor extraction and smooth-log construction now form their signed
+coefficient from both full-width counts in i128. Removing powers of two
+takes one shift. Removing odd prime factors still takes repeated divisions
+and has no total-work budget.
+
+Reviewed `crates/hyperreal/src/computable/node/log_rational_range_tests.rs`.
+The new regressions compare both reciprocal orientations against directed
+2048-bit MPFR bounds for k = 257 and k = 2^31. The latter allocates a
+multi-billion-bit magnitude and passed in a separate explicit run.
+Reviewed `crates/hyperreal/tests/serde_log_rational_ranges.rs`. The
+cancellation witness checks x/(1+x) < ln(1+x) < x for x = ±2^-20 after
+opposing binary scales of 40 bits, through both encodings and addition of one.
+Reviewed `crates/hyperreal/tests/serde_cotangent_continuation.rs`, including
+denominator validation, signed reciprocals and cancellation followed by retry.
+A new native test independently checks the stored pole fixture by enclosing
+π·2^2304 strictly between its claimed floor and successor using 2368-bit MPFR.
+
+The native Hyperreal library suite passed 1,124 tests with three resource
+tests ignored by default, including the separately executed width regression.
+All 43 doctests and 259 downstream Hyperlimit library tests passed.
+The three logarithm replay tests passed on native and 32-bit WASI. Six
+cotangent tests passed natively and all five portable cases passed on WASI.
+Ten logarithm benchmark cases completed in test mode, as did eight fixed
+representation replay inputs. Warning-denied all-feature, all-target Clippy
+passed for Hyperreal and Hyperparts. Private HTML built with warnings denied
+for both crates with all features and with default features disabled.
+Private test-configuration JSON found docs on all 11 named declarations
+in logarithm construction, six in the range test module, four in logarithm
+replay and five in cotangent replay. Those counts cover the compiler-emitted
+declarations. They exclude test bodies reviewed in the authored sources.
+The ledger now references 2,782 of 3,207 tracked Rust paths, including
+partial reviews. All 19 Rustdoc audit-script tests passed.
+
 ## Next work
 
 Trace strict comparison of separately retained scientific powers whose

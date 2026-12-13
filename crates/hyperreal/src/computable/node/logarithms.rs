@@ -1,3 +1,4 @@
+/// Natural-logarithm construction and rational argument reduction for retained expressions.
 impl Computable {
     /// Construct a wrapper for the shared natural-logarithm-of-two constant.
     /// The wrapper carries known positive facts; numerical refinement is reused
@@ -9,16 +10,22 @@ impl Computable {
     /// Divide out all copies of the caller-supplied prime and return their exponent.
     /// Callers use 2, 3, 5 or 7. Mutate value to its remaining cofactor; zero is
     /// left unchanged with exponent zero. Require prime > 1 rather than validating
-    /// it here. A factor count exceeding i32 panics after the corresponding division;
-    /// there is no rollback, cancellation polling or total-work limit.
-    fn factor_small_prime_power(value: &mut BigUint, prime: u32) -> i32 {
+    /// it here. The multiplicity fits the bigint's bit count. Remove twos by
+    /// one right shift and odd factors by repeated exact division. There is no
+    /// cancellation polling or total-work limit.
+    fn factor_small_prime_power(value: &mut BigUint, prime: u32) -> u64 {
+        if prime == 2 {
+            let exponent = value.trailing_zeros().unwrap_or(0);
+            if exponent != 0 {
+                *value >>= exponent;
+            }
+            return exponent;
+        }
         let prime_big = BigUint::from(prime);
-        let mut exponent = 0_i32;
+        let mut exponent = 0_u64;
         while !value.is_zero() && (&*value % &prime_big).is_zero() {
             *value /= &prime_big;
-            exponent = exponent
-                .checked_add(1)
-                .expect("small-prime factor exponent should fit in i32");
+            exponent += 1;
         }
         exponent
     }
@@ -31,9 +38,9 @@ impl Computable {
     /// None does not mean the logarithm is undefined.
     ///
     /// At most four terms are retained, but factoring arbitrary-size coefficients
-    /// is not bounded by that count. Individual exponents must fit i32; the factor
-    /// helper panics on overflow. Every emitted base has a shared ln constant, which
-    /// justifies expect when assembling the sum.
+    /// is not bounded by that count. The signed difference of the numerator
+    /// and denominator multiplicities becomes an exact integer coefficient.
+    /// Every emitted base has a shared logarithm constant.
     fn ln_smooth_rational(rational: &Rational) -> Option<Self> {
         if rational.sign() != Sign::Plus {
             return None;
@@ -43,8 +50,9 @@ impl Computable {
         let mut denominator = rational.denominator().clone();
         let mut terms = Vec::with_capacity(4);
         for base in [2_u32, 3, 5, 7] {
-            let exponent = Self::factor_small_prime_power(&mut numerator, base)
-                - Self::factor_small_prime_power(&mut denominator, base);
+            let top = Self::factor_small_prime_power(&mut numerator, base);
+            let bottom = Self::factor_small_prime_power(&mut denominator, base);
+            let exponent = i128::from(top) - i128::from(bottom);
             if exponent != 0 {
                 terms.push((base, exponent));
             }
@@ -83,7 +91,7 @@ impl Computable {
     /// Extract the small integer once and keep the established probe order. This
     /// helper returns None on other forms, including nonpositive inputs, without
     /// claiming a domain failure. Availability of the six constants justifies unwrap;
-    /// smooth factoring retains its coefficient-work and exponent limits.
+    /// smooth factoring can require repeated exact divisions of the coefficients.
     fn ln_shared_or_smooth_rational(rational: &Rational) -> Option<Self> {
         // Shared logs for small smooth bases reuse one approximation cache
         // across all expressions. Extracting the integer once avoids
