@@ -9,18 +9,22 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Construct an exact rational fixture value with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Take the nonnegative square root of a nonnegative fixture integer.
 fn root(n: i64) -> Real {
     Real::from(n).sqrt().unwrap()
 }
 
+/// Build a Cartesian expectation from exact scalar coordinates, including radicals.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Lift an integer triple into an exact spatial point.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
@@ -52,6 +56,7 @@ fn cylinder_patch() -> Surface {
     .unwrap()
 }
 
+/// Construct the z-axis cylinder x² + y² = 1 in its standard frame.
 fn unit_cylinder() -> Surface {
     Surface::cylinder(
         Point3::origin(),
@@ -89,6 +94,7 @@ fn paraboloid() -> Surface {
     .unwrap()
 }
 
+/// Collect one or more curve components, rejecting empty, isolated and mixed outcomes.
 fn sections(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
     match result {
         SurfaceSurfaceIntersection::Curves(curves) => curves,
@@ -97,6 +103,7 @@ fn sections(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve>
     }
 }
 
+/// Evaluate at a represented parameter and compare the resulting spatial point by exact incidence.
 fn coincides(curve: &Curve3, parameter: Real, expected: Point3) -> bool {
     curve
         .point_at(&Parameter::from_real(parameter))
@@ -138,10 +145,12 @@ fn assert_midline(branches: &[SurfaceIntersectionCurve], candidates: [&[Point3];
     );
 }
 
+/// Compare a retained parameter with an independently specified scalar by exact value.
 fn equal(parameter: &Parameter, expected: Real) -> bool {
     parameter.compare(&Parameter::from_real(expected)).unwrap() == Ordering::Equal
 }
 
+/// Decode and validate a fresh model, then require byte-identical JSON on export.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -152,6 +161,7 @@ fn reload(model: &Model) -> Model {
     cold
 }
 
+/// Build a one-edge model over the entire curve domain with both exact endpoint images.
 fn edge_model(curve: &Curve3) -> Model {
     let mut builder = ModelBuilder::new();
     let start = builder
@@ -250,6 +260,7 @@ fn perpendicular_cylinder_branches_are_exact_nonrational_tensor_images() {
     ));
 }
 
+/// Check the tensor chart correspondence and angular materialization failure in both operand orders.
 #[test]
 fn tensor_pcurves_are_retained_and_angular_pcurves_are_unavailable() {
     let [lower, _] = cylinder_branches();
@@ -259,7 +270,10 @@ fn tensor_pcurves_are_retained_and_angular_pcurves_are_unavailable() {
         (&Real::one(), &Real::zero())
     );
     // The cylinder's angular pcurve is not fitted; it is a typed absence.
-    assert!(lower.first_pcurve().materialize().is_err());
+    assert!(matches!(
+        lower.first_pcurve().materialize(),
+        Err(GeometryError::UnsupportedIntersection)
+    ));
     // Operand exchange moves the retained pcurve with the tensor.
     let swapped = sections(
         cylinder_patch()
@@ -269,7 +283,10 @@ fn tensor_pcurves_are_retained_and_angular_pcurves_are_unavailable() {
     assert_eq!(swapped.len(), 2);
     for branch in &swapped {
         branch.first_pcurve().materialize().unwrap();
-        assert!(branch.second_pcurve().materialize().is_err());
+        assert!(matches!(
+            branch.second_pcurve().materialize(),
+            Err(GeometryError::UnsupportedIntersection)
+        ));
     }
 }
 
@@ -482,6 +499,7 @@ fn cone_sections_select_the_native_nappe_or_fail_typed() {
     ));
 }
 
+/// The radius-nine sphere misses the entire flat square, whose squared radius is at most 50.
 #[test]
 fn distant_carriers_give_complete_empty_sections() {
     let sphere = Surface::sphere(
@@ -526,6 +544,7 @@ fn forged_tensor_image_archives_fail_typed() {
     );
 }
 
+/// Exhaust the shared budget on the cylinder section, then recover both ordered branches.
 #[test]
 fn zero_budget_exhausts_and_a_later_retry_succeeds() {
     let denied = OperationContext::strict(WorkBudget::ZERO)

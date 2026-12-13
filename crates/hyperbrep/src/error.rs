@@ -20,7 +20,10 @@ pub enum NonConicalGeneratorReason {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GeometryError {
     /// A complete polynomial-curve graph could not be reconstructed.
-    PolynomialTopology(hypersolve::bivariate_topology::BivariateTopologyError),
+    PolynomialTopology(
+        /// The solver status for the failed decomposition, including its domain or resource limit.
+        hypersolve::bivariate_topology::BivariateTopologyError,
+    ),
     /// A parameter domain or restriction failed its chart requirements.
     /// For example, a finite trim needs strictly increasing endpoints within
     /// its source domain. A singleton interval has zero width.
@@ -53,7 +56,10 @@ pub enum GeometryError {
     /// [`Problem::UnknownZero`] cannot certify a nonzero denominator, and
     /// [`Problem::Exhausted`] reports a resource or refinement limit. Callers
     /// must not interpret the latter two as geometric degeneracy.
-    Numeric(Problem),
+    Numeric(
+        /// The scalar problem returned by the operation on exact values.
+        Problem,
+    ),
     /// A model transform was not certified affine.
     NonAffineTransform,
     /// An affine model transform was not certified invertible.
@@ -74,7 +80,10 @@ pub enum GeometryError {
     InvalidRevolutionAxis,
     /// Exact recognition proved that the line does not generate a cone.
     /// This does not claim that its general surface of revolution is invalid.
-    NonConicalGenerator(NonConicalGeneratorReason),
+    NonConicalGenerator(
+        /// The certified relation between the generator line and the revolution axis.
+        NonConicalGeneratorReason,
+    ),
     /// An analytic surface frame is not certified orthonormal.
     InvalidSurfaceFrame,
     /// An analytic surface radius is not certified strictly positive.
@@ -106,7 +115,10 @@ pub enum GeometryError {
     /// The carrier cannot yet evaluate a retained parameter without a scalar view.
     UnsupportedSelectedEvaluation,
     /// A spline basis could not be constructed under its exact coefficient contract.
-    SplineBasisSubstitution(hypersolve::BsplineKnotSpanSubstitutionStatus),
+    SplineBasisSubstitution(
+        /// The knot-span substitution status returned for the supplied degree, knots and controls.
+        hypersolve::BsplineKnotSpanSubstitutionStatus,
+    ),
     /// The requested intersection family combination is unsupported.
     UnsupportedIntersection,
     /// Exact measurement is not implemented for this validated geometry family.
@@ -120,11 +132,20 @@ pub enum GeometryError {
     /// A point is not on the requested surface carrier.
     PointNotOnSurface,
     /// Hypercurve rejected or could not certify a planar curve operation.
-    PlanarCurve(hypercurve::ExactCurveError),
+    PlanarCurve(
+        /// The original exact-operation error, including any retained curve family and blocker.
+        hypercurve::ExactCurveError,
+    ),
     /// Hypercurve rejected planar curve construction.
-    PlanarCurveConstruction(hypercurve::CurveError),
+    PlanarCurveConstruction(
+        /// The low-level planar invariant or construction failure.
+        hypercurve::CurveError,
+    ),
     /// Hypercurve could not certify an exact planar classification.
-    PlanarClassificationUnresolved(hypercurve::UncertaintyReason),
+    PlanarClassificationUnresolved(
+        /// The predicate, boundary, capability or resource reason that prevented a decision.
+        hypercurve::UncertaintyReason,
+    ),
     /// An exact decision was not certified by the active predicate pipeline.
     PredicateUnresolved {
         /// Additional predicate capability that was requested.
@@ -135,6 +156,29 @@ pub enum GeometryError {
 }
 
 impl GeometryError {
+    /// Whether a scalar, solver or planar construction reported exhausted work or
+    /// unavailable storage. A caller trying alternate proofs must preserve that stop.
+    pub(crate) fn is_resource_failure(&self) -> bool {
+        match self {
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            | GeometryError::PolynomialTopology(
+                hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted,
+            ) => true,
+            GeometryError::PlanarClassificationUnresolved(reason)
+            | GeometryError::PlanarCurveConstruction(
+                hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
+            )
+            | GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
+                ..
+            }) => reason.is_resource_failure(),
+            GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(cause)) => {
+                cause.reason().is_resource_failure()
+            }
+            _ => false,
+        }
+    }
+
     /// Whether an independent exact witness may settle a comparison after
     /// this proof path declined. Resource, boundary and invalid-input errors
     /// must reach the caller even when another witness is available.
@@ -163,6 +207,7 @@ impl GeometryError {
 }
 
 impl fmt::Display for GeometryError {
+    /// Describe the failed operation, including the stored reason or predicate stage where available.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::PolynomialTopology(status) => {
@@ -282,6 +327,7 @@ impl fmt::Display for GeometryError {
 }
 
 impl std::error::Error for GeometryError {
+    /// Expose the original scalar or Hypercurve error for downcasting and source-chain traversal.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Numeric(problem) => Some(problem),
@@ -293,18 +339,21 @@ impl std::error::Error for GeometryError {
 }
 
 impl From<Problem> for GeometryError {
+    /// Retain the scalar cause in the numeric error variant.
     fn from(value: Problem) -> Self {
         Self::Numeric(value)
     }
 }
 
 impl From<hypercurve::ExactCurveError> for GeometryError {
+    /// Keep the failed planar operation and its certificate or input diagnostic.
     fn from(value: hypercurve::ExactCurveError) -> Self {
         Self::PlanarCurve(value)
     }
 }
 
 impl From<hypercurve::CurveError> for GeometryError {
+    /// Preserve the low-level planar cause when construction fails before an operation result.
     fn from(value: hypercurve::CurveError) -> Self {
         Self::PlanarCurveConstruction(value)
     }

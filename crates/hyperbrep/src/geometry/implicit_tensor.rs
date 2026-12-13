@@ -1,11 +1,11 @@
-//! Complete sections of rational Bézier tensors by implicit analytic carriers.
+//! Exact sections of positive-weight rational Bézier tensors by analytic carriers.
 //!
 //! The homogenized sphere, cylinder, cone or ring-torus equation pulled back
 //! through a positive-weight tensor is one bivariate polynomial on the unit
-//! square. Hypersolve decomposes its complete real zero set there; every
-//! branch keeps its selected UV source and lifts through the original tensor
-//! as a retained [`Curve3::tensor_image`]. No branch is fitted, sampled or
-//! converted to a fixed-degree rational curve.
+//! square. On a complete decomposition, each selected UV branch lifts through
+//! the original tensor as a [`Curve3::tensor_image`]. A nonempty section
+//! requires an injective chart. Cone sections additionally require the active
+//! nappe to be resolved by the control hull.
 
 use super::curve_implicit::ImplicitCarrier;
 use super::*;
@@ -41,6 +41,9 @@ pub(super) enum Injectivity {
     ByConstruction,
 }
 
+/// Resolve the cone nappe when applicable, then pull back the implicit equation.
+/// A zero polynomial certifies containment. A nonempty set of branches or points
+/// requires the selected injectivity proof before spatial components are published.
 pub(super) fn intersect_with(
     carrier: ImplicitCarrier<'_>,
     tensor: &Surface,
@@ -224,24 +227,29 @@ pub(super) fn pullback(
     }
 }
 
+/// Try the xy, xz and yz rational projections, in order. An injectivity
+/// certificate for one projection proves injectivity of the spatial tensor
+/// on the closed unit square. All three sufficient tests can decline.
 pub(super) fn certify_injective_tensor(
     coordinates: [&BivariatePolynomial; 3],
     weight: &BivariatePolynomial,
 ) -> GeometryResult<()> {
-    let rectangle = match hypercurve::Aabb2::from_points(&[
+    let rectangle = resolve_planar_classification(hypercurve::Aabb2::from_points(&[
         CurvePoint2::new(Real::zero(), Real::zero()),
         CurvePoint2::new(Real::one(), Real::one()),
-    ]) {
-        Classification::Decided(value) => value,
-        Classification::Uncertain(_) => return Err(GeometryError::UnsupportedIntersection),
-    };
+    ]))?;
     for (first, second) in [(0, 1), (0, 2), (1, 2)] {
         let map = RationalMap2::new(
             [coordinates[first].clone(), coordinates[second].clone()],
             weight.clone(),
         );
-        if map.certify_injective_on(&rectangle).is_ok() {
-            return Ok(());
+        match map
+            .certify_injective_on(&rectangle)
+            .map_err(GeometryError::from)
+        {
+            Ok(()) => return Ok(()),
+            Err(error) if error.allows_alternative_proof() => continue,
+            Err(error) => return Err(error),
         }
     }
     Err(GeometryError::UnsupportedIntersection)
@@ -250,21 +258,17 @@ pub(super) fn certify_injective_tensor(
 /// The complete real zero set of a bivariate polynomial on the unit square:
 /// selected branches and isolated points in the original UV chart.
 pub(super) struct UnitSquareZeros {
+    /// Finite, selected parameter-plane branches, including their endpoints.
     pub(super) curves: Vec<Curve2>,
+    /// Isolated UV zeros, including points that require a retained selector.
     pub(super) points: Vec<hypercurve::CurvePoint2>,
 }
 
-/// Decomposes `equation` on the unit square. The topology projects over one
-/// coordinate and reports lines on which it is constant as vertical
-/// components. Such a set is first split exactly into its pure-`u` factor,
-/// pure-`v` factor and primitive remainder: pure-`u` components become exact
-/// chords `u = r`, the other parts decompose natively, branches of different
-/// parts are split at their exact crossings, and isolated points lying on
-/// another part are dropped. When that fails (for example a pure-`u` root
-/// without a scalar view), the set is decomposed with exchanged coordinates
-/// and mapped back through the exact reflection `(u, v) -> (v, u)`, which
-/// retains every selected branch, fiber and source authority. Other
-/// blockers remain typed.
+/// Request the complete native unit-square topology first, including any
+/// vertical components it can represent. On a vertical-component refusal,
+/// try exact axis factors and, when applicable, exchange the chart axes.
+/// The exchanged result maps its points and curves back to the original UV
+/// plane. Configured topology and root-isolation limits apply.
 pub(super) fn unit_square_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZeros> {
     use hypersolve::bivariate_topology::BivariateTopologyError;
     let vertical = |error: &GeometryError| {
@@ -276,6 +280,7 @@ pub(super) fn unit_square_zeros(equation: &BivariatePolynomial) -> GeometryResul
     match native_zeros(equation) {
         Err(error) if vertical(&error) => match axis_factor_zeros(equation) {
             Ok(zeros) => Ok(zeros),
+            Err(error) if error.is_resource_failure() => Err(error),
             Err(axis_error) => match swapped_zeros(equation) {
                 Err(error) if vertical(&error) => Err(axis_error),
                 other => other,
@@ -285,6 +290,8 @@ pub(super) fn unit_square_zeros(equation: &BivariatePolynomial) -> GeometryResul
     }
 }
 
+/// Construct selected branches and isolated points from Hypersolve topology
+/// on [0, 1]² using the default topology and algebraic fiber limits.
 fn decompose_unit_square(equation: &BivariatePolynomial) -> GeometryResult<PolynomialCurveSet2> {
     let domain = BivariateCurveDomain {
         first: [Real::zero(), Real::one()],
@@ -298,6 +305,7 @@ fn decompose_unit_square(equation: &BivariatePolynomial) -> GeometryResult<Polyn
     )?)
 }
 
+/// Retain the native chart's branches and isolated selectors in separate collections.
 fn native_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZeros> {
     let set = decompose_unit_square(equation)?;
     Ok(UnitSquareZeros {
@@ -306,6 +314,8 @@ fn native_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZero
     })
 }
 
+/// Decompose with the second parameter first, then exchange both result
+/// coordinates through the exact linear map (v, u) ↦ (u, v).
 fn swapped_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquareZeros> {
     use hypersolve::bivariate_arithmetic::bivariate_swap_parameters;
     let set = decompose_unit_square(&bivariate_swap_parameters(equation))?;
@@ -338,17 +348,21 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
     use super::curve_implicit;
     use hypersolve::bivariate_topology::BivariateTopologyError;
     use hypersolve::curve_resultant::{
-        BivariatePolynomialAxisFactorStatus, extract_bivariate_polynomial_system_axis_factors,
+        BivariatePolynomialAxisFactorStatus as Factor,
+        extract_bivariate_polynomial_system_axis_factors,
     };
     let report = extract_bivariate_polynomial_system_axis_factors(equation, equation);
-    if report.status != BivariatePolynomialAxisFactorStatus::Reduced {
-        return Err(GeometryError::PolynomialTopology(
-            BivariateTopologyError::VerticalComponent,
-        ));
+    let [remainder, _] = match report.status {
+        Factor::Reduced => Ok(report
+            .reduced_equations
+            .expect("a reduced report carries both equations")),
+        Factor::BudgetExhausted => Err(BivariateTopologyError::BudgetExhausted),
+        Factor::ZeroSystem => Err(BivariateTopologyError::ZeroPolynomial),
+        Factor::UnsupportedCoefficient => Err(BivariateTopologyError::UnsupportedCoefficient),
+        Factor::DivisionFailed => Err(BivariateTopologyError::Undecided),
+        Factor::Primitive => Err(BivariateTopologyError::VerticalComponent),
     }
-    let [remainder, _] = report
-        .reduced_equations
-        .expect("a reduced axis-factor report carries its primitive equations");
+    .map_err(GeometryError::PolynomialTopology)?;
     // The pure-u factor's components are the vertical chords u = r over its
     // roots in [0, 1]. Hypercurve's native line authority intersects chords
     // with branches of either remaining part in their own chart; a root
@@ -408,8 +422,18 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
             for (a, curve_a) in zeros[first].curves.iter().enumerate() {
                 for (b, curve_b) in zeros[second].curves.iter().enumerate() {
                     let crossing = curve_a.intersect_curve(curve_b)?;
-                    if !crossing.blockers().is_empty()
-                        || !crossing.overlaps().is_empty()
+                    let mut reasons = crossing
+                        .blockers()
+                        .iter()
+                        .map(|pair| pair.kind().uncertainty_reason());
+                    if let Some(reason) = reasons
+                        .clone()
+                        .find(|reason| reason.is_resource_failure())
+                        .or_else(|| reasons.next())
+                    {
+                        return Err(GeometryError::PlanarClassificationUnresolved(reason));
+                    }
+                    if !crossing.overlaps().is_empty()
                         || !crossing.parameter_components().is_empty()
                     {
                         return Err(GeometryError::UnsupportedIntersection);
@@ -489,7 +513,7 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
     Ok(result)
 }
 
-/// Bernstein coefficients on `[0, 1]` of a power-basis polynomial:
+/// Bernstein coefficients on `[0, 1]` of a nonempty power-basis polynomial, given by
 /// `b_k = sum_{i <= k} C(k, i) / C(n, i) a_i`.
 fn power_to_bernstein(power: &[Real]) -> Vec<Real> {
     let degree = power.len() - 1;
@@ -514,16 +538,65 @@ fn power_to_bernstein(power: &[Real]) -> Vec<Real> {
 }
 
 #[cfg(test)]
+/// Axis-factor decomposition, exact mutual cuts and retry after exhaustion.
 mod axis_factor_tests {
     use super::*;
     use hypersolve::bivariate_arithmetic::bivariate_multiply;
 
+    /// Form an exact fixture ratio with a nonzero denominator.
     fn q(n: i64, d: i64) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
+    /// Construct a bivariate polynomial from ascending u rows of ascending v coefficients.
     fn poly(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
         BivariatePolynomial::new(rows)
+    }
+
+    /// Every projection shares one denominator. Trying another coordinate pair
+    /// cannot cure an identically zero weight, but can certify a valid yz chart.
+    #[test]
+    fn spatial_projection_keeps_a_zero_denominator_failure() {
+        let zero = poly(vec![vec![0.into()]]);
+        let u = poly(vec![vec![0.into()], vec![1.into()]]);
+        let v = poly(vec![vec![0.into(), 1.into()]]);
+        let coordinates = [&zero, &u, &v];
+        assert!(matches!(
+            certify_injective_tensor(coordinates, &zero),
+            Err(GeometryError::PlanarCurve(
+                hypercurve::ExactCurveError::Invalid {
+                    cause: hypercurve::CurveError::ZeroRationalPointDenominator,
+                    ..
+                }
+            ))
+        ));
+        assert_eq!(
+            certify_injective_tensor(coordinates, &poly(vec![vec![1.into()]])),
+            Ok(())
+        );
+    }
+
+    /// A refused axis-content extraction keeps the solver's work reason.
+    /// Restoring the budget on the same equation recovers both split lines.
+    #[test]
+    fn axis_factor_exhaustion_preserves_the_reason_and_allows_retry() {
+        let equation = poly(vec![
+            vec![1.into(), (-2).into()],
+            vec![(-2).into(), 4.into()],
+        ]);
+        let mut observed = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+            .evaluate(|| observed = axis_factor_zeros(&equation).err());
+        assert_eq!(denied.result.unwrap_err().limit(), 0);
+        assert_eq!(
+            observed,
+            Some(GeometryError::PolynomialTopology(
+                hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted
+            ))
+        );
+        let retry = axis_factor_zeros(&equation).unwrap();
+        assert_eq!(retry.curves.len(), 4);
+        assert!(retry.points.is_empty());
     }
 
     /// (2u - 1)(2v - 1) has line components in both directions: the two lines

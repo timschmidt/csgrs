@@ -743,28 +743,10 @@ pub(super) fn first_proved_equal(
     candidates: Vec<Real>,
     compare: impl Fn(&Real) -> GeometryResult<Ordering>,
 ) -> GeometryResult<Option<Real>> {
-    let resource_stop = |error: &GeometryError| match error {
-        GeometryError::Numeric(hyperreal::Problem::Exhausted)
-        | GeometryError::PolynomialTopology(
-            hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted,
-        ) => true,
-        GeometryError::PlanarClassificationUnresolved(reason)
-        | GeometryError::PlanarCurveConstruction(
-            hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
-        )
-        | GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
-            cause: hypercurve::CurveError::UncertainFiniteCurveProjection { reason },
-            ..
-        }) => reason.is_resource_failure(),
-        GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(cause)) => {
-            cause.reason().is_resource_failure()
-        }
-        _ => false,
-    };
     for candidate in candidates {
         match compare(&candidate) {
             Ok(Ordering::Equal) => return Ok(Some(candidate)),
-            Err(error) if resource_stop(&error) => return Err(error),
+            Err(error) if error.is_resource_failure() => return Err(error),
             _ => {}
         }
     }

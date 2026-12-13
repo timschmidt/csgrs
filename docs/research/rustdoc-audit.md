@@ -57464,14 +57464,88 @@ doctests and 19 Rustdoc audit-script tests passed. All 115 current
 integration-review digests match. Of 3,205 tracked Rust files, 532 still
 lack an exact-path reference in this ledger.
 
+## Tensor trim winding, section decomposition and parallel joins (13 December 2026)
+
+On `0777bd2d9`, the face builder accepted a clockwise outer wire on a
+forward tensor face. A positive-weight rational quartic ran from (0, 1/4)
+to (0, 3/4) on the chart's left side. Its Bernstein weights (1, 1, 1, 1, 2)
+give the denominator 1 + t⁴. Signed area was unavailable. Its controls stayed within the
+strip 0 ≤ u ≤ 1/4. Its three straight return edges ran along the top,
+right and bottom of the loop, reaching u = 1/2. The downward right edge
+put the bounded interior on its right. Closing the same quartic by a
+straight segment down the left chart side instead gave the opposite winding.
+
+- Rechecked `crates/hyperbrep/src/topology/validation/wire.rs` and
+  `crates/hyperbrep/src/topology/validation/wire_tests.rs` through face
+  admission, orientation refusal and native replay (P11, P17–P19). When
+  signed area is unavailable on a tensor chart, a directed line segment
+  on the certified enclosure of the entire simple loop establishes the
+  interior side. Loose enclosures can defer to planar loop orientation.
+  The regression requires the precise orientation error, admits the
+  correct face and revalidates its archive in both traversal directions
+  for both return paths.
+- Rechecked the optional join in
+  `crates/hyperbrep/src/topology/wire_geometry.rs` (P5, P6). Rebuilding a
+  parallel checks parameter order, denominator or singularity evidence,
+  then injectivity. The join consumed a storage refusal as permission to
+  continue. Its result handler now preserves the complete resource error.
+  The regression supplies a real checked control-net dimension failure
+  from degree elevation and checks the smaller retry. It exercises the join's
+  error boundary without inducing allocator failure inside offset construction.
+  The regular parallel joins, opposed traversals and split cusp remain covered.
+- Reviewed `crates/hyperbrep/src/geometry/implicit_tensor.rs` in full.
+  The sphere, cylinder, cone and torus equations are pulled back to the
+  unit square. Containment, emptiness, isolated points and selected curves
+  have separate outcomes. Cone admission checks the nappe, and an injective
+  tensor chart is required to publish the nonempty UV components as
+  spatial sections. Native chart decomposition precedes factor extraction
+  and exchanged-chart replay. A zero work budget for the two crossing
+  axis lines used to produce `VerticalComponent` inside the operation.
+  It now reports the solver's budget stop. A retry on the same equation
+  recovers four branches and no isolated points. Invalid common projection
+  weights reach the caller with their original denominator error. A valid
+  yz chart still certifies a projection after xy and xz decline.
+- Checked the shared resource-error classifier in
+  `crates/hyperbrep/src/error.rs` against the existing selected-root
+  candidate consumer in `crates/hyperbrep/src/geometry/tensor_image.rs`.
+  Axis-factor reconstruction uses that classifier before trying the
+  exchanged chart. A blocked inter-factor intersection preserves its
+  planar reason, with resource stops taking precedence. Rechecked the
+  error enum, conversions, Display and Error implementations, including the
+  seven tuple payloads and five authored trait members that the private
+  Rustdoc inventory found without their own attached prose.
+- Reviewed `crates/hyperbrep/tests/tensor_sections.rs` and
+  `crates/hyperbrep/tests/tensor_image_contacts.rs` in full. The unequal
+  perpendicular cylinders supply independent parameter intervals and
+  spatial point expectations for two nonrational branches. The tests
+  cover mixed point/curve sections, contained and empty results, cone
+  nappes, simple and repeated contacts, exchanged charts, edge splitting
+  and native replay. The unavailable angular pcurve now requires its
+  specific error in both operand orders. Every shared-tensor crossing
+  replays its reported parameter on each spatial curve.
+
+The all-feature library passed 391 tests and 12 native integration targets
+passed 131 more, including a fresh-process nonlinear tensor recut. Clippy
+passed for the all-feature library and tests. All four new regressions also
+passed on 32-bit WASI. Eighteen downstream STEP and error-source tests,
+five doctests and 19 audit-script tests passed. The all-feature private
+Rustdoc inventory reported 123 named items across the implicit tensor,
+wire validation, wire geometry and geometric error files. Only seven
+derived trait members lacked their own prose. Checked the rendered entries
+for the extremal-line witness, parallel join, injectivity certificate
+and error payloads. The two tensor integration targets built warning-denied private HTML and JSON
+against Cargo's compiled dependencies. All 30 emitted named items had
+attached prose. Checked all 19 authored test registrations in the expanded
+harnesses. Of 3,205 tracked Rust files, 529 still lack an exact-path
+reference in this ledger.
+
 ## Next work
 
-Follow resource errors through parallel restriction reassembly. The current
-join fallback treats only `BudgetExhausted` as a mandatory propagation,
-while the scalar reason vocabulary also has `StorageUnavailable`. Trace
-the actual construction or allocation path and retain a regression. Check
-the tensor-graph orientation fallback's use of endpoint differences and
-occupied chart sides when a curved segment returns to the same side.
+Trace common-weight and height-sign refusals through tensor graph
+certification. Check how axis-factor fallback transports the multiplicity
+of a repeated vertical component when using a scalar chord. Follow
+resource refusals across the individual fragment attempts in the general
+planar simple-loop orientation fallback.
 Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry
 behavior and account for temporary large integers.

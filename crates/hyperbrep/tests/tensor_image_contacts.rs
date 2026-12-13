@@ -3,18 +3,22 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Construct an exact rational fixture value with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Take the nonnegative square root of a nonnegative fixture integer.
 fn root(n: i64) -> Real {
     Real::from(n).sqrt().unwrap()
 }
 
+/// Build a Cartesian expectation from exact scalar coordinates, including radicals.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Lift an integer triple into an exact spatial point.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
@@ -46,6 +50,7 @@ fn cylinder_patch() -> Surface {
     .unwrap()
 }
 
+/// Construct the z-axis cylinder x² + y² = 1 in its standard frame.
 fn unit_cylinder() -> Surface {
     Surface::cylinder(
         Point3::origin(),
@@ -57,6 +62,7 @@ fn unit_cylinder() -> Surface {
     .unwrap()
 }
 
+/// Collect one or more curve components, rejecting empty, isolated and mixed outcomes.
 fn sections(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
     match result {
         SurfaceSurfaceIntersection::Curves(curves) => curves,
@@ -65,10 +71,12 @@ fn sections(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve>
     }
 }
 
+/// Compare a retained parameter with an independently specified scalar by exact value.
 fn equal(parameter: &Parameter, expected: Real) -> bool {
     parameter.compare(&Parameter::from_real(expected)).unwrap() == Ordering::Equal
 }
 
+/// Decode and validate a fresh model, then require byte-identical JSON on export.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -79,6 +87,7 @@ fn reload(model: &Model) -> Model {
     cold
 }
 
+/// Build a one-edge model over the entire curve domain with both exact endpoint images.
 fn edge_model(curve: &Curve3) -> Model {
     let mut builder = ModelBuilder::new();
     let start = builder
@@ -116,6 +125,7 @@ fn cylinder_branches() -> [SurfaceIntersectionCurve; 2] {
     [branches.pop().unwrap(), second]
 }
 
+/// Require isolated intersections and replay each reported spatial point at its curve parameter.
 fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     match surface.intersect_curve(curve).unwrap() {
         CurveSurfaceIntersection::Points(points) => {
@@ -133,6 +143,7 @@ fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     }
 }
 
+/// Construct the cutting plane spanned by the two supplied independent directions.
 fn plane(origin: Point3, u: Vector3, v: Vector3) -> Surface {
     Surface::plane(origin, u, v).unwrap()
 }
@@ -343,6 +354,12 @@ fn generated_curves_on_one_tensor_meet_exactly() {
                             point
                                 .point
                                 .coincides_with(&b.curve().point_at(&point.second).unwrap())
+                                .unwrap()
+                        );
+                        assert!(
+                            point
+                                .point
+                                .coincides_with(&a.curve().point_at(&point.first).unwrap())
                                 .unwrap()
                         );
                         found.push(point.point);
