@@ -1,4 +1,13 @@
+//! Pin the six native boards to their KiCad sources and check materialization under
+//! the declared geometry policies. Routine readiness snapshots omit zone pouring.
+
 #![cfg(all(feature = "drc", feature = "interchange"))]
+
+#[path = "../benches/easyduino_full_pipeline/selection.rs"]
+mod selection;
+
+#[path = "../examples/easyduino_native/mod.rs"]
+mod easyduino_native;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -7,46 +16,77 @@ use std::path::{Path, PathBuf};
 
 use hypercircuit::{
     BoardId, CircuitId, DrcReadinessPolicy, HyperDrcHandoff, KiCadImportOmission,
-    KiCadImportOptions, KiCadImportReport, MaterializationOptions, Real, SemanticDocument,
+    KiCadImportOptions, KiCadImportReport, MaterializationOptions, MaterializedCopperIdentity,
+    Real, SemanticDocument,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+/// Upstream identity, license digest and per-board expectations read from the pinned manifest.
 #[derive(Debug, Deserialize)]
 struct EasyduinoManifest {
+    /// URL identifying the upstream hardware repository.
     repository: String,
+    /// Full upstream Git revision selected for all six projects.
     commit: String,
+    /// Expected SPDX identifier of the retained upstream license.
     license: String,
+    /// SHA-256 of the unmodified license file.
     license_sha256: String,
+    /// One inventory record for each pinned board.
     boards: Vec<BoardSpec>,
 }
 
+/// Independent file digests, semantic counts and expected feature-level readiness totals for one board.
 #[derive(Clone, Debug, Deserialize)]
 struct BoardSpec {
+    /// Fixture directory, JSON basename and example suffix for this board.
     slug: String,
+    /// Human-readable upstream board name.
     title: String,
+    /// Original project path inside the pinned upstream revision.
     upstream_path: String,
+    /// SHA-256 of the KiCad board file.
     pcb_sha256: String,
+    /// SHA-256 of the matching KiCad project settings.
     project_sha256: String,
+    /// SHA-256 of the checked-in native JSON bytes.
     native_sha256: String,
+    /// Current import writer digest when its scalar spelling differs from the historical fixture.
+    regenerated_sha256: Option<String>,
+    /// Number of nets retained by the circuit.
     nets: usize,
+    /// Number of circuit instances retained after import.
     instances: usize,
+    /// Number of distinct retained land-pattern definitions.
     land_patterns: usize,
+    /// Total pad definitions summed over land patterns.
     pads: usize,
+    /// Number of component placements on the PCB.
     placements: usize,
+    /// Number of authored route records.
     routes: usize,
+    /// Number of authored via records.
     vias: usize,
+    /// Number of zone definitions retained before the fast fixture clears them.
     zones: usize,
+    /// Number of entries in the physical stackup, including dielectric layers.
     stackup_layers: usize,
+    /// Number of net-class rules in the imported board.
     net_classes: usize,
+    /// Expected default-readiness violation count in the zone-free run.
     fast_drc_findings: usize,
+    /// Expected number of omissions recorded while constructing the feature-level DRC handoff.
     fast_drc_handoff_omissions: usize,
 }
 
+/// Locate tracked Easyduino data relative to this crate, independent of the test working
+/// directory.
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/easyduino")
 }
 
+/// Load the pinned TOML expectations, failing the fixture on missing or malformed data.
 fn manifest() -> EasyduinoManifest {
     toml::from_str(
         &fs::read_to_string(fixture_root().join("manifest.toml"))
@@ -55,6 +95,7 @@ fn manifest() -> EasyduinoManifest {
     .expect("decode Easyduino fixture manifest")
 }
 
+/// Find the required board record by its fixture slug.
 fn spec(slug: &str) -> BoardSpec {
     manifest()
         .boards
@@ -63,6 +104,7 @@ fn spec(slug: &str) -> BoardSpec {
         .unwrap_or_else(|| panic!("Easyduino manifest is missing {slug}"))
 }
 
+/// Hash the file bytes as lowercase hexadecimal for comparison with the external manifest.
 fn sha256(path: &Path) -> String {
     format!(
         "{:x}",
@@ -73,6 +115,7 @@ fn sha256(path: &Path) -> String {
     )
 }
 
+/// Import the pinned board and project with matching circuit and board IDs and 0.035 mm copper.
 fn import(board: &BoardSpec) -> KiCadImportReport {
     let source = fixture_root().join("upstream").join(&board.slug);
     KiCadImportReport::from_project_paths(
@@ -88,6 +131,7 @@ fn import(board: &BoardSpec) -> KiCadImportReport {
     .unwrap_or_else(|error| panic!("import Easyduino {}: {error}", board.slug))
 }
 
+/// Decode and validate the checked-in semantic document for one board.
 fn native(board: &BoardSpec) -> SemanticDocument {
     let path = fixture_root()
         .join("native")
@@ -99,6 +143,8 @@ fn native(board: &BoardSpec) -> SemanticDocument {
     .unwrap_or_else(|error| panic!("decode native Easyduino {}: {error}", board.slug))
 }
 
+/// Check native electrical and physical inventories against the manifest, counting pads by
+/// definition.
 fn assert_counts(board: &BoardSpec, document: &SemanticDocument) {
     let layout = document.pcb.as_ref().expect("Easyduino fixture has a PCB");
     assert_eq!(
@@ -152,6 +198,8 @@ fn assert_counts(board: &BoardSpec, document: &SemanticDocument) {
     );
 }
 
+/// Match both fixture directories, all six example entry points, upstream revision and license
+/// digest.
 #[test]
 fn manifest_pins_the_complete_easyduino_repository_inventory() {
     let manifest = manifest();
@@ -213,6 +261,8 @@ fn manifest_pins_the_complete_easyduino_repository_inventory() {
     }
 }
 
+/// Check file hashes, circuit and layout validity, named copper connectivity, and complete
+/// native document equality.
 #[test]
 fn pinned_kicad_projects_import_to_exact_native_semantic_fixtures() {
     for board in manifest().boards {
@@ -253,6 +303,17 @@ fn pinned_kicad_projects_import_to_exact_native_semantic_fixtures() {
             .unwrap()
             .with_pcb(imported.layout)
             .unwrap();
+        let generated = imported_document.to_json_pretty().unwrap();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(generated.as_bytes())),
+            board
+                .regenerated_sha256
+                .as_ref()
+                .unwrap_or(&board.native_sha256)
+                .as_str(),
+            "{} fresh import serialization",
+            board.slug
+        );
         let native_document = native(&board);
         assert_counts(&board, &native_document);
         assert_eq!(
@@ -263,6 +324,9 @@ fn pinned_kicad_projects_import_to_exact_native_semantic_fixtures() {
     }
 }
 
+/// Clear zones in a working layout and disable aggregate layer images. Compare the source-level
+/// readiness report, coverage and finding identities with the board snapshot. Setting
+/// `UPDATE_HYPERCIRCUIT_EASYDUINO_SNAPSHOTS` writes the snapshot before the final count check.
 fn run_fast_hyperdrc(slug: &str) {
     let board = spec(slug);
     let document = native(&board);
@@ -288,6 +352,31 @@ fn run_fast_hyperdrc(slug: &str) {
     assert!(materialized.copper_layers.is_empty());
     assert!(materialized.process_layers.is_empty());
     assert!(materialized.copper_features.len() >= board.routes + board.vias);
+
+    let mut expected = Vec::new();
+    for route in &layout.routes {
+        expected.push(("route", route.id.as_str(), route.layer.0, Some(&route.net)));
+    }
+    for via in &layout.vias {
+        for layer in via.start_layer.0..=via.end_layer.0 {
+            expected.push(("via", via.id.as_str(), layer, Some(&via.net)));
+        }
+    }
+    let mut observed = Vec::new();
+    for feature in &materialized.copper_features {
+        let (kind, id) = match &feature.identity {
+            MaterializedCopperIdentity::Route(id) => ("route", id.as_str()),
+            MaterializedCopperIdentity::Via(id) => ("via", id.as_str()),
+            MaterializedCopperIdentity::Zone(_) => panic!("{slug} retained a zone in the fast run"),
+            MaterializedCopperIdentity::Pad { .. } | MaterializedCopperIdentity::Artwork { .. } => {
+                continue;
+            }
+        };
+        observed.push((kind, id, feature.layer.0, feature.net.as_ref()));
+    }
+    expected.sort_unstable();
+    observed.sort_unstable();
+    assert_eq!(observed, expected, "{slug} route and via copper ownership");
 
     let handoff = HyperDrcHandoff::from_materialization(&layout, &materialized);
     assert_eq!(
@@ -345,6 +434,8 @@ fn run_fast_hyperdrc(slug: &str) {
     );
 }
 
+/// Materialize the placed Nano with zones and aggregate images under both policies. Check
+/// certainty, copper set equality and process-layer correspondence.
 #[test]
 fn nano_full_fidelity_aggregate_obeys_the_selected_predicate_policy() {
     let board = spec("nano");
@@ -360,6 +451,15 @@ fn nano_full_fidelity_aggregate_obeys_the_selected_predicate_policy() {
             MaterializationOptions::default(),
         )
         .expect("full-fidelity Nano materialization must complete");
+    // The pinned Nano routes occupy F.Cu, both inner layers, and B.Cu.
+    assert_eq!(
+        strict
+            .copper_layers
+            .iter()
+            .map(|layer| layer.layer.0)
+            .collect::<Vec<_>>(),
+        [0, 1, 2, 3],
+    );
     // Regularized aggregation no longer needs the symbolic ordering that once
     // blocked this board, so every strict copper aggregate completes.
     assert!(
@@ -441,8 +541,10 @@ fn nano_full_fidelity_aggregate_obeys_the_selected_predicate_policy() {
     }
 }
 
+/// Register one fast snapshot comparison per board so a failure names the affected fixture.
 macro_rules! easyduino_hyperdrc_test {
     ($name:ident, $slug:literal) => {
+        #[doc = concat!("Compare feature-level DRC coverage and finding identities for Easyduino ", $slug, ".")]
         #[test]
         fn $name() {
             run_fast_hyperdrc($slug);
@@ -456,3 +558,55 @@ easyduino_hyperdrc_test!(esp32_runs_end_to_end_through_hyperdrc, "esp32");
 easyduino_hyperdrc_test!(esp32s3_runs_end_to_end_through_hyperdrc, "esp32s3");
 easyduino_hyperdrc_test!(rp2040_runs_end_to_end_through_hyperdrc, "rp2040");
 easyduino_hyperdrc_test!(stm32f103_runs_end_to_end_through_hyperdrc, "stm32f103");
+
+/// A valid circuit-only document has no physical layout to materialize.
+/// The shared example runner must propagate the missing-PCB diagnostic.
+#[test]
+fn native_example_reports_missing_pcb() {
+    let circuit = hypercircuit::Circuit::new(
+        CircuitId::new("boardless").unwrap(),
+        hypercircuit::TransientPolicy::Static,
+        hypercircuit::AdapterKind::Dc,
+    );
+    let json = SemanticDocument::new(circuit, None)
+        .unwrap()
+        .to_json_pretty()
+        .unwrap();
+    let error = easyduino_native::run("boardless", &json).unwrap_err();
+    assert_eq!(
+        error.downcast_ref(),
+        Some(&hypercircuit::ReleaseError::MissingPcb)
+    );
+}
+
+/// A profile can run the registry, one named check, or explicitly zero checks.
+/// Misspelled selectors and checks on a different stage must fail before work starts.
+#[test]
+fn benchmark_selection_names_the_work_it_will_run() {
+    use hyperdrc::Check;
+    use selection::Stage;
+    assert_eq!(Stage::select(None, None).unwrap(), Stage::Release);
+    for (name, expected) in [
+        ("release", Stage::Release),
+        ("materialize", Stage::Materialize),
+        ("cam", Stage::Cam),
+    ] {
+        assert_eq!(Stage::select(Some(name), None).unwrap(), expected);
+        assert!(Stage::select(Some(name), Some("none")).is_err());
+    }
+    assert_eq!(
+        Stage::select(Some("profile"), None).unwrap(),
+        Stage::Profile(hyperdrc::default_checks())
+    );
+    assert_eq!(
+        Stage::select(Some("profile"), Some("none")).unwrap(),
+        Stage::Profile(&[])
+    );
+    assert_eq!(
+        Stage::select(Some("profile"), Some("copper-overlap")).unwrap(),
+        Stage::Profile(&[Check::CopperOverlap])
+    );
+    assert!(Stage::select(Some("profile"), Some("copper-overlpa")).is_err());
+    assert!(Stage::select(Some("proifle"), None).is_err());
+    assert!(Stage::select(None, Some("none")).is_err());
+}

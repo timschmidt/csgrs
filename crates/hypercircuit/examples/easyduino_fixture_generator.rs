@@ -5,7 +5,7 @@
 //! the KiCad importer at runtime.
 
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use hypercircuit::{
@@ -13,10 +13,27 @@ use hypercircuit::{
     MaterializationOptions, Real, SemanticDocument,
 };
 
+/// Slugs of the six pinned KiCad projects and corresponding native documents.
 const BOARDS: &[&str] = &["nano", "uno", "esp32", "esp32s3", "rp2040", "stm32f103"];
 
+/// Import each PCB and project with 0.035 mm copper thickness, validate the
+/// circuit and layout, then write its native JSON after a feature-level
+/// readiness run. An optional output directory overrides the tracked `native/`
+/// directory. Each completed board replaces the corresponding output file.
+/// The saved layout retains its zones. Findings and omissions
+/// are printed. Import, materialization, serialization and I/O failures stop
+/// the run, leaving any documents already written in place.
 fn main() -> Result<(), Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/easyduino");
+    let mut args = std::env::args_os().skip(1);
+    let output = args
+        .next()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("native"));
+    if args.next().is_some() {
+        return Err("usage: easyduino_fixture_generator [output-directory]".into());
+    }
+    std::fs::create_dir_all(&output)?;
     let copper_thickness = (Real::from(35) / Real::from(1_000))?;
 
     for slug in BOARDS {
@@ -62,8 +79,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let drc = handoff.run_readiness(&DrcReadinessPolicy::default());
         println!("  HyperDRC readiness: {:?}", started.elapsed());
         std::fs::write(
-            root.join("native")
-                .join(format!("{slug}.hypercircuit.json")),
+            output.join(format!("{slug}.hypercircuit.json")),
             document.to_json_pretty()?,
         )?;
         println!(

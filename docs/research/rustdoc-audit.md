@@ -55214,7 +55214,112 @@ items and 3 README harness items. The expanded MNA harness registered all
 Rust sources, 801 still lack an exact ledger path. Configuration coverage
 and the line-by-line audit remain open.
 
+## Easyduino source ownership and manufacturing release replay (2026-12-13)
+
+The six repository examples start from embedded native documents. A valid
+circuit-only document panicked in the shared runner on `cff98ad91`. This
+input now returns the release workflow's typed missing-PCB error. The
+examples report the number of authored zones excluded from the readiness run.
+
+- Reviewed the fixture selection and entry point in
+  `crates/hypercircuit/examples/easyduino_nano.rs`,
+  `crates/hypercircuit/examples/easyduino_uno.rs`,
+  `crates/hypercircuit/examples/easyduino_esp32.rs`,
+  `crates/hypercircuit/examples/easyduino_esp32s3.rs`,
+  `crates/hypercircuit/examples/easyduino_rp2040.rs` and
+  `crates/hypercircuit/examples/easyduino_stm32f103.rs`. Reviewed decoding,
+  materialization and readiness reporting in
+  `crates/hypercircuit/examples/easyduino_native/mod.rs`. The runner takes
+  ownership of the decoded layout, clears zones and disables layer aggregation.
+  Findings and handoff omissions remain visible in the summary.
+- Reviewed the KiCad import, smoke check and native document writer in
+  `crates/hypercircuit/examples/easyduino_fixture_generator.rs` and the
+  fixture manifest, hashes, fresh imports, native counts and six macro-generated
+  readiness comparisons in `crates/hypercircuit/tests/easyduino.rs`.
+  The source-level check compares every route and every via on each layer
+  of its authored span, including their net and multiplicity. The Nano
+  aggregate test independently requires copper layers 0, 1, 2 and 3.
+  The generator accepts a separate output directory. Comparison with the six
+  historical files found exactly 15 scalar spelling changes: four each on
+  Nano, RP2040 and STM32F103, and three on Uno. Replacing only the explicit
+  square root of integer two with the shared `Sqrt2` spelling reproduced
+  every fresh file byte. Both ESP32 files were byte identical. The original
+  file digests remain pinned in `crates/hypercircuit/tests/fixtures/easyduino/manifest.toml`;
+  four additional digests cover the current writer. The import test checks
+  the new bytes separately from semantic document equality.
+- Reviewed stage selection, placement, materialization, profile checks, CAM,
+  assembly and snapshot emission in `crates/hypercircuit/benches/easyduino_full_pipeline.rs`
+  and `crates/hypercircuit/benches/easyduino_full_pipeline/selection.rs`.
+  Previously any unrecognized profile check selected zero checks and an
+  unrecognized stage selected the ordinary release. The benchmark rejects
+  unknown names before processing any board. The recorded profile with the
+  explicit check name `none` still runs without per-check DRC.
+- Reviewed the entire catalog in `crates/hypercircuit/src/release_artifact.rs`.
+  Construction sorted descriptors and rejected duplicate paths, while raw
+  decoding accepted reordered or repeated entries. Decoding now requires
+  strictly increasing paths. Bundle verification also checks the public
+  list after mutation. The catalog digest uses the current descriptor
+  order. Exact file-byte verification is a separate operation. The
+  normalization dependency belongs to the interchange feature in
+  `crates/hypercircuit/Cargo.toml`; its manifest regression is in
+  `crates/hypercircuit/tests/readme.rs`.
+- Reviewed `crates/hypercircuit/src/workflow.rs` through placement, geometry,
+  fabrication and assembly, including all ten blocker counts. Traced the
+  catalog and stage errors through bundle construction and verification in
+  `crates/hypercircuit/src/manufacturing_release.rs`. The standard error
+  chain now exposes the original materialization, fabrication or catalog
+  error. Reviewed `crates/hypercircuit/tests/workflow.rs`, including the
+  stock and custom signature verification fixtures, native design and test
+  intent, hierarchy, material provenance and release archive round trip.
+- Reviewed `crates/hypercircuit/examples/review_bundle.rs` through symbol and
+  board SVG, strict materialization, embedded OBJ resolution, glTF projection
+  and manifest emission. The package has two surface pads and one nonplated
+  mounting drill. Four files are written sequentially to the caller's directory.
+
+The six example binaries reproduced the manifest inventories and all six
+fast readiness totals. The six fresh KiCad imports matched their pinned
+native documents semantically. All ten release workflow tests passed with
+`drc,interchange`, including byte comparison with the stock ZIP, independent
+archive replay and nested typed-error recovery. All three release artifact
+tests and all three README/manifest tests passed. The default-feature
+Cargo check completed without the previous unused dependency warning.
+`cargo tree --depth 1 --edges normal` exposed Unicode normalization on the
+interchange build only in the two configurations compared.
+
+Running the generator with its default path in a scratch copy and with an
+explicit output directory reproduced all six expected writer digests. The
+Nano materialization benchmark completed one board with zero typed
+terminations. Four invalid benchmark invocations exited before board work.
+All 11 Easyduino tests passed across focused invocations. The full Nano
+two-policy test completed in 520.90 seconds at test optimization level 2
+with debug assertions enabled. Both policies produced certified copper on
+all four layers, with an empty exact symmetric difference on each. The
+duplicate unoptimized run was stopped after the optimized run passed.
+The review example wrote both parseable SVGs, a glTF scene and a manifest
+recording two resolved 12-triangle OBJ instances and one empty-layer omission.
+Workspace formatting passed, as did focused Clippy with warnings denied. The unfiltered six-board
+release benchmark remains outside the evidence for this batch.
+
+Private library HTML built with warnings denied for `drc` alone and
+`drc,interchange` together. In the combined library JSON, every named authored
+item emitted from the catalog (46) and release workflow (59) had prose. The
+corresponding 34 and 11 derived trait members lacked directly attached prose.
+
+The private target JSON inventories documented four named authored items per
+board example (including its shared runner), three in the generator, 36 in
+the Easyduino test source, nine in the workflow test source, five in the
+review example and 12 across the
+benchmark and its selector module. These inventories include five undocumented
+derived trait members in the Easyduino harness and four in the benchmark.
+Separate harness expansion registered all 11 Easyduino tests. Of 3,181
+tracked Rust sources, 786 lack an exact ledger path. This file inventory
+does not establish whole-repository semantic or configuration coverage.
+
 ## Next work
+
+Trace remaining manufacturing release evidence conversions and archive error diagnostics.
+Reconcile the unfiltered ordinary Easyduino release snapshot against complete
+release reports separately from the fast snapshots and the selected-board gate.
 
 Trace dense matrix copies, rational row normalization and scalar operations
 between cancellation polls. Dense allocation failure and peak memory still

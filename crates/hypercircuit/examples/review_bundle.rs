@@ -14,10 +14,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Construct a board-space point from exact integer coordinates.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Place a three-by-three surface pad on one copper layer with 0.1 mask expansion and paste reduction.
 fn smd_pad(id: &str, x: i64, layer: TraceLayer) -> LandPatternPad {
     LandPatternPad {
         id: PadId::new(id).expect("constant pad id is valid"),
@@ -35,6 +37,7 @@ fn smd_pad(id: &str, x: i64, layer: TraceLayer) -> LandPatternPad {
     }
 }
 
+/// Combine two named pads, a nonplated mounting drill, a package outline and a transformed embedded OBJ.
 fn review_footprint(left_pin: &str, right_pin: &str, layer: TraceLayer) -> Footprint {
     Footprint::new()
         .pad(smd_pad(left_pin, -2, layer))
@@ -74,6 +77,11 @@ fn review_footprint(left_pin: &str, right_pin: &str, layer: TraceLayer) -> Footp
         })
 }
 
+/// Render a five-volt source and its resistive load to schematic and board SVG,
+/// then export their strict materialization as a glTF review scene. The JSON
+/// manifest records projection encoding, model identities and assembly omissions.
+/// The first argument is the output directory. Sequential writes can leave
+/// earlier files in place if a later write fails.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = env::args_os().nth(1).map(PathBuf::from).ok_or_else(|| {
         io::Error::new(

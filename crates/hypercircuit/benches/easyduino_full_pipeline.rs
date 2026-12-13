@@ -6,6 +6,10 @@
 //!
 //! `cargo bench --bench easyduino_full_pipeline --features "drc interchange"`
 
+#[path = "easyduino_full_pipeline/selection.rs"]
+mod selection;
+
+use selection::Stage;
 use std::time::Instant;
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -14,6 +18,7 @@ use hypercircuit::{
 };
 use hyperdrc::PcbRegionExt;
 
+/// Names and embedded native layouts of the six pinned boards in snapshot order.
 const BOARDS: &[(&str, &str)] = &[
     (
         "nano",
@@ -41,14 +46,32 @@ const BOARDS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Read an optional selector and reject values that cannot name a UTF-8 fixture or check.
+fn setting(name: &str) -> Option<String> {
+    std::env::var_os(name).map(|value| {
+        value
+            .into_string()
+            .unwrap_or_else(|_| panic!("{name} must be UTF-8"))
+    })
+}
+
+/// Measure the selected stage for each matching board. The ordinary unfiltered
+/// release run compares its evidence to the tracked snapshot, or rewrites it
+/// when explicitly requested. A completed report can contain release blockers.
 fn main() {
     let suite_started = Instant::now();
-    let requested_board = std::env::var("EASYDUINO_BOARD").ok();
-    let requested_check = std::env::var("EASYDUINO_CHECK").ok();
-    let materialize_only =
-        std::env::var("EASYDUINO_STAGE").is_ok_and(|stage| stage == "materialize");
-    let profile_stages = std::env::var("EASYDUINO_STAGE").is_ok_and(|stage| stage == "profile");
-    let profile_cam = std::env::var("EASYDUINO_STAGE").is_ok_and(|stage| stage == "cam");
+    let requested_board = setting("EASYDUINO_BOARD");
+    if let Some(board) = &requested_board {
+        assert!(
+            BOARDS.iter().any(|(slug, _)| slug == board),
+            "unknown EASYDUINO_BOARD {board:?}"
+        );
+    }
+    let stage_selection = Stage::select(
+        setting("EASYDUINO_STAGE").as_deref(),
+        setting("EASYDUINO_CHECK").as_deref(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
     let mut completed = 0;
     let mut blocked = 0;
     let mut snapshots = Vec::new();
@@ -61,7 +84,7 @@ fn main() {
             .unwrap_or_else(|error| panic!("decode Easyduino {slug}: {error}"));
         println!("easyduino-full-pipeline/{slug}: starting");
         let started = Instant::now();
-        if profile_stages || profile_cam {
+        if matches!(stage_selection, Stage::Profile(_) | Stage::Cam) {
             let options = ReleaseOptions::default();
             let mut layout = document
                 .pcb
@@ -87,7 +110,7 @@ fn main() {
                 "easyduino-full-pipeline/{slug}: materialization {:?}",
                 stage.elapsed()
             );
-            if profile_stages {
+            if let Stage::Profile(checks) = stage_selection {
                 let stage = Instant::now();
                 let handoff = HyperDrcHandoff::from_materialization_with_context(
                     &layout,
@@ -152,11 +175,7 @@ fn main() {
                     );
                 }
                 let mut drc_findings = 0;
-                for check in hyperdrc::default_checks().iter().filter(|check| {
-                    requested_check
-                        .as_deref()
-                        .is_none_or(|requested| requested == check.slug())
-                }) {
+                for check in checks {
                     println!(
                         "easyduino-full-pipeline/{slug}: HyperDRC {} starting",
                         check.slug()
@@ -205,7 +224,7 @@ fn main() {
             completed += 1;
             continue;
         }
-        if materialize_only {
+        if stage_selection == Stage::Materialize {
             let mut layout = document
                 .pcb
                 .clone()
@@ -303,15 +322,11 @@ fn main() {
         "easyduino-full-pipeline/all: {:?}; {completed} completed; {blocked} typed terminations",
         suite_started.elapsed()
     );
-    assert!(
-        completed > 0,
-        "no Easyduino board matched the benchmark filter"
-    );
     assert_eq!(
         blocked, 0,
         "Easyduino full-fidelity pipeline retained blockers"
     );
-    if requested_board.is_none() && !materialize_only && !profile_stages && !profile_cam {
+    if requested_board.is_none() && stage_selection == Stage::Release {
         let mut bytes = serde_json::to_vec_pretty(&snapshots).unwrap();
         bytes.push(b'\n');
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

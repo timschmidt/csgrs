@@ -15,12 +15,18 @@ native net-class policy. Every unsupported or assumed import fact remains in the
 runtime `KiCadImportReport`; the integration tests require exact semantic parity
 between a fresh import and each native document.
 
-Regenerate native fixtures and run the practical materialization/HyperDRC smoke
-path with:
+To regenerate native documents in a separate directory and run the
+materialization and HyperDRC smoke checks, pass an output directory:
 
 ```text
-cargo run --example easyduino_fixture_generator --features "drc interchange"
+cargo run -p hypercircuit --example easyduino_fixture_generator --features "drc interchange" -- /tmp/easyduino-generated
 ```
+
+Omitting the directory writes to the tracked `native/` fixtures. The manifest
+pins those original bytes with `native_sha256`. Where the current writer emits
+the shared `Sqrt2` constant for a historical square-root-of-two expression,
+`regenerated_sha256` pins the fresh output separately. The integration test
+checks both byte digests and compares the decoded board with the fresh import.
 
 The routine tests omit authored zones only while materializing. KiCad's cached
 filled polygons are derived output, while the editable zone boundary/policy is
@@ -32,8 +38,16 @@ boards become visible without discarding evidence for boards that still reach
 an exact blocker:
 
 ```text
-cargo bench --bench easyduino_full_pipeline --features "drc interchange"
+cargo bench -p hypercircuit --bench easyduino_full_pipeline --features "drc interchange"
 ```
+
+Set `EASYDUINO_BOARD` to a manifest slug to run a single board.
+`EASYDUINO_STAGE` defaults to `release`. Use `materialize` to inspect layer
+aggregates, `profile` to time individual stages and DRC checks, or `cam` to
+time the fabrication, CAM and assembly path after materialization. In
+`profile`, leave `EASYDUINO_CHECK` unset for the default registry, give one
+registered check slug, or use `none` to measure the other stages without DRC.
+Invalid selections fail before board processing.
 
 An unfiltered full-pipeline run compares ordinary `release_report` coverage,
 finding counts, typed blockers, and independent round-trip dispositions against
@@ -42,7 +56,7 @@ release-policy or geometry change:
 
 ```text
 UPDATE_HYPERCIRCUIT_EASYDUINO_RELEASE_SNAPSHOT=1 \
-  cargo bench --bench easyduino_full_pipeline --features "drc interchange"
+  cargo bench -p hypercircuit --bench easyduino_full_pipeline --features "drc interchange"
 ```
 
 `manifest.toml` is the completeness ledger. It pins source and native hashes
@@ -53,5 +67,5 @@ each board. Regenerate those snapshots intentionally with:
 
 ```text
 UPDATE_HYPERCIRCUIT_EASYDUINO_SNAPSHOTS=1 \
-  cargo test --features "drc interchange" --test easyduino
+  cargo test -p hypercircuit --features "drc interchange" --test easyduino
 ```

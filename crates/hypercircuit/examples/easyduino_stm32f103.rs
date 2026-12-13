@@ -2,6 +2,7 @@
 
 mod easyduino_native;
 
+/// Run the feature-level readiness checks on the embedded STM32F103 layout.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     easyduino_native::run(
         "stm32f103",

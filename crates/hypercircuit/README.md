@@ -485,13 +485,15 @@ Representative runnable examples include:
   `lceda_pro_export`, and `tscircuit_router_handoff`;
 - the license-clean EasyDuino fixture generators and release pipelines.
 
-Cargo reports a missing required feature when an example needs an optional
-layer. For example:
+Run these commands from the repository checkout. The Easyduino examples
+embed the tracked native boards, omit zones and aggregate layer images during
+materialization, and print readiness findings and handoff omissions. The
+full-pipeline benchmark retains zones and aggregate images.
 
 ```sh
-cargo run --features layout --example advanced_routing
-cargo run --features interchange --example semantic_edit -- --help
-cargo run --features drc,interchange --example easyduino_nano
+cargo run -p hypercircuit --features layout --example advanced_routing
+cargo run -p hypercircuit --features interchange --example semantic_edit -- --help
+cargo run -p hypercircuit --features drc,interchange --example easyduino_nano
 ```
 
 ## References
