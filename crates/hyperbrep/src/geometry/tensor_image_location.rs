@@ -2,6 +2,11 @@
 use super::*;
 
 impl TensorCurve3 {
+    /// Intersect complete source preimages of xy, xz and yz projections. An
+    /// isolated parameter still has to reproduce the spatial point on the
+    /// retained interval. Continuous components need projections covering all
+    /// three axes and retain their source germs through the inverse affine map.
+    /// An unsupported projection can yield to a later one. Other errors propagate.
     pub(super) fn mapped_parameters_of(
         &self,
         curve: &Curve3,
@@ -88,11 +93,14 @@ impl TensorCurve3 {
 }
 
 #[cfg(test)]
+/// Whole-curve identity under simultaneous patch reflection and parameter reversal.
 mod tests {
     use super::*;
+    /// Construct a half-integer control or parameter without rounding.
     fn half(n: i32) -> Real {
         (Real::from(n) / Real::from(2)).unwrap()
     }
+    /// Lift the UV segment from (0,1/4) to (1,3/4) on S(u,v)=(u,v,uv).
     fn actual() -> TensorCurve3 {
         let points = (0..2)
             .map(|v| {
@@ -114,6 +122,9 @@ mod tests {
             source_offset: Real::zero(),
         }
     }
+    /// Reverse the control columns and reflect the source's U coordinate.
+    /// Reverse its traversal with the matching affine map. The optional z
+    /// perturbation changes an interior control without moving either curve end.
     fn reflected(actual: &TensorCurve3, changed_interior: bool) -> TensorCurve3 {
         let SurfaceGeometry::RationalBezier(patch) = &actual.surface.data.geometry else {
             unreachable!()
@@ -150,6 +161,8 @@ mod tests {
             source_offset: 1.into(),
         }
     }
+    /// Both comparison directions admit the reflected chart. Removing the
+    /// compensating reversal breaks the spatial parameter law.
     #[test]
     fn reflected_tensor_charts_prove_the_whole_function_and_parameter_law() {
         let actual = actual();
@@ -163,6 +176,8 @@ mod tests {
         };
         assert!(!actual.parameterization_equals(&wrong).unwrap());
     }
+    /// Independent evaluations agree at both ends of the perturbed curve and
+    /// disagree at one half, which rules out identity of the parameterizations.
     #[test]
     fn reflected_tensor_endpoint_matches_do_not_certify_changed_interiors() {
         let actual = actual();

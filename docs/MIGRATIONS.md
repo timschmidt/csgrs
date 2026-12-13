@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperbrep tensor contacts and represented root recovery (2026-12-13)
+
+A tensor-image overlap with a native cone now includes only the portion on
+the cone's nonnegative axial side. A curve crossing the apex can return
+one or more closed ranges. An isolated apex visit can return a boundary
+contact, and a curve wholly on the opposite nappe returns an empty
+intersection. A discontinuous spline knot can require one-sided parameter
+ownership that a closed overlap cannot express. In that case clipping can
+return `UnsupportedIntersection`.
+
+Exhaustive matches on `GeometryError` need an arm for
+`WorkBudget(BudgetExceeded)`. Represented root recovery for tensor
+coordinates, plane sections and conic contacts propagates an enclosing
+work refusal or cancellation with its original receipt. Callers can
+inspect its kind, limit, usage and denied request via the variant or
+`Error::source()`. Retry the original geometry in a fresh scope.
+
+Quartic candidate generation now admits a zero root of Ferrari's auxiliary
+cubic when it gives a real quadratic factorization. As with other radical
+proposals, the consuming operation must still certify that the candidate
+equals the selected coordinate.
+
 ## Hyperbrep tensor edge domains and elimination errors (2026-12-13)
 
 When constructing a rational Bézier tensor image or validating a rational

@@ -7,6 +7,9 @@ use hypercurve::{
 };
 use hyperreal::RealSign;
 
+/// Intersect a positive-weight unit span with a plane using its homogeneous
+/// signed-height numerator. Linear and quadratic numerators use the native
+/// solver. Higher degrees retain selected roots from planar point incidence.
 pub(super) fn intersect_rational_bezier_plane(
     curve: &Curve3,
     bezier: &RationalBezier3,
@@ -78,6 +81,9 @@ pub(super) fn intersect_rational_bezier_plane(
     assemble(curve, points, Vec::new())
 }
 
+/// Intersect each active rational span and return visits in the original knot
+/// chart. Preserve each represented span point and evaluate selected contacts
+/// on the NURBS. An identically zero span contributes its full interval.
 pub(super) fn intersect_nurbs_plane(
     curve: &Curve3,
     nurbs: &NurbsCurve3,
@@ -121,6 +127,10 @@ pub(super) fn intersect_nurbs_plane(
     assemble(curve, points, overlaps)
 }
 
+/// Intersect the bounded UV source with the pulled-back plane line, or decide
+/// the constant pullback after checking source bounds. Transport selected
+/// parameters into the retained spatial chart and validate overlap ends. A
+/// blocked incidence or derivative prevents publication of a partial result.
 pub(super) fn intersect_planar_image_plane(
     curve: &Curve3,
     image: &PlanarCurve3,
@@ -297,6 +307,8 @@ pub(super) fn intersect_planar_image_plane(
     assemble(curve, points, overlaps)
 }
 
+/// Decide equality with zero under the strict scalar predicates. An unresolved
+/// comparison propagates to the geometric caller.
 pub(super) fn is_zero(value: &Real) -> GeometryResult<bool> {
     Ok(decided_order(compare_reals(
         value,
@@ -305,6 +317,8 @@ pub(super) fn is_zero(value: &Real) -> GeometryResult<bool> {
     ))? == Ordering::Equal)
 }
 
+/// Classify a certified zero first derivative as repeated and either nonzero
+/// sign as simple. Higher multiplicity is not distinguished here.
 pub(super) fn classify_derivative(sign: RealSign) -> CurveSurfaceContactKind {
     if sign == RealSign::Zero {
         CurveSurfaceContactKind::Repeated
@@ -314,7 +328,10 @@ pub(super) fn classify_derivative(sign: RealSign) -> CurveSurfaceContactKind {
 }
 
 /// Normalize in the original source chart. Distinct visits to one spatial
-/// point remain distinct parameters. Coincident ranges own their endpoints.
+/// point remain distinct parameters. Inputs must already be clipped to the
+/// curve domain. Merge touching closed ranges, remove covered points and
+/// prefer repeated contact at a duplicate isolated parameter. One range
+/// covering the entire curve becomes `Contained`.
 pub(super) fn assemble(
     curve: &Curve3,
     points: Vec<CurveSurfacePoint>,
@@ -390,10 +407,13 @@ pub(super) fn assemble(
     ))
 }
 
+/// Exact separation and common-root fixtures for the two transverse axis projections.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A zero of either projection can lie off the axis. Compare against a cubic
+    /// whose two projections share the same selected interior zero.
     #[test]
     fn axis_clearance_requires_two_independent_planes() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();

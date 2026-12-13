@@ -8,14 +8,17 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Construct a rational expectation with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Construct a spatial expectation from exact coordinates, including radicals.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Construct an integer-coordinate endpoint or surface center.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
@@ -33,6 +36,7 @@ fn torus(major: i64, minor: i64) -> Surface {
     .unwrap()
 }
 
+/// Build a sphere of the specified positive radius at the origin.
 fn sphere(radius: i64) -> Surface {
     Surface::sphere(
         Point3::origin(),
@@ -44,6 +48,7 @@ fn sphere(radius: i64) -> Surface {
     .unwrap()
 }
 
+/// Build a circular cylinder of the specified positive radius about the z axis.
 fn cylinder(radius: i64) -> Surface {
     Surface::cylinder(
         Point3::origin(),
@@ -63,10 +68,12 @@ fn cone(apex: Point3, axis: Vector3) -> Surface {
     Surface::cone(apex, x, y, axis, (Real::pi() / Real::from(4)).unwrap()).unwrap()
 }
 
+/// Join two distinct finite endpoints in the unit parameter chart.
 fn line(start: Point3, end: Point3) -> Curve3 {
     Curve3::line(start, end).unwrap()
 }
 
+/// Require isolated contacts and verify each reported point at its parameter on the curve.
 fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     match surface.intersect_curve(curve).unwrap() {
         CurveSurfaceIntersection::Points(points) => {
@@ -84,6 +91,7 @@ fn contacts(surface: &Surface, curve: &Curve3) -> Vec<CurveSurfacePoint> {
     }
 }
 
+/// Require exactly the given contacts in parameter order with the specified contact kinds.
 fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfaceContactKind)]) {
     assert_eq!(points.len(), expected.len());
     for (point, (parameter, kind)) in points.iter().zip(expected) {
@@ -98,6 +106,7 @@ fn assert_parameters(points: &[CurveSurfacePoint], expected: &[(Real, CurveSurfa
     }
 }
 
+/// Require that a selected parameter lies strictly between independently supplied bounds.
 fn assert_between(parameter: &Parameter, low: Real, high: Real) {
     assert_eq!(
         parameter.compare(&Parameter::from_real(low)).unwrap(),
@@ -109,6 +118,7 @@ fn assert_between(parameter: &Parameter, low: Real, high: Real) {
     );
 }
 
+/// Validate a new model from native JSON and compare its serialization with the original.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -119,6 +129,7 @@ fn reload(model: &Model) -> Model {
     cold
 }
 
+/// Stage the curve as one edge over its complete domain with evaluated endpoint vertices.
 fn edge_model(curve: &Curve3) -> Model {
     let mut builder = ModelBuilder::new();
     let start = builder
@@ -186,6 +197,7 @@ fn tangent_line_reports_repeated_torus_contacts() {
     assert!(points[1].point.coincides_with(&pi(3, 0, 1).into()).unwrap());
 }
 
+/// Check finite segments above the torus, along its axis and inside its hole.
 #[test]
 fn lines_missing_the_torus_are_complete_empty_results() {
     for curve in [
@@ -311,6 +323,7 @@ fn arc(height: i64) -> Curve3 {
     .unwrap()
 }
 
+/// Check the same exact circle arc on four surfaces and after an axial translation.
 #[test]
 fn rational_circle_arcs_are_contained_in_every_carrier_through_their_circle() {
     let tube = Surface::torus(
@@ -439,6 +452,7 @@ fn bump() -> Curve3 {
     .unwrap()
 }
 
+/// Verify both radical contact parameters and split the original then reloaded edge at them.
 #[test]
 fn cubic_cylinder_contacts_are_selected_roots_that_split_and_replay() {
     let curve = bump();
@@ -502,8 +516,8 @@ fn cubic_cylinder_contacts_are_selected_roots_that_split_and_replay() {
     }
 }
 
-/// Two quadratic spans on the x axis: knots [2,2,2,3,4,4,4] and controls at
-/// x = -2, -1, 1, 2 give x = 2u - 6 on [2, 3] and x = 2u - 6 on [3, 4].
+/// Two quadratic spans on the x axis: knots `[2,2,2,3,4,4,4]` and controls at
+/// x = -2, -1, 1, 2 give x = 2u - 6 on `[2, 3]` and x = 2u - 6 on `[3, 4]`.
 #[test]
 fn nurbs_contacts_use_original_knot_parameters_across_spans() {
     let curve = Curve3::nurbs(
@@ -524,6 +538,7 @@ fn nurbs_contacts_use_original_knot_parameters_across_spans() {
     assert_parameters(&points, &[(2.into(), Simple), (4.into(), Simple)]);
 }
 
+/// The rational circle remains on the sphere when stored in a clamped `[0,5]` spline chart.
 #[test]
 fn single_span_nurbs_arc_on_a_sphere_is_contained() {
     let curve = Curve3::nurbs(
@@ -543,6 +558,7 @@ fn single_span_nurbs_arc_on_a_sphere_is_contained() {
     ));
 }
 
+/// A zero-work torus query reports exhaustion and a fresh query recovers four contacts.
 #[test]
 fn zero_budget_exhausts_and_a_later_retry_succeeds() {
     let curve = line(pi(-5, 1, 0), pi(5, 1, 0));

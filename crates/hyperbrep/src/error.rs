@@ -19,6 +19,11 @@ pub enum NonConicalGeneratorReason {
 /// Failure while constructing or evaluating exact geometry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GeometryError {
+    /// An enclosing exact operation stopped before a geometric proof could complete.
+    WorkBudget(
+        /// The original work limit or cancellation receipt, including the denied request.
+        crate::BudgetExceeded,
+    ),
     /// A complete polynomial-curve graph could not be reconstructed.
     PolynomialTopology(
         /// The solver status for the failed decomposition, including its domain or resource limit.
@@ -178,11 +183,14 @@ impl GeometryError {
             .map(Self::PlanarClassificationUnresolved)
     }
 
-    /// Whether a scalar, solver or planar construction reported exhausted work or
-    /// unavailable storage. A caller trying alternate proofs must preserve that stop.
+    /// Whether a scalar, solver or planar construction reported cancellation,
+    /// exhausted work or unavailable storage. Alternate proofs must preserve that stop.
     pub(crate) fn is_resource_failure(&self) -> bool {
         match self {
-            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            GeometryError::WorkBudget(_)
+            | GeometryError::Numeric(
+                hyperreal::Problem::Exhausted | hyperreal::Problem::Cancelled,
+            )
             | GeometryError::PolynomialResultant(
                 hypersolve::CurveIntersectionResultantStatus::BudgetExhausted,
             )
@@ -235,6 +243,7 @@ impl fmt::Display for GeometryError {
     /// Describe the failed operation, including the stored reason or predicate stage where available.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::WorkBudget(receipt) => receipt.fmt(formatter),
             Self::PolynomialTopology(status) => {
                 write!(
                     formatter,
@@ -355,9 +364,10 @@ impl fmt::Display for GeometryError {
 }
 
 impl std::error::Error for GeometryError {
-    /// Expose the original scalar or Hypercurve error for downcasting and source-chain traversal.
+    /// Expose the original work receipt, scalar or Hypercurve error for source-chain traversal.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::WorkBudget(receipt) => Some(receipt),
             Self::Numeric(problem) => Some(problem),
             Self::PlanarCurve(error) => Some(error),
             Self::PlanarCurveConstruction(error) => Some(error),

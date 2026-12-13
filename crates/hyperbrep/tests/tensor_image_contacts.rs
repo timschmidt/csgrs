@@ -26,7 +26,7 @@ fn pi(x: i64, y: i64, z: i64) -> Point3 {
 /// The arc of `y^2 + z^2 = 2` from (7/5, 1/5) to (1/5, 7/5): the endpoint
 /// directions have cosine 7/25, so the half-angle cosine and middle weight
 /// are 4/5, and the tangents meet at (5/4, 5/4). The arc is swept along
-/// x in [-2, 2]. Control rows follow the arc (parameter v) and columns follow
+/// x in `[-2, 2]`. Control rows follow the arc (parameter v) and columns follow
 /// x = 4u - 2 (parameter u).
 fn cylinder_patch() -> Surface {
     let arc = [
@@ -393,7 +393,7 @@ fn generated_curves_on_one_tensor_meet_exactly() {
     ));
 }
 
-/// The bilinear saddle patch z = xy over [-1, 1]^2 (x = 2v - 1, y = 2u - 1)
+/// The bilinear saddle patch z = xy over `[-1, 1]²` (x = 2v - 1, y = 2u - 1)
 /// meets z = 0 along (2u - 1)(2v - 1) = 0: lines in both UV directions. The
 /// generated curve u = t, v = t/2 is x = t - 1, y = 2t - 1, z = (t - 1)(2t - 1),
 /// so it crosses z = 0 at t = 1/2, (-1/2, 0, 0), and ends on it at (0, 1, 0).
@@ -435,4 +435,124 @@ fn tensor_image_meets_a_plane_through_crossing_axis_components() {
                 && contact.point.coincides_with(&point.clone().into()).unwrap()
         }));
     }
+}
+
+/// Lift the horizontal UV midline to (h(t),0,h(t)) with the given Bernstein
+/// coefficients. The other rulings either vary y or collapse onto the generator.
+fn cone_generator_image(heights: &[i64], collapsed_patch: bool) -> Curve3 {
+    let ys = if collapsed_patch { [0, 0] } else { [-1, 1] };
+    let patch = Surface::rational_bezier(
+        ys.map(|y| heights.iter().map(|&h| pi(h, y, h)).collect())
+            .to_vec(),
+        vec![vec![Real::one(); heights.len()]; 2],
+    )
+    .unwrap();
+    let source = hypercurve::LineSeg2::try_new(
+        hypercurve::Point2::new(0.into(), q(1, 2)),
+        hypercurve::Point2::new(1.into(), q(1, 2)),
+    )
+    .unwrap();
+    Curve3::tensor_image(patch, source.into()).unwrap()
+}
+
+/// The double cone contains every generator here. The native cone contains
+/// exactly those parameters with h(t) ≥ 0, including isolated apex visits.
+#[test]
+fn tensor_generator_contacts_respect_the_native_cone_nappe() {
+    let cone = Surface::cone(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        (Real::pi() / Real::from(4)).unwrap(),
+    )
+    .unwrap();
+    for collapsed in [false, true] {
+        let solve = |heights: &[i64]| {
+            cone.intersect_curve(&cone_generator_image(heights, collapsed))
+                .unwrap()
+        };
+        assert!(matches!(solve(&[-2, -1]), CurveSurfaceIntersection::None));
+        assert!(matches!(
+            solve(&[1, 2]),
+            CurveSurfaceIntersection::Contained
+        ));
+        let CurveSurfaceIntersection::Points(apex) = solve(&[-1, 0]) else {
+            panic!("one apex visit")
+        };
+        assert_eq!(apex.len(), 1);
+        assert_eq!(apex[0].kind, CurveSurfaceContactKind::Boundary);
+        assert!(equal(&apex[0].parameter, Real::one()));
+        assert!(
+            apex[0]
+                .point
+                .coincides_with(&Point3::origin().into())
+                .unwrap()
+        );
+        for (heights, start, end) in [
+            ([-1, 1], q(1, 2), Real::one()),
+            ([1, -1], Real::zero(), q(1, 2)),
+        ] {
+            let CurveSurfaceIntersection::Overlap(range) = solve(&heights) else {
+                panic!("one retained half")
+            };
+            assert!(equal(range.start(), start));
+            assert!(equal(range.end(), end));
+            let retained = cone_generator_image(&heights, collapsed)
+                .restrict_source(range)
+                .unwrap()
+                .reversed()
+                .unwrap();
+            assert!(matches!(
+                cone.intersect_curve(&retained).unwrap(),
+                CurveSurfaceIntersection::Contained
+            ));
+        }
+        // h=1-8t+8t², whose two selected zeroes bound an excluded interior.
+        let CurveSurfaceIntersection::Components(parts) = solve(&[1, -3, 1]) else {
+            panic!("two disjoint ranges")
+        };
+        assert!(parts.points().is_empty());
+        let [left, right] = parts.overlaps() else {
+            panic!("two closed overlaps")
+        };
+        let delta = (root(2) / Real::from(4)).unwrap();
+        assert!(equal(left.start(), Real::zero()));
+        assert!(equal(left.end(), q(1, 2) - &delta));
+        assert!(equal(right.start(), q(1, 2) + delta));
+        assert!(equal(right.end(), Real::one()));
+    }
+}
+
+/// A full-multiplicity knot jumps from the lower to the upper generator
+/// without visiting the apex. One closed interval cannot select a knot germ.
+#[test]
+fn cone_overlap_preserves_a_discontinuous_knot_blocker() {
+    let generator = cone_generator_image(&[-1, 1], true);
+    let source = hypercurve::NurbsCurve2::try_new(
+        1,
+        [q(0, 1), q(1, 4), q(3, 4), q(1, 1)]
+            .map(|u| hypercurve::Point2::new(u, q(1, 2)))
+            .to_vec(),
+        vec![Real::one(); 4],
+        vec![0.into(), 0.into(), q(1, 2), q(1, 2), 1.into(), 1.into()],
+    )
+    .unwrap();
+    let curve = Curve3::tensor_image(
+        generator.tensor_geometry().unwrap().surface.clone(),
+        source.into(),
+    )
+    .unwrap();
+    let cone = Surface::cone(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        (Real::pi() / Real::from(4)).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        cone.intersect_curve(&curve),
+        Err(GeometryError::UnsupportedIntersection)
+    ));
 }

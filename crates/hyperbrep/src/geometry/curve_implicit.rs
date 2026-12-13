@@ -5,7 +5,9 @@
 //! a positive-weight rational Bézier span gives one univariate numerator whose
 //! Bernstein coefficients are exact. Its complete root set on the span, found by
 //! Hypercurve's existing root authority, is the complete contact set: positive
-//! weights keep the denominator nonzero, so no root is introduced or lost.
+//! weights keep the denominator nonzero. A cone also requires nonnegative axial
+//! height. A coincident span whose axial controls have both signs can return
+//! an unsupported-intersection error.
 
 use super::curve_plane::{assemble, classify_derivative, is_zero};
 use super::*;
@@ -14,15 +16,31 @@ use hypercurve::{Axis2, CurvePointLocations2};
 /// Native analytic carriers with a complete exact implicit equation.
 #[derive(Clone, Copy)]
 pub(super) enum ImplicitCarrier<'a> {
-    Sphere(&'a SphereSurface),
-    Cylinder(&'a CylinderSurface),
+    /// Sphere of fixed radius about its center.
+    Sphere(
+        /// Native center, radius and frame used to form the sphere residual.
+        &'a SphereSurface,
+    ),
+    /// Infinite circular cylinder about the frame axis.
+    Cylinder(
+        /// Native axis, origin and radius of the cylinder.
+        &'a CylinderSurface,
+    ),
     /// The equation describes both nappes; only `axis·(p-apex) >= 0` belongs
     /// to the native single-nappe cone.
-    Cone(&'a ConeSurface),
-    Torus(&'a TorusSurface),
+    Cone(
+        /// Apex, directed axis and semi-angle needed to select the native nappe.
+        &'a ConeSurface,
+    ),
+    /// Ring torus with its quartic radial equation.
+    Torus(
+        /// Native axis, center and both radii of the torus.
+        &'a TorusSurface,
+    ),
 }
 
 impl<'a> ImplicitCarrier<'a> {
+    /// Borrow the analytic definition when this module owns its implicit equation.
     pub(super) fn from_surface(surface: &'a SurfaceGeometry) -> Option<Self> {
         match surface {
             SurfaceGeometry::Sphere(surface) => Some(Self::Sphere(surface)),
@@ -37,6 +55,7 @@ impl<'a> ImplicitCarrier<'a> {
         }
     }
 
+    /// Origin for homogeneous displacements, including the cone apex.
     pub(super) fn origin(self) -> &'a Point3 {
         match self {
             Self::Sphere(surface) => &surface.center,
@@ -46,6 +65,7 @@ impl<'a> ImplicitCarrier<'a> {
         }
     }
 
+    /// The native frame’s unit z axis for signed axial and squared radial projections.
     pub(super) fn axis(self) -> &'a Vector3 {
         match self {
             Self::Sphere(surface) => &surface.frame.z,
@@ -57,9 +77,10 @@ impl<'a> ImplicitCarrier<'a> {
 
     /// Bernstein coefficients of `W^k F(X/W)` for the homogeneous span.
     ///
-    /// With displacement `D = X - W o`, `|D|^2`, axial `a = axis·D` and
-    /// `W^2` all have degree `2n`; each equation below is homogeneous, so no
-    /// degree elevation is needed and every coefficient is an exact product sum.
+    /// For a span of degree `n`, the displacement `D = X - W o` and its
+    /// axial projection have Bernstein degree `n`. The terms `|D|²`, the
+    /// squared axial projection and `W²` share degree `2n`. The ring torus
+    /// combines products at degree `4n`.
     fn numerator(
         self,
         displacement: &[Vec<Real>; 3],
@@ -119,7 +140,8 @@ impl<'a> ImplicitCarrier<'a> {
 /// Intersects one positive-weight rational Bézier span on `[0, 1]`.
 ///
 /// `parameter` maps each local root to the consumed curve's parameter.
-/// Returned overlaps are local closed ranges in the same mapped chart.
+/// Isolated contacts are appended in the mapped chart. The caller maps a
+/// contained span to its full closed parameter range.
 fn intersect_span(
     curve: &Curve3,
     controls: &[HomogeneousPoint3],
@@ -182,8 +204,11 @@ fn intersect_span(
     Ok(SpanContact::Isolated)
 }
 
+/// Whether the caller must add the entire mapped span after collecting its points.
 enum SpanContact {
+    /// All contacts, possibly none, have been appended to the point list.
     Isolated,
+    /// Every local parameter belongs to the native surface.
     Contained,
 }
 
@@ -237,11 +262,19 @@ fn contained_span(
     Ok(SpanContact::Isolated)
 }
 
-/// Complete roots on `[0, 1]` of a nonzero Bernstein polynomial and the sign
-/// of its first derivative at each root.
+/// Isolate the roots of a nonzero Bernstein polynomial on `[0,1]` and give
+/// the sign of its first derivative at each. A nonzero constant has an empty
+/// root set. A whole interval of zeros cannot be a finite list of contacts.
 pub(super) fn roots(
     coefficients: Vec<Real>,
 ) -> GeometryResult<Vec<(Parameter, hyperreal::RealSign)>> {
+    if let [constant] = coefficients.as_slice() {
+        return if is_zero(constant)? {
+            Err(GeometryError::UnsupportedIntersection)
+        } else {
+            Ok(Vec::new())
+        };
+    }
     let count = coefficients.len();
     // Hypercurve owns complete root isolation for arbitrary-degree Bézier
     // coordinates. The second coordinate is identically zero, so locating the
@@ -255,9 +288,8 @@ pub(super) fn roots(
     )?);
     let mut roots = Vec::new();
     match projected.point_locations(&CurvePoint2::new(Real::zero(), Real::zero()).into())? {
-        CurvePointLocations2::Components(_) => return Err(GeometryError::UnsupportedIntersection),
-        CurvePointLocations2::EntireCurve => {
-            unreachable!("a nonzero Bernstein coefficient excludes an identically zero polynomial")
+        CurvePointLocations2::Components(_) | CurvePointLocations2::EntireCurve => {
+            return Err(GeometryError::UnsupportedIntersection);
         }
         CurvePointLocations2::Locations(locations) => {
             for location in locations {
@@ -273,6 +305,7 @@ pub(super) fn roots(
     Ok(roots)
 }
 
+/// Project each homogeneous displacement control onto the native unit axis.
 fn axial_coefficients(axis: &Vector3, displacement: &[Vec<Real>; 3]) -> Vec<Real> {
     (0..displacement[0].len())
         .map(|i| {
@@ -283,6 +316,7 @@ fn axial_coefficients(axis: &Vector3, displacement: &[Vec<Real>; 3]) -> Vec<Real
         .collect()
 }
 
+/// Add a nonempty collection of equal-degree Bernstein polynomials coefficientwise.
 fn sum(terms: &[Vec<Real>]) -> Vec<Real> {
     (0..terms[0].len())
         .map(|i| {
@@ -293,11 +327,13 @@ fn sum(terms: &[Vec<Real>]) -> Vec<Real> {
         .collect()
 }
 
+/// Subtract two coefficient arrays in the same Bernstein degree and parameter chart.
 fn difference(first: &[Real], second: &[Real]) -> Vec<Real> {
     debug_assert_eq!(first.len(), second.len());
     first.iter().zip(second).map(|(a, b)| a - b).collect()
 }
 
+/// Multiply every Bernstein coefficient by a common exact scalar.
 fn scaled(values: &[Real], factor: &Real) -> Vec<Real> {
     values.iter().map(|value| value * factor).collect()
 }
@@ -333,6 +369,7 @@ pub(super) fn intersect_rational_curve_implicit(
     }
 }
 
+/// Solve the native unit span and assemble isolated points or whole-curve containment.
 fn intersect_single_span(
     curve: &Curve3,
     controls: &[HomogeneousPoint3],
@@ -347,6 +384,8 @@ fn intersect_single_span(
     assemble(curve, points, overlaps)
 }
 
+/// Solve each active Bézier span and map its local contacts to the authored knot
+/// interval. Assemble adjacent overlaps and joint contacts on the original curve.
 fn intersect_nurbs(
     curve: &Curve3,
     nurbs: &NurbsCurve3,
@@ -374,4 +413,25 @@ fn intersect_nurbs(
         }
     }
     assemble(curve, points, overlaps)
+}
+
+#[cfg(test)]
+/// Constant Bernstein residuals at the finite-root interface used by spatial contact queries.
+mod tests {
+    use super::*;
+
+    /// A nonzero constant has no roots in the unit interval. A zero residual
+    /// has a continuum of roots at every degree and cannot give a finite list.
+    #[test]
+    fn constant_residuals_distinguish_no_roots_from_a_whole_interval() {
+        for coefficient in [Real::one(), -Real::one()] {
+            assert!(roots(vec![coefficient]).unwrap().is_empty());
+        }
+        for count in [1, 2, 4] {
+            assert!(matches!(
+                roots(vec![Real::zero(); count]),
+                Err(GeometryError::UnsupportedIntersection)
+            ));
+        }
+    }
 }

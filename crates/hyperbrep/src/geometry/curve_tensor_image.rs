@@ -42,6 +42,7 @@ pub(super) fn intersect_tensor_image(
     Some(intersect(curve, image, &equation, cone))
 }
 
+/// Intersect the UV source with the complete pullback zero set and transport its contacts to the spatial chart.
 fn intersect(
     curve: &Curve3,
     image: &TensorCurve3,
@@ -62,30 +63,10 @@ fn intersect(
     }
     let domain = curve.domain();
     if zero {
-        // The whole tensor lies on the carrier's equation. Only a cone needs a
-        // nappe decision; certify both endpoints and the whole image instead
-        // of guessing a subrange.
-        if let Some(cone) = cone {
-            let SurfaceGeometry::RationalBezier(patch) = &image.surface.data.geometry else {
-                unreachable!("tensor images retain rational Bézier tensors");
-            };
-            for row in patch.homogeneous_controls() {
-                for point in row {
-                    let axial = &cone.frame.z[0] * (&point.x - &cone.apex.x * &point.w)
-                        + &cone.frame.z[1] * (&point.y - &cone.apex.y * &point.w)
-                        + &cone.frame.z[2] * (&point.z - &cone.apex.z * &point.w);
-                    if decided_order(compare_reals(
-                        &axial,
-                        &Real::zero(),
-                        crate::STRICT_PREDICATES,
-                    ))? == Ordering::Less
-                    {
-                        return Err(GeometryError::UnsupportedIntersection);
-                    }
-                }
-            }
+        if cone.is_none() {
+            return Ok(CurveSurfaceIntersection::Contained);
         }
-        return Ok(CurveSurfaceIntersection::Contained);
+        return finish_contacts(curve, image, cone, Vec::new(), vec![domain.clone()]);
     }
     let set = implicit_tensor::unit_square_zeros(equation)?;
     let inverse = (Real::one() / &image.source_scale).map_err(GeometryError::Numeric)?;
@@ -195,7 +176,128 @@ fn intersect(
             }
         }
     }
-    assemble(curve, points, overlaps)
+    finish_contacts(curve, image, cone, points, overlaps)
+}
+
+/// Select the native cone nappe on each closed double-cone overlap. The
+/// signed axial height on a continuous generator can change sign only at the
+/// apex. Split at the complete apex preimage before choosing a sign in each
+/// open interval. Keep isolated apex visits as clipping boundaries.
+fn finish_contacts(
+    curve: &Curve3,
+    image: &TensorCurve3,
+    cone: Option<&ConeSurface>,
+    mut points: Vec<CurveSurfacePoint>,
+    overlaps: Vec<ParameterRange>,
+) -> GeometryResult<CurveSurfaceIntersection> {
+    let Some(cone) = cone.filter(|_| !overlaps.is_empty()) else {
+        return assemble(curve, points, overlaps);
+    };
+    let SurfaceGeometry::RationalBezier(patch) = &image.surface.data.geometry else {
+        unreachable!("tensor images retain rational Bézier tensors");
+    };
+    let signs = implicit_tensor::cone_height_signs(cone, patch)?;
+    if !signs[0] {
+        return assemble(curve, points, overlaps);
+    }
+    if signs == [true, false, false] {
+        return assemble(curve, points, Vec::new());
+    }
+    let apex = GeometricPoint3::from(cone.apex.clone());
+    let mut events = Vec::new();
+    match curve.parameters_of(&apex)? {
+        CurveParameterLocation::EntireDomain => return assemble(curve, points, overlaps),
+        CurveParameterLocation::None => {}
+        CurveParameterLocation::Parameters(visits) => events = visits,
+        CurveParameterLocation::Components(parts) => {
+            for part in parts {
+                if part.endpoint_inclusion() != [true, true] {
+                    return Err(GeometryError::UnsupportedIntersection);
+                }
+                match part.parameters()? {
+                    CurveParameterSet2::Single(p) => events.push(p.into()),
+                    CurveParameterSet2::Range(r) => {
+                        events.push(r.start().clone().into());
+                        events.push(r.end().clone().into());
+                    }
+                }
+            }
+        }
+    }
+    if !signs[2] && events.is_empty() {
+        return assemble(curve, points, Vec::new());
+    }
+    // Discontinuous knots need one-sided ownership. A closed spatial range
+    // alone cannot encode which germ to retain there.
+    let source = image
+        .source
+        .source_restriction()
+        .map_or(&image.source, |(original, _, _)| original);
+    if matches!(
+        source.family(),
+        CurveFamily2::Nurbs | CurveFamily2::PolynomialBSpline
+    ) {
+        let inverse = (Real::one() / &image.source_scale).map_err(GeometryError::Numeric)?;
+        let offset = -&image.source_offset * &inverse;
+        for pair in source.native_bezier_fragments()?.windows(2) {
+            let previous = pair[0].curve();
+            let next = pair[1].curve();
+            let (left, right) = (previous.end(), next.start());
+            if left == right {
+                continue;
+            }
+            let knot = Parameter::from_real(pair[0].parameter_range().1.clone())
+                .affine_image(&inverse, &offset)?;
+            for range in &overlaps {
+                if range.contains(&knot)?
+                    && !hypercurve::CurvePoint2::from(left.clone())
+                        .coincides_with(&right.clone().into())?
+                {
+                    return Err(GeometryError::UnsupportedIntersection);
+                }
+            }
+        }
+    }
+    let axial_origin = cone.frame.z.dot(&Vector3::from(cone.apex.clone()));
+    let mut retained = Vec::new();
+    for range in overlaps {
+        let mut cuts = vec![range.start().clone(), range.end().clone()];
+        for p in &events {
+            if !range.contains(p)? {
+                continue;
+            }
+            points.push(CurveSurfacePoint {
+                point: apex.clone(),
+                parameter: p.clone(),
+                kind: CurveSurfaceContactKind::Boundary,
+            });
+            for i in 0..cuts.len() {
+                match p.compare(&cuts[i])? {
+                    Ordering::Less => {
+                        cuts.insert(i, p.clone());
+                        break;
+                    }
+                    Ordering::Equal => break,
+                    Ordering::Greater => {}
+                }
+            }
+        }
+        for ends in cuts.windows(2) {
+            let interval = hypercurve::CurveParameterRange2::try_new(
+                ends[0].curve_parameter(),
+                ends[1].curve_parameter(),
+            )?;
+            let sample = interval.interior_scalar()?;
+            if curve
+                .point_at(&sample.into())?
+                .compare_linear_form(&cone.frame.z, &axial_origin)?
+                != Ordering::Less
+            {
+                retained.push(ParameterRange::new(ends[0].clone(), ends[1].clone())?);
+            }
+        }
+    }
+    assemble(curve, points, retained)
 }
 
 /// Exact contact kind at a point `P` where Hypercurve supplies no crossing

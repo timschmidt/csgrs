@@ -58,23 +58,7 @@ pub(super) fn intersect_with(
         // closed upper side of the apex plane meets only the native nappe of
         // the double-cone equation, and a hull strictly below it misses the
         // nappe entirely. Other patches need a nappe selection.
-        let mut signs = [false; 3];
-        for row in patch.homogeneous_controls() {
-            for point in row {
-                let axial = &cone.frame.z[0] * (&point.x - &cone.apex.x * &point.w)
-                    + &cone.frame.z[1] * (&point.y - &cone.apex.y * &point.w)
-                    + &cone.frame.z[2] * (&point.z - &cone.apex.z * &point.w);
-                signs[match decided_order(compare_reals(
-                    &axial,
-                    &Real::zero(),
-                    crate::STRICT_PREDICATES,
-                ))? {
-                    Ordering::Less => 0,
-                    Ordering::Equal => 1,
-                    Ordering::Greater => 2,
-                }] = true;
-            }
-        }
+        let signs = cone_height_signs(cone, patch)?;
         if signs == [true, false, false] {
             return Ok(SurfaceSurfaceIntersection::None);
         }
@@ -111,6 +95,33 @@ pub(super) fn intersect_with(
         certify_injective_tensor([&x, &y, &z], &weight)?;
     }
     tensor_image_sections(tensor, &set, tensor_operand)
+}
+
+/// Signs of the homogeneous axial control heights relative to the cone apex,
+/// in negative, zero and positive order. Positive patch weights make a
+/// one-sided hull sufficient to classify an entire image.
+pub(super) fn cone_height_signs(
+    cone: &ConeSurface,
+    patch: &RationalBezierSurface,
+) -> GeometryResult<[bool; 3]> {
+    let mut signs = [false; 3];
+    for row in patch.homogeneous_controls() {
+        for point in row {
+            let axial = &cone.frame.z[0] * (&point.x - &cone.apex.x * &point.w)
+                + &cone.frame.z[1] * (&point.y - &cone.apex.y * &point.w)
+                + &cone.frame.z[2] * (&point.z - &cone.apex.z * &point.w);
+            signs[match decided_order(compare_reals(
+                &axial,
+                &Real::zero(),
+                crate::STRICT_PREDICATES,
+            ))? {
+                Ordering::Less => 0,
+                Ordering::Equal => 1,
+                Ordering::Greater => 2,
+            }] = true;
+        }
+    }
+    Ok(signs)
 }
 
 /// Publishes a complete unit-square zero set of an injective tensor as

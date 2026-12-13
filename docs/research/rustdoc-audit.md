@@ -57730,13 +57730,100 @@ test harnesses register nine and four tests respectively. The ledger now
 mentions 2,690 of 3,205 tracked Rust paths by exact path, leaving 515 without
 a reference. This inventory includes partial and historical reviews.
 
+## Represented roots and selected tensor inverse queries (13 December 2026)
+
+On `0f6a116bc`, the represented-root search returned no proposals for
+`x⁴−2x²+4x−2`. In a separate witness it published both roots of `x²−2`
+after an enclosing solver scope had already refused an algebraic promotion.
+These are P5, P6, P17 and P19 obligations across scalar proposals, exact
+contact selection and replay.
+
+- In `crates/hyperbrep/src/geometry/tensor_image.rs`, zero is now eligible
+  as a root of Ferrari's auxiliary cubic. For the quartic above it yields
+  the factors `x²+√2 x−√2` and `x²−√2 x+√2`. The test checks both real
+  candidates and independently isolates and compares the positive root on
+  the unit interval. An undecided comparison can still leave a radical
+  proposal uncertified. The search retains its existing bounds on rational
+  divisors and higher-degree factors.
+- The candidate search polls the shared solver before starting and before
+  returning its list. A denied promotion and a cancelled token both retain
+  their original receipt through `GeometryError::source()`. A new scope
+  recovers both roots of `x²−2`. Optional radical formulas may decline on
+  an undecided scalar predicate. Numeric failures outside that fallback
+  propagate. The budget checks do not meter each trial divisor.
+- Reviewed `crates/hyperbrep/src/geometry/tensor_image_location.rs` and
+  `crates/hyperbrep/tests/tensor_image_selected_locations.rs`. Finite
+  projected visits are tested against all three spatial coordinates.
+  Continuous preimages also retain the source span and chart. The quintic
+  fixture uses the unique unit-interval zero of `32t⁵−2t−1` to construct
+  an independent query on a parabola. The model is cut, split at that
+  selected inverse and reloaded in another process for a second split.
+  Other cases exercise multiple visits, a collapsed projection, a nonunit
+  spline chart and a whole-domain inverse.
+- Reviewed `crates/hyperbrep/src/geometry/curve_implicit.rs` and
+  `crates/hyperbrep/tests/implicit_contacts.rs`. Positive weights allow
+  root isolation on the homogeneous residual. Cone contacts additionally
+  require a nonnegative axial coordinate. The finite-root helper now admits
+  a nonzero degree-zero residual as an empty list and gives a typed failure
+  for an identically zero polynomial. The ordinary intersection path handles
+  whole spans before requesting finite roots. The fixtures check tangency,
+  both cone nappes, original knot parameters, torus contacts and two
+  successive splits at independently specified cylinder contacts.
+
+- Reviewed `crates/hyperbrep/src/geometry/curve_tensor_image.rs` and
+  `crates/hyperbrep/tests/tensor_image_contacts.rs`. The zero set of the
+  pulled-back double-cone equation determines candidate UV components.
+  The previous code checked axial sign only for isolated contacts. Even
+  a segment strictly on the opposite nappe returned `Contained`.
+  The corrected operation checks the axial control hull, splits mixed
+  continuous overlaps at the complete preimage of the apex and classifies
+  the sign between cuts. This uses the certified interior parameter in
+  `crates/hypercurve/src/bezier_split.rs`. The existing contact assembler
+  preserves isolated apex visits and merges touching positive intervals.
+  A discontinuous spline knot can require a one-sided germ and returns
+  a typed blocker. The regression exercises both a regular patch and a
+  collapsed patch, including the two roots of `1−8t+8t²`. A second query
+  consumes a clipped generator after exact source restriction and reversal.
+
+- Reviewed `crates/hyperbrep/src/geometry/curve_plane.rs`, including the
+  common contact assembler. Native plane contacts retain homogeneous
+  numerator roots and lift spline-span parameters to the knot chart.
+  Planar-image overlaps are clipped to the retained domain and their
+  spatial endpoints are checked against the plane. The assembler expects
+  its caller to have done that clipping. It merges touching closed ranges
+  and distinguishes repeated visits to a spatial point by parameter.
+
+All 404 HyperBREP library tests and 104 tests across nine native
+integration targets passed, including fresh-process replay. On 32-bit WASI,
+the 11 represented-root tests, the constant-residual regression, five selected
+inverse tests and all 22 implicit and tensor-image contact tests passed. The
+fresh-process check uses the native runner. Four downstream I/O tests and five
+HyperBREP doctests also passed during this batch.
+
+Private Rustdoc built for both libraries with warnings denied. Among the
+89 named items emitted from the five reviewed geometry modules, 84 have
+attached prose. The remaining five are derived trait methods. Private HTML
+and JSON for the three integration fixtures cover 43 emitted named items,
+all documented. Their expanded harnesses register 12 implicit contact,
+six selected inverse and ten tensor-image contact tests. Workspace formatting,
+warning-denied Clippy for the affected libraries and HyperBREP tests, and
+all 19 audit-script tests passed. The ledger mentions 2,696 of 3,205
+tracked Rust paths by exact path. The remaining 509 lack a reference.
+Those counts include historical and partial reviews.
+
 ## Next work
 
 Follow sweep-angle and arc reconstruction failures through the graph integrator.
 Check nontranslation ruled graphs on a proper spatial trim when evaluating
 the complete authored source would leave the patch. Trace diagnostic
-precedence across tensor parameter recovery and numeric refusals in bounded
-radical candidate generation. Trace denied polynomial identity proofs through
+precedence when a tensor pullback has both an overlap and incomplete span
+pairs. Check whether two complete projections covering all three axes suffice
+to certify a whole-domain inverse after the third projection declines.
+Compare tensor overlap endpoints on a proper spatial trim with the plane
+consumer’s clipping and one-sided knot validation. Check apex preimages
+spanning whole spline intervals and contact
+multiplicity when a pullback has a repeated support factor.
+Trace denied polynomial identity proofs through
 the section-image fallback.
 Check how axis-factor fallback transports the multiplicity
 of a repeated vertical component when using a scalar chord. Follow

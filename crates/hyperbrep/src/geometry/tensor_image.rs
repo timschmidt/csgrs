@@ -614,12 +614,19 @@ impl TensorCurve3 {
 /// certified zero roots and bounded rational candidates, then try radical
 /// formulas through degree four or recursively split rational quadratic factors.
 /// An empty list can reflect the factor search bounds or an undecided sign.
-/// Callers certify each proposal against the selected parameter.
+/// Callers certify each proposal against the selected parameter. A refused
+/// work request or cancellation stops publication even after partial deflation.
 pub(super) fn exact_root_candidates(mut polynomial: Vec<Real>) -> GeometryResult<Vec<Real>> {
     use hypersolve::curve_resultant::divide_univariate_polynomial_exact;
     use hypersolve::exact_factor::exact_rational_polynomial_root;
+    let check_work = || match hypersolve::work_budget::exhaustion() {
+        Some(receipt) => Err(GeometryError::WorkBudget(receipt)),
+        None => Ok(()),
+    };
+    check_work()?;
     let mut candidates = Vec::new();
-    // The bounded rational search skips zero roots: deflate factors of x.
+    // Deflate x only after proving the constant zero. An undecided order
+    // leaves the original coefficient for the other candidate methods.
     while polynomial.len() > 1
         && decided_order(compare_reals(
             &polynomial[0],
@@ -633,15 +640,19 @@ pub(super) fn exact_root_candidates(mut polynomial: Vec<Real>) -> GeometryResult
         }
         polynomial.remove(0);
     }
-    while let Some(root) = exact_rational_polynomial_root(&polynomial) {
+    loop {
+        let Some(root) = exact_rational_polynomial_root(&polynomial) else {
+            candidates.extend(radical_root_candidates(polynomial)?);
+            break;
+        };
         candidates.push(root.clone());
         let Some(quotient) = divide_univariate_polynomial_exact(&polynomial, &[-root, Real::one()])
         else {
-            return Ok(candidates);
+            break;
         };
         polynomial = quotient;
     }
-    candidates.extend(radical_root_candidates(polynomial));
+    check_work()?;
     Ok(candidates)
 }
 
@@ -649,24 +660,28 @@ pub(super) fn exact_root_candidates(mut polynomial: Vec<Real>) -> GeometryResult
 /// degree four, and above that after splitting off rational quadratic
 /// factors found by a bounded Kronecker search and confirmed by exact
 /// division. A family whose exact sign decisions are undecided proposes
-/// nothing.
-fn radical_root_candidates(polynomial: Vec<Real>) -> Vec<Real> {
+/// nothing. Domain errors and interrupted scalar operations propagate.
+fn radical_root_candidates(polynomial: Vec<Real>) -> GeometryResult<Vec<Real>> {
+    let proposals = |result: GeometryResult<Vec<Real>>| match result {
+        Err(error) if error.allows_alternative_proof() => Ok(Vec::new()),
+        other => other,
+    };
     let degree = polynomial
         .iter()
         .rposition(|value| !value.definitely_zero())
         .unwrap_or(0);
     if degree <= 4 {
-        let mut candidates = low_degree_roots(polynomial.clone()).unwrap_or_default();
-        candidates.extend(cubic_roots(polynomial.clone()).unwrap_or_default());
-        candidates.extend(quartic_roots(polynomial).unwrap_or_default());
-        return candidates;
+        let mut candidates = proposals(low_degree_roots(polynomial.clone()))?;
+        candidates.extend(proposals(cubic_roots(polynomial.clone()))?);
+        candidates.extend(proposals(quartic_roots(polynomial))?);
+        return Ok(candidates);
     }
     let Some((quadratic, quotient)) = rational_quadratic_factor(&polynomial[..=degree]) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let mut candidates = low_degree_roots(quadratic).unwrap_or_default();
-    candidates.extend(radical_root_candidates(quotient));
-    candidates
+    let mut candidates = proposals(low_degree_roots(quadratic))?;
+    candidates.extend(radical_root_candidates(quotient)?);
+    Ok(candidates)
 }
 
 /// A rational quadratic factor `g` of `polynomial` and the exact quotient.
@@ -848,7 +863,7 @@ fn cubic_roots(mut polynomial: Vec<Real>) -> GeometryResult<Vec<Real>> {
 
 /// Exact radical roots of a quartic (ascending powers, after dropping exactly
 /// zero leading coefficients), when they exist in a form `Real` represents.
-/// The rational shift `x = y - c3/4` gives the monic depressed quartic
+/// The shift `x = y - c3/4` gives the monic depressed quartic
 /// `y^4 + p y^2 + q y + r`. With `q = 0` its roots are `±sqrt(z)` for the
 /// nonnegative roots `z` of `z^2 + p z + r`. Otherwise a rational root `m` of
 /// Ferrari's resolvent `8m^3 - 4p m^2 - 8r m + 4pr - q^2` with
@@ -916,14 +931,22 @@ fn quartic_roots(mut polynomial: Vec<Real>) -> GeometryResult<Vec<Real>> {
     } else {
         // (y^2 + m)^2 - [(2m - p) y^2 - q y + (m^2 - r)]: the bracket is the
         // square (s y - q/(2s))^2 exactly when q^2 = 4(2m - p)(m^2 - r).
-        let resolvent = vec![
+        let mut resolvent = vec![
             Real::from(4) * p * r - q * q,
             -(Real::from(8) * r),
             -(Real::from(4) * p),
             Real::from(8),
         ];
-        let mut resolvent = resolvent;
-        while let Some(m) = exact_rational_polynomial_root(&resolvent) {
+        // The bounded divisor search requires a nonzero constant coefficient.
+        // A zero constant already proves m=0 and can yield a positive 2m-p.
+        while resolvent.len() > 1 {
+            let m = if resolvent[0].definitely_zero() {
+                Real::zero()
+            } else if let Some(m) = exact_rational_polynomial_root(&resolvent) {
+                m
+            } else {
+                break;
+            };
             let square = Real::from(2) * &m - p;
             if sign(&square)? == Ordering::Greater {
                 let s = square.sqrt().map_err(GeometryError::Numeric)?;
@@ -1165,6 +1188,63 @@ impl TensorCurve3 {
 mod quartic_tests {
     use super::*;
 
+    /// The roots of x²−2 are available without a work limit. A refused
+    /// promotion or cancelled token must reach the caller with its original receipt.
+    #[test]
+    fn root_candidates_preserve_a_denied_work_receipt() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkKind, consume, with_cancellable_budget,
+        };
+        use std::error::Error;
+        let polynomial = vec![(-2).into(), Real::zero(), Real::one()];
+        let mut observed = None;
+        let outcome = crate::OperationContext::strict(crate::WorkBudget::ZERO).evaluate(|| {
+            consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            observed = Some(exact_root_candidates(polynomial.clone()));
+        });
+        let denied = outcome.result.unwrap_err();
+        let error = observed.unwrap().unwrap_err();
+        assert!(error.is_resource_failure());
+        assert_eq!(error.source().and_then(|e| e.downcast_ref()), Some(&denied));
+        let token = CancellationToken::new();
+        let mut stopped = None;
+        let cancelled = with_cancellable_budget(crate::WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            stopped = Some(exact_root_candidates(polynomial.clone()));
+        });
+        let receipt = cancelled.result.unwrap_err();
+        assert_eq!(receipt.kind(), WorkKind::Cancellation);
+        assert_eq!(stopped.unwrap(), Err(GeometryError::WorkBudget(receipt)));
+        let roots = exact_root_candidates(polynomial).unwrap();
+        let expected = Real::from(2).sqrt().unwrap();
+        assert_eq!(roots, [-expected.clone(), expected]);
+    }
+
+    /// The depressed quartic x⁴−2x²+4x−2 has no rational root. Ferrari's
+    /// resolvent has m=0, which splits the quartic over Q(√2). Only the
+    /// factor x²+√2 x−√2 has real roots.
+    #[test]
+    fn zero_resolvent_root_recovers_both_real_quartic_candidates() {
+        let candidates = exact_root_candidates([-2, 4, -2, 0, 1].map(Real::from).to_vec()).unwrap();
+        let s = Real::from(2).sqrt().unwrap();
+        let discriminant = (Real::from(2) + Real::from(4) * &s).sqrt().unwrap();
+        assert_eq!(candidates.len(), 2);
+        for sign in [-1, 1] {
+            let expected = ((-&s + Real::from(sign) * &discriminant) / Real::from(2)).unwrap();
+            assert!(candidates.iter().any(|x| {
+                compare_reals(x, &expected, crate::STRICT_PREDICATES).value()
+                    == Some(Ordering::Equal)
+            }));
+        }
+        // Bernstein coefficients on [0,1] isolate the positive root in the
+        // independent planar solver used for conic contact certification.
+        assert_candidates_cover(
+            [-2, 4, -2, 0, 1].map(Real::from).to_vec(),
+            vec![(-2).into(), (-1).into(), q(-1, 3), 0.into(), 1.into()],
+            1,
+        );
+    }
+
     /// Eliminating y from y²-x and 2y gives a nonconstant multiple of x.
     /// A refused elimination must survive inside the enclosing budget receipt.
     #[test]
@@ -1354,6 +1434,7 @@ mod quartic_tests {
     fn exhausted_candidate_comparison_must_stop_before_a_later_candidate() {
         for error in [
             GeometryError::Numeric(hyperreal::Problem::Exhausted),
+            GeometryError::Numeric(hyperreal::Problem::Cancelled),
             GeometryError::PolynomialTopology(
                 hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted,
             ),

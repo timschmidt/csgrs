@@ -841,6 +841,25 @@ impl CurveParameterRange2 {
         })
     }
 
+    /// Choose a represented scalar strictly between the retained endpoints
+    /// in either orientation under strict predicates. Disjoint certified
+    /// enclosures suffice. Otherwise use the endpoints' shared parameter
+    /// authority or return its typed blocker.
+    pub fn interior_scalar(&self) -> crate::ExactCurveResult<Real> {
+        let result = self
+            .strict_interior_scalar(&CurveContext::STRICT)
+            .map_err(|cause| {
+                crate::ExactCurveError::invalid_unattributed(
+                    crate::CurveOperation2::Evaluation,
+                    cause,
+                )
+            })?;
+        crate::ExactCurveError::decided(
+            crate::CurveOperation2::Evaluation,
+            crate::policy::classification_after_work(result),
+        )
+    }
+
     /// Constructs one represented scalar strictly inside this oriented range.
     pub(crate) fn strict_interior_scalar(
         &self,

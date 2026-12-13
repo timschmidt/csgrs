@@ -1,10 +1,16 @@
-//! Retained tensor images consume independent selected queries and survive edits.
+//! Inverse queries on retained tensor images. A selected quintic parameter
+//! supplies an independent spatial point through a native curve. Check every
+//! returned visit through restrictions, reversal, transforms and model replay.
 use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, NurbsCurve2, Point2 as Uv};
 use std::cmp::Ordering;
+
+/// Construct an exact rational fixture coordinate with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+
+/// Encode 32t⁵−2t−1 as the x coordinate of a unit-weight Bézier curve on `[0,1]`.
 fn selector() -> Curve3 {
     Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
@@ -14,6 +20,8 @@ fn selector() -> Curve3 {
     )
     .unwrap()
 }
+
+/// Locate the unique zero of the selector in (1/2,1) and retain its nonscalar parameter.
 fn alpha() -> Parameter {
     let CurveParameterLocation::Parameters(mut roots) =
         selector().parameters_of(Point3::origin()).unwrap()
@@ -25,6 +33,8 @@ fn alpha() -> Parameter {
     assert!(root.try_real().is_none());
     root
 }
+
+/// Parameterize the plane section x=0, z=y² with y=2t−1 independently of the surface.
 fn native_parabola() -> Curve3 {
     Curve3::rational_bezier(
         vec![
@@ -36,6 +46,8 @@ fn native_parabola() -> Curve3 {
     )
     .unwrap()
 }
+
+/// Build the quadratic tensor patch z=x²+y² over the square `[−1,1]²`.
 fn paraboloid() -> Surface {
     Surface::rational_bezier(
         (0..3)
@@ -53,6 +65,8 @@ fn paraboloid() -> Surface {
     )
     .unwrap()
 }
+
+/// Intersect the patch with the yz plane and require one complete curve.
 fn section(patch: &Surface) -> SurfaceIntersectionCurve {
     let plane = Surface::plane(Point3::origin(), Vector3::y(), Vector3::z()).unwrap();
     match patch.intersect_surface(&plane).unwrap() {
@@ -60,6 +74,9 @@ fn section(patch: &Surface) -> SurfaceIntersectionCurve {
         other => panic!("one complete section: {other:?}"),
     }
 }
+
+/// Collect isolated inverse visits in strictly increasing order, checking the spatial
+/// image at each. A component of positive parameter length fails this finite fixture.
 fn params(curve: &Curve3, point: &GeometricPoint3) -> Vec<Parameter> {
     match curve.parameters_of(point).unwrap() {
         CurveParameterLocation::None => Vec::new(),
@@ -77,6 +94,8 @@ fn params(curve: &Curve3, point: &GeometricPoint3) -> Vec<Parameter> {
         }
     }
 }
+
+/// Decode a new model, validate its native relations and require deterministic JSON.
 #[track_caller]
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
@@ -87,9 +106,14 @@ fn reload(model: &Model) -> Model {
     assert_eq!(cold.to_json().unwrap(), json);
     cold
 }
+
+/// Apply an x shear, y reflection, z dilation and translation to the model and query.
 fn transform() -> Matrix4 {
     Matrix4::from_row_major([1, 2, 0, 3, 0, -1, 0, 4, 0, 0, 2, 5, 0, 0, 0, 1].map(Real::from))
 }
+
+/// Locate the native parabola point at the selected root on the tensor section.
+/// Reversal and restriction change its parameter or exclude it. An affine image retains one visit.
 #[test]
 fn generated_tensor_section_consumes_independent_selected_query() {
     let section = section(&paraboloid());
@@ -138,6 +162,8 @@ fn generated_tensor_section_consumes_independent_selected_query() {
         1
     );
 }
+
+/// Assemble the four directed tensor iso edges and their UV segments into a single-face shell.
 fn paraboloid_face() -> (Model, Surface) {
     let patch = paraboloid();
     let mut builder = ModelBuilder::new();
@@ -216,6 +242,9 @@ fn paraboloid_face() -> (Model, Surface) {
     builder.shell(&[face]).unwrap();
     (builder.finish().unwrap(), patch)
 }
+
+/// Recover the selected end of a shared edge, split it again and reload both the
+/// edit and an affine transform. The transformed query has one visit on the retained support.
 fn continue_replayed_model(model: &Model) {
     let a = alpha();
     let query = native_parabola().point_at(&a).unwrap();
@@ -260,8 +289,12 @@ fn continue_replayed_model(model: &Model) {
         1
     );
 }
+
+/// Cut the patch with its yz section, then split the shared edge at the inverse
+/// parameter. Repeat the dependent edits after reload in a fresh native process.
 #[test]
 fn tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again() {
+    /// Archive path supplied to the fresh child that continues the selected split.
     const INPUT: &str = "HYPERBREP_TENSOR_INVERSE_REPLAY";
     if let Some(path) = std::env::var_os(INPUT) {
         let json = std::fs::read_to_string(path).unwrap();
@@ -320,6 +353,10 @@ fn tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again() {
         String::from_utf8_lossy(&child.stderr)
     );
 }
+
+/// Offset just z on a cubic query to rule out a spurious projected contact. On
+/// the folded quadratic, both a line and a nonunit-knot spline must return
+/// the two visits (1±α)/2 and the single seam visit for the origin.
 #[test]
 fn native_tensor_sources_keep_all_visits_spline_charts_and_third_coordinate_checks() {
     let a = alpha();
@@ -427,6 +464,9 @@ fn native_tensor_sources_keep_all_visits_spline_charts_and_third_coordinate_chec
         assert_eq!(seam[0].compare(&q(1, 2).into()).unwrap(), Ordering::Equal);
     }
 }
+
+/// Separate a line whose xy projection collapses from a spatially constant
+/// tensor image. Check whole-domain and disjoint outcomes on the latter.
 #[test]
 fn constant_projection_does_not_hide_axial_preimages_or_whole_collapse() {
     let a = alpha();
@@ -481,6 +521,9 @@ fn constant_projection_does_not_hide_axial_preimages_or_whole_collapse() {
     ));
     assert!(params(&constant, &Point3::new(q(1, 2), 0.into(), 1.into()).into()).is_empty());
 }
+
+/// Require a positive work request at the zero limit. Retry with the original
+/// curve and selected query and recover exactly the quintic parameter.
 #[test]
 fn tensor_inverse_resource_refusal_preserves_a_larger_retry() {
     let curve = section(&paraboloid());
@@ -504,6 +547,8 @@ fn tensor_inverse_resource_refusal_preserves_a_larger_retry() {
     assert_eq!(found[0].compare(&a).unwrap(), Ordering::Equal);
 }
 
+/// The six spline spans traverse the three spatial axes out and back. Check
+/// the four visits to the origin and the two surviving visits on the middle trim.
 #[test]
 fn mixed_projection_components_recover_all_finite_spatial_visits() {
     // S(u,v)=(u(u-v),v(v-u),uv); the two UV axes and diagonal map
