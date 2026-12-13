@@ -136,14 +136,17 @@ RoHS/REACH evidence is not treated as timeless.
 - `PartAspect::new`, `Terminal::new`, and `Interface::new` describe named
   electrical, mechanical, fluidic, optical, assembly, and material surfaces.
 - `VoltageEnvelope::new` and `VoltageRange::new` validate exact voltage ranges;
-  `overlaps` preserves uncertain endpoint ordering.
+  `overlaps` rechecks the current public bounds. A proved reversal yields
+  `None`. A proved gap yields `Some(false)` even if a comparison is unresolved.
 - `ElectronicPart`, `ElectronicPackage`, `Pinout`, `PinMap`, `DiePort`,
   `DieNet`, `PowerDomain`, `SupplyRail`, `GroundReference`, ratings, and power
   intent retain electronic structure.
 - `PartGraph::safe_connection` returns `PartsResult<PartQueryResult<ConnectionDecision>>`.
   Missing graph entries are lookup errors. Power-to-ground returns `Unsafe`.
   Two power terminals require certified overlap for `Safe`, and missing bounds
-  or unresolved overlap yield `Unknown`. The result includes the polarity evidence.
+  or unresolved overlap yield `Unknown`. Comparing a pair that contains a
+  proved reversal returns `PartsError::InvalidVoltageEnvelope`. The result of
+  a successful lookup and classification includes the polarity evidence.
 - `CompatibilityRelation`, `Relationship`, and their kind/class enums retain
   authored compatibility separately from calculated electrical safety.
 

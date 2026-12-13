@@ -563,8 +563,8 @@ impl PartGraph {
     /// Look up two variant terminals and classify their connection, retaining the
     /// two polarities as evidence. A missing family, variant or terminal returns
     /// the corresponding lookup error. This decision covers the recorded polarity
-    /// and, for power pairs, voltage intersection. The caller must preserve
-    /// ordered endpoints when supplying a [`crate::VoltageEnvelope`] directly.
+    /// and, for power pairs, voltage intersection. When both power terminals supply
+    /// bounds, a proved reversal returns [`PartsError::InvalidVoltageEnvelope`].
     ///
     /// Ground pairs and signal/passive pairs are safe. Power-to-ground is unsafe.
     /// Two power terminals use closed voltage envelopes. Overlap, including
@@ -603,7 +603,12 @@ impl PartGraph {
             (ElectricalPolarity::Power, ElectricalPolarity::Power) => {
                 match (left_terminal.voltage(), right_terminal.voltage()) {
                     (Some(left_voltage), Some(right_voltage)) => {
-                        match left_voltage.overlaps(right_voltage) {
+                        match crate::predicate::closed_intervals_overlap(
+                            &left_voltage.min,
+                            &left_voltage.max,
+                            &right_voltage.min,
+                            &right_voltage.max,
+                        )? {
                             Some(true) => ConnectionDecision::Safe,
                             Some(false) => ConnectionDecision::Unsafe,
                             None => ConnectionDecision::Unknown,

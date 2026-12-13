@@ -312,11 +312,14 @@ impl VoltageRange {
         }
     }
 
-    /// Test closed intervals with ordered endpoints. A certified separation yields
-    /// `Some(false)`, including when the other comparison is unresolved. Certified
-    /// overlap or contact yields `Some(true)`. Otherwise the result is `None`.
+    /// Compare the current endpoints under strict policy. A proved reversal yields
+    /// `None`. Otherwise, a proved gap yields `Some(false)`, even when another
+    /// comparison is unresolved. A proved intersection, including contact, yields
+    /// `Some(true)`. An undecided intersection yields `None`.
     pub fn overlaps(&self, other: &Self) -> Option<bool> {
         crate::predicate::closed_intervals_overlap(&self.min, &self.max, &other.min, &other.max)
+            .ok()
+            .flatten()
     }
 }
 

@@ -58332,7 +58332,53 @@ the atlas resource sweep for all five family query series. The ledger now
 references 2,763 of 3,207 tracked Rust paths, including partial and historical
 reviews.
 
+## Hyperparts closed voltage intervals after endpoint edits (2026-12-13)
+
+Reviewed the rating, package and electrical report carriers in
+`crates/hyperparts/src/electronics.rs` and the overlap path shared with
+`crates/hyperparts/src/interface.rs`. On `be818da82`, a power terminal with
+raw bounds [5, 3] against [0, 10] returned `Safe`. Changing a public bound
+after successful construction also returned `Some(true)` for a reversed
+interval. Both public regressions in `crates/hyperparts/tests/part_graph.rs`
+failed before the fix.
+
+The P6/P19 decision in `crates/hyperparts/src/predicate.rs` now checks the
+current order of both intervals using strict Hyperlimit comparison. When both
+power terminals supply envelopes, `crates/hyperparts/src/graph.rs` propagates
+a proved reversal as `InvalidVoltageEnvelope`. The existing optional overlap
+API returns `None` for reversed bounds. A common voltage requires both interval
+orders and both cross inequalities. One proved gap still excludes a common
+voltage when another ordering is unresolved. The symbolic regression checks
+that the wide enclosing interval passes both cross comparisons while the
+source's own order remains undecided. The extra order checks can cost two
+strict comparisons on an ordinary overlap.
+
+Reviewed both standalone fuzz executables. The fixed matrix in
+`crates/hyperparts/fuzz/fuzz_targets/hyperreal_representations.rs` visits
+64 ordered pairs of positive scalar representatives. Previously it ignored the
+input bytes. It now also tests four byte-selected endpoints scaled by one
+positive representative. Signed integer coefficients independently determine
+the expected result. Replayed 56 inputs covering contact, singleton, gap,
+containment and reversed operands across all eight scales. Read the bounded
+ASCII and numeric generators and the report ownership assertions in
+`crates/hyperparts/fuzz/fuzz_targets/eda_authoring_intake.rs` and replayed
+a 32-byte input. These were fixed-input executions.
+
+All 26 graph tests and three library tests passed natively and on 32-bit WASI.
+The native dispatch, README, example, doctest, query benchmark and atlas
+contact/gap report checks passed. Warning-denied Clippy and private Rustdoc
+passed for Hyperparts and both fuzz binaries. The all-feature library inventory
+found attached prose on all 925 declarations. The private/hidden fuzz JSON
+reported four documented declarations for EDA intake and two for the scalar
+matrix. Workspace and standalone formatting and all 19 audit-script tests
+passed. The ledger references 2,766 of 3,207 tracked Rust paths, including
+partial and historical reviews.
+
 ## Next work
+
+Trace imported package pin functions through terminal lookup and connection
+decisions, including no-connect, shield, thermal and source-defined roles.
+Check duplicate terminal IDs against the imported package count and audit report.
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
 that cross a knot even though the selected root lies strictly inside a cell.

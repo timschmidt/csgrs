@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 
+use crate::{PartsError, PartsResult};
+
 /// Part graph comparisons use only certified Hyperlimit stages.
 const POLICY: PredicatePolicy = PredicatePolicy::STRICT;
 
@@ -20,28 +22,38 @@ fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!compare(left, right)?.is_gt())
 }
 
-/// Test two closed intervals with ordered endpoints. Either proved separating
-/// inequality suffices for disjointness. Overlap, including endpoint contact,
-/// requires both non-strict inequalities. Any remaining case is unresolved.
+/// Compare the current bounds of two closed voltage intervals under strict policy.
+/// Reject a proved reversal in either interval. A separating inequality excludes
+/// every common voltage even if an interval's order is undecided. A positive
+/// verdict requires both interval orders and both cross inequalities.
 #[inline]
 pub(crate) fn closed_intervals_overlap(
     left_min: &Real,
     left_max: &Real,
     right_min: &Real,
     right_max: &Real,
-) -> Option<bool> {
+) -> PartsResult<Option<bool>> {
+    let mut both_ordered = true;
+    for (min, max) in [(left_min, left_max), (right_min, right_max)] {
+        match leq(min, max) {
+            Some(false) => return Err(PartsError::InvalidVoltageEnvelope),
+            None => both_ordered = false,
+            Some(true) => {}
+        }
+    }
+
     let left_before_right_end = leq(left_min, right_max);
     if left_before_right_end == Some(false) {
-        return Some(false);
+        return Ok(Some(false));
     }
     let right_before_left_end = leq(right_min, left_max);
     if right_before_left_end == Some(false) {
-        return Some(false);
+        return Ok(Some(false));
     }
-    match (left_before_right_end, right_before_left_end) {
-        (Some(true), Some(true)) => Some(true),
+    Ok(match (left_before_right_end, right_before_left_end) {
+        (Some(true), Some(true)) if both_ordered => Some(true),
         _ => None,
-    }
+    })
 }
 
 /// Strict ordering and closed-interval decision controls.
@@ -77,12 +89,12 @@ mod tests {
                 &Real::from(0),
                 &Real::from(1),
             ),
-            Some(false)
+            Ok(Some(false))
         );
     }
 
-    /// A known separation decides the pair even if the first comparison runs out
-    /// of strict proof stages. Endpoint contact alone still needs both inequalities.
+    /// A proved gap decides disjointness when strict ordering leaves a bound unresolved.
+    /// A wide opposite interval alone cannot establish that the first one is nonempty.
     #[test]
     fn certified_disjointness_dominates_an_unknown_opposite_bound() {
         let zero = Real::zero();
@@ -90,15 +102,24 @@ mod tests {
             - Real::e().sin() * Real::one().cos()
             - Real::e().cos() * Real::one().sin();
         let tiny = Real::from(2).powi_i64(-2048).unwrap();
+        // A wide interval proves both cross inequalities without proving that
+        // the symbolic lower endpoint lies at or below its own upper endpoint.
+        assert_eq!(leq(&symbolic_zero, &zero), None);
+        assert_eq!(leq(&symbolic_zero, &Real::one()), Some(true));
+        assert_eq!(leq(&Real::from(-1), &zero), Some(true));
+        assert_eq!(
+            closed_intervals_overlap(&symbolic_zero, &zero, &Real::from(-1), &Real::one()),
+            Ok(None)
+        );
         assert_eq!(leq(&symbolic_zero, &tiny), None);
         assert_eq!(leq(&tiny, &zero), Some(false));
         assert_eq!(
             closed_intervals_overlap(&symbolic_zero, &zero, &tiny, &tiny),
-            Some(false)
+            Ok(Some(false))
         );
         assert_eq!(
             closed_intervals_overlap(&symbolic_zero, &zero, &zero, &zero),
-            None
+            Ok(None)
         );
     }
 }

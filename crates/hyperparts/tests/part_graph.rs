@@ -160,6 +160,60 @@ fn safe_connection_uses_polarity_and_exact_voltage_envelopes() {
     assert_eq!(mismatched_rails.value, ConnectionDecision::Unsafe);
 }
 
+/// Editing either public endpoint after construction invalidates its original ordering proof.
+#[test]
+fn reversed_public_voltage_bounds_have_no_overlap_verdict() {
+    let mut envelope = voltage(3, 5);
+    envelope.min = Real::from(6);
+    let mut range = VoltageRange::new(Real::from(3), Real::from(5)).unwrap();
+    range.max = Real::from(2);
+    for (min, max) in [(0, 10), (7, 8)] {
+        let other = voltage(min, max);
+        let rating = VoltageRange::new(Real::from(min), Real::from(max)).unwrap();
+        assert_eq!(envelope.overlaps(&other), None);
+        assert_eq!(other.overlaps(&envelope), None);
+        assert_eq!(range.overlaps(&rating), None);
+        assert_eq!(rating.overlaps(&range), None);
+    }
+}
+
+/// Reject a reversed rail inside a valid supply range even when both cross-bound tests pass.
+#[test]
+fn reversed_public_voltage_bounds_return_a_graph_error() {
+    let board = part("board");
+    let rev = variant("A");
+    let bad = terminal("bad");
+    let supply = terminal("supply");
+    let mut record = hyperparts::PartVariant::new(rev.clone(), None);
+    for (id, envelope) in [
+        (
+            &bad,
+            VoltageEnvelope {
+                min: Real::from(5),
+                max: Real::from(3),
+            },
+        ),
+        (&supply, voltage(0, 10)),
+    ] {
+        record.add_terminal(Terminal::new(
+            id.clone(),
+            id.as_str(),
+            ElectricalPolarity::Power,
+            Some(envelope),
+        ));
+    }
+    let mut family = PartFamily::new(board.clone(), "Board");
+    family.insert_variant(record);
+    let mut graph = PartGraph::default();
+    graph.insert_family(family);
+    for (left, right) in [(&bad, &supply), (&supply, &bad)] {
+        assert_eq!(
+            graph.safe_connection((&board, &rev, left), (&board, &rev, right)),
+            Err(hyperparts::PartsError::InvalidVoltageEnvelope),
+        );
+    }
+}
+
 /// Retain an unknown shape assertion alongside import and tool records.
 #[test]
 fn unknown_import_fields_stay_explicit() {

@@ -1,4 +1,6 @@
-//! Exact part assertions and envelopes over every Hyperreal representation pair.
+//! Exercise a fixed positive interval for each pair of Hyperreal structural kinds.
+//! Five input bytes also select a positive voltage scale and four raw endpoints.
+//! The integer coefficients determine an independent overlap or invalidity oracle.
 
 #![no_main]
 
@@ -6,7 +8,7 @@ use hyperparts::{AssertionValue, VoltageEnvelope, VoltageRange};
 use hyperreal::{Rational, Real, StructuralKind};
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|_data: &[u8]| {
+fuzz_target!(|data: &[u8]| {
     let values = representative_values();
     for left in &values {
         for right in &values {
@@ -32,6 +34,26 @@ fuzz_target!(|_data: &[u8]| {
                 VoltageEnvelope::new(right.clone(), left + right).expect("positive width");
             assert_eq!(envelope.overlaps(&other_envelope), Some(true));
         }
+    }
+
+    if let [scale, a, b, c, d, ..] = data {
+        let scale = &values[usize::from(*scale) % values.len()];
+        let voltage = |byte: u8| scale * Real::from(i32::from(byte) - 128);
+        let envelope = |lo, hi| VoltageEnvelope {
+            min: voltage(lo),
+            max: voltage(hi),
+        };
+        let rating = |lo, hi| VoltageRange {
+            min: voltage(lo),
+            max: voltage(hi),
+        };
+        let expected = if a > b || c > d {
+            None
+        } else {
+            Some(a <= d && c <= b)
+        };
+        assert_eq!(envelope(*a, *b).overlaps(&envelope(*c, *d)), expected);
+        assert_eq!(rating(*a, *b).overlaps(&rating(*c, *d)), expected);
     }
 });
 
