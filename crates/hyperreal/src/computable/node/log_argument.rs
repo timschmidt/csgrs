@@ -18,9 +18,10 @@ impl Computable {
     /// can leave strengthened facts from subqueries. None combines unrecognized syntax,
     /// invalid/unproved domains, guard failures and cancellation, without a typed reason.
     /// The visit count excludes constructors, exact-sign proofs and rational work.
-    /// The rational-size check is partly post-construction; unrestricted shifts on
-    /// binary-scaled log nodes can allocate before that check. These guards and polls
-    /// are not total-work, retained-byte or cancellation-latency bounds.
+    /// The final size check applies only when the result exposes a rational value.
+    /// A nonzero binary shift on a recovered rational stores the shift and its operand
+    /// without expanding the scaled numerator or denominator. Later evaluation can
+    /// still require large allocations. The visit count does not bound those costs.
     fn retained_log_argument(&self, remaining: &mut u8) -> Option<Self> {
         *remaining = remaining.checked_sub(1)?;
         if should_stop(&self.signal) {

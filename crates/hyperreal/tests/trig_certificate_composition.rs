@@ -1,8 +1,10 @@
+//! Reciprocal identities for scaled trigonometric values across evaluation and replay.
 #![cfg(feature = "serde")]
 
 use hyperreal::{Rational, Real};
 use serde_json::Value;
 
+/// Prove the exact product of a nonzero operand and its reconstructed inverse is one.
 fn reciprocal(value: &Real) {
     assert_eq!(
         (value * value.inverse_ref().unwrap()).exact_rational_normal_form(),
@@ -12,6 +14,9 @@ fn reciprocal(value: &Real) {
     );
 }
 
+/// Replay sin(π/5) and tan(π/5) with and without the optional computable graph.
+/// Check the inverse identity before and after interval refinement, including scaled,
+/// halved, and doubled values and their byte round-trips. Warming must preserve JSON.
 #[test]
 fn cold_and_reimported_trig_certificates_compose_through_scaling() {
     for value in [

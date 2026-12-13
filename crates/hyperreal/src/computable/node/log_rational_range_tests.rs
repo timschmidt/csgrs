@@ -114,6 +114,32 @@ mod log_rational_range_tests {
         }
     }
 
+    /// Recover (5/4)·2^shift as a positive uncached offset at both i32 limits.
+    /// Inspect the retained exponent and its rational operand without expanding the power of two.
+    #[test]
+    fn recovered_log_argument_retains_extreme_binary_shifts() {
+        for shift in [i32::MIN, i32::MAX] {
+            let log = raw(Approximation::BinaryScaledLnRational {
+                residual: Rational::fraction(1, 4).unwrap(),
+                shift,
+            });
+            let mut visits = 1;
+            let argument = log.retained_log_argument(&mut visits).unwrap();
+            assert_eq!(visits, 0);
+            assert!(argument.cached().is_none());
+            assert_eq!(argument.exact_sign(), Some(Sign::Plus));
+            let Approximation::Offset(child, retained_shift) = &argument.internal.approximation
+            else {
+                panic!("expected a lazy binary scale");
+            };
+            assert_eq!(*retained_shift, shift);
+            assert_eq!(
+                child.exact_rational(),
+                Some(Rational::fraction(5, 4).unwrap())
+            );
+        }
+    }
+
     #[test]
     /// Exercise eleven residuals at nine shifts, including both i32 endpoints.
     /// The shifts multiply ln(2); they do not request a binary integer allocation

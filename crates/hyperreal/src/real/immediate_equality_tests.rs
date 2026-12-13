@@ -14,8 +14,8 @@ use num::{BigInt, BigRational, One};
 /// Build 75 small signed fractions and nine positive wide fractions at 129, 521
 /// and 4097 bit shifts, then examine all 84-by-84 ordered pairs. Every `Some`
 /// answer must agree with BigRational equality and with the reversed query.
-/// Unknown answers are allowed, but at least 5625 pairs must be decided overall;
-/// this aggregate lower bound does not assert that every small pair was decided.
+/// All 5625 small ordered pairs must be decided. Pairs involving a wide
+/// fraction may decline.
 /// Construction failures and mismatches panic. The corpus is finite, with no
 /// claim of universal equality completeness or measured performance bounds.
 #[test]
@@ -29,6 +29,7 @@ fn immediate_rational_equality_matches_an_independent_fraction_oracle() {
             ));
         }
     }
+    let small_count = values.len();
     for bits in [129_usize, 521, 4097] {
         let wide = BigInt::one() << bits;
         for offset in [1, 3, 7] {
@@ -42,20 +43,18 @@ fn immediate_rational_equality_matches_an_independent_fraction_oracle() {
             ));
         }
     }
-    let mut decided = 0;
-    for (left, a) in &values {
-        for (right, b) in &values {
-            if let Some(equal) = left.immediate_equality(right) {
+    for (i, (left, a)) in values.iter().enumerate() {
+        for (j, (right, b)) in values.iter().enumerate() {
+            let decision = left.immediate_equality(right);
+            if i < small_count && j < small_count {
+                assert_eq!(decision, Some(a == b), "small pair {a}, {b}");
+            }
+            if let Some(equal) = decision {
                 assert_eq!(equal, a == b);
                 assert_eq!(right.immediate_equality(left), Some(equal));
-                decided += 1;
             }
         }
     }
-    assert!(
-        decided >= 75 * 75,
-        "the bounded integer/fraction domain must decide"
-    );
 }
 
 /// Keep `sin(e)^2 + cos(e)^2 - 1` from being declared unequal to exact zero.

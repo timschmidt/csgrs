@@ -1,9 +1,13 @@
 //! Exact principal-angle identities required by repeated native BREP subdivision.
 use hyperreal::{Real, ZeroKnowledge};
+
+/// Construct an exact signed fraction. All fixture denominators are positive.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Compare principal asin and atan for six integer right triangles under signed scaling
+/// and full-turn translations. A 10⁻¹² gap must remain distinguishable from zero.
 #[test]
 fn rational_right_triangle_angles_retain_exact_affine_identities() {
     for (opposite, adjacent, hypotenuse) in [
@@ -38,6 +42,7 @@ fn rational_right_triangle_angles_retain_exact_affine_identities() {
     }
 }
 
+/// Rebuild both archived phases of the second torus split and certify their difference is zero.
 #[cfg(feature = "serde")]
 #[test]
 fn serialized_torus_second_split_phase_replays_without_cached_facts() {
@@ -46,6 +51,8 @@ fn serialized_torus_second_split_phase_replays_without_cached_facts() {
     assert_eq!((left - right).zero_status(), ZeroKnowledge::Zero);
 }
 
+/// Check the positive square-root leg for both angle signs, the four acos sign choices,
+/// and opposite perturbations of the 3/4 tangent against their principal-branch signs.
 #[test]
 fn quadratic_tangents_and_wrong_quadrants_keep_their_branch() {
     use hyperreal::{CertifiedRealSign, RealSign};

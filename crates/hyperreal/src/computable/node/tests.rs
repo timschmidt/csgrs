@@ -3122,7 +3122,7 @@ mod tests {
             let input = Computable::rational(Rational::new(i64::from(exponent)));
             let optimized = input.clone().exp();
             let (reduced, multiple) = input
-                .reduce_by_divisor(&Computable::ln2(), -4, 64)
+                .reduce_by_divisor(&Computable::ln2(), -4, 64, &None)
                 .expect("bounded integer has an ln2 reduction");
             let reference = reduced.prescaled_exp().shift_left(
                 multiple

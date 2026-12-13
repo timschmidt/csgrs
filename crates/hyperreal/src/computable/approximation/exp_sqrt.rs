@@ -36,8 +36,11 @@ fn exp(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
         if should_stop(signal) {
             return Zero::zero();
         }
-        if let Some(reduced) = c.reduced_exp() {
+        if let Some(reduced) = c.reduced_exp(signal) {
             return reduced.approx_signal(signal, p);
+        }
+        if should_stop(signal) {
+            return Zero::zero();
         }
         // |16*c - rough| < 1; with b = bits(|rough|), scaling by 2^(b-3)
         // puts |c| below 9/16. Reconstruct through the certified square kernel.

@@ -2,14 +2,21 @@
 use super::seam::{equal, point as p, ratio as q};
 use hyperbrep::{BodySet, Matrix4, Model, Point3, Real, SolidPointLocation, boolean, builder};
 
+/// Which subset of the rotated frustum the independent measure and point oracles describe.
 #[derive(Clone, Copy, Debug)]
 enum Part {
+    /// Entire frustum, with radius decreasing from 5 to 2 over heights 0 through 6.
     Whole,
+    /// Half retained by the rotated positive-x cutter.
     Positive,
+    /// Complementary half on the other side of the cut plane.
     Negative,
+    /// Positive half between heights 1 and 6.
     Band,
+    /// Positive half between heights 0 and 1.
     Lower,
 }
+/// Rotate about z by the acute angle with cosine 3/5 and sine 4/5.
 fn rotation() -> Matrix4 {
     Matrix4::from_row_major([
         q(3, 5),
@@ -30,6 +37,7 @@ fn rotation() -> Matrix4 {
         1.into(),
     ])
 }
+/// Construct the native frustum and a rotated box large enough to cut it in half.
 fn fixture() -> (BodySet, BodySet) {
     let source = builder::cone_frustum(5.into(), 2.into(), 6.into()).unwrap();
     let cutter = builder::cuboid(p(0, -20, -20), p(20, 20, 20))
@@ -38,10 +46,12 @@ fn fixture() -> (BodySet, BodySet) {
         .unwrap();
     (source, cutter)
 }
+/// Extract the sole validated solid as a subsequent Boolean operand.
 fn body(model: &Model) -> BodySet {
     assert_eq!(model.solids().count(), 1);
     BodySet::from_solid(model.solids().next().unwrap())
 }
+/// Decode under default archive limits, validate, and require deterministic JSON re-encoding.
 fn reload(model: &Model, context: &str) -> Model {
     let json = model.to_json().unwrap();
     let replay = hyperbrep::RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default())
@@ -51,6 +61,7 @@ fn reload(model: &Model, context: &str) -> Model {
     assert_eq!(replay.to_json().unwrap(), json);
     replay
 }
+/// Check integrated volume, total boundary area, and two oppositely directed uses of every edge.
 fn measures(model: &Model, part: Part) {
     let pi = Real::pi();
     let root = Real::from(5).sqrt().unwrap();
@@ -89,6 +100,7 @@ fn measures(model: &Model, part: Part) {
         assert_ne!(uses[0].direction(), uses[1].direction());
     }
 }
+/// Classify 16 rotated witnesses against the axis cut, conical side and axial caps, including 10⁻¹² gaps.
 fn locations(model: &Model, part: Part) {
     use SolidPointLocation::{Boundary as B, Inside as I, Outside as O};
     let delta = q(1, 1_000_000) * q(1, 1_000_000);
@@ -136,6 +148,7 @@ fn locations(model: &Model, part: Part) {
         );
     }
 }
+/// Check measures and membership on live and reloaded models. Return an FNV-1a hash of the live JSON.
 fn check(result: &BodySet, part: Part, context: &str) -> u64 {
     let replay = reload(result.model(), context);
     for model in [&replay, result.model()] {
@@ -151,6 +164,7 @@ fn check(result: &BodySet, part: Part, context: &str) -> u64 {
             (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
         })
 }
+/// Reload, split the first edge at its exact parameter midpoint, then reload the resulting solid.
 fn split(result: &BodySet, context: &str) -> BodySet {
     let replay = reload(result.model(), context);
     let edge = replay.edges().next().unwrap();
@@ -161,9 +175,11 @@ fn split(result: &BodySet, context: &str) -> BodySet {
     let split = edge.split(middle.into()).unwrap();
     body(&reload(split.model(), context))
 }
+/// Combine successive workload hashes with wrapping multiplication and XOR.
 fn accumulate(receipt: &mut u64, value: u64) {
     *receipt = receipt.wrapping_mul(0x100000001b3) ^ value;
 }
+/// Require the canonical empty archive, then union it with a known part and check the recovered solid.
 fn recover_empty(empty: &BodySet, result: &BodySet, part: Part, receipt: &mut u64) {
     assert_eq!(
         empty.model().to_json().unwrap(),
@@ -178,6 +194,8 @@ fn recover_empty(empty: &BodySet, result: &BodySet, part: Part, receipt: &mut u6
         ),
     );
 }
+/// Reassemble both half-frusta, repeat two split and recut cycles, and return their combined receipt.
+/// The flag reverses the operand order for each reconstruction union.
 pub fn reconstruction(swapped: bool) -> u64 {
     let (source, cutter) = fixture();
     let half = boolean::intersection(&source, &cutter).unwrap();
@@ -220,6 +238,8 @@ pub fn reconstruction(swapped: bool) -> u64 {
     }
     receipt
 }
+/// Clip the positive half at height one. Split and recombine the upper and lower parts twice,
+/// alternating reconstruction order. Return the combined receipt after empty-set recovery.
 pub fn band() -> u64 {
     let (source, cutter) = fixture();
     let half = boolean::intersection(&source, &cutter).unwrap();
@@ -261,6 +281,7 @@ pub fn band() -> u64 {
     receipt
 }
 
+/// Validate the originally rejected native partition and check byte-stable JSON replay.
 pub fn original_partition() {
     let json = include_str!("../fixtures/cone-rational-partition.json");
     let model = hyperbrep::RawModel::from_json(json, &hyperbrep::ArchiveLimits::default())
@@ -270,6 +291,7 @@ pub fn original_partition() {
     assert_eq!(model.to_json().unwrap(), json);
 }
 
+/// Recover the clockwise arc in the upper-left quadrant and exclude (5, 0).
 pub fn captured_circle_query() {
     let raw: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/cone-circle-point-query.json")).unwrap();
@@ -295,6 +317,8 @@ pub fn captured_circle_query() {
     assert!(locations.is_empty());
 }
 
+/// Trim both directions of a quarter-circle to the archived sector. Check that each end retains
+/// the corresponding exact arc endpoint and that the point can be located again on the boundary.
 pub fn overlap_contacts() {
     use hypercurve::{
         CircularArc2, Contour2, Curve2, CurvePointLocations2, CurveRegion2, LineSeg2, Point2,
@@ -331,17 +355,18 @@ pub fn overlap_contacts() {
         }
         let fragments = source.trim_inside_region_with_parameters(&region).unwrap();
         assert_eq!(fragments.len(), 1);
-        let mut arc_contacts = 0;
-        for contacts in [
-            fragments[0].start_boundary_contacts(),
-            fragments[0].end_boundary_contacts(),
+        let a: hypercurve::CurvePoint2 = boundary.start().clone().into();
+        let b: hypercurve::CurvePoint2 = boundary.end().clone().into();
+        let (first, last) = if reversed { (&a, &b) } else { (&b, &a) };
+        for (contacts, endpoint) in [
+            (fragments[0].start_boundary_contacts(), first),
+            (fragments[0].end_boundary_contacts(), last),
         ] {
+            let mut found_arc_contact = false;
             for contact in contacts {
                 let carrier = contact.carrier().curve();
                 let start_point = carrier.start();
                 let end_point = carrier.end();
-                let a: hypercurve::CurvePoint2 = boundary.start().clone().into();
-                let b: hypercurve::CurvePoint2 = boundary.end().clone().into();
                 // Prepared carriers may promote the arc to a rational chart.
                 // This sector's only boundary joining A and B is its arc.
                 if !((start_point == a && end_point == b) || (start_point == b && end_point == a)) {
@@ -359,6 +384,7 @@ pub fn overlap_contacts() {
                     Some(&expected),
                     "retain the already owned endpoint image"
                 );
+                assert_eq!(&expected, endpoint);
                 let CurvePointLocations2::Locations(locations) = Curve2::from(boundary.clone())
                     .point_locations(contact.point().unwrap())
                     .unwrap()
@@ -366,9 +392,9 @@ pub fn overlap_contacts() {
                     panic!("finite arc");
                 };
                 assert_eq!(locations.len(), 1);
-                arc_contacts += 1;
+                found_arc_contact = true;
             }
+            assert!(found_arc_contact, "missing arc contact for {endpoint:?}");
         }
-        assert!(arc_contacts >= 2);
     }
 }

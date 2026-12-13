@@ -24,10 +24,10 @@ impl Computable {
     /// Callers supply the positive shared divisor pi, pi/2 or ln(2). A guarded
     /// quotient of separate precision -4 approximations preserves the established
     /// selection; otherwise approximate the combined quotient at precision zero.
-    /// Despite the name, this does not promise nearest-integer rounding or a unique
-    /// answer. It may refine arbitrarily far and returns no cancellation receipt;
+    /// Either adjacent integer can satisfy the bound. Samples use the supplied
+    /// signal and may refine arbitrarily far. This returns no cancellation receipt;
     /// an interrupted approximation cannot establish the stated error bound.
-    fn integer_ratio_nearest(&self, divisor: Computable) -> BigInt {
+    fn near_integer_quotient(&self, divisor: &Computable, signal: &Option<Signal>) -> BigInt {
         // A strict-error near-integer quotient: |self/divisor - n| < 1.
         // All callers use a positive shared divisor (pi, pi/2 or ln(2)).
         // The cheap path rounds separate 1/16 approximations N and D. Each is
@@ -36,8 +36,8 @@ impl Computable {
         // established selection there, so reduced representations and their
         // serialized forms are unchanged.
         let precision: Precision = -4;
-        let numerator = self.approx(precision);
-        let denominator = divisor.approx(precision);
+        let numerator = self.approx_signal(signal, precision);
+        let denominator = divisor.approx_signal(signal, precision);
         let abs_numerator = numerator.magnitude();
         let abs_denominator = denominator.magnitude();
         if *abs_denominator > BigUint::one()
@@ -58,31 +58,42 @@ impl Computable {
         // divisor error at the numerator's magnitude, including huge opaque
         // amplitudes.
         self.clone()
-            .multiply(divisor.inverse())
-            .approx_signal(&self.signal, 0)
+            .multiply(divisor.clone().inverse())
+            .approx_signal(signal, 0)
     }
 
     /// Try to express self as reduced + multiple*divisor with a small certified residual.
     /// For the positive divisors used by callers, adjust an initial near-integer
     /// quotient by one per attempt until the precision-low_prec residual integer
     /// lies in [-8,8]. Completed evaluation then gives |reduced| < 9*2^low_prec.
-    /// Return None if no attempt accepts, including max_attempts=0; even that case
-    /// computes the initial quotient first. The attempt count does not bound nested
-    /// refinement, coefficient size or allocation, and is not a cancellation check.
+    /// Zero attempts or an already asserted signal decline before sampling. Poll
+    /// again before each correction and after sampling its residual. An observed
+    /// stop or an unaccepted residual returns None. The attempt count bounds
+    /// corrections only; nested refinement and allocation can cost more.
     fn reduce_by_divisor(
         &self,
         divisor: &Self,
         low_prec: Precision,
         max_attempts: u32,
+        signal: &Option<Signal>,
     ) -> Option<(Self, BigInt)> {
-        let mut multiple = self.integer_ratio_nearest(divisor.clone());
+        if max_attempts == 0 || should_stop(signal) {
+            return None;
+        }
+        let mut multiple = self.near_integer_quotient(divisor, signal);
 
         for _ in 0..max_attempts {
+            if should_stop(signal) {
+                return None;
+            }
             let adjustment = divisor
                 .clone()
                 .multiply(Self::rational(Rational::from_bigint(multiple.clone())).negate());
             let reduced = self.clone().add(adjustment);
-            let reduced_appr = reduced.approx(low_prec);
+            let reduced_appr = reduced.approx_signal(signal, low_prec);
+            if should_stop(signal) {
+                return None;
+            }
 
             if reduced_appr > *signed::EIGHT {
                 multiple += 1;
@@ -112,12 +123,12 @@ impl Computable {
 
     /// Try exp(self) = exp(reduced)*2^k using subtraction of k*ln(2).
     /// Allow 64 residual-correction attempts at precision -4, giving
-    /// |reduced| < 9/16 after completed evaluation. Return None if correction fails
-    /// or k does not fit the i32 binary-shift representation; neither means the
-    /// mathematical exponential is undefined. Construction and the deferred kernel
+    /// |reduced| < 9/16 after completed evaluation. Decline if the supplied signal is asserted,
+    /// correction fails or k exceeds the i32 binary-shift range. In all three cases the
+    /// mathematical exponential remains defined. Construction and the deferred kernel
     /// share this optional path. The attempt limit is not a total-work bound.
-    pub(crate) fn reduced_exp(&self) -> Option<Self> {
-        let (reduced, multiple) = self.reduce_by_divisor(&Self::ln2(), -4, 64)?;
+    pub(crate) fn reduced_exp(&self, signal: &Option<Signal>) -> Option<Self> {
+        let (reduced, multiple) = self.reduce_by_divisor(&Self::ln2(), -4, 64, signal)?;
         // Reduction is optional: a finite exact exponent can require a
         // binary scale larger than the node's i32 representation permits.
         // Retain the lazy exponential instead of panicking at construction.
@@ -192,7 +203,7 @@ impl Computable {
             }
             if msd >= 4 {
                 crate::trace_dispatch!("computable", "exp", "structural-large-range-reduction");
-                if let Some(reduced) = self.reduced_exp() {
+                if let Some(reduced) = self.reduced_exp(&self.signal) {
                     crate::trace_dispatch!("computable", "exp", "ln2-range-reduction");
                     return reduced;
                 }
@@ -210,7 +221,7 @@ impl Computable {
         if rough_appr > *signed::EIGHT || rough_appr < -signed::EIGHT.clone() {
             // Keep the Taylor kernel near zero by subtracting k*ln(2), then reapply
             // the scale as a binary shift. This avoids slow huge-argument series work.
-            if let Some(reduced) = self.reduced_exp() {
+            if let Some(reduced) = self.reduced_exp(&self.signal) {
                 crate::trace_dispatch!("computable", "exp", "ln2-range-reduction");
                 return reduced;
             }
@@ -255,7 +266,7 @@ impl Computable {
     }
 
     /// Select an integer pi multiple for tangent reduction, with one residual correction.
-    /// Start with integer_ratio_nearest(pi), approximate the residual at precision
+    /// Start with a near-integer quotient by pi, approximate the residual at precision
     /// -1 and move one period when that integer reaches +6 or -6. This preserves
     /// the established reduction choice; it does not promise the uniquely nearest
     /// multiple, and its nested approximations have no total-work limit.
@@ -264,7 +275,7 @@ impl Computable {
         // apply a residual correction. Trig reduction calls this on hot paths; the
         // quotient/residual structure is the same problem addressed by
         // Payne-Hanek range reduction.
-        let mut multiple = self.integer_ratio_nearest(Self::pi());
+        let mut multiple = self.near_integer_quotient(&Self::pi(), &self.signal);
         let adjustment =
             Self::pi().multiply(Self::rational(Rational::from_bigint(multiple.clone())).negate());
         let rough_appr = self.clone().add(adjustment).approx(-1);
@@ -293,7 +304,7 @@ impl Computable {
         let mut multiple = self
             .exact_rational()
             .and_then(|rational| Self::half_pi_multiple_exact_rational(&rational))
-            .unwrap_or_else(|| self.integer_ratio_nearest(half_pi.clone()));
+            .unwrap_or_else(|| self.near_integer_quotient(&half_pi, &self.signal));
         let adjustment =
             half_pi.multiply(Self::rational(Rational::from_bigint(multiple.clone())).negate());
         let rough_appr = self.clone().add(adjustment).approx(-1);

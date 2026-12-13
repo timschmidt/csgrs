@@ -58162,6 +58162,63 @@ Six doctests, warning-denied private Rustdoc, test and benchmark Clippy,
 formatting and the 19 audit-script tests passed. The ledger references 2,730
 of 3,207 tracked Rust paths, including partial and historical reviews.
 
+## Hyperreal range reduction, scalar identities and archived chart coordinates
+
+On `bbac4623c` the optional exponential reducer accepted a stopped request for
+17 ln(2). With zero correction attempts it declined, but populated the input's
+numeric cache. Both failures reproduced before the fix. The reducer now polls
+the evaluator's signal before the quotient and on both sides of residual
+sampling. Zero attempts skip the quotient. The retained tests check cold
+refusal, a successful retry yielding exactly 2¹⁷ on the requested binary grid,
+and a deferred exponential evaluated with a signal different from its child's
+attachment. This is a P3/P4 correction to optional recognition. A bare integer
+returned by an interrupted approximation still carries no completion receipt.
+
+| Source | Review and evidence |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/range_reduction_tests.rs` | Reviewed the correction allowance, stop/retry, explicit evaluator signal, both signs of the out-of-range shift, and the large-quotient oracle. For each positive divisor, the positive 1/8 perturbation permits only n or n+1. |
+| `crates/hyperreal/src/computable/node/exp_trig.rs` and `crates/hyperreal/src/computable/approximation/exp_sqrt.rs` | Traced the near-integer quotient, optional residual correction, constructor and deferred exponential, and the pi and half-pi callers. The quotient error guarantee requires completed sampling. The 64-attempt correction allowance bounds only the number of residual probes. |
+| `crates/hyperreal/src/computable/node/log_argument.rs` and `crates/hyperreal/src/computable/node/log_rational_range_tests.rs` | Reviewed the domain and visit guards, directed MPFR bounds, sign, and rational-size checks. Corrected the earlier account of binary scaling. Reconstructing (5/4)·2^k at either i32 endpoint retains an uncached offset and positive sign. The test inspects both exact operands without expanding the result. |
+| `crates/hyperreal/src/computable/node/jacobi.rs` and `crates/hyperreal/src/computable/node/jacobi_tests.rs` | Checked the amplitude and logarithmic complement, component-square identities, coefficient equality, log recovery and fallback, and the distinction between path depth and visit count. |
+| `crates/hyperreal/src/computable/node/atan_pi_anchors.rs` and `crates/hyperreal/src/computable/node/atan_pi_anchor_tests.rs` | Checked the three principal anchors, positive rational coefficients of pi, reflection and period parity, sine and cosine signs and squares across complements, nonmatches and concurrent refinement. |
+| `crates/hyperreal/src/real/arithmetic/comparison.rs` and `crates/hyperreal/src/real/immediate_equality_tests.rs` | Checked structural basis and scale equality, finite-float import and the certified ordering projection. The rational oracle now requires a decision on each of the 5,625 small ordered pairs. Wider pairs still check every returned decision against BigRational and its reversed query. The known difference between structural equality and semantic ordering remains open. |
+| `crates/hyperreal/tests/periodic_endpoint_congruence.rs` and `crates/hyperreal/tests/fixtures/periodic-endpoint-pairs.json` | Reviewed all four pairs, both directed differences, and both signs of the rational perturbation. Fixed-length decoding detects a missing pair. |
+| `crates/hyperreal/tests/cone_chart_relations.rs`, `crates/hyperreal/tests/fixtures/cone-chart-joint.json` and `crates/hyperreal/tests/fixtures/cone-continuation-zeros.json` | Reviewed the original joint, its integer translations, nine perturbed replays and the 23 named zero projections. The suite checks every original name, rejects duplicates, and compares each translated replay with the independently specified offset. |
+| `crates/hyperreal/tests/torus_angles.rs` and `crates/hyperreal/tests/fixtures/torus-subdivision-angles.json` | Checked principal angles of the rational triangles, positive square-root legs, quadrant choices, signed gaps and the retained second split. |
+| `crates/hyperreal/tests/trig_certificate_composition.rs` | Checked sin(π/5) and tan(π/5) reciprocal products after signed scaling, division, doubling, interval warming, omission of the optional graph and byte replay. |
+| `crates/hyperbrep/tests/cone_continuation.rs` and `crates/hyperbrep/tests/support/cone_continuation.rs` | Reviewed the registered tests and their shared benchmark workloads. Checked the frustum integrals, opposite edge uses, 16 point classifications per part, edge splits, cold reassembly in both orders and empty operand recovery. The sector-contact witness now requires a contact at the correct endpoint in each traversal direction. |
+| `crates/hyperbrep/tests/fixtures/cone-circle-point-query.json` | Decoded the center, point, endpoints and traversal. The clockwise radius-five arc goes from (−4, 3) to (−√5, 2√5). Both lie in the upper-left quadrant. The exact query (5, 0) is on the circle and outside the arc. |
+| `crates/hyperbrep/tests/torus_atlas_sections.rs` | Checked the sphere, cone and off-axis torus seam equations, point counts, reversed operand tests and disjointness witnesses against the assertions. |
+
+Independently decoded all four Hyperreal JSON archives into SymPy 1.14 expressions using
+exact limb integers and rational coefficients. The torus reference used the
+acute-triangle identity acos(3/5) = π/2 − atan(3/4). Symbolic expansion and
+trigonometric simplification gave zero for the joint, four endpoint differences,
+the torus angle difference and all 23 cone captures. These 29 identities cover
+the archived scalar coordinates.
+
+A separate mutation read the fragment's start contacts twice. The original
+cone test passed, while the revised test failed on the second endpoint.
+The unmodified contact fixture passed in both directions.
+
+Private Hyperreal Rustdoc built with warnings denied with all features and
+with defaults disabled. Six selected library source files exposed 64 named
+items and 15 anonymous records. The sole named item without attached prose was
+a derived clone method on the angle anchor. The four standalone WASI Rustdoc
+inventories exposed ten documented crate roots, helpers and fixture constants
+in total. Libtest ran the nine test functions separately. The native cone
+support source exposed 24 named items, with only derived clone and debug
+formatting methods lacking attached prose.
+
+All 1,120 enabled Hyperreal library tests, 11 native scalar integration tests,
+43 doctests and the 12 HyperBREP cone and torus integration tests passed.
+Two pre-existing library tests allocating more than two billion bits were
+ignored. All nine scalar replay tests also passed in 32-bit WASI processes.
+Clippy passed with warnings denied for Hyperreal tests and for the HyperBREP
+cone test and sector benchmark. Workspace formatting and the 19 audit-script
+tests passed. The ledger now references 2,746 of 3,207 tracked Rust paths,
+including partial and historical reviews.
+
 ## Next work
 
 Trace replay of branches spanning multiple knot cells, and root enclosures
