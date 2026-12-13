@@ -1,16 +1,15 @@
 /// One curated report row, identifying estimates without proving workload equivalence.
 ///
 /// The table renderer combines group/id with fixed backend labels and legacy key
-/// aliases. These static references can point to literals or intentionally leaked
-/// generated strings; copying a row does not copy or reclaim those strings.
+/// aliases. Fixed tables borrow literals. Dynamically generated rows own their text.
 #[derive(Clone, Copy)]
-struct BenchRow {
+struct BenchRow<S = &'static str> {
     /// Display label inserted verbatim in a Markdown code span, without escaping.
-    title: &'static str,
+    title: S,
     /// Criterion group prefix used for estimate lookup, not a validated suite name.
     group: &'static str,
     /// Backend-independent operation suffix interpreted by the lookup heuristics.
-    id: &'static str,
+    id: S,
 }
 
 /// Builds thirty-six trig/inverse report rows from the shared case names, in order.
@@ -18,42 +17,41 @@ struct BenchRow {
 /// Expands six trig cases into sin/cos, four unit cases into asin/acos/atanh,
 /// four real cases into atan/asinh, and four acosh cases into acosh. Titles use
 /// operation then case; lookup IDs use case_operation. Case values are not checked
-/// or evaluated here. Every call leaks two allocated strings per row to satisfy
-/// BenchRow's static references, so dropping the returned vector cannot reclaim them.
-fn scalar_trig_rows() -> Vec<BenchRow> {
+/// or evaluated here.
+fn scalar_trig_rows() -> Vec<BenchRow<String>> {
     let mut rows = Vec::new();
     for case in trig_cases() {
         for op in ["sin", "cos"] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{op} {}", case.name).into_boxed_str()),
+                title: format!("{op} {}", case.name),
                 group: "scalar_trig",
-                id: Box::leak(format!("{}_{}", case.name, op).into_boxed_str()),
+                id: format!("{}_{}", case.name, op),
             });
         }
     }
     for case in inverse_unit_cases() {
         for op in ["asin", "acos", "atanh"] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{op} {}", case.name).into_boxed_str()),
+                title: format!("{op} {}", case.name),
                 group: "scalar_trig",
-                id: Box::leak(format!("{}_{}", case.name, op).into_boxed_str()),
+                id: format!("{}_{}", case.name, op),
             });
         }
     }
     for case in inverse_real_cases() {
         for op in ["atan", "asinh"] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{op} {}", case.name).into_boxed_str()),
+                title: format!("{op} {}", case.name),
                 group: "scalar_trig",
-                id: Box::leak(format!("{}_{}", case.name, op).into_boxed_str()),
+                id: format!("{}_{}", case.name, op),
             });
         }
     }
     for case in inverse_acosh_cases() {
         rows.push(BenchRow {
-            title: Box::leak(format!("acosh {}", case.name).into_boxed_str()),
+            title: format!("acosh {}", case.name),
             group: "scalar_trig",
-            id: Box::leak(format!("{}_acosh", case.name).into_boxed_str()),
+            id: format!("{}_acosh", case.name),
         });
     }
     rows
@@ -63,16 +61,15 @@ fn scalar_trig_rows() -> Vec<BenchRow> {
 ///
 /// Orders half, negative_tiny, positive_20 and negative_20, each with sinh/cosh/tanh.
 /// The renderer uses this for both construction and explicit-f64 groups; identical
-/// IDs do not imply identical output contracts. Two strings per row are leaked on
-/// each call, independently of whether any corresponding estimate exists.
-fn scalar_hyperbolic_case_rows(group: &'static str) -> Vec<BenchRow> {
+/// IDs do not imply identical output contracts.
+fn scalar_hyperbolic_case_rows(group: &'static str) -> Vec<BenchRow<String>> {
     let mut rows = Vec::new();
     for case in ["half", "negative_tiny", "positive_20", "negative_20"] {
         for operation in ["sinh", "cosh", "tanh"] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{operation} {case}").into_boxed_str()),
+                title: format!("{operation} {case}"),
                 group,
-                id: Box::leak(format!("{operation}/{case}").into_boxed_str()),
+                id: format!("{operation}/{case}"),
             });
         }
     }
@@ -84,9 +81,7 @@ fn scalar_hyperbolic_case_rows(group: &'static str) -> Vec<BenchRow> {
 /// Includes twenty scalar mixes, fourteen vector and eighteen matrix operations,
 /// two matrix-vector products and six complex rows. Names match the registration
 /// schedule but do not certify equal native/external ownership or timing boundaries.
-/// The first fifty-two rows each leak separate title/id strings; the final eight
-/// reuse literals. Repeated rendering retains those allocations for process lifetime.
-fn borrowed_op_rows() -> Vec<BenchRow> {
+fn borrowed_op_rows() -> Vec<BenchRow<String>> {
     let mut rows = Vec::new();
     for op in ["add", "sub", "mul", "div"] {
         for mode in [
@@ -97,18 +92,18 @@ fn borrowed_op_rows() -> Vec<BenchRow> {
             "ref_owned_with_clone",
         ] {
             rows.push(BenchRow {
-                title: Box::leak(format!("scalar {op} {mode}").into_boxed_str()),
+                title: format!("scalar {op} {mode}"),
                 group: "borrowed_ops",
-                id: Box::leak(format!("scalar {op} {mode}").into_boxed_str()),
+                id: format!("scalar {op} {mode}"),
             });
         }
     }
     for dim in ["vec3", "vec4"] {
         for op in ["add refs", "sub refs", "neg ref"] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                title: format!("{dim} {op}"),
                 group: "borrowed_ops",
-                id: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                id: format!("{dim} {op}"),
             });
         }
         for op in [
@@ -118,18 +113,18 @@ fn borrowed_op_rows() -> Vec<BenchRow> {
             "div_scalar_ref",
         ] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                title: format!("{dim} {op}"),
                 group: "borrowed_ops",
-                id: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                id: format!("{dim} {op}"),
             });
         }
     }
     for dim in ["mat3", "mat4"] {
         for op in ["add refs", "sub refs", "mul refs", "div refs", "neg ref"] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                title: format!("{dim} {op}"),
                 group: "borrowed_ops",
-                id: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                id: format!("{dim} {op}"),
             });
         }
         for op in [
@@ -139,9 +134,9 @@ fn borrowed_op_rows() -> Vec<BenchRow> {
             "div_scalar_ref",
         ] {
             rows.push(BenchRow {
-                title: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                title: format!("{dim} {op}"),
                 group: "borrowed_ops",
-                id: Box::leak(format!("{dim} {op}").into_boxed_str()),
+                id: format!("{dim} {op}"),
             });
         }
     }
@@ -156,9 +151,9 @@ fn borrowed_op_rows() -> Vec<BenchRow> {
         "complex div_real_ref",
     ] {
         rows.push(BenchRow {
-            title: op,
+            title: op.to_owned(),
             group: "borrowed_ops",
-            id: op,
+            id: op.to_owned(),
         });
     }
     rows
@@ -898,26 +893,57 @@ fn estimate_key(group: &str, variant: &str, id: &str) -> String {
     format!("{group}/{}_{}", variant, id.replace('/', "_"))
 }
 
-/// Returns the first stored value found by four ordered historical key conventions.
-///
-/// Tries slash-flattened id, literal id, space-to-underscore id, then a nested
-/// group/variant/id with every id underscore changed to a slash. Replacements are
-/// independent, not cumulative; duplicate candidates are allowed. No ambiguity,
-/// provenance, freshness, unit, sign or finiteness validation accompanies a match.
+/// Look up the first available median in backend and historical path order.
+/// Missing files allow fallback. An unreadable estimate, malformed JSON or a
+/// missing, negative or nonnumeric median aborts the refresh with its path.
 fn estimate_value(
-    estimates: &BTreeMap<String, f64>,
+    root: &Path,
     group: &str,
-    variant: &str,
+    variants: &[&str],
     id: &str,
-) -> Option<f64> {
-    [
-        estimate_key(group, variant, id),
-        format!("{group}/{variant}_{id}"),
-        format!("{group}/{variant}_{}", id.replace(' ', "_")),
-        format!("{group}/{variant}/{}", id.replace('_', "/")),
-    ]
-    .into_iter()
-    .find_map(|key| estimates.get(&key).copied())
+) -> io::Result<Option<f64>> {
+    for variant in variants {
+        let keys = [
+            estimate_key(group, variant, id),
+            format!("{group}/{variant}_{id}"),
+            format!("{group}/{variant}_{}", id.replace(' ', "_")),
+            format!("{group}/{variant}/{}", id.replace('_', "/")),
+        ];
+        for (index, key) in keys.iter().enumerate() {
+            if keys[..index].contains(key) {
+                continue;
+            }
+            let path = root.join(key).join("new/estimates.json");
+            let file = match fs::File::open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("{}: {error}", path.display()),
+                    ));
+                }
+            };
+            let value: serde_json::Value = serde_json::from_reader(io::BufReader::new(file))
+                .map_err(|error| {
+                    io::Error::new(
+                        error.io_error_kind().unwrap_or(io::ErrorKind::InvalidData),
+                        format!("{}: {error}", path.display()),
+                    )
+                })?;
+            let median = value["median"]["point_estimate"]
+                .as_f64()
+                .filter(|ns| ns.is_finite() && *ns >= 0.0)
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("invalid median in {}", path.display()),
+                    )
+                })?;
+            return Ok(Some(median));
+        }
+    }
+    Ok(None)
 }
 
 /// Chooses the stored-estimate root from environment, executable ancestry or cwd.
@@ -944,75 +970,6 @@ fn criterion_dir() -> std::path::PathBuf {
             .unwrap_or_else(|| std::path::PathBuf::from("target"))
             .join("criterion"),
     }
-}
-
-/// Collects stored median point estimates from recursive new/estimates.json files.
-///
-/// Uses criterion_dir and keys each value by its benchmark directory relative to
-/// that root, with lossy Unicode components joined by forward slashes. Does not read
-/// benchmark metadata, confidence intervals, sample counts or run timestamps.
-/// Unreadable directories/files, bad JSON and missing/non-numeric median estimates
-/// are silently skipped; an empty map cannot distinguish absent data from errors.
-/// Numeric values are accepted without positivity or unit checks. Key collisions
-/// overwrite in filesystem traversal order; the resulting map itself is sorted.
-///
-/// Traversal follows directory symlinks with no cycle detection, depth/work limit
-/// or cancellation. Files are read whole and retained entries are unbounded here.
-fn read_estimates() -> BTreeMap<String, f64> {
-    /// Recurses from path, inserting readable numeric median estimates under root-relative keys.
-    ///
-    /// Directory/entry/read/parse failures are ignored. is_dir follows symlinks;
-    /// there is no visited-set or recursion guard. Only files named estimates.json
-    /// immediately inside a directory named new qualify, and the containing bench
-    /// directory must strip root as a prefix. Lossy-key collisions keep the last
-    /// visited value, with no stable traversal-order guarantee or finite/sign check.
-    fn visit(root: &Path, path: &Path, out: &mut BTreeMap<String, f64>) {
-        let Ok(entries) = fs::read_dir(path) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                visit(root, &path, out);
-                continue;
-            }
-            if path.file_name().and_then(|name| name.to_str()) != Some("estimates.json")
-                || path
-                    .parent()
-                    .and_then(|parent| parent.file_name())
-                    .and_then(|name| name.to_str())
-                    != Some("new")
-            {
-                continue;
-            }
-            let Some(bench_path) = path.parent().and_then(Path::parent) else {
-                continue;
-            };
-            let Ok(relative) = bench_path.strip_prefix(root) else {
-                continue;
-            };
-            let key = relative
-                .components()
-                .map(|component| component.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let Ok(json) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) else {
-                continue;
-            };
-            let Some(ns) = value["median"]["point_estimate"].as_f64() else {
-                continue;
-            };
-            out.insert(key, ns);
-        }
-    }
-
-    let mut estimates = BTreeMap::new();
-    let criterion = criterion_dir();
-    visit(&criterion, &criterion, &mut estimates);
-    estimates
 }
 
 /// Formats an optional assumed nanosecond estimate with two fractional digits.
@@ -1056,23 +1013,29 @@ fn format_ratio(numerator: Option<f64>, denominator: Option<f64>) -> String {
 /// columns divide the native dyadic median by each external median; ratios above
 /// one indicate a larger native estimate. Missing values display as dashes and values use
 /// the duration/ratio formatters without statistical or workload validation.
-/// Titles are inserted unescaped in code spans. This performs no I/O or benchmarks;
-/// matching keys/headers alone do not certify input fidelity or equivalent work.
-fn render_table(estimates: &BTreeMap<String, f64>, rows: &[BenchRow]) -> String {
+/// Set `measured` when at least one listed estimate is present. Propagate
+/// read and validation errors before any Markdown is published.
+fn render_table<S: AsRef<str>>(
+    root: &Path,
+    rows: &[BenchRow<S>],
+    measured: &mut bool,
+) -> io::Result<String> {
     let mut out = String::new();
     out.push_str("| Benchmark | Hyperreal exact dyadic input | Hyperreal explicit exact rational | numerica128 | GMP/MPFR 128 | symbolica | Exact dyadic / numerica128 | Exact dyadic / GMP | Exact dyadic / symbolica |\n");
     out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for row in rows {
-        let hyperreal = estimate_value(estimates, row.group, "hyperreal", row.id)
-            .or_else(|| estimate_value(estimates, row.group, "realistic", row.id));
-        let rational = estimate_value(estimates, row.group, "hyperreal-rational", row.id)
-            .or_else(|| estimate_value(estimates, row.group, "realistic-rational", row.id));
-        let numerica = estimate_value(estimates, row.group, "numerica128", row.id);
-        let gmp = estimate_value(estimates, row.group, "gmp_mpfr128", row.id);
-        let symbolica = estimate_value(estimates, row.group, "symbolica", row.id);
+        let lookup = |variants: &[&str]| estimate_value(root, row.group, variants, row.id.as_ref());
+        let hyperreal = lookup(&["hyperreal", "realistic"])?;
+        let rational = lookup(&["hyperreal-rational", "realistic-rational"])?;
+        let numerica = lookup(&["numerica128"])?;
+        let gmp = lookup(&["gmp_mpfr128"])?;
+        let symbolica = lookup(&["symbolica"])?;
+        *measured |= [hyperreal, rational, numerica, gmp, symbolica]
+            .iter()
+            .any(Option::is_some);
         out.push_str(&format!(
             "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} |\n",
-            row.title,
+            row.title.as_ref(),
             format_duration(hyperreal),
             format_duration(rational),
             format_duration(numerica),
@@ -1083,97 +1046,70 @@ fn render_table(estimates: &BTreeMap<String, f64>, rows: &[BenchRow]) -> String 
             format_ratio(hyperreal, symbolica),
         ));
     }
-    out
+    Ok(out)
 }
 
-/// Builds the legacy curated Markdown document from supplied stored estimates.
-///
-/// Emits eleven ordered tables containing 257 row descriptors with current case
-/// lists, including missing cells; unlisted estimates are ignored. It does not
-/// read files, run benchmarks, verify data freshness or establish complete coverage.
-/// The fixed prose includes a Ryzen/Fedora attribution and general workload/input
-/// claims that are not derived from the supplied map or checked against the host.
-/// Those strings must not be treated as per-run provenance or completion evidence.
-///
-/// Calls the dynamic row builders, which together leak 224 generated title/id
-/// strings per render with the current lists. The returned document is ordinary
-/// owned text; dropping it does not reclaim those static row strings. No output
-/// size/work limit or Markdown escaping is added here.
-fn render_benchmarks_md(estimates: &BTreeMap<String, f64>) -> String {
-    let mut out = String::new();
-    out.push_str(
-        "# Benchmarks\n\nRun the Criterion benchmark suite:\n\n```sh\ncargo bench --bench mathbench\n```\n\nRun dispatch path tracing separately:\n\n```sh\ncargo bench --bench mathbench --features hyperreal-dispatch-trace -- --write-dispatch-trace-md\n```\n\nRefresh this file from existing Criterion estimates without rerunning the full suite:\n\n```sh\ncargo bench --bench mathbench -- --update-benchmarks-md\n```\n\n",
+/// Build the eleven curated median tables from the configured Criterion directory.
+/// Return None when all listed estimates are absent. The files supply durations
+/// only. They may span runs and contain no evidence of a common measurement host.
+fn render_benchmarks_md(root: &Path) -> io::Result<Option<String>> {
+    let mut measured = false;
+    let mut out = String::from(
+        "## Benchmark Results\n\nStored Criterion median estimates. A dash indicates an unavailable value.\n\n",
     );
-    out.push_str("The `mathbench` suite benchmarks the Real-primary crate path and writes this file from Criterion's median estimates after a real benchmark run. The exact-dyadic column imports each finite binary64 fixture as its exact dyadic rational value; it does not perform binary64 arithmetic. The explicit-rational column constructs the corresponding authored rational inputs directly. The `numerica128` comparison column runs at 128-bit precision, `gmp_mpfr128` uses Rug's GMP/MPFR stack with 128-bit MPFR scalars, and the `symbolica` column exercises Symbolica's symbolic expression engine. Missing cells mean that the corresponding estimate was not present in `target/criterion` when this file was generated.\n\n");
-    out.push_str("Each benchmarked operation rotates through adversarial inputs for its valid domain: near-zero values, large and tiny magnitudes, cancellation-prone vectors, near-singular matrices, range-reduction-heavy trigonometric arguments, and boundary-adjacent inverse trigonometric and inverse hyperbolic values.\n\n");
-    out.push_str("## Operation Coverage\n\n");
-    out.push_str("- Real construction/constants, arithmetic, reciprocal, powers, exponentials, logarithms, square root, trigonometric and hyperbolic functions, inverse helpers, zero-status checks, and abort-aware variants.\n");
-    out.push_str("- Complex construction/constants, conjugate, norm squared, reciprocal, powers, checked division, scalar conversion, arithmetic, and real scalar division.\n");
-    out.push_str("- Vector construction, zero, dot product, magnitude, normalization, vector/vector arithmetic, vector/scalar arithmetic, scalar division, and checked/abort-aware variants for 3D and 4D vectors.\n");
-    out.push_str("- Matrix construction, zero, identity, transpose, determinant, inverse, reciprocal, powers, matrix/matrix arithmetic, matrix/scalar arithmetic, matrix/vector transformation, scalar division, matrix division, and checked/abort-aware variants for 3x3 and 4x4 matrices.\n");
-    out.push_str("- Borrowed API operator coverage for scalar, vector, matrix, matrix/vector, and complex reference combinations.\n\n");
-    out.push_str("## Benchmark Results\n\nThe following Criterion median estimates were collected on an AMD Ryzen 7 5800X3D on Fedora. Values are formatted to two digits after the decimal.\n\n");
     out.push_str("### Real Operations\n\n#### Real Trigonometric And Inverse Comparisons\n\n");
-    out.push_str(&render_table(estimates, &scalar_trig_rows()));
+    out.push_str(&render_table(root, &scalar_trig_rows(), &mut measured)?);
     out.push_str("\n#### Forward Hyperbolic Construction Cases\n\n");
     out.push_str(&render_table(
-        estimates,
+        root,
         &scalar_hyperbolic_case_rows("scalar_hyperbolic_cases"),
-    ));
+        &mut measured,
+    )?);
     out.push_str("\n#### Forward Hyperbolic Explicit f64 Output Cases\n\n");
     out.push_str(&render_table(
-        estimates,
+        root,
         &scalar_hyperbolic_case_rows("scalar_hyperbolic_f64_cases"),
-    ));
+        &mut measured,
+    )?);
     out.push_str("\n#### Real API Operations\n\n");
-    out.push_str(&render_table(estimates, SCALAR_OP_ROWS));
+    out.push_str(&render_table(root, SCALAR_OP_ROWS, &mut measured)?);
     out.push_str("\n### Complex Operations\n\n");
-    out.push_str(&render_table(estimates, COMPLEX_OP_ROWS));
+    out.push_str(&render_table(root, COMPLEX_OP_ROWS, &mut measured)?);
     out.push_str("\n#### Cold Complex Multiplication\n\n");
-    out.push_str(&render_table(estimates, COMPLEX_MUL_COLD_ROWS));
+    out.push_str(&render_table(root, COMPLEX_MUL_COLD_ROWS, &mut measured)?);
     out.push_str("\n### Vector Operations\n\n#### Vector Comparisons\n\n");
-    out.push_str(&render_table(estimates, VECTOR_COMPARISON_ROWS));
+    out.push_str(&render_table(root, VECTOR_COMPARISON_ROWS, &mut measured)?);
     out.push_str("\n#### Vector API Operations\n\n");
-    out.push_str(&render_table(estimates, VECTOR_OP_ROWS));
+    out.push_str(&render_table(root, VECTOR_OP_ROWS, &mut measured)?);
     out.push_str("\n### Matrix Operations\n\n#### Matrix Comparisons\n\n");
-    out.push_str(&render_table(estimates, MATRIX_COMPARISON_ROWS));
+    out.push_str(&render_table(root, MATRIX_COMPARISON_ROWS, &mut measured)?);
     out.push_str("\n#### Matrix API Operations\n\n");
-    out.push_str(&render_table(estimates, MATRIX_OP_ROWS));
+    out.push_str(&render_table(root, MATRIX_OP_ROWS, &mut measured)?);
     out.push_str("\n### Borrowed API Operations\n\n");
-    out.push_str(&render_table(estimates, &borrowed_op_rows()));
-    out
+    out.push_str(&render_table(root, &borrowed_op_rows(), &mut measured)?);
+    Ok(measured.then_some(out))
 }
 
-/// Optionally overwrites cwd/benchmarks.md from stored estimates, logging write failure.
-///
-/// Returns before reading data if either HYPERLATTICE_SKIP_BENCHMARK_REPORTS or
-/// REALISTIC_BLAS_SKIP_BENCHMARK_DOC_UPDATE exists, even empty, or argv contains an
-/// exact --test/--list/--help token. No --bench token is required. Argument parsing
-/// is just string comparison; non-Unicode argv can panic through std::env::args.
-/// If collection yields no estimates, leaves any existing document untouched.
-/// Otherwise renders the curated document and directly truncates/writes the cwd
-/// file, without reading/preserving its old contents, atomic replacement or writer
-/// coordination. A failed write is printed to stderr and does not propagate as a
-/// return value; partial output is possible. Traversal errors can silently produce
-/// a partial nonempty map that still triggers a full replacement.
-///
-/// This is separate from the shared benchmark_report writer, which targets the
-/// crate's generated section and uses a different argv gate. They coincide in
-/// destination only when cwd is the crate directory. No benchmarks run here.
-fn update_benchmarks_doc() {
-    if std::env::var_os("HYPERLATTICE_SKIP_BENCHMARK_REPORTS").is_some()
-        || std::env::var_os("REALISTIC_BLAS_SKIP_BENCHMARK_DOC_UPDATE").is_some()
-        || std::env::args().any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
+/// Refresh the mathbench section of cwd/benchmarks.md from stored medians.
+/// Either skip variable or a test/list/help argument suppresses this writer.
+/// An empty selection preserves the document. Report read and publication
+/// errors to the caller. The complete catalog has its own destination and gate.
+fn update_benchmarks_doc() -> io::Result<()> {
+    if env::var_os("HYPERLATTICE_SKIP_BENCHMARK_REPORTS").is_some()
+        || env::var_os("REALISTIC_BLAS_SKIP_BENCHMARK_DOC_UPDATE").is_some()
+        || env::args_os()
+            .skip(1)
+            .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
     {
-        return;
+        return Ok(());
     }
-
-    let estimates = read_estimates();
-    if estimates.is_empty() {
-        return;
+    if let Some(body) = render_benchmarks_md(&criterion_dir())? {
+        perf_atlas::benchmark_report::write_binary_section(
+            Path::new("benchmarks.md"),
+            "Hyperlattice",
+            "mathbench",
+            &body,
+        )?;
     }
-    let markdown = render_benchmarks_md(&estimates);
-    if let Err(error) = fs::write("benchmarks.md", markdown) {
-        eprintln!("failed to update benchmarks.md: {error}");
-    }
+    Ok(())
 }

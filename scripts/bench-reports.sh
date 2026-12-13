@@ -38,8 +38,6 @@ hyperreal() {
 }
 
 hyperlattice() {
-  # mathbench rewrites benchmarks.md whole, so it runs before the benches
-  # that add sections to it.
   bench hyperlattice --bench mathbench
   bench hyperlattice --bench regression_sentinels
   bench hyperlattice --bench retained_fuzz

@@ -54541,6 +54541,54 @@ no independently attached prose. Expanded harnesses retained the documented
 bodies of the 36 Hyperlimit and 56 HyperDRC fixture tests. The inventory has
 856 tracked Rust paths without an exact ledger reference.
 
+## Mathbench stored reports, trace selection and scalar documentation anchors
+
+On `fc6c5f192`, a stored median and an authored `benchmarks.md` in a temporary
+working directory reproduced whole-file replacement and a fixed Ryzen/Fedora
+caption without host evidence. In the checked-in Hyperlattice catalog the same
+writer owned neither the promoted-case score preceding the medians nor the
+inventory following them.
+
+Reviewed the report paths in `crates/hyperlattice/benches/mathbench.rs`,
+`crates/hyperlattice/benches/mathbench/report.rs` and
+`crates/hyperlattice/benches/mathbench/dispatch_trace.rs`. The stored reader
+now visits the curated identifiers in historical lookup order. It accepts
+zero, displays absent cells as dashes and declines a malformed selected
+median before publication. With no listed measurement the previous tables
+survive. Dynamic row labels and identifiers are owned by the render.
+In `crates/perf-atlas/src/benchmark_report.rs` and
+`crates/perf-atlas/src/benchmark_report/criterion/binary.rs`, the same
+per-binary section publisher serves both authored mean tables and Mathbench's
+median tables. Curated tables and the complete inventory are separate writes.
+Refreshing stored data supplies neither run identity nor hardware attribution.
+
+The trace driver checks the first filter supplied in joined or separate form.
+A missing or empty selection fails before initializing Symbolica. Explicit
+trace mode requires its compile-time feature, propagates publication failures,
+and preserves the previous snapshot when no samples match. The filter selects
+untimed hook names. Setup still runs for all registered families in a trace run.
+
+Six executable regression tests in `scripts/test-benchmark-driver.py` exercise
+the checked-in catalog, historical key lookup and independent median/ratio
+expectations, CRLF surroundings, invalid rows and markers, native argv, both
+feature configurations, and successful and refused trace publication. Native
+Linux checks passed for those tests, the three GMP benchmark-coverage tests and
+the Perf Atlas benchmark-report feature suite including doctests. Warning-denied
+Clippy passed for the report library and both Mathbench configurations. Private
+HTML built with warnings denied for the report library and both benchmark
+configurations using Cargo's compiled dependencies.
+
+Reviewed all declarations in `crates/hyperreal/src/real/constructors.rs`,
+`crates/hyperreal/src/real/linear_combination.rs` and
+`crates/hyperreal/src/computable/constants.rs`. These three module pages link
+to the actual implementations of exact rational ingress, symbolic constants,
+fixed-length scalar products and affine expressions. The Real pi constructor
+clones a thread-local canonical definition. Computable pi uses a fresh node
+and can share numerical approximations. Both affine forms return the offset
+when every lane has a definitely zero factor. All-feature Hyperreal private
+HTML built with warnings denied and all ten method links resolved. The inventory
+now contains 853 tracked Rust paths without an exact ledger reference.
+
 ## Next work
 
 Follow downstream conversions of raw support slabs where the caller also needs the witness-selection receipt or the declared expansion margin.
@@ -54581,8 +54629,6 @@ independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Continue with same-side
 equal-order contact beyond the available normalized comparisons.
-Review specialized CLI paths that parse their own flags before the shared
-report callback, including Mathbench’s stored-report and trace-filter modes.
 Trace the initial-call time ceiling through sweep, fuzz, grid and the atlas
 renderer. Timing inspects the probe’s outcome before discarding it at that
 ceiling, while resource mode can stop on an uninspected warm-up.

@@ -1,6 +1,9 @@
-//! Documentation anchor for linear combinations and transforms of [`crate::Real`].
+//! Fixed-length scalar products and affine expressions on [`crate::Real`].
 //!
-//! This module defines no arithmetic entry points. Implementations remain in
-//! [`super::arithmetic`], alongside the rational and symbolic constructors they
-//! reuse. Dot products and affine combinations select retained exact-rational or
-//! symbolic paths there; this anchor neither evaluates nor reassociates a sum.
+//! [`crate::Real::dot2_refs`], [`crate::Real::dot3_refs`] and
+//! [`crate::Real::dot4_refs`] accept borrowed lanes. The three- and four-lane
+//! affine forms add an independent offset to the sum of coefficient–value
+//! products. Coefficients may have any sum. If every product is definitely
+//! zero, [`crate::Real::affine_combination3_refs`] and
+//! [`crate::Real::affine_combination4_refs`] return a clone of the offset.
+//! All five implementations share the representation in [`super::arithmetic`].

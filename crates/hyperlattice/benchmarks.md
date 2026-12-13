@@ -37,7 +37,7 @@ Run the Criterion benchmark suite:
 cargo bench --bench mathbench
 ```
 
-Run dispatch path tracing separately:
+Run dispatch path tracing separately. To select rows, add `--trace-dispatch-filter` followed by one or more comma-separated substrings. A run with no matching samples reports an error and preserves the previous trace.
 
 ```sh
 cargo bench --bench mathbench --features hyperreal-dispatch-trace -- --write-dispatch-trace-md
@@ -49,9 +49,9 @@ Refresh this file from existing Criterion estimates without rerunning the full s
 cargo bench --bench mathbench -- --update-benchmarks-md
 ```
 
-The `mathbench` suite benchmarks the Real-primary crate path and writes this file from Criterion's median estimates after a real benchmark run. The exact-dyadic column imports each finite binary64 fixture as its exact dyadic rational value; it does not perform binary64 arithmetic. The explicit-rational column constructs the corresponding authored rational inputs directly. The `numerica128` comparison column runs at 128-bit precision, `gmp_mpfr128` uses Rug's GMP/MPFR stack with 128-bit MPFR scalars, and the `symbolica` column exercises Symbolica's symbolic expression engine. Missing cells mean that the corresponding estimate was not present in `target/criterion` when this file was generated.
+The `mathbench` suite benchmarks the Real-primary crate path and refreshes the Benchmark Results section from stored Criterion medians. The exact-dyadic column imports each finite binary64 fixture as its exact dyadic rational value; it does not perform binary64 arithmetic. The explicit-rational column constructs the corresponding authored rational inputs directly. The `numerica128` comparison column runs at 128-bit precision, `gmp_mpfr128` uses Rug's GMP/MPFR stack with 128-bit MPFR scalars, and the `symbolica` column exercises Symbolica's symbolic expression engine. Missing cells mean that the corresponding estimate was not present in the selected Criterion directory when this file was generated.
 
-Each benchmarked operation rotates through adversarial inputs for its valid domain: near-zero values, large and tiny magnitudes, cancellation-prone vectors, near-singular matrices, range-reduction-heavy trigonometric arguments, and boundary-adjacent inverse trigonometric and inverse hyperbolic values.
+The suite includes cases with near-zero values, large and tiny magnitudes, cancellation-prone vectors, near-singular matrices, range-reduction-heavy trigonometric arguments, and boundary-adjacent inverse trigonometric and inverse hyperbolic values.
 
 ## Operation Coverage
 
@@ -61,9 +61,10 @@ Each benchmarked operation rotates through adversarial inputs for its valid doma
 - Matrix construction, zero, identity, transpose, determinant, inverse, reciprocal, powers, matrix/matrix arithmetic, matrix/scalar arithmetic, matrix/vector transformation, scalar division, matrix division, and checked/abort-aware variants for 3x3 and 4x4 matrices.
 - Borrowed API operator coverage for scalar, vector, matrix, matrix/vector, and complex reference combinations.
 
+<!-- BEGIN mathbench -->
 ## Benchmark Results
 
-The following Criterion median estimates were collected on an AMD Ryzen 7 5800X3D on Fedora. Values are formatted to two digits after the decimal.
+Historical Criterion median estimates. The previous generator supplied a fixed host description for every refresh. The stored medians do not identify the measurement host.
 
 ### Real Operations
 
@@ -382,6 +383,7 @@ The following Criterion median estimates were collected on an AMD Ryzen 7 5800X3
 | `complex div refs` | 227.47 ns | 235.40 ns | 536.38 ns | 457.07 ns | 26.98 us | 0.42x | 0.50x | 0.01x |
 | `complex neg ref` | 29.59 ns | 29.98 ns | 35.12 ns | 34.90 ns | 3.05 us | 0.84x | 0.85x | 0.01x |
 | `complex div_real_ref` | 127.65 ns | 144.26 ns | 115.30 ns | 108.83 ns | 6.14 us | 1.11x | 1.17x | 0.02x |
+<!-- END mathbench -->
 
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report

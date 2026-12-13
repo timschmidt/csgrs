@@ -17,15 +17,16 @@
 //! functions and their fixture setup still run. Trace hooks execute selected
 //! closures outside Criterion's measured loops. This mode still initializes
 //! Symbolica and does not bound setup, allocation or scalar work. With tracing
-//! disabled at compile time the hooks and trace writer are no-ops, but setup still
-//! occurs. A trace filter controls hook names, not which families are initialized.
+//! disabled at compile time the driver rejects diagnostic mode before setup.
+//! A trace filter selects hook names across all initialized families.
 //!
-//! Report writers can overwrite working-directory files or the crate's generated
-//! benchmark section. HYPERLATTICE_SKIP_BENCHMARK_REPORTS suppresses these Markdown
-//! updates; it does not suppress workload setup or Criterion's own output files.
+//! Stored medians update the mathbench section in the working directory. The shared
+//! catalog updates its own section in the crate. Explicit refresh propagates errors.
+//! HYPERLATTICE_SKIP_BENCHMARK_REPORTS suppresses these Markdown updates.
+//! Workload setup and Criterion output still run in benchmark mode.
 //! No policy receipt or numerical correctness check is added by this driver.
 
-use std::{cell::Cell, collections::BTreeMap, env, fs, hint::black_box, path::Path};
+use std::{cell::Cell, env, fs, hint::black_box, io, path::Path};
 
 use criterion::{BatchSize, BenchmarkGroup, Criterion};
 use hyperlattice::Rational;
@@ -97,48 +98,74 @@ fn load_symbolica_license_key() -> Option<String> {
         })
 }
 
-/// Select stored-report, diagnostic or Criterion mode, then invoke families in order.
-///
-/// The first trace-filter occurrence wins, accepting --trace-dispatch-filter=value
-/// or a separate following token. A following flag can itself be consumed as that
-/// token; a final bare flag yields no value. Enabled trace support splits the value
-/// on commas, trims it and uses case-sensitive substring matches. The filter alone
-/// does not enable tracing and is not stripped before normal Criterion parsing.
-///
-/// Stored-report mode precedes tracing and all engine setup. Diagnostic mode skips
-/// Criterion's argv parsing, installs $^ to exclude measured rows, begins trace
-/// collection and eventually attempts only the trace report. Other flags do not
-/// automatically short-circuit that mode. Normal mode calls final_summary followed
-/// by local and shared Markdown writers; all sixteen family functions run in their
-/// listed order after Symbolica initialization, subject to earlier errors/exits.
-/// This entry point neither catches workload panics nor validates numeric outputs.
-fn main() {
-    let args: Vec<String> = env::args().collect();
-    // Dispatch trace can be targeted with this comma-separated pattern list so
-    // we can measure narrow regression surfaces while avoiding a full trace
-    // run during normal iteration.
-    // Note: comma-delimited fragments are matched with substring checks by
-    // design to keep filter overhead low and stable in benchmark-driver code.
-    let trace_filter = args.iter().enumerate().find_map(|(index, arg)| {
-        arg.strip_prefix("--trace-dispatch-filter=")
-            .map(std::string::ToString::to_string)
-            .or_else(|| {
-                (arg == "--trace-dispatch-filter" && index + 1 < args.len())
-                    .then(|| args[index + 1].clone())
-            })
-    });
+/// Read the first trace filter from user arguments. Joined values can start
+/// with a dash. A separate value must precede the next option. Require UTF-8
+/// and at least one nonempty comma-separated fragment for substring matching.
+fn trace_filter(args: &[std::ffi::OsString]) -> io::Result<Option<&str>> {
+    let missing = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--trace-dispatch-filter requires a nonempty substring",
+        )
+    };
+    for (index, arg) in args.iter().enumerate() {
+        let bytes = if arg == "--trace-dispatch-filter" {
+            args.get(index + 1)
+                .map(|value| value.as_encoded_bytes())
+                .filter(|value| !value.starts_with(b"-"))
+                .ok_or_else(missing)?
+        } else if let Some(value) = arg
+            .as_encoded_bytes()
+            .strip_prefix(b"--trace-dispatch-filter=")
+        {
+            value
+        } else {
+            continue;
+        };
+        let value = std::str::from_utf8(bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--trace-dispatch-filter requires UTF-8",
+            )
+        })?;
+        if value.split(',').all(|fragment| fragment.trim().is_empty()) {
+            return Err(missing());
+        }
+        return Ok(Some(value));
+    }
+    Ok(None)
+}
 
+/// Refresh stored reports, collect selected untimed traces, or run Criterion.
+/// Stored-report mode takes precedence. Metadata and smoke flags suppress
+/// explicit trace runs. Invalid trace selections fail before engine setup.
+/// Ordinary runs delegate argv to Criterion and log optional report errors
+/// after the final summary. Explicit report commands propagate I/O failures.
+fn main() -> io::Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--update-benchmarks-md") {
-        update_benchmarks_doc();
-        update_complete_benchmark_report();
-        return;
+        update_benchmarks_doc()?;
+        return update_complete_benchmark_report();
     }
 
     let trace_only = args
         .iter()
         .any(|arg| arg == "--write-dispatch-trace-md" || arg == "--dispatch-trace-only");
     if trace_only {
-        begin_dispatch_trace_run(trace_filter.as_deref());
+        if args
+            .iter()
+            .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
+        {
+            return Ok(());
+        }
+        let filter = trace_filter(&args)?;
+        if !cfg!(feature = "hyperreal-dispatch-trace") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "dispatch traces require the hyperreal-dispatch-trace feature",
+            ));
+        }
+        begin_dispatch_trace_run(filter);
     }
 
     // Restricted Symbolica aborts as a second instance when any child process
@@ -169,31 +196,35 @@ fn main() {
     bench_borrowed_operations(&mut criterion);
     bench_real_representations(&mut criterion);
     if trace_only {
-        write_dispatch_trace_report();
+        enabled::write_report()?;
     } else {
         criterion.final_summary();
-        update_benchmarks_doc();
-        update_complete_benchmark_report();
+        if let Err(error) = update_benchmarks_doc() {
+            eprintln!("failed to update mathbench report: {error}");
+        }
+        if let Err(error) = update_complete_benchmark_report() {
+            eprintln!("failed to update complete benchmark report: {error}");
+        }
     }
+    Ok(())
 }
 
 /// Apply the shared writer's argv/environment gate and report its I/O outcome.
 ///
 /// Success logs destination and stored-data counts, not newly measured coverage.
-/// Errors log to stderr without failing the process. The shared gate can suppress
+/// Errors propagate to the caller. The shared gate can suppress
 /// this call even when --update-benchmarks-md explicitly selected stored-report mode.
-fn update_complete_benchmark_report() {
+fn update_complete_benchmark_report() -> io::Result<()> {
     if benchmark_report::reports_disabled() {
-        return;
+        return Ok(());
     }
-    match benchmark_report::write_benchmarks_md() {
-        Ok(summary) => eprintln!(
-            "updated {} from {} Criterion rows, {} comparisons, and {} benchmark suites",
-            summary.path.display(),
-            summary.rows,
-            summary.comparisons,
-            summary.suites,
-        ),
-        Err(error) => eprintln!("failed to update complete benchmark report: {error}"),
-    }
+    let summary = benchmark_report::write_benchmarks_md()?;
+    eprintln!(
+        "updated {} from {} Criterion rows, {} comparisons, and {} benchmark suites",
+        summary.path.display(),
+        summary.rows,
+        summary.comparisons,
+        summary.suites,
+    );
+    Ok(())
 }

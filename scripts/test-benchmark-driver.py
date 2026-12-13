@@ -71,6 +71,156 @@ class KernelSelection(unittest.TestCase):
                         self.assertFalse(required - enabled, f"missing {required - enabled} in {args}")
 
 
+class MathbenchReports(unittest.TestCase):
+    """Exercise explicit report modes with isolated estimates and Markdown destinations."""
+
+    @classmethod
+    def setUpClass(cls):
+        """Locate Cargo's test-profile benchmark executables without running timings."""
+        cls.binaries = {}
+        for mode, features in (("timing", []), ("trace", ["--features", "hyperreal-dispatch-trace"])):
+            build = subprocess.run([
+                "cargo", "test", "--locked", "-p", "hyperlattice", "--bench", "mathbench",
+                "--no-run", "--message-format=json", *features,
+            ], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+            artifacts = (json.loads(line) for line in build.stdout.splitlines())
+            cls.binaries[mode] = next(row["executable"] for row in artifacts
+                                      if row.get("executable") and row["target"]["name"] == "mathbench")
+
+    def setUp(self):
+        """Give each test its own cwd and stored-result tree; enable report publication."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.criterion = self.root / "criterion"
+        self.env = dict(os.environ, CRITERION_HOME=str(self.criterion))
+        for key in ("HYPERLATTICE_SKIP_BENCHMARK_REPORTS", "REALISTIC_BLAS_SKIP_BENCHMARK_DOC_UPDATE"):
+            self.env.pop(key, None)
+        self.report = self.root / "benchmarks.md"
+
+    def invoke(self, *args, mode="timing", check=True):
+        """Run the real driver without Cargo's --bench flag so the crate catalog stays isolated."""
+        return subprocess.run([self.binaries[mode], *args], cwd=self.root, env=self.env,
+                              capture_output=True, text=True, check=check, timeout=120)
+
+    def estimate(self, name, contents):
+        """Install one stored Criterion estimate beneath the selected directory."""
+        path = self.criterion / name / "new/estimates.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+
+    def test_curated_section_and_median_provenance(self):
+        """Refresh a historical section twice while retaining surrounding bytes and authored tables."""
+        begin, end = b"<!-- BEGIN mathbench -->", b"<!-- END mathbench -->"
+        prefix = b"# Notes\r\n\r\n<!-- BEGIN promoted -->\r\nscore\r\n<!-- END promoted -->\r\n"
+        suffix = b"\r\n<!-- BEGIN COMPLETE BENCHMARK REPORT -->\r\ncatalog\r\n<!-- END COMPLETE BENCHMARK REPORT -->"
+        self.report.write_bytes(prefix + begin + b"\nold machine and rows\n" + end + suffix)
+        self.estimate("scalar_ops/realistic_zero", '{"median":{"point_estimate":125},"mean":{"point_estimate":999}}')
+        self.estimate("scalar_ops/gmp_mpfr128_zero", '{"median":{"point_estimate":25}}')
+        self.estimate("scalar_trig/hyperreal_0.1_sin", '{"median":{"point_estimate":42}}')
+        self.invoke("--update-benchmarks-md")
+        result = self.report.read_bytes()
+        self.assertTrue(result.startswith(prefix + begin))
+        self.assertTrue(result.endswith(end + suffix))
+        self.assertIn(b"| `zero` | 125.00 ns | - | - | 25.00 ns | - | - | 5.00x | - |", result)
+        self.assertIn(b"| `sin 0.1` | 42.00 ns", result)
+        for stale in (b"old machine", b"Ryzen", b"Fedora"):
+            self.assertNotIn(stale, result)
+        self.invoke("--update-benchmarks-md")
+        self.assertEqual(self.report.read_bytes(), result)
+
+    def test_shipped_catalog_refreshes_in_place(self):
+        """The shipped markers enclose the historical tables and exclude both neighboring sections."""
+        source = (ROOT / "crates/hyperlattice/benchmarks.md").read_bytes()
+        begin, end = b"<!-- BEGIN mathbench -->", b"<!-- END mathbench -->"
+        prefix, marked = source.split(begin)
+        historical, suffix = marked.split(end)
+        self.assertIn(b"<!-- END promoted_slow_offender_score -->", prefix)
+        self.assertIn(b"### Borrowed API Operations", historical)
+        self.assertIn(b"<!-- BEGIN COMPLETE BENCHMARK REPORT -->", suffix)
+        self.report.write_bytes(source)
+        self.estimate("scalar_ops/hyperreal_zero", '{"median":{"point_estimate":81}}')
+        self.invoke("--update-benchmarks-md")
+        fresh = self.report.read_bytes()
+        self.assertTrue(fresh.startswith(prefix + begin) and fresh.endswith(end + suffix))
+        self.assertEqual(fresh.count(b"## Benchmark Results\n"), 1)
+        self.assertIn(b"| `zero` | 81.00 ns", fresh)
+
+    def test_failed_and_empty_refresh_preserve_destination(self):
+        """Missing or unrelated data, corrupt listed rows and malformed markers preserve the report."""
+        original = b"notes with no trailing newline"
+        self.report.write_bytes(original)
+        self.estimate("other/operation", '{"median":{"point_estimate":99}}')
+        self.invoke("--update-benchmarks-md")
+        self.assertEqual(self.report.read_bytes(), original)
+        self.estimate("scalar_ops/hyperreal_zero", '{"median":{"point_estimate":11}}')
+        for data in ("{", "{}", '{"median":{"point_estimate":-1}}'):
+            with self.subTest(data=data):
+                self.estimate("scalar_ops/hyperreal_one", data)
+                failed = self.invoke("--update-benchmarks-md", check=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("hyperreal_one", failed.stderr)
+                self.assertEqual(self.report.read_bytes(), original)
+        self.estimate("scalar_ops/hyperreal_one", '{"median":{"point_estimate":0}}')
+        self.invoke("--update-benchmarks-md")
+        self.assertTrue(self.report.read_bytes().startswith(original + b"\n\n<!-- BEGIN mathbench -->"))
+        damaged = original + b"\n<!-- BEGIN mathbench -->\n"
+        self.report.write_bytes(damaged)
+        failed = self.invoke("--update-benchmarks-md", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("marker", failed.stderr)
+        self.assertEqual(self.report.read_bytes(), damaged)
+
+    def test_trace_filter_errors_and_metadata_gates(self):
+        """Reject missing/empty filters and feature-disabled trace mode before touching reports."""
+        for args in (["--trace-dispatch-filter"], ["--trace-dispatch-filter", "--bench"],
+                     ["--trace-dispatch-filter=, ,"], ["--trace-dispatch-filter", ""]):
+            with self.subTest(args=args):
+                failed = self.invoke("--dispatch-trace-only", *args, mode="trace", check=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("requires a nonempty substring", failed.stderr)
+        failed = self.invoke("--write-dispatch-trace-md", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("hyperreal-dispatch-trace", failed.stderr)
+        for flag in ("--list", "--help", "--test"):
+            self.invoke("--dispatch-trace-only", flag, mode="trace")
+        self.assertFalse((self.root / "dispatch_trace.md").exists())
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix argv bytes and a custom argv[0]")
+    def test_native_arguments_and_executable_name(self):
+        """The executable name cannot select stored mode; invalid filter bytes yield a diagnostic."""
+        run = subprocess.run(["--update-benchmarks-md", "--dispatch-trace-only"],
+                             executable=self.binaries["timing"], cwd=self.root, env=self.env,
+                             capture_output=True, check=False)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(b"hyperreal-dispatch-trace", run.stderr)
+        for args in ([b"--trace-dispatch-filter=\xff"], ["--trace-dispatch-filter", b"\xff"]):
+            failed = self.invoke("--dispatch-trace-only", *args, mode="trace", check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("requires UTF-8", failed.stderr)
+        self.invoke("--update-benchmarks-md", b"\xff")
+
+    def test_selected_trace_and_refused_publication(self):
+        """Accept both filter spellings, report only the selected row and propagate write failures."""
+        name = "vector_ops/hyperreal/vec3 dot_sparse"
+        path = self.root / "dispatch_trace.md"
+        self.invoke("--dispatch-trace-only", "--trace-dispatch-filter", name, mode="trace")
+        report = path.read_text()
+        rows = {line.split("`")[1] for line in report.splitlines() if line.startswith("| `")}
+        self.assertEqual(rows, {name})
+        failed = self.invoke("--dispatch-trace-only", "--trace-dispatch-filter=absent-row",
+                             mode="trace", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("no dispatch trace samples", failed.stderr)
+        self.assertEqual(path.read_text(), report)
+        path.unlink()
+        path.mkdir()
+        failed = self.invoke("--write-dispatch-trace-md", f"--trace-dispatch-filter={name}",
+                             mode="trace", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertTrue(path.is_dir())
+
+
 class ArrangementProbe(unittest.TestCase):
     """Exercise fixture identity through the example's command-line entry point."""
 

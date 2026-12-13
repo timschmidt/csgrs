@@ -9,10 +9,10 @@
 #[cfg(feature = "hyperreal-dispatch-trace")]
 mod enabled {
     use std::collections::BTreeMap;
-    use std::fs;
     use std::hint::black_box;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
+    use std::{io, path::Path};
 
     /// Lazily allocated named snapshots; later nonempty samples replace equal names.
     static ROWS: OnceLock<Mutex<BTreeMap<String, hyperreal::dispatch_trace::TraceSnapshot>>> =
@@ -365,7 +365,7 @@ mod enabled {
     /// Overwrite working-directory dispatch_trace.md from currently retained rows.
     ///
     /// Presence of HYPERLATTICE_SKIP_BENCHMARK_REPORTS returns before locking. Empty stores
-    /// also return, leaving any existing report untouched. Both locks remain held during
+    /// return an error and preserve the previous report. Both locks remain held during
     /// rendering and writing; poisoned locks panic. Profile rows are cloned and stably
     /// sorted by matrix, kernel and input_rank, preserving insertion order on equal keys.
     /// The ordinary snapshot map supplies lexicographic names and recorder-sorted paths.
@@ -377,12 +377,11 @@ mod enabled {
     /// counts describe heuristic hook expansion, not observed scalar operations.
     ///
     /// Labels are not escaped for Markdown. No revision, actual feature configuration,
-    /// validation result or timing samples are recorded. Writes have no atomic replacement,
-    /// locking against other processes or parent-directory creation; I/O errors log without
-    /// returning failure. Does not clear stores, disable sampling or parse command-line flags.
-    pub fn write_report() {
+    /// validation result or timing samples are recorded. The snapshot writer preserves existing permissions and
+    /// symlink targets and propagates publication failures. Does not clear stores, disable sampling or parse command-line flags.
+    pub fn write_report() -> io::Result<()> {
         if std::env::var_os("HYPERLATTICE_SKIP_BENCHMARK_REPORTS").is_some() {
-            return;
+            return Ok(());
         }
 
         let rows = rows().lock().expect("dispatch trace rows lock poisoned");
@@ -390,7 +389,10 @@ mod enabled {
             .lock()
             .expect("matrix profile rows lock poisoned");
         if rows.is_empty() && matrix_rows.is_empty() {
-            return;
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no dispatch trace samples matched",
+            ));
         }
 
         let mut out = String::new();
@@ -486,9 +488,7 @@ mod enabled {
             }
         }
 
-        if let Err(error) = fs::write("dispatch_trace.md", out) {
-            eprintln!("failed to update dispatch_trace.md: {error}");
-        }
+        perf_atlas::benchmark_report::write_snapshot(Path::new("dispatch_trace.md"), &out)
     }
 }
 
@@ -530,8 +530,13 @@ mod enabled {
         let _ = sample;
     }
 
-    /// Return without inspecting environment, trace stores or files when tracing is disabled.
-    pub fn write_report() {}
+    /// Report the missing build feature if called directly in a timing build.
+    pub fn write_report() -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "dispatch traces require the hyperreal-dispatch-trace feature",
+        ))
+    }
 }
 
 use enabled::{
@@ -541,9 +546,4 @@ use enabled::{
 /// Forward run setup to the feature-selected implementation; disabled builds do nothing.
 fn begin_dispatch_trace_run(filter: Option<&str>) {
     enabled::begin_trace_run(filter);
-}
-
-/// Forward report writing to the feature-selected implementation, preserving its gate/errors.
-fn write_dispatch_trace_report() {
-    enabled::write_report();
 }

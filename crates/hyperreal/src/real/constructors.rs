@@ -1,7 +1,6 @@
-//! Documentation anchor for constructing [`crate::Real`].
+//! Construction and exact numeric ingress for [`crate::Real`].
 //!
-//! This module defines no constructors of its own. Public and internal
-//! constructors live in [`super::arithmetic`], where symbolic simplification,
-//! arithmetic rewrites and structural queries share the same private
-//! representation invariants. This anchor preserves the semantic grouping in
-//! private documentation without introducing another construction path.
+//! [`crate::Real::new`] takes ownership of an exact rational. Named constants
+//! such as [`crate::Real::pi`] clone a thread-local symbolic definition. Both
+//! constructors live in [`super::arithmetic`]. Numeric conversion traits are
+//! implemented in [`super::convert`].

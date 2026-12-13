@@ -185,6 +185,28 @@ pub fn write_section(path: &Path, crate_title: &str, section: &str) -> io::Resul
     Section::Catalog.write(path, crate_title, section)
 }
 
+/// Publish Markdown between the standalone BEGIN and END comments for a benchmark
+/// binary. The trusted binary name identifies the section. An unmarked document
+/// gains a section at the end. An incomplete or duplicate marker pair is an error.
+/// Existing content outside the pair and the destination's permissions survive a
+/// refresh. Callers updating separate sections must serialize their writes.
+pub fn write_binary_section(
+    path: &Path,
+    crate_title: &str,
+    bench_binary: &str,
+    body: &str,
+) -> io::Result<()> {
+    let begin = format!("<!-- BEGIN {bench_binary} -->");
+    let end = format!("<!-- END {bench_binary} -->");
+    let separator = if body.ends_with('\n') { "" } else { "\n" };
+    let section = format!("{begin}\n{body}{separator}{end}\n");
+    Section::Binary {
+        begin: &begin,
+        end: &end,
+    }
+    .write(path, crate_title, &section)
+}
+
 /// Replace a wholly generated report, or create it if absent. Follow existing
 /// symlinks and preserve target permissions. I/O errors leave the previous
 /// contents in place. Concurrent writers to an existing file publish whole

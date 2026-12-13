@@ -1,7 +1,7 @@
 //! Render authored benchmark groups from the stored Criterion mean for each listed row.
 
 use super::{criterion_dir, mean_estimate, read_json};
-use crate::benchmark_report::Section;
+use crate::benchmark_report::write_binary_section;
 use std::{io, path::Path};
 
 /// One authored benchmark row and its explanatory text.
@@ -61,12 +61,7 @@ fn publish(
     description: &str,
     groups: &[BenchGroupDoc],
 ) -> io::Result<()> {
-    let begin = format!("<!-- BEGIN {bench_binary} -->");
-    let end = format!("<!-- END {bench_binary} -->");
-    let mut out = String::new();
-    out.push_str(&begin);
-    out.push('\n');
-    out.push_str(&format!("## `{bench_binary}`\n\n"));
+    let mut out = format!("## `{bench_binary}`\n\n");
     out.push_str(description);
     out.push_str("\n\n");
 
@@ -107,13 +102,7 @@ fn publish(
         out.push('\n');
     }
 
-    out.push_str(&end);
-    out.push('\n');
-    Section::Binary {
-        begin: &begin,
-        end: &end,
-    }
-    .write(path, crate_title, &out)
+    write_binary_section(path, crate_title, bench_binary, &out)
 }
 
 /// Display nanoseconds with two decimals below 1,000 and three in larger units.
