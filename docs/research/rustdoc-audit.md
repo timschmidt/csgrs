@@ -55740,6 +55740,110 @@ package module and 103 to project manifests. All 163 and 70 items respectively
 outside derived trait implementations had attached documentation. The
 remaining 87 and 33 members came from derives.
 
+## Content-addressed publication and recursive project provenance (2026-12-13)
+
+Reviewed the publication and load paths in `crates/hypercircuit/src/package.rs`
+and the filesystem boundary in `crates/hypercircuit/src/package/storage.rs`.
+Both package formats accept a validated artifact and a caller-supplied source
+coordinate. Publication encodes canonical bytes once and uses that buffer for
+both the digest and the staged write. A byte-identical existing file is a hit.
+Comparison reads through EOF with an 8 KiB buffer. A successful load still
+checks the digest, validated canonical encoding, package name and version.
+The full artifact and its re-encoding can occupy memory together during load.
+
+On `e1eb3529a`, a separate Linux writer hit a file-size limit while publishing
+a circuit library. Its next publisher failed with `ArtifactDigestCollision`.
+Missing objects also lost the native `NotFound` cause in both public loaders.
+The regressions in `crates/hypercircuit/tests/package_store.rs` cover competing
+publishers, conflicting pre-existing bytes, ordinary write failure, abrupt
+termination and fresh retry. P6 requires an inspectable I/O cause, and P20
+applies to publication of partial output. Writers now sync their staging file
+and install it without replacing an existing destination. A killed writer can
+leave an unreferenced staging file. The contract covers process interruption;
+the tests do not simulate storage-device or power failure.
+
+Reviewed `crates/hypercircuit/src/project.rs` and
+`crates/hypercircuit/tests/project.rs` in full. Each direct child binds checked
+port and net handles before it is appended. Compilation composes transforms
+along each path, uses the root substrate and validates the flattened circuit
+and board. Two independent declarations of the same reusable circuit and
+layout lost the second source history on the target revision. The first
+per-definition history remains available. A path with a different history
+now retains it in full, including trace order and call sites. The regression
+checks both histories, reuse of the first history, root lookup, nested paths
+and an absent path. A missing referenced circuit also failed to expose its
+hierarchy diagnostic through the standard error chain. The composition
+wrapper in `crates/hypercircuit/src/layout_module.rs` and the project wrapper
+now retain that chain.
+
+Reviewed `crates/hypercircuit/examples/reusable_parts.rs`,
+`crates/hypercircuit/examples/declarative_board.rs`,
+`crates/hypercircuit/examples/signal_bundles.rs`,
+`crates/hypercircuit/examples/kicad_roundtrip.rs` and
+`crates/hypercircuit/examples/semantic_edit.rs` in full. They cover shared
+resistor definitions, lowering a single exact trace, binding dual logic
+interfaces, exporting supported board data, and replaying an exact width
+edit from history. The KiCad examples report omissions and write each emitted
+sidecar individually. Sidecars already at the output basename can survive
+when the exporter omits them.
+
+Reviewed the shared KiCad syntax tree and both parser entry points in
+`crates/hypercircuit/src/sexp.rs`. The compiler-independent parser regression
+showed that the two quoted values in `(text "(" ")")` became a nested list.
+Lexical tokens now distinguish delimiters from decoded atoms, preserving
+list boundaries in board/schematic documents and multi-root rule files.
+The lexer retains the existing escape decoding. Tokenization and the tree
+each retain text, and recursive descent has no configured nesting limit.
+
+A targeted review of `crates/hypercircuit/src/kicad_import.rs` reproduced
+`MissingBoardOutline` with the retained hyperdrc board
+`crates/hyperdrc/tests/fixtures/rule-export.kicad_pcb`. Its perimeter is one
+`gr_rect`. P6 and P19 require the adapter to preserve editable supported
+geometry and report its limitations. Board import and the footprint-library
+graphics reader in `crates/hypercircuit/src/kicad_library.rs` now use the
+same local corner ordering from `crates/hypercircuit/src/kicad.rs`.
+The closed contour stays together through placement and outline assembly.
+The minimized regression in `crates/hypercircuit/tests/curved_outline.rs`
+checks every oriented edge on import and after a width edit, export and replay.
+A back-side quarter-turn cutout checks all four independently expected
+coordinates. A valid exterior accompanies the invalid rectangle cases.
+The existing contour sorter uses the magnitude of the area polygon formed by
+segment starts. These fixtures exercise a single rectangular exterior and
+one contained rectangular hole.
+
+Reviewed `crates/hypercircuit/examples/kicad_schematic.rs` and
+`crates/hypercircuit/examples/kicad_stackup_rules.rs` in full. The schematic
+example reads emitted presentation data against the authored divider circuit.
+The board example projects a three-layer stackup and POWER net-class settings
+into board, project and design-rule files. Reviewed
+`crates/hypercircuit/tests/kicad_schematic.rs` in full. The multipart
+symbol's text graphic now exercises a literal opening parenthesis through
+the public writer, reader and KiCad renderer. Two-sheet identity checks
+also run when KiCad CLI is absent. The CLI fixtures use owned temporary
+directories for their drawings and settings, including the multipart test
+which previously left its directory behind.
+
+With DRC, interchange and LCEDA enabled, 168 Hypercircuit library and
+integration tests passed across the selected targets. Layout alone passed
+37 library and layout tests. The nine schematic integration tests passed
+without default features, including the installed KiCad CLI. A dedicated
+temporary root was empty after that run. The original board passed the
+round-trip and semantic-edit examples. Its four directed perimeter edges
+survived both exports and its F.Cu route from (10, 10) to (20, 10) changed
+from 0.1 to 0.25 mm after undo, history persistence and redo. The importer
+reported seven omissions on the original fixture. The standalone divider
+recovered three drawing wires. The stackup example emitted 27 scalar
+projections and zero export omissions. Reimport with both companion files
+reported one omission and produced both companions again.
+
+Workspace formatting, focused Clippy and private Rustdoc HTML passed. An
+interchange private library JSON inventory found attached documentation on
+all 254 named items outside derived trait implementations across the package
+module, storage module, recursive project and shared S-expression parser.
+The remaining 97 items without attached prose were derived trait members.
+The path inventory found 731 of 3,187 tracked Rust files without an exact
+ledger reference. Whole-file reviews and targeted reads are identified above.
+
 ## Next work
 
 Follow stitching and grid-bound uncertainty through serialized release
@@ -55749,9 +55853,11 @@ status and counts. Trace scalar-distance failures and work within a single
 candidate's board, polygon and collision predicates. Check cancellation
 during an in-flight predicate and allocation of the resolved via inventory.
 Trace native interchange errors flattened to text in `SemanticInterchangeError::Json`
-and in project TOML, package I/O and package JSON errors. Trace concurrent publication of the same
-digest, interrupted writes to a final artifact path, and repeated validation
-and materialization of canonical bytes in the package store.
+and in project TOML and package JSON errors. Check multi-file KiCad output
+when a destination already has rule or project sidecars, when the input and
+output share a basename, and when a later sidecar write fails. Check the
+board importer's classification of touching or disconnected cycles, open
+chains and curved contours whose anchor polygon omits circular-segment area.
 Check native clearance against the regularized material boundary when authored
 contours overlap. Compare tangency at inset boundaries across native and
 other curve families.

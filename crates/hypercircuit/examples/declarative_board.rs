@@ -1,3 +1,5 @@
+//! Build and validate a one-layer board with one exact straight trace.
+
 use hypercircuit::{
     AdapterKind, BoardId, BoardOutline, Circuit, CircuitId, Net, NetId, PcbDesignRules, PcbLayout,
     PcbRoute, PcbStackup, Real, RouteId, RoutingNetAliases, StackupLayer, StackupLayerKind,
@@ -6,10 +8,12 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Construct an integer point in board coordinates.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Validate the declared circuit and board, resolve the net alias and lower its route to Hyperpath.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let signal = NetId::new("SIGNAL")?;
     let circuit = Circuit::new(

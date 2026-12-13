@@ -7,6 +7,7 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Instantiate two resistor values with distinct placements, then check that their model, symbol and land pattern are shared.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut design = Design::new(
         "reusable-parts",

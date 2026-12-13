@@ -1,4 +1,4 @@
-//! Emit a KiCad board with exact physical stackup and custom-rule companion.
+//! Export a two-layer board, its POWER net-class settings and KiCad custom rules.
 
 use std::path::PathBuf;
 
@@ -10,10 +10,13 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 
+/// Keep the board outline in integer millimeters before decimal export.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Write the board at the supplied path and its rule and project companions alongside it.
+/// The report counts numeric projections and omissions. Each file write can fail independently.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::env::args()
         .nth(1)

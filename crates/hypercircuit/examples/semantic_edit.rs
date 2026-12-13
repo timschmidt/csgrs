@@ -8,6 +8,7 @@ use hypercircuit::{
     KiCadExportOptions, KiCadImportOptions, KiCadImportReport, Real, RouteId, SemanticDocument,
 };
 
+/// Apply the exact integer-ratio width to a named route, undo, reload the history and redo before exporting the board and emitted sidecars.
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args().skip(1);
     let input = arguments

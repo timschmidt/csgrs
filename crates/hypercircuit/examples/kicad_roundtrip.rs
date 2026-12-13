@@ -7,6 +7,7 @@ use hypercircuit::{
     BoardId, CircuitId, KiCadExportOptions, KiCadImportOptions, KiCadImportReport, Real,
 };
 
+/// Import a board using its adjacent project and rule files when present. Write the exported board and emitted sidecars, then report omissions.
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args().skip(1);
     let input = arguments

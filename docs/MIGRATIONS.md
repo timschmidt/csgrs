@@ -5,6 +5,40 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## KiCad rectangular outlines and quoted delimiters (2026-12-13)
+
+Board import now accepts a straight-sided `gr_rect` or `fp_rect` on
+`Edge.Cuts` with one two-coordinate `start` and one `end`. The four exact
+corners form a closed contour. Footprint rectangles follow the placement's
+reflection, rotation and translation. Board export writes four line edges.
+Match the new `KiCadImportError::DegenerateBoardRectangle` for a zero side
+and `UnsupportedRectangleAttribute` for an unrecognized rectangle attribute.
+Missing, duplicated or malformed corner fields produce a parse or number error.
+
+KiCad board, schematic, library and rule readers now retain quoted `"("`
+and `")"` as atom values. Only unquoted parentheses delimit lists.
+
+## Package publication and module source history (2026-12-13)
+
+Package publication installs a synced file in the digest namespace. A retry
+after a writer terminates can publish the same coordinate. An identical
+existing object returns `created == false`. Different bytes at that path
+still produce `ArtifactDigestCollision` and remain available for inspection.
+The store needs same-directory staging and filesystem support for installing
+a file without replacing an existing destination. A killed process can leave
+a `.package-*` staging file. Readers and subsequent publishers use the digest
+path. Directory-entry durability after power loss depends on the filesystem.
+
+`PackageResolutionError::ArtifactIo` now carries `PackageFileError`. Inspect
+its `operation` and `path`, or downcast the resolution error's `source()`
+to `std::io::Error` for the original kind and OS code.
+
+Use `CheckedProject::source_map_at` with the full design-module instance
+path to recover its ordered authoring history. An empty path selects the root.
+`CheckedProject::sources` still gives the first history for each reusable
+circuit definition. Struct literals now also require `source_overrides`,
+which is empty when every occurrence uses its definition's first history.
+
 ## Package locks, stored requirements and digest spelling (2026-12-13)
 
 `CircuitPackageStore::load_verified_lock` and `load_verified_circuit_lock`

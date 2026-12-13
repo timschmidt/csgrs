@@ -1,3 +1,5 @@
+//! Bind a producing subcircuit to its parent through dual views of one typed logic signal.
+
 use hypercircuit::{
     AdapterKind, BundleEndpointId, BundleMemberId, BundlePortBinding, Circuit, CircuitId,
     CircuitLibrary, CircuitPort, CircuitPortType, Modport, ModportId, ModportMember, Net, NetId,
@@ -6,6 +8,7 @@ use hypercircuit::{
     TransientPolicy,
 };
 
+/// Build a circuit with one required logic port on its local signal net.
 fn module(id: &str, direction: PortDirection) -> Circuit {
     let signal = NetId::new("signal").unwrap();
     Circuit::new(
@@ -29,6 +32,7 @@ fn module(id: &str, direction: PortDirection) -> Circuit {
     })
 }
 
+/// Bind the Stream member to the named circuit’s local port through the selected modport.
 fn endpoint(circuit: &str, endpoint: &str, modport: &str) -> SignalBundleEndpoint {
     SignalBundleEndpoint::new(
         BundleEndpointId::new(endpoint).unwrap(),
@@ -42,6 +46,7 @@ fn endpoint(circuit: &str, endpoint: &str, modport: &str) -> SignalBundleEndpoin
     )
 }
 
+/// Connect the producer and consumer endpoints, validate the hierarchy and print its flattened net count.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let producer = Modport::new(
         ModportId::new("producer").unwrap(),

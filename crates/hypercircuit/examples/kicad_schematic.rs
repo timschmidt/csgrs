@@ -1,3 +1,5 @@
+//! Generate and reimport a KiCad drawing of a two-resistor divider.
+
 use std::path::PathBuf;
 
 use hypercircuit::{
@@ -7,6 +9,8 @@ use hypercircuit::{
     PortId, SchematicAutoLayoutPolicy, TransientPolicy,
 };
 
+/// Bind pins 1 and 2 of the shared resistor model to the given nets.
+/// The example supplies fixed, valid identifiers for both instances.
 fn resistor(id: &str, first: &NetId, second: &NetId) -> CircuitInstance {
     CircuitInstance {
         id: CircuitInstanceId::new(id).unwrap(),
@@ -27,6 +31,8 @@ fn resistor(id: &str, first: &NetId, second: &NetId) -> CircuitInstance {
     }
 }
 
+/// Lay out the divider, write its schematic and read the emitted text against the same circuit.
+/// The optional output path defaults to `divider.kicad_sch`. Report the wire and segment counts.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::env::args_os()
         .nth(1)
