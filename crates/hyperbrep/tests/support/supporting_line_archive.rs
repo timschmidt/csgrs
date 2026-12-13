@@ -1,9 +1,13 @@
+//! Archive admission and geometric replay of chords constructed from supporting-line intersections.
+
+/// Resolve shared planar point and chord definitions before modifying archive data.
 #[path = "archive_graph.rs"]
 mod archive_graph;
 use hyperbrep::*;
 use hypercurve::{Curve2, CurveError, CurvePointDefinition2, ExactCurveError, Point2 as Uv};
 use serde_json::{Value, json};
 
+/// Store a chord from the supporting lines’ intersection (2,0) to (3,0).
 fn model() -> Model {
     let p = |x, y| Uv::from_values(x, y).into();
     let point = CurvePointDefinition2::SupportingLineIntersection {
@@ -19,6 +23,7 @@ fn model() -> Model {
     builder.finish().unwrap()
 }
 
+/// Admit and validate the reference archive at the given limits, then check byte stability and exact incidence.
 fn replay(json: &str, limits: &ArchiveLimits) -> Model {
     let restored = RawModel::from_json(json, limits)
         .unwrap()
@@ -30,6 +35,7 @@ fn replay(json: &str, limits: &ArchiveLimits) -> Model {
     restored
 }
 
+/// Check the exact archive record limit, reject degenerate supports and malformed coordinates, and retry the original chord.
 pub fn supporting_line_archive_limits_and_forgery_recover() {
     let json = model().to_json().unwrap();
     let raw: Value = serde_json::from_str(&json).unwrap();
@@ -104,10 +110,14 @@ pub fn supporting_line_archive_limits_and_forgery_recover() {
             observed: 3
         }))
     ));
-    assert!(RawModel::from_json(&bad.to_string(), &exact).is_err());
+    assert!(matches!(
+        RawModel::from_json(&bad.to_string(), &exact),
+        Err(PersistenceError::Json(_))
+    ));
     replay(&json, &exact);
 }
 
+/// Rebuild up to eight nested intersections at their deduplicated record budgets and compare the selected endpoint.
 pub fn nested_supporting_line_archives_replay_with_record_limits() {
     let p = |x: i32, y: i32| -> hypercurve::CurvePoint2 { Uv::from_values(x, y).into() };
     for depth in [1, 2, 4, 8] {

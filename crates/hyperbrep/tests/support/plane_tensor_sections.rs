@@ -1,4 +1,4 @@
-//! Exact plane-section fixtures in the unit parameter square and their native BRep replay checks.
+//! Exact plane-section fixtures in Bézier and native knot charts and their native BRep replay checks.
 
 use hyperbrep::*;
 use hypercurve::{Curve2, RationalMap2};
@@ -1258,12 +1258,11 @@ pub fn quartic_ruling_native_replay() {
     );
 }
 
-/// The positive cube root of 1/5 selects a double ruling. Its exact spatial
-/// abscissa and both pcurve images remain usable without scalar coordinates.
-pub fn selected_double_ruling() {
+/// Control rows for the unit-square patch (x,y,(5x³−1)²), including its original degree-six numerator.
+fn double_ruling_controls() -> Vec<Vec<Point3>> {
     // The degree-six Bernstein controls of (5u³−1)² come from the constant
     // term, -10*C(i,3)/C(6,3), and the degree-six monomial at the last control.
-    let rows = (0..=1)
+    (0..=1)
         .map(|y| {
             (0..=6)
                 .map(|i| {
@@ -1273,8 +1272,14 @@ pub fn selected_double_ruling() {
                 })
                 .collect()
         })
-        .collect();
-    let patch = Surface::rational_bezier(rows, vec![vec![Real::one(); 7]; 2]).unwrap();
+        .collect()
+}
+
+/// The positive cube root of 1/5 selects a double ruling. Its exact spatial
+/// abscissa and both pcurve images remain usable without scalar coordinates.
+pub fn selected_double_ruling() {
+    let patch =
+        Surface::rational_bezier(double_ruling_controls(), vec![vec![Real::one(); 7]; 2]).unwrap();
     let cutting = plane();
     let denied =
         OperationContext::strict(WorkBudget::ZERO).evaluate(|| cutting.intersect_surface(&patch));
@@ -1320,4 +1325,187 @@ pub fn selected_double_ruling() {
             2
         );
     }
+}
+
+/// Reuse the degree-six control net on the authored, nonunit NURBS chart.
+fn shifted_nurbs_patch() -> Surface {
+    Surface::nurbs(
+        6,
+        1,
+        double_ruling_controls(),
+        vec![vec![Real::one(); 7]; 2],
+        [vec![2.into(); 7], vec![5.into(); 7]].concat(),
+        [-3, -3, 3, 3].map(Real::from).to_vec(),
+    )
+    .unwrap()
+}
+
+/// Select and replay a double ruling on the clamped chart `[2,5] × [−3,3]`.
+/// Its constant knot coordinate satisfies (u−2)³=27/5.
+pub fn shifted_nurbs_double_ruling() {
+    let patch = shifted_nurbs_patch();
+    let plane = plane();
+    let denied =
+        OperationContext::strict(WorkBudget::ZERO).evaluate(|| plane.intersect_surface(&patch));
+    assert_eq!(denied.result.unwrap_err().limit(), 0);
+    let sections = branches(plane.intersect_surface(&patch).unwrap());
+    assert_eq!(sections.len(), 1);
+    let section = &sections[0];
+    assert_eq!(section.polynomial_contact_exponent(), Some(2));
+    let midpoint = Real::zero().into();
+    for (t, v) in [
+        (section.curve().domain().start(), -3),
+        (&midpoint, 0),
+        (section.curve().domain().end(), 3),
+    ] {
+        let uv = section.second_pcurve().point_at(t).unwrap();
+        assert_eq!(
+            uv.rational_form(y(), one())
+                .unwrap()
+                .compare_to_real(&Real::from(v))
+                .unwrap(),
+            Ordering::Equal
+        );
+        let shifted_cube = polynomial(vec![
+            vec![(-8).into()],
+            vec![12.into()],
+            vec![(-6).into()],
+            vec![1.into()],
+        ]);
+        assert_eq!(
+            uv.rational_form(shifted_cube, one())
+                .unwrap()
+                .compare_to_real(&q(27, 5))
+                .unwrap(),
+            Ordering::Equal
+        );
+        let point = section.curve().point_at(t).unwrap();
+        assert!(point.coincides_with(&patch.point_at(&uv).unwrap()).unwrap());
+        assert!(
+            point
+                .coincides_with(
+                    &plane
+                        .point_at(&section.first_pcurve().point_at(t).unwrap())
+                        .unwrap()
+                )
+                .unwrap()
+        );
+    }
+    model_and_replay(&sections, &patch, "shifted-nurbs-double-ruling");
+
+    // Add 2s(1-s) to the height, where s=(v+3)/6. Both original
+    // endpoints still lie on the patch, but the bowed patch is half a unit above the cutting plane at the midpoint.
+    let mut rows = double_ruling_controls();
+    let middle = rows[0]
+        .iter()
+        .map(|point| Point3::new(point.x.clone(), q(1, 2), &point.z + Real::one()))
+        .collect();
+    rows.insert(1, middle);
+    let bowed = Surface::nurbs(
+        6,
+        2,
+        rows,
+        vec![vec![Real::one(); 7]; 3],
+        [vec![2.into(); 7], vec![5.into(); 7]].concat(),
+        [-3, -3, -3, 3, 3, 3].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let curve = section.curve();
+    let mut builder = ModelBuilder::new();
+    let endpoints = [curve.domain().start(), curve.domain().end()].map(|t| {
+        let point = curve.point_at(t).unwrap();
+        let uv = section.second_pcurve().point_at(t).unwrap();
+        assert!(point.coincides_with(&bowed.point_at(&uv).unwrap()).unwrap());
+        builder.vertex(point).unwrap()
+    });
+    let uv = section.second_pcurve().point_at(&midpoint).unwrap();
+    assert_eq!(
+        bowed
+            .point_at(&uv)
+            .unwrap()
+            .compare_linear_form(&Vector3::z(), &q(1, 2))
+            .unwrap(),
+        Ordering::Equal
+    );
+    let spatial = builder.curve(curve.clone()).unwrap();
+    let edge = builder
+        .edge(
+            &endpoints[0],
+            &endpoints[1],
+            &spatial,
+            curve.domain().clone(),
+        )
+        .unwrap();
+    let segment = section.second_pcurve().materialize().unwrap();
+    let pcurve = builder
+        .pcurve(Pcurve::new(segment.curve().clone()))
+        .unwrap();
+    let (scale, offset) = segment.correspondence().affine_coefficients().unwrap();
+    let correspondence = ParameterCorrespondence::affine(scale.clone(), offset.clone()).unwrap();
+    let surface = builder.surface(bowed).unwrap();
+    assert!(matches!(
+        builder.validate_edge_image(&edge, Direction::Forward, &pcurve, correspondence, &surface),
+        Err(BuildError::UnsupportedEdgeUseAgreement { .. })
+    ));
+}
+/// Re-intersect the two decoded surfaces with their operand order reversed.
+/// Compare the rebuilt spatial and UV selections to the stored ruling.
+pub fn shifted_nurbs_double_ruling_cold_replay() {
+    super::model_replay::in_both(
+        "shifted_nurbs_double_ruling_cold_replay",
+        "HYPERBREP_SHIFTED_RULING_INPUT",
+        || {
+            let surface = shifted_nurbs_patch();
+            let sections = branches(plane().intersect_surface(&surface).unwrap());
+            model_and_replay(&sections, &surface, "shifted-nurbs-cold")
+                .to_json()
+                .unwrap()
+        },
+        |archive| {
+            let model = RawModel::from_json(archive, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            let surfaces: Vec<_> = model.surfaces().collect();
+            assert_eq!(surfaces.len(), 2);
+            let sections = branches(
+                surfaces[0]
+                    .geometry()
+                    .intersect_surface(surfaces[1].geometry())
+                    .unwrap(),
+            );
+            let [section] = sections.as_slice() else {
+                panic!("one double ruling after replay")
+            };
+            assert_eq!(section.polynomial_contact_exponent(), Some(2));
+            assert_eq!(model.curves().count(), 1);
+            assert_eq!(model.pcurves().count(), 2);
+            revalidate_recorded_images(
+                &model,
+                &[(1.into(), 0.into()), (1.into(), 0.into())],
+                "shifted-nurbs-cold",
+            );
+            let stored = model.curves().next().unwrap();
+            let v = Real::one().into();
+            let point = section.curve().point_at(&v).unwrap();
+            assert_eq!(
+                point.compare_linear_form(&Vector3::y(), &q(2, 3)).unwrap(),
+                Ordering::Equal
+            );
+            assert!(
+                point
+                    .coincides_with(&stored.geometry().point_at(&v).unwrap())
+                    .unwrap()
+            );
+            let stored_uv = model.pcurves().nth(1).unwrap();
+            assert!(
+                section
+                    .first_pcurve()
+                    .point_at(&v)
+                    .unwrap()
+                    .coincides_with(&stored_uv.curve().point_at(&Real::one().into()).unwrap())
+                    .unwrap()
+            );
+        },
+    );
 }

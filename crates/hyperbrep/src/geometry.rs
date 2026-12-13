@@ -1875,6 +1875,7 @@ impl NurbsCurve3 {
 }
 
 impl RationalBezierSurface {
+    /// Form (wx, wy, wz, w) for each control on first use and borrow the cached rows thereafter.
     fn homogeneous_controls(&self) -> &[Vec<HomogeneousPoint3>] {
         self.homogeneous_controls.get_or_init(|| {
             self.control_points
@@ -1887,6 +1888,14 @@ impl RationalBezierSurface {
 }
 
 impl NurbsSurface {
+    /// A clamped chart with exactly degree-plus-one controls on each axis
+    /// uses one polynomial cell throughout its closed parameter domain.
+    fn is_single_span(&self) -> bool {
+        self.control_points.len() == self.v_degree + 1
+            && self.control_points[0].len() == self.u_degree + 1
+    }
+
+    /// Form (wx, wy, wz, w) for each control on first use and borrow the cached rows thereafter.
     fn homogeneous_controls(&self) -> &[Vec<HomogeneousPoint3>] {
         self.homogeneous_controls.get_or_init(|| {
             self.control_points
@@ -3073,21 +3082,33 @@ struct RevolutionSurface {
     axis: Vector3,
 }
 
+/// Positive-weight tensor patch in Bernstein form on the closed unit square.
 #[derive(Debug)]
 struct RationalBezierSurface {
+    /// Affine controls indexed by v row and then u column.
     control_points: Vec<Vec<Point3>>,
+    /// Strictly positive weights with one entry per affine control.
     weights: Vec<Vec<Real>>,
+    /// Lazily shared rows of weighted coordinates and their original weights.
     homogeneous_controls: OnceLock<Vec<Vec<HomogeneousPoint3>>>,
 }
 
+/// Positive-weight tensor spline on two finite, clamped knot axes.
 #[derive(Debug)]
 struct NurbsSurface {
+    /// B-spline degree along each row, strictly below the column count.
     u_degree: usize,
+    /// B-spline degree down each column, strictly below the row count.
     v_degree: usize,
+    /// Affine controls indexed by v row and then u column.
     control_points: Vec<Vec<Point3>>,
+    /// Strictly positive weights with one entry per affine control.
     weights: Vec<Vec<Real>>,
+    /// Nondecreasing u knots defining the basis and the closed horizontal chart.
     u_knots: Vec<Real>,
+    /// Nondecreasing v knots defining the basis and the closed vertical chart.
     v_knots: Vec<Real>,
+    /// Lazily shared rows of weighted coordinates and their original weights.
     homogeneous_controls: OnceLock<Vec<Vec<HomogeneousPoint3>>>,
 }
 
@@ -4665,6 +4686,9 @@ impl Surface {
     /// isolated points and singular branches when the homogeneous pullback is
     /// admitted by Hypersolve's default finite-fiber topology controls and a
     /// whole-rectangle injectivity proof certifies its planar spatial image.
+    /// A single clamped NURBS span can also retain a plane section in its
+    /// authored knot rectangle when a native profile hit lacks scalar coordinates
+    /// and the plane projection certifies injectivity on the whole span.
     /// Both pcurves keep the original source parameters. Folded images and
     /// unsupported vertical, repeated or boundary components fail typed;
     /// no incomplete trace is returned as a complete section. Spheres,
@@ -5531,6 +5555,8 @@ fn validate_surface_parameter(domain: &SurfaceDomain, parameter: &Point2) -> Geo
     }
 }
 
+/// Test closed interval or lower-bound membership with exact endpoint comparisons.
+/// Periodic and unbounded axes accept every real parameter. Undecided comparisons propagate.
 fn surface_axis_contains(
     domain: &SurfaceParameterDomain,
     parameter: &Real,
@@ -7363,7 +7389,26 @@ fn intersect_coaxial_revolutions(
     }
 }
 
+/// Try native NURBS sections first. If a selected point or parameter lacks a
+/// scalar view on a single span, retain its polynomial branch in the knot chart.
 fn intersect_plane_nurbs_surface(
+    plane: &PlaneSurface,
+    surface: &NurbsSurface,
+) -> GeometryResult<SurfaceSurfaceIntersection> {
+    match intersect_plane_native_nurbs(plane, surface) {
+        Err(
+            original @ (GeometryError::UnrepresentablePoint
+            | GeometryError::UnrepresentableParameter),
+        ) if surface.is_single_span() => match plane_tensor::intersect_nurbs_span(plane, surface) {
+            Err(GeometryError::UnsupportedIntersection) => Err(original),
+            result => result,
+        },
+        result => result,
+    }
+}
+
+/// Section translated and projective bilinear spline patches using their native profiles.
+fn intersect_plane_native_nurbs(
     plane: &PlaneSurface,
     surface: &NurbsSurface,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
@@ -10040,6 +10085,8 @@ fn points_equal(left: &Point3, right: &Point3) -> GeometryResult<bool> {
     }
 }
 
+/// Require at least two rows and columns, rectangular controls and identically shaped weights.
+/// Return the control counts in (u, v) order before checking individual weights.
 fn validate_surface_control_net(
     control_points: &[Vec<Point3>],
     weights: &[Vec<Real>],
@@ -10060,6 +10107,7 @@ fn validate_surface_control_net(
     Ok((u_count, control_points.len()))
 }
 
+/// Check strict positivity in row order, propagating the first invalid weight or undecided sign.
 fn validate_positive_surface_weights(weights: &[Vec<Real>]) -> GeometryResult<()> {
     for row in weights {
         validate_positive_weights(row)?;
@@ -10067,6 +10115,7 @@ fn validate_positive_surface_weights(weights: &[Vec<Real>]) -> GeometryResult<()
     Ok(())
 }
 
+/// Check degree, knot count, nondecreasing order and clamped multiplicities for one spline axis.
 fn validate_nurbs_axis(degree: usize, control_count: usize, knots: &[Real]) -> GeometryResult<()> {
     if degree == 0 || degree >= control_count {
         return Err(GeometryError::InvalidDegree);

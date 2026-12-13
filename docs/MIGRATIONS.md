@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP plane sections in a single NURBS knot rectangle (2026-12-13)
+
+A plane section of a clamped single-span NURBS patch can now return an exact
+selected branch when the profile intersection has no scalar point or parameter.
+This recovery requires a certified injective projection onto the cutting plane
+and a successful decomposition of its incidence polynomial. The surface pcurve
+uses the original knot coordinates. For example, on a chart spanning [2,5] by
+[−3,3], a double ruling can run from −3 to 3 at the root of (u−2)³ = 27/5.
+Use the returned edge domain and each pcurve’s correspondence to evaluate it.
+
 ## HyperBREP plane sections of translated tensor patches (2026-12-13)
 
 A plane section along a straight ruling can now report the root order of the

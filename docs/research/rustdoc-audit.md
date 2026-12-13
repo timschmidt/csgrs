@@ -58000,11 +58000,66 @@ without default features passed all eight applicable tests. The ledger now
 references 2,708 of 3,205 tracked Rust paths, with 497 unreferenced. Exact-path
 references include partial and historical reviews.
 
+## Single-span NURBS section charts and selected-sheet fixtures (13 December 2026)
+
+On `7ef404ffa`, cutting the clamped degree-(6,1) NURBS patch with normalized
+coordinates `(x,y,(5x³−1)²)` by z = 0 gave `UnrepresentablePoint`. Its
+authored domain is [2,5] × [−3,3]. The P17/P19 section path now shares the
+point evaluator's native homogeneous knot-cell polynomials, certifies an
+injective plane projection and selects the real branches in that rectangle.
+Lifting the projected branch keeps its original parameter. The regression
+also caught a trial lift that silently rebased the nonunit edge parameter
+and failed incidence on the NURBS operand.
+
+The permanent case in `crates/hyperbrep/tests/plane_tensor_sections.rs` and
+`crates/hyperbrep/tests/support/plane_tensor_sections.rs` checks the one
+double ruling, (u−2)³ = 27/5, both surface images at v = −3, 0 and 3, and
+zero-work refusal followed by exact retry. A second patch shares both
+endpoints but changes the midpoint height to 1/2. It fails whole-edge
+validation. Native replay and a nonsingular affine transform revalidate
+the parameter correspondences. A fresh receiver recomputes the section with
+the operands exchanged, recovers exponent two and compares the original UV
+and spatial images at v = 1, where the spatial ordinate is 2/3.
+
+Reviewed the following four files in full. The two integration targets
+register their public modeling and persistence cases with libtest.
+
+| Files | Evidence |
+| --- | --- |
+| `crates/hyperbrep/tests/selected_surface_patches.rs` and `crates/hyperbrep/tests/support/selected_surface_patches.rs` | Selected profile ends, extrusion and planar sheet replay, reflected charts, transverse edge splits, holes, exact areas, near-boundary membership, invalid images, typed budget refusal and policy retry. |
+| `crates/hyperbrep/tests/supporting_line_archive.rs` and `crates/hyperbrep/tests/support/supporting_line_archive.rs` | Replayed off-segment support intersections, zero-length, parallel and coincident support rejection, shared-node record counts and nested endpoints through depth eight. With sufficient records the malformed coordinate must now report the JSON decoding error. |
+
+Standalone private Rustdoc for the three fixture pairs reported 33/33,
+18/18 and 6/6 named items with attached documentation. Native harness
+expansion registered 16, seven and two tests respectively. The library
+inventory for `crates/hyperbrep/src/geometry/plane_tensor.rs`,
+`crates/hyperbrep/src/geometry/implicit_tensor.rs`,
+`crates/hyperbrep/src/geometry/surface_point/rational.rs` and
+`crates/hyperbrep/src/topology/validation/image.rs` found 63/65. The
+two methods without directly attached prose are the derived clone of
+the injectivity mode and debug formatting of the homogeneous point maps.
+The partial inventory for `crates/hyperbrep/src/geometry.rs` and
+`crates/hyperbrep/src/geometry/surface_point.rs` reported 231/852.
+The review here covers the knot-cell construction, its plane-section and
+image-validation consumers, and the touched surface storage and domain checks.
+
+The all-feature HyperBREP library and eight affected integration targets
+passed 482 native tests in total. All six doctests, warning-denied private
+Rustdoc, test-target Clippy, workspace formatting and the 19 audit-script
+tests passed. The three fixture targets passed 24 tests on 32-bit WASI,
+with libtest ignoring the native panic witness. The initial WASI invocation
+without archive inputs aborted while trying to start a child process. The
+verified run supplied four distinct native archives through the preopened
+directory and checked each receiver. The ledger now references 2,712 of
+3,205 tracked Rust paths, including partial and historical records.
+
 ## Next work
 
-The degree-six selected ruling above still gives `UnrepresentablePoint` on a
-single-span NURBS with knot ranges [2,5] and [−3,3]. Carry the selected line
-into the authored knot chart and verify both operand images on replay.
+Inserting u = 7/2 once into the verified [2,5] chart, with the exact
+degree-six knot-insertion controls, reproduces `UnrepresentablePoint` on
+the resulting two-span NURBS. Carry the selected ruling's cell identity
+through section construction and whole-image replay on the original
+piecewise surface. Check one-sided ownership at interior knots separately.
 
 Follow sweep-angle and arc reconstruction failures through the graph integrator.
 Check nontranslation ruled graphs on a proper spatial trim when evaluating

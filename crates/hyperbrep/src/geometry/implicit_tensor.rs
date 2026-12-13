@@ -337,7 +337,15 @@ fn decompose_unit_square(equation: &BivariatePolynomial) -> GeometryResult<Polyn
         first: [Real::zero(), Real::one()],
         second: [Real::zero(), Real::one()],
     };
-    let topology = decompose_bivariate_curve(equation, &domain, BivariateTopologyConfig::default())
+    decompose_rectangle(equation, &domain)
+}
+
+/// Select all real branches and isolated events on the supplied closed rectangle.
+pub(super) fn decompose_rectangle(
+    equation: &BivariatePolynomial,
+    domain: &BivariateCurveDomain,
+) -> GeometryResult<PolynomialCurveSet2> {
+    let topology = decompose_bivariate_curve(equation, domain, BivariateTopologyConfig::default())
         .map_err(GeometryError::PolynomialTopology)?;
     Ok(PolynomialCurveSet2::from_topology(
         topology,

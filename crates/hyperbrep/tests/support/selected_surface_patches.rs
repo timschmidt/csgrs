@@ -1,21 +1,27 @@
+//! Exact construction, membership and replay witnesses for selected-profile sheets.
+
 use hyperbrep::*;
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, BezierParameterRange2, Curve2, CurvePath2, QuadraticBezier2,
 };
 
+/// Supplies the clipped normal-parallel cap used for contact and hole checks.
 #[allow(dead_code)]
 #[path = "selected_procedural_profiles.rs"]
 mod procedural;
 
+/// Supplies the parabolic cap used for independent area and winding expectations.
 #[allow(dead_code)]
 #[path = "selected_profile_source.rs"]
 mod parabola;
 
+/// Exact fixture ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// End the unit left parallel at the root of 2t³ = 1 isolated in `[3/4, 7/8]`.
 fn selected_profile() -> Curve3 {
     let root = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -31,6 +37,7 @@ fn selected_profile() -> Curve3 {
     profile_ending_at(BezierParameter2::Algebraic(root))
 }
 
+/// Embed the quadratic’s unit left parallel in the XY plane, trimmed from 1/4 to the supplied selection.
 fn profile_ending_at(end: BezierParameter2) -> Curve3 {
     let curve = Curve2::try_analytic_parallel(
         QuadraticBezier2::new(
@@ -46,6 +53,7 @@ fn profile_ending_at(end: BezierParameter2) -> Curve3 {
     Curve3::planar_image(curve, Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
 }
 
+/// Rebuild a four-edged extrusion sheet whose profile endpoint has only a root selector.
 pub fn selected_extrusion_patch_builds_and_replays() {
     let profile = selected_profile();
     assert!(profile.domain().end().try_real().is_none());
@@ -62,6 +70,7 @@ pub fn selected_extrusion_patch_builds_and_replays() {
     assert_eq!(cold.edges().len(), 4);
 }
 
+/// Rebuild the clipped parallel cap as one planar face and compare its native archive.
 pub fn selected_planar_face_builds_and_replays() {
     let region = procedural::clipped_parallel_cap();
     assert_eq!(region.boundary_loops().len(), 1);
@@ -78,6 +87,7 @@ pub fn selected_planar_face_builds_and_replays() {
     assert_eq!(cold.faces().len(), 1);
 }
 
+/// Rebuild and validate a sheet model three times, checking archive stability and the absence of solids on each pass.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     record_archive(&json);
@@ -93,11 +103,13 @@ fn replay(model: &Model) -> Model {
     cold
 }
 
+/// On native targets, optionally write each archive to HYPERBREP_SELECTED_PATCH_ARTIFACT_DIR for inspection.
 fn record_archive(text: &str) {
     let _ = text;
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(folder) = std::env::var("HYPERBREP_SELECTED_PATCH_ARTIFACT_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Allocate a distinct archive filename per write within this test process.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let index = NEXT.fetch_add(1, Ordering::Relaxed);
         let folder = std::path::PathBuf::from(folder);
@@ -106,6 +118,7 @@ fn record_archive(text: &str) {
     }
 }
 
+/// Reflect, shear, scale and translate the sheet with a nonsingular integer matrix.
 fn affine() -> Matrix4 {
     Matrix4::from_row_major([
         (-2).into(),
@@ -127,6 +140,7 @@ fn affine() -> Matrix4 {
     ])
 }
 
+/// Check two axial heights at the profile midpoint, selected vertex retention and every oriented edge endpoint.
 fn check_patch_samples(model: &Model, reversed: bool, transformed: bool) {
     let surface = model.faces().next().unwrap().surface();
     assert_eq!(surface.kind(), SurfaceKind::Extrusion);
@@ -191,6 +205,7 @@ fn check_patch_samples(model: &Model, reversed: bool, transformed: bool) {
     }
 }
 
+/// Split the reflected extrusion at a selected cubic root and on an axial edge in both profile orientations.
 pub fn selected_patches_reverse_transform_and_split() {
     for reversed in [false, true] {
         let profile = selected_profile();
@@ -249,6 +264,7 @@ pub fn selected_patches_reverse_transform_and_split() {
     }
 }
 
+/// Walk the four axis-aligned sides counterclockwise for strictly increasing coordinate bounds.
 fn rectangle(x0: Real, y0: Real, x1: Real, y1: Real) -> CurvePath2 {
     let points = [
         hypercurve::Point2::new(x0.clone(), y0.clone()),
@@ -269,6 +285,7 @@ fn rectangle(x0: Real, y0: Real, x1: Real, y1: Real) -> CurvePath2 {
     .unwrap()
 }
 
+/// Reassemble the first face’s outer and inner pcurve wires under the nonzero winding rule.
 fn face_region(model: &Model) -> hypercurve::CurveRegion2 {
     let face = model.faces().next().unwrap();
     let paths = std::iter::once(face.outer().unwrap())
@@ -286,6 +303,7 @@ fn face_region(model: &Model) -> hypercurve::CurveRegion2 {
         .unwrap()
 }
 
+/// Check exact area, winding and support-plane incidence of a holed parabolic face in skew frames.
 pub fn selected_planar_faces_keep_holes_frames_and_orientation() {
     let (region, _) = parabola::profile(false, false, false);
     let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
@@ -404,6 +422,7 @@ pub fn selected_planar_faces_keep_holes_frames_and_orientation() {
     ));
 }
 
+/// Cut the cap boundary at a selected plane contact and reclassify material beside the boundary and in its hole.
 pub fn selected_planar_patches_keep_holes_and_contact_edits() {
     let region = procedural::clipped_parallel_cap();
     let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
@@ -505,6 +524,7 @@ pub fn selected_planar_patches_keep_holes_and_contact_edits() {
     }
 }
 
+/// Reject zero or doubled correspondence scale and a changed translation, then reload the original sheet.
 pub fn selected_patch_archives_reject_wrong_images_and_recover() {
     let sheet =
         builder::extrusion_patch(selected_profile(), Vector3::z(), (-1).into(), 2.into()).unwrap();
@@ -542,6 +562,7 @@ pub fn selected_patch_archives_reject_wrong_images_and_recover() {
     }
 }
 
+/// Check degenerate extrusion errors, zero-work replay refusal and certified retry under both policies.
 pub fn selected_patches_keep_failure_certainty_and_budget_contracts() {
     assert!(matches!(
         builder::extrusion_patch(selected_profile(), Vector3::z(), 2.into(), 2.into()),

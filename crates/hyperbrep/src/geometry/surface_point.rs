@@ -3,7 +3,8 @@
 use super::*;
 
 mod rational;
-pub(super) use rational::{RationalSurfacePoint, tensor_coefficients};
+/// Share the joint rational evaluator and native homogeneous coefficient maps with section construction.
+pub(super) use rational::{RationalSurfacePoint, nurbs_span_coefficients, tensor_coefficients};
 
 impl Surface {
     /// Evaluates a joint UV point, retaining its exact source when necessary.

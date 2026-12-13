@@ -1,4 +1,4 @@
-//! Integration cases for plane sections of rational tensor-product Bézier surfaces.
+//! Integration cases for plane sections of rational Bézier and NURBS tensor patches.
 
 #[path = "support/model_replay.rs"]
 mod model_replay;
@@ -90,4 +90,16 @@ fn quartic_ruling_native_replay() {
 #[test]
 fn selected_double_ruling() {
     support::selected_double_ruling();
+}
+
+/// Verify the selected factor, native knot coordinates and whole-image replay on a NURBS patch.
+#[test]
+fn shifted_nurbs_double_ruling() {
+    support::shifted_nurbs_double_ruling();
+}
+
+/// Recompute the shifted-knot ruling from a cold archive and check its spatial and surface images at v = 1.
+#[test]
+fn shifted_nurbs_double_ruling_cold_replay() {
+    support::shifted_nurbs_double_ruling_cold_replay();
 }

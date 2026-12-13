@@ -77,27 +77,7 @@ impl RationalSurfacePoint {
                     surface.v_degree,
                     surface.control_points.len(),
                 )?;
-                let u_basis = span_basis(&surface.u_knots, surface.u_degree, u_span)?;
-                let v_basis = span_basis(&surface.v_knots, surface.v_degree, v_span)?;
-                let mut coefficients =
-                    std::array::from_fn(|_| BivariatePolynomial::new(Vec::new()));
-                for (j, v) in v_basis.iter().enumerate() {
-                    for (i, u) in u_basis.iter().enumerate() {
-                        let basis = bivariate_outer_product(u, v);
-                        let point = &surface.homogeneous_controls()[v_span - surface.v_degree + j]
-                            [u_span - surface.u_degree + i];
-                        for (component, coefficient) in coefficients.iter_mut().enumerate() {
-                            *coefficient = bivariate_add(
-                                coefficient,
-                                &bivariate_scale(
-                                    basis.clone(),
-                                    &homogeneous_component(point, component),
-                                ),
-                            );
-                        }
-                    }
-                }
-                coefficients
+                nurbs_span_coefficients(surface, u_span, v_span)?
             }
             SurfaceGeometry::Extrusion(surface) => {
                 let profile = profile_coefficients(&surface.profile, uv)?;
@@ -148,6 +128,32 @@ impl RationalSurfacePoint {
         );
         Ok(uv.rational_form(numerator, self.weight.clone())?)
     }
+}
+
+/// Expand one positive-length native knot cell into homogeneous X, Y, Z and W
+/// in the original knot coordinates. Both indices identify active spans.
+pub(in crate::geometry) fn nurbs_span_coefficients(
+    surface: &NurbsSurface,
+    u_span: usize,
+    v_span: usize,
+) -> GeometryResult<[BivariatePolynomial; 4]> {
+    let u_basis = span_basis(&surface.u_knots, surface.u_degree, u_span)?;
+    let v_basis = span_basis(&surface.v_knots, surface.v_degree, v_span)?;
+    let mut coefficients = std::array::from_fn(|_| BivariatePolynomial::new(Vec::new()));
+    for (j, v) in v_basis.iter().enumerate() {
+        for (i, u) in u_basis.iter().enumerate() {
+            let basis = bivariate_outer_product(u, v);
+            let point = &surface.homogeneous_controls()[v_span - surface.v_degree + j]
+                [u_span - surface.u_degree + i];
+            for (component, coefficient) in coefficients.iter_mut().enumerate() {
+                *coefficient = bivariate_add(
+                    coefficient,
+                    &bivariate_scale(basis.clone(), &homogeneous_component(point, component)),
+                );
+            }
+        }
+    }
+    Ok(coefficients)
 }
 
 /// Convert the validated rectangular Bézier net to power-basis X, Y, Z and W

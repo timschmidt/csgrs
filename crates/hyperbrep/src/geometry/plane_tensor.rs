@@ -4,6 +4,7 @@ use super::*;
 use hypercurve::RationalMap2;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
+use hypersolve::bivariate_topology::BivariateCurveDomain;
 
 /// Section a positive-weight patch by an unbounded plane. Strict one-sided
 /// control heights prove emptiness. Otherwise isolate the full pullback zero
@@ -160,14 +161,7 @@ pub(super) fn intersect(
         }
         let projected = uv.rational_image(&map)?;
         let curve = if plane_injective {
-            Curve3::from_planar_image(PlanarCurve3 {
-                source: projected.clone(),
-                origin: plane.origin.clone(),
-                u: plane.u.clone(),
-                v: plane.v.clone(),
-                source_scale: Real::one(),
-                source_offset: Real::zero(),
-            })?
+            lift_projected_section(plane, &projected)?
         } else {
             // Injectivity of the tensor has already been certified. Its
             // restriction to the selected pullback zero set lies in this
@@ -207,11 +201,21 @@ pub(super) fn intersect(
             _ => return Err(GeometryError::UnsupportedIntersection),
         }
     }
+    assemble_sections(plane, &map, &set.points, curves)
+}
+
+/// Lift isolated UV selections into the cutting plane and retain every curve
+/// component alongside them in the dimension-appropriate public result.
+fn assemble_sections(
+    plane: &PlaneSurface,
+    map: &RationalMap2,
+    isolated: &[hypercurve::CurvePoint2],
+    mut curves: Vec<SurfaceIntersectionCurve>,
+) -> GeometryResult<SurfaceSurfaceIntersection> {
     let plane = Surface::plane(plane.origin.clone(), plane.u.clone(), plane.v.clone())?;
-    let mut points = set
-        .points
+    let mut points = isolated
         .iter()
-        .map(|uv| plane.point_at(&uv.rational_image(&map)?))
+        .map(|uv| plane.point_at(&uv.rational_image(map)?))
         .collect::<GeometryResult<Vec<_>>>()?;
     Ok(match (points.len(), curves.len()) {
         (0, 0) => SurfaceSurfaceIntersection::None,
@@ -227,6 +231,61 @@ pub(super) fn intersect(
     })
 }
 
+/// Lift a projected branch without rebasing its parameter. The section's
+/// pcurves and spatial curve all consume the same original graph coordinate.
+fn lift_projected_section(plane: &PlaneSurface, projected: &Curve2) -> GeometryResult<Curve3> {
+    Curve3::from_planar_image(PlanarCurve3 {
+        source: projected.clone(),
+        origin: plane.origin.clone(),
+        u: plane.u.clone(),
+        v: plane.v.clone(),
+        source_scale: Real::one(),
+        source_offset: Real::zero(),
+    })
+}
+
+/// Recover a selected section in the original knot rectangle of a clamped
+/// single-span patch. The complete plane projection must be injective on
+/// this rectangle before it can own the spatial section parameterization.
+pub(super) fn intersect_nurbs_span(
+    plane: &PlaneSurface,
+    surface: &NurbsSurface,
+) -> GeometryResult<SurfaceSurfaceIntersection> {
+    let domain = BivariateCurveDomain {
+        first: [
+            surface.u_knots[surface.u_degree].clone(),
+            surface.u_knots[surface.u_degree + 1].clone(),
+        ],
+        second: [
+            surface.v_knots[surface.v_degree].clone(),
+            surface.v_knots[surface.v_degree + 1].clone(),
+        ],
+    };
+    let coefficients =
+        surface_point::nurbs_span_coefficients(surface, surface.u_degree, surface.v_degree)?;
+    let (equation, map) = plane_pullback(plane, coefficients)?;
+    let rectangle = hypercurve::Aabb2::new_unchecked(
+        CurvePoint2::new(domain.first[0].clone(), domain.second[0].clone()),
+        CurvePoint2::new(domain.first[1].clone(), domain.second[1].clone()),
+    );
+    if !implicit_tensor::certify_projection(&map, &rectangle)? {
+        return Err(GeometryError::UnsupportedIntersection);
+    }
+    let set = implicit_tensor::decompose_rectangle(&equation, &domain)?;
+    let mut curves = Vec::with_capacity(set.curves().len());
+    for uv in set.curves() {
+        let projected = uv.rational_image(&map)?;
+        let curve = lift_projected_section(plane, &projected)?;
+        let mut section =
+            SurfaceIntersectionCurve::from_certified_exact_pcurves(curve, projected, uv.clone())?;
+        section.polynomial_contact_exponent = uv
+            .polynomial_branch()
+            .map(|branch| branch.defining_exponent());
+        curves.push(section);
+    }
+    assemble_sections(plane, &map, set.isolated_points(), curves)
+}
+
 /// Return the homogeneous plane-incidence polynomial and the tensor-to-plane
 /// projection with its original shared denominator. Lifting the projection is
 /// an identity on the selected zero set. A failed plane-frame solve propagates.
@@ -234,7 +293,15 @@ pub(super) fn pullback(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
 ) -> GeometryResult<(BivariatePolynomial, RationalMap2)> {
-    let [x, y, z, weight] = surface_point::tensor_coefficients(surface);
+    plane_pullback(plane, surface_point::tensor_coefficients(surface))
+}
+
+/// Form the signed plane numerator and the mapping into the exact plane frame
+/// from X, Y, Z, W expressed in one common parameter chart.
+fn plane_pullback(
+    plane: &PlaneSurface,
+    [x, y, z, weight]: [BivariatePolynomial; 4],
+) -> GeometryResult<(BivariatePolynomial, RationalMap2)> {
     let coordinates = [x, y, z];
     let normal = plane.u.cross(&plane.v);
     let displaced: [BivariatePolynomial; 3] = std::array::from_fn(|i| {
@@ -313,7 +380,7 @@ impl Surface {
 
     /// Verify that a planar spatial curve and its tensor pcurve agree over the
     /// whole selected branch with the supplied affine parameter correspondence.
-    /// Native graph charts also prove containment in the closed unit square.
+    /// The certificate includes containment in the closed native parameter rectangle.
     /// A point outside that chart returns a domain error. Unsupported maps
     /// and unequal parameterizations can decline this certificate.
     pub(crate) fn certifies_polynomial_section_image(
@@ -323,9 +390,6 @@ impl Surface {
         scale: &Real,
         offset: &Real,
     ) -> GeometryResult<bool> {
-        let SurfaceGeometry::RationalBezier(surface) = &self.data.geometry else {
-            return Ok(false);
-        };
         let CurveGeometry3::PlanarImage(image) = &curve.data.geometry else {
             return Ok(false);
         };
@@ -336,9 +400,8 @@ impl Surface {
             return Ok(false);
         }
         if let Some(transform) = branch.image_transform() {
-            // New mapped admission is the native unit-square chart exchange.
-            // A polynomial identity alone does not prove that a general mapped
-            // UV curve stays in this bounded patch, even with valid endpoints.
+            // A native axis exchange maps the topology rectangle (v,u)
+            // into the surface rectangle (u,v). Check the entire preimage.
             let equals = |value: &Real, expected: i32| {
                 value.exact_rational_normal_form()
                     == Real::from(expected).exact_rational_normal_form()
@@ -348,16 +411,19 @@ impl Surface {
                 .into_iter()
                 .zip([0, 1, 1, 0, 0, 0])
                 .all(|(value, expected)| equals(value, expected))
-                || !branch
-                    .topology()
-                    .domain()
-                    .first
-                    .iter()
-                    .chain(&branch.topology().domain().second)
-                    .zip([0, 1, 0, 1])
-                    .all(|(value, expected)| equals(value, expected))
             {
                 return Ok(false);
+            }
+            let domain = branch.topology().domain();
+            for (axis, bounds) in [
+                (self.domain().u(), &domain.second),
+                (self.domain().v(), &domain.first),
+            ] {
+                for bound in bounds {
+                    if !surface_axis_contains(axis, bound)? {
+                        return Ok(false);
+                    }
+                }
             }
         }
         let plane = PlaneSurface {
@@ -365,7 +431,18 @@ impl Surface {
             u: image.u.clone(),
             v: image.v.clone(),
         };
-        let (equation, map) = pullback(&plane, surface)?;
+        let (equation, map) = match &self.data.geometry {
+            SurfaceGeometry::RationalBezier(surface) => pullback(&plane, surface)?,
+            SurfaceGeometry::Nurbs(surface) if surface.is_single_span() => plane_pullback(
+                &plane,
+                surface_point::nurbs_span_coefficients(
+                    surface,
+                    surface.u_degree,
+                    surface.v_degree,
+                )?,
+            )?,
+            _ => return Ok(false),
+        };
         if !branch.certifies_polynomial_identity(&equation) {
             return Ok(false);
         }
@@ -382,13 +459,16 @@ impl Surface {
         if !image.parameterization_equals(&expected)? {
             return Ok(false);
         }
-        // The only admitted transformed chart here is the whole-square axis
-        // exchange checked above. In the native chart the authored topology
-        // rectangle can extend outside the tensor even when both ends fit.
+        // The exchanged rectangle was checked above. An unmapped graph still
+        // needs a whole-branch containment check in its authored chart.
         if branch.image_transform().is_some() {
             return Ok(true);
         }
-        self.validate_native_tensor_branch(pcurve, branch)?;
+        if self.kind() == SurfaceKind::Nurbs {
+            self.validate_tensor_pcurve_domain(pcurve)?;
+        } else {
+            self.validate_native_tensor_branch(pcurve, branch)?;
+        }
         Ok(true)
     }
 

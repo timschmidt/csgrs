@@ -512,6 +512,17 @@ impl ArenaModelBuilder {
                 self.validate_rational_tensor_graph_image(curve, edge, edge_use, pcurve, surface)?;
             }
             (
+                Curve3Kind::PlanarImage,
+                CurveFamily2::ImplicitPolynomial,
+                SurfaceKind::Nurbs,
+                ParameterCorrespondence::Affine { scale, offset },
+            ) if surface.certifies_polynomial_section_image(
+                curve,
+                pcurve.curve(),
+                scale,
+                offset,
+            )? => {}
+            (
                 Curve3Kind::RationalBezier,
                 CurveFamily2::RationalBezier,
                 SurfaceKind::Nurbs,
