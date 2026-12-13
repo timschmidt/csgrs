@@ -1,3 +1,5 @@
+//! Run the shipped command against retained native designs and a manifest-selected provider.
+
 #![cfg(all(feature = "drc", feature = "interchange"))]
 
 use std::fs;
@@ -13,6 +15,7 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperpath::{LinePathSegment, TraceLayer};
 
+/// Build a static empty circuit and one-layer rectangular PCB with no release findings.
 fn project_fixture() -> SemanticDocument {
     let circuit = Circuit::new(
         CircuitId::new("cli-fixture").unwrap(),
@@ -39,6 +42,7 @@ fn project_fixture() -> SemanticDocument {
         .unwrap()
 }
 
+/// Route a single 50-ohm target over a two-layer stack requiring external FR4 material evidence.
 fn controlled_impedance_project_fixture() -> SemanticDocument {
     let signal = NetId::new("RF").unwrap();
     let circuit = Circuit::new(
@@ -100,6 +104,7 @@ fn controlled_impedance_project_fixture() -> SemanticDocument {
         .unwrap()
 }
 
+/// Route two parallel traces with a 90-ohm differential target and a 5-ohm tolerance.
 fn differential_impedance_project_fixture() -> SemanticDocument {
     let positive = NetId::new("USB_D+").unwrap();
     let negative = NetId::new("USB_D-").unwrap();
@@ -165,6 +170,7 @@ fn differential_impedance_project_fixture() -> SemanticDocument {
         .unwrap()
 }
 
+/// Choose a process- and timestamp-qualified temporary path for a project fixture.
 fn temporary_directory() -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -173,6 +179,7 @@ fn temporary_directory() -> PathBuf {
     std::env::temp_dir().join(format!("hypercircuit-cli-{}-{nonce}", std::process::id()))
 }
 
+/// Launch the compiled CLI in the given directory and capture stdout, stderr and status.
 fn invoke_in(directory: &Path, arguments: &[&Path]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hypercircuit"));
     command.current_dir(directory);
@@ -182,6 +189,7 @@ fn invoke_in(directory: &Path, arguments: &[&Path]) -> Output {
     command.output().unwrap()
 }
 
+/// Include both captured streams in the assertion when a command exits unsuccessfully.
 fn assert_success(output: &Output) {
     assert!(
         output.status.success(),
@@ -192,6 +200,7 @@ fn assert_success(output: &Output) {
     );
 }
 
+/// Check direct and project input, export files, verify the release directory and ZIP, and compare their cores after signing.
 #[test]
 fn retained_project_cli_checks_exports_and_releases_one_document() {
     let directory = temporary_directory();
@@ -339,6 +348,13 @@ command = ["cat", "design.json"]
     assert!(
         String::from_utf8_lossy(&inspect.stdout).contains("hypercircuit.manufacturing-release")
     );
+    let inspected: hypercircuit::ManufacturingReleaseManifest =
+        serde_json::from_slice(&inspect.stdout).unwrap();
+    let on_disk =
+        fs::read(release_directory.join(hypercircuit::MANUFACTURING_RELEASE_MANIFEST_PATH))
+            .unwrap();
+    assert_eq!(inspected, serde_json::from_slice(&on_disk).unwrap());
+    assert_eq!(inspected.core.digest(), inspected.core_digest);
     let release_zip = directory.join("release.zip");
     assert_success(&invoke_in(
         &directory,
@@ -389,6 +405,7 @@ command = ["cat", "design.json"]
     fs::remove_dir_all(directory).unwrap();
 }
 
+/// Check single-ended and differential targets with missing and supplied material data, then require a DRC error for each mismatch.
 #[test]
 fn project_cli_uses_manifest_material_evidence_for_controlled_impedance_release() {
     let directory = temporary_directory();

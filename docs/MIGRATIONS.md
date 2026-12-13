@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Manufacturing frame admission and release diagnostics (2026-12-13)
+
+Construct `RigidTransform2` with `new` or `default`. Read the rotation with
+`quarter_turns()`. Code using struct literals or assigning the former public
+`quarter_turns` field must construct a validated transform. Each of the four
+cardinal rotations serializes to its original integer value, 0 through 3.
+Native decoding rejects other counts before the transform can be applied.
+
+`ManufacturingReleaseBundle::from_report` and evidence replay now require a
+source PCB. A circuit-only source returns `ReleaseError::MissingPcb` inside
+`ManufacturingReleaseError::Release`. Replay also validates the release
+coordinate frame.
+
+Exhaustive matches on `ManufacturingReleaseError` must handle `Filesystem`,
+`Zip`, `SemanticDocument`, `FabricationManifest` and `CoordinateFrame`. These
+variants expose the original error through `source()`. The filesystem
+variant retains the operation and path. The ZIP variant retains the codec
+error and the affected entry or container operation. The `ManifestJson`
+payload is now a `serde_json::Error`, preserving the parser category, line
+and column.
+
 ## Manufacturing release catalog order (2026-12-13)
 
 Catalog decoding and bundle verification now require artifact paths in strictly

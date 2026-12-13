@@ -11,13 +11,18 @@ use hypercircuit::{
     ProjectDesignProvider, ProjectManifest, ProjectProviderKind, ReleaseOptions, SemanticDocument,
 };
 
+/// Manifest filename sought in each ancestor of the process working directory.
 const PROJECT_MANIFEST_NAME: &str = "hypercircuit.toml";
 
+/// Validated semantic design paired with the reporting options derived from its source.
 struct LoadedDesign {
+    /// Directly decoded or provider-emitted design.
     document: SemanticDocument,
+    /// Reporting options, including materials resolved from a project manifest.
     release_options: ReleaseOptions,
 }
 
+/// Command syntax, project discovery and release exit-status conventions shown to operators.
 const USAGE: &str = "\
 hypercircuit — validate and release retained circuit projects
 
@@ -50,6 +55,7 @@ electrical, placement, geometry, HyperDRC, CAM, and assembly release gates.
 gate findings remain, and exits with status 2 in that case.
 ";
 
+/// Map clean completion to status 0, reported blockers or empty invocation to 2, and command errors to 1.
 fn main() -> ExitCode {
     match run(env::args().skip(1).collect()) {
         Ok(true) => ExitCode::SUCCESS,
@@ -61,6 +67,7 @@ fn main() -> ExitCode {
     }
 }
 
+/// Dispatch a UTF-8 argument vector. The Boolean result selects the completed command’s exit status.
 fn run(arguments: Vec<String>) -> Result<bool, String> {
     let Some(command) = arguments.first().map(String::as_str) else {
         print!("{USAGE}");
@@ -106,6 +113,7 @@ fn run(arguments: Vec<String>) -> Result<bool, String> {
     }
 }
 
+/// Dispatch build, verification, inspection, comparison and signing, including the historical build alias.
 fn release_command(arguments: &[String]) -> Result<bool, String> {
     match arguments.get(1).map(String::as_str) {
         Some("build") => {
@@ -165,6 +173,7 @@ fn release_command(arguments: &[String]) -> Result<bool, String> {
     }
 }
 
+/// Load and verify an existing bundle, sign its core with the supplied hexadecimal Ed25519 seed, and rewrite its original path.
 fn sign_release(arguments: &[String]) -> Result<bool, String> {
     expect_arity(arguments, 7)?;
     let path = Path::new(&arguments[2]);
@@ -199,6 +208,7 @@ fn sign_release(arguments: &[String]) -> Result<bool, String> {
     Ok(bundle.manifest.core.release_clean)
 }
 
+/// Require an inclusive argument count, counting the command when it is present in the slice.
 fn expect_arity_range(arguments: &[String], minimum: usize, maximum: usize) -> Result<(), String> {
     if (minimum..=maximum).contains(&arguments.len()) {
         Ok(())
@@ -207,10 +217,12 @@ fn expect_arity_range(arguments: &[String], minimum: usize, maximum: usize) -> R
     }
 }
 
+/// Require exactly the given argument count and include usage on failure.
 fn expect_arity(arguments: &[String], expected: usize) -> Result<(), String> {
     expect_arity_range(arguments, expected, expected)
 }
 
+/// Parse an optional leading design selector and an optional trailing `--out` path.
 fn design_and_output(arguments: &[String]) -> Result<(Option<&str>, Option<PathBuf>), String> {
     let mut design = None;
     let mut output = None;
@@ -238,6 +250,7 @@ fn design_and_output(arguments: &[String]) -> Result<(Option<&str>, Option<PathB
     Ok((design, output))
 }
 
+/// Prefer an existing input file. Otherwise resolve the optional selector against the discovered project.
 fn load_design(selector: Option<&str>) -> Result<LoadedDesign, String> {
     if let Some(selector) = selector {
         let path = Path::new(selector);
@@ -248,6 +261,7 @@ fn load_design(selector: Option<&str>) -> Result<LoadedDesign, String> {
     load_project_document(selector)
 }
 
+/// Decode UTF-8 semantic JSON using default release options.
 fn load_document(path: &Path) -> Result<LoadedDesign, String> {
     let json = fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
@@ -259,6 +273,7 @@ fn load_document(path: &Path) -> Result<LoadedDesign, String> {
     })
 }
 
+/// Run the selected provider from the manifest directory, validate its UTF-8 semantic JSON and resolve project PCB materials.
 fn load_project_document(design: Option<&str>) -> Result<LoadedDesign, String> {
     let manifest_path = find_project_manifest()?;
     let source = fs::read_to_string(&manifest_path)
@@ -291,6 +306,7 @@ fn load_project_document(design: Option<&str>) -> Result<LoadedDesign, String> {
     })
 }
 
+/// Return the nearest ancestor manifest, starting in the current directory.
 fn find_project_manifest() -> Result<PathBuf, String> {
     let mut directory = env::current_dir()
         .map_err(|error| format!("cannot determine current directory: {error}"))?;
@@ -307,6 +323,7 @@ fn find_project_manifest() -> Result<PathBuf, String> {
     }
 }
 
+/// Run the validated command or Cargo binary and capture its complete stdout. Include exit status and stderr on failure.
 fn execute_provider(provider: &ProjectDesignProvider, directory: &Path) -> Result<Vec<u8>, String> {
     let mut command = match provider.provider {
         ProjectProviderKind::Command => {
@@ -354,6 +371,7 @@ fn execute_provider(provider: &ProjectDesignProvider, directory: &Path) -> Resul
     Ok(output.stdout)
 }
 
+/// Validate and emit pretty JSON to stdout or to the requested file.
 fn emit_semantic_document(
     document: &SemanticDocument,
     output: Option<&Path>,
@@ -370,6 +388,7 @@ fn emit_semantic_document(
     Ok(true)
 }
 
+/// Resolve placements and write the assembly BOM. Unplaced instances produce a completed command with status 2.
 fn emit_bom(document: &SemanticDocument, output: Option<&Path>) -> Result<bool, String> {
     let layout = document
         .pcb
@@ -400,6 +419,7 @@ fn emit_bom(document: &SemanticDocument, output: Option<&Path>) -> Result<bool, 
     Ok(assembly.unplaced_instances.is_empty())
 }
 
+/// Run electrical checks on a circuit-only document or complete release reporting on a board-bearing design.
 fn check(loaded: &LoadedDesign) -> Result<bool, String> {
     if loaded.document.pcb.is_none() {
         let erc = loaded.document.circuit.electrical_rule_check();
@@ -427,6 +447,7 @@ fn check(loaded: &LoadedDesign) -> Result<bool, String> {
     Ok(blockers.is_empty())
 }
 
+/// Write the board and any rules and project files. Report projection and omission counts and return false for retained omissions.
 fn export_kicad(document: &SemanticDocument, output: &Path) -> Result<bool, String> {
     let layout = document
         .pcb
@@ -451,6 +472,7 @@ fn export_kicad(document: &SemanticDocument, output: &Path) -> Result<bool, Stri
     Ok(report.omissions.is_empty())
 }
 
+/// Write a projected board preview and report the number of numeric projections.
 fn export_svg(document: &SemanticDocument, output: &Path) -> Result<bool, String> {
     let layout = document
         .pcb
@@ -468,6 +490,7 @@ fn export_svg(document: &SemanticDocument, output: &Path) -> Result<bool, String
     Ok(true)
 }
 
+/// Build and write the default unsigned bundle and report every retained release blocker.
 fn release(loaded: &LoadedDesign, output: &Path) -> Result<bool, String> {
     let options = ManufacturingReleaseOptions::for_document(&loaded.document);
     let bundle = loaded
@@ -489,6 +512,7 @@ fn release(loaded: &LoadedDesign, output: &Path) -> Result<bool, String> {
     Ok(bundle.manifest.core.release_clean)
 }
 
+/// Create missing parent directories and replace the named file with the supplied bytes.
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path
         .parent()

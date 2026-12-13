@@ -55315,9 +55315,74 @@ Separate harness expansion registered all 11 Easyduino tests. Of 3,181
 tracked Rust sources, 786 lack an exact ledger path. This file inventory
 does not establish whole-repository semantic or configuration coverage.
 
+## Manufacturing release readers and cardinal manufacturing transforms (2026-12-13)
+
+Reviewed all of `crates/hypercircuit/src/manufacturing_release.rs`, including
+the local DRC evidence serializer, option normalization, core and signature
+identities, evidence replay, comparison, filesystem and ZIP readers and
+writers, and their tests. The release layer owns admission of a board-bearing
+source and transport of the reasons for refusal (P6, P19, P30). The signed
+core binds the descriptors of the exact file bytes. Replaying selected
+checks on those files does not regenerate the entire release from geometry.
+The default signature verifier checks the supplied public key and payload.
+An operator's trust decision belongs to the caller.
+
+On `c862ee77c`, a valid panel document without a PCB and an existing release
+report reached an `expect` in public `from_report`. Packaging and independent
+evidence replay now require a source PCB, including the single-board case.
+The release retains the original semantic and fabrication schema refusals,
+the manifest parser's category and position, and the path and operating
+system error from filesystem operations. ZIP codec errors retain their
+source and entry context. Regression inputs include an incomplete JSON
+document, an absent input, an unsupported document revision, and a stored
+entry whose checksum differs. The pinned release supplies the positive
+witness. Container reads check the opened file's size and bound the read
+itself. The ZIP64 count reader takes a checked record slice before reading
+the count.
+
+Reviewed `crates/hypercircuit/src/coordinates.rs` from frame declarations
+through point transformation and wire decoding. The constructor rejected
+four quarter turns while derived deserialization accepted them. The four
+stored rotations now exhaust the cases of the exact point transform. The
+wire test compares admission for every `u8` with the constructor, checks
+the getter and re-encodes all admitted values. Existing exact expectations
+cover reflection order, cardinal rotation and translation. Release evidence
+replay checks the frame identifier and axis handedness.
+
+Reviewed the full CLI in `crates/hypercircuit/src/bin/hypercircuit.rs` and its
+process fixtures in `crates/hypercircuit/tests/cli.rs`. Direct files receive
+default release options. Providers run in the manifest directory. Project
+reporting uses the PCB material declarations from that manifest. Verification
+replays the release before inspecting, comparing or signing it. The inspection
+test decodes the printed manifest, compares it with the one on disk and
+recomputes its core digest. Extended the existing panel entry-point test in
+`crates/hypercircuit/tests/workflow.rs` to cover both boardless packaging paths.
+
+With `drc,interchange`, all 40 library tests, both CLI process tests and all
+ten workflow tests passed. These include comparison with the pinned ZIP,
+signature verification and signed replay, an inclusive byte limit through
+both readers, and an independent ZIP64 count checked against the codec.
+With `layout` alone both coordinate tests passed. Workspace formatting and
+focused Clippy passed. Private HTML built with warnings denied for `layout`
+alone and for `drc,interchange`. The private combined-feature library JSON included
+187 named authored items in the manufacturing release module and 54 in
+coordinates, all documented. It also included 58 and 50 derived trait
+members respectively without directly attached prose. The function-local
+DRC serializer and test-only functions were reviewed in source.
+
+The private CLI binary JSON inventory contained 25 documented named items.
+For the integration target, Cargo's Rustdoc invocation omitted the library
+extern. Running Rustdoc with the crate's actual dependency artifacts covered
+the harness module and its six helpers. Compiler expansion registered both
+documented process tests and both ran. Of 3,181 tracked Rust sources, 783
+still lack an exact path reference in this ledger.
+
 ## Next work
 
-Trace remaining manufacturing release evidence conversions and archive error diagnostics.
+Trace the remaining conversions of panel issues and evidence-specific JSON
+and UTF-8 failures into diagnostic text. Reconcile which fabrication files
+and blocker counts are independently checked against the release catalog
+and which come from the inner fabrication manifest.
 Reconcile the unfiltered ordinary Easyduino release snapshot against complete
 release reports separately from the fast snapshots and the selected-board gate.
 

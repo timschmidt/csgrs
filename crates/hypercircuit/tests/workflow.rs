@@ -778,6 +778,23 @@ fn panel_release_expands_components_and_test_access_without_losing_child_identit
         serde_json::from_slice(&bundle.files["assembly/assembly-v2.json"]).unwrap();
     assert_eq!(assembly["panel"], "panel-a");
     assert_eq!(assembly["components"][0]["panel_child"], "unit-1");
+    let report = document.release_report(ReleaseOptions::default()).unwrap();
+    document.pcb = None;
+    for panel in [document.panel.take(), None] {
+        document.panel = panel;
+        let error = ManufacturingReleaseBundle::from_report(
+            &document,
+            &report,
+            ManufacturingReleaseOptions::for_document(&document),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            hypercircuit::ManufacturingReleaseError::Release(
+                hypercircuit::ReleaseError::MissingPcb
+            )
+        ));
+    }
 }
 
 /// Require source-attributed missing physical access, then satisfy that net using a named boundary-scan chain.

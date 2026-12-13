@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::fs;
 use std::io::{Cursor, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
@@ -40,9 +40,21 @@ pub fn manufacturing_release_json_schema() -> serde_json::Value {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OptionalEvidenceStatus {
-    NotRequired { reason: String },
-    NotProvided { reason: String },
-    Provided { artifact: String },
+    /// The design declares no requirement for this evidence.
+    NotRequired {
+        /// Design rationale retained in the release core.
+        reason: String,
+    },
+    /// The evidence is absent and the release records why.
+    NotProvided {
+        /// Explanation supplied by the release author.
+        reason: String,
+    },
+    /// The bundle carries an artifact at the given portable path.
+    Provided {
+        /// Relative path checked during evidence replay.
+        artifact: String,
+    },
 }
 
 /// Factory-facing operation required by the released design.
@@ -71,12 +83,16 @@ pub enum ManufacturingRequirementKind {
 /// Detached signature metadata. Empty by default; signing never changes core identity.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SignatureEnvelope {
+    /// Identifier dispatched to the verification policy, such as `ed25519`.
     pub algorithm: String,
+    /// Signer-chosen key label used with the algorithm to replace an earlier signature.
     pub key_id: String,
+    /// Canonical textual digest of the release core included in the signed payload.
     pub signed_digest: String,
     /// Embedded verification key for self-contained algorithms; not a trust assertion.
     #[serde(default)]
     pub public_key: Option<String>,
+    /// Hexadecimal signature bytes returned by the signer.
     pub signature: String,
 }
 
@@ -100,7 +116,9 @@ pub trait ReleaseSignatureVerifier {
 
 /// Built-in Ed25519 signing key constructed from an explicit 32-byte seed.
 pub struct Ed25519ReleaseSigner {
+    /// Nonblank operator label returned with each signature.
     key_id: String,
+    /// Seed-derived signing key and corresponding public verification key.
     key_pair: Ed25519KeyPair,
 }
 
@@ -124,18 +142,22 @@ impl Ed25519ReleaseSigner {
 }
 
 impl ReleaseSigner for Ed25519ReleaseSigner {
+    /// Return the built-in Ed25519 algorithm identifier.
     fn algorithm(&self) -> &str {
         "ed25519"
     }
 
+    /// Borrow the label supplied when the signing key was constructed.
     fn key_id(&self) -> &str {
         &self.key_id
     }
 
+    /// Copy the raw Ed25519 public key bytes for the envelope.
     fn public_key(&self) -> Option<Vec<u8>> {
         Some(self.key_pair.public_key().as_ref().to_vec())
     }
 
+    /// Sign the supplied payload and return the raw Ed25519 signature.
     fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, String> {
         Ok(self.key_pair.sign(payload).as_ref().to_vec())
     }
@@ -146,6 +168,8 @@ impl ReleaseSigner for Ed25519ReleaseSigner {
 pub struct Ed25519ReleaseVerifier;
 
 impl ReleaseSignatureVerifier for Ed25519ReleaseVerifier {
+    /// Decode the embedded key and signature and check the payload under Ed25519.
+    /// The caller supplies any trust decision about the key owner.
     fn verify(&self, envelope: &SignatureEnvelope, payload: &[u8]) -> Result<(), String> {
         if envelope.algorithm != "ed25519" {
             return Err(format!(
@@ -168,9 +192,9 @@ impl ReleaseSignatureVerifier for Ed25519ReleaseVerifier {
 /// Resource bounds applied while reading a release ZIP.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReleaseArchiveLimits {
-    /// Maximum compressed archive byte length.
+    /// Maximum byte length of the entire ZIP container, including headers and metadata.
     pub maximum_archive_bytes: u64,
-    /// Maximum number of regular-file entries in one archive.
+    /// Maximum declared directory entry count, checked before loading individual files.
     pub maximum_entries: usize,
     /// Maximum uncompressed size of any one file.
     pub maximum_file_bytes: u64,
@@ -181,6 +205,8 @@ pub struct ReleaseArchiveLimits {
 }
 
 impl Default for ReleaseArchiveLimits {
+    /// Permit 4,096 entries, 64 MiB per file, 1 GiB each for the container and expanded
+    /// total, and up to 100 expanded bytes per compressed byte.
     fn default() -> Self {
         Self {
             maximum_archive_bytes: 1024 * 1024 * 1024,
@@ -195,13 +221,21 @@ impl Default for ReleaseArchiveLimits {
 /// Low-friction release identity and policy choices.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManufacturingReleaseOptions {
+    /// Product label trimmed during construction and required to be nonempty.
     pub product: String,
+    /// Release revision used with the product to identify the canonical assembly data.
     pub revision: String,
+    /// Nonblank label identifying the manufacturing configuration.
     pub variant: String,
+    /// Optional source-control reference. Blank values become absent.
     pub source_revision: Option<String>,
+    /// Validated coordinate convention retained in the core and used for single-board assembly.
     pub coordinate_frame: CoordinateFrame2,
+    /// Standard identifiers trimmed, sorted and deduplicated during construction.
     pub standards: Vec<String>,
+    /// Factory-facing requirements sorted and deduplicated after trimming their names and standards.
     pub requirements: Vec<ManufacturingRequirement>,
+    /// Caller declaration. A provided artifact must resolve in the bundle.
     pub mixed_signal_evidence: OptionalEvidenceStatus,
 }
 
@@ -224,37 +258,60 @@ impl ManufacturingReleaseOptions {
     }
 }
 
-/// Immutable release core. Detached signatures are deliberately outside its digest.
+/// Unsigned release metadata and artifact identities. Detached signatures are stored in the envelope.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManufacturingReleaseCore {
+    /// Manifest family checked against [`MANUFACTURING_RELEASE_SCHEMA`] during replay.
     pub schema: String,
+    /// Manifest revision checked against [`MANUFACTURING_RELEASE_VERSION`].
     pub version: u32,
+    /// Trimmed product label from the release options.
     pub product: String,
+    /// Trimmed manufacturing revision, independent of the schema revision.
     pub revision: String,
+    /// Trimmed manufacturing configuration label.
     pub variant: String,
+    /// HyperCircuit package name and version of the writer.
     pub generated_by: String,
+    /// Optional revision of the authored source.
     pub source_revision: Option<String>,
+    /// Coordinate convention declared for this release.
     pub coordinate_frame: CoordinateFrame2,
+    /// Sorted, unique, nonblank standard identifiers emitted by the writer.
     pub standards: Vec<String>,
+    /// Normalized factory requirements supplied by the design owner.
     pub requirements: Vec<ManufacturingRequirement>,
+    /// Identifier of the profile reported by HyperDRC.
     pub capability_profile_id: String,
+    /// Revision of the HyperDRC profile used for readiness checks.
     pub capability_profile_revision: String,
+    /// Profile digest replayed against the DRC evidence and each coverage record.
     pub capability_profile_digest: String,
+    /// SHA-256 of the packaged fabrication manifest bytes.
     pub fabrication_manifest_digest: PackageDigest,
+    /// SHA-256 over assembly entries in lexical path order, framing each path with its big-endian u64 length.
     pub assembly_digest: PackageDigest,
+    /// SHA-256 of the compact JSON DRC evidence file.
     pub drc_report_digest: PackageDigest,
+    /// SHA-256 of compact JSON for the semantic document’s design-intent field alone.
     pub design_intent_digest: PackageDigest,
+    /// Declared status and optional file for mixed-signal certification.
     pub mixed_signal_evidence: OptionalEvidenceStatus,
+    /// Status of the design-for-test intent file emitted from the document.
     pub test_evidence: OptionalEvidenceStatus,
+    /// Portable path of the optional panel JSON.
     pub panel_definition: Option<String>,
+    /// True when the report supplied no release blockers.
     pub release_clean: bool,
+    /// Rendered blocker kinds and counts from the originating release report.
     pub release_blockers: Vec<String>,
+    /// Ordered descriptors of the payload files. The manifest is stored separately.
     pub artifacts: ArtifactCatalog,
 }
 
 impl ManufacturingReleaseCore {
-    /// Deterministic unsigned core bytes.
+    /// Serialize the current fields as compact JSON, preserving their stored order.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("release core is infallibly serializable")
     }
@@ -269,15 +326,20 @@ impl ManufacturingReleaseCore {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManufacturingReleaseManifest {
+    /// Unsigned content whose compact serialized bytes determine the release identity.
     pub core: ManufacturingReleaseCore,
+    /// Digest checked before signatures and evidence are verified.
     pub core_digest: PackageDigest,
+    /// Detached envelopes, empty for the default unsigned release.
     pub signatures: Vec<SignatureEnvelope>,
 }
 
 /// Exact bundle files and their verified manifest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManufacturingReleaseBundle {
+    /// Decoded envelope. After public mutation, call [`Self::verify`] to replay its checks.
     pub manifest: ManufacturingReleaseManifest,
+    /// Exact payload and manifest bytes keyed by portable path.
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -331,10 +393,34 @@ pub enum ManufacturingReleaseError {
         /// Diagnostic from the failing operation.
         String,
     ),
+    /// An operating-system operation failed on a release path.
+    Filesystem {
+        /// Attempted operation, such as reading or inspecting a file.
+        operation: &'static str,
+        /// Path supplied to the filesystem operation.
+        path: PathBuf,
+        /// Original error, including the platform error code when available.
+        source: std::io::Error,
+    },
+    /// The source design failed semantic serialization or validated re-import.
+    SemanticDocument(
+        /// Interchange failure from the canonical semantic document.
+        crate::SemanticInterchangeError,
+    ),
+    /// The packaged fabrication manifest failed decoding or version admission.
+    FabricationManifest(
+        /// Failure reported by the fabrication manifest reader.
+        crate::FabricationManifestError,
+    ),
+    /// The manufacturing frame is inconsistent.
+    CoordinateFrame(
+        /// Geometry convention rejected during release construction or replay.
+        crate::CoordinateTransformError,
+    ),
     /// Manifest encoding or decoding failed.
     ManifestJson(
-        /// Serialization diagnostic.
-        String,
+        /// Parser category and input location.
+        serde_json::Error,
     ),
     /// The release uses an unrecognized schema or version.
     UnsupportedManifest,
@@ -348,7 +434,14 @@ pub enum ManufacturingReleaseError {
         /// Signature diagnostic.
         String,
     ),
-    /// Archive processing failed.
+    /// The ZIP codec failed while opening, reading or writing the container or an entry.
+    Zip {
+        /// Failed operation, including the entry name or index when known.
+        context: String,
+        /// Original codec error, including I/O and checksum failures.
+        source: zip::result::ZipError,
+    },
+    /// The archive violates a release format rule.
     Archive(
         /// Archive diagnostic.
         String,
@@ -361,19 +454,64 @@ pub enum ManufacturingReleaseError {
 }
 
 impl Display for ManufacturingReleaseError {
-    /// Display the variant and its retained diagnostic.
+    /// Show the failing path or document and its underlying diagnostic when available.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{self:?}")
+        match self {
+            Self::Filesystem {
+                operation,
+                path,
+                source,
+            } => write!(formatter, "cannot {operation} {}: {source}", path.display()),
+            Self::Zip { context, source } => write!(formatter, "{context}: {source}"),
+            Self::ManifestJson(error) => {
+                write!(formatter, "invalid manufacturing release manifest: {error}")
+            }
+            Self::CoordinateFrame(error) => {
+                write!(formatter, "invalid release coordinate frame: {error}")
+            }
+            Self::SemanticDocument(error) => {
+                write!(formatter, "invalid release semantic document: {error}")
+            }
+            Self::FabricationManifest(error) => {
+                write!(formatter, "invalid release fabrication manifest: {error}")
+            }
+            _ => write!(formatter, "{self:?}"),
+        }
     }
 }
 
 impl std::error::Error for ManufacturingReleaseError {
-    /// Expose the typed cause when the design release or artifact catalog failed.
+    /// Expose the original typed failure for filesystem, parser, frame and release-stage errors.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Release(error) => Some(error),
             Self::Catalog(error) => Some(error),
+            Self::Zip { source, .. } => Some(source),
+            Self::ManifestJson(error) => Some(error),
+            Self::Filesystem { source, .. } => Some(source),
+            Self::SemanticDocument(error) => Some(error),
+            Self::FabricationManifest(error) => Some(error),
+            Self::CoordinateFrame(error) => Some(error),
             _ => None,
+        }
+    }
+}
+
+impl ManufacturingReleaseError {
+    /// Attach an entry or container operation to the original codec failure.
+    fn zip(context: String, source: impl Into<zip::result::ZipError>) -> Self {
+        Self::Zip {
+            context,
+            source: source.into(),
+        }
+    }
+
+    /// Retain the failed operation and its path alongside the native I/O error.
+    fn filesystem(operation: &'static str, path: &Path, source: std::io::Error) -> Self {
+        Self::Filesystem {
+            operation,
+            path: path.to_owned(),
+            source,
         }
     }
 }
@@ -444,15 +582,19 @@ impl ManufacturingReleaseBundle {
         }
     }
 
-    /// Packages one existing release report without rerunning geometry.
+    /// Package an existing report for its board-bearing source document. The caller supplies
+    /// the matching report. Evidence replay checks the packaged files and selected blocker
+    /// counts without regenerating the geometry from the semantic document.
     pub fn from_report(
         document: &SemanticDocument,
         report: &ReleaseReport,
         mut options: ManufacturingReleaseOptions,
     ) -> Result<Self, ManufacturingReleaseError> {
-        options.coordinate_frame.validate().map_err(|error| {
-            ManufacturingReleaseError::Io(format!("invalid coordinate frame: {error:?}"))
-        })?;
+        let pcb = document.pcb.as_ref().ok_or(ReleaseError::MissingPcb)?;
+        options
+            .coordinate_frame
+            .validate()
+            .map_err(ManufacturingReleaseError::CoordinateFrame)?;
         options.product = options.product.trim().to_owned();
         options.revision = options.revision.trim().to_owned();
         options.variant = options.variant.trim().to_owned();
@@ -492,11 +634,7 @@ impl ManufacturingReleaseBundle {
         let mut descriptors = Vec::new();
         let semantic_document = document
             .to_json_pretty()
-            .map_err(|error| {
-                ManufacturingReleaseError::Evidence(format!(
-                    "cannot serialize canonical semantic document: {error:?}"
-                ))
-            })?
+            .map_err(ManufacturingReleaseError::SemanticDocument)?
             .into_bytes();
         descriptors.push(ReleaseArtifactDescriptor::from_bytes(
             MANUFACTURING_RELEASE_SEMANTIC_DOCUMENT_PATH,
@@ -548,14 +686,9 @@ impl ManufacturingReleaseBundle {
         }
         let release_identity = format!("{}@{}", options.product, options.revision);
         let canonical_assembly_data = if let Some(panel) = &document.panel {
-            let board = &document
-                .pcb
-                .as_ref()
-                .expect("release reporting requires PCB layout")
-                .id;
             report
                 .assembly
-                .canonical_v2_for_panel(release_identity, panel, board)
+                .canonical_v2_for_panel(release_identity, panel, &pcb.id)
                 .map_err(|error| ManufacturingReleaseError::Io(format!("{error:?}")))?
         } else {
             report.assembly.canonical_v2(
@@ -605,13 +738,20 @@ impl ManufacturingReleaseBundle {
             )?);
             files.insert(path.into(), bytes);
         }
+        /// Borrow the report fields written to the release’s DRC evidence artifact.
         #[derive(Serialize)]
         struct DrcEvidence<'a> {
+            /// Name of the profile selected for the report.
             capability_profile_id: &'a str,
+            /// Revision reported by the selected profile.
             capability_profile_revision: &'a str,
+            /// Digest that each coverage record must cite.
             capability_profile_digest: &'a str,
+            /// Per-check execution disposition and policy evidence.
             coverage: &'a hyperdrc::CheckCoverage,
+            /// Native design-for-test coverage from the report.
             test_coverage: &'a hyperdrc::NativeTestCoverageReport,
+            /// Findings in report order, including their severity and subjects.
             violations: &'a [hyperdrc::Violation],
         }
         let drc_bytes = serde_json::to_vec(&DrcEvidence {
@@ -667,7 +807,7 @@ impl ManufacturingReleaseBundle {
                 &bytes,
             )?);
             files.insert(path.into(), bytes);
-            if let (Some(panel), Some(pcb)) = (&document.panel, &document.pcb) {
+            if let Some(panel) = &document.panel {
                 let panel_access = panel
                     .panelize_test_access(&pcb.id, &document.test_intent)
                     .map_err(|error| ManufacturingReleaseError::Io(format!("{error:?}")))?;
@@ -763,7 +903,8 @@ impl ManufacturingReleaseBundle {
         Ok(bundle)
     }
 
-    /// Adds or replaces one detached signature without changing core identity.
+    /// Check integrity, sign the domain-separated digest, and replace an envelope with
+    /// the same algorithm and key ID. Signing does not replay evidence or establish trust.
     pub fn sign_with(
         &mut self,
         signer: &dyn ReleaseSigner,
@@ -827,13 +968,20 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
-    /// Independently validates schemas and packaged semantic/manufacturing evidence.
+    /// Check the packaged schema identities, re-import semantic and fabrication evidence,
+    /// reconcile the DRC and CAM blocker counts, and check assembly and optional files.
+    /// Use [`Self::verify`] to check catalog integrity and signatures as well.
     pub fn verify_evidence(&self) -> Result<(), ManufacturingReleaseError> {
         if self.manifest.core.schema != MANUFACTURING_RELEASE_SCHEMA
             || self.manifest.core.version != MANUFACTURING_RELEASE_VERSION
         {
             return Err(ManufacturingReleaseError::UnsupportedManifest);
         }
+        self.manifest
+            .core
+            .coordinate_frame
+            .validate()
+            .map_err(ManufacturingReleaseError::CoordinateFrame)?;
         if self.manifest.core.release_clean != self.manifest.core.release_blockers.is_empty() {
             return Err(ManufacturingReleaseError::Evidence(
                 "release_clean must exactly reflect whether release_blockers is empty".into(),
@@ -870,11 +1018,11 @@ impl ManufacturingReleaseBundle {
                 "canonical semantic document is not UTF-8: {error}"
             ))
         })?;
-        let semantic = SemanticDocument::from_json(semantic_text).map_err(|error| {
-            ManufacturingReleaseError::Evidence(format!(
-                "canonical semantic document failed semantic re-import: {error:?}"
-            ))
-        })?;
+        let semantic = SemanticDocument::from_json(semantic_text)
+            .map_err(ManufacturingReleaseError::SemanticDocument)?;
+        if semantic.pcb.is_none() {
+            return Err(ReleaseError::MissingPcb.into());
+        }
         let intent = serde_json::to_vec(&semantic.design_intent)
             .expect("design intent is infallibly serializable");
         if PackageDigest::sha256(&intent) != self.manifest.core.design_intent_digest {
@@ -890,6 +1038,7 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
+    /// Reconcile the profile digest, unique check identities, uncertain or unexplained skipped checks, and error findings with the core.
     fn verify_drc_evidence(&self) -> Result<(), ManufacturingReleaseError> {
         let bytes = required_file(&self.files, "evidence/hyperdrc.json")?;
         if PackageDigest::sha256(bytes) != self.manifest.core.drc_report_digest {
@@ -990,6 +1139,7 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
+    /// Re-import the listed fabrication manifest and its payloads, run CAM replay, and reconcile its issue count with the release.
     fn verify_fabrication_evidence(&self) -> Result<(), ManufacturingReleaseError> {
         let manifest_descriptor = self
             .manifest
@@ -1009,11 +1159,8 @@ impl ManufacturingReleaseBundle {
                 "fabrication manifest digest differs from the release core".into(),
             ));
         }
-        let manifest = FabricationManifest::from_json(manifest_bytes).map_err(|error| {
-            ManufacturingReleaseError::Evidence(format!(
-                "fabrication manifest schema validation failed: {error}"
-            ))
-        })?;
+        let manifest = FabricationManifest::from_json(manifest_bytes)
+            .map_err(ManufacturingReleaseError::FabricationManifest)?;
         let manifest_name = manifest_descriptor
             .path
             .as_str()
@@ -1041,6 +1188,7 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
+    /// Check the packaged schema bytes, assembly format revision and digest over all assembly paths and bytes.
     fn verify_assembly_evidence(&self) -> Result<(), ManufacturingReleaseError> {
         let schema = required_file(&self.files, "assembly/assembly-v2.schema.json")?;
         let expected =
@@ -1080,6 +1228,7 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
+    /// Validate each provided evidence or panel path and require its file to exist.
     fn verify_optional_evidence_references(&self) -> Result<(), ManufacturingReleaseError> {
         for evidence in [
             &self.manifest.core.mixed_signal_evidence,
@@ -1097,6 +1246,7 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
+    /// Require one matching report entry for a positive replayed count, or no entry of that kind for zero.
     fn verify_blocker_count(
         &self,
         kind: &str,
@@ -1165,6 +1315,7 @@ impl ManufacturingReleaseBundle {
         Ok(())
     }
 
+    /// Replace only the manifest file with pretty JSON for the current envelope.
     fn refresh_manifest_file(&mut self) {
         let manifest_bytes =
             serde_json::to_vec_pretty(&self.manifest).expect("manifest is serializable");
@@ -1172,7 +1323,8 @@ impl ManufacturingReleaseBundle {
             .insert(MANUFACTURING_RELEASE_MANIFEST_PATH.into(), manifest_bytes);
     }
 
-    /// Classifies differences without teaching callers manifest internals.
+    /// Compare verified bundles by exact contents, retained core digest, design-intent
+    /// digest, then artifact catalog. Verify publicly edited bundles before comparing.
     pub fn compare(&self, other: &Self) -> ManufacturingReleaseDifference {
         if self == other {
             ManufacturingReleaseDifference::Identical
@@ -1210,22 +1362,16 @@ impl ManufacturingReleaseBundle {
             .unix_permissions(0o644);
         for (path, bytes) in &self.files {
             writer.start_file(path, options).map_err(|error| {
-                ManufacturingReleaseError::Archive(format!(
-                    "cannot start ZIP entry {path}: {error}"
-                ))
+                ManufacturingReleaseError::zip(format!("cannot start ZIP entry {path}"), error)
             })?;
             writer.write_all(bytes).map_err(|error| {
-                ManufacturingReleaseError::Archive(format!(
-                    "cannot write ZIP entry {path}: {error}"
-                ))
+                ManufacturingReleaseError::zip(format!("cannot write ZIP entry {path}"), error)
             })?;
         }
         writer
             .finish()
             .map(|cursor| cursor.into_inner())
-            .map_err(|error| {
-                ManufacturingReleaseError::Archive(format!("cannot finish ZIP: {error}"))
-            })
+            .map_err(|error| ManufacturingReleaseError::zip("cannot finish ZIP".into(), error))
     }
 
     /// Writes one deterministic verified ZIP release.
@@ -1246,9 +1392,8 @@ impl ManufacturingReleaseBundle {
                 path.display()
             )));
         }
-        fs::write(path, bytes).map_err(|error| {
-            ManufacturingReleaseError::Io(format!("cannot write {}: {error}", path.display()))
-        })
+        fs::write(path, bytes)
+            .map_err(|error| ManufacturingReleaseError::filesystem("write", path, error))
     }
 
     /// Reads a ZIP release under opinionated safe resource limits.
@@ -1302,16 +1447,12 @@ impl ManufacturingReleaseBundle {
         Ok(bundle)
     }
 
+    /// Apply ZIP entry and size limits, load the manifest and verify catalog and file integrity before evidence and signature replay.
     fn from_zip_bytes_integrity(
         bytes: &[u8],
         limits: ReleaseArchiveLimits,
     ) -> Result<Self, ManufacturingReleaseError> {
-        if bytes.len() as u64 > limits.maximum_archive_bytes {
-            return Err(ManufacturingReleaseError::ArchiveLimit(format!(
-                "ZIP container exceeds byte limit {}",
-                limits.maximum_archive_bytes
-            )));
-        }
+        limits.check_archive_size(bytes.len() as u64)?;
         let declared_entries = declared_zip_entries(bytes)?;
         if declared_entries > limits.maximum_entries {
             return Err(ManufacturingReleaseError::ArchiveLimit(format!(
@@ -1320,7 +1461,7 @@ impl ManufacturingReleaseBundle {
             )));
         }
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-            .map_err(|error| ManufacturingReleaseError::Archive(error.to_string()))?;
+            .map_err(|error| ManufacturingReleaseError::zip("cannot open ZIP".into(), error))?;
         if archive.len() != declared_entries {
             return Err(ManufacturingReleaseError::Archive(
                 "duplicate ZIP entry names are forbidden".into(),
@@ -1330,9 +1471,7 @@ impl ManufacturingReleaseBundle {
         let mut total = 0_u64;
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).map_err(|error| {
-                ManufacturingReleaseError::Archive(format!(
-                    "cannot read ZIP entry {index}: {error}"
-                ))
+                ManufacturingReleaseError::zip(format!("cannot read ZIP entry {index}"), error)
             })?;
             if entry.is_dir() {
                 return Err(ManufacturingReleaseError::Archive(format!(
@@ -1378,16 +1517,17 @@ impl ManufacturingReleaseBundle {
                     limits.maximum_total_bytes
                 )));
             }
-            let mut file = Vec::with_capacity(entry.size().min(usize::MAX as u64) as usize);
+            let read_limit = entry.size().saturating_add(1);
+            let mut file = Vec::new();
             entry
                 .by_ref()
-                .take(limits.maximum_file_bytes.saturating_add(1))
+                .take(read_limit)
                 .read_to_end(&mut file)
                 .map_err(|error| {
-                    ManufacturingReleaseError::Archive(format!(
-                        "cannot inflate {}: {error}",
-                        path.as_str()
-                    ))
+                    ManufacturingReleaseError::zip(
+                        format!("cannot inflate {}", path.as_str()),
+                        error,
+                    )
                 })?;
             if file.len() as u64 != entry.size() {
                 return Err(ManufacturingReleaseError::Archive(format!(
@@ -1412,7 +1552,7 @@ impl ManufacturingReleaseBundle {
                 )
             })?;
         let manifest: ManufacturingReleaseManifest = serde_json::from_slice(manifest_bytes)
-            .map_err(|error| ManufacturingReleaseError::ManifestJson(error.to_string()))?;
+            .map_err(ManufacturingReleaseError::ManifestJson)?;
         if manifest.core.schema != MANUFACTURING_RELEASE_SCHEMA
             || manifest.core.version != MANUFACTURING_RELEASE_VERSION
         {
@@ -1423,7 +1563,8 @@ impl ManufacturingReleaseBundle {
         Ok(bundle)
     }
 
-    /// Writes a release directory after verifying core and artifact integrity.
+    /// Write listed files in lexical order after verifying integrity and evidence. A write
+    /// failure may leave earlier files in place. Other directory entries are retained.
     ///
     /// Signature trust is checked on read/verification, not while transporting
     /// an envelope that may use a caller-provided signing service.
@@ -1446,16 +1587,14 @@ impl ManufacturingReleaseBundle {
                 )));
             }
             fs::write(&destination, bytes).map_err(|error| {
-                ManufacturingReleaseError::Io(format!(
-                    "cannot write {}: {error}",
-                    destination.display()
-                ))
+                ManufacturingReleaseError::filesystem("write", &destination, error)
             })?;
         }
         Ok(())
     }
 
-    /// Loads only catalog-listed regular files from a release directory.
+    /// Load the manifest and its catalog-listed files, then verify evidence and signatures.
+    /// Unlisted on-disk entries are ignored. ZIP resource limits apply only to ZIP readers.
     pub fn read_directory(root: &Path) -> Result<Self, ManufacturingReleaseError> {
         let bundle = Self::read_directory_integrity(root)?;
         bundle.verify()?;
@@ -1472,13 +1611,11 @@ impl ManufacturingReleaseBundle {
         Ok(bundle)
     }
 
+    /// Read the manifest and its listed regular files, checking their exact bytes. Unlisted directory contents are ignored.
     fn read_directory_integrity(root: &Path) -> Result<Self, ManufacturingReleaseError> {
         let manifest_path = root.join(MANUFACTURING_RELEASE_MANIFEST_PATH);
         let manifest_metadata = fs::symlink_metadata(&manifest_path).map_err(|error| {
-            ManufacturingReleaseError::Io(format!(
-                "cannot inspect {}: {error}",
-                manifest_path.display()
-            ))
+            ManufacturingReleaseError::filesystem("inspect", &manifest_path, error)
         })?;
         if !manifest_metadata.file_type().is_file() {
             return Err(ManufacturingReleaseError::Io(format!(
@@ -1487,13 +1624,10 @@ impl ManufacturingReleaseBundle {
             )));
         }
         let manifest_bytes = fs::read(&manifest_path).map_err(|error| {
-            ManufacturingReleaseError::Io(format!(
-                "cannot read {}: {error}",
-                manifest_path.display()
-            ))
+            ManufacturingReleaseError::filesystem("read", &manifest_path, error)
         })?;
         let manifest: ManufacturingReleaseManifest = serde_json::from_slice(&manifest_bytes)
-            .map_err(|error| ManufacturingReleaseError::ManifestJson(error.to_string()))?;
+            .map_err(ManufacturingReleaseError::ManifestJson)?;
         if manifest.core.schema != MANUFACTURING_RELEASE_SCHEMA
             || manifest.core.version != MANUFACTURING_RELEASE_VERSION
         {
@@ -1503,18 +1637,16 @@ impl ManufacturingReleaseBundle {
             BTreeMap::from([(MANUFACTURING_RELEASE_MANIFEST_PATH.into(), manifest_bytes)]);
         for artifact in &manifest.core.artifacts.artifacts {
             let path = root.join(artifact.path.as_str());
-            let metadata = fs::symlink_metadata(&path).map_err(|error| {
-                ManufacturingReleaseError::Io(format!("cannot inspect {}: {error}", path.display()))
-            })?;
+            let metadata = fs::symlink_metadata(&path)
+                .map_err(|error| ManufacturingReleaseError::filesystem("inspect", &path, error))?;
             if !metadata.file_type().is_file() {
                 return Err(ManufacturingReleaseError::Io(format!(
                     "{} is not a regular file",
                     path.display()
                 )));
             }
-            let bytes = fs::read(&path).map_err(|error| {
-                ManufacturingReleaseError::Io(format!("cannot read {}: {error}", path.display()))
-            })?;
+            let bytes = fs::read(&path)
+                .map_err(|error| ManufacturingReleaseError::filesystem("read", &path, error))?;
             files.insert(artifact.path.as_str().into(), bytes);
         }
         let bundle = Self { manifest, files };
@@ -1523,6 +1655,7 @@ impl ManufacturingReleaseBundle {
     }
 }
 
+/// Borrow the exact bytes at a required bundle path or report that path as missing.
 fn required_file<'a>(
     files: &'a BTreeMap<String, Vec<u8>>,
     path: &str,
@@ -1533,28 +1666,47 @@ fn required_file<'a>(
         .ok_or_else(|| ManufacturingReleaseError::MissingArtifact(path.into()))
 }
 
+/// Read the ZIP container from the filesystem under the configured archive-byte bound.
 fn read_archive_bytes(
     path: &Path,
     limits: ReleaseArchiveLimits,
 ) -> Result<Vec<u8>, ManufacturingReleaseError> {
-    let metadata = fs::metadata(path).map_err(|error| {
-        ManufacturingReleaseError::Io(format!("cannot inspect {}: {error}", path.display()))
-    })?;
-    if metadata.len() > limits.maximum_archive_bytes {
-        return Err(ManufacturingReleaseError::ArchiveLimit(format!(
-            "ZIP container exceeds byte limit {}",
-            limits.maximum_archive_bytes
-        )));
-    }
-    fs::read(path).map_err(|error| {
-        ManufacturingReleaseError::Io(format!("cannot read {}: {error}", path.display()))
-    })
+    let file = fs::File::open(path)
+        .map_err(|error| ManufacturingReleaseError::filesystem("open", path, error))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| ManufacturingReleaseError::filesystem("inspect", path, error))?;
+    limits.check_archive_size(metadata.len())?;
+    let mut bytes = Vec::new();
+    file.take(limits.maximum_archive_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| ManufacturingReleaseError::filesystem("read", path, error))?;
+    limits.check_archive_size(bytes.len() as u64)?;
+    Ok(bytes)
 }
 
+impl ReleaseArchiveLimits {
+    /// Refuse a container larger than the inclusive limit, including growth after the metadata check.
+    fn check_archive_size(self, size: u64) -> Result<(), ManufacturingReleaseError> {
+        if size > self.maximum_archive_bytes {
+            return Err(ManufacturingReleaseError::ArchiveLimit(format!(
+                "ZIP container exceeds byte limit {}",
+                self.maximum_archive_bytes
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Read the directory count from the end record, or from the ZIP64 locator and record when the short count is saturated.
 fn declared_zip_entries(bytes: &[u8]) -> Result<usize, ManufacturingReleaseError> {
+    /// Signature for the conventional ZIP end-of-central-directory record.
     const EOCD_SIGNATURE: &[u8; 4] = b"PK\x05\x06";
+    /// Signature of the locator preceding the conventional end record in ZIP64.
     const ZIP64_LOCATOR_SIGNATURE: &[u8; 4] = b"PK\x06\x07";
+    /// Signature of the ZIP64 record that carries the full entry count.
     const ZIP64_EOCD_SIGNATURE: &[u8; 4] = b"PK\x06\x06";
+    /// Fixed 22-byte end record plus the largest 16-bit comment.
     const MAX_EOCD_SEARCH: usize = 65_557;
 
     let search_start = bytes.len().saturating_sub(MAX_EOCD_SEARCH);
@@ -1593,21 +1745,20 @@ fn declared_zip_entries(bytes: &[u8]) -> Result<usize, ManufacturingReleaseError
     let record_offset = usize::try_from(record_offset).map_err(|_| {
         ManufacturingReleaseError::Archive("ZIP64 end record offset exceeds platform".into())
     })?;
-    if record_offset + 40 > bytes.len()
-        || &bytes[record_offset..record_offset + 4] != ZIP64_EOCD_SIGNATURE
-    {
-        return Err(ManufacturingReleaseError::Archive(
-            "invalid ZIP64 end record".into(),
-        ));
-    }
+    let record = bytes
+        .get(record_offset..)
+        .and_then(|tail| tail.first_chunk::<40>())
+        .filter(|record| record.starts_with(ZIP64_EOCD_SIGNATURE))
+        .ok_or_else(|| ManufacturingReleaseError::Archive("invalid ZIP64 end record".into()))?;
     usize::try_from(u64::from_le_bytes(
-        bytes[record_offset + 32..record_offset + 40]
+        record[32..40]
             .try_into()
             .expect("fixed ZIP64 end-record slice"),
     ))
     .map_err(|_| ManufacturingReleaseError::Archive("ZIP64 entry count exceeds platform".into()))
 }
 
+/// Accept an existing directory or create it and check the resulting file type.
 fn ensure_safe_directory(path: &Path) -> Result<(), ManufacturingReleaseError> {
     if let Ok(metadata) = fs::symlink_metadata(path) {
         if !metadata.file_type().is_dir() {
@@ -1618,12 +1769,10 @@ fn ensure_safe_directory(path: &Path) -> Result<(), ManufacturingReleaseError> {
         }
         return Ok(());
     }
-    fs::create_dir_all(path).map_err(|error| {
-        ManufacturingReleaseError::Io(format!("cannot create {}: {error}", path.display()))
-    })?;
-    let metadata = fs::symlink_metadata(path).map_err(|error| {
-        ManufacturingReleaseError::Io(format!("cannot inspect {}: {error}", path.display()))
-    })?;
+    fs::create_dir_all(path)
+        .map_err(|error| ManufacturingReleaseError::filesystem("create", path, error))?;
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| ManufacturingReleaseError::filesystem("inspect", path, error))?;
     if !metadata.file_type().is_dir() {
         return Err(ManufacturingReleaseError::Io(format!(
             "{} is not a directory",
@@ -1633,6 +1782,7 @@ fn ensure_safe_directory(path: &Path) -> Result<(), ManufacturingReleaseError> {
     Ok(())
 }
 
+/// Walk the relative parent components beneath the release root, creating missing directories and checking each observed type.
 fn ensure_safe_descendant_directories(
     root: &Path,
     directory: &Path,
@@ -1657,30 +1807,29 @@ fn ensure_safe_descendant_directories(
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 fs::create_dir(&current).map_err(|error| {
-                    ManufacturingReleaseError::Io(format!(
-                        "cannot create {}: {error}",
-                        current.display()
-                    ))
+                    ManufacturingReleaseError::filesystem("create", &current, error)
                 })?;
             }
             Err(error) => {
-                return Err(ManufacturingReleaseError::Io(format!(
-                    "cannot inspect {}: {error}",
-                    current.display()
-                )));
+                return Err(ManufacturingReleaseError::filesystem(
+                    "inspect", &current, error,
+                ));
             }
         }
     }
     Ok(())
 }
 
+/// Prefix the textual core digest with the v1 signature domain and a NUL separator.
 fn signature_payload(digest: &str) -> Vec<u8> {
     let mut payload = b"hypercircuit.manufacturing-release-signature.v1\0".to_vec();
     payload.extend_from_slice(digest.as_bytes());
     payload
 }
 
+/// Encode each byte as two lowercase hexadecimal digits, preserving leading zeroes.
 fn encode_hex(bytes: &[u8]) -> String {
+    /// Lowercase ASCII digit for each nibble value.
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -1690,6 +1839,7 @@ fn encode_hex(bytes: &[u8]) -> String {
     encoded
 }
 
+/// Decode pairs of ASCII hex digits, rejecting odd lengths and invalid digits.
 fn decode_hex(encoded: &str) -> Result<Vec<u8>, String> {
     if !encoded.len().is_multiple_of(2) {
         return Err("hex value has odd length".into());
@@ -1707,6 +1857,7 @@ fn decode_hex(encoded: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
+/// Decode one upper- or lowercase ASCII hex digit to a nibble.
 fn decode_hex_digit(value: u8) -> Result<u8, String> {
     match value {
         b'0'..=b'9' => Ok(value - b'0'),
@@ -1717,10 +1868,211 @@ fn decode_hex_digit(value: u8) -> Result<u8, String> {
 }
 
 #[cfg(test)]
+/// Release transport, diagnostic propagation and evidence replay fixtures.
 mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Manifest decoding retains the parser's category and position inside the release error.
+    #[test]
+    fn release_manifest_retains_json_location() {
+        use std::error::Error;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file(
+            MANUFACTURING_RELEASE_MANIFEST_PATH,
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"{\n").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let error = ManufacturingReleaseBundle::from_zip_bytes(&bytes).unwrap_err();
+        assert!(matches!(error, ManufacturingReleaseError::ManifestJson(_)));
+        let parser = error
+            .source()
+            .unwrap()
+            .downcast_ref::<serde_json::Error>()
+            .unwrap();
+        assert!(parser.is_eof());
+        assert_eq!(parser.line(), 2);
+    }
+
+    /// A damaged stored entry reports its path and the native checksum error.
+    #[test]
+    fn zip_checksum_failure_preserves_entry_and_cause() {
+        use std::error::Error;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file(
+                "readme.txt",
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+        writer.write_all(b"board release").unwrap();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        let offset = zip::ZipArchive::new(Cursor::new(&bytes))
+            .unwrap()
+            .by_name("readme.txt")
+            .unwrap()
+            .data_start() as usize;
+        bytes[offset] ^= 1;
+        let error = ManufacturingReleaseBundle::from_zip_bytes(&bytes).unwrap_err();
+        assert!(error.to_string().contains("readme.txt"));
+        let cause = error
+            .source()
+            .and_then(|e| e.downcast_ref::<zip::result::ZipError>());
+        assert!(
+            matches!(cause, Some(zip::result::ZipError::Io(io)) if io.kind() == std::io::ErrorKind::InvalidData)
+        );
+    }
+
+    /// Both path readers preserve the operating system's failure while opening a missing input.
+    #[test]
+    fn missing_release_path_retains_io_error_kind() {
+        use std::error::Error;
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manufacturing-release");
+        for name in ["absent-release.zip", "absent-release"] {
+            let path = fixture.join(name);
+            let error = ManufacturingReleaseBundle::read_path(&path).unwrap_err();
+            assert!(error.to_string().contains(name));
+            assert_eq!(
+                error
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<std::io::Error>()
+                    .unwrap()
+                    .kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+    }
+
+    /// Read the count of a valid ZIP64 directory even when the short count uses its sentinel.
+    #[test]
+    fn zip64_directory_count_agrees_with_the_codec() {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer.set_zip64_comment(Some("release fixture"));
+        writer
+            .start_file("board.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        // The writer emits both end records. Select its 64-bit counts in the short record.
+        let end = bytes.len() - 22;
+        assert_eq!(&bytes[end..end + 4], b"PK\x05\x06");
+        bytes[end + 8..end + 12].fill(0xff);
+        let directory = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        assert_eq!(directory.len(), 1);
+        assert_eq!(declared_zip_entries(&bytes).unwrap(), directory.len());
+    }
+
+    /// The checked-in container fits an inclusive byte budget and fails with one byte less on either reader.
+    #[test]
+    fn archive_byte_limit_matches_disk_and_memory() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/manufacturing-release/release-board-v1.zip");
+        let bytes = include_bytes!("../tests/fixtures/manufacturing-release/release-board-v1.zip");
+        let mut limits = ReleaseArchiveLimits {
+            maximum_archive_bytes: bytes.len() as u64 - 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            ManufacturingReleaseBundle::read_zip_with_limits(&path, limits),
+            Err(ManufacturingReleaseError::ArchiveLimit(_))
+        ));
+        assert!(matches!(
+            ManufacturingReleaseBundle::from_zip_bytes_with_limits(bytes, limits),
+            Err(ManufacturingReleaseError::ArchiveLimit(_))
+        ));
+        limits.maximum_archive_bytes += 1;
+        let bundle = ManufacturingReleaseBundle::read_zip_with_limits(&path, limits).unwrap();
+        assert_eq!(
+            ManufacturingReleaseBundle::from_zip_bytes_with_limits(bytes, limits).unwrap(),
+            bundle
+        );
+    }
+
+    /// An inconsistent frame or circuit-only source cannot substantiate manufacturing evidence.
+    #[test]
+    fn evidence_replay_requires_a_valid_frame_and_board() {
+        use std::error::Error;
+        let mut bundle = ManufacturingReleaseBundle::from_zip_bytes(include_bytes!(
+            "../tests/fixtures/manufacturing-release/release-board-v1.zip"
+        ))
+        .unwrap();
+        let frame = bundle.manifest.core.coordinate_frame.clone();
+        bundle.manifest.core.coordinate_frame.id.clear();
+        let error = bundle.verify_evidence().unwrap_err();
+        assert_eq!(
+            error.source().and_then(|e| e.downcast_ref()),
+            Some(&crate::CoordinateTransformError::EmptyFrameId)
+        );
+        bundle.manifest.core.coordinate_frame = frame;
+        let file = bundle
+            .files
+            .get_mut(MANUFACTURING_RELEASE_SEMANTIC_DOCUMENT_PATH)
+            .unwrap();
+        let mut document = SemanticDocument::from_json(std::str::from_utf8(file).unwrap()).unwrap();
+        document.pcb = None;
+        *file = document.to_json_pretty().unwrap().into_bytes();
+        assert!(matches!(
+            bundle.verify_evidence(),
+            Err(ManufacturingReleaseError::Release(ReleaseError::MissingPcb))
+        ));
+    }
+
+    /// Replaying a retained document or fabrication manifest exposes the rejected revision.
+    #[test]
+    fn evidence_replay_retains_schema_failures() {
+        use std::error::Error;
+        let bundle = ManufacturingReleaseBundle::from_zip_bytes(include_bytes!(
+            "../tests/fixtures/manufacturing-release/release-board-v1.zip"
+        ))
+        .unwrap();
+        let mut semantic = bundle.clone();
+        let file = semantic
+            .files
+            .get_mut(MANUFACTURING_RELEASE_SEMANTIC_DOCUMENT_PATH)
+            .unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(file).unwrap();
+        value["version"] = u32::MAX.into();
+        *file = serde_json::to_vec(&value).unwrap();
+        let error = semantic.verify_evidence().unwrap_err();
+        assert!(matches!(
+            error
+                .source()
+                .and_then(|e| e.downcast_ref::<crate::SemanticInterchangeError>()),
+            Some(crate::SemanticInterchangeError::UnsupportedSchema {
+                version: u32::MAX,
+                ..
+            })
+        ));
+
+        let mut fabrication = bundle;
+        let core = &mut fabrication.manifest.core;
+        let descriptor = core
+            .artifacts
+            .artifacts
+            .iter()
+            .find(|d| d.role == ReleaseArtifactRole::FabricationManifest)
+            .unwrap();
+        let file = fabrication.files.get_mut(descriptor.path.as_str()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(file).unwrap();
+        value["version"] = u32::MAX.into();
+        *file = serde_json::to_vec(&value).unwrap();
+        core.fabrication_manifest_digest = PackageDigest::sha256(file);
+        let error = fabrication.verify_evidence().unwrap_err();
+        assert!(matches!(
+            error
+                .source()
+                .and_then(|e| e.downcast_ref::<crate::FabricationManifestError>()),
+            Some(crate::FabricationManifestError::UnsupportedVersion(
+                u32::MAX
+            ))
+        ));
+    }
+
+    /// Require archive admission to reject duplicate names and symbolic links before looking for the manifest.
     #[test]
     fn archive_reader_rejects_duplicate_names_and_symbolic_links_before_manifest_loading() {
         let options = zip::write::SimpleFileOptions::default();
@@ -1757,6 +2109,7 @@ mod tests {
     }
 
     proptest! {
+        /// Exercise byte inputs shorter than 4 KiB with small entry and expansion limits.
         #[test]
         fn bounded_arbitrary_archive_bytes_never_panic(
             bytes in proptest::collection::vec(any::<u8>(), 0..4096)
