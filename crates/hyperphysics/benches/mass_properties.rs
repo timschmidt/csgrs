@@ -1,3 +1,7 @@
+//! Time exact physical reports on fixed rational inputs. Elapsed times include
+//! report construction and consumption. Several loops also format returned
+//! values for their length. Repeated XOR terms can cancel in the printed checksum.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -7,18 +11,22 @@ use hyperphysics::{
 };
 use hyperreal::Rational;
 
+/// Lift an integer parameter to an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build a rational fixture parameter from a numerator and nonzero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Form a Cartesian point or vector from signed integer coordinates.
 fn v(x: i32, y: i32, z: i32) -> Vector3 {
     Vector3::new([r(x), r(y), r(z)])
 }
 
+/// Construct four outward-oriented faces enclosing one sixth of a cubic unit.
 fn tetra_mesh() -> ClosedTriangleMesh3 {
     let o = v(0, 0, 0);
     let x = v(1, 0, 0);
@@ -33,6 +41,8 @@ fn tetra_mesh() -> ClosedTriangleMesh3 {
     .unwrap()
 }
 
+/// Translate unit tetrahedra by even X offsets into one disconnected facet list.
+/// The workload requests 64 components; counts must be positive and their offsets fit i32.
 fn repeated_tetra_mesh(count: usize) -> ClosedTriangleMesh3 {
     let mut triangles = Vec::with_capacity(count * 4);
     for index in 0..count {
@@ -51,6 +61,7 @@ fn repeated_tetra_mesh(count: usize) -> ClosedTriangleMesh3 {
     ClosedTriangleMesh3::new(triangles).unwrap()
 }
 
+/// Print elapsed and mean time per call for the mass, dynamics, material, shape and residual fixtures.
 fn main() {
     let mesh = tetra_mesh();
     let density = r(7850);

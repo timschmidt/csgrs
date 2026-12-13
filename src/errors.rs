@@ -519,7 +519,7 @@ impl ValidationError {
             },
             Self::MassProperties(error) => match error {
                 hyperphysics::PhysicsError::UndecidedDensity { .. }
-                | hyperphysics::PhysicsError::UnknownSignedVolume => {
+                | hyperphysics::PhysicsError::UnknownSignedVolume { .. } => {
                     ValidationErrorKind::Undecided
                 },
                 hyperphysics::PhysicsError::TriangleIndexOutOfBounds

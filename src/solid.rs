@@ -2648,7 +2648,8 @@ pub fn dihedral_angle_with_context(
 ///
 /// The certificate carries the input mesh's construction evidence, including on
 /// a cache hit. Density conversion retains its scalar diagnostic. Integration
-/// failures retain their native cause in [`ValidationError::MassProperties`].
+/// failures retain their native cause in [`ValidationError::MassProperties`],
+/// including the binary precision floor when the volume sign remains undecided.
 pub fn exact_mass_properties(
     mesh: &TriangleMesh,
     density: impl IntoReal,

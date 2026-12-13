@@ -50,7 +50,7 @@ pub struct ResidualEvaluation {
 }
 
 /// Failure replaying a symbolic expression or building a dense proposal.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvalError {
     /// A requested source row lies outside the analyzed problem.
     MissingConstraint {
@@ -69,6 +69,23 @@ pub enum EvalError {
         /// Diagnostic identifying the missing projection or failed arithmetic.
         &'static str,
     ),
+}
+
+impl std::fmt::Display for EvalError {
+    /// Display the failed operation and its diagnostic payload.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::error::Error for EvalError {
+    /// Expose the underlying expression failure when present.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Expr(source) => Some(source),
+            Self::MissingConstraint { .. } | Self::DenseSolverEstimateUnavailable(_) => None,
+        }
+    }
 }
 
 impl From<ExprEvalError> for EvalError {

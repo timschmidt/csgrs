@@ -586,3 +586,46 @@ fn drilled_block_timing() {
          one expression median {lazy_median:.1} ms ({lazy_min:.1}-{lazy_max:.1})"
     );
 }
+
+/// An axis tetrahedron of height h has signed volume h/6. Its unresolved sign
+/// must reach modeling callers with the precision requested of the scalar.
+#[test]
+fn mass_properties_retain_signed_volume_precision() {
+    use hypermesh::{Point3, Triangle};
+    let height =
+        uncertainty::terminal_zero(Real::zero()) + Real::new("1e-700".parse().unwrap());
+    let floor = hyperlimit::PredicatePolicy::MAX_REFINEMENT_PRECISION;
+    let volume = (&height / &Real::from(6)).unwrap();
+    assert_eq!(
+        volume.certified_sign_until(floor),
+        hyperreal::CertifiedRealSign::Unknown {
+            min_precision: floor
+        }
+    );
+    let mesh = TriangleMesh::new(
+        vec![
+            Point3::origin(),
+            Point3::new(1.into(), 0.into(), 0.into()),
+            Point3::new(0.into(), 1.into(), 0.into()),
+            Point3::new(0.into(), 0.into(), height),
+        ],
+        vec![
+            Triangle::new(0, 3, 2),
+            Triangle::new(0, 1, 3),
+            Triangle::new(0, 2, 1),
+            Triangle::new(1, 2, 3),
+        ],
+    );
+    let error = solid::exact_mass_properties(&mesh, 1).unwrap_err();
+    assert_eq!(error.kind(), ValidationErrorKind::Undecided);
+    assert!(matches!(
+        error,
+        Error::MassProperties(hyperphysics::PhysicsError::UnknownSignedVolume { min_precision })
+            if min_precision == floor
+    ));
+    // Ask for the stronger proof only after testing the ordinary cold request.
+    assert_eq!(
+        volume.certified_sign_until(-2500).sign(),
+        Some(hyperreal::RealSign::Positive)
+    );
+}

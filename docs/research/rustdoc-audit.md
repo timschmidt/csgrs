@@ -58970,10 +58970,74 @@ expanded shape property tests retained their descriptions. Workspace
 formatting and the 19 audit-script tests passed. The ledger now references
 2,814 of 3,209 tracked Rust paths, including partial reviews.
 
+## Mass orientation and physical residual replay (2026-12-13)
+
+On `8ec8560ba` a closed axis tetrahedron of height equal to a vanishing
+sine-addition identity plus 1e-700 reached the modeling caller as
+`MassProperties(UnknownSignedVolume)`. Hyperreal returned the requested
+binary precision exponent with the undecided sign. The integration had
+discarded that field when projecting the sign to an option. Reviewed the
+decision in `crates/hyperphysics/src/mass.rs`, the native error in
+`crates/hyperphysics/src/error.rs` and the modeling boundary in
+`src/solid.rs` and `src/errors.rs` (P6, P30). Both APIs now retain the
+requested floor. `crates/hyperphysics/tests/parameter_domains.rs` exercises
+the oriented facet list. `tests/solid_expr.rs` checks the downstream error
+kind and payload, then certifies the positive sign of the independently
+derived volume at finer precision. The stored floor bounds the original
+query's requested precision.
+
+Reviewed `crates/hyperphysics/src/residual.rs`,
+`crates/hyperphysics/tests/residual.rs` and the active-row evaluation in
+`crates/hypersolve/src/eval.rs`. Traced the expression error at its
+definition in `crates/hypersolve/src/symbolic.rs`. On the base revision,
+a missing symbol produced a fieldless physics diagnostic, and editing a
+replayed zero row to one still produced a positive all-zero assertion.
+Tests check the native evaluation and expression errors, the unbound name
+and ID, the underlying division-by-zero error, and row edits in both
+directions. An unresolved structural sign yields a usable row. Empty and
+inactive row sets retain their vacuous zero result. A strict inequality
+at equality has zero hinge distance and a certified violation under raw
+candidate replay. The Hyperphysics README now identifies the corresponding
+operations.
+
+Reviewed `crates/hyperphysics/benches/mass_properties.rs` through the
+sixteen timed loops and documented all six functions. Some timed loops
+format fields and consume their lengths. Repeating identical XOR terms
+an even number of times can produce zero independently of correctness.
+Reviewed `crates/hyperphysics/fuzz/fuzz_targets/physics_invariants.rs`.
+Each input exercises 64 ordered pairs of positive scalar representatives.
+The ray now requires the expected forward relation and parameter one.
+The original mesh handoff discarded its result. The target now requires
+the single open facet to report exactly three boundary edges.
+
+All 116 native all-feature Hyperphysics tests passed. The three affected
+integration targets passed their 18 cases in WASI Preview 1 guests with
+matching native inventories. The CSGRS solid-expression target passed 14
+tests with one timing study ignored. The six Hypersolve symbolic-power
+boundary tests passed. The mass-properties benchmark completed all sixteen
+workloads in the test profile. Eight fixed fuzz inputs exercised all GJK
+caps from one through eight. In the macro expansion, the initializer has
+upstream prose. The input dispatcher and inner harness function have no
+separate attached prose.
+
+All-feature private Rustdoc built for Hyperphysics and Hypersolve with
+warnings denied. The private JSON for the three physics library files above
+and the solver evaluation and symbolic modules contains prose on all 252
+declarations and 17 manual trait members. Its 52 derived members have no
+separate prose. The expanded residual property test retained its description.
+Bare Cargo Rustdoc for the benchmark omitted the package library dependency.
+Using Rustdoc with matching Cargo-checked dependency metadata produced all
+six private function pages with warnings denied.
+
+Workspace and fuzz-manifest formatting passed. Clippy passed with warnings
+denied for all Hyperphysics targets and the Hypersolve library with all
+features, the minimal CSGRS library and solid-expression test, and the fuzz
+target under its own manifest. All 19 audit-script tests passed. The ledger
+references 2,818 of 3,209 tracked Rust paths, including partial reviews.
+
 ## Next work
 
-Trace the signed-volume precision receipt at downstream boundaries. Check
-reservation failures when physics facets are expanded to native mesh position rows.
+Check reservation failures when physics facets are expanded to native mesh position rows.
 Check triangle-normal and segment endpoint decisions when one required sign is unresolved. Audit source
 units and state selection in the property graph, interval construction and
 resolution of directly populated or conflicting intervals. Inspect the cure

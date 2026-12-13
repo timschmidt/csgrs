@@ -89,6 +89,7 @@ dependencies = [
 name = "hyperphysics-fuzz"
 version = "0.0.0"
 dependencies = [
+ "hypermesh",
  "hyperphysics",
  "hyperreal",
  "libfuzzer-sys",

@@ -57,15 +57,23 @@ pub enum PhysicsError {
     ),
     /// The oriented mesh volume was certified as zero.
     ZeroVolume,
-    /// The signed-volume certification budget did not prove an orientation.
-    UnknownSignedVolume,
+    /// The signed-volume sign query ended without proving an orientation.
+    UnknownSignedVolume {
+        /// Requested binary precision floor from the Hyperreal sign query.
+        min_precision: i32,
+    },
     /// A time step was not certified strictly positive.
     NonPositiveTimeStep,
     /// A mass value was not certified strictly positive.
     NonPositiveMass,
     /// A replay candidate had an unexpected vector length.
     CandidateLengthMismatch,
-    /// A replay diagnostic could not certify a sign or equality.
+    /// An active residual expression failed to evaluate at the supplied bindings.
+    ResidualEvaluation(
+        /// Original Hypersolve diagnostic, including any expression and scalar causes.
+        hypersolve::EvalError,
+    ),
+    /// A diagnostic comparison remained unresolved, such as ordering support candidates.
     UnknownDiagnostic,
     /// A thermal conductivity was not certified strictly positive.
     NonPositiveThermalConductivity,
@@ -143,9 +151,10 @@ impl std::fmt::Display for PhysicsError {
 }
 
 impl std::error::Error for PhysicsError {
-    /// Expose native scalar failures and solver work-denial receipts for downcasting.
+    /// Expose native scalar, residual evaluation and solver work-denial causes.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::ResidualEvaluation(source) => Some(source),
             Self::MassPropertyDivision(problem)
             | Self::ScalarOperation {
                 source: problem, ..

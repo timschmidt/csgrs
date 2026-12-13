@@ -10,6 +10,11 @@
 
 ### Breaking
 
+- Match `UnknownSignedVolume { min_precision }` for an unresolved volume sign
+  and `ResidualEvaluation(error)` for an expression evaluation failure.
+  The latter exposes the original Hypersolve error through the error chain.
+- `all_residuals_zero` checks current normalized values after public-field edits.
+
 - Plane queries reject a proved zero normal with `ZeroPlaneNormal`. Shape
   and optical ray queries reject a proved zero direction with `ZeroRayDirection`
   and retain the strict receipt for unresolved inputs in `UndecidedParameter`.

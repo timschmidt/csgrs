@@ -587,7 +587,7 @@ fn pow_degree(value: ExprDegree, exponent: i64) -> ExprDegree {
 }
 
 /// Failure to evaluate an expression or an extracted residual at the supplied bindings.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExprEvalError {
     /// A symbol lookup failed during evaluation.
     UnboundSymbol(
@@ -606,6 +606,23 @@ pub enum ExprEvalError {
         /// Original domain, arithmetic or resource failure from Hyperreal.
         HyperProblem,
     ),
+}
+
+impl std::fmt::Display for ExprEvalError {
+    /// Display the failed operation and its diagnostic payload.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::error::Error for ExprEvalError {
+    /// Expose the underlying scalar failure when present.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Hyperreal(source) => Some(source),
+            Self::UnboundSymbol(_) | Self::ResidualShapeMismatch { .. } => None,
+        }
+    }
 }
 
 impl Add for Expr {

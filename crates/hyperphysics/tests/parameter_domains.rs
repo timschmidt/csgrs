@@ -180,3 +180,50 @@ fn plane_queries_identify_the_unresolved_operand() {
         );
     }
 }
+
+/// An unresolved structural sign leaves the exact residual available for inspection.
+#[test]
+fn unresolved_residual_is_distinct_from_failed_evaluation() {
+    use hyperphysics::{DiagnosticStatus, HypersolveResidualReplayReport};
+    use hypersolve::{Constraint, Expr, Problem};
+    let value = interior_near_zero();
+    let mut problem = Problem::default();
+    problem.add_constraint(Constraint::equality(
+        "small positive",
+        Expr::real(value.clone()),
+    ));
+    let report = HypersolveResidualReplayReport::replay(&problem).unwrap();
+    assert_eq!(report.residuals[0].value, value);
+    assert_eq!(report.residuals[0].sign, None);
+    assert_eq!(report.status, DiagnosticStatus::BoundedUnknown);
+    assert!(!report.all_residuals_zero());
+}
+
+/// The oriented axis tetrahedron has volume equal to the height for base legs 2 and 3.
+/// Unresolved orientation must preserve the requested binary floor before publishing any integrals.
+#[test]
+fn triangle_list_volume_retains_sign_precision() {
+    use hyperphysics::{ClosedTriangleMesh3, Triangle3, Vector3};
+    let o = Vector3::zero();
+    let x = Vector3::new([2.into(), 0.into(), 0.into()]);
+    let y = Vector3::new([0.into(), 3.into(), 0.into()]);
+    let height = interior_near_zero();
+    let z = Vector3::new([0.into(), 0.into(), height.clone()]);
+    let faces = vec![
+        Triangle3::new([o.clone(), z.clone(), y.clone()]),
+        Triangle3::new([o.clone(), x.clone(), z.clone()]),
+        Triangle3::new([o, y.clone(), x.clone()]),
+        Triangle3::new([x, y, z]),
+    ];
+    let min_precision = hyperlimit::PredicatePolicy::MAX_REFINEMENT_PRECISION;
+    assert_eq!(
+        height.certified_sign_until(min_precision),
+        hyperreal::CertifiedRealSign::Unknown { min_precision }
+    );
+    let mesh = ClosedTriangleMesh3::new(faces).unwrap();
+    assert_eq!(
+        mesh.uniform_density_mass_properties(Real::one())
+            .unwrap_err(),
+        PhysicsError::UnknownSignedVolume { min_precision }
+    );
+}

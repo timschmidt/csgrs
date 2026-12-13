@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mass orientation and residual replay diagnostics (2026-12-13)
+
+Match `PhysicsError::UnknownSignedVolume { min_precision }` when a mass
+report cannot certify orientation. The field records the binary refinement
+floor requested from Hyperreal. It also reaches modeling callers through
+`ValidationError::MassProperties` with kind `Undecided`. A proved zero
+volume still gives `ZeroVolume`.
+
+Handle `PhysicsError::ResidualEvaluation(error)` when an active residual
+expression fails. The error chain exposes the Hypersolve evaluation error,
+the expression error and any underlying Hyperreal problem. A successfully
+evaluated row can separately have an unresolved sign.
+
+`HypersolveResidualReplayReport::all_residuals_zero` checks the current
+normalized values, including after public-field edits. The stored signs
+and summary status describe the original replay. A strict inequality has
+zero normalized residual at equality. Use `hypersolve::certify_candidate`
+with the original problem and bindings to check feasibility.
+
 ## Physical ray and plane queries (2026-12-13)
 
 Handle `PhysicsError::ZeroPlaneNormal` and `ZeroRayDirection` for degenerate

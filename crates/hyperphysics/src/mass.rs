@@ -140,7 +140,7 @@ impl ClosedTriangleMesh3 {
     /// reversal is normalized after accumulation.
     ///
     /// Requires a certified positive density and a decidable, nonzero signed
-    /// volume. The sign refinement floor bounds requested precision. Arithmetic
+    /// volume. An undecided volume error records the requested binary precision floor. Arithmetic
     /// cost and retained scalar storage depend on the coordinates and facets.
     pub fn uniform_density_mass_properties(
         &self,
@@ -201,12 +201,16 @@ impl ClosedTriangleMesh3 {
 
         let sign_certificate = signed_volume
             .certified_sign_until(hyperlimit::PredicatePolicy::MAX_REFINEMENT_PRECISION);
-        let sign = sign_certificate.sign();
+        let sign = match sign_certificate {
+            CertifiedRealSign::Known { sign, .. } => sign,
+            CertifiedRealSign::Unknown { min_precision } => {
+                return Err(PhysicsError::UnknownSignedVolume { min_precision });
+            }
+        };
         let orientation_was_negative = match sign {
-            Some(RealSign::Positive) => false,
-            Some(RealSign::Negative) => true,
-            Some(RealSign::Zero) => return Err(PhysicsError::ZeroVolume),
-            None => return Err(PhysicsError::UnknownSignedVolume),
+            RealSign::Positive => false,
+            RealSign::Negative => true,
+            RealSign::Zero => return Err(PhysicsError::ZeroVolume),
         };
 
         let volume = if orientation_was_negative {

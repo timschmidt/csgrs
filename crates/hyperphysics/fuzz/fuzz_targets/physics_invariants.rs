@@ -1,4 +1,6 @@
-//! Exact physical geometry over every pair of Hyperreal representations.
+//! Exercise all 64 ordered pairs of eight fixed positive Hyperreal representatives.
+//! The first input byte selects a GJK iteration cap from one through eight.
+//! The other geometric expectations are independent of that cap.
 
 #![no_main]
 
@@ -64,13 +66,12 @@ fuzz_target!(|data: &[u8]| {
                 Vector3::new([left.clone(), right.clone(), Real::one()]),
                 Vector3::new([Real::zero(), Real::zero(), -Real::one()]),
             );
-            assert!(
-                plane
-                    .classify_ray(&ray)
-                    .expect("nonparallel ray")
-                    .parameter
-                    .is_some()
+            let crossing = plane.classify_ray(&ray).expect("nonparallel ray");
+            assert_eq!(
+                crossing.classification,
+                hyperphysics::RayPlaneClassification::ForwardIntersection
             );
+            assert_eq!(crossing.parameter, Some(Real::one()));
             let segment = Segment3::new(
                 Vector3::new([left.clone(), right.clone(), -Real::one()]),
                 Vector3::new([left.clone(), right.clone(), Real::one()]),
@@ -97,11 +98,18 @@ fuzz_target!(|data: &[u8]| {
             );
             let mesh = ClosedTriangleMesh3::new(vec![triangle]).expect("nonempty mesh");
             assert_eq!(mesh.triangle_count(), 1);
-            let _ = mesh.to_hypermesh_exact();
+            assert!(matches!(
+                mesh.to_hypermesh_exact(),
+                Err(hypermesh::HypermeshError::OpenInput {
+                    mesh_index: 0,
+                    boundary_edges: 3
+                })
+            ));
         }
     }
 });
 
+/// Select one positive coordinate of each asserted structural kind for the translated fixtures.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![
