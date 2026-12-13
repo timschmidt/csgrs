@@ -49,7 +49,9 @@ fractions and requires accepted report values to survive default display.
 The rational arithmetic target independently supplies bounded numerator and
 denominator fields for the same display round trip.
 
-`computable_approximation` also builds mixed exact-rational multiples of pi
+`computable_approximation` checks sum, product, square and negation samples
+at binary grids −32 and −96 by cross-multiplying the original integer inputs.
+The target also builds mixed exact-rational multiples of pi
 and e and requests signs at generated bounded floors. This exercises both
 successful outward-binary64 interval certificates and conservative fallback
 without accepting a primitive-float value as proof.

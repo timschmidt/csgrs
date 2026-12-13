@@ -1,36 +1,45 @@
+//! Check domain validation of symbolic native graphs before scalar publication, then exercise
+//! valid cancellations through decoding, refinement, deterministic replay and further addition.
 #![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use serde_json::{Value, json};
 
+/// Serialize the exact fixture fraction with a nonzero denominator into a rational payload.
 fn q(n: i64, d: u64) -> Value {
     serde_json::to_value(Rational::fraction(n, d).unwrap()).unwrap()
 }
 
+/// Wrap a named native recipe and its argument in the wire representation of a Computable.
 fn node(kind: &str, argument: Value) -> Value {
     json!({"internal": {kind: argument}})
 }
 
+/// Encode a rational leaf without applying any graph constructor simplifications.
 fn leaf(n: i64, d: u64) -> Value {
     node("Ratio", q(n, d))
 }
 
+/// Build an ordered pair of unsimplified summands for native import.
 fn add(a: Value, b: Value) -> Value {
     node("Add", json!([a, b]))
 }
 
+/// Retain both factors in the wire graph, including a factor that is identically zero.
 fn multiply(a: Value, b: Value) -> Value {
     node("Multiply", json!([a, b]))
 }
 
+/// Encode the fixture as CBOR for byte and nested-collection readers.
 fn cbor(value: &impl serde::Serialize) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(value, &mut bytes).unwrap();
     bytes
 }
 
-// Each form is n/d whenever x denotes a real. This is a conditional ring
-// identity, not a proof that x or the resulting expression is defined.
+/// Construct seven spellings of n/d from cancellation, multiplication, binary scaling,
+/// a weighted sum or reciprocal. These identities require a defined real x and the
+/// small nonzero denominators used by the fixtures.
 fn spellings(x: &Value, n: i64, d: u64) -> Vec<Value> {
     let cancelled = add(x.clone(), node("Negate", x.clone()));
     let square = node("Square", x.clone());
@@ -60,6 +69,7 @@ fn spellings(x: &Value, n: i64, d: u64) -> Vec<Value> {
     ]
 }
 
+/// Supply the degree-three or quantile seed payload where required, or wrap a unary argument directly.
 fn function(kind: &str, argument: Value) -> Value {
     match kind {
         "NthRoot" => node(kind, json!([argument, 3])),
@@ -68,6 +78,7 @@ fn function(kind: &str, argument: Value) -> Value {
     }
 }
 
+/// Provide three defined nonrational atoms and an undefined radical whose irrational sign can evade rational analysis.
 fn atoms() -> Vec<Value> {
     vec![
         node("PrescaledSin", leaf(1, 2)),
@@ -79,6 +90,8 @@ fn atoms() -> Vec<Value> {
 }
 
 #[test]
+/// Reject contradictory function domains or kernel ranges inside five wrappers, including zero factors,
+/// across native decoding, scaled Real inputs and enclosing collections.
 fn symbolic_domain_contradictions_fail_before_wrappers_can_publish_values() {
     for x in atoms() {
         for (kind, n, d) in [
@@ -145,6 +158,8 @@ fn symbolic_domain_contradictions_fail_before_wrappers_can_publish_values() {
 }
 
 #[test]
+/// Replay the three defined atoms across in-domain function inputs and check independent bounds,
+/// stability of known signs, preserved wire expressions and a subsequent addition.
 fn valid_symbolic_cancellation_keeps_graphs_and_composes_after_import() {
     // Use only defined x here. The function bounds are independent elementary
     // inequalities; agreement of JSON and CBOR alone is not the oracle.
@@ -205,6 +220,8 @@ fn valid_symbolic_cancellation_keeps_graphs_and_composes_after_import() {
 }
 
 #[test]
+/// Distinguish two sine arguments by their reciprocal difference, replay a deep defined graph,
+/// and require repeated imports to reject an inverse of exact cancellation.
 fn distinct_symbolic_inputs_are_not_cancelled_and_declined_proofs_can_recover() {
     let sine = node("PrescaledSin", leaf(1, 2));
     let other = node("PrescaledSin", leaf(1, 4));

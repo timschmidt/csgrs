@@ -56892,10 +56892,59 @@ formatting and 19 audit-script tests passed. All 115 integration review
 digests match. Of 3,204 tracked Rust files, 638 still lack an exact-path
 reference here. A path reference alone does not establish review completeness.
 
+### Hyperreal linear evaluation, reciprocal domains and scalar qualification (2026-12-13)
+
+On `79cdaf4f2`, the P1/P3/P4/P6 acceptance domain includes a signed binary
+shift or sum of two exact native operands, an integer sample request anywhere
+in the signed 32-bit precision range, and subsequent reuse of the same graph.
+Checked the zero-domain boundary of the raw reciprocal against checked
+admission. Three new fixtures failed on the optimized baseline. The raw
+shift of −1 by the minimum exponent returned −2 at the coarsest grid, the
+iterative sum of two ones accepted a wrapped fine request, and a proved zero
+divisor produced a numeric sample.
+
+| Current source | Reviewed behavior and evidence |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/approximation_queries.rs` and `crates/hyperreal/src/computable/approximation/arithmetic_kernels.rs` | Rechecked linear frame scheduling, raw addition and binary offset, cache publication and the reciprocal loop. An unrepresentable mandatory fine grid panics before publishing the parent. A coarse overflow rounds a sample from the maximum child grid. A raw sum can bypass its optional four-bit cutoff when two guard bits still fit. |
+| `crates/hyperreal/src/computable/approximation/precision_tests.rs` and `crates/hyperreal/src/computable/node/precision_boundary_tests.rs` | Endpoint tests cover cache refusal and retry, exact and halfway coarsening at maximum precision, the minimum child grid, checked and raw reciprocal behavior, integer rounding, and native and replayed symbolic offset rewrites. |
+| `crates/hyperreal/src/computable/node/linear_demand_tests.rs` | Checked hint packing and saturation, signed offsets, independent integer-root bounds for a 257-term shared-prefix graph, concurrent refinements, interruption, retry and omission of scheduling state from replay. |
+| `crates/hyperreal/src/computable/node/certified_planning_tests.rs` and `crates/hyperreal/tests/support/mpfr.rs` | Checked the independent directed logarithm, pi product, square root and near-cancelled reciprocal oracles, the symbolic parameter consumer, perturbation comparisons and thread-local cache cleanup. The oracle now compares both directed endpoints with exact integer bounds. A fixture with [1/2, 3/2] rejects the sample zero. |
+| `crates/hyperreal/src/computable/approximation/e_plan_tests.rs` | Read the factorial threshold sweep, directed MPFR exp(1) bounds, shared constant refinement, stop/clear and same-process Serde replay. The retry discards the stopped sample. |
+| `crates/hyperreal/tests/serde_named_certificates.rs` and `crates/hyperreal/tests/serde_symbolic_domains.rs` | Reviewed fixture constructors and both native readers, named basis contradictions, unknown payload equality, zero-scaled undefined graphs, seven conditional rational spellings, valid compositions and deep proof fallback. Removed the skipped valid row from the invalid-case iterator. The dedicated positive fixture still reconstructs one and e in both formats. |
+| `crates/hyperreal/tests/support/representation_checks.rs` and `crates/hyperreal/tests/support/representations.rs` | Read the 22 positive recipes, public labels, cyclic pair selection and bounded identity oracle. It rejects proved inequality and disjoint intervals. Unresolved overlapping intervals count only as consistent with the expected identity. |
+| `crates/hyperreal/fuzz/fuzz_targets/computable_approximation.rs` and `crates/hyperreal/fuzz/fuzz_targets/real_elementary.rs` | Read the generated-byte domains, fourteen approximation selectors, mixed pi/e sign query, elementary domain handling, power comparisons and positive root reconstruction. Sum, product, square and negation now also check integer numerators and denominators independently at −32 and −96. |
+| `crates/hyperreal/fuzz/fuzz_targets/real_exact.rs` and `crates/hyperreal/fuzz/fuzz_targets/structural_representations.rs` | Reviewed exact rational and dyadic geometry fixtures, affine reconstruction, signed dominant-axis selection, native replay, binary exports, the rotated 22-case inventory, determinant facts, and bounded shared-graph generation. Unary construction alone supplies no proof of successful numerical evaluation. |
+| `crates/hyperreal/verification/lib.rs`, `crates/hyperreal/verification/dependencies/src/lib.rs`, `crates/hyperreal/verification/computable_bounds.rs` and `crates/hyperreal/verification/computable_cache.rs` | Traced the proof entry point, actual dependency Sign type, included production bounds and cache representation, and conditional denotation and encoding models. Atomic cache publication remains outside those pure contracts. |
+| `crates/hyperreal/verification/bit_length_model.rs`, `crates/hyperreal/verification/integer_approximation_model.rs` and `crates/hyperreal/verification/real_approximation_model.rs` | Reviewed limb normalization, word widths, signed rounding, addition guards, binary scaling, multiplication, coarsening, sign separation and comparison hypotheses. The addition and coarsening lemmas account for one output unit including final rounding. Their unbounded mathematical grids require separate executable range checks. |
+
+Private Rustdoc built for Hyperreal with default and all features under
+warnings-as-errors. Its all-feature JSON documented 38 of 38 emitted
+declarations owned by the two evaluator files. Checked compiler registration
+of 33 tests in five approximation and scheduling modules and eight tests in
+the two native certificate import targets. All 35 invalid named fixtures
+remain in the rejection matrix at each of the three outer scales.
+
+The final native checks passed 1,088 Hyperreal library tests, 43 tests in
+seven affected integration targets, 43 doctests, 259 Hyperlimit library
+tests and four Hypercurve SVG scalar-failure tests. Fourteen optimized
+precision tests passed. A 32-bit WASI consumer replayed positive and
+negative offsets, sampled at both exponent endpoints, composed a sum and
+checked typed reciprocal admission. Replayed 117 fixed inputs across the
+four affected fuzz programs, including every retained structural stride.
+Checked the generated Arbitrary decoder's field order and its typed fuzz
+entry point. Workspace and fuzz formatting, all-target Hyperreal Clippy,
+fuzz-bin Clippy and 19 Rustdoc inventory script tests passed.
+The pinned Verus run passed 613 verification units covering 94 production
+contracts and 119 model theorems. Thirteen proof obligation groups remain
+open. The private documentation inventory and these proofs have different
+scopes. All 115 integration review digests match. Of 3,204 tracked Rust
+files, 619 still lack an exact-path reference in this ledger.
+
 ## Next work
 
-Trace precision transport through the iterative evaluator's binary shifts
-and additions, and check raw reciprocal evaluation at the zero-domain boundary.
+Trace remaining precision arithmetic in asymmetric multiplication, weighted
+three-term sums and squares. Check magnitude-search exhaustion at the raw
+reciprocal boundary when the divisor lacks either a zero or nonzero proof.
 
 Trace how the noncoplanar rational-pair projection handles simultaneous
 shared-component, uncertainty and incomplete-replay blockers. Check the

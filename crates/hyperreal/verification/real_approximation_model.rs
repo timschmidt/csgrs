@@ -5,20 +5,24 @@ use vstd::arithmetic::power2::*;
 use crate::magnitude_model::{binary_numerator, binary_denominator, binary_scales_compose};
 use crate::integer_approximation_model::{rounded_after_shift, rounded_shift_error, planned_approximation, precision_plan_is_nearest};
 verus! {
+/// Exact grid spacing 2^precision, including reciprocal powers for negative exponents.
 pub(crate) open spec fn binary_unit(precision: int) -> real {
     binary_numerator(precision) as real / binary_denominator(precision) as real
 }
 
+/// A sample denotes its integer times the positive grid spacing, with at most one unit of error.
 pub(crate) open spec fn approximates(value: real, approximation: int, unit: real) -> bool {
     unit > 0real
         && -unit <= approximation as real * unit - value <= unit
 }
 
+/// Open one-unit error interval needed to distinguish touching comparison enclosures.
 pub(crate) open spec fn strictly_approximates(value: real, approximation: int, unit: real) -> bool {
     unit > 0real
         && -unit < approximation as real * unit - value < unit
 }
 
+/// Prove positivity of both integer factors and their real quotient for every signed exponent.
 pub(crate) proof fn binary_unit_positive(precision: int)
     ensures binary_unit(precision) > 0real,
         binary_numerator(precision) > 0, binary_denominator(precision) > 0,
@@ -30,12 +34,14 @@ pub(crate) proof fn binary_unit_positive(precision: int)
             binary_denominator(precision) as real > 0real;
 }
 
+/// Transport an integer multiplication identity into exact real arithmetic.
 proof fn cast_product(left: int, right: int)
     ensures (left * right) as real == left as real * right as real,
 {
     assert((left * right) as real == left as real * right as real) by (nonlinear_arith);
 }
 
+/// Multiplying grid spacings adds their mathematical exponents without a machine-word restriction.
 pub(crate) proof fn binary_unit_composes(left: int, right: int)
     ensures binary_unit(left + right) == binary_unit(left) * binary_unit(right),
 {
@@ -53,6 +59,7 @@ pub(crate) proof fn binary_unit_composes(left: int, right: int)
         requires b > 0real, d > 0real, f > 0real, e * (b * d) == (a * c) * f;
 }
 
+/// Lift the signed half-unit rounding bound from integer division to the real-valued error measure.
 proof fn rounded_shift_real_error(value: int, preliminary_bits: nat)
     ensures -(pow2(preliminary_bits + 1) as real)
         < 2real * (rounded_after_shift(value, preliminary_bits) as real * pow2(preliminary_bits + 1) as real - value as real)
@@ -87,6 +94,7 @@ pub(crate) proof fn integer_plan_denotes_real(value: int, precision: i32, round:
             -(numerator as real) < 2real * (result as real * numerator as real - value as real * denominator as real) <= numerator as real;
 }
 
+/// Negate the represented real and its sample on the same positive grid.
 pub(crate) proof fn negation_preserves_error(value: real, approximation: int, unit: real)
     requires approximates(value, approximation, unit),
     ensures approximates(-value, -approximation, unit),
@@ -95,6 +103,7 @@ pub(crate) proof fn negation_preserves_error(value: real, approximation: int, un
         requires unit > 0real, -unit <= approximation as real * unit - value <= unit;
 }
 
+/// Reuse a child integer after shifting the value and grid by the same binary exponent.
 pub(crate) proof fn binary_offset_preserves_error(value: real, approximation: int, precision: int, offset: int)
     requires approximates(value, approximation, binary_unit(precision - offset)),
     ensures approximates(value * binary_unit(offset), approximation, binary_unit(precision)),
@@ -107,6 +116,7 @@ pub(crate) proof fn binary_offset_preserves_error(value: real, approximation: in
             -binary_unit(precision - offset) <= approximation as real * binary_unit(precision - offset) - value <= binary_unit(precision - offset);
 }
 
+/// Sum quarter-unit samples and round once. Both child errors and rounding then fit in one output unit.
 pub(crate) proof fn addition_with_guard_bits_preserves_error(left: real, right: real, a: int, b: int, unit: real)
     requires approximates(left, a, unit / 4real), approximates(right, b, unit / 4real),
     ensures approximates(left + right, rounded_after_shift(a + b, 1), unit),
@@ -128,6 +138,7 @@ pub(crate) open spec fn scaled_integer(value: int, shift: int) -> int {
     else { rounded_after_shift(value, (-shift - 1) as nat) }
 }
 
+/// Bound signed binary scaling by half a unit, including the negative and positive halfway cases.
 pub(crate) proof fn binary_scaling_has_half_unit_error(value: int, shift: int)
     ensures -0.5real <= scaled_integer(value, shift) as real
         - value as real * binary_unit(shift) <= 0.5real,
@@ -183,6 +194,7 @@ pub(crate) proof fn cached_bit_length_bounds_real(value: real, approximation: in
                 <= binary_unit(precision);
 }
 
+/// Bound the magnitude of a product by the product of the two nonnegative operand bounds.
 proof fn bounded_real_product(left: real, right: real, left_bound: real, right_bound: real)
     requires left_bound >= 0real, right_bound >= 0real,
         -left_bound <= left <= left_bound, -right_bound <= right <= right_bound,
@@ -251,6 +263,7 @@ pub(crate) proof fn asymmetric_product_before_rounding(
     }
 }
 
+/// Relate the multiplicative working unit at three guard bits to the output unit and magnitude scale.
 proof fn three_guard_bits(precision: int, magnitude: int)
     ensures 8real * binary_unit(precision - magnitude - 3) * binary_unit(magnitude)
         == binary_unit(precision),
@@ -324,6 +337,7 @@ pub(crate) proof fn asymmetric_multiplication_preserves_error(
     }
 }
 
+/// A zero sample of the other operand at the guarded grid justifies a zero product sample under the stated magnitude bound.
 pub(crate) proof fn asymmetric_zero_product_preserves_error(
     left: real, right: real, precision: int, left_magnitude: int,
 )
@@ -346,6 +360,7 @@ pub(crate) proof fn asymmetric_zero_product_preserves_error(
             -binary_unit(precision) <= -left * right <= binary_unit(precision);
 }
 
+/// Round a valid sample to a grid at least twice as coarse and retain the inclusive one-unit error bound.
 pub(crate) proof fn cache_coarsening_preserves_real_error(value: real, cached: int, unit: real, gap: nat)
     requires gap > 0, approximates(value, cached, unit),
     ensures approximates(value, rounded_after_shift(cached, (gap - 1) as nat), unit * pow2(gap) as real),
@@ -361,6 +376,7 @@ pub(crate) proof fn cache_coarsening_preserves_real_error(value: real, cached: i
             -unit <= cached as real * unit - value <= unit;
 }
 
+/// Rounding a quarter-unit sample yields the floor or ceiling of the represented real.
 pub(crate) proof fn near_integer_is_adjacent(value: real, approximation: int)
     requires approximates(value, approximation, 0.25real),
     ensures rounded_after_shift(approximation, 1) == value.floor()
@@ -374,6 +390,7 @@ pub(crate) proof fn near_integer_is_adjacent(value: real, approximation: int)
     assert(upper <= lower + 1);
 }
 
+/// An integer sample above one or below minus one proves strict sign on any positive grid.
 pub(crate) proof fn separated_approximation_certifies_sign(value: real, approximation: int, unit: real)
     requires approximates(value, approximation, unit),
     ensures approximation > 1 ==> value > 0real,

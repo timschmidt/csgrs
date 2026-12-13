@@ -1982,9 +1982,9 @@ impl Computable {
     /// moving an offset. Otherwise retain an Inverse node with any valid nonzero sign,
     /// invalid magnitude evidence and no outer abort signal.
     ///
-    /// This infallible native API does not reject zero: its fallback retains Inverse(0),
-    /// and the current approximation kernel can return zero for that invalid reciprocal.
-    /// That is not a valid reciprocal or typed domain failure. Use [`Self::inverse_until`] for checked admission; unresolved sign alone does not prove a domain error.
+    /// A zero input can retain an invalid Inverse(0) expression. Sampling a proved
+    /// zero divisor panics. Use [`Self::inverse_until`] for checked admission and
+    /// a typed division-by-zero error. Unresolved sign alone cannot establish a domain error.
     /// Nested recognition/evaluation has no new total-work or allocation budget.
     pub fn inverse(self) -> Computable {
         if self.shared_constant_kind() == Some(SharedConstant::Pi) {

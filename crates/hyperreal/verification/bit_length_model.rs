@@ -42,10 +42,13 @@ pub(crate) proof fn leading_zeros_determine_word_bit_length(word: u64)
     }
 }
 
+/// Accept the empty representation of zero or a little-endian limb sequence with a nonzero final word.
 pub(crate) open spec fn normalized_words(words: Seq<u64>) -> bool {
     words.len() == 0 || words[words.len() - 1] > 0
 }
 
+/// Count complete lower words and the significant bits of the top word; the empty sequence has width zero.
+/// The correspondence to the represented magnitude requires normalized input.
 pub(crate) open spec fn limb_bit_length(words: Seq<u64>) -> nat {
     if words.len() == 0 { 0 }
     else { (64 * (words.len() - 1) + 64 - u64_leading_zeros(words[words.len() - 1])) as nat }

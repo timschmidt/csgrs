@@ -7,6 +7,7 @@ use hyperreal::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Share the rotation schedule and bounded checks for contradictions of expected identities.
 #[path = "../../tests/support/representation_checks.rs"]
 mod representation_checks;
 /// The same positive fixtures used by the deterministic serialization inventory.

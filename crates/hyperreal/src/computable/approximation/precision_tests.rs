@@ -118,3 +118,96 @@ fn rational_fine_grid_magnitudes_cover_the_signed_precision_boundary() {
         }
     }
 }
+
+/// A wrapped child grid would let the parent cache zero for the exact integer two.
+/// Exercise both the public frame evaluator and the raw kernel, then retry the same node.
+#[test]
+fn linear_child_grid_underflow_preserves_retry() {
+    for recipe in [
+        Approximation::Add(Computable::one(), Computable::one()),
+        Approximation::Offset(Computable::one(), 1),
+    ] {
+        let value = raw(recipe.clone());
+        assert!(std::panic::catch_unwind(|| value.approx(i32::MIN)).is_err());
+        assert!(value.internal.cache_snapshot().is_none());
+        assert!(std::panic::catch_unwind(|| recipe.approximate(&None, i32::MIN)).is_err());
+        assert_eq!(value.approx(0), BigInt::from(2));
+        assert_eq!(recipe.approximate(&None, 0), BigInt::from(2));
+    }
+}
+
+/// The smallest offset at the coarsest precision transports the request beyond i32::MAX.
+/// Both signs are strictly within half a unit of zero, even after applying the offset twice.
+#[test]
+fn coarse_offset_transport_rounds_at_the_requested_grid() {
+    for sign in [-1, 1] {
+        let child = Computable::integer(BigInt::from(sign));
+        let offset = Approximation::Offset(child, i32::MIN);
+        assert_eq!(offset.approximate(&None, i32::MAX), BigInt::zero());
+        let value = raw(offset);
+        assert_eq!(value.approx(i32::MAX), BigInt::zero());
+        assert_eq!(value.approx(i32::MIN), BigInt::from(sign));
+        assert_eq!(
+            raw(Approximation::Offset(value, i32::MIN)).approx(0),
+            BigInt::zero()
+        );
+    }
+}
+
+/// Proved zero has no reciprocal. Neither the raw kernel nor an infallibly constructed
+/// expression may publish a numeric sample; checked admission retains the domain error.
+#[test]
+fn reciprocal_of_certified_zero_cannot_publish_a_sample() {
+    let zero = Computable::zero();
+    assert!(matches!(
+        zero.clone().inverse_until(-32),
+        Err(crate::Problem::DivideByZero)
+    ));
+    let invalid = zero.clone().inverse();
+    for precision in [0, -32] {
+        assert!(std::panic::catch_unwind(|| invalid.approx(precision)).is_err());
+        assert!(invalid.internal.cache_snapshot().is_none());
+        assert!(std::panic::catch_unwind(|| inverse(&None, &zero, precision)).is_err());
+    }
+}
+
+/// Coarsening may still produce a nonzero integer. Odd positive and negative
+/// samples put the virtual child grid exactly at a tie on the requested grid.
+#[test]
+fn offset_above_maximum_grid_preserves_signed_halfway_values() {
+    for (n, expected) in [(-7, -3), (-6, -3), (-5, -2), (5, 3), (6, 3), (7, 4)] {
+        let large = raw(Approximation::Offset(
+            Computable::integer(n.into()),
+            i32::MAX,
+        ));
+        let parent = Approximation::Offset(large, -1);
+        assert_eq!(parent.approximate(&None, i32::MAX), BigInt::from(expected));
+        assert_eq!(raw(parent).approx(i32::MAX), BigInt::from(expected));
+    }
+}
+
+/// With no four-bit cutoff available, two guard bits still suffice to add two tiny dyadics.
+/// A raw zero operand can also forward the other term at the finest grid without guards.
+#[test]
+fn addition_completes_when_its_optional_magnitude_cutoff_does_not_fit() {
+    let tiny = raw(Approximation::Offset(Computable::one(), i32::MIN));
+    let sum = Approximation::Add(tiny.clone(), tiny.clone());
+    assert_eq!(sum.approximate(&None, i32::MIN + 2), BigInt::one());
+    assert_eq!(raw(sum).approx(i32::MIN + 2), BigInt::one());
+    assert_eq!(
+        add(&None, &Computable::zero(), &tiny, i32::MIN),
+        BigInt::one()
+    );
+}
+
+/// The quotient 1/(±1) has a zero sample on the coarsest grid. A finer request
+/// whose divisor guard cannot fit must fail before allocating an oversized dividend.
+#[test]
+fn reciprocal_grid_planning_respects_both_precision_endpoints() {
+    for n in [-1, 1] {
+        let denominator = Computable::integer(n.into());
+        assert_eq!(inverse(&None, &denominator, i32::MAX), BigInt::zero());
+        assert!(std::panic::catch_unwind(|| inverse(&None, &denominator, i32::MIN)).is_err());
+        assert_eq!(inverse(&None, &denominator, -8), BigInt::from(n * 256));
+    }
+}

@@ -8,20 +8,27 @@ mod certified_planning_tests {
         ops::{AddAssignRound, DivAssignRound, MulAssignRound},
     };
 
-    /// Require a fixture approximation integer to lie in the directed MPFR interval expanded by one unit.
-    /// The fixtures fit exactly in the 256-bit conversion of actual. This checks the
-    /// expanded enclosure, not exact distance to an unknown value for arbitrary-width
-    /// reference intervals or a correctly rounded integer. Context labels any failure.
+    /// Require both directed MPFR endpoints to lie within one unit of the sample.
+    /// Compare exact integer endpoints against the MPFR dyadics without rounding the acceptance interval.
     fn assert_enclosed(actual: BigInt, lower: Float, upper: Float, context: &str) {
-        let answer = Float::with_val(
-            256,
-            Integer::from_str_radix(&actual.to_string(), 10).unwrap(),
-        );
-        let admitted_lower = Float::with_val_round(256, &lower - 1, Round::Down).0;
-        let admitted_upper = Float::with_val_round(256, &upper + 1, Round::Up).0;
+        let sample = Integer::from_str_radix(&actual.to_string(), 10).unwrap();
+        let bottom = Integer::from(&sample - 1);
+        let top = Integer::from(&sample + 1);
         assert!(
-            admitted_lower <= answer && answer <= admitted_upper,
-            "{context}: {actual} is outside one unit of [{lower}, {upper}]"
+            lower <= upper && lower >= bottom && upper <= top,
+            "{context}: [{lower}, {upper}] falls outside [{bottom}, {top}]"
+        );
+    }
+
+    /// An interval that crosses the unit-error boundary cannot certify the sample.
+    #[test]
+    #[should_panic(expected = "falls outside")]
+    fn partial_overlap_cannot_certify_a_sample() {
+        assert_enclosed(
+            BigInt::zero(),
+            Float::with_val(8, 0.5),
+            Float::with_val(8, 1.5),
+            "overlap",
         );
     }
 
@@ -199,7 +206,7 @@ mod certified_planning_tests {
     /// Check four near-cancelled reciprocals, with and without division by pi, at precision zero.
     /// Build independent directed MPFR bounds from the rationalized identity
     /// `1/(2-sqrt(4-1/d)) = d*(2+sqrt(4-1/d))`, avoiding the original cancellation.
-    /// The eight cases check the expanded enclosure and register MPFR thread cleanup.
+    /// The eight cases require the sample interval to contain both directed endpoints.
     fn near_cancelled_reciprocals_use_certified_precision() {
         crate::mpfr_test::cleanup_on_thread_exit();
         for denominator in [256_u64, 1000, 65_536, 16_777_216] {

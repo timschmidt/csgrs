@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal binary shifts, sums and reciprocal samples (2026-12-13)
+
+Recompute externally stored integer samples from sums or binary shifts whose
+child precision crossed an `i32` boundary in earlier optimized builds.
+A required child grid below `i32::MIN` now panics in the low-level sampling
+API. A shifted operand requested above `i32::MAX` can still supply a valid
+sample by rounding from the coarsest representable grid.
+
+Call `Computable::inverse_until` when accepting an operand of unknown domain.
+It reports a proved zero divisor as `Problem::DivideByZero`. Sampling a raw
+reciprocal with a proved zero divisor now panics before caching an integer.
+Reciprocal grid planning also checks the required divisor precision before
+sampling and preserves valid coarse zero samples of nonzero reciprocals.
+
 ## Hyperreal series evaluation and extreme precision requests (2026-12-13)
 
 Recompute any stored sine or cosine samples produced by a Taylor recurrence

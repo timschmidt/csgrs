@@ -147,7 +147,7 @@ pub(crate) fn optimized_certificate_representatives() -> Vec<RepresentationCase>
             public_kind: StructuralKind::TrigExact,
             value: fraction(1, 5)
                 .tan_pi()
-                .expect("one fifth of a turn is not a tangent pole"),
+                .expect("pi/5 is strictly between zero and the first positive tangent pole"),
         },
         RepresentationCase {
             certificate: "Irrational",

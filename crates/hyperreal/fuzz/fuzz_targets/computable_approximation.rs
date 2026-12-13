@@ -1,12 +1,15 @@
 //! Check repeatability at binary precisions −32 and −96 on bounded rational
 //! seeds and one of fourteen graph constructions. Structural and bounded
 //! sign queries exercise their fallbacks, including the mixed term aπ + be.
+//! Addition, multiplication, squaring and negation also check the sample error
+//! by cross-multiplying the original integer inputs on each requested grid.
 
 #![no_main]
 
 use arbitrary::Arbitrary;
 use hyperreal::{Computable, Rational};
 use libfuzzer_sys::fuzz_target;
+use num::{BigInt, Signed};
 
 /// Two signed seeds, a common scale and a graph/precision selector decoded by Arbitrary.
 #[derive(Clone, Copy, Debug, Arbitrary)]
@@ -22,13 +25,13 @@ struct Input {
 }
 
 fuzz_target!(|input: Input| {
+    let left = i64::from(input.a) % 65;
+    let right = i64::from(input.b) % 65;
     let denominator = u64::from(input.denominator) + 1;
-    let a = Computable::rational(
-        Rational::fraction(i64::from(input.a) % 65, denominator).expect("positive denominator"),
-    );
-    let b = Computable::rational(
-        Rational::fraction(i64::from(input.b) % 65, denominator).expect("positive denominator"),
-    );
+    let a =
+        Computable::rational(Rational::fraction(left, denominator).expect("positive denominator"));
+    let b =
+        Computable::rational(Rational::fraction(right, denominator).expect("positive denominator"));
 
     let value = match input.selector % 14 {
         0 => a.clone().add(b.clone()),
@@ -51,6 +54,20 @@ fuzz_target!(|input: Input| {
     assert_eq!(coarse, value.approx(-32));
     let fine = value.approx(-96);
     assert_eq!(fine, value.approx(-96));
+    let fraction = match input.selector % 14 {
+        0 => Some((left + right, denominator)),
+        1 => Some((left * right, denominator * denominator)),
+        2 => Some((left * left, denominator * denominator)),
+        13 => Some((-left, denominator)),
+        _ => None,
+    };
+    if let Some((numerator, divisor)) = fraction {
+        let divisor = BigInt::from(divisor);
+        for (sample, bits) in [(coarse, 32_u32), (fine, 96)] {
+            let error = (sample * &divisor - (BigInt::from(numerator) << bits)).abs();
+            assert!(error <= divisor);
+        }
+    }
     let _ = value.structural_facts();
     let _ = value.zero_status();
     let _ = value.sign_until(-96);

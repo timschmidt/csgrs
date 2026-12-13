@@ -6,13 +6,13 @@
 /// with ties away from zero before restoring the divisor's sign; this does not
 /// promise a correctly rounded reciprocal of the exact child.
 ///
-/// This is not domain validation: a child certified as zero currently returns
-/// zero rather than a typed error. A stop observed after a zero divisor sample
+/// A certified zero divisor panics before publication. A stop observed after a zero divisor sample
 /// also returns zero as an abort placeholder, not a certified approximation.
 /// The caller must handle cancellation before publishing or caching a result.
 /// Magnitude queries use the child's attached signal; samples use `signal`.
 ///
-/// Precision arithmetic is unchecked. The 16,384 scale guard panics only after
+/// Plan in wide signed arithmetic. A required child grid outside i32 panics.
+/// The 16,384 scale guard panics only after
 /// a failed divisor sample is refined, so it is neither a general precision cap
 /// nor a total work or allocation bound. A nonzero first sample bypasses it.
 fn inverse(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
@@ -20,10 +20,10 @@ fn inverse(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // arbitrary amount. Use an exact magnitude or refine before sizing the
     // reciprocal's numerator and denominator approximations.
     let (sign, planned_msd) = c.certified_sign_and_msd();
-    if sign == Some(Sign::NoSign) {
-        return Zero::zero();
-    }
+    assert_ne!(sign, Some(Sign::NoSign), "reciprocal of a certified zero");
     let msd = planned_msd.flatten().unwrap_or_else(|| c.iter_msd());
+    let msd = i64::from(msd);
+    let p = i64::from(p);
     let inv_msd = 1 - msd;
     let digits_needed = inv_msd - p + 3;
     let mut prec_needed = msd - digits_needed;
@@ -34,7 +34,9 @@ fn inverse(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
             return Zero::zero();
         }
 
-        let scaled = c.approx_signal(signal, prec_needed);
+        let child_grid =
+            Precision::try_from(prec_needed).expect("reciprocal divisor precision outside i32");
+        let scaled = c.approx_signal(signal, child_grid);
         if !scaled.is_zero() {
             break scaled;
         }
@@ -76,14 +78,13 @@ fn inverse(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
 /// Read both certified facts left to right, then query missing magnitudes left
 /// to right; retain that order for cache/proof reuse. Magnitude queries use each
 /// child's attached signal; samples receive `signal`. There is no local stop
-/// poll or total work bound,
-/// and precision subtractions must fit their signed representation.
+/// poll or total work bound. When the optional cutoff is too fine, use the
+/// guarded sum directly. An unrepresentable mandatory child grid panics.
 fn add(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precision) -> BigInt {
     // Addition first tries to bound an operand below the error allowance
     // at precision p. That dominates deep structural sums and avoids touching
     // tiny terms when signs/MSDs are already known.
     let extra = 4;
-    let cutoff = p - extra;
     let (sign1, planning_msd1) = c1.certified_sign_and_msd();
     let (sign2, planning_msd2) = c2.certified_sign_and_msd();
     if sign1 == Some(Sign::NoSign) {
@@ -92,38 +93,45 @@ fn add(signal: &Option<Signal>, c1: &Computable, c2: &Computable, p: Precision) 
     if sign2 == Some(Sign::NoSign) {
         return c1.approx_signal(signal, p);
     }
+    let full_sum = || {
+        let child_grid = addition_child_precision(p);
+        scale(
+            c1.approx_signal(signal, child_grid) + c2.approx_signal(signal, child_grid),
+            -2,
+        )
+    };
+    let Some(cutoff) = p.checked_sub(extra) else {
+        return full_sum();
+    };
     let msd1 = planning_msd1.flatten().or_else(|| c1.msd(cutoff));
     let msd2 = planning_msd2.flatten().or_else(|| c2.msd(cutoff));
 
     match (msd1, msd2) {
         (None, None) => return Zero::zero(),
         (None, Some(_)) if sign2.is_some_and(|sign| sign != Sign::NoSign) => {
-            return scale(c2.approx_signal(signal, p - extra), -extra);
+            return scale(c2.approx_signal(signal, cutoff), -extra);
         }
         (Some(_), None) if sign1.is_some_and(|sign| sign != Sign::NoSign) => {
-            return scale(c1.approx_signal(signal, p - extra), -extra);
+            return scale(c1.approx_signal(signal, cutoff), -extra);
         }
         (Some(left), Some(_right))
             if sign1 == sign2
                 && sign2.is_some_and(|sign| sign != Sign::NoSign)
                 && left < cutoff =>
         {
-            return scale(c2.approx_signal(signal, p - extra), -extra);
+            return scale(c2.approx_signal(signal, cutoff), -extra);
         }
         (Some(_left), Some(right))
             if sign1 == sign2
                 && sign1.is_some_and(|sign| sign != Sign::NoSign)
                 && right < cutoff =>
         {
-            return scale(c1.approx_signal(signal, p - extra), -extra);
+            return scale(c1.approx_signal(signal, cutoff), -extra);
         }
         _ => (),
     }
 
-    scale(
-        c1.approx_signal(signal, p - 2) + c2.approx_signal(signal, p - 2),
-        -2,
-    )
+    full_sum()
 }
 
 /// Return the leading-bit exponent of the dyadic sample `appr * 2^prec`.
@@ -333,15 +341,38 @@ fn ratio(r: &Rational, p: Precision) -> BigInt {
     }
 }
 
+/// Request two guard bits so the two child errors plus final rounding fit one parent unit.
+/// A finer grid than the native precision type can represent panics before either sample.
+pub(super) fn addition_child_precision(p: Precision) -> Precision {
+    p.checked_sub(2)
+        .expect("addition child precision outside i32")
+}
+
+/// Return the child grid for a binary offset and the binary scale to apply to its sample.
+/// For a demand above the coarsest grid, sample there and round once more. Each
+/// coarsening by at least one bit leaves at most half a unit of inherited error and
+/// half a unit of rounding error. A demand below the finest grid panics.
+/// The final correction lies between i32::MIN and zero for any two i32 inputs.
+pub(super) fn offset_child_precision(p: Precision, offset: i32) -> (Precision, Precision) {
+    if let Some(grid) = p.checked_sub(offset) {
+        return (grid, 0);
+    }
+    assert!(offset < 0, "offset child precision below i32::MIN");
+    let correction = i64::from(Precision::MAX) - (i64::from(p) - i64::from(offset));
+    (Precision::MAX, correction as Precision)
+}
+
 /// Evaluate the retained binary scale `c * 2^n` at precision `p` by requesting `c` at `p - n`.
 ///
 /// This transports the precision without materializing a power-of-two factor.
-/// The subtraction must fit `Precision`; the helper adds no checked failure,
-/// stop poll, or resource limit to the child's evaluation with `signal`.
+/// See `offset_child_precision` for rounding beyond the coarsest grid and the
+/// fine-grid panic. The child receives the supplied signal and owns its work.
 fn offset(signal: &Option<Signal>, c: &Computable, n: i32, p: Precision) -> BigInt {
     // x * 2^n at precision p is just x at precision p-n. This is why dyadic
     // scales are represented as Offset nodes instead of generic multiplication.
-    c.approx_signal(signal, p - n)
+    let (grid, correction) = offset_child_precision(p, n);
+    let sample = c.approx_signal(signal, grid);
+    if correction == 0 { sample } else { scale(sample, correction) }
 }
 
 /// Least nonnegative exponent k for which `2^k > |n|`, including zero and signed endpoints.

@@ -1,257 +1,214 @@
+//! Validate named scalar certificates across JSON and CBOR, including lazy payloads,
+//! exact parameter domains, contradictory evidence and unresolved equality.
 #![cfg(feature = "serde")]
 
 use hyperreal::{Rational, Real, RealSign};
 use serde_json::{Value, json};
 
+/// Construct the positive scalar corpus shared with the representation and fuzz suites.
 #[path = "support/representations.rs"]
 mod representations;
 
+/// Encode a normalized rational in the public Serde wire shape. All fixture denominators are nonzero.
 fn q(n: i64, d: u64) -> Value {
     serde_json::to_value(Rational::fraction(n, d).unwrap()).unwrap()
 }
 
+/// Build an uncached native Ratio graph for an exact integer fixture.
 fn native(n: i64) -> Value {
     json!({"internal": {"Ratio": q(n, 1)}})
 }
 
-fn known_invalid_cases() -> Vec<(&'static str, Value, &'static str, bool)> {
+/// Pair each invalid basis or contradictory payload with the mathematical reason for rejection.
+fn known_invalid_cases() -> Vec<(&'static str, Value, &'static str)> {
     vec![
         (
             "pi-negative-payload",
             json!({"class":"Pi", "computable":native(-1)}),
             "pi is positive; supplied payload is -1",
-            true,
         ),
         (
             "pi-positive-wrong-payload",
             json!({"class":"Pi", "computable":native(2)}),
             "3 < pi < 4, so payload 2 contradicts pi despite positive sign",
-            true,
         ),
         (
             "one-negative-payload",
             json!({"class":"One", "computable":native(-1)}),
             "unit basis must equal 1, not -1",
-            true,
         ),
         (
             "pi-pow-zero",
             json!({"class":{"PiPow":0}}),
             "pi^0 = 1 is rational; PiPow certificate requires n >= 2",
-            true,
         ),
         (
             "sqrt-negative",
             json!({"class":{"Sqrt":q(-1,1)}}),
             "real sqrt(-1) is undefined",
-            false,
         ),
         (
             "sqrt-zero",
             json!({"class":{"Sqrt":q(0,1)}}),
             "sqrt(0) = 0 contradicts nonzero basis",
-            true,
         ),
         (
             "sqrt-square",
             json!({"class":{"Sqrt":q(4,1)}}),
             "sqrt(4) = 2 contradicts irrationality",
-            true,
         ),
         (
             "pisqrt-negative",
             json!({"class":{"PiSqrt":q(-1,1)}}),
             "pi*sqrt(-1) is undefined over reals",
-            false,
         ),
         (
             "pisqrt-zero",
             json!({"class":{"PiSqrt":q(0,1)}}),
             "pi*sqrt(0) = 0 contradicts nonzero basis",
-            true,
         ),
         (
             "exp-zero",
             json!({"class":{"Exp":q(0,1)}}),
             "exp(0) = 1 contradicts irrationality",
-            true,
         ),
         (
             "ln-half",
             json!({"class":{"Ln":q(1,2)}}),
             "ln(1/2) is negative",
-            true,
         ),
-        ("ln-one", json!({"class":{"Ln":q(1,1)}}), "ln(1) = 0", true),
+        ("ln-one", json!({"class":{"Ln":q(1,1)}}), "ln(1) = 0"),
         (
             "ln-zero",
             json!({"class":{"Ln":q(0,1)}}),
             "real ln(0) is undefined",
-            false,
         ),
         (
             "log10-one",
             json!({"class":{"Log10":q(1,1)}}),
             "log10(1) = 0",
-            true,
         ),
         (
             "log10-ten",
             json!({"class":{"Log10":q(10,1)}}),
             "log10(10) = 1 is rational",
-            true,
         ),
         (
             "log10-hundred",
             json!({"class":{"Log10":q(100,1)}}),
             "log10(100) = 2 is rational",
-            true,
         ),
-        (
-            "log2-one",
-            json!({"class":{"Log2":q(1,1)}}),
-            "log2(1) = 0",
-            true,
-        ),
+        ("log2-one", json!({"class":{"Log2":q(1,1)}}), "log2(1) = 0"),
         (
             "log2-eight",
             json!({"class":{"Log2":q(8,1)}}),
             "log2(8) = 3 is rational",
-            true,
         ),
         (
             "pow10-zero",
             json!({"class":{"Pow10":q(0,1)}}),
             "10^0 = 1 is rational",
-            true,
         ),
         (
             "pow10-two",
             json!({"class":{"Pow10":q(2,1)}}),
             "10^2 = 100 is rational",
-            true,
         ),
         (
             "pow2-zero",
             json!({"class":{"Pow2":q(0,1)}}),
             "2^0 = 1 is rational",
-            true,
         ),
         (
             "pow2-three",
             json!({"class":{"Pow2":q(3,1)}}),
             "2^3 = 8 is rational",
-            true,
         ),
         (
             "sinpi-zero",
             json!({"class":{"SinPi":q(0,1)}}),
             "sin(0) = 0",
-            true,
         ),
         (
             "sinpi-negative",
             json!({"class":{"SinPi":q(-1,5)}}),
             "sin(-pi/5) is negative",
-            true,
         ),
         (
             "sinpi-sixth",
             json!({"class":{"SinPi":q(1,6)}}),
             "sin(pi/6) = 1/2 is rational",
-            true,
         ),
         (
             "tanpi-zero",
             json!({"class":{"TanPi":q(0,1)}}),
             "tan(0) = 0",
-            true,
         ),
         (
             "tanpi-quarter",
             json!({"class":{"TanPi":q(1,4)}}),
             "tan(pi/4) = 1 is rational",
-            true,
         ),
         (
             "tanpi-pole",
             json!({"class":{"TanPi":q(1,2)}}),
             "tan(pi/2) is undefined",
-            false,
         ),
         (
             "constoffset-negative",
             json!({"class":{"ConstOffset":{"pi_power":1,"exp_power":q(0,1),"offset":q(-4,1)}}}),
             "pi-4 is negative",
-            true,
-        ),
-        (
-            "constproduct-zero-power",
-            json!({"class":{"ConstProduct":{"pi_power":0,"exp_power":q(1,1)}}}),
-            "pi^0*exp(1) = e, independent interval (2,3)",
-            true,
         ),
         (
             "constproductsqrt-negative",
             json!({"class":{"ConstProductSqrt":{"pi_power":2,"exp_power":q(1,1),"radicand":q(-1,1)}}}),
             "negative square root is undefined",
-            false,
         ),
         (
             "constproductsqrt-zero",
             json!({"class":{"ConstProductSqrt":{"pi_power":2,"exp_power":q(1,1),"radicand":q(0,1)}}}),
             "zero root makes entire basis zero",
-            true,
         ),
         (
             "lnaffine-negative",
             json!({"class":{"LnAffine":{"offset":q(-3,1),"base":q(2,1)}}}),
             "ln(2)-3 is negative",
-            true,
         ),
         (
             "lnaffine-zero-base",
             json!({"class":{"LnAffine":{"offset":q(1,1),"base":q(0,1)}}}),
             "ln(0) is undefined",
-            false,
         ),
         (
             "lnproduct-zero",
             json!({"class":{"LnProduct":{"left":q(1,1),"right":q(2,1)}}}),
             "ln(1)*ln(2) = 0",
-            true,
         ),
         (
             "lnproduct-negative",
             json!({"class":{"LnProduct":{"left":q(1,2),"right":q(2,1)}}}),
             "ln(1/2)*ln(2) is negative",
-            true,
         ),
     ]
 }
 
 #[test]
+/// Require ParseError from both decoders at zero, positive and negative outer scales for every invalid case.
 fn known_invalid_named_certificates_fail_before_publication() {
     let mut accepted = Vec::new();
-    for (name, mut wire, _, _) in known_invalid_cases() {
-        // This parameter tuple denotes e. Its reconstruction bug needs a value
-        // repair, not rejection of a valid constant-product certificate.
-        if name == "constproduct-zero-power" {
-            continue;
-        }
+    for (name, mut wire, reason) in known_invalid_cases() {
         if wire.get("computable").is_none() {
             wire["computable"] = Value::Null;
         }
         for scale in [0, 1, -3] {
             wire["rational"] = q(scale, 1);
-            let mut bytes = Vec::new();
-            ciborium::ser::into_writer(&wire, &mut bytes).unwrap();
+            let bytes = cbor(&wire);
             let json_result = Real::from_json(&wire.to_string());
             let cbor_result = Real::from_bytes(&bytes);
             if json_result != Err(hyperreal::Problem::ParseError)
                 || cbor_result != Err(hyperreal::Problem::ParseError)
             {
-                accepted.push(format!("{name}/{scale}"));
+                accepted.push(format!("{name}/{scale}: {reason}"));
             }
         }
     }
@@ -262,6 +219,7 @@ fn known_invalid_named_certificates_fail_before_publication() {
 }
 
 #[test]
+/// Decode the two valid zero-pi-power products and check rational enclosures of one and e.
 fn zero_pi_power_retains_the_constant_product_value() {
     let mut incorrect = Vec::new();
     for exponent in [0, 1] {
@@ -270,8 +228,7 @@ fn zero_pi_power_retains_the_constant_product_value() {
             "class": {"ConstProduct": {"pi_power": 0, "exp_power": q(exponent, 1)}},
             "computable": null,
         });
-        let mut bytes = Vec::new();
-        ciborium::ser::into_writer(&wire, &mut bytes).unwrap();
+        let bytes = cbor(&wire);
         for value in [
             Real::from_json(&wire.to_string()).unwrap(),
             Real::from_bytes(&bytes).unwrap(),
@@ -296,6 +253,7 @@ fn zero_pi_power_retains_the_constant_product_value() {
     );
 }
 
+/// Serialize a test fixture to the CBOR byte input accepted by the scalar decoder.
 fn cbor(wire: &impl serde::Serialize) -> Vec<u8> {
     let mut bytes = Vec::new();
     ciborium::ser::into_writer(wire, &mut bytes).unwrap();
@@ -303,6 +261,8 @@ fn cbor(wire: &impl serde::Serialize) -> Vec<u8> {
 }
 
 #[test]
+/// Check deterministic replay and expected signs for eight variants of each positive representative.
+/// Named classes must also admit a missing optional computable payload.
 fn public_named_payload_variants_and_lazy_certificates_keep_their_contract() {
     for case in representations::optimized_certificate_representatives() {
         let _ = case.public_kind;
@@ -365,6 +325,8 @@ fn public_named_payload_variants_and_lazy_certificates_keep_their_contract() {
 }
 
 #[test]
+/// Require UnknownCertificate for a defined pi payload whose zero perturbation exceeds the import proof grammar.
+/// Exercise byte, structured-value and nested collection readers at three outer scales.
 fn unproved_payload_equality_remains_distinct_from_invalid_input() {
     // pi + (sin(1) - sin(1)) is defined and equal to pi. The import proof
     // grammar intentionally does not cancel arbitrary opaque subexpressions:
@@ -401,6 +363,7 @@ fn unproved_payload_equality_remains_distinct_from_invalid_input() {
 }
 
 #[test]
+/// Hide the inverse of an exact zero below a zero product. Both readers must reject it even at zero outer scale.
 fn zero_factors_cannot_certify_undefined_payloads() {
     let zero = json!({"internal":{"Add":[native(1),native(-1)]}});
     let undefined = json!({"internal":{"Inverse":zero}});

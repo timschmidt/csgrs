@@ -123,8 +123,9 @@ impl Computable {
     /// result as a certified enclosure solely because this method returned.
     ///
     /// Precision is not a cumulative work or allocation budget. Derived exponents
-    /// such as `p-2` and `p-offset` use ordinary i32 arithmetic here; extreme inputs
-    /// are not uniformly checked or reported as typed errors. Large valid shifts
+    /// below the finest grid panic when scheduling an addition or binary offset.
+    /// An offset beyond the coarsest grid rounds a child sample at that grid.
+    /// Other kernels have their own precision limits. Large valid shifts
     /// can also request large integers. The underlying graph must satisfy each
     /// kernel's mathematical domain requirements.
     pub fn approx_signal(&self, signal: &Option<Signal>, p: Precision) -> BigInt {
@@ -151,11 +152,13 @@ impl Computable {
                 /// Parent precision after discarding the two child guard bits.
                 Precision,
             ),
-            /// Forward the child's integer unchanged because its precision already incorporates the offset.
+            /// Publish the offset after any rounding required beyond the coarsest child grid.
             FinishOffset(
                 /// Offset parent whose cache receives the result.
                 &'a Computable,
-                /// Parent precision at which that unchanged integer represents its value.
+                /// Requested parent precision.
+                Precision,
+                /// Binary correction to the child sample, zero for representable child grids.
                 Precision,
             ),
         }
@@ -241,14 +244,15 @@ impl Computable {
                             } else {
                                 (left, right)
                             };
-                            frames.push(Frame::Eval(second, prec - 2));
-                            frames.push(Frame::Eval(first, prec - 2));
+                            let child_grid = super::approximation::addition_child_precision(prec);
+                            frames.push(Frame::Eval(second, child_grid));
+                            frames.push(Frame::Eval(first, child_grid));
                         }
                         Approximation::Offset(child, n) => {
-                            // Binary offsets translate the requested precision
-                            // instead of doing any arithmetic at finish time.
-                            frames.push(Frame::FinishOffset(node, prec));
-                            frames.push(Frame::Eval(child, prec - *n));
+                            let (grid, correction) =
+                                super::approximation::offset_child_precision(prec, *n);
+                            frames.push(Frame::FinishOffset(node, prec, correction));
+                            frames.push(Frame::Eval(child, grid));
                         }
                         _ => {
                             let result = node.internal.approximate(signal, prec);
@@ -269,8 +273,9 @@ impl Computable {
                     node.store_cache_value(signal, prec, result.clone());
                     values.push(result);
                 }
-                Frame::FinishOffset(node, prec) => {
-                    let result = values.pop().expect("offset child result should exist");
+                Frame::FinishOffset(node, prec, correction) => {
+                    let child = values.pop().expect("offset child result should exist");
+                    let result = if correction == 0 { child } else { scale(child, correction) };
                     node.store_cache_value(signal, prec, result.clone());
                     values.push(result);
                 }

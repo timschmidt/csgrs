@@ -5,6 +5,7 @@ use vstd::arithmetic::power2::*;
 use vstd::arithmetic::div_mod::*;
 use crate::magnitude_model::{binary_numerator, binary_denominator};
 verus! {
+/// Round division by 2^(preliminary_bits + 1) to nearest, taking signed ties toward positive infinity.
 pub(crate) open spec fn rounded_after_shift(value: int, preliminary_bits: nat) -> int {
     (value / pow2(preliminary_bits) as int + 1) / 2
 }
@@ -34,6 +35,7 @@ pub(crate) proof fn rounded_shift_error(value: int, preliminary_bits: nat)
             quotient + 1 == 2 * result + parity;
 }
 
+/// Interpret the word planner: round after a preliminary right shift, or scale exactly by a power of two.
 pub(crate) open spec fn planned_approximation(value: int, round: bool, bits: u32) -> int {
     if round { rounded_after_shift(value, bits as nat) }
     else { value * pow2(bits as nat) }
