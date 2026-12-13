@@ -1,9 +1,13 @@
+//! Exact solid membership and diagnostics after an unsupported STEP surface.
+
 use hyperbrep::{
     ArchiveLimits, EntityKind, OperationContext, Point3, RawModel, Real, SolidPointLocation,
     SurfaceKind, WorkBudget, builder,
 };
 use hyperbrep_io::step::{StepBody, StepWriteOptions, WriteErrorKind, write_advanced};
 
+/// Translate the radial profile by three, revolve it, and reload twice. Each model must
+/// identify the unsupported face and retain both its annular material and its empty axis.
 pub fn procedural_revolution_step_rejection_preserves_native_solid(
     profile: &hypercurve::CurveRegion2,
 ) {
@@ -50,18 +54,21 @@ pub fn procedural_revolution_step_rejection_preserves_native_solid(
         assert_eq!(error.body, Some(0));
         assert!(matches!(error.entity, Some((EntityKind::Face, _))));
         assert_eq!(model.to_json().unwrap(), original);
+        assert_eq!(input.len(), 1);
+        let solid = input[0].solid;
+        let radius = (Real::from(7) / Real::from(2)).unwrap();
+        for x in [radius.clone(), -radius] {
+            assert_eq!(
+                solid
+                    .classify_point(&Point3::new(x, 0.into(), 0.into()))
+                    .unwrap(),
+                SolidPointLocation::Inside
+            );
+        }
+        // The clipped profile has radius in [3, 4] after translation.
         assert_eq!(
-            model
-                .solids()
-                .next()
-                .unwrap()
-                .classify_point(&Point3::new(
-                    (Real::from(7) / Real::from(2)).unwrap(),
-                    0.into(),
-                    0.into()
-                ))
-                .unwrap(),
-            SolidPointLocation::Inside
+            solid.classify_point(&Point3::origin()).unwrap(),
+            SolidPointLocation::Outside
         );
     }
 }

@@ -54337,11 +54337,83 @@ and registered all 30 tests. The tracked-file inventory now has 883 Rust
 paths without an exact ledger reference. Configuration and repository-wide
 semantic review remain open.
 
+## HyperBREP point coincidence and spatial point replay (12 December 2026)
+
+Reviewed `crates/hyperbrep/src/geometry/point.rs` and
+`crates/hyperbrep/src/persistence/spatial_points.rs` line by line, including
+native projection caching, planar frames, rational surface images, affine
+transport and the shared surface-point recipe used by the vertex decoder.
+The translation and rotation origin records store either represented
+coordinates or the original curve or surface with its selector. Decoding
+reconstructs the carrier and calls its point evaluator. Cached projections
+and enclosures play no part in that recipe.
+
+Three regressions reproduced the effect of continuing after work refusal
+on `12c673234`. Two independent polynomials P = t⁵ + t − 1 and (1+t)P
+select the same root on [0,1]. Comparing their points on one line with zero
+refinements replaced the parameter-classification error with a projected
+curve evaluation error. On independently constructed lines separated by a
+unit y displacement, the same budget caused a refused x comparison to
+prepare the z projection. On two rational tensor points, a denied algebraic
+promotion during classification became a later construction error. Each
+case now returns the original diagnostic. The tests distinguish the BREP
+call's own error from the enclosing budget result and retry the same points.
+
+The rational surface integration fixture also checks a translation by
+(1, −3, 0), which preserves x + y/3 + z/7 exactly. The coordinate tests
+distinguish the images in both operand orders. Reviewed
+`crates/hyperbrep/tests/polynomial_points.rs` and
+`crates/hyperbrep/tests/support/polynomial_points.rs` in full. After native
+replay the chord endpoint must satisfy x² = 2 and y³ = x in the positive
+quadrant. These equations select the intended point independently of archive
+byte equality or comparison with the original object. The fixture also
+checks the two polynomial degree axes, record and element limits, forged
+root data and reuse of the valid input after a failed admission.
+
+Reviewed `crates/hyperbrep/src/geometry/translation.rs` and
+`crates/hyperbrep/src/geometry/rotation.rs` in full, including the native
+orbit chart, bounds, reversal, reflection, restriction and derivative
+preconditions. A translation with a selected origin exposes an exact
+midpoint whose x and y equal the origin and whose z in the fixture is ½,
+even though the scalar-coordinate evaluator declines.
+
+A fourth reproduced failure concerned rotation clearance. After an
+undecided y normal consumed its measured work, the x normal exhausted
+the remaining refinement allowance. Construction returned the earlier
+sign diagnostic. The public fixture now requires the budget error and
+reuses the selected origin after refining its positive x coefficient.
+
+Reviewed `crates/hyperbrep-io/tests/procedural_revolution.rs` and
+`crates/hyperbrep-io/tests/support/procedural_revolution.rs`, tracing
+the source profile back to the intersection with the radial strip [0, 1].
+After translation and revolution its radial extent lies in [3, 4].
+The exchange test checks the face-attributed STEP refusal and identical
+native bytes on two reloads. It now checks material at x = ±7/2 and the
+empty axis, where filling the hole could previously pass the membership check.
+
+On native Linux the ten affected all-feature HyperBREP integration targets
+passed 80 tests. Six focused library tests, the point-evaluation doctest
+and seven downstream STEP tests passed. Each of the seven retained-point
+benchmark workloads completed 1,000 checked iterations in the test profile.
+These results cover behavior and replay under the exercised configuration.
+
+The warning-denied private HTML build passed. Nightly private Rustdoc JSON
+showed attached prose on all 110 authored declarations and both authored
+trait methods emitted from the four reviewed library modules. The 29
+derive-generated methods had no separately attached prose. Inspected the
+expanded spatial point serializer and deserializer, including variant
+names, named fields and missing or duplicate field errors. The four expanded
+integration harnesses registered all 24 tests. All 44 authored functions in
+the target files and reviewed fixture sources retained their documentation.
+Focused Clippy for HyperBREP and its STEP consumer, workspace formatting
+and all 19 audit-tool tests passed. The tracked-file
+inventory has 875 Rust paths without an exact ledger reference.
+
 ## Next work
 
 Trace certainty through witnessed DOP construction, expansion and refresh.
-Trace failure propagation through the independent coordinate comparisons and
-optional tensor linear forms used by retained-point coincidence.
+Trace the original denominator and operation diagnostics in cross-source
+rational-form comparisons underneath the spatial tensor projection.
 The box and plane report migration above covers the general carrier's report
 validators. Check whether the foreign binding fixtures distinguish a drilled
 cube from an unchanged cube with the same outer bounds and paired edges.

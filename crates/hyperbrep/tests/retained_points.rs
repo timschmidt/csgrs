@@ -555,3 +555,55 @@ fn linear_form_uncertainty_is_strict_and_retries_after_refinement() {
         Ordering::Greater
     );
 }
+
+/// Preserve a resource stop on the second axis-clearance test after an undecided first normal.
+#[test]
+fn rotation_clearance_preserves_a_resource_stop_after_an_undecided_normal() {
+    let dx = tiny_positive_difference();
+    let curve = Curve3::rational_bezier(
+        vec![
+            Point3::origin(),
+            Point3::new(dx.clone(), tiny_positive_difference(), 1.into()),
+        ],
+        vec![Real::one(); 2],
+    )
+    .unwrap();
+    let selected = curve.point_at(&root()).unwrap();
+    let full = OperationContext::strict(WorkBudget::UNLIMITED);
+    let first = full.evaluate(|| selected.compare_linear_form(&Vector3::y(), &Real::zero()));
+    let unresolved = first.result.unwrap().unwrap_err();
+    assert!(
+        matches!(unresolved, GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(b)) if b.reason()==hypercurve::UncertaintyReason::RealSign),
+        "{unresolved:?}"
+    );
+    let budget = OperationContext::strict(WorkBudget {
+        refinements: first.usage.refinements,
+        promotions: first.usage.promotions,
+    });
+    let orbit = || {
+        Curve3::rotation(
+            selected.clone(),
+            Point3::origin(),
+            Vector3::z(),
+            Real::zero(),
+            Real::one(),
+        )
+    };
+    let mut observed = None;
+    let denied = budget.evaluate(|| observed = Some(orbit()));
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        hyperbrep::WorkKind::RootRefinement
+    );
+    let error = observed.unwrap().unwrap_err();
+    assert!(
+        matches!(error, GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(b)) if b.reason()==hypercurve::UncertaintyReason::BudgetExhausted),
+        "{error:?}"
+    );
+    assert_eq!(
+        dx.refine_sign_until(-8192),
+        Some(hyperreal::RealSign::Positive)
+    );
+    let start = orbit().unwrap().point_at(&Real::zero().into()).unwrap();
+    assert!(start.coincides_with(&selected).unwrap());
+}

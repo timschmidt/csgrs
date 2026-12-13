@@ -3,23 +3,39 @@
 use super::*;
 use crate::GeometricPoint3;
 
+/// Definition of a point used as the origin of a retained rotation or translation.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum RawSpatialPoint {
-    Coordinates([Real; 3]),
+    /// A point with three represented scalars.
+    Coordinates(
+        /// Model-space x, y and z in order.
+        [Real; 3],
+    ),
+    /// A source curve evaluated at its exact parameter.
     CurveImage {
+        /// Inline curve definition, including its active chart.
         source: Box<RawCurve3>,
+        /// Represented or selected parameter to validate against the decoded curve.
         parameter: RawParameter,
     },
-    SurfaceImage(Box<RawSurfacePoint>),
+    /// A source surface evaluated at a joint planar point.
+    SurfaceImage(
+        /// Defining surface and UV selection needed to reconstruct the image.
+        Box<RawSurfacePoint>,
+    ),
 }
 
+/// Surface evaluation recipe shared by spatial origins and surface-image vertices.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct RawSurfacePoint {
+    /// Embedded surface definition from which to rebuild the spatial image.
     source: Box<RawSurface>,
+    /// Joint UV definition or graph reference, with its selected branches.
     parameter: Box<RawPlanarPoint>,
 }
 
 impl GraphEncoder {
+    /// Encode the exact surface and UV with the enclosing selection graph.
     pub(super) fn surface_point(
         &mut self,
         source: &Surface,
@@ -31,6 +47,7 @@ impl GraphEncoder {
         })
     }
 
+    /// Write stored coordinates when available, otherwise encode the retained source and selector.
     pub(super) fn spatial_point(
         &mut self,
         point: &GeometricPoint3,
@@ -54,6 +71,7 @@ impl GraphEncoder {
 }
 
 impl SelectionGraph {
+    /// Rebuild the surface and its UV, then evaluate with the native domain and denominator checks.
     pub(super) fn surface_point(
         &self,
         raw: RawSurfacePoint,
@@ -61,6 +79,7 @@ impl SelectionGraph {
         Ok(surface3(*raw.source, self)?.point_at(&self.planar_point(*raw.parameter)?)?)
     }
 
+    /// Recover stored coordinates or replay a source evaluation, propagating invalid selections.
     pub(super) fn spatial_point(
         &self,
         raw: RawSpatialPoint,

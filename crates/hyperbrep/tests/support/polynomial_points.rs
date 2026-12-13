@@ -1,3 +1,6 @@
+//! Native replay and intake limits for the positive solution of x² = 2 and y³ = x.
+
+/// Follow graph references to the chord’s selected endpoint before mutating its fiber.
 #[path = "archive_graph.rs"]
 mod archive_graph;
 use hyperbrep::{
@@ -10,6 +13,7 @@ use hypercurve::{
 };
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 
+/// Check both defining equations and root signs after replay, then reject forged selectors and over-limit data.
 pub fn polynomial_point_archive_admission_and_replay() {
     let point = CurvePointDefinition2::PolynomialFiber {
         equation: BivariatePolynomial::new(vec![
@@ -62,7 +66,35 @@ pub fn polynomial_point_archive_admission_and_replay() {
         assert_eq!(cold.to_json().unwrap(), json);
         let pcurve = cold.pcurves().next().unwrap();
         let restored = pcurve.curve();
-        assert!(restored.start().coincides_with(&point).unwrap());
+        let start = restored.start();
+        assert!(start.coincides_with(&point).unwrap());
+        // The equations and positive quadrant uniquely select this endpoint.
+        for residual in [
+            vec![vec![(-2).into()], vec![], vec![1.into()]],
+            vec![
+                vec![0.into(), 0.into(), 0.into(), 1.into()],
+                vec![(-1).into()],
+            ],
+        ] {
+            let form = start
+                .rational_form(
+                    BivariatePolynomial::new(residual),
+                    BivariatePolynomial::new(vec![vec![1.into()]]),
+                )
+                .unwrap();
+            assert_eq!(
+                form.compare_to_real(&Real::zero()).unwrap(),
+                std::cmp::Ordering::Equal
+            );
+        }
+        for axis in [hypercurve::Axis2::X, hypercurve::Axis2::Y] {
+            assert_eq!(
+                start
+                    .compare_coordinate(&Point2::from_values(0, 0).into(), axis)
+                    .unwrap(),
+                std::cmp::Ordering::Greater
+            );
+        }
         assert!(
             restored
                 .reversed()

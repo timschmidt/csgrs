@@ -27,3 +27,15 @@ fn selected_rational_extrusions_and_knot_boundaries() {
 fn nurbs_second_span_and_final_endpoint() {
     support::nurbs_second_span_and_final_endpoint();
 }
+
+/// Preserve the first refused coordinate proof even when the points differ along y.
+#[test]
+fn coincidence_preserves_denied_coordinate_comparison() {
+    support::coincidence_preserves_denied_coordinate_comparison();
+}
+
+/// Preserve the diagnostic from the first projection when independently selected tensor images need promotion.
+#[test]
+fn tensor_coincidence_preserves_projection_failure() {
+    support::tensor_coincidence_preserves_projection_failure();
+}

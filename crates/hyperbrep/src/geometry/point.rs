@@ -36,59 +36,99 @@ pub enum Axis {
 /// reconstruct independent coordinate roots.
 #[derive(Clone, Debug)]
 pub struct GeometricPoint3 {
+    /// Authoritative coordinates or the source and selector from which to recover them.
     data: PointData3,
 }
 
+/// Evidence available to strict point queries and native replay.
 #[derive(Clone, Debug)]
 enum PointData3 {
-    Authored(Point3),
-    CurveImage(Arc<CurvePointImage3>),
-    SurfaceImage(Arc<SurfacePointImage3>),
+    /// Three stored exact scalar coordinates.
+    Authored(
+        /// Model-space position supplied or evaluated as scalars.
+        Point3,
+    ),
+    /// A curve evaluated at an exact parameter in its authored chart.
+    CurveImage(
+        /// Shared curve, parameter and projected evaluation evidence.
+        Arc<CurvePointImage3>,
+    ),
+    /// A surface evaluated at one correlated UV point.
+    SurfaceImage(
+        /// Shared surface, UV selection and optional homogeneous maps.
+        Arc<SurfacePointImage3>,
+    ),
 }
 
+/// A selected UV and its source survive together across clones of the spatial point.
 #[derive(Debug)]
 struct SurfacePointImage3 {
+    /// Immutable surface whose chart contains the UV selection.
     surface: Surface,
+    /// Joint parameter point, including any relations between its two coordinates.
     parameter: CurvePoint2,
+    /// Prepared homogeneous maps for a rational surface or extrusion span. A plane uses its frame.
     rational: Option<Box<super::surface_point::RationalSurfacePoint>>,
 }
 
+/// Borrow a retained planar point and its affine embedding into model space.
 struct PlanarPointView<'a> {
+    /// UV evidence for a surface point or planar curve image.
     point: &'a CurvePoint2,
+    /// Position corresponding to UV = (0, 0).
     origin: &'a Point3,
+    /// Spatial displacement for a unit increase in the first chart coordinate.
     u: &'a Vector3,
+    /// Spatial displacement for a unit increase in the second chart coordinate.
     v: &'a Vector3,
 }
 
 impl PlanarPointView<'_> {
+    /// Evaluate the affine frame at a represented UV, including enclosure corners.
     fn lift(&self, point: &Point2) -> Point3 {
         self.origin.clone() + self.u.clone() * point.x() + self.v.clone() * point.y()
     }
 }
 
+/// A curve evaluation kept in its source parameterization for subsequent exact queries.
 #[derive(Debug)]
 struct CurvePointImage3 {
+    /// Immutable spatial carrier, including its active domain and traversal.
     curve: Curve3,
+    /// Evaluation parameter on the spatial curve before any mapping into a planar source.
     parameter: Parameter,
+    /// Selected planar evidence used to compare coordinates and bound the spatial point.
     projections: PointProjections3,
 }
 
+/// Lazily constructed planar curves shared by all selected evaluations of a native spatial curve.
 #[derive(Debug, Default)]
 pub(super) struct CurveProjections3 {
+    /// Control image in (x, y), with the original weights and chart.
     xy: OnceLock<Curve2>,
+    /// Control image in (x, z), prepared when a z query needs it.
     xz: OnceLock<Curve2>,
 }
 
+/// Planar point evidence retained by a single spatial evaluation.
 #[derive(Debug)]
 enum PointProjections3 {
+    /// Cache successful evaluations of the native curve's coordinate projections.
     Native {
+        /// Selected point on the (x, y) projection.
         xy: OnceLock<CurvePoint2>,
+        /// Selected point on the (x, z) projection.
         xz: OnceLock<CurvePoint2>,
     },
-    Planar(CurvePoint2),
+    /// A planar source evaluated in its original frame and parameterization.
+    Planar(
+        /// Joint UV retained for subsequent affine forms.
+        CurvePoint2,
+    ),
 }
 
 impl Default for PointProjections3 {
+    /// Start both native point projections cold so each axis can be queried independently.
     fn default() -> Self {
         Self::Native {
             xy: OnceLock::new(),
@@ -134,6 +174,7 @@ impl GeometricPoint3 {
         }
     }
 
+    /// Retain a selected UV on its plane for subsequent affine-frame queries.
     pub(super) fn from_surface_image(surface: Surface, parameter: CurvePoint2) -> Self {
         Self {
             data: PointData3::SurfaceImage(Arc::new(SurfacePointImage3 {
@@ -144,6 +185,7 @@ impl GeometricPoint3 {
         }
     }
 
+    /// Retain the UV and the homogeneous maps prepared for this surface at that selection.
     pub(super) fn from_rational_surface_image(
         surface: Surface,
         parameter: CurvePoint2,
@@ -163,7 +205,9 @@ impl GeometricPoint3 {
     /// Shared source and parameter evidence proves equality directly. Different
     /// parameters may still denote the same point on a self-intersecting curve.
     /// Independent images compare through their retained coordinate evidence;
-    /// overlapping enclosures alone never prove coincidence.
+    /// overlapping enclosures alone never prove coincidence. An undecided
+    /// comparison may be settled by another coordinate. An invalid operation
+    /// or exhausted proof returns its original error before further projections.
     pub fn coincides_with(&self, other: &Self) -> GeometryResult<bool> {
         crate::context::strict(|| {
             if let (Some(first), Some(second)) = (self.try_coordinates(), other.try_coordinates()) {
@@ -174,14 +218,17 @@ impl GeometricPoint3 {
                     }
                 };
             }
+            let optional_order = |result: GeometryResult<Ordering>| match result {
+                Ok(order) => Ok(Some(order)),
+                Err(error) if error.allows_alternative_proof() => Ok(None),
+                Err(error) => Err(error),
+            };
             if let (PointData3::CurveImage(first), PointData3::CurveImage(second)) =
                 (&self.data, &other.data)
                 && (Arc::ptr_eq(first, second)
                     || (first.curve.shares_identity(&second.curve)
-                        && matches!(
-                            first.parameter.compare(&second.parameter),
-                            Ok(Ordering::Equal)
-                        )))
+                        && optional_order(first.parameter.compare(&second.parameter))?
+                            == Some(Ordering::Equal)))
             {
                 return Ok(true);
             }
@@ -204,28 +251,22 @@ impl GeometricPoint3 {
                     (Real::one() / Real::from(3)).map_err(GeometryError::Numeric)?,
                     (Real::one() / Real::from(7)).map_err(GeometryError::Numeric)?,
                 ]);
-                if let (Ok(a), Ok(b)) = (
-                    first.linear_form(first_uv, &direction),
-                    second.linear_form(second_uv, &direction),
-                ) && matches!(a.compare(&b), Ok(Ordering::Less | Ordering::Greater))
-                {
+                let order = first.linear_form(first_uv, &direction).and_then(|a| {
+                    let b = second.linear_form(second_uv, &direction)?;
+                    Ok(a.compare(&b)?)
+                });
+                if matches!(
+                    optional_order(order)?,
+                    Some(Ordering::Less | Ordering::Greater)
+                ) {
                     return Ok(false);
                 }
             }
-            let mut unresolved = None;
-            for axis in [Axis::X, Axis::Y, Axis::Z] {
-                match self.compare_coordinate(other, axis) {
-                    Ok(Ordering::Equal) => {}
-                    Ok(_) => return Ok(false),
-                    Err(error) => {
-                        unresolved.get_or_insert(error);
-                    }
-                }
-            }
-            match unresolved {
-                Some(error) => Err(error),
-                None => Ok(true),
-            }
+            super::any_proved([Axis::X, Axis::Y, Axis::Z].into_iter().map(|axis| {
+                self.compare_coordinate(other, axis)
+                    .map(|order| !order.is_eq())
+            }))
+            .map(|distinct| !distinct)
         })
     }
 
@@ -360,6 +401,7 @@ impl GeometricPoint3 {
         })
     }
 
+    /// Borrow a plane frame for a surface point or a point evaluated on a planar curve image.
     fn planar_source(&self) -> Option<PlanarPointView<'_>> {
         match &self.data {
             PointData3::SurfaceImage(image) => {
@@ -390,6 +432,7 @@ impl GeometricPoint3 {
         }
     }
 
+    /// Borrow the prepared rational fields and their joint UV selection when available.
     fn rational_surface_source(
         &self,
     ) -> Option<(&super::surface_point::RationalSurfacePoint, &CurvePoint2)> {
@@ -399,6 +442,7 @@ impl GeometricPoint3 {
         image.rational.as_deref().map(|map| (map, &image.parameter))
     }
 
+    /// Express a spatial coordinate over the surface weight, or over one for an affine coordinate.
     fn rational_coordinate(
         &self,
         axis: Axis,
@@ -419,6 +463,7 @@ impl GeometricPoint3 {
         )?)
     }
 
+    /// Pull a coordinate back through the plane frame or select it from the native coordinate projection.
     fn affine_coordinate(&self, axis: Axis) -> GeometryResult<CurvePointAffineForm2> {
         if let Some(frame) = self.planar_source() {
             let index = match axis {
@@ -440,6 +485,7 @@ impl GeometricPoint3 {
         Ok(self.projection(axis)?.affine_form(a, b, Real::zero()))
     }
 
+    /// Project stored coordinates directly, or evaluate and cache the native curve at its selected parameter.
     fn projection(&self, axis: Axis) -> GeometryResult<CurvePoint2> {
         match &self.data {
             PointData3::SurfaceImage(_) => Err(GeometryError::UnsupportedSelectedEvaluation),
@@ -469,6 +515,7 @@ impl GeometricPoint3 {
     }
 }
 
+/// Borrow a represented spatial coordinate for a strict scalar comparison.
 fn coordinate(point: &Point3, axis: Axis) -> &Real {
     match axis {
         Axis::X => &point.x,
@@ -478,6 +525,7 @@ fn coordinate(point: &Point3, axis: Axis) -> &Real {
 }
 
 impl From<Point3> for GeometricPoint3 {
+    /// Take ownership of the three represented model-space coordinates.
     fn from(point: Point3) -> Self {
         Self::from_coordinates(point)
     }
@@ -583,6 +631,7 @@ impl Curve3 {
         })
     }
 
+    /// Prepare the native curve’s parameter-preserving (x, y) or (x, z) control image on demand.
     pub(super) fn projection(&self, axis: Axis) -> GeometryResult<&Curve2> {
         let projections = self.data.projections.get_or_init(Box::default);
         let cache = if axis == Axis::Z {
@@ -637,10 +686,90 @@ impl Curve3 {
     }
 }
 
+/// Check ownership and lazy projection lifetime after the caller drops its source handle.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Two polynomial descriptions of the same parameter require a comparison before any image projection.
+    #[test]
+    fn shared_curve_parameter_refusal_precedes_image_projection() {
+        // P(t) = t⁵ + t − 1 is strictly increasing on [0,1].
+        // Multiplication by (1+t) preserves its unique root there.
+        let root = |coefficients: &[i32]| {
+            let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(
+                coefficients.iter().copied().map(Real::from).collect(),
+            )
+            .unwrap()
+            .isolate_unit_interval_roots()
+            .unwrap();
+            assert_eq!(roots.len(), 1);
+            Parameter::from_curve(&roots[0].clone().into()).unwrap()
+        };
+        let line =
+            Curve3::line(Point3::origin(), Point3::new(1.into(), 2.into(), 3.into())).unwrap();
+        let a = root(&[-1, 1, 0, 0, 0, 1]);
+        let b = root(&[-1, 0, 1, 0, 0, 1, 1]);
+        let first = line.point_at(&a).unwrap();
+        let second = line.point_at(&b).unwrap();
+        let budget = crate::OperationContext::strict(crate::WorkBudget::ZERO);
+        let mut reference = None;
+        let denied = budget.evaluate(|| reference = Some(a.compare(&b)));
+        assert!(denied.result.is_err(), "{reference:?}");
+        let mut observed = None;
+        let result = budget.evaluate(|| observed = Some(first.coincides_with(&second)));
+        assert_eq!(result.result, denied.result);
+        assert_eq!(
+            observed.unwrap().unwrap_err(),
+            reference.unwrap().unwrap_err()
+        );
+        assert!(line.data.projections.get().is_none());
+        assert!(first.coincides_with(&second).unwrap());
+    }
+
+    /// Stop at a refused x comparison before preparing the z projection, then retry on the same points.
+    #[test]
+    fn coordinate_refusal_leaves_later_projections_cold() {
+        let source = Curve3::rational_bezier(
+            [-5, -7, -9, -11, -13, 145]
+                .map(|n| Point3::new((Real::from(n) / Real::from(5)).unwrap(), 0.into(), 0.into()))
+                .to_vec(),
+            vec![Real::one(); 6],
+        )
+        .unwrap();
+        let selected = |y| {
+            let crate::CurveParameterLocation::Parameters(roots) =
+                source.parameters_of(Point3::origin()).unwrap()
+            else {
+                panic!("expected quintic root")
+            };
+            let line = Curve3::line(
+                Point3::new(0.into(), Real::from(y), 0.into()),
+                Point3::new(1.into(), Real::from(y), 1.into()),
+            )
+            .unwrap();
+            let point = line.point_at(&roots[0]).unwrap();
+            (line, point)
+        };
+        let (line, first) = selected(0);
+        let (_, second) = selected(1);
+        let mut observed = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+            .evaluate(|| observed = Some(first.coincides_with(&second)));
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            crate::WorkKind::RootRefinement
+        );
+        assert!(
+            matches!(observed.unwrap(), Err(GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(blocker))) if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted)
+        );
+        let projections = line.data.projections.get().unwrap();
+        assert!(projections.xy.get().is_some());
+        assert!(projections.xz.get().is_none());
+        assert!(!first.coincides_with(&second).unwrap());
+    }
+
+    /// Keep the plane or rational surface alive through point aliases and release it with the final alias.
     #[test]
     fn surface_points_own_their_sources_without_cycles() {
         let curve = Curve3::rational_bezier(
@@ -695,6 +824,7 @@ mod tests {
         }
     }
 
+    /// Verify that a selected planar curve point still supplies bounds and a zero normal component after its source handle drops.
     #[test]
     fn selected_planar_points_keep_sources_alive_without_cycles() {
         let native = Curve3::rational_bezier(
@@ -736,6 +866,7 @@ mod tests {
         assert!(weak.upgrade().is_none());
     }
 
+    /// Check that an x comparison prepares only the xy projection and that dropping the last point releases its curve.
     #[test]
     fn lazy_projected_points_keep_the_source_alive_without_an_ownership_cycle() {
         let curve = Curve3::rational_bezier(

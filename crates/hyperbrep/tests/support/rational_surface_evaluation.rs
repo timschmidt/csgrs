@@ -615,3 +615,81 @@ fn original_nonunit_knot_coordinates() {
     builder.vertex(actual).unwrap();
     replay(&builder.finish().unwrap());
 }
+
+/// Compare an independently selected cubic root to the weighted tensor's x coordinate.
+pub fn coincidence_preserves_denied_coordinate_comparison() {
+    let uv = point_recipe::joint_uv();
+    let point = tensor(false, true).point_at(&uv).unwrap();
+    let other = independent_x();
+    let budget = OperationContext::strict(WorkBudget {
+        refinements: 1024,
+        promotions: 0,
+    });
+    let mut coordinate = None;
+    let reference =
+        budget.evaluate(|| coordinate = Some(point.compare_coordinate(&other, Axis::X)));
+    let mut coincidence = None;
+    let denied = budget.evaluate(|| coincidence = Some(point.coincides_with(&other)));
+    assert_eq!(
+        reference.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    assert_eq!(denied.result, reference.result);
+    assert_eq!(
+        coincidence.unwrap().unwrap_err(),
+        coordinate.unwrap().unwrap_err()
+    );
+    assert_eq!(denied.usage, reference.usage);
+    assert_eq!(
+        point.compare_coordinate(&other, Axis::X).unwrap(),
+        Ordering::Equal
+    );
+    assert_eq!(
+        point.compare_coordinate(&other, Axis::Y).unwrap(),
+        Ordering::Greater
+    );
+    assert!(!point.coincides_with(&other).unwrap());
+}
+
+/// Compare the tensor at two independent UV selections under a zero-promotion allowance.
+pub fn tensor_coincidence_preserves_projection_failure() {
+    let surface = tensor(false, true);
+    let first = surface.point_at(&point_recipe::joint_uv()).unwrap();
+    let plane_point = independent_x();
+    let second = surface
+        .point_at(plane_point.surface_source().unwrap().1)
+        .unwrap();
+    let budget = OperationContext::strict(WorkBudget {
+        refinements: 1024,
+        promotions: 0,
+    });
+    let mut observed = None;
+    let denied = budget.evaluate(|| observed = Some(first.coincides_with(&second)));
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    let error = observed.unwrap().unwrap_err();
+    assert!(
+        matches!(error, GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(blocker))
+        if blocker.operation() == hypercurve::CurveOperation2::Classification && blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted),
+        "{error:?}"
+    );
+    assert!(!first.coincides_with(&second).unwrap());
+
+    // Translation by (1, -3, 0) leaves x + y/3 + z/7 exactly unchanged.
+    // The full spatial comparison still distinguishes these two tensor images.
+    let shifted = first
+        .transformed(&Matrix4::affine_translation([
+            1.into(),
+            (-3).into(),
+            0.into(),
+        ]))
+        .unwrap();
+    assert_eq!(
+        first.compare_coordinate(&shifted, Axis::X).unwrap(),
+        Ordering::Less
+    );
+    assert!(!first.coincides_with(&shifted).unwrap());
+    assert!(!shifted.coincides_with(&first).unwrap());
+}

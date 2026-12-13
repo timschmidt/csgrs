@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP retained-point coincidence (2026-12-12)
+
+`GeometricPoint3::coincides_with` now returns the original invalid-input
+or resource error from a shared-parameter comparison, a tensor projection,
+or a coordinate comparison. Previously a later projection could replace its
+diagnostic or prepare additional curve data after work had been denied.
+Callers inspecting the failed operation may now see the original classification.
+A retry with sufficient work can reuse the same point and selector.
+
+Rotation construction likewise preserves a resource failure while checking
+whether the origin is off the axis, including after an undecided normal sign.
+
 ## HyperBREP spatial inverse comparisons (2026-12-12)
 
 Retry previously undecided native Bézier point queries when another coordinate

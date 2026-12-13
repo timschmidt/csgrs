@@ -250,12 +250,14 @@ without attempting materialization. Conic angular parameters still require a sca
 otherwise return `UnsupportedSelectedEvaluation`.
 
 [`geometry/point.rs`](../src/geometry/point.rs) owns the spatial evidence.
-`coincides_with` first checks shared point/source identity, then compares all
-three coordinates through Hypercurve's existing selected-image predicates.
-Different parameters do not prove different points. An unresolved coordinate
-does not prevent a definite separation in another coordinate from proving
-noncoincidence. Both projections use the same selector; independently chosen
-roots cannot establish a spatial point.
+`coincides_with` compares represented coordinates directly. For a shared
+source curve, equal parameters certify equal points. Different parameters
+can still reach the same point. Two rational surface images can first be
+separated by their projections along (1, 1/3, 1/7). Equal projections leave
+the coordinate comparisons to decide coincidence. A certified separation
+along any axis suffices even if an earlier comparison was undecided. Invalid
+input or exhausted work propagates at the comparison where it occurs. Each
+projection retains the original selector.
 
 `compare_linear_form(direction, rhs)` compares `direction · point` with `rhs`
 under strict predicates. It maps authored source controls to the scalar linear

@@ -12,9 +12,12 @@ pub struct TranslationCurveGeometry<'a> {
     pub displacement: &'a Vector3,
 }
 
+/// Owned unit-chart sweep of a point whose source must survive evaluation.
 #[derive(Clone, Debug)]
 pub(crate) struct TranslationCurve3 {
+    /// Selected spatial origin at parameter zero.
     pub(crate) origin: GeometricPoint3,
+    /// Exact change of position over the full unit chart.
     pub(crate) displacement: Vector3,
 }
 
@@ -54,6 +57,7 @@ impl Curve3 {
 }
 
 impl TranslationCurve3 {
+    /// Scale the displacement by the parameter and translate the retained origin. Zero reuses the origin.
     pub(super) fn point_at(&self, parameter: &Real) -> GeometryResult<GeometricPoint3> {
         if parameter == &Real::zero() {
             return Ok(self.origin.clone());
@@ -64,12 +68,14 @@ impl TranslationCurve3 {
             })))
     }
 
+    /// Enclose the straight sweep using the two endpoint enclosures.
     pub(super) fn bounds(&self) -> GeometryResult<Aabb> {
         let a = self.origin.bounds()?;
         let b = self.point_at(&Real::one())?.bounds()?;
         exact_point_bounds(&[a.mins, a.maxs, b.mins, b.maxs])
     }
 
+    /// Map the interval from start to end onto a new unit chart with its translated starting point.
     pub(super) fn restricted(&self, start: &Real, end: &Real) -> GeometryResult<Curve3> {
         Curve3::translation(
             self.point_at(start)?,
@@ -78,10 +84,12 @@ impl TranslationCurve3 {
     }
 }
 
+/// Coordinate-view behavior of a translation whose origin is selected.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Require scalar evaluation to report an unavailable coordinate view while the selected midpoint remains usable.
     #[test]
     fn selected_translation_coordinate_query_reports_unrepresentable_point() {
         let parameter = hypercurve::BezierParameter2::Algebraic(
@@ -104,9 +112,21 @@ mod tests {
         let source =
             Curve3::line(Point3::origin(), Point3::new(1.into(), 0.into(), 0.into())).unwrap();
         let origin = source.point_at(&Parameter::from_bezier(parameter)).unwrap();
-        let line = Curve3::translation(origin, Vector3::z()).unwrap();
+        let line = Curve3::translation(origin.clone(), Vector3::z()).unwrap();
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let midpoint = line.point_at(&Parameter::from_real(half.clone())).unwrap();
+        for axis in [Axis::X, Axis::Y] {
+            assert_eq!(
+                midpoint.compare_coordinate(&origin, axis).unwrap(),
+                Ordering::Equal
+            );
+        }
+        assert_eq!(
+            midpoint.compare_linear_form(&Vector3::z(), &half).unwrap(),
+            Ordering::Equal
+        );
         assert!(matches!(
-            line.evaluate_real(&(Real::one() / Real::from(2)).unwrap()),
+            line.evaluate_real(&half),
             Err(GeometryError::UnrepresentablePoint)
         ));
     }

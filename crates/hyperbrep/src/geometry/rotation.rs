@@ -17,13 +17,20 @@ pub struct RotationCurveGeometry<'a> {
     pub angle_offset: &'a Real,
 }
 
+/// Owned orbit and angular chart used for evaluation, restriction and native replay.
 #[derive(Clone, Debug)]
 pub(crate) struct RotationCurve3 {
+    /// Spatial point at rotation angle zero, including any selected source.
     pub(crate) origin: GeometricPoint3,
+    /// A represented point on the axis in model space.
     pub(crate) axis_origin: Point3,
+    /// Unit direction defining the positive angle by the right-hand rule.
     pub(crate) axis: Vector3,
+    /// Closed interval of admissible authored parameters with width at most one turn.
     pub(crate) domain: ParameterDomain,
+    /// Derivative of the rotation angle with respect to the authored parameter, either +1 or −1.
     pub(crate) angle_direction: i8,
+    /// Angle added after applying the traversal sign to the parameter.
     pub(crate) angle_offset: Real,
 }
 
@@ -31,7 +38,9 @@ impl Curve3 {
     /// Rotates an exact retained point through a finite angular interval.
     ///
     /// `origin` is the point at angle zero; `axis` must be a unit vector and
-    /// the point must be strictly off that axis. The strictly ordered interval
+    /// the point must be strictly off that axis. Any certified nonzero normal
+    /// projection proves clearance. A resource failure during these comparisons
+    /// propagates even after an earlier undecided sign. The strictly ordered interval
     /// spans at most one turn. Authored angular parameters preserve the point's
     /// selected source through an exact affine rotation. Independently selected
     /// angular parameters currently return `UnsupportedSelectedEvaluation`.
@@ -60,7 +69,8 @@ impl Curve3 {
         })
     }
 
-    /// Borrows the complete retained rotation definition, when present.
+    /// Borrows the zero-angle point, axis and angular map of a retained rotation.
+    /// Its admissible parameter interval is available from [`Self::domain`].
     pub fn rotation_geometry(&self) -> Option<RotationCurveGeometry<'_>> {
         let CurveGeometry3::Rotation(rotation) = &self.data.geometry else {
             return None;
@@ -74,6 +84,7 @@ impl Curve3 {
         })
     }
 
+    /// Validate unit axis, traversal, interval and off-axis incidence when admitting or replaying an orbit.
     pub(crate) fn from_rotation(rotation: RotationCurve3) -> GeometryResult<Self> {
         if decided_order(compare_reals(
             &rotation.axis.norm_squared(),
@@ -90,27 +101,19 @@ impl Curve3 {
             rotation.domain.start().clone(),
             rotation.domain.end().clone(),
         )?;
-        let mut unresolved = None;
-        let mut separated = false;
-        for basis in [Vector3::x(), Vector3::y(), Vector3::z()] {
-            let normal = rotation.axis.cross(&basis);
-            let offset = normal.dot(&Vector3::from(rotation.axis_origin.clone()));
-            match rotation.origin.compare_linear_form(&normal, &offset) {
-                Ok(Ordering::Equal) => {}
-                Ok(_) => {
-                    separated = true;
-                    break;
-                }
-                Err(error) => {
-                    unresolved.get_or_insert(error);
-                }
-            }
-        }
-        // The three cross products span the plane perpendicular to a unit
-        // axis. One nonzero linear form proves clearance; all zero proves a
-        // singular orbit. An unresolved form cannot prove either assertion.
+        // For a unit axis the three cross products span its perpendicular plane.
+        let separated = any_proved([Vector3::x(), Vector3::y(), Vector3::z()].into_iter().map(
+            |basis| {
+                let normal = rotation.axis.cross(&basis);
+                let offset = normal.dot(&Vector3::from(rotation.axis_origin.clone()));
+                rotation
+                    .origin
+                    .compare_linear_form(&normal, &offset)
+                    .map(|order| !order.is_eq())
+            },
+        ))?;
         if !separated {
-            return Err(unresolved.unwrap_or(GeometryError::SingularSurfaceParameter));
+            return Err(GeometryError::SingularSurfaceParameter);
         }
         Ok(Self::from_parts(
             CurveGeometry3::Rotation(Box::new(rotation)),
@@ -120,10 +123,12 @@ impl Curve3 {
 }
 
 impl RotationCurve3 {
+    /// Apply the signed affine angular chart to an authored parameter.
     pub(super) fn angle(&self, parameter: &Real) -> Real {
         Real::from(self.angle_direction) * parameter + &self.angle_offset
     }
 
+    /// Reuse the origin at zero angle or transform its retained evidence by the exact rotation.
     pub(super) fn point_at(&self, parameter: &Real) -> GeometryResult<GeometricPoint3> {
         let angle = self.angle(parameter);
         if angle == Real::zero() {
@@ -133,10 +138,12 @@ impl RotationCurve3 {
             .transformed(&rotation_transform(&self.axis_origin, &self.axis, &angle))
     }
 
+    /// Enclose the entire orbit of the origin enclosure, including for a restricted angular chart.
     pub(super) fn bounds(&self) -> GeometryResult<Aabb> {
         rotation_bounds(&self.origin.bounds()?, &self.axis_origin, &self.axis)
     }
 
+    /// Reflect the parameter about the midpoint of its interval and revalidate the orbit.
     pub(super) fn reversed(&self) -> GeometryResult<Curve3> {
         Curve3::from_rotation(Self {
             angle_direction: -self.angle_direction,
@@ -145,6 +152,7 @@ impl RotationCurve3 {
         })
     }
 
+    /// Keep the angular map on a caller-selected subinterval and revalidate the new domain.
     pub(super) fn restricted(&self, start: &Real, end: &Real) -> GeometryResult<Curve3> {
         Curve3::from_rotation(Self {
             domain: ParameterDomain::new(start.clone(), end.clone())?,
@@ -152,6 +160,7 @@ impl RotationCurve3 {
         })
     }
 
+    /// Transport an orbit under a similarity, reversing axial handedness for a reflection.
     pub(super) fn transformed(&self, metric: &TransformMetric<'_>) -> GeometryResult<Curve3> {
         let mut axis = metric.unit_direction(&self.axis)?;
         if affine_transform_orientation(metric.matrix())? == Ordering::Less {
@@ -166,6 +175,7 @@ impl RotationCurve3 {
         })
     }
 
+    /// For positive orders, rotate the stored radial vector and apply successive quarter turns with the chart sign. Selected-only origins have no vector result here.
     pub(super) fn derivative_at(&self, parameter: &Real, order: usize) -> GeometryResult<Vector3> {
         let origin = self
             .origin
@@ -188,6 +198,7 @@ impl RotationCurve3 {
     }
 }
 
+/// Construct the homogeneous affine map that rotates about the given point and unit axis.
 pub(super) fn rotation_transform(origin: &Point3, axis: &Vector3, angle: &Real) -> Matrix4 {
     let columns = [Vector3::x(), Vector3::y(), Vector3::z()]
         .map(|basis| rotate_vector_about_axis(&basis, axis, angle));
