@@ -1,6 +1,11 @@
 //! Exact state charts consumed by the existing field and Picard owners.
 mod evolution;
-pub use evolution::{CoordinateEvolution, CoordinateEvolutionStatus, CoordinateSegment};
+/// Native horizon, fixed chart and original-coordinate enclosures after successful transport.
+pub use evolution::CoordinateEvolution;
+/// Distinguish completion, identity, empty evolution, native stops and transport failures.
+pub use evolution::CoordinateEvolutionStatus;
+/// Borrow a certified native segment and its tube and endpoint in source coordinates.
+pub use evolution::CoordinateSegment;
 
 use super::{
     picard::{PicardFailure, PicardProposal, PicardReport, PicardStatus},
@@ -326,13 +331,24 @@ impl<const N: usize> CoordinateStep<N> {
 
 #[cfg(feature = "coordinate-transition")]
 mod transition;
+/// Exact affine relation between two validated charts of the same interpreted field.
 #[cfg(feature = "coordinate-transition")]
-pub use transition::{CoordinateFieldTransition, CoordinateTransport, CoordinateTransportError};
+pub use transition::CoordinateFieldTransition;
+/// Source box, destination enclosure and policy used to project between retained charts.
+#[cfg(feature = "coordinate-transition")]
+pub use transition::CoordinateTransport;
+/// Interpretation mismatch or a diagnostic from constructing or applying the chart relation.
+#[cfg(feature = "coordinate-transition")]
+pub use transition::CoordinateTransportError;
 
 #[cfg(feature = "qr-coordinates")]
 mod qr;
+/// Field in a certified QR chart, with its source basis and factorization evidence.
 #[cfg(feature = "qr-coordinates")]
-pub use qr::{QrCoordinateField, QrFieldError};
+pub use qr::QrCoordinateField;
+/// Factorization or transformed-field construction failure while preparing a QR chart.
+#[cfg(feature = "qr-coordinates")]
+pub use qr::QrFieldError;
 
 /// Finite-window automatic QR selection with retained transport and native proofs.
 #[cfg(feature = "qr-evolution")]

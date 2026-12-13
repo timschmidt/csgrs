@@ -578,4 +578,5 @@ pub mod sensitivity;
 
 /// Charge lower-layer graph operations to the field caller's structural budget.
 mod budget_adapter;
+/// Graph operations charged to the caller’s existing enclosure budget, including its cancellation token.
 pub use budget_adapter::EnclosureGraphBudget;

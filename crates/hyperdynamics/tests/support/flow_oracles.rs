@@ -1,3 +1,4 @@
+//! Rational sine and cosine bounds for checking rotation trajectories and their sensitivities.
 use hyperreal::Rational;
 
 /// Bracket sine when `sine` is true and cosine otherwise. For 0 ≤ t ≤ 3/2, terms decrease from degree two onward. After twelve terms the

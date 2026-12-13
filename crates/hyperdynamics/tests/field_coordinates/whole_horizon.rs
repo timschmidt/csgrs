@@ -1,4 +1,7 @@
 //! Fixed-chart evolution checked against an analytic flow, atomic transport and replay.
+//! The constant source velocity (2, 1) translates a correlated initial line segment.
+//! The Cartesian boxes bound its projection at each step. A native-coordinate
+//! invariant checks the correlation that the projection discards.
 use super::*;
 use hyperdynamics::field::{
     FieldError,

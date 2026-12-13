@@ -4,12 +4,13 @@
 Eight bytes select a unimodular shear, translation, polynomial evaluation point,
 time and constant velocity. Independent integer formulas check transformed
 nonlinear values and Jacobians. Each input also rejects a wrong inverse and a
-short graph budget, replays the field/chart, and certifies then transports a
+graph budget one work unit short, retries with the exact measured allowance, replays the field/chart, and certifies then transports a
 constant-flow step and one to four whole-horizon segments with independent exact
 endpoints in both coordinate systems. All selected cases must
 complete; deliberate failure controls do not count as geometric success.
 
 ```sh
+cargo test --locked --features coordinates,serde --test field_coordinates translated_shears_match_integer_flow_and_work_boundaries
 cargo check --locked --manifest-path fuzz/Cargo.toml --bins
 cargo clippy --locked --manifest-path fuzz/Cargo.toml --bins -- -D warnings
 cargo +nightly fuzz build coordinate_change --fuzz-dir fuzz

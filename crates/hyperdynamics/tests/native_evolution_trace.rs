@@ -1,7 +1,8 @@
+//! Dispatch and rational-arithmetic receipts for native dyadic evolution without chart transport.
 #![cfg(all(feature = "field", feature = "dispatch-trace"))]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
-    evolution::{EvolutionOptions, EvolutionRequest},
+    evolution::{EvolutionOptions, EvolutionRequest, EvolutionStatus},
 };
 use hyperinterval::DyadicInterval;
 use hyperlattice_interval::BoxN;
@@ -10,6 +11,8 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
+/// Integrate constant, oscillator and quadratic fields from (1, 0) to time 1/4.
+/// Only integration is recorded. Each completed horizon must leave both trace collectors empty.
 #[test]
 fn native_evolution_retains_fixed_dispatch_counts() {
     let [t, x, v] = [SymbolId(100), SymbolId(0), SymbolId(1)];
@@ -51,6 +54,8 @@ fn native_evolution_retains_fixed_dispatch_counts() {
             field.integrate(request, EvolutionOptions::default(), &mut budget)
         });
         let trace = dispatch_trace::take_trace();
+        assert!(matches!(report.status(), EvolutionStatus::Completed));
+        assert_eq!(report.reached_time(), &report.request().end);
         assert!(report.end_enclosure().is_some());
         assert!(trace.dispatch.is_empty());
         assert_eq!(

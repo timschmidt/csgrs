@@ -55844,6 +55844,81 @@ The remaining 97 items without attached prose were derived trait members.
 The path inventory found 731 of 3,187 tracked Rust files without an exact
 ledger reference. Whole-file reviews and targeted reads are identified above.
 
+## Hyperdynamics coordinate-change corpus and private API inventory (2026-12-13)
+
+Reviewed `crates/hyperdynamics/src/lib.rs` against the feature manifest and
+field consumers. The default library exposes no field module. A successful
+positive-duration native evolution retains tubes and endpoints. A fixed chart
+retains correlated states even when a Cartesian projection is wider. The
+reachability feature can produce finite endpoint covers under its search
+policy. Graph and dyadic work accounting excludes total heap use and the cost
+of refining exact scalar input.
+
+Reviewed `crates/hyperdynamics/fuzz/fuzz_targets/coordinate_change.rs`,
+`crates/hyperdynamics/tests/native_evolution_trace.rs` and
+`crates/hyperdynamics/tests/field_coordinates/whole_horizon.rs` in full. The
+native trace fixture records integration of a constant field, an oscillator
+and a quadratic field to time 1/4. It checks whole-horizon completion and
+zero dispatch and rational events. The three-step fixed-chart fixture checks
+every endpoint, containment of the independently derived tube, the source
+and native field identities, and subsequent evolution. Its failure cases
+check native prefix access, withheld projections and graph or scalar retry.
+Its child processes independently reconstruct the serialized request before
+comparing projections.
+
+On `8e6d5b22a`, the byte-driven shear oracle ran only in the fuzz target
+and accepted any error from a graph budget one unit short. Hypersolve owns
+the inverse decision and graph failure (P6). Hyperdynamics owns time/state
+binding, certified native steps and endpoint transport (P18–P20).
+`crates/hyperdynamics/tests/support/coordinate_change.rs` now supplies
+the same integer oracle to the fuzz target and the ordinary
+`crates/hyperdynamics/tests/field_coordinates.rs` suite. Thirty-two fixed
+inputs exercise the identity matrix, both shear signs and one to four steps.
+They check the nonlinear values, Jacobian columns, failed inverse entry,
+specific work-exhaustion error, successful exact-budget retry and constant
+velocity endpoints in both coordinate systems. The fixed-input fuzz replay
+also exercised the short-input guard and an input longer than eight bytes.
+
+The all-feature private library inventory initially found eleven bindings
+without attached prose in `crates/hyperdynamics/src/field.rs`,
+`crates/hyperdynamics/src/field/coordinates.rs` and
+`crates/hyperdynamics/src/field/reachability.rs`. Their targets had docs.
+Eight hand-written trait methods in
+`crates/hyperdynamics/src/field/taylor_flow/noise/evolution.rs` also lacked
+attached prose. Reviewed the new-options defaults, legacy deserialization,
+diagnostic variants and conversions to document those methods. After editing,
+1,276 of 1,558 named library items had attached docs. The remaining 282
+comprised 119 derived formatters, 115 clones, 18 serializers,
+17 deserializers, ten equality methods and three defaults. The 12 example
+inventories contained 198 documented items and two generated trait members
+without attached docs. With compiler-hidden items included, the library
+inventory also surfaced six derived `Eq::assert_fields_are_eq` methods.
+
+Across the 22 integration and eight benchmark targets, private Rustdoc found
+one more authored gap. The rotation reference in
+`crates/hyperdynamics/tests/support/flow_oracles.rs` now documents the
+shared module used by sensitivity, QR evolution and affine-noise checks.
+For 0 ≤ t ≤ 3/2, it bounds sine or cosine between consecutive rational
+partial sums. The test-harness expansions retain documentation on all 206
+registered integration test functions. These functions are omitted from the
+ordinary Rustdoc item inventory. The two example harnesses contain 11 more
+documented test functions. After the module edit, the integration inventories
+had docs on 285 of 287 named items (two derives) and the benchmarks on all
+134. The two standalone fuzz binaries had docs on 22 of 23 named items
+(one derive). Their dependency macro also generates initialization, callback
+and runner functions inside anonymous constants, outside these named counts.
+
+All 76 tracked Hyperdynamics Rust sources now have ledger references and
+appear in the host inventories after resolving standalone-manifest paths.
+These counts include reused support modules in each target that compiles
+them. Private HTML built with warnings denied for both the empty default and
+all-feature library. All-feature checks covered 131 distinct tests from the
+selected integration and example targets, including flow-noise evolution,
+sensitivity, QR evolution, rational clocks and reachability. Focused Clippy,
+both formatting checks and five fixed fuzz inputs passed. The repository
+path inventory found 727 of 3,188 tracked Rust sources without an exact
+ledger reference.
+
 ## Next work
 
 Follow stitching and grid-bound uncertainty through serialized release

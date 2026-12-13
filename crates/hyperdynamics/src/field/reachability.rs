@@ -17,7 +17,10 @@
 use super::{evolution::*, *};
 use core::cmp::Ordering;
 mod transport;
-pub use transport::{ReachabilityEvolution, ReachabilityStep};
+/// Whole-cell horizon assembled from certified prefixes with outward endpoint transfer.
+pub use transport::ReachabilityEvolution;
+/// One native search and the endpoint box admitted for continuation, when available.
+pub use transport::ReachabilityStep;
 
 /// Original evolution and requested absolute infinity-norm thickening bound.
 #[derive(Clone, Debug)]

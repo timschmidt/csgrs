@@ -29,6 +29,7 @@ pub struct FlowNoiseEvolutionOptions {
     pub native: EvolutionOptions,
 }
 impl Default for FlowNoiseEvolutionOptions {
+    /// Select up to 16 noise columns, adaptive remainders, grid rounding, a 16-bit column cutoff and default native search limits.
     fn default() -> Self {
         Self {
             maximum_noise: 16,
@@ -54,11 +55,13 @@ pub enum FlowNoiseEvolutionFailure {
     ),
 }
 impl fmt::Display for FlowNoiseEvolutionFailure {
+    /// Display whether native search or affine endpoint refinement failed, including the nested diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "affine-noise evolution: {self:?}")
     }
 }
 impl std::error::Error for FlowNoiseEvolutionFailure {
+    /// Return the original native search failure or correlated endpoint failure for downcasting.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Search(e) => Some(e),
@@ -67,26 +70,31 @@ impl std::error::Error for FlowNoiseEvolutionFailure {
     }
 }
 impl From<EvolutionFailure> for FlowNoiseEvolutionFailure {
+    /// Retain the native horizon failure, including its step or field cause when present.
     fn from(e: EvolutionFailure) -> Self {
         Self::Search(e)
     }
 }
 impl From<ExpressionError> for FlowNoiseEvolutionFailure {
+    /// Carry the graph admission or cancellation diagnostic through the native field and search errors.
     fn from(e: ExpressionError) -> Self {
         Self::Search(e.into())
     }
 }
 impl From<IntervalError> for FlowNoiseEvolutionFailure {
+    /// Preserve a scalar interval arithmetic failure through the native field and search errors.
     fn from(e: IntervalError) -> Self {
         Self::Search(e.into())
     }
 }
 impl From<IntervalLatticeError> for FlowNoiseEvolutionFailure {
+    /// Preserve the Cartesian enclosure diagnostic through the native field and search errors.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Search(e.into())
     }
 }
 impl From<FlowNoiseError> for FlowNoiseEvolutionFailure {
+    /// Retain the trajectory or affine endpoint diagnostic from noise refinement.
     fn from(e: FlowNoiseError) -> Self {
         Self::Noise(e)
     }

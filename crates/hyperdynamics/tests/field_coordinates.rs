@@ -18,9 +18,31 @@ const X: SymbolId = SymbolId(0);
 /// Second original state coordinate.
 const Y: SymbolId = SymbolId(1);
 
+/// Integer shear and velocity checks also exercised by the fuzz target.
+#[cfg(feature = "serde")]
+#[path = "support/coordinate_change.rs"]
+mod coordinate_change;
 /// Repeated fixed-chart steps across a finite time horizon.
 #[path = "field_coordinates/whole_horizon.rs"]
 mod whole_horizon;
+
+/// Exercise both shear signs, the identity matrix, fixed origins, all four horizons
+/// and cancelling or reinforcing components of the transformed velocity.
+#[cfg(feature = "serde")]
+#[test]
+fn translated_shears_match_integer_flow_and_work_boundaries() {
+    for shear in [0, 7, 8, 9, 16, 17, 18, 255] {
+        for data in [
+            [shear, 8, 8, 0, 16, 8, 8, 8],
+            [shear, 0, 16, 16, 0, 0, 0, 16],
+            [shear, 16, 0, 0, 16, 16, 16, 0],
+            [shear, 9, 7, 10, 5, 6, 9, 9],
+        ] {
+            coordinate_change::check(data);
+        }
+    }
+}
+
 /// Start each independent attempt with the default graph and arithmetic limits.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
