@@ -248,10 +248,19 @@ input families without complete inverses report `UnsupportedParameterLocation`. 
 joint queries without coordinate materialization. Hypercurve isolates roots
 over that query's selected coefficient field and checks both original planar
 equations, denominator guards and exact active domains; the spatial consumer
-then certifies all three coordinates at each selected root. NURBS queries preserve authored knot
-charts and deduplicate seam parameters. Partly constant NURBS preimages remain
-`UnsupportedParameterLocation`; the API does not return a finite subset of an
-interval preimage.
+then certifies all three coordinates at each selected root. NURBS queries
+preserve authored knot charts and deduplicate isolated seam parameters. A
+preimage containing a whole span of a partly constant native NURBS uses
+`CurveParameterLocation::Components`. It retains closed span intervals and
+isolated visits in their source charts. A wholly constant curve returns
+`EntireDomain` for its image point and `None` for a proved distinct point.
+
+For represented line queries, a certified nonzero direction coordinate
+provides the candidate parameter. Any proved mismatch on the other coordinates
+excludes the point. Circle and ellipse inverses can use a certified half-plane
+to recover the phase modulo a turn. A coordinate too small to represent in
+binary64 still contributes to that phase. Unresolved incidence or finite-chart
+membership remains a typed failure.
 
 Recovered selected native spline parameters support edge splitting, cold and
 fresh-process replay, inverse location after reload and another split. The

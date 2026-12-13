@@ -21,7 +21,9 @@ pub enum NonConicalGeneratorReason {
 pub enum GeometryError {
     /// A complete polynomial-curve graph could not be reconstructed.
     PolynomialTopology(hypersolve::bivariate_topology::BivariateTopologyError),
-    /// A closed parameter interval was empty or reversed.
+    /// A parameter domain or restriction failed its chart requirements.
+    /// For example, a finite trim needs strictly increasing endpoints within
+    /// its source domain. A singleton interval has zero width.
     InvalidParameterDomain,
     /// A requested parameter lies outside the curve's exact domain.
     ParameterOutsideDomain,

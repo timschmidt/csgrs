@@ -95,15 +95,18 @@ pub(crate) fn resolve_planar_classification<T>(
     }
 }
 
-/// Exact closed parameter interval.
+/// Closed, positive-width parameter interval with two stored scalar endpoints.
 #[derive(Clone, Debug)]
 pub struct ParameterDomain {
+    /// Inclusive lower bound in the authored chart.
     start: Real,
+    /// Inclusive upper bound certified strictly above the lower bound.
     end: Real,
 }
 
 impl ParameterDomain {
-    /// Constructs a nonempty increasing closed parameter interval.
+    /// Certify strictly increasing bounds. Equal or reversed bounds are invalid,
+    /// and an undecided comparison preserves its predicate stage and refinement need.
     pub fn new(start: Real, end: Real) -> GeometryResult<Self> {
         crate::context::strict(
             || match compare_reals(&start, &end, crate::STRICT_PREDICATES) {
@@ -1727,8 +1730,16 @@ impl Curve3 {
     /// Rational Bézier and NURBS queries retain selected algebraic roots even
     /// without a stored `Real` view. All three coordinates must be certified;
     /// a planar projection alone is not spatial incidence. Self-intersections
-    /// may return more than one parameter. Partly constant NURBS preimages
-    /// remain an explicit unsupported result, never an incomplete finite set.
+    /// may return more than one parameter. A partly constant native NURBS
+    /// returns [`CurveParameterLocation::Components`] when its preimage
+    /// contains a whole knot span. A native NURBS with all controls equal
+    /// returns [`CurveParameterLocation::EntireDomain`] for their common point.
+    ///
+    /// For a represented point on a line, one certified nonzero direction
+    /// coordinate supplies a candidate. The remaining coordinates decide
+    /// incidence. On a circle or ellipse a certified open half-plane can
+    /// determine the phase modulo a full turn even if the principal quadrant
+    /// is unresolved. The finite angular domain selects the admissible lifts.
     pub fn parameters_of(
         &self,
         point: impl Into<GeometricPoint3>,

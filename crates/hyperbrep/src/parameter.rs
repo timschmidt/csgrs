@@ -23,6 +23,7 @@ use crate::{GeometryError, GeometryResult, Real};
 /// typed blockers remain explicit. Native archives retain selected root graphs.
 #[derive(Clone, Debug)]
 pub struct Parameter {
+    /// The planar parameter authority, including its selected source and chart when present.
     value: CurveParameter2,
 }
 
@@ -62,12 +63,14 @@ impl Parameter {
         })
     }
 
+    /// Wrap a represented or isolated Bézier parameter without changing its basis.
     pub(crate) fn from_bezier(value: BezierParameter2) -> Self {
         Self {
             value: value.into(),
         }
     }
 
+    /// Borrow and clone a retained planar parameter. This conversion currently always succeeds.
     pub(crate) fn from_curve(value: &hypercurve::CurveParameter2) -> GeometryResult<Self> {
         Ok(Self {
             value: value.clone(),
@@ -97,12 +100,14 @@ impl Parameter {
 }
 
 impl From<Real> for Parameter {
+    /// Move the authored scalar into the retained parameter.
     fn from(value: Real) -> Self {
         Self::from_real(value)
     }
 }
 
 impl From<CurveParameter2> for Parameter {
+    /// Move the planar parameter together with its source evidence.
     fn from(value: CurveParameter2) -> Self {
         Self { value }
     }
@@ -116,12 +121,15 @@ impl From<CurveParameter2> for Parameter {
 /// canonical ordering.
 #[derive(Clone, Debug)]
 pub struct ParameterRange {
+    /// Inclusive lower bound in the retained chart.
     start: Parameter,
+    /// Inclusive upper bound, certified strictly above the lower bound.
     end: Parameter,
 }
 
 impl ParameterRange {
-    /// Certifies a nonempty increasing range.
+    /// Require a strict increase. Equal and reversed endpoints give
+    /// [`GeometryError::InvalidParameterDomain`]. An undecided order propagates its comparison error.
     pub fn new(start: Parameter, end: Parameter) -> GeometryResult<Self> {
         match start.compare(&end)? {
             Ordering::Less => Ok(Self { start, end }),
@@ -153,10 +161,12 @@ impl ParameterRange {
             && parameter.compare(&self.end)? != Ordering::Greater)
     }
 
+    /// Check a represented scalar against the retained endpoints under strict ordering.
     pub(crate) fn contains_real(&self, parameter: &Real) -> GeometryResult<bool> {
         self.contains(&Parameter::from_real(parameter.clone()))
     }
 
+    /// Map both endpoints, restore increasing order for a reversed chart, and reject a collapsed range.
     pub(crate) fn affine_image(&self, scale: &Real, offset: &Real) -> GeometryResult<Self> {
         let mut start = self.start.affine_image(scale, offset)?;
         let mut end = self.end.affine_image(scale, offset)?;
@@ -171,22 +181,22 @@ impl ParameterRange {
         Some((self.start.try_real()?, self.end.try_real()?))
     }
 
-    /// Borrows the lower endpoint when a stored authored scalar is available.
+    /// Borrow the lower scalar view or return [`GeometryError::UnrepresentableParameter`].
     pub fn represented_start(&self) -> GeometryResult<&Real> {
         self.start
             .try_real()
             .ok_or(GeometryError::UnrepresentableParameter)
     }
 
-    /// Borrows the upper endpoint when a stored authored scalar is available.
+    /// Borrow the upper scalar view or return [`GeometryError::UnrepresentableParameter`].
     pub fn represented_end(&self) -> GeometryResult<&Real> {
         self.end
             .try_real()
             .ok_or(GeometryError::UnrepresentableParameter)
     }
 
-    /// Materializes the authored interval view without solving or approximating roots.
-    /// An unavailable view does not invalidate this retained range.
+    /// Clone both stored scalars and validate their order as a [`crate::ParameterDomain`].
+    /// Missing scalar views return [`GeometryError::UnrepresentableParameter`].
     pub fn represented_domain(&self) -> GeometryResult<crate::ParameterDomain> {
         crate::ParameterDomain::new(
             self.represented_start()?.clone(),
@@ -196,12 +206,14 @@ impl ParameterRange {
 }
 
 impl From<crate::ParameterDomain> for ParameterRange {
+    /// Retain the two represented endpoints and the increasing order established by the domain.
     fn from(domain: crate::ParameterDomain) -> Self {
         Self::from(&domain)
     }
 }
 
 impl From<&crate::ParameterDomain> for ParameterRange {
+    /// Clone the represented endpoints of a validated domain without repeating its order predicate.
     fn from(domain: &crate::ParameterDomain) -> Self {
         Self {
             start: domain.start().clone().into(),

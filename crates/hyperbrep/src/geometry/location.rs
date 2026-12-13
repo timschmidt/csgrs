@@ -10,6 +10,8 @@ use hypercurve::{Curve2, CurvePointLocations2, Point2 as CurvePoint2, RationalBe
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 use std::cmp::Ordering;
 
+/// Locate a represented point on a finite line using one certified nonzero direction
+/// component. A mismatch on either remaining coordinate excludes the point.
 pub(super) fn locate_line_parameter(
     curve: &Curve3,
     line: &Line3,
@@ -17,42 +19,52 @@ pub(super) fn locate_line_parameter(
 ) -> GeometryResult<CurveParameterLocation> {
     let direction = &line.end - &line.start;
     let offset = point - &line.start;
-    let mut parameter = None;
-    let mut parameter_axis = None;
-    for axis in 0..3 {
-        match decided_order(compare_reals(
-            &direction.0[axis],
-            &Real::zero(),
-            crate::STRICT_PREDICATES,
-        ))? {
-            Ordering::Equal => {}
-            Ordering::Less | Ordering::Greater => {
-                parameter =
-                    Some((&offset.0[axis] / &direction.0[axis]).map_err(GeometryError::Numeric)?);
-                parameter_axis = Some(axis);
-                break;
-            }
-        }
-    }
-    let parameter = parameter.ok_or(GeometryError::DegenerateLine)?;
+    let parameter_axis = nonzero_line_axis(&direction)?;
+    let parameter = (&offset.0[parameter_axis] / &direction.0[parameter_axis])
+        .map_err(GeometryError::Numeric)?;
     if !curve.domain().contains_real(&parameter)? {
         return Ok(CurveParameterLocation::None);
     }
-    let parameter_axis = parameter_axis.expect("a line parameter has a source axis");
+    let mut incidence = Ok(());
     for axis in 0..3 {
         if axis == parameter_axis {
             continue;
         }
         let left = &offset.0[axis] * &direction.0[parameter_axis];
         let right = &offset.0[parameter_axis] * &direction.0[axis];
-        if decided_order(compare_reals(&left, &right, crate::STRICT_PREDICATES))? != Ordering::Equal
-        {
-            return Ok(CurveParameterLocation::None);
+        match decided_order(compare_reals(&left, &right, crate::STRICT_PREDICATES)) {
+            Ok(Ordering::Equal) => {}
+            Ok(_) => return Ok(CurveParameterLocation::None),
+            Err(error) if incidence.is_ok() => incidence = Err(error),
+            Err(_) => {}
         }
     }
+    incidence?;
     Ok(CurveParameterLocation::Parameters(vec![parameter.into()]))
 }
 
+/// Select the first certified nonzero component. If no component supplies a chart,
+/// report the first undecided comparison, or degeneracy when all three are zero.
+fn nonzero_line_axis(direction: &Vector3) -> GeometryResult<usize> {
+    let mut unresolved = None;
+    for (axis, component) in direction.0.iter().enumerate() {
+        match decided_order(compare_reals(
+            component,
+            &Real::zero(),
+            crate::STRICT_PREDICATES,
+        )) {
+            Ok(Ordering::Equal) => {}
+            Ok(_) => return Ok(axis),
+            Err(error) => {
+                unresolved.get_or_insert(error);
+            }
+        }
+    }
+    Err(unresolved.unwrap_or(GeometryError::DegenerateLine))
+}
+
+/// Propose roots in a varying planar projection, then check the omitted spatial
+/// coordinate at each same parameter. A constant curve contributes its entire domain.
 pub(super) fn locate_rational_bezier_parameters(
     curve: &Curve3,
     rational: &RationalBezier3,
@@ -157,6 +169,7 @@ pub(super) fn locate_rational_bezier_parameters(
     }
 }
 
+/// Project the two selected control coordinates with the original positive weights and unit chart.
 fn project_bezier(rational: &RationalBezier3, axes: (usize, usize)) -> GeometryResult<Curve2> {
     let controls = rational
         .control_points
@@ -174,6 +187,8 @@ fn project_bezier(rational: &RationalBezier3, axes: (usize, usize)) -> GeometryR
     )?))
 }
 
+/// Map each Bézier preimage into its knot span and deduplicate isolated seam parameters.
+/// Constant spans retain closed intervals and neighboring incident visits as separate components.
 pub(super) fn locate_nurbs_parameters(
     nurbs: &NurbsCurve3,
     point: &GeometricPoint3,
@@ -260,6 +275,8 @@ pub(super) fn locate_nurbs_parameters(
     }
 }
 
+/// Check endpoints first, then certify the plane and normalized ellipse equation
+/// before recovering angular parameters in the finite chart.
 pub(super) fn locate_ellipse_arc_parameters(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -344,6 +361,8 @@ pub(super) fn locate_ellipse_arc_parameters_on_conic(
     ellipse_arc_parameters_at_point(curve, arc, normalized_x, normalized_y)
 }
 
+/// Lift a normalized on-conic direction to every matching finite-chart parameter.
+/// An undecided principal quadrant can still have a certified phase modulo a turn.
 fn ellipse_arc_parameters_at_point(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -352,8 +371,8 @@ fn ellipse_arc_parameters_at_point(
 ) -> GeometryResult<CurveParameterLocation> {
     let angle = match certified_atan2(normalized_y.clone(), normalized_x.clone()) {
         Ok(angle) => angle,
-        Err(GeometryError::PredicateUnresolved { .. }) => {
-            atan2_replay_candidate(&normalized_y, &normalized_x)?
+        Err(error @ GeometryError::PredicateUnresolved { .. }) => {
+            conic_phase_from_half_plane(normalized_y, normalized_x, error)?
         }
         Err(error) => return Err(error),
     };
@@ -366,40 +385,29 @@ fn ellipse_arc_parameters_at_point(
     ))
 }
 
-fn atan2_replay_candidate(y: &Real, x: &Real) -> GeometryResult<Real> {
-    let (Some(y_approx), Some(x_approx)) = (y.to_f64_lossy(), x.to_f64_lossy()) else {
-        return Err(GeometryError::PredicateUnresolved {
-            needed: hyperlimit::RefinementNeed::RealRefinement,
-            stage: hyperlimit::Escalation::Undecided,
-        });
-    };
-    if !y_approx.is_finite() || !x_approx.is_finite() {
-        return Err(GeometryError::PredicateUnresolved {
-            needed: hyperlimit::RefinementNeed::RealRefinement,
-            stage: hyperlimit::Escalation::Undecided,
-        });
-    }
-    if x_approx == 0.0 {
-        return if y_approx > 0.0 {
-            (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)
-        } else if y_approx < 0.0 {
-            (-Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)
-        } else {
-            Err(GeometryError::PredicateUnresolved {
-                needed: hyperlimit::RefinementNeed::RealRefinement,
-                stage: hyperlimit::Escalation::Undecided,
+/// Return an angle modulo a full turn when just one coordinate sign can
+/// establish a half-plane. The conic's finite chart selects the actual lift.
+fn conic_phase_from_half_plane(
+    y: Real,
+    x: Real,
+    unresolved: GeometryError,
+) -> GeometryResult<Real> {
+    match compare_reals(&x, &Real::zero(), crate::STRICT_PREDICATES).value() {
+        Some(side @ (Ordering::Greater | Ordering::Less)) => {
+            let angle = (y / x)?.atan()?;
+            Ok(if side == Ordering::Less {
+                Real::pi() + angle
+            } else {
+                angle
             })
-        };
+        }
+        _ => {
+            let half_pi = match compare_reals(&y, &Real::zero(), crate::STRICT_PREDICATES).value() {
+                Some(Ordering::Greater) => Real::pi() / Real::from(2),
+                Some(Ordering::Less) => -Real::pi() / Real::from(2),
+                _ => return Err(unresolved),
+            }?;
+            Ok(half_pi - (x / y)?.atan()?)
+        }
     }
-    let principal = (y / x)
-        .map_err(GeometryError::Numeric)?
-        .atan()
-        .map_err(GeometryError::Numeric)?;
-    Ok(if x_approx > 0.0 {
-        principal
-    } else if y_approx >= 0.0 {
-        principal + Real::pi()
-    } else {
-        principal - Real::pi()
-    })
 }

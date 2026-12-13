@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP line and conic inverse parameters (2026-12-12)
+
+`Curve3::parameters_of` now preserves small exact displacements in circle
+and ellipse parameters when the quadrant is unresolved. Earlier versions
+could return exactly a quarter turn for a point slightly to one side of the
+axis. Recompute affected inverse results from the original spatial geometry.
+
+For a represented point on a finite line, an unresolved direction coordinate
+can be followed by a certified nonzero coordinate that supplies the parameter.
+A certified mismatch on another axis is enough to exclude the point. If
+incidence still depends on an unresolved comparison, the query reports it.
+
 ## HyperBREP strict callbacks (2026-12-12)
 
 `OperationContext::evaluate` keeps Hypercurve principal queries strict for the

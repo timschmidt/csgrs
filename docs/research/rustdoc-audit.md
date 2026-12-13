@@ -54223,9 +54223,67 @@ and work counters. They establish no timing comparison. Focused Clippy,
 workspace formatting and the 19 audit-tool tests passed. The inventory
 still has 892 Rust files without an exact ledger reference.
 
+## Spatial inverse parameters and finite charts (12 December 2026)
+
+Reviewed `crates/hyperbrep/src/parameter.rs`,
+`crates/hyperbrep/src/geometry/location.rs`,
+`crates/hyperbrep/tests/retained_parameters.rs` and
+`crates/hyperbrep/benches/retained_parameters.rs` in full. In
+`crates/hyperbrep/src/geometry.rs` the review covered the represented
+parameter domain, the spatial inverse dispatch and conic angular lifting.
+In `crates/hyperbrep/src/error.rs` it covered the parameter-domain diagnostic.
+The public inverse documentation and `crates/hyperbrep/docs/SUPPORT_MATRIX.md`
+now describe complete interval components for partly constant native NURBS.
+The public fixture checks interior and endpoints of the constant span as well
+as exterior parameters.
+
+On `7daa9da38` a unit semicircle accepted a point with a positive horizontal
+displacement below binary64 range and returned exactly π/2. The point was
+constructed from the sine and cosine of a strictly positive difference of
+exponentials. Its true angle is strictly less than π/2. The inverse had used
+rounded coordinates to select an axis after an unresolved quadrant predicate.
+The replacement uses a certified coordinate sign to select an exact
+half-plane chart. The phase remains valid modulo a full turn, and the arc's
+existing finite-domain test still governs its lifts. The regression refines
+the difference between returned and axial angles on both sides of all four
+axes, including unequal ellipse radii and a chart crossing the principal
+branch cut.
+
+A second inverse failed on a segment with the same small x displacement
+and unit y displacement. Its midpoint has parameter 1/2. A nonzero y
+coordinate now supplies the line chart when x ordering is unresolved.
+After projection a proved z mismatch excludes an off-line point even if
+the x residual is undecided. When that residual is the only remaining
+incidence question its predicate failure propagates. The parameter-domain
+fixture distinguishes equal and reversed endpoints, unresolved order, and
+a valid selected quintic endpoint whose scalar view is unavailable.
+It consumes the selected trim endpoint in spatial evaluation and checks
+coincidence with the original query point.
+
+On native Linux the seven affected all-feature HyperBREP integration targets
+passed 56 tests. The existing certified atan2 unit test and five downstream
+STEP exchange tests passed. The retained-parameter benchmark completed its
+four workloads with counts of 250, 250, 0 and 500. This run checked the
+queried roots, counts and intervals specified by the harness. It supplies
+no performance comparison.
+
+Private HTML built with warnings denied. Nightly private Rustdoc JSON
+showed attached prose on all 34 authored declarations and four authored
+trait methods across the parameter and inverse modules, and on all six
+declarations in the benchmark. The four derive-generated clone and formatting
+methods had no separately attached prose. The expanded integration harness
+registered all 13 tests and retained documentation on all 20 authored
+functions, including the two function-local Bernstein helpers. Focused
+Clippy, workspace formatting and the 19 audit-tool tests passed. The file
+inventory has 886 Rust paths without an exact locator. The two partial
+source reviews above carry no whole-file coverage claim.
+
 ## Next work
 
 Trace certainty through witnessed DOP construction, expansion and refresh.
+Follow coordinate selection through the varying-control projection used by
+rational Bézier inverse queries and the normal comparisons for retained
+spatial line queries.
 The box and plane report migration above covers the general carrier's report
 validators. Check whether the foreign binding fixtures distinguish a drilled
 cube from an unchanged cube with the same outer bounds and paired edges.

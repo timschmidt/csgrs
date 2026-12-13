@@ -1,3 +1,5 @@
+//! Strict spatial inverse queries, selected parameter transport, and finite-domain membership.
+
 use std::cmp::Ordering;
 
 use hyperbrep::{
@@ -5,16 +7,19 @@ use hyperbrep::{
     WorkBudget, WorkKind,
 };
 
+/// Build an exact fixture ratio with a nonzero denominator.
 fn rational(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Bernstein coefficients of 32t⁵ − 2t − 1 on the unit chart.
 fn quintic_controls() -> Vec<Real> {
     // Bernstein controls of 32t^5 - 2t - 1. Its unique unit-interval root
     // lies strictly between 1/2 and 3/4, and has no stored Real view.
     [-5, -7, -9, -11, -13, 145].map(|n| rational(n, 5)).to_vec()
 }
 
+/// Require a finite list of visits to the query point and retain their exact parameter data.
 fn parameters(curve: &Curve3, query: &Point3) -> Vec<Parameter> {
     let CurveParameterLocation::Parameters(values) = curve.parameters_of(query).unwrap() else {
         panic!("expected a finite nonempty set of exact parameters");
@@ -22,6 +27,7 @@ fn parameters(curve: &Curve3, query: &Point3) -> Vec<Parameter> {
     values
 }
 
+/// Independently certify both strict bounds on one selected parameter.
 fn assert_between(parameter: &Parameter, lower: Real, upper: Real) {
     assert_eq!(
         parameter.compare(&Parameter::from_real(lower)).unwrap(),
@@ -33,6 +39,7 @@ fn assert_between(parameter: &Parameter, lower: Real, upper: Real) {
     );
 }
 
+/// Recover the selected quintic root along each coordinate and locate it on reversed traversal.
 #[test]
 fn spatial_queries_retain_selected_roots_in_each_projection() {
     for axis in 0..3 {
@@ -63,6 +70,7 @@ fn spatial_queries_retain_selected_roots_in_each_projection() {
     }
 }
 
+/// Check the third coordinate at the same projected root for constant and varying positive weights.
 #[test]
 fn selected_root_incidence_replays_the_remaining_spatial_coordinate() {
     for weights in [vec![Real::one(); 6], (1..=6).map(Real::from).collect()] {
@@ -93,6 +101,7 @@ fn selected_root_incidence_replays_the_remaining_spatial_coordinate() {
     }
 }
 
+/// Distinguish both positive roots of the quartic even though they map to the same point.
 #[test]
 fn repeated_spatial_visits_retain_distinct_algebraic_parameters() {
     // (t² - 1/8)(t² - 1/2) has two distinct positive unit-interval roots.
@@ -115,6 +124,7 @@ fn repeated_spatial_visits_retain_distinct_algebraic_parameters() {
     assert_eq!(values[0].compare(&values[1]).unwrap(), Ordering::Less);
 }
 
+/// Locate both knot-span roots in authored coordinates and count a shared seam once.
 #[test]
 fn nurbs_queries_preserve_nonunit_charts_and_deduplicate_seams() {
     let scalar_controls = quintic_controls();
@@ -147,6 +157,7 @@ fn nurbs_queries_preserve_nonunit_charts_and_deduplicate_seams() {
     assert_eq!(seam[0].try_real(), Some(&Real::from(5)));
 }
 
+/// Check interior, endpoints and exterior of a constant NURBS preimage component.
 #[test]
 fn partly_constant_nurbs_preimages_retain_the_complete_interval() {
     let curve = Curve3::nurbs(
@@ -170,6 +181,7 @@ fn partly_constant_nurbs_preimages_retain_the_complete_interval() {
     }
 }
 
+/// Reject zero-budget isolation, then recover the selected quintic root on the same curve.
 #[test]
 fn retained_inverse_queries_retry_after_a_denied_refinement() {
     let curve = Curve3::rational_bezier(
@@ -194,11 +206,10 @@ fn retained_inverse_queries_retry_after_a_denied_refinement() {
     assert!(retry.usage.refinements > 0);
 }
 
+/// Keep an undecided strict ordering inside an ambient provisional operation.
 #[test]
 fn parameter_comparison_rejects_ambient_approximate_equality() {
-    let tiny: Real = "1e-2000".parse().unwrap();
-    let difference =
-        (Real::pi() + Real::from(2) * &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+    let difference = tiny_positive_difference();
     let first = Parameter::from_real(Real::one());
     let second = Parameter::from_real(Real::one() + difference);
     assert!(matches!(
@@ -212,6 +223,7 @@ fn parameter_comparison_rejects_ambient_approximate_equality() {
     ));
 }
 
+/// Check the typed scalar-view blocker and source topology counts after a proposed face cut.
 #[test]
 fn topology_transfer_reports_unmaterialized_cuts_without_changing_the_source() {
     use hyperbrep::{TopologyEditError, Vector3, builder};
@@ -249,6 +261,7 @@ fn topology_transfer_reports_unmaterialized_cuts_without_changing_the_source() {
     assert_eq!(sheet.model().counts(), source_counts);
 }
 
+/// Locate a joint selected point under line reversal and an affine map, and exclude off-line visits.
 #[test]
 fn selected_spatial_line_inverses_keep_joint_fields_and_all_coordinates() {
     let controls = quintic_controls()
@@ -347,14 +360,17 @@ fn selected_spatial_line_inverses_keep_joint_fields_and_all_coordinates() {
     );
 }
 
+/// Transport a selected nonlinear preimage through reversal and the authored NURBS knot chart.
 #[test]
 fn native_spline_inverses_consume_joint_selected_spatial_queries() {
+    /// Small binomial coefficient for the fixture degrees up to six, zero for k > n.
     fn choose(n: usize, k: usize) -> i32 {
         if k > n {
             return 0;
         }
         (0..k).fold(1, |v, i| v * (n - i) as i32 / (i + 1) as i32)
     }
+    /// Express three monomials as Bernstein controls and shift the z coordinate exactly.
     fn monomials(degree: usize, powers: [usize; 3], shift: Real) -> Curve3 {
         let controls = (0..=degree)
             .map(|i| {
@@ -441,6 +457,154 @@ fn native_spline_inverses_consume_joint_selected_spatial_queries() {
             .point_at(&knots[0])
             .unwrap()
             .coincides_with(&query)
+            .unwrap()
+    );
+}
+
+/// A strictly positive exponential difference below binary64 resolution.
+fn tiny_positive_difference() -> Real {
+    let tiny: Real = "1e-2000".parse().unwrap();
+    (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap()
+}
+
+/// A nearly vertical segment still has an exact parameter chart on its y coordinate.
+#[test]
+fn line_inverse_uses_a_certified_coordinate_after_an_unresolved_one() {
+    let dx = tiny_positive_difference();
+    let curve = Curve3::line(
+        Point3::origin(),
+        Point3::new(dx.clone(), 1.into(), 0.into()),
+    )
+    .unwrap();
+    let t = rational(1, 2);
+    let midpoint = Point3::new(&dx * &t, t.clone(), 0.into());
+    let found = parameters(&curve, &midpoint);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].try_real(), Some(&t));
+    let off = Point3::new(0.into(), t.clone(), 1.into());
+    assert!(matches!(
+        curve.parameters_of(off).unwrap(),
+        CurveParameterLocation::None
+    ));
+    let undecided = Point3::new(0.into(), t, 0.into());
+    assert!(matches!(
+        curve.parameters_of(undecided),
+        Err(GeometryError::PredicateUnresolved { .. })
+    ));
+}
+
+/// An exact conic phase on either side of an axis remains distinct from that
+/// axis after inverse location, including across the negative-x branch cut.
+#[test]
+fn conic_inverse_keeps_displacements_that_round_to_zero() {
+    use hyperbrep::Vector3;
+    use hyperreal::RealSign;
+
+    let half_pi = (Real::pi() / Real::from(2)).unwrap();
+    for quarter_turns in 0..4 {
+        let axis_phase = Real::from(quarter_turns) * &half_pi;
+        for side in [-1, 1] {
+            let delta = tiny_positive_difference() * Real::from(side);
+            let (sin, cos) = (delta.clone().sin(), delta.cos());
+            let (x, y) = match quarter_turns {
+                0 => (cos, sin),
+                1 => (-sin, cos),
+                2 => (-cos, -sin),
+                _ => (sin, -cos),
+            };
+            // Keep the original unit-circle witness and also exercise normalization
+            // of unequal ellipse radii. The query is exactly on the chosen conic.
+            let (curve, point) = if quarter_turns == 1 {
+                (
+                    Curve3::circle_arc(
+                        Point3::origin(),
+                        Vector3::x(),
+                        Vector3::y(),
+                        Real::one(),
+                        &axis_phase - &half_pi,
+                        &axis_phase + &half_pi,
+                    )
+                    .unwrap(),
+                    Point3::new(x, y, 0.into()),
+                )
+            } else {
+                (
+                    Curve3::ellipse_arc(
+                        Point3::origin(),
+                        Vector3::x(),
+                        Vector3::y(),
+                        2.into(),
+                        3.into(),
+                        &axis_phase - &half_pi,
+                        &axis_phase + &half_pi,
+                    )
+                    .unwrap(),
+                    Point3::new(Real::from(2) * x, Real::from(3) * y, 0.into()),
+                )
+            };
+            let found = parameters(&curve, &point);
+            assert_eq!(found.len(), 1);
+            let difference = found[0].try_real().unwrap() - &axis_phase;
+            let expected = if side < 0 {
+                RealSign::Negative
+            } else {
+                RealSign::Positive
+            };
+            assert_eq!(
+                difference.refine_sign_until(-8192),
+                Some(expected),
+                "axis {quarter_turns}, side {side}"
+            );
+        }
+    }
+}
+
+/// Both domain constructors require positive width. Only a retained range
+/// can use a quintic endpoint without a scalar view.
+#[test]
+fn trim_admission_distinguishes_invalid_undecided_and_selected_bounds() {
+    use hyperbrep::{ParameterDomain, ParameterRange};
+    for end in [Real::zero(), -Real::one()] {
+        assert_eq!(
+            ParameterDomain::new(Real::zero(), end.clone()).unwrap_err(),
+            GeometryError::InvalidParameterDomain
+        );
+        assert_eq!(
+            ParameterRange::new(Real::zero().into(), end.into()).unwrap_err(),
+            GeometryError::InvalidParameterDomain
+        );
+    }
+    let tiny = tiny_positive_difference();
+    let domain_error = ParameterDomain::new(Real::zero(), tiny.clone()).unwrap_err();
+    assert!(matches!(
+        domain_error,
+        GeometryError::PredicateUnresolved { .. }
+    ));
+    assert_eq!(
+        ParameterRange::new(Real::zero().into(), tiny.into()).unwrap_err(),
+        domain_error
+    );
+
+    let controls = quintic_controls()
+        .into_iter()
+        .map(|x| Point3::new(x, 0.into(), 0.into()))
+        .collect();
+    let curve = Curve3::rational_bezier(controls, vec![Real::one(); 6]).unwrap();
+    let root = parameters(&curve, &Point3::origin()).remove(0);
+    let range = ParameterRange::new(root.clone(), Real::one().into()).unwrap();
+    assert!(range.contains(&root).unwrap());
+    assert!(range.contains(&rational(3, 4).into()).unwrap());
+    assert!(!range.contains(&rational(1, 2).into()).unwrap());
+    assert_eq!(
+        range.represented_domain().unwrap_err(),
+        GeometryError::UnrepresentableParameter
+    );
+    assert_eq!(range.represented_end().unwrap(), &Real::one());
+    assert!(
+        curve
+            .point_at(range.start())
+            .unwrap()
+            .coincides_with(&Point3::origin().into())
             .unwrap()
     );
 }

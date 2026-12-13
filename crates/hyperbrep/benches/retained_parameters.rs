@@ -1,11 +1,15 @@
+//! Time finite spatial inverse queries, including checks of multiplicity, scalar-view availability and chart bounds.
+
 use std::cmp::Ordering;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use hyperbrep::{Curve3, CurveParameterLocation, Parameter, Point3, Real};
 
+/// Number of repeated queries on each constructed carrier.
 const ITERATIONS: usize = 250;
 
+/// Time the callback together with its assertions and accumulate the number of accepted preimages.
 fn measure(mut operation: impl FnMut() -> usize) -> (Duration, usize) {
     let mut checksum = 0;
     let start = Instant::now();
@@ -15,12 +19,14 @@ fn measure(mut operation: impl FnMut() -> usize) -> (Duration, usize) {
     (start.elapsed(), checksum)
 }
 
+/// Return the unit-interval Bernstein controls of 32t⁵ − 2t − 1.
 fn controls() -> Vec<Real> {
     [-5, -7, -9, -11, -13, 145]
         .map(|n| (Real::from(n) / Real::from(5)).unwrap())
         .to_vec()
 }
 
+/// Require one selected parameter strictly within each supplied interval, in result order.
 fn check_roots(curve: &Curve3, ranges: &[(Parameter, Parameter)]) -> usize {
     let CurveParameterLocation::Parameters(parameters) =
         black_box(curve).parameters_of(Point3::origin()).unwrap()
@@ -36,6 +42,7 @@ fn check_roots(curve: &Curve3, ranges: &[(Parameter, Parameter)]) -> usize {
     parameters.len()
 }
 
+/// Query the common quintic root, exclude a displaced spatial lift, and exercise two nonunit knot spans.
 fn main() {
     let unit = [(Real::zero().into(), Real::one().into())];
     let unweighted = Curve3::rational_bezier(
