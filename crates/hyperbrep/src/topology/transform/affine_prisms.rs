@@ -2,11 +2,12 @@
 use super::*;
 
 impl ArenaModel {
-    /// Native cylinders require similarity metrics; their full finite face
-    /// images also have an exact extrusion representation. A retained prism
-    /// proof permits arbitrary invertible affine transport of that material.
-    /// Keep its original angular chart and derive the finite domain from all
-    /// actual pcurve bounds, including distant authored periodic lifts.
+    /// Express trimmed cylinder walls as extrusions before retrying an affine
+    /// transform. Every solid using a cylindrical face needs a prism proof.
+    /// The new circular profile spans the angular bounds of all uses of the
+    /// surface, including distant periodic lifts. A cylinder without boundary
+    /// uses has no such interval and returns an unsupported-transform error.
+    /// Transport of the resulting profile and other carriers must still succeed.
     pub(super) fn cylinder_prisms_as_extrusions(&self) -> Result<Self, GeometryError> {
         let mut model = self.clone();
         let data = Arc::make_mut(&mut model.data);

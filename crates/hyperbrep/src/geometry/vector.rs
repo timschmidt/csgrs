@@ -15,45 +15,84 @@ mod algebra;
 /// need not be a unit vector or have the magnitude of a parameter derivative.
 #[derive(Clone, Debug)]
 pub struct GeometricVector3 {
+    /// Coordinate storage or the retained definition used to decide spatial queries.
     data: VectorData3,
 }
 
+/// Exact vector definitions consumed by spatial comparisons and linear transforms.
 #[derive(Clone, Debug)]
 enum VectorData3 {
-    Represented(Vector3),
-    Planar(Box<PlanarVector3>),
-    NativeDerivative(Box<NativeDerivative3>),
-    Joint(Box<JointVector3>),
-    RootScaled(Box<RootScaledVector3>),
+    /// Three directly accessible exact scalars.
+    Represented(
+        /// Cartesian components in the spatial frame.
+        Vector3,
+    ),
+    /// Planar vector lifted through two spatial basis directions.
+    Planar(
+        /// Common planar selection and its linear embedding.
+        Box<PlanarVector3>,
+    ),
+    /// A derivative retained in the native rational curve's parameter chart.
+    NativeDerivative(
+        /// Curve, differential order and optional affine transport.
+        Box<NativeDerivative3>,
+    ),
+    /// Coordinate queries sharing exact point-form evidence.
+    Joint(
+        /// Three spatial coordinates evaluated as rational forms of the selected source.
+        Box<JointVector3>,
+    ),
+    /// Vector divided by a positive square root.
+    RootScaled(
+        /// Exact numerator and the guarded squared divisor.
+        Box<RootScaledVector3>,
+    ),
 }
 
+/// Cartesian components expressed in the scalar fields of the retained point forms.
 #[derive(Clone, Debug)]
 struct JointVector3 {
+    /// Three rational forms in x, y, z order, including their denominator guards.
     coordinates: [CurvePointRationalForm2; 3],
 }
 
-/// The form is strictly positive by construction, not an approximate hint.
+/// A rational form proved strictly positive at its selected source.
 #[derive(Clone, Debug)]
-struct PositiveForm(CurvePointRationalForm2);
+struct PositiveForm(
+    /// Squared divisor whose positive root supplies the scale.
+    CurvePointRationalForm2,
+);
 
+/// Exact vector quotient used for normalization and products of normalized vectors.
 #[derive(Clone, Debug)]
 struct RootScaledVector3 {
+    /// Numerator in the original vector's selected field.
     source: GeometricVector3,
+    /// Positive radicand shared by all three coordinate denominators.
     divisor_squared: PositiveForm,
 }
 
+/// The spatial vector dx·u + dy·v with a common selected planar velocity.
 #[derive(Clone, Debug)]
 struct PlanarVector3 {
+    /// Joint planar differential or an oriented direction with retained speed evidence.
     value: CurveVector2,
+    /// Spatial image of the first planar basis vector.
     u: Vector3,
+    /// Spatial image of the second planar basis vector.
     v: Vector3,
 }
 
+/// Unevaluated spatial derivative with two certified native projections at one parameter.
 #[derive(Clone, Debug)]
 struct NativeDerivative3 {
+    /// Rational curve supplying the original controls and projection charts.
     curve: Curve3,
+    /// Exact parameter shared by every coordinate projection.
     parameter: Parameter,
+    /// Positive order requested by the spatial derivative query.
     order: usize,
+    /// Composed affine image, of which only the linear part acts on the derivative.
     transform: Option<Matrix4>,
 }
 
@@ -73,14 +112,15 @@ impl GeometricVector3 {
         }
     }
 
+    /// Borrow Cartesian scalars for a consumer that requires them, or report unsupported selected evaluation.
     pub(crate) fn require_coordinates(&self) -> GeometryResult<&Vector3> {
         self.try_coordinates()
             .ok_or(GeometryError::UnsupportedSelectedEvaluation)
     }
 
     /// Compares `direction dot self` with an authored exact value.
-    /// All coordinates of a native derivative use one projection of its
-    /// original controls at the same selected parameter. A retained planar
+    /// A native derivative projects its original controls onto the query direction
+    /// and differentiates at the retained parameter. A retained planar
     /// differential instead pulls this linear form back into its joint image.
     /// Radical parallel derivatives currently support only a zero RHS.
     pub fn compare_linear_form(&self, direction: &Vector3, rhs: &Real) -> GeometryResult<Ordering> {
@@ -191,6 +231,7 @@ impl GeometricVector3 {
         })
     }
 
+    /// Lift represented components immediately and retain the common planar source for selected components.
     pub(super) fn from_planar(value: CurveVector2, u: Vector3, v: Vector3) -> Self {
         if let Some((x, y)) = value.represented_coordinates() {
             return Self::from_coordinates(u * x + v * y);
@@ -200,12 +241,15 @@ impl GeometricVector3 {
         }
     }
 
+    /// Keep all three rational forms, preserving their dependencies for joint arithmetic.
     pub(super) fn from_forms(coordinates: [CurvePointRationalForm2; 3]) -> Self {
         Self {
             data: VectorData3::Joint(Box::new(JointVector3 { coordinates })),
         }
     }
 
+    /// For a positive order, check derivative table size and evaluate both native projections
+    /// at the same parameter before returning a reusable spatial derivative recipe.
     pub(super) fn native_derivative(
         curve: &Curve3,
         parameter: &Parameter,

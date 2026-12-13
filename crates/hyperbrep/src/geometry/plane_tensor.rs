@@ -274,16 +274,120 @@ pub(super) fn intersect_nurbs_span(
     let set = implicit_tensor::decompose_rectangle(&equation, &domain)?;
     let mut curves = Vec::with_capacity(set.curves().len());
     for uv in set.curves() {
-        let projected = uv.rational_image(&map)?;
-        let curve = lift_projected_section(plane, &projected)?;
-        let mut section =
-            SurfaceIntersectionCurve::from_certified_exact_pcurves(curve, projected, uv.clone())?;
-        section.polynomial_contact_exponent = uv
-            .polynomial_branch()
-            .map(|branch| branch.defining_exponent());
-        curves.push(section);
+        curves.push(projected_polynomial_section(plane, &map, uv)?);
     }
     assemble_sections(plane, &map, set.isolated_points(), curves)
+}
+
+/// Retain the same selected graph coordinate in both pcurves and its spatial image.
+/// The caller certifies injectivity of the projected branch.
+fn projected_polynomial_section(
+    plane: &PlaneSurface,
+    map: &RationalMap2,
+    uv: &Curve2,
+) -> GeometryResult<SurfaceIntersectionCurve> {
+    let projected = uv.rational_image(map)?;
+    let curve = lift_projected_section(plane, &projected)?;
+    let mut section =
+        SurfaceIntersectionCurve::from_certified_exact_pcurves(curve, projected, uv.clone())?;
+    section.polynomial_contact_exponent = uv
+        .polynomial_branch()
+        .map(|branch| branch.defining_exponent());
+    Ok(section)
+}
+
+/// Locate one positive-width knot cell containing the entire ordered interval.
+/// The left endpoint selects its right-hand span. Clamped splines in this kernel
+/// are continuous across interior knots, so the upper endpoint may lie on a seam.
+fn covering_span(
+    surface: &NurbsSurface,
+    axis: TensorAxis,
+    bounds: &[Real; 2],
+) -> GeometryResult<Option<usize>> {
+    let (knots, spans) = surface.knot_spans(axis);
+    let span = match find_raw_span(&bounds[0], spans.start, spans.end, knots) {
+        Ok(span) => span,
+        Err(GeometryError::InvalidParameterDomain) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let upper = decided_order(compare_reals(
+        &bounds[1],
+        &knots[span + 1],
+        crate::STRICT_PREDICATES,
+    ))?;
+    Ok((upper != Ordering::Greater).then_some(span))
+}
+
+/// Recover a nonmaterialized contact of the translated profile. The exact plane
+/// contains the nonzero ruling direction, so each profile root gives an injective
+/// straight branch across the complete ruling interval. The selected parameter
+/// enclosure locates the native cell, and its pullback keeps the factor order.
+pub(super) fn selected_nurbs_ruling(
+    plane: &PlaneSurface,
+    surface: &NurbsSurface,
+    axis: TensorAxis,
+    contact: &Parameter,
+) -> GeometryResult<Option<SurfaceIntersectionCurve>> {
+    let parameter = contact.curve_parameter();
+    let Some((lo, hi)) = parameter.scalar_bounds() else {
+        return Ok(None);
+    };
+    if decided_order(compare_reals(lo, hi, crate::STRICT_PREDICATES))? != Ordering::Less {
+        return Ok(None);
+    }
+    let bounds = [lo.clone(), hi.clone()];
+    let Some(span) = covering_span(surface, axis, &bounds)? else {
+        return Ok(None);
+    };
+    let (_, ruling_axis) = axis.exchange_if_v(TensorAxis::U, TensorAxis::V);
+    let (other, ruling_spans) = surface.knot_spans(ruling_axis);
+    // The translation recognizer certifies one noncollapsed linear span across the profile.
+    let across = [
+        other[ruling_spans.start].clone(),
+        other[ruling_spans.end].clone(),
+    ];
+    let (u_span, v_span) = axis.exchange_if_v(span, ruling_spans.start);
+    let (first, second) = axis.exchange_if_v(bounds, across);
+    let domain = BivariateCurveDomain { first, second };
+    let (equation, map) = plane_pullback(
+        plane,
+        surface_point::nurbs_span_coefficients(surface, u_span, v_span)?,
+    )?;
+    let set = implicit_tensor::decompose_rectangle(&equation, &domain)?;
+    // The enclosure contains the input root. If it contains another branch
+    // too, establish identity against the selected profile coordinate.
+    let uv = match set.curves() {
+        [only] if set.isolated_points().is_empty() => only,
+        alternatives => {
+            let (x, y) = axis.exchange_if_v(1, 0);
+            let mut selected = None;
+            for uv in alternatives {
+                let position = uv
+                    .start()
+                    .affine_form(x.into(), y.into(), Real::zero())
+                    .parameter()?;
+                if position.compare(&parameter)? == Ordering::Equal {
+                    if selected.is_some() {
+                        return Ok(None);
+                    }
+                    selected = Some(uv);
+                }
+            }
+            let Some(uv) = selected else { return Ok(None) };
+            uv
+        }
+    };
+    let mut section = projected_polynomial_section(plane, &map, uv)?;
+    let (knots, spans) = surface.knot_spans(axis);
+    for index in [span, span + 1] {
+        if index > spans.start
+            && index < spans.end
+            && contact.compare(&knots[index].clone().into())? == Ordering::Equal
+        {
+            section.polynomial_contact_exponent = None;
+        }
+    }
+    Ok(Some(section))
 }
 
 /// Return the homogeneous plane-incidence polynomial and the tensor-to-plane
@@ -441,6 +545,24 @@ impl Surface {
                     surface.v_degree,
                 )?,
             )?,
+            SurfaceGeometry::Nurbs(surface) => {
+                let domain = branch.topology().domain();
+                let (u, v) = if branch.image_transform().is_some() {
+                    (&domain.second, &domain.first)
+                } else {
+                    (&domain.first, &domain.second)
+                };
+                let Some(u_span) = covering_span(surface, TensorAxis::U, u)? else {
+                    return Ok(false);
+                };
+                let Some(v_span) = covering_span(surface, TensorAxis::V, v)? else {
+                    return Ok(false);
+                };
+                plane_pullback(
+                    &plane,
+                    surface_point::nurbs_span_coefficients(surface, u_span, v_span)?,
+                )?
+            }
             _ => return Ok(false),
         };
         if !branch.certifies_polynomial_identity(&equation) {
@@ -715,6 +837,101 @@ mod chart_domain_tests {
                 );
             }
         }
+    }
+
+    /// Matching endpoints in the cutting plane cannot extend a flat cell's
+    /// polynomial identity across a second cell with a bowed interior.
+    #[test]
+    fn polynomial_section_cannot_extrapolate_across_a_nurbs_knot() {
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let quarter = &half * &half;
+        let rows = [0, 1]
+            .map(|v| {
+                [
+                    Real::zero(),
+                    quarter.clone(),
+                    half.clone(),
+                    &half + &quarter,
+                    Real::one(),
+                ]
+                .into_iter()
+                .zip([0, 0, 0, 1, 0])
+                .map(|(x, z)| Point3::new(x, v.into(), z.into()))
+                .collect()
+            })
+            .to_vec();
+        let patch = Surface::nurbs(
+            2,
+            1,
+            rows,
+            vec![vec![Real::one(); 5]; 2],
+            vec![
+                0.into(),
+                0.into(),
+                0.into(),
+                half.clone(),
+                half.clone(),
+                1.into(),
+                1.into(),
+                1.into(),
+            ],
+            vec![0.into(), 0.into(), 1.into(), 1.into()],
+        )
+        .unwrap();
+        let equation = BivariatePolynomial::new(vec![vec![-&half, Real::one()]]);
+        let domain = BivariateCurveDomain {
+            first: [0.into(), 1.into()],
+            second: [0.into(), 1.into()],
+        };
+        let set = implicit_tensor::decompose_rectangle(&equation, &domain).unwrap();
+        let [uv] = set.curves() else {
+            panic!("one horizontal graph")
+        };
+        let plane = PlaneSurface {
+            origin: Point3::origin(),
+            u: Vector3::x(),
+            v: Vector3::y(),
+        };
+        // Build the forged image with the first cell's map. Its plane
+        // equation really does vanish there, including on the extrapolation.
+        let SurfaceGeometry::Nurbs(spline) = &patch.data.geometry else {
+            unreachable!()
+        };
+        let (flat, map) = plane_pullback(
+            &plane,
+            surface_point::nurbs_span_coefficients(spline, 2, 1).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            uv.polynomial_branch()
+                .unwrap()
+                .certifies_polynomial_identity(&flat)
+        );
+        let actual = lift_projected_section(&plane, &uv.rational_image(&map).unwrap()).unwrap();
+        for t in [Real::zero(), Real::one()] {
+            let point = uv.point_at(&t.clone().into()).unwrap();
+            assert!(
+                patch
+                    .point_at(&point)
+                    .unwrap()
+                    .coincides_with(&actual.point_at(&t.into()).unwrap())
+                    .unwrap()
+            );
+        }
+        let interior = uv.point_at(&(&half + &quarter).into()).unwrap();
+        assert_eq!(
+            patch
+                .point_at(&interior)
+                .unwrap()
+                .compare_linear_form(&Vector3::z(), &half)
+                .unwrap(),
+            Ordering::Equal
+        );
+        assert!(
+            !patch
+                .certifies_polynomial_section_image(&actual, uv, &Real::one(), &Real::zero())
+                .unwrap()
+        );
     }
 
     /// Translation moves the interior beyond the patch while both ends stay admissible.

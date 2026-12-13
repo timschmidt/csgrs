@@ -4,25 +4,33 @@ use super::*;
 use hypercurve::{CurvePoint2, CurvePointRationalForm2 as Form};
 use hypersolve::BivariatePolynomial;
 
+/// Rational numerators and an optional common positive square-root denominator.
 struct Parts {
+    /// Three Cartesian numerator forms, in x, y, z order.
     coordinates: [Form; 3],
+    /// Absent for unscaled forms, otherwise the square of their common positive divisor.
     divisor_squared: Option<PositiveForm>,
 }
 
+/// Unit polynomial denominator for constant and affine coordinate queries.
 fn one() -> BivariatePolynomial {
     BivariatePolynomial::new(vec![vec![Real::one()]])
 }
+/// Project the first planar coordinate with numerator x.
 fn x() -> BivariatePolynomial {
     BivariatePolynomial::new(vec![vec![], vec![Real::one()]])
 }
+/// Project the second planar coordinate with numerator y.
 fn y() -> BivariatePolynomial {
     BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]])
 }
 
+/// Build x, y and z in order, propagating the first failed coordinate query.
 fn forms3(mut f: impl FnMut(usize) -> GeometryResult<Form>) -> GeometryResult<[Form; 3]> {
     Ok([f(0)?, f(1)?, f(2)?])
 }
 
+/// Form the dot product of three rational coordinate forms with a represented spatial direction.
 fn linear(coordinates: &[Form; 3], direction: &Vector3) -> GeometryResult<Form> {
     Ok(coordinates[0]
         .scaled(&direction[0])?
@@ -30,6 +38,7 @@ fn linear(coordinates: &[Form; 3], direction: &Vector3) -> GeometryResult<Form> 
         .add(&coordinates[2].scaled(&direction[2])?)?)
 }
 
+/// Multiply and sum coordinate pairs, propagating unavailable common fields and denominator failures.
 fn dot(first: &[Form; 3], second: &[Form; 3]) -> GeometryResult<Form> {
     Ok(first[0]
         .multiply(&second[0])?
@@ -37,6 +46,7 @@ fn dot(first: &[Form; 3], second: &[Form; 3]) -> GeometryResult<Form> {
         .add(&first[2].multiply(&second[2])?)?)
 }
 
+/// Apply the three rows of the affine map’s linear part to the original coordinate forms.
 pub(super) fn transform_forms(coordinates: &[Form; 3], map: &Matrix4) -> GeometryResult<[Form; 3]> {
     let columns = [
         map.transform_direction3(&Vector3::x()),
@@ -56,6 +66,7 @@ pub(super) fn transform_forms(coordinates: &[Form; 3], map: &Matrix4) -> Geometr
 }
 
 impl PositiveForm {
+    /// Certify a strictly positive radicand. Zero denotes a degenerate vector and a negative value is out of range.
     fn require(form: Form) -> GeometryResult<Self> {
         match form.compare_to_real(&Real::zero())? {
             Ordering::Greater => Ok(Self(form)),
@@ -63,6 +74,7 @@ impl PositiveForm {
             Ordering::Less => Err(GeometryError::Numeric(hyperreal::Problem::OutOfRange)),
         }
     }
+    /// Multiply guarded radicands. Strict positivity follows from both operand proofs.
     fn product(&self, other: &Self) -> GeometryResult<Self> {
         // Positive * positive is positive. Both original proofs and guards are
         // retained by the form arithmetic; no fresh approximate sign is used.
@@ -70,6 +82,7 @@ impl PositiveForm {
     }
 }
 
+/// Combine square-root denominators, using one for each absent divisor.
 fn product_divisors(
     first: Option<PositiveForm>,
     second: Option<PositiveForm>,
@@ -103,6 +116,7 @@ fn compare_quotient(a: &Form, q: Option<&PositiveForm>, c: &Real) -> GeometryRes
     })
 }
 
+/// Compare signed root-scaled coordinates. Only square after deciding both signs and reverse the squared order for two negative values.
 fn compare_coordinates(
     a: &Form,
     qa: Option<&PositiveForm>,
@@ -140,6 +154,7 @@ fn compare_coordinates(
 }
 
 impl GeometricVector3 {
+    /// Express all components as rational forms with a common positive root divisor. A selected parallel without a rational speed image can decline.
     fn parts(&self) -> GeometryResult<Parts> {
         let coordinates = match &self.data {
             VectorData3::Represented(vector) => {
@@ -191,6 +206,7 @@ impl GeometricVector3 {
         })
     }
 
+    /// Store the three joint forms and wrap them in their root divisor when present.
     fn from_parts(parts: Parts) -> Self {
         let source = Self::from_forms(parts.coordinates);
         match parts.divisor_squared {
@@ -204,6 +220,7 @@ impl GeometricVector3 {
         }
     }
 
+    /// Compare a linear combination of the joint numerators after accounting for the positive divisor.
     pub(super) fn linear_query(&self, direction: &Vector3, rhs: &Real) -> GeometryResult<Ordering> {
         let parts = self.parts()?;
         compare_quotient(
@@ -216,7 +233,7 @@ impl GeometricVector3 {
     /// Compares the exact dot product with an authored value. Correlated
     /// fields and positive root divisors survive the comparison. Unavailable
     /// joins of different selected fields return a typed blocker.
-    /// A zero right-hand side needs only oriented directions, so it also
+    /// A structurally zero right-hand side needs only oriented directions, so it also
     /// admits selected parallel vectors whose radical speeds are unavailable.
     pub fn compare_dot(&self, other: &Self, rhs: &Real) -> GeometryResult<Ordering> {
         crate::context::strict(|| {
@@ -238,7 +255,9 @@ impl GeometricVector3 {
         })
     }
 
-    /// Compares the squared length without constructing independent roots.
+    /// Compare the sum of the squared coordinates with an exact scalar, dividing
+    /// by the squared root divisor when present. A selected parallel with only
+    /// a usable direction can report an analytic-parallel evaluation blocker.
     pub fn compare_squared_length(&self, rhs: &Real) -> GeometryResult<Ordering> {
         crate::context::strict(|| {
             if let Some(v) = self.try_coordinates() {
@@ -344,6 +363,7 @@ impl GeometricVector3 {
         })
     }
 
+    /// Retain an oriented, positively proportional vector. Strip positive root divisors and resolve the signed direction of a selected parallel.
     pub(in crate::geometry) fn normal_direction(&self) -> GeometryResult<Self> {
         match &self.data {
             VectorData3::RootScaled(image) => image.source.normal_direction(),
@@ -356,6 +376,7 @@ impl GeometricVector3 {
         }
     }
 
+    /// Form du·Ru + dv·Rv in the incident UV field. Root-scaled partials and unavailable joint coordinates report typed failures.
     pub(in crate::geometry) fn chain_rule(
         u: &Self,
         v: &Self,
@@ -377,6 +398,7 @@ impl GeometricVector3 {
     }
 }
 
+/// Lift the two coordinates of one selected planar point through the spatial basis in each Cartesian direction.
 fn planar_forms(point: &CurvePoint2, u: &Vector3, v: &Vector3) -> GeometryResult<[Form; 3]> {
     forms3(|i| {
         Ok(point.rational_form(

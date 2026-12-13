@@ -58053,13 +58053,66 @@ verified run supplied four distinct native archives through the preopened
 directory and checked each receiver. The ledger now references 2,712 of
 3,205 tracked Rust paths, including partial and historical records.
 
+## Selected rulings in piecewise NURBS charts (13 December 2026)
+
+On `e3eadc4c6`, inserting u = 7/2 into the degree-six double-ruling fixture
+gave `UnrepresentablePoint`. For P17/P19, the HyperBREP plane-section path in
+`crates/hyperbrep/src/geometry.rs` and `crates/hyperbrep/src/geometry/plane_tensor.rs`
+now recovers the native homogeneous polynomial on the cell containing the
+isolated profile root. A nonzero translation parallel to the cutting plane
+gives a straight ruling there. The section retains the source knot parameters
+on both operands. Replay checks the graph rectangle against the actual cell
+before consuming its polynomial identity.
+
+The permanent regressions in `crates/hyperbrep/tests/plane_tensor_sections.rs`
+and `crates/hyperbrep/tests/support/plane_tensor_sections.rs` cover the
+original knot insertion and a genuinely piecewise degree-seven profile.
+In the first case the producer verifies (u−2)³ = 27/5. A fresh receiver
+exchanges the decoded operands, reconstructs the double root and checks the
+saved pcurve and the spatial ordinate 2/3 at v = 1. In the second, the simple and double roots have distinct
+defining cubics in world coordinates. Both axis orders give three rulings,
+including the shared knot exactly once with no single contact exponent.
+The tests exercise zero-work refusal, retry, whole-image validation and
+affine transport. A forged image agrees at both ends of a second, bowed cell
+but misses its midpoint height by 1/2. Removing only the upper cell-bound
+check in a scratch copy made the rejection assertion fail.
+
+| Whole files reviewed | Observations |
+| --- | --- |
+| `crates/hyperbrep/src/geometry/vector.rs` and `crates/hyperbrep/src/geometry/vector/algebra.rs` | Traced selected planar and surface derivatives, joint parameter images, linear transforms, root scaling and native metric comparisons. The sign checks before squaring preserve the direction of the comparison. |
+| `crates/hyperbrep/src/geometry/transform.rs` | Reviewed lazy similarity proofs and cached errors, signed lengths, transported frame axes, the in-plane arc isometry fallback, axial pcurve scaling and surface chart reversal pivots against their consumers. |
+| `crates/hyperbrep/tests/surface_differentials.rs` and `crates/hyperbrep/tests/support/surface_differentials.rs` | Reviewed the harness, cusp and seam failures, chain rule, orientation, normal and archive cases. The nonzero selected-parallel speed comparison now requires the typed unsupported analytic-parallel evaluation. |
+| `crates/hyperbrep/src/topology/transform/affine_prisms.rs` and `crates/hyperbrep/src/topology/transform/tests.rs` | Traced cylinder-to-extrusion replacement, the solid prism proof, the angular bounds of all edge uses and the subsequent affine retry. The circular profile still needs a supported frame transform. The shared-pcurve test checks both edge-use IDs and both pairs of chart endpoints at positive and reflected double scale. |
+| `crates/hyperbrep/tests/support/tensor_fixture.rs` | Reviewed the common exact power-to-Bernstein conversion, tensor control and weight construction and small geometry/section fixtures shared by the three differential and section harnesses, including `crates/hyperbrep/tests/support/section_differentials.rs`. |
+
+The three standalone private fixture inventories reported 40/40, 27/27 and
+30/30 named items with documentation. Their expanded harnesses register
+18, six and seven tests respectively. For the plane-tensor and two vector
+modules, 90 of 104 named emitted items have attached prose. The other 14
+are the derived clone and debug methods of seven types. The inventory
+also reported 19 anonymous records. The geometry transform module had 13/13
+named items with attached prose and three anonymous records.
+
+With all HyperBREP features enabled, the library and six integration targets
+passed 462 native tests. The two-span archive also passed with default features
+disabled. The 32-bit WASI receiver verified the archive produced by the native
+fixture via `HYPERBREP_TWO_SPAN_RULING_INPUT`. The piecewise ruling, forged
+cross-cell image and both differential suites passed on WASI. The strengthened
+shared-pcurve check passed on native and WASI. The public native cylinder test
+distinguished unsupported radial stretch, singular scaling and a nonaffine map,
+then verified scaled volume after retry. The six doctests, warning-denied
+private Rustdoc, focused Clippy, formatting and the
+19 audit-script tests passed. The ledger references 2,720 of 3,206 tracked
+Rust files, including partial and historical records.
+
 ## Next work
 
-Inserting u = 7/2 once into the verified [2,5] chart, with the exact
-degree-six knot-insertion controls, reproduces `UnrepresentablePoint` on
-the resulting two-span NURBS. Carry the selected ruling's cell identity
-through section construction and whole-image replay on the original
-piecewise surface. Check one-sided ownership at interior knots separately.
+Trace replay of branches spanning multiple knot cells, and root enclosures
+that cross a knot even though the selected root lies strictly inside a cell.
+For selected analytic parallels, trace how the retained velocity, acceleration
+and signed tangent scale could certify a nonzero metric comparison without
+materializing coordinates. The existing positive-speed and unit-normal
+witnesses cover narrower queries.
 
 Follow sweep-angle and arc reconstruction failures through the graph integrator.
 Check nontranslation ruled graphs on a proper spatial trim when evaluating

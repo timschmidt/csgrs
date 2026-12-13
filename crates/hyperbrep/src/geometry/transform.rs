@@ -6,11 +6,14 @@ use super::*;
 /// One affine map's lazily certified positive similarity scale. Polynomial
 /// carriers need no metric proof and retain their general affine domain.
 pub(crate) struct TransformMetric<'a> {
+    /// Borrowed world transform shared by the geometry and its certificates.
     matrix: &'a Matrix4,
+    /// First scale query's result, including any failure, for this map and batch.
     scale: OnceCell<GeometryResult<Real>>,
 }
 
 impl<'a> TransformMetric<'a> {
+    /// Begin a transform batch without evaluating any metric predicates.
     pub(crate) fn new(matrix: &'a Matrix4) -> Self {
         Self {
             matrix,
@@ -18,10 +21,14 @@ impl<'a> TransformMetric<'a> {
         }
     }
 
+    /// Borrow the original coefficients for point, frame and orientation transport.
     pub(crate) fn matrix(&self) -> &Matrix4 {
         self.matrix
     }
 
+    /// Return the positive common length of three mutually orthogonal columns.
+    /// A zero first column is singular. Unequal lengths or a nonorthogonal
+    /// pair exclude a similarity. Strict comparison and square-root errors propagate.
     pub(crate) fn scale(&self) -> GeometryResult<&Real> {
         self.scale
             .get_or_init(|| {
@@ -53,6 +60,7 @@ impl<'a> TransformMetric<'a> {
             .map_err(Clone::clone)
     }
 
+    /// Scale a radius or signed chart distance by the certified positive factor.
     pub(crate) fn length(&self, value: &Real) -> GeometryResult<Real> {
         let scale = self.scale()?;
         Ok(if scale == &Real::one() {
@@ -62,10 +70,14 @@ impl<'a> TransformMetric<'a> {
         })
     }
 
+    /// Apply the linear map and remove its common scale, preserving the
+    /// length of the supplied direction. Callers supply unit frame axes.
     pub(crate) fn unit_direction(&self, direction: &Vector3) -> GeometryResult<Vector3> {
         self.normalize(self.matrix.transform_direction3(direction))
     }
 
+    /// Divide an already transformed direction by the similarity scale,
+    /// reusing its coordinates when the scale equals one.
     fn normalize(&self, direction: Vector3) -> GeometryResult<Vector3> {
         let scale = self.scale()?;
         if scale == &Real::one() {

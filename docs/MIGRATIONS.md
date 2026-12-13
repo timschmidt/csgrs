@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP selected rulings on multi-span NURBS patches (2026-12-13)
+
+A plane parallel to the translation direction of a ruled NURBS patch can now
+return a selected straight ruling at an isolated profile root in either knot
+axis. The section retains the original knot coordinates. Its surface pcurve
+can use a polynomial graph over the root enclosure, and its spatial curve
+can use the corresponding planar image. Use the returned parameter range and
+pcurve correspondences. An interior root carries the order of the incident
+span’s plane equation. A ruling at a shared knot can still report `None` for
+that order. Replay of a polynomial section on a multi-span spline requires its
+graph rectangle to fit inside one native knot cell.
+
 ## HyperBREP plane sections in a single NURBS knot rectangle (2026-12-13)
 
 A plane section of a clamped single-span NURBS patch can now return an exact

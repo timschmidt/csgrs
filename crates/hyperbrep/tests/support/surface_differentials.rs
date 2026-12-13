@@ -1,110 +1,20 @@
+//! Exact surface derivatives, orientation and replay at represented and selected parameters.
+
 use hyperbrep::*;
 use hypercurve::{CurvePoint2, RationalMap2};
-use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
-fn q(n: i32, d: i32) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
-fn polynomial(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
-    BivariatePolynomial::new(rows)
-}
-fn one() -> BivariatePolynomial {
-    polynomial(vec![vec![1.into()]])
-}
-fn x() -> BivariatePolynomial {
-    polynomial(vec![vec![0.into()], vec![1.into()]])
-}
-fn y() -> BivariatePolynomial {
-    polynomial(vec![vec![0.into(), 1.into()]])
-}
-fn circle() -> BivariatePolynomial {
-    polynomial(vec![
-        vec![q(7, 16), (-1).into(), 1.into()],
-        vec![(-1).into()],
-        vec![1.into()],
-    ])
-}
-fn binomial(n: usize, k: usize) -> i32 {
-    (0..k).fold(1, |value, i| value * (n - i) as i32 / (i + 1) as i32)
-}
-// Independent power-to-Bernstein identity supplies exact authored test nets.
-fn tensor_net(
-    coordinates: [BivariatePolynomial; 3],
-    weight: BivariatePolynomial,
-) -> (Vec<Vec<Point3>>, Vec<Vec<Real>>) {
-    let polynomials = [
-        coordinates[0].clone(),
-        coordinates[1].clone(),
-        coordinates[2].clone(),
-        weight,
-    ];
-    let n = polynomials
-        .iter()
-        .map(|p| p.coefficients.len().saturating_sub(1))
-        .max()
-        .unwrap()
-        .max(2);
-    let m = polynomials
-        .iter()
-        .flat_map(|p| &p.coefficients)
-        .map(|row| row.len().saturating_sub(1))
-        .max()
-        .unwrap()
-        .max(2);
-    assert!(n <= 8 && m <= 8);
-    let bernstein = |p: &BivariatePolynomial, i, j| {
-        let mut value = Real::zero();
-        for (k, row) in p.coefficients.iter().enumerate().take(i + 1) {
-            for (l, coefficient) in row.iter().enumerate().take(j + 1) {
-                value += coefficient
-                    * q(binomial(i, k), binomial(n, k))
-                    * q(binomial(j, l), binomial(m, l));
-            }
-        }
-        value
-    };
-    let mut points = Vec::new();
-    let mut weights = Vec::new();
-    for j in 0..=m {
-        let mut row = Vec::new();
-        let mut wrow = Vec::new();
-        for i in 0..=n {
-            let w = bernstein(&polynomials[3], i, j);
-            let coords = (0..3)
-                .map(|axis| (bernstein(&polynomials[axis], i, j) / &w).unwrap())
-                .collect::<Vec<_>>();
-            row.push(Point3::new(
-                coords[0].clone(),
-                coords[1].clone(),
-                coords[2].clone(),
-            ));
-            wrow.push(w);
-        }
-        points.push(row);
-        weights.push(wrow);
-    }
-    (points, weights)
-}
-fn tensor(coordinates: [BivariatePolynomial; 3], weight: BivariatePolynomial) -> Surface {
-    let (points, weights) = tensor_net(coordinates, weight);
-    Surface::rational_bezier(points, weights).unwrap()
-}
-fn plane() -> Surface {
-    Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
-}
-fn branches(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
-    match result {
-        SurfaceSurfaceIntersection::Curve(c) => vec![*c],
-        SurfaceSurfaceIntersection::Curves(c) => c,
-        other => panic!("expected complete curve branches, got {other:?}"),
-    }
-}
+/// Shared power-to-Bernstein construction and plane-section oracles.
+#[path = "tensor_fixture.rs"]
+mod tensor_fixture;
+use tensor_fixture::{branches, circle, one, plane, polynomial, q, tensor, tensor_net, x, y};
 
+/// Supplies a joint selected UV point shared with the planar rational-form tests.
 #[allow(dead_code)]
 #[path = "../../../hypercurve/tests/support/rational_point_forms.rs"]
 mod point_recipe;
 
+/// Recover the unique positive root of 5t³ = 1 from a cubic’s preimage of the spatial origin.
 fn selected_parameter() -> Parameter {
     let curve = Curve3::rational_bezier(
         [-1, -1, -1, 4]
@@ -124,6 +34,7 @@ fn selected_parameter() -> Parameter {
     p
 }
 
+/// Reflect, scale, shear and translate with an integer affine map of negative determinant.
 fn shear() -> Matrix4 {
     Matrix4::from_row_major([
         2.into(),
@@ -144,12 +55,15 @@ fn shear() -> Matrix4 {
         1.into(),
     ])
 }
+/// Build a UV point backed by two exact scalar coordinates.
 fn represented(x: Real, y: Real) -> CurvePoint2 {
     hypercurve::Point2::new(x, y).into()
 }
+/// Embed three integer components in the spatial vector carrier.
 fn real_vector(x: i32, y: i32, z: i32) -> GeometricVector3 {
     GeometricVector3::from_coordinates(Vector3::new([x.into(), y.into(), z.into()]))
 }
+/// Verify squared length one, both orthogonality relations and the partials’ oriented normal.
 fn unit_and_orthogonal(partials: &SurfacePartials, normal: &GeometricVector3) {
     assert_eq!(
         normal.compare_squared_length(&Real::one()).unwrap(),
@@ -165,6 +79,7 @@ fn unit_and_orthogonal(partials: &SurfacePartials, normal: &GeometricVector3) {
     );
     assert!(normal.equals(&partials.normal().unwrap()).unwrap());
 }
+/// Reload one native surface, require stable JSON and optionally save the archive on the host.
 fn replay(surface: &Surface, tag: &str) -> Surface {
     let mut builder = ModelBuilder::new();
     builder.surface(surface.clone()).unwrap();
@@ -187,12 +102,14 @@ fn replay(surface: &Surface, tag: &str) -> Surface {
     assert_eq!(restored.to_json().unwrap(), json);
     restored.surfaces().next().unwrap().geometry().clone()
 }
+/// Invert the planar image’s affine parameter map to obtain the spatial parameter of a source selection.
 fn source_parameter(curve: &Curve3, base: &Parameter) -> Parameter {
     let frame = curve.planar_geometry().unwrap();
     let scale = (Real::one() / frame.source_scale).unwrap();
     base.affine_image(&scale, &(-frame.source_offset * &scale))
         .unwrap()
 }
+/// Lift each materialized pcurve’s velocity with its exact parameter scale and compare it to the spatial derivative.
 fn chain(section: &SurfaceIntersectionCurve, surfaces: [&Surface; 2], base: &Parameter) {
     let at = source_parameter(section.curve(), base);
     let spatial = section.curve().derivative_at(&at, 1).unwrap();
@@ -249,6 +166,7 @@ fn chain(section: &SurfaceIntersectionCurve, surfaces: [&Surface; 2], base: &Par
     }
 }
 
+/// Check branch normals and the two lifted pcurve velocities before and after trimming, reversal and surface replay.
 pub fn complete_circle_extrusions_and_both_pcurve_consumers() {
     let patch = tensor([x(), y(), circle()], one());
     let plane = plane();
@@ -263,7 +181,7 @@ pub fn complete_circle_extrusions_and_both_pcurve_consumers() {
             assert!(partials.u().try_coordinates().is_none());
             let normal = surface.normal_at(&uv).unwrap();
             unit_and_orthogonal(&partials, &normal);
-            // At x=3/5 the unit-circle-branch normal has |nx|=2/5,
+            // At x=3/5 the quarter-radius circle’s extrusion normal has |nx|=2/5,
             // ny=-sqrt(21)/5, nz=0 in this authored graph chart.
             assert_eq!(
                 normal
@@ -309,6 +227,7 @@ pub fn complete_circle_extrusions_and_both_pcurve_consumers() {
     }
 }
 
+/// Verify the section chain rule for v³ = u with constant and nonconstant homogeneous weights.
 pub fn cubic_and_projective_chain_rules() {
     let equation = polynomial(vec![
         vec![0.into(), 0.into(), 0.into(), 1.into()],
@@ -340,6 +259,7 @@ pub fn cubic_and_projective_chain_rules() {
     }
 }
 
+/// Compare normals and independently scaled partials on Bézier and shifted-knot charts at a joint UV selection.
 pub fn selected_tensors_normals_and_native_knot_charts() {
     let uv = point_recipe::joint_uv();
     let mut previous = None;
@@ -500,6 +420,7 @@ pub fn selected_tensors_normals_and_native_knot_charts() {
     );
 }
 
+/// Evaluate cubic velocity and acceleration at a selected root and compare their affine images and extrusion partials.
 pub fn native_vector_algebra_affine_transport_and_replay() {
     let curve = Curve3::rational_bezier(
         vec![
@@ -583,6 +504,7 @@ pub fn native_vector_algebra_affine_transport_and_replay() {
     }
 }
 
+/// Check both orientations of a parallel extrusion normal and the diagnostic for its selected radical speed.
 pub fn selected_parallel_oriented_unit_normals() {
     let at = selected_parameter()
         .affine_image(&q(4, 3), &Real::zero())
@@ -639,18 +561,18 @@ pub fn selected_parallel_oriented_unit_normals() {
                 Ordering::Equal
             );
             // Selected parallel speed magnitudes remain explicit blockers.
-            assert!(
-                surface
-                    .partials_at(&uv)
-                    .unwrap()
-                    .u()
-                    .compare_squared_length(&1.into())
-                    .is_err()
-            );
+            assert!(matches!(
+                surface.partials_at(&uv).unwrap().u().compare_squared_length(&1.into()),
+                Err(GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(blocker)))
+                    if blocker.reason() == hypercurve::UncertaintyReason::Unsupported
+                        && blocker.operation() == hypercurve::CurveOperation2::Evaluation
+                        && blocker.family() == Some(hypercurve::CurveFamily2::AnalyticParallel)
+            ));
         }
     }
 }
 
+/// Require a singular normal at the endpoint where the half-unit left parallel has zero velocity.
 fn parallel_cusp() {
     let source = hypercurve::QuadraticBezier2::new(
         hypercurve::Point2::from_values(0, 0),
@@ -679,6 +601,7 @@ fn parallel_cusp() {
     );
 }
 
+/// Exercise cusp, zero-vector, out-of-domain, policy and cold-versus-warm work outcomes.
 pub fn singular_domains_policy_and_budget_recovery() {
     parallel_cusp();
     assert_eq!(
@@ -769,6 +692,7 @@ pub fn singular_domains_policy_and_budget_recovery() {
     );
 }
 
+/// Check right-hand derivatives at a slope break, both neighboring spans and reflected cross-product orientation.
 pub fn nonsmooth_knot_ownership_and_reflected_surface_normals() {
     // A continuous piecewise-linear graph, with a slope discontinuity at u=3.
     // The authored parameter domain is [2,5] x [-4,3].

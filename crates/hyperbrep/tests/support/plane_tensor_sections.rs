@@ -2,110 +2,12 @@
 
 use hyperbrep::*;
 use hypercurve::{Curve2, RationalMap2};
-use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
-/// Construct an exact rational fixture scalar from integers with a nonzero denominator.
-fn q(n: i32, d: i32) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
-/// Construct a bivariate power polynomial with outer index in u and inner index in v.
-fn polynomial(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
-    BivariatePolynomial::new(rows)
-}
-/// Return the unit weight polynomial for an unweighted graph patch.
-fn one() -> BivariatePolynomial {
-    polynomial(vec![vec![1.into()]])
-}
-/// Return the first parameter u as a homogeneous coordinate numerator.
-fn x() -> BivariatePolynomial {
-    polynomial(vec![vec![0.into()], vec![1.into()]])
-}
-/// Return the second parameter v as a homogeneous coordinate numerator.
-fn y() -> BivariatePolynomial {
-    polynomial(vec![vec![0.into(), 1.into()]])
-}
-/// Return the squared distance from (1/2, 1/2) minus 1/16 on the unit parameter square.
-fn circle() -> BivariatePolynomial {
-    polynomial(vec![
-        vec![q(7, 16), (-1).into(), 1.into()],
-        vec![(-1).into()],
-        vec![1.into()],
-    ])
-}
-/// Compute a binomial coefficient for the small fixture degrees, with 0 ≤ k ≤ n ≤ 8.
-fn binomial(n: usize, k: usize) -> i32 {
-    (0..k).fold(1, |value, i| value * (n - i) as i32 / (i + 1) as i32)
-}
-/// Build a rational Bézier patch from three homogeneous numerators and a weight on the unit square.
-/// The power-to-Bernstein identity supplies the control net independently of section recovery.
-/// Fixture degrees are at most eight on each axis and every Bernstein weight must be nonzero.
-fn tensor(coordinates: [BivariatePolynomial; 3], weight: BivariatePolynomial) -> Surface {
-    let polynomials = [
-        coordinates[0].clone(),
-        coordinates[1].clone(),
-        coordinates[2].clone(),
-        weight,
-    ];
-    let n = polynomials
-        .iter()
-        .map(|p| p.coefficients.len().saturating_sub(1))
-        .max()
-        .unwrap()
-        .max(2);
-    let m = polynomials
-        .iter()
-        .flat_map(|p| &p.coefficients)
-        .map(|row| row.len().saturating_sub(1))
-        .max()
-        .unwrap()
-        .max(2);
-    assert!(n <= 8 && m <= 8);
-    let bernstein = |p: &BivariatePolynomial, i, j| {
-        let mut value = Real::zero();
-        for (k, row) in p.coefficients.iter().enumerate().take(i + 1) {
-            for (l, coefficient) in row.iter().enumerate().take(j + 1) {
-                value += coefficient
-                    * q(binomial(i, k), binomial(n, k))
-                    * q(binomial(j, l), binomial(m, l));
-            }
-        }
-        value
-    };
-    let mut points = Vec::new();
-    let mut weights = Vec::new();
-    for j in 0..=m {
-        let mut row = Vec::new();
-        let mut wrow = Vec::new();
-        for i in 0..=n {
-            let w = bernstein(&polynomials[3], i, j);
-            let coords = (0..3)
-                .map(|axis| (bernstein(&polynomials[axis], i, j) / &w).unwrap())
-                .collect::<Vec<_>>();
-            row.push(Point3::new(
-                coords[0].clone(),
-                coords[1].clone(),
-                coords[2].clone(),
-            ));
-            wrow.push(w);
-        }
-        points.push(row);
-        weights.push(wrow);
-    }
-    Surface::rational_bezier(points, weights).unwrap()
-}
-/// Construct the oriented xy-plane with the identity parameter frame.
-fn plane() -> Surface {
-    Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
-}
-/// Extract every curve branch of a curve-only section and fail on another intersection outcome.
-fn branches(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
-    match result {
-        SurfaceSurfaceIntersection::Curve(c) => vec![*c],
-        SurfaceSurfaceIntersection::Curves(c) => c,
-        other => panic!("expected complete curve branches, got {other:?}"),
-    }
-}
+/// Shared power-to-Bernstein construction and plane-section oracles.
+#[path = "tensor_fixture.rs"]
+mod tensor_fixture;
+use tensor_fixture::{binomial, branches, circle, one, plane, polynomial, q, tensor, x, y};
 /// At each section endpoint check both surface images, plane incidence when applicable, and a finite point box.
 fn check_correspondence(section: &SurfaceIntersectionCurve, first: &Surface, second: &Surface) {
     let source = section.second_pcurve().materialize().unwrap();
@@ -1461,51 +1363,216 @@ pub fn shifted_nurbs_double_ruling_cold_replay() {
                 .to_json()
                 .unwrap()
         },
-        |archive| {
-            let model = RawModel::from_json(archive, &ArchiveLimits::default())
-                .unwrap()
-                .validate()
+        verify_shifted_ruling,
+    );
+}
+
+/// Intersect the decoded operands in reverse order and compare the original edge and knot coordinate at v = 1.
+fn verify_shifted_ruling(archive: &str) {
+    let model = RawModel::from_json(archive, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    let surfaces: Vec<_> = model.surfaces().collect();
+    assert_eq!(surfaces.len(), 2);
+    let sections = branches(
+        surfaces[0]
+            .geometry()
+            .intersect_surface(surfaces[1].geometry())
+            .unwrap(),
+    );
+    let [section] = sections.as_slice() else {
+        panic!("one double ruling after replay")
+    };
+    assert_eq!(section.polynomial_contact_exponent(), Some(2));
+    assert_eq!(model.curves().count(), 1);
+    assert_eq!(model.pcurves().count(), 2);
+    revalidate_recorded_images(
+        &model,
+        &[(1.into(), 0.into()), (1.into(), 0.into())],
+        "shifted-nurbs-cold",
+    );
+    let stored = model.curves().next().unwrap();
+    let v = Real::one().into();
+    let point = section.curve().point_at(&v).unwrap();
+    assert_eq!(
+        point.compare_linear_form(&Vector3::y(), &q(2, 3)).unwrap(),
+        Ordering::Equal
+    );
+    assert!(
+        point
+            .coincides_with(&stored.geometry().point_at(&v).unwrap())
+            .unwrap()
+    );
+    let stored_uv = model.pcurves().nth(1).unwrap();
+    assert!(
+        section
+            .first_pcurve()
+            .point_at(&v)
+            .unwrap()
+            .coincides_with(&stored_uv.curve().point_at(&Real::one().into()).unwrap())
+            .unwrap()
+    );
+}
+
+/// Insert the midpoint knot into the degree-six patch without changing its physical image.
+fn knot_inserted_patch() -> Surface {
+    let rows = double_ruling_controls()
+        .into_iter()
+        .map(|row| {
+            let mut inserted = vec![row[0].clone()];
+            inserted.extend(row.windows(2).map(|pair| {
+                Point3::new(
+                    (&pair[0].x + &pair[1].x) * q(1, 2),
+                    pair[0].y.clone(),
+                    (&pair[0].z + &pair[1].z) * q(1, 2),
+                )
+            }));
+            inserted.push(row[6].clone());
+            inserted
+        })
+        .collect();
+    Surface::nurbs(
+        6,
+        1,
+        rows,
+        vec![vec![Real::one(); 8]; 2],
+        [vec![2.into(); 7], vec![q(7, 2)], vec![5.into(); 7]].concat(),
+        [-3, -3, 3, 3].map(Real::from).to_vec(),
+    )
+    .unwrap()
+}
+
+/// Retain the double root and verify the two exact images across archive and affine replay.
+pub fn multi_span_nurbs_double_ruling() {
+    super::model_replay::in_both(
+        "multi_span_nurbs_double_ruling",
+        "HYPERBREP_TWO_SPAN_RULING_INPUT",
+        || {
+            let patch = knot_inserted_patch();
+            let sections = branches(plane().intersect_surface(&patch).unwrap());
+            assert_eq!(sections.len(), 1);
+            assert_eq!(sections[0].polynomial_contact_exponent(), Some(2));
+            let uv = sections[0]
+                .second_pcurve()
+                .point_at(&Real::one().into())
                 .unwrap();
-            let surfaces: Vec<_> = model.surfaces().collect();
-            assert_eq!(surfaces.len(), 2);
-            let sections = branches(
-                surfaces[0]
-                    .geometry()
-                    .intersect_surface(surfaces[1].geometry())
-                    .unwrap(),
-            );
-            let [section] = sections.as_slice() else {
-                panic!("one double ruling after replay")
-            };
-            assert_eq!(section.polynomial_contact_exponent(), Some(2));
-            assert_eq!(model.curves().count(), 1);
-            assert_eq!(model.pcurves().count(), 2);
-            revalidate_recorded_images(
-                &model,
-                &[(1.into(), 0.into()), (1.into(), 0.into())],
-                "shifted-nurbs-cold",
-            );
-            let stored = model.curves().next().unwrap();
-            let v = Real::one().into();
-            let point = section.curve().point_at(&v).unwrap();
+            let cube = polynomial(vec![
+                vec![(-8).into()],
+                vec![12.into()],
+                vec![(-6).into()],
+                vec![1.into()],
+            ]);
             assert_eq!(
-                point.compare_linear_form(&Vector3::y(), &q(2, 3)).unwrap(),
+                uv.rational_form(cube, one())
+                    .unwrap()
+                    .compare_to_real(&q(27, 5))
+                    .unwrap(),
                 Ordering::Equal
             );
-            assert!(
-                point
-                    .coincides_with(&stored.geometry().point_at(&v).unwrap())
+            assert_eq!(
+                uv.rational_form(y(), one())
                     .unwrap()
+                    .compare_to_real(&Real::one())
+                    .unwrap(),
+                Ordering::Equal
             );
-            let stored_uv = model.pcurves().nth(1).unwrap();
-            assert!(
-                section
-                    .first_pcurve()
-                    .point_at(&v)
-                    .unwrap()
-                    .coincides_with(&stored_uv.curve().point_at(&Real::one().into()).unwrap())
-                    .unwrap()
-            );
+            model_and_replay(&sections, &patch, "two-span-ruling")
+                .to_json()
+                .unwrap()
         },
+        verify_shifted_ruling,
     );
+}
+
+/// Join two different degree-seven Bernstein profiles with a C⁰ knot at 7/2.
+/// The heights are (1−t)(5t³−1) and t(5t³−1)² in their respective local charts.
+fn piecewise_ruling_patch(transpose: bool) -> Surface {
+    let degree = 7_usize;
+    let left = [-1, 1, 0, 5, -5];
+    let right = [0, 1, 0, 0, -10, 0, 0, 25];
+    let mut rows = vec![Vec::new(), Vec::new()];
+    for (piece, power) in [left.as_slice(), right.as_slice()].into_iter().enumerate() {
+        for i in usize::from(piece != 0)..=degree {
+            let z = power.iter().enumerate().take(i + 1).fold(
+                Real::zero(),
+                |value, (k, coefficient)| {
+                    value + Real::from(*coefficient) * q(binomial(i, k), binomial(degree, k))
+                },
+            );
+            for (y, row) in rows.iter_mut().enumerate() {
+                row.push(Point3::new(
+                    q((piece * degree + i) as i32, 14),
+                    (y as i32).into(),
+                    z.clone(),
+                ));
+            }
+        }
+    }
+    let profile = [vec![2.into(); 8], vec![q(7, 2); 7], vec![5.into(); 8]].concat();
+    let axis = [-3, -3, 3, 3].map(Real::from).to_vec();
+    if transpose {
+        let cols = (0..rows[0].len())
+            .map(|i| vec![rows[0][i].clone(), rows[1][i].clone()])
+            .collect();
+        Surface::nurbs(1, degree, cols, vec![vec![1.into(); 2]; 15], axis, profile).unwrap()
+    } else {
+        Surface::nurbs(degree, 1, rows, vec![vec![1.into(); 15]; 2], profile, axis).unwrap()
+    }
+}
+
+/// Distinguish both selected roots and the shared knot for either profile axis.
+/// The independent spatial abscissae satisfy (2x)³=1/5, x=1/2 and (2x−1)³=1/5.
+pub fn piecewise_nurbs_rulings() {
+    for transpose in [false, true] {
+        let surface = piecewise_ruling_patch(transpose);
+        let plane = plane();
+        let denied = OperationContext::strict(WorkBudget::ZERO)
+            .evaluate(|| plane.intersect_surface(&surface));
+        assert_eq!(denied.result.unwrap_err().limit(), 0);
+        let sections = branches(plane.intersect_surface(&surface).unwrap());
+        assert_eq!(sections.len(), 3);
+        for (section, order) in sections.iter().zip([Some(1), None, Some(2)]) {
+            assert_eq!(section.polynomial_contact_exponent(), order);
+            let t = section.curve().domain().start();
+            let uv = section.first_pcurve().point_at(t).unwrap();
+            let cube = match order {
+                Some(1) => polynomial(vec![vec![], vec![], vec![], vec![8.into()]]),
+                Some(2) => polynomial(vec![
+                    vec![(-1).into()],
+                    vec![6.into()],
+                    vec![(-12).into()],
+                    vec![8.into()],
+                ]),
+                _ => x(),
+            };
+            let expected = if order.is_some() { q(1, 5) } else { q(1, 2) };
+            assert_eq!(
+                uv.rational_form(cube, one())
+                    .unwrap()
+                    .compare_to_real(&expected)
+                    .unwrap(),
+                Ordering::Equal
+            );
+            let spatial = section.curve().point_at(t).unwrap();
+            assert!(
+                spatial
+                    .coincides_with(
+                        &surface
+                            .point_at(&section.second_pcurve().point_at(t).unwrap())
+                            .unwrap()
+                    )
+                    .unwrap()
+            );
+        }
+        model_and_replay(
+            &sections,
+            &surface,
+            if transpose {
+                "piecewise-v-profile"
+            } else {
+                "piecewise-u-profile"
+            },
+        );
+    }
 }

@@ -103,3 +103,15 @@ fn shifted_nurbs_double_ruling() {
 fn shifted_nurbs_double_ruling_cold_replay() {
     support::shifted_nurbs_double_ruling_cold_replay();
 }
+
+/// Insert an interior knot and replay the exact ruling on the original spline.
+#[test]
+fn multi_span_nurbs_double_ruling() {
+    support::multi_span_nurbs_double_ruling();
+}
+
+/// Exercise both profile axes, different one-sided equations and exact seam ownership.
+#[test]
+fn piecewise_nurbs_rulings() {
+    support::piecewise_nurbs_rulings();
+}

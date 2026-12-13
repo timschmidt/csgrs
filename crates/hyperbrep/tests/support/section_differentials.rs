@@ -2,109 +2,12 @@
 
 use hyperbrep::*;
 use hypercurve::{CurveParameter2, CurveVector2, RationalMap2};
-use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
-/// Construct an exact fixture ratio from integers with nonzero denominator.
-fn q(n: i32, d: i32) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
-/// Form a power polynomial whose outer degree is in u and inner degree in v.
-fn polynomial(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
-    BivariatePolynomial::new(rows)
-}
-/// Supply a constant unit denominator for polynomial maps.
-fn one() -> BivariatePolynomial {
-    polynomial(vec![vec![1.into()]])
-}
-/// Select the first parameter as a homogeneous coordinate numerator.
-fn x() -> BivariatePolynomial {
-    polynomial(vec![vec![0.into()], vec![1.into()]])
-}
-/// Select the second parameter as a homogeneous coordinate numerator.
-fn y() -> BivariatePolynomial {
-    polynomial(vec![vec![0.into(), 1.into()]])
-}
-/// Return the signed equation of the radius-one-quarter circle centered at (1/2, 1/2).
-fn circle() -> BivariatePolynomial {
-    polynomial(vec![
-        vec![q(7, 16), (-1).into(), 1.into()],
-        vec![(-1).into()],
-        vec![1.into()],
-    ])
-}
-/// Compute a Bernstein basis coefficient for the small fixture degrees, with k at most n.
-fn binomial(n: usize, k: usize) -> i32 {
-    (0..k).fold(1, |value, i| value * (n - i) as i32 / (i + 1) as i32)
-}
-/// Convert the supplied homogeneous power polynomials to positive-weight Bernstein
-/// controls on the unit square. Both fixture degrees are between two and eight.
-fn tensor(coordinates: [BivariatePolynomial; 3], weight: BivariatePolynomial) -> Surface {
-    let polynomials = [
-        coordinates[0].clone(),
-        coordinates[1].clone(),
-        coordinates[2].clone(),
-        weight,
-    ];
-    let n = polynomials
-        .iter()
-        .map(|p| p.coefficients.len().saturating_sub(1))
-        .max()
-        .unwrap()
-        .max(2);
-    let m = polynomials
-        .iter()
-        .flat_map(|p| &p.coefficients)
-        .map(|row| row.len().saturating_sub(1))
-        .max()
-        .unwrap()
-        .max(2);
-    assert!(n <= 8 && m <= 8);
-    let bernstein = |p: &BivariatePolynomial, i, j| {
-        let mut value = Real::zero();
-        for (k, row) in p.coefficients.iter().enumerate().take(i + 1) {
-            for (l, coefficient) in row.iter().enumerate().take(j + 1) {
-                value += coefficient
-                    * q(binomial(i, k), binomial(n, k))
-                    * q(binomial(j, l), binomial(m, l));
-            }
-        }
-        value
-    };
-    let mut points = Vec::new();
-    let mut weights = Vec::new();
-    for j in 0..=m {
-        let mut row = Vec::new();
-        let mut wrow = Vec::new();
-        for i in 0..=n {
-            let w = bernstein(&polynomials[3], i, j);
-            let coords = (0..3)
-                .map(|axis| (bernstein(&polynomials[axis], i, j) / &w).unwrap())
-                .collect::<Vec<_>>();
-            row.push(Point3::new(
-                coords[0].clone(),
-                coords[1].clone(),
-                coords[2].clone(),
-            ));
-            wrow.push(w);
-        }
-        points.push(row);
-        weights.push(wrow);
-    }
-    Surface::rational_bezier(points, weights).unwrap()
-}
-/// Build the horizontal cutting plane with the identity coordinate chart.
-fn plane() -> Surface {
-    Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
-}
-/// Require an all-curve section and retain its complete branch list.
-fn branches(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
-    match result {
-        SurfaceSurfaceIntersection::Curve(c) => vec![*c],
-        SurfaceSurfaceIntersection::Curves(c) => c,
-        other => panic!("expected complete curve branches, got {other:?}"),
-    }
-}
+/// Shared power-to-Bernstein construction and plane-section oracles.
+#[path = "tensor_fixture.rs"]
+mod tensor_fixture;
+use tensor_fixture::{branches, circle, one, plane, polynomial, q, tensor, x, y};
 
 /// Compare a power of the planar y component inside its selected coordinate field.
 fn vector_power(vector: &CurveVector2, power: usize, rhs: &Real) {

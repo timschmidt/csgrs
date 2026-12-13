@@ -1888,6 +1888,15 @@ impl RationalBezierSurface {
 }
 
 impl NurbsSurface {
+    /// Borrow the native knots and candidate span indices along one parameter axis.
+    /// Repeated interior knots can give zero-width spans in this range.
+    fn knot_spans(&self, axis: TensorAxis) -> (&[Real], std::ops::Range<usize>) {
+        match axis {
+            TensorAxis::U => (&self.u_knots, self.u_degree..self.control_points[0].len()),
+            TensorAxis::V => (&self.v_knots, self.v_degree..self.control_points.len()),
+        }
+    }
+
     /// A clamped chart with exactly degree-plus-one controls on each axis
     /// uses one polynomial cell throughout its closed parameter domain.
     fn is_single_span(&self) -> bool {
@@ -2437,10 +2446,24 @@ enum SurfaceIntersectionPcurveMapping {
     },
 }
 
+/// Parameter axis carrying the profile of a translated patch or the independent coordinate of a graph.
 #[derive(Clone, Copy, Debug)]
 enum TensorAxis {
+    /// The profile or graph parameter runs along u.
     U,
+    /// The profile or graph parameter runs along v.
     V,
+}
+
+impl TensorAxis {
+    /// Exchange two chart entries for a v-profile. The permutation is its own
+    /// inverse, so it also takes (u,v) entries back to (profile,ruling) order.
+    fn exchange_if_v<T>(self, first: T, second: T) -> (T, T) {
+        match self {
+            Self::U => (first, second),
+            Self::V => (second, first),
+        }
+    }
 }
 
 impl SurfaceIntersectionCurve {
@@ -4689,6 +4712,10 @@ impl Surface {
     /// A single clamped NURBS span can also retain a plane section in its
     /// authored knot rectangle when a native profile hit lacks scalar coordinates
     /// and the plane projection certifies injectivity on the whole span.
+    /// On translated multi-span splines a plane parallel to the rulings can
+    /// recover isolated contacts using the profile root’s enclosing knot cell.
+    /// Both native knot axes and the original factor order survive this recovery.
+    /// A shared interior knot has no single polynomial contact exponent.
     /// Both pcurves keep the original source parameters. Folded images and
     /// unsupported vertical, repeated or boundary components fail typed;
     /// no incomplete trace is returned as a complete section. Spheres,
@@ -6234,8 +6261,7 @@ fn intersect_plane_rational_bezier_surface(
             &profile_controls,
             direction,
             TensorAxis::V,
-            Real::one(),
-            Real::zero(),
+            None,
         ) {
             Ok(intersection) => return Ok(intersection),
             Err(GeometryError::UnsupportedIntersection) => {}
@@ -6252,8 +6278,7 @@ fn intersect_plane_rational_bezier_surface(
             profile,
             &surface.control_points[0],
             direction,
-            Real::one(),
-            Real::zero(),
+            None,
         ) {
             Ok(intersection) => return Ok(intersection),
             Err(GeometryError::UnsupportedIntersection) => {}
@@ -7432,17 +7457,13 @@ fn intersect_plane_native_nurbs(
             profile_weights,
             surface.v_knots.clone(),
         )?;
-        let coefficient_offset = surface.u_knots[surface.u_degree].clone();
-        let coefficient_scale =
-            &surface.u_knots[surface.control_points[0].len()] - &coefficient_offset;
         match intersect_plane_linear_tensor_graph(
             plane,
             profile,
             &profile_controls,
             direction,
             TensorAxis::V,
-            coefficient_scale,
-            coefficient_offset,
+            Some(surface),
         ) {
             Ok(intersection) => return Ok(intersection),
             Err(GeometryError::UnsupportedIntersection) => {}
@@ -7459,16 +7480,12 @@ fn intersect_plane_native_nurbs(
             surface.weights[0].clone(),
             surface.u_knots.clone(),
         )?;
-        let coefficient_offset = surface.v_knots[surface.v_degree].clone();
-        let coefficient_scale =
-            &surface.v_knots[surface.control_points.len()] - &coefficient_offset;
         return intersect_plane_v_linear_tensor_iso(
             plane,
             profile,
             &surface.control_points[0],
             direction,
-            coefficient_scale,
-            coefficient_offset,
+            Some(surface),
         );
     }
     intersect_plane_projective_bilinear_nurbs(plane, surface)
@@ -7644,6 +7661,20 @@ fn linear_tensor_v_direction(
     Ok(Some(direction))
 }
 
+/// Map the unit ruling fraction to the other parameter axis of the source patch.
+/// Bézier rulings use the unit interval and NURBS rulings span the native knots.
+fn ruling_chart(spline: Option<&NurbsSurface>, profile_axis: TensorAxis) -> (Real, Real) {
+    let Some(surface) = spline else {
+        return (Real::one(), Real::zero());
+    };
+    let (_, ruling_axis) = profile_axis.exchange_if_v(TensorAxis::U, TensorAxis::V);
+    let (knots, spans) = surface.knot_spans(ruling_axis);
+    (
+        &knots[spans.end] - &knots[spans.start],
+        knots[spans.start].clone(),
+    )
+}
+
 /// Section a patch whose rulings are translates of one direction. A plane
 /// parallel to that direction selects whole rulings through profile contacts.
 /// Otherwise project the profile along the direction and clip the resulting
@@ -7654,9 +7685,9 @@ fn intersect_plane_linear_tensor_graph(
     profile_controls: &[Point3],
     direction: Vector3,
     profile_axis: TensorAxis,
-    coefficient_scale: Real,
-    coefficient_offset: Real,
+    spline: Option<&NurbsSurface>,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
+    let (coefficient_scale, coefficient_offset) = ruling_chart(spline, profile_axis);
     let normal = plane.u.cross(&plane.v);
     let signed_plane_value = |point: &Point3| normal.dot(&(point - &plane.origin));
     let values = profile_controls
@@ -7693,6 +7724,18 @@ fn intersect_plane_linear_tensor_graph(
                             && (coordinates.is_none() || parameter.is_none())
                         {
                             return Err(GeometryError::UnsupportedIntersection);
+                        }
+                        if (coordinates.is_none() || parameter.is_none())
+                            && let Some(surface) = spline
+                            && !surface.is_single_span()
+                            && let Some(section) = plane_tensor::selected_nurbs_ruling(
+                                plane,
+                                surface,
+                                profile_axis,
+                                &point.parameter,
+                            )?
+                        {
+                            return Ok(section);
                         }
                         let coordinates = coordinates.ok_or(GeometryError::UnrepresentablePoint)?;
                         let parameter = parameter.ok_or(GeometryError::UnrepresentableParameter)?;
@@ -7976,8 +8019,7 @@ fn intersect_plane_v_linear_tensor_iso(
     profile: Curve3,
     profile_controls: &[Point3],
     direction: Vector3,
-    coefficient_scale: Real,
-    coefficient_offset: Real,
+    spline: Option<&NurbsSurface>,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
     let normal = plane.u.cross(&plane.v);
     let plane_value = |point: &Point3| normal.dot(&(point - &plane.origin));
@@ -7995,8 +8037,7 @@ fn intersect_plane_v_linear_tensor_iso(
                 profile_controls,
                 direction,
                 TensorAxis::U,
-                coefficient_scale,
-                coefficient_offset,
+                spline,
             );
         }
     }
@@ -8037,6 +8078,7 @@ fn intersect_plane_v_linear_tensor_iso(
         direction.0[1].clone() * &normalized_fraction,
         direction.0[2].clone() * &normalized_fraction,
     ]))?;
+    let (coefficient_scale, coefficient_offset) = ruling_chart(spline, TensorAxis::U);
     let surface_parameter = coefficient_offset + coefficient_scale * normalized_fraction;
     let mut section = SurfaceIntersectionCurve::new(
         translated.clone(),
