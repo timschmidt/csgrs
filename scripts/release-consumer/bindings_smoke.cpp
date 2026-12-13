@@ -1,11 +1,10 @@
 // C++ consumer of the packaged csgrs-ffi library through bindings/cpp:
-// drill a 12-unit cube with a 4 x 4 bar and check its exact bounds and
-// closed edge pairing.
+// drill a 12-unit cube with a 4 x 4 bar and check projected bounds and
+// indexed edge multiplicities.
 #include "csgrs.hpp"
+#include "indexed_edges.h"
 
 #include <cstdio>
-#include <set>
-#include <utility>
 
 int main() {
   using Mesh = csgrs::TriangleMeshF64;
@@ -20,21 +19,13 @@ int main() {
   }
 
   auto buffers = part.vertices_and_indices();
-  std::set<std::pair<uint32_t, uint32_t>> directed;
-  for (size_t t = 0; t < buffers.index_len; ++t) {
-    const auto &tri = buffers.indices[t];
-    directed.insert({tri.a, tri.b});
-    directed.insert({tri.b, tri.c});
-    directed.insert({tri.c, tri.a});
-  }
-  size_t unpaired = 0;
-  for (const auto &[a, b] : directed) unpaired += directed.count({b, a}) == 0;
+  const bool paired = paired_index_edges(buffers.indices, buffers.index_len, buffers.vertex_len);
   const size_t triangles = buffers.index_len;
   csgrs::F64::mesh_buffers_free(buffers);
-  if (triangles == 0 || unpaired != 0) {
-    std::fprintf(stderr, "%zu triangles, %zu unpaired edges\n", triangles, unpaired);
+  if (!paired || !edge_controls_pass()) {
+    std::fprintf(stderr, "indexed edge-pairing check failed (%zu triangles)\n", triangles);
     return 1;
   }
-  std::printf("c++: %zu triangles, closed, exact bounds\n", triangles);
+  std::printf("c++: %zu triangles, paired indexed edges, expected f64 bounds\n", triangles);
   return 0;
 }

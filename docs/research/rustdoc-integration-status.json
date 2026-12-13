@@ -965,9 +965,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "4728b810bfdfe0a416cc506c2c6c302b8c185d18d2f3d96deffac5fb50911f98",
-      "generated_scope": "Reviewed the complete procedure against all 21 local manifest versions, dependency order, archive examples, release workflow and package/consumer scripts. Corrected corpus scope and documented the resolved build destination. Registry versions are historical. Hosted publication and the full release matrix were not repeated.",
-      "review_base_revision": "abc8278ab",
-      "reviewed_sha256": "b8a62c41aeeb3d1756d5d5a13e43263837b6e12d77ff1b4a900bbb482867ee86"
+      "generated_scope": "Reviewed the complete procedure against all 21 local manifest versions, dependency order, archive examples, release workflow and package/consumer scripts. Corrected corpus scope and documented the resolved build destination. Registry versions are historical. Hosted publication and the full release matrix were not repeated. Traced the twisted extrusion topology check and exercised the external drilled-cube receipt, vertex links, signed volume and format-specific projections against package archives.",
+      "review_base_revision": "b0f08cc9c",
+      "reviewed_sha256": "5c6998f23db8bcb3a8a9b865da2d94aeaea1bd53003fc7d52cc09e5576db13ef"
     },
     {
       "path": "docs/RELEASE_NOTES.md",

@@ -54112,12 +54112,60 @@ The 13 tracked Hypergraphics Rust files now all have ledger locators. Across
 the repository 898 Rust paths still lack an exact locator. This count measures
 file references. It does not establish complete item or platform coverage.
 
+## Packaged modeling path and foreign buffer checks (12 December 2026)
+
+Reviewed the external model in `scripts/release-consumer/user_path.rs` and its
+invocation in `scripts/release-check.sh`. On `b0f08cc9c`, a control with an
+approximate extrusion receipt and PLY faces all pointing to vertex zero still
+printed “certified”. The release fixture now checks the strict session's
+aggregate certainty through both cuts, the mesh's construction history, and
+both the value and certainty of the geometric edge-pairing predicate.
+For the fixture's rational positions, each used geometric vertex must have
+a single cyclic link. Two cubes meeting only at one vertex fail this check
+even with separate indices for the shared position. Disjoint cubes pass.
+These checks cover local surface topology. Neither they nor the signed volume
+test checks for self-intersection.
+
+The external test binary also exercises translated exports, forged PLY
+normals and indices, inconsistent binary STL facet counts and truncated
+records. The STL and OBJ readers must recover the source corners at their
+respective file precisions. The export-only PLY check covers the coordinates,
+axis-aligned normals and corner indices written for this model.
+`docs/RELEASE.md` now describes the evidence behind the modeling and export
+claims, and the stage at which source construction history is lost.
+
+Reviewed `scripts/release-consumer/ffi_smoke.c`,
+`scripts/release-consumer/bindings_smoke.cpp`,
+`scripts/release-consumer/bindings_smoke.py` and the shared C/C++ check in
+`scripts/release-consumer/indexed_edges.h`. Doubling the entire triangle
+buffer preserved the bounds and passed each original binding client. All
+three revised clients reject that 64-triangle control and accept the normal
+32-triangle one-bore mesh. Their persistent controls cover duplicate incident
+faces and duplicate shells. The clients check index bounds, opposite edge
+multiplicities and the expected coordinate bounds. The Rust model above
+has two bores and uses separate geometric vertex-link checks.
+
+All 21 coordinated crates were packaged. The external consumer with the
+release quickstart features resolved all 21 from the extracted archives,
+passed six regression tests and produced the expected 32 vertices, 72
+triangles and exact signed volume of 1408. The consumer with its narrower
+dependency set also passed on Rust 1.95.0 and stable. Focused Clippy and
+private HTML passed with warnings denied. The nightly private Rustdoc JSON
+inventory counted 14 of 14 named items with attached documentation in the
+normal binary. Separately reviewed all six test bodies and confirmed their
+registration in the expanded test harness. The C11 and C++17 clients built
+with warnings denied, and the Python client passed in ordinary and optimized
+modes. The artifact-selection controls, format checks and shell syntax check
+passed. Verification covered these release consumers under the owner's
+full-check waiver. The repository inventory still has 897 tracked Rust files
+without an exact ledger reference.
+
 ## Next work
 
 Trace certainty through witnessed DOP construction, expansion and refresh.
 The box and plane report migration above covers the general carrier's report
-validators. Check the release consumer's extraction of extrusion and manifold
-outcomes against the certainty it reports for the composed model.
+validators. Check whether the foreign binding fixtures distinguish a drilled
+cube from an unchanged cube with the same outer bounds and paired edges.
 
 Follow diagnostic formatting through higher-level geometric source records that
 can retain both an operation result and its original source.

@@ -191,6 +191,10 @@ for package in meta["packages"]:
 print(f"resolution: {len(crates)} released crates from packages, nothing from {root}")
 EOF
 
+echo "== testing the shipped user path's acceptance checks"
+(cd "${consumer}" && CARGO_TARGET_DIR="${target}/consumer" "${cargo_command[@]}" \
+  test --locked --bin user_path)
+
 echo "== building C and C++ consumers of the packaged csgrs-ffi"
 ffi="${work}/packages/csgrs-ffi-${version[csgrs-ffi]}"
 patches=()

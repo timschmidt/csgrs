@@ -76,9 +76,10 @@ costs apply to the named fixtures and revisions. [Successive operations](success
   general sampled path has exact frames in nested square roots and does not
   compose with a later strict Boolean ([properties.md](../properties.md)
   target 15).
-- **Twisted side walls.** `curve::extrude_twisted` checks that its result is
-  a closed manifold, not that it is embedded. A thin profile can get side
-  walls that cross: the strip `[1, 1 + 2^-20] x [0, 2]` with a 90 degree
+- **Twisted side walls.** For a nonempty result, `curve::extrude_twisted`
+  checks for unique nondegenerate faces and oppositely paired geometric edges.
+  Vertex links and self-intersections remain unchecked. A thin profile can get
+  crossing side walls. For example, the strip `[1, 1 + 2^-20] x [0, 2]` with a 90 degree
   twist in three slices and end scale `(1/2, 2/3)` gives a closed mesh with
   negative signed volume.
 - **Opposite revolution loops.** A partial `curve::revolve` turn revolves
@@ -100,10 +101,15 @@ Run these after the last change, in addition to the
    each package builds from its own contents. It then builds a project outside
    the repository that depends on the released versions, resolved only from
    the unpacked packages, and runs:
-   - the csgrs user path (`scripts/release-consumer/user_path.rs`): construct,
-     transform, compose under `STRICT` with certified certainty, validate the
-     closed manifold and exact volume, export STL, OBJ and PLY, reimport STL
-     and OBJ, and check each format's counts and round trip;
+   - the csgrs user path (`scripts/release-consumer/user_path.rs`) and its
+     regression tests. A strict modeling session drills a cube along two axes
+     and checks cumulative predicate certainty and exact signed volume. The
+     consumer checks geometric edge pairing and one link cycle per rational
+     vertex on the modeled surface and the STL and OBJ reimports. It compares
+     their coordinates with the source projections and validates each PLY
+     corner position, oriented face normal and index. The STL reimport must
+     record projected coordinates and missing source history. The OBJ receipt
+     certifies the import decisions on the coordinates in the file.
    - every packaged README quick start, extracted from its `quickstart` markers;
      the interval examples check typed scalar rejection, Cartesian composition
      and a certified flow endpoint consumed by a subsequent horizon;
