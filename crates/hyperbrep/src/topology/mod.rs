@@ -21,9 +21,9 @@ use crate::geometry::{
     Curve3, Curve3ExactData, Curve3Kind, CurveParameterLocation, EllipseArcExactData, Pcurve,
     Surface, SurfaceExactData, SurfaceIntersectionBoundaryContact, SurfaceIntersectionCurve,
     SurfaceIntersectionOperand, SurfaceIntersectionPcurve, SurfaceIsoAxis, SurfaceKind,
-    SurfaceParameterDomain, SurfacePcurveCorrespondence, SweepProgress,
-    affine_transform_orientation, materialize_nurbs_parameter_graph,
-    rational_bilinear_parameter_curve, resolve_planar_classification,
+    SurfacePcurveCorrespondence, SweepProgress, affine_transform_orientation,
+    materialize_nurbs_parameter_graph, rational_bilinear_parameter_curve,
+    resolve_planar_classification,
 };
 use crate::{GeometricPoint3, Parameter, ParameterRange};
 

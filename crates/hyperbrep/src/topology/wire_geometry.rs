@@ -108,25 +108,10 @@ fn join_source_restrictions(
         ) else {
             return Ok(None);
         };
-        let joined = match Curve2::try_analytic_parallel(
+        return certified_parallel_join(Curve2::try_analytic_parallel(
             first_view.parallel().clone(),
             hypercurve::BezierParameterRange2::try_new(start.clone(), end.clone())?,
-        ) {
-            Ok(joined) => joined,
-            // Adjacent regular pieces can meet at a cusp. Failure to prove
-            // their joined range leaves both original pieces in the proof.
-            Err(hypercurve::ExactCurveError::Blocked(blocker))
-                if blocker.reason() != hypercurve::UncertaintyReason::BudgetExhausted =>
-            {
-                return Ok(None);
-            }
-            Err(hypercurve::ExactCurveError::Invalid {
-                cause: hypercurve::CurveError::Topology(_),
-                ..
-            }) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        return Ok(joined.has_certified_injective_image()?.then_some(joined));
+        ));
     }
     let (Some((source, first_range, reversed)), Some((other, second_range, other_reversed))) =
         (first.source_restriction(), second.source_restriction())
@@ -169,11 +154,56 @@ fn join_source_restrictions(
     }))
 }
 
+/// Keep a reconstructed parallel only when its whole image is certified injective.
+/// A cusp or incomplete regularity proof leaves both original pieces in the path.
+/// Propagate resource refusals and invalid input with their construction context.
+fn certified_parallel_join(
+    result: hypercurve::ExactCurveResult<Curve2>,
+) -> Result<Option<Curve2>, GeometryError> {
+    match result {
+        Ok(curve) => Ok(curve.has_certified_injective_image()?.then_some(curve)),
+        Err(hypercurve::ExactCurveError::Blocked(blocker))
+            if !blocker.reason().is_resource_failure() =>
+        {
+            Ok(None)
+        }
+        Err(hypercurve::ExactCurveError::Invalid {
+            cause: hypercurve::CurveError::Topology(_),
+            ..
+        }) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 #[cfg(test)]
 /// Source, direction, cusp and injectivity cases for cyclic reassembly.
 mod tests {
     use super::*;
     use hypercurve::CurveParameterRange2;
+
+    /// Exercise the join decision with a real unaddressable control-net error.
+    /// The consumer must preserve that error just as it preserves a work refusal.
+    #[test]
+    fn a_storage_refusal_cannot_authorize_a_parallel_join_fallback() {
+        let line = RationalBezier2::try_new(
+            vec![
+                CurvePoint2::from_values(0, 0),
+                CurvePoint2::from_values(1, 0),
+            ],
+            vec![Real::one(); 2],
+        )
+        .unwrap();
+        let error = line.elevated_to_degree(usize::MAX).unwrap_err();
+        assert!(
+            matches!(error, hypercurve::ExactCurveError::Blocked(blocker)
+            if blocker.reason() == hypercurve::UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            certified_parallel_join(Err(error.clone())),
+            Err(GeometryError::from(error))
+        );
+        assert!(line.elevated_to_degree(2).is_ok());
+    }
 
     /// Join a split regular parallel in both directions and keep mismatched traversals separate.
     #[test]

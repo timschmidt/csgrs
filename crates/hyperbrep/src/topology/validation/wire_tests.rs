@@ -439,3 +439,105 @@ fn a_self_crossing_inside_one_cubic_invalidates_its_wire() {
     .unwrap();
     replay_area(&native_sheet(vec![chord, simple]).unwrap(), &Real::from(54));
 }
+
+/// A rational arc returns to the left chart side. The straight return path
+/// can close on either side of the arc, reversing the material winding.
+#[test]
+fn same_side_tensor_trim_orientation_follows_the_return_path() {
+    let patch = Surface::rational_bezier(
+        vec![
+            vec![point(0, 0), point(1, 0)],
+            vec![point(0, 1), point(1, 1)],
+        ],
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap();
+    let uv = |x: i32, y: i32| {
+        CurvePoint2::new(
+            (Real::from(x) / Real::from(4)).unwrap(),
+            (Real::from(y) / Real::from(4)).unwrap(),
+        )
+    };
+    let arc = Curve2::from(
+        RationalBezier2::try_new(
+            vec![uv(0, 1), uv(1, 1), uv(1, 2), uv(1, 3), uv(0, 3)],
+            vec![
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                Real::from(2),
+            ],
+        )
+        .unwrap(),
+    );
+    for right_return in [true, false] {
+        let mut path = vec![arc.clone()];
+        let corners = if right_return {
+            vec![uv(0, 3), uv(2, 3), uv(2, 1), uv(0, 1)]
+        } else {
+            vec![uv(0, 3), uv(0, 1)]
+        };
+        path.extend(corners.windows(2).map(|ends| {
+            Curve2::from(LineSeg2::try_new(ends[0].clone(), ends[1].clone()).unwrap())
+        }));
+        for reversed in [false, true] {
+            let mut curves = path.clone();
+            if reversed {
+                curves = curves.iter().rev().map(|c| c.reversed().unwrap()).collect();
+            }
+            let mut builder = ArenaModelBuilder::new();
+            let surface = builder.surface(patch.clone()).unwrap();
+            let vertices: Vec<_> = curves
+                .iter()
+                .map(|c| builder.vertex(patch.point_at(&c.start()).unwrap()).unwrap())
+                .collect();
+            let mut uses = Vec::new();
+            for (i, source) in curves.into_iter().enumerate() {
+                let spatial = Curve3::tensor_image(patch.clone(), source.clone()).unwrap();
+                let domain = spatial.domain().clone();
+                let curve = builder.curve(spatial).unwrap();
+                let edge = builder
+                    .edge(
+                        vertices[i],
+                        vertices[(i + 1) % vertices.len()],
+                        curve,
+                        domain,
+                    )
+                    .unwrap();
+                let pcurve = builder.pcurve(Pcurve::new(source)).unwrap();
+                uses.push(
+                    builder
+                        .edge_use(
+                            edge,
+                            Direction::Forward,
+                            pcurve,
+                            ParameterCorrespondence::identity(),
+                        )
+                        .unwrap(),
+                );
+            }
+            let wire = builder.wire(uses).unwrap();
+            let (correct, incorrect) = if right_return != reversed {
+                (Orientation::Reversed, Orientation::Forward)
+            } else {
+                (Orientation::Forward, Orientation::Reversed)
+            };
+            assert_eq!(
+                builder.face(surface, incorrect, wire, vec![]),
+                Err(BuildError::InconsistentWireOrientation(wire))
+            );
+            let face = builder.face(surface, correct, wire, vec![]).unwrap();
+            builder.shell(vec![face]).unwrap();
+            let json = builder.finish().unwrap().to_json().unwrap();
+            let cold = crate::persistence::ImportedModel::from_json(
+                &json,
+                &crate::ArchiveLimits::default(),
+            )
+            .unwrap()
+            .validate()
+            .unwrap();
+            assert_eq!(cold.to_json().unwrap(), json);
+        }
+    }
+}

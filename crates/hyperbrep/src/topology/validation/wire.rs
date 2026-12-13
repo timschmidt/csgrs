@@ -7,7 +7,7 @@ use crate::topology::*;
 impl ArenaModelBuilder {
     /// Compare signed chart area with the winding required by face orientation and
     /// outer or hole role. If the contour lacks a signed area formula, try path
-    /// area and the tensor graph or simple-loop orientation witnesses.
+    /// area, a directed tensor trim on an extremal line, or planar loop orientation.
     pub(in crate::topology) fn validate_wire_orientation(
         &self,
         wire: WireId,
@@ -36,12 +36,20 @@ impl ArenaModelBuilder {
                         &Real::zero(),
                         crate::STRICT_PREDICATES,
                     ))?,
-                    None => match self.tensor_graph_wire_orientation(wire, surface) {
-                        Ok(order) => order,
-                        Err(BuildError::Geometry(GeometryError::UnsupportedPcurveContour)) => {
-                            curve_path_orientation(&path)?
+                    None => match self.surface_ref(surface)?.kind() {
+                        SurfaceKind::RationalBezier | SurfaceKind::Nurbs => {
+                            match orientation_on_bound(&path) {
+                                Ok(Some(order)) => order,
+                                Ok(None) => curve_path_orientation(&path)?,
+                                Err(BuildError::Geometry(error))
+                                    if error.allows_alternative_proof() =>
+                                {
+                                    curve_path_orientation(&path)?
+                                }
+                                Err(error) => return Err(error),
+                            }
                         }
-                        Err(error) => return Err(error),
+                        _ => curve_path_orientation(&path)?,
                     },
                 }
             }
@@ -65,203 +73,6 @@ impl ArenaModelBuilder {
                 }
             }
         }
-    }
-
-    /// Infer traversal for a closed rectangular tensor chart with one rational
-    /// graph piece and axis-parallel segments. Compare the graph endpoints and
-    /// the occupied sides. Independent axis witnesses must agree when both apply.
-    pub(in crate::topology) fn tensor_graph_wire_orientation(
-        &self,
-        wire: WireId,
-        surface: SurfaceId,
-    ) -> Result<std::cmp::Ordering, BuildError> {
-        let surface = self.surface_ref(surface)?;
-        if !matches!(
-            surface.kind(),
-            SurfaceKind::RationalBezier | SurfaceKind::Nurbs
-        ) {
-            return Err(GeometryError::UnsupportedPcurveContour.into());
-        }
-        let SurfaceParameterDomain::Closed(u_domain) = surface.domain().u() else {
-            return Err(GeometryError::UnsupportedPcurveContour.into());
-        };
-        let SurfaceParameterDomain::Closed(v_domain) = surface.domain().v() else {
-            return Err(GeometryError::UnsupportedPcurveContour.into());
-        };
-        let wire = self.wire_ref(wire)?;
-        let mut graph_endpoints = None;
-        let mut has_left_boundary = false;
-        let mut has_right_boundary = false;
-        let mut has_bottom_boundary = false;
-        let mut has_top_boundary = false;
-        for edge_use in &wire.edge_uses {
-            let pcurve = self.pcurve_ref(self.edge_use_ref(*edge_use)?.pcurve)?;
-            match pcurve.curve().geometry() {
-                Some(CurveGeometry2::RationalBezier(_)) | Some(CurveGeometry2::Nurbs(_)) => {
-                    if graph_endpoints.is_some() {
-                        return Err(GeometryError::UnsupportedPcurveContour.into());
-                    }
-                    let start = pcurve.curve().start();
-                    let end = pcurve.curve().end();
-                    graph_endpoints = Some((
-                        start.clone(),
-                        end.clone(),
-                        decided_model_order(compare_reals(
-                            (end)
-                                .coordinates()
-                                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                                .x(),
-                            (start)
-                                .coordinates()
-                                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                                .x(),
-                            crate::STRICT_PREDICATES,
-                        ))?,
-                        decided_model_order(compare_reals(
-                            (end)
-                                .coordinates()
-                                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                                .y(),
-                            (start)
-                                .coordinates()
-                                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                                .y(),
-                            crate::STRICT_PREDICATES,
-                        ))?,
-                    ));
-                }
-                Some(CurveGeometry2::Line(line))
-                    if real_values_equal(line.start().x(), line.end().x())? =>
-                {
-                    has_left_boundary |=
-                        real_values_equal(line.start().x(), u_domain.represented_start()?)?;
-                    has_right_boundary |=
-                        real_values_equal(line.start().x(), u_domain.represented_end()?)?;
-                }
-                Some(CurveGeometry2::Line(line))
-                    if real_values_equal(line.start().y(), line.end().y())? =>
-                {
-                    has_bottom_boundary |=
-                        real_values_equal(line.start().y(), v_domain.represented_start()?)?;
-                    has_top_boundary |=
-                        real_values_equal(line.start().y(), v_domain.represented_end()?)?;
-                }
-                Some(CurveGeometry2::Line(_)) => {
-                    return Err(GeometryError::UnsupportedPcurveContour.into());
-                }
-                _ => return Err(GeometryError::UnsupportedPcurveContour.into()),
-            }
-        }
-        let (graph_start, graph_end, graph_u_direction, graph_v_direction) =
-            graph_endpoints.ok_or(GeometryError::UnsupportedPcurveContour)?;
-        let mut candidates = Vec::with_capacity(2);
-        let graph_on_left = real_values_equal(
-            (graph_start)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .x(),
-            u_domain.represented_start()?,
-        )? && real_values_equal(
-            (graph_end)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .x(),
-            u_domain.represented_start()?,
-        )?;
-        let graph_on_right = real_values_equal(
-            (graph_start)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .x(),
-            u_domain.represented_end()?,
-        )? && real_values_equal(
-            (graph_end)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .x(),
-            u_domain.represented_end()?,
-        )?;
-        let effective_left = if graph_on_left != graph_on_right {
-            Some(if graph_on_left {
-                !has_right_boundary
-            } else {
-                has_left_boundary
-            })
-        } else if has_left_boundary != has_right_boundary {
-            Some(has_left_boundary)
-        } else {
-            None
-        };
-        if graph_v_direction != std::cmp::Ordering::Equal
-            && let Some(effective_left) = effective_left
-        {
-            candidates.push(match (graph_v_direction, effective_left) {
-                (std::cmp::Ordering::Greater, true) | (std::cmp::Ordering::Less, false) => {
-                    std::cmp::Ordering::Greater
-                }
-                (std::cmp::Ordering::Less, true) | (std::cmp::Ordering::Greater, false) => {
-                    std::cmp::Ordering::Less
-                }
-                (std::cmp::Ordering::Equal, _) => unreachable!("equal graph span rejected"),
-            });
-        }
-        let graph_on_bottom = real_values_equal(
-            (graph_start)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .y(),
-            v_domain.represented_start()?,
-        )? && real_values_equal(
-            (graph_end)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .y(),
-            v_domain.represented_start()?,
-        )?;
-        let graph_on_top = real_values_equal(
-            (graph_start)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .y(),
-            v_domain.represented_end()?,
-        )? && real_values_equal(
-            (graph_end)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .y(),
-            v_domain.represented_end()?,
-        )?;
-        let effective_bottom = if graph_on_bottom != graph_on_top {
-            Some(if graph_on_bottom {
-                !has_top_boundary
-            } else {
-                has_bottom_boundary
-            })
-        } else if has_bottom_boundary != has_top_boundary {
-            Some(has_bottom_boundary)
-        } else {
-            None
-        };
-        if graph_u_direction != std::cmp::Ordering::Equal
-            && let Some(effective_bottom) = effective_bottom
-        {
-            candidates.push(match (graph_u_direction, effective_bottom) {
-                (std::cmp::Ordering::Less, true) | (std::cmp::Ordering::Greater, false) => {
-                    std::cmp::Ordering::Greater
-                }
-                (std::cmp::Ordering::Greater, true) | (std::cmp::Ordering::Less, false) => {
-                    std::cmp::Ordering::Less
-                }
-                (std::cmp::Ordering::Equal, _) => unreachable!("equal graph span rejected"),
-            });
-        }
-        let Some(first) = candidates.first().copied() else {
-            return Err(GeometryError::UnsupportedPcurveContour.into());
-        };
-        if candidates.iter().any(|candidate| *candidate != first) {
-            return Err(GeometryError::UnsupportedPcurveContour.into());
-        }
-        Ok(first)
     }
 
     /// Require one constant latitude strictly between the poles. The directed
@@ -1194,6 +1005,43 @@ impl ArenaModelBuilder {
             .map(|area| Real::from(2) * area)
             .ok_or(BuildError::DegenerateWireArea(wire))
     }
+}
+
+/// Find a straight trim on a side of the whole path's certified enclosure.
+/// The caller has already proved the loop simple. Its bounded interior is on
+/// the box side of this segment, so the segment direction determines winding.
+/// Loose bounds or a loop without an extremal line can leave this undecided.
+fn orientation_on_bound(path: &CurvePath2) -> Result<Option<std::cmp::Ordering>, BuildError> {
+    if !path
+        .curves()
+        .iter()
+        .any(|curve| matches!(curve.geometry(), Some(CurveGeometry2::Line(_))))
+    {
+        return Ok(None);
+    }
+    let bounds = path.bounds().map_err(GeometryError::from)?;
+    for curve in path.curves() {
+        let Some(CurveGeometry2::Line(line)) = curve.geometry() else {
+            continue;
+        };
+        let (start, end) = (line.start(), line.end());
+        // Walk the four sides counterclockwise. Increasing progress in the
+        // indicated direction puts the bounded interior on the left.
+        for (side, first, last, from, to) in [
+            (bounds.min_y(), start.y(), end.y(), start.x(), end.x()),
+            (bounds.max_x(), start.x(), end.x(), start.y(), end.y()),
+            (bounds.max_y(), start.y(), end.y(), end.x(), start.x()),
+            (bounds.min_x(), start.x(), end.x(), end.y(), start.y()),
+        ] {
+            if real_values_equal(first, side)? && real_values_equal(last, side)? {
+                let order = decided_model_order(compare_reals(to, from, crate::STRICT_PREDICATES))?;
+                if !order.is_eq() {
+                    return Ok(Some(order));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Require two boundary images to be disjoint. Any certified shared image
