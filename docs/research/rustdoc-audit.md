@@ -55377,10 +55377,65 @@ the harness module and its six helpers. Compiler expansion registered both
 documented process tests and both ran. Of 3,181 tracked Rust sources, 783
 still lack an exact path reference in this ledger.
 
+## PCB panel substrates, instance identity and review drawings (2026-12-13)
+
+Reviewed all of `crates/hypercircuit/src/panel.rs` and its fixtures in
+`crates/hypercircuit/src/panel/tests.rs`. The panel layer owns placement,
+instance identity and manufacturing dimensions. Hypercurve owns filled-set
+semantics, intersection and segment distance (P6, P12, P19). Tooling holes,
+keepouts, separation operations and coupons carry manufacturing intent.
+Validation checks specified identities, substrate geometry and rail dimensions.
+
+On `3f4bf2856`, new fixtures reproduced acceptance of a child in a concave
+notch, overlap reported for separated triangles, and acceptance of too little
+diagonal material between boards. The replacement checks use regularized
+difference for containment and intersection for interior overlap. Boundary
+segment pairs include holes. Tests place another board inside a reflected
+and rotated cutout, accept a 3–4–5 gap at five units and reject it at six.
+A negative minimum produced a spurious gap finding during development.
+The regression requires the dimension error alone. A cancelled validation
+returns its work receipt and the same geometry passes on a fresh attempt.
+The panel gate reports curved contours explicitly, including curved cutouts.
+Its pairwise checks may inspect every child pair and boundary-segment pair.
+
+The drawing fixture on the starting revision received a fractional expression
+as an SVG coordinate and an unescaped ampersand in an attribute. Drawings
+now use checked decimal projection, include cutouts, preserve XML attribute
+whitespace and refuse forbidden label characters. Direct child lookup also
+selected the first of two instances with the same name. Point lookup,
+assembly and test access now reject that ambiguity even across source boards.
+The release regression checks a geometric refusal through semantic validation
+and a drawing refusal from packaging against an existing report.
+
+Reviewed all six tests and the helpers in
+`crates/hypercircuit/tests/board_boundary_receipts.rs`. Their witnesses cover
+strict retries after approximate decisions, regularized holes, a circular cap,
+invalid queries and near-boundary rational points. The panel changes also
+touch the cardinal basis in `crates/hypercircuit/src/coordinates.rs`, child
+selection in `crates/hypercircuit/src/assembly.rs`, XML escaping in
+`crates/hypercircuit/src/schematic.rs`, panel errors in
+`crates/hypercircuit/src/interchange.rs` and
+`crates/hypercircuit/src/manufacturing_release.rs`, and one release fixture in
+`crates/hypercircuit/tests/workflow.rs`. These are item-specific follow-ups.
+
+The combined-feature private library JSON included all 138 named authored
+items emitted from the panel module with attached prose. Another 54 derived
+trait members had no directly attached prose. The test-only items were
+reviewed in source. With `drc,interchange`, all 50 library tests, six
+board-boundary tests, two CLI tests and ten workflow tests passed. With
+`layout` alone, all 12 panel tests passed. Workspace formatting, focused
+warnings-denied Clippy and private HTML builds with warnings denied under
+both feature selections passed. The rendered pages include the public
+containment rule, private transformed substrate fields and typed frame
+diagnostic. The tracked-file inventory
+completed with 778 of 3,182 Rust sources still lacking an exact ledger path.
+
 ## Next work
 
-Trace the remaining conversions of panel issues and evidence-specific JSON
-and UTF-8 failures into diagnostic text. Reconcile which fabrication files
+Trace the construction errors carried as text by board-boundary conversion.
+Review orientation and side in panel assembly and the treatment of authored
+access frames during panel expansion. Trace evidence-specific JSON
+and UTF-8 failures converted into diagnostic text. Reconcile which fabrication files
 and blocker counts are independently checked against the release catalog
 and which come from the inner fabrication manifest.
 Reconcile the unfiltered ordinary Easyduino release snapshot against complete

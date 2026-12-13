@@ -412,6 +412,11 @@ pub enum ManufacturingReleaseError {
         /// Failure reported by the fabrication manifest reader.
         crate::FabricationManifestError,
     ),
+    /// Panel assembly, test access expansion or drawing output failed.
+    Panel(
+        /// Owning panel diagnostic, including its original geometry or projection cause.
+        crate::PanelIssue,
+    ),
     /// The manufacturing frame is inconsistent.
     CoordinateFrame(
         /// Geometry convention rejected during release construction or replay.
@@ -466,6 +471,7 @@ impl Display for ManufacturingReleaseError {
             Self::ManifestJson(error) => {
                 write!(formatter, "invalid manufacturing release manifest: {error}")
             }
+            Self::Panel(error) => write!(formatter, "release panel: {error}"),
             Self::CoordinateFrame(error) => {
                 write!(formatter, "invalid release coordinate frame: {error}")
             }
@@ -492,6 +498,7 @@ impl std::error::Error for ManufacturingReleaseError {
             Self::SemanticDocument(error) => Some(error),
             Self::FabricationManifest(error) => Some(error),
             Self::CoordinateFrame(error) => Some(error),
+            Self::Panel(error) => Some(error),
             _ => None,
         }
     }
@@ -689,7 +696,7 @@ impl ManufacturingReleaseBundle {
             report
                 .assembly
                 .canonical_v2_for_panel(release_identity, panel, &pcb.id)
-                .map_err(|error| ManufacturingReleaseError::Io(format!("{error:?}")))?
+                .map_err(ManufacturingReleaseError::Panel)?
         } else {
             report.assembly.canonical_v2(
                 release_identity,
@@ -810,7 +817,7 @@ impl ManufacturingReleaseBundle {
             if let Some(panel) = &document.panel {
                 let panel_access = panel
                     .panelize_test_access(&pcb.id, &document.test_intent)
-                    .map_err(|error| ManufacturingReleaseError::Io(format!("{error:?}")))?;
+                    .map_err(ManufacturingReleaseError::Panel)?;
                 let panel_path = "test/panel-test-access.json";
                 let panel_bytes = serde_json::to_vec_pretty(&panel_access)
                     .expect("panel test access is infallibly serializable");
@@ -836,9 +843,7 @@ impl ManufacturingReleaseBundle {
             )?);
             files.insert(json_path.into(), json);
             let svg_path = "panel/panel.svg";
-            let svg = panel
-                .to_svg()
-                .map_err(|error| ManufacturingReleaseError::Io(format!("{error:?}")))?;
+            let svg = panel.to_svg().map_err(ManufacturingReleaseError::Panel)?;
             descriptors.push(ReleaseArtifactDescriptor::from_bytes(
                 svg_path,
                 ReleaseArtifactRole::Drawing,

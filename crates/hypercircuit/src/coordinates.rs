@@ -196,20 +196,26 @@ impl RigidTransform2 {
 
     /// Negate local X if mirrored, rotate by the selected quarter turns, then add translation.
     pub fn apply(&self, point: [Real; 2]) -> [Real; 2] {
-        let [mut x, y] = point;
-        if self.mirror_x {
-            x = -x;
-        }
-        let [x, y] = match self.quarter_turns {
-            QuarterTurns::Zero => [x, y],
-            QuarterTurns::One => [-y, x],
-            QuarterTurns::Two => [-x, -y],
-            QuarterTurns::Three => [y, -x],
-        };
+        let [x, y] = self.orient(point);
         [
             x + self.translation[0].clone(),
             y + self.translation[1].clone(),
         ]
+    }
+
+    /// Apply the linear part alone, including reflection. The images of the two unit
+    /// axes are the columns of the exact matrix used to transform an entire region.
+    pub(crate) fn orient(&self, point: [Real; 2]) -> [Real; 2] {
+        let [mut x, y] = point;
+        if self.mirror_x {
+            x = -x;
+        }
+        match self.quarter_turns {
+            QuarterTurns::Zero => [x, y],
+            QuarterTurns::One => [-y, x],
+            QuarterTurns::Two => [-x, -y],
+            QuarterTurns::Three => [y, -x],
+        }
     }
 }
 

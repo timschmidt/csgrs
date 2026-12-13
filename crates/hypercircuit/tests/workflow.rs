@@ -779,6 +779,41 @@ fn panel_release_expands_components_and_test_access_without_losing_child_identit
     assert_eq!(assembly["panel"], "panel-a");
     assert_eq!(assembly["components"][0]["panel_child"], "unit-1");
     let report = document.release_report(ReleaseOptions::default()).unwrap();
+    let mut invalid = document.clone();
+    invalid.panel.as_mut().unwrap().children[0]
+        .transform
+        .translation[0] = Real::from(300);
+    let error = ManufacturingReleaseBundle::from_report(
+        &invalid,
+        &report,
+        ManufacturingReleaseOptions::for_document(&invalid),
+    )
+    .unwrap_err();
+    let semantic = std::error::Error::source(&error).unwrap();
+    let panel_issue = semantic
+        .source()
+        .and_then(|source| source.downcast_ref::<hypercircuit::PanelIssue>());
+    assert_eq!(
+        panel_issue,
+        Some(&hypercircuit::PanelIssue::ChildOutsidePanel(
+            "unit-1".into()
+        ))
+    );
+    let mut invalid_drawing = document.clone();
+    invalid_drawing.panel.as_mut().unwrap().children[0].id = "unit\u{1}".into();
+    let error = ManufacturingReleaseBundle::from_report(
+        &invalid_drawing,
+        &report,
+        ManufacturingReleaseOptions::for_document(&invalid_drawing),
+    )
+    .unwrap_err();
+    assert_eq!(
+        std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<hypercircuit::PanelIssue>()),
+        Some(&hypercircuit::PanelIssue::InvalidDrawingId(
+            "unit\u{1}".into()
+        ))
+    );
     document.pcb = None;
     for panel in [document.panel.take(), None] {
         document.panel = panel;

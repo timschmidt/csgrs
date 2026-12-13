@@ -1,8 +1,10 @@
-//! Typed PCB panel manufacturing intent.
+//! Manufacturing intent for a PCB panel and its placed child boards.
+//! Validation checks filled linear substrates and their pairwise clearances. Assembly
+//! and test access refer to child instance names. SVG is a decimal review drawing.
 
 use crate::predicate::RealPredicateExt as _;
-use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use hypercurve::{BooleanOp, CurveRegion2, ExactCurveError, Segment2};
+use std::collections::{BTreeMap, BTreeSet};
 
 use hyperlattice::Point2;
 
@@ -14,9 +16,13 @@ use crate::{
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelBoardInstance {
+    /// Instance name, unique among the named features of this panel.
     pub id: String,
+    /// Source board identity used for assembly and test-access expansion.
     pub board: BoardId,
+    /// Exterior and substrate cutouts in the child’s local coordinates.
     pub outline: BoardOutline,
+    /// Map from board-local coordinates to the panel, applied before placement checks.
     pub transform: RigidTransform2,
 }
 
@@ -24,10 +30,14 @@ pub struct PanelBoardInstance {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelRail {
+    /// Rail identifier in the panel’s feature namespace.
     pub id: String,
     #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
+    /// Authored corner of the rectangular rail in panel coordinates.
     pub origin: Point2,
+    /// Horizontal extent, checked against the panel’s minimum rail size.
     pub width: Real,
+    /// Vertical extent, checked against the same minimum.
     pub height: Real,
 }
 
@@ -35,10 +45,14 @@ pub struct PanelRail {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelToolingHole {
+    /// Tooling feature identifier in the panel.
     pub id: String,
     #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
+    /// Authored drill center in panel coordinates.
     pub center: Point2,
+    /// Specified drill diameter in panel length units.
     pub diameter: Real,
+    /// Whether the design calls for a plated hole.
     pub plated: bool,
 }
 
@@ -46,11 +60,16 @@ pub struct PanelToolingHole {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelFiducial {
+    /// Optical target identifier in the panel.
     pub id: String,
+    /// Owning child for a local target, or `None` for a global target.
     pub child: Option<String>,
     #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::point"))]
+    /// Target center in the owning coordinate system.
     pub center: Point2,
+    /// Diameter of the fiducial copper.
     pub copper_diameter: Real,
+    /// Diameter of the reserved opening around the target.
     pub clearance_diameter: Real,
 }
 
@@ -58,32 +77,52 @@ pub struct PanelFiducial {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelSeparationFeature {
+    /// Solid tab connecting the named board to its surroundings.
     BreakawayTab {
+        /// Feature identifier in the panel.
         id: String,
+        /// Child instance attached by this feature.
         child: String,
+        /// Authored feature width in panel length units.
         width: Real,
     },
+    /// Perforated breakaway feature on one child.
     MouseBites {
+        /// Feature identifier in the panel.
         id: String,
+        /// Child instance attached by this feature.
         child: String,
+        /// Diameter of each perforation.
         hole_diameter: Real,
+        /// Center-to-center spacing of successive holes.
         pitch: Real,
+        /// Requested number of perforations.
         count: usize,
     },
+    /// Straight scored line leaving a specified substrate thickness.
     VScore {
+        /// Feature identifier in the panel.
         id: String,
+        /// First endpoint of the score line in panel coordinates.
         start: [Real; 2],
+        /// Last endpoint of the score line in panel coordinates.
         end: [Real; 2],
+        /// Thickness of substrate to leave at the score.
         remaining_thickness: Real,
     },
+    /// Separation cut along an ordered polyline.
     RoutedPath {
+        /// Feature identifier in the panel.
         id: String,
+        /// Authored feature width in panel length units.
         width: Real,
+        /// Ordered vertices of the authored routing path.
         points: Vec<[Real; 2]>,
     },
 }
 
 impl PanelSeparationFeature {
+    /// Borrow the shared feature ID for panel-wide uniqueness checks.
     fn id(&self) -> &str {
         match self {
             Self::BreakawayTab { id, .. }
@@ -98,9 +137,13 @@ impl PanelSeparationFeature {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelCoupon {
+    /// Coupon identifier in the panel.
     pub id: String,
+    /// Design-supplied description of the process or measurement.
     pub purpose: String,
+    /// Coupon-local substrate contours.
     pub outline: BoardOutline,
+    /// Placement of the coupon in panel coordinates.
     pub transform: RigidTransform2,
 }
 
@@ -108,8 +151,11 @@ pub struct PanelCoupon {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelMarkingRegion {
+    /// Marking identifier in the panel.
     pub id: String,
+    /// Owning child, or `None` for a panel-level marking.
     pub child: Option<String>,
+    /// Boundary of the reserved marking area in the owning coordinates.
     pub outline: BoardOutline,
 }
 
@@ -117,14 +163,22 @@ pub struct PanelMarkingRegion {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelEdgeRequirement {
+    /// Request plating on a named child edge.
     EdgePlating {
+        /// Child instance to receive the operation.
         child: String,
+        /// Design-supplied edge identifier on that board.
         edge: String,
     },
+    /// Request a bevel with an authored angle and depth.
     Bevel {
+        /// Child instance to receive the operation.
         child: String,
+        /// Design-supplied edge identifier on that board.
         edge: String,
+        /// Specified bevel angle in degrees.
         angle_degrees: Real,
+        /// Specified bevel depth in panel length units.
         depth: Real,
     },
 }
@@ -133,20 +187,35 @@ pub enum PanelEdgeRequirement {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelDefinition {
+    /// Panel identity used to qualify child-level evidence.
     pub id: String,
+    /// Panel coordinate convention, checked for a nonblank ID and consistent handedness.
     pub frame: CoordinateFrame2,
+    /// Panel substrate exterior and cutouts in panel coordinates.
     pub outline: BoardOutline,
+    /// Required positive substrate thickness.
     pub thickness: Real,
+    /// Required positive Euclidean separation between distinct child substrates.
     pub minimum_web: Real,
+    /// Smallest admitted width and height of each panel rail.
     pub minimum_rail: Real,
+    /// Placed source boards in authored evidence order.
     pub children: Vec<PanelBoardInstance>,
+    /// Reserved rectangular web regions.
     pub rails: Vec<PanelRail>,
+    /// Retained manufacturing keepout contours.
     pub keepouts: Vec<BoardOutline>,
+    /// Retained tooling drills.
     pub tooling_holes: Vec<PanelToolingHole>,
+    /// Global and child-local optical registration features.
     pub fiducials: Vec<PanelFiducial>,
+    /// Separation features carried to manufacturing interchange.
     pub separation: Vec<PanelSeparationFeature>,
+    /// Process-monitoring coupons with their local placements.
     pub coupons: Vec<PanelCoupon>,
+    /// Panel or child marking reservations.
     pub markings: Vec<PanelMarkingRegion>,
+    /// Operations requested for named edges of child boards.
     pub edge_requirements: Vec<PanelEdgeRequirement>,
 }
 
@@ -154,32 +223,130 @@ pub struct PanelDefinition {
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelTestAccess {
+    /// Source child instance for this access claim.
     pub child: String,
+    /// Qualified access record with transformed position and panel frame.
     pub access: TestAccess,
 }
 
-/// Structural panel-validation issue.
+/// A reason panel validation, child selection or review output could not complete successfully.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PanelIssue {
+    /// A required panel or feature identity is blank.
     EmptyId,
-    DuplicateId(String),
-    InvalidFrame,
-    NonPositiveDimension(String),
-    CurvedOutlineRequiresCertifiedGeometry(String),
-    IndeterminateGeometry(String),
-    ChildOutsidePanel(String),
-    ChildOverlap { left: String, right: String },
-    ChildWebTooSmall { left: String, right: String },
-    UnknownChild(String),
-    BoardNotPresent(String),
+    /// Several named panel features share this identifier.
+    DuplicateId(
+        /// Repeated feature ID.
+        String,
+    ),
+    /// The declared panel coordinate frame failed validation.
+    InvalidFrame(
+        /// Original coordinate convention error.
+        crate::CoordinateTransformError,
+    ),
+    /// A required dimension is nonpositive or a rail falls below its minimum.
+    NonPositiveDimension(
+        /// Affected dimension or rail.
+        String,
+    ),
+    /// A contour exceeds the current linear panel gate or drawing domain.
+    CurvedOutlineRequiresCertifiedGeometry(
+        /// Panel or child owning the contour.
+        String,
+    ),
+    /// A strict scalar ordering required for this subject was undecided.
+    IndeterminateGeometry(
+        /// Feature or child pair requiring the comparison.
+        String,
+    ),
+    /// The regularized substrate has no area.
+    EmptySubstrate(
+        /// Identity of the empty panel or child.
+        String,
+    ),
+    /// The authored boundary failed conversion to the board geometry carrier.
+    Boundary {
+        /// Panel or child whose boundary could not be constructed.
+        subject: String,
+        /// Diagnostic from the owning geometry layer.
+        source: crate::BoardBoundaryGeometryError,
+    },
+    /// An exact transform, arrangement or boundary metric could not complete.
+    Geometry {
+        /// Panel, child or child pair involved in the failed operation.
+        subject: String,
+        /// Diagnostic from the owning geometry layer.
+        source: ExactCurveError,
+    },
+    /// The active solver scope denied work or observed cancellation.
+    WorkDenied(
+        /// Receipt from the denying solver scope.
+        hypersolve::work_budget::BudgetExceeded,
+    ),
+    /// A coordinate could not be projected for the review drawing.
+    DrawingCoordinate(
+        /// Original checked decimal conversion error.
+        hyperreal::Problem,
+    ),
+    /// A child label contains a character excluded by XML 1.0.
+    InvalidDrawingId(
+        /// Original child label.
+        String,
+    ),
+    /// Positive-area child material remains outside the panel substrate.
+    ChildOutsidePanel(
+        /// Child instance with material outside.
+        String,
+    ),
+    /// The two children share positive-area material.
+    ChildOverlap {
+        /// Earlier child in authored pair order.
+        left: String,
+        /// Later child in authored pair order.
+        right: String,
+    },
+    /// The disjoint interiors have a boundary gap strictly below the minimum.
+    ChildWebTooSmall {
+        /// Earlier child in authored pair order.
+        left: String,
+        /// Later child in authored pair order.
+        right: String,
+    },
+    /// A feature or point query names a child absent from the panel.
+    UnknownChild(
+        /// Unresolved child identifier.
+        String,
+    ),
+    /// No panel child uses the requested source board.
+    BoardNotPresent(
+        /// Requested source board identifier.
+        String,
+    ),
 }
 
-#[derive(Clone, Debug)]
-struct Bounds {
-    min_x: Real,
-    min_y: Real,
-    max_x: Real,
-    max_y: Real,
+impl std::fmt::Display for PanelIssue {
+    /// Include the affected geometry or feature when rendering a validation issue.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Geometry { subject, source } => write!(f, "panel geometry {subject}: {source}"),
+            Self::Boundary { subject, source } => write!(f, "panel boundary {subject}: {source}"),
+            _ => write!(f, "{self:?}"),
+        }
+    }
+}
+
+impl std::error::Error for PanelIssue {
+    /// Preserve the geometry, frame, formatting or solver diagnostic for programmatic inspection.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Geometry { source, .. } => Some(source),
+            Self::Boundary { source, .. } => Some(source),
+            Self::InvalidFrame(error) => Some(error),
+            Self::DrawingCoordinate(error) => Some(error),
+            Self::WorkDenied(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 impl PanelDefinition {
@@ -193,29 +360,67 @@ impl PanelDefinition {
             .filter(move |child| &child.board == board)
     }
 
-    /// Applies one child transform while retaining exact scalar coordinates.
+    /// Select output instances in authored order, requiring each selected name to identify
+    /// exactly one child across the panel, including children of other board types.
+    pub(crate) fn output_children(
+        &self,
+        board: &BoardId,
+    ) -> Result<Vec<&PanelBoardInstance>, PanelIssue> {
+        let mut seen = BTreeMap::new();
+        let mut selected = Vec::new();
+        for child in &self.children {
+            let matches = &child.board == board;
+            if let Some(previous_matches) = seen.insert(child.id.as_str(), matches)
+                && (matches || previous_matches)
+            {
+                return Err(PanelIssue::DuplicateId(child.id.clone()));
+            }
+            if matches {
+                if child.id.trim().is_empty() {
+                    return Err(PanelIssue::EmptyId);
+                }
+                selected.push(child);
+            }
+        }
+        if selected.is_empty() {
+            return Err(PanelIssue::BoardNotPresent(board.as_str().into()));
+        }
+        Ok(selected)
+    }
+
+    /// Apply the named child’s placement to exact board coordinates in the placement's
+    /// length unit. Blank, absent and ambiguous child names have distinct diagnostics.
     pub fn child_point_to_panel(
         &self,
         child: &str,
         point: [Real; 2],
     ) -> Result<[Real; 2], PanelIssue> {
-        self.children
+        if child.trim().is_empty() {
+            return Err(PanelIssue::EmptyId);
+        }
+        let mut matches = self
+            .children
             .iter()
-            .find(|candidate| candidate.id == child)
-            .map(|candidate| candidate.transform.apply(point))
-            .ok_or_else(|| PanelIssue::UnknownChild(child.into()))
+            .filter(|candidate| candidate.id == child);
+        let instance = matches
+            .next()
+            .ok_or_else(|| PanelIssue::UnknownChild(child.into()))?;
+        if matches.next().is_some() {
+            return Err(PanelIssue::DuplicateId(child.into()));
+        }
+        Ok(instance.transform.apply(point))
     }
 
-    /// Expands board-space DFT access into child-qualified panel-space claims.
+    /// Expand each access claim once per matching child, in child then access order.
+    /// Transform an available point, replace the frame and qualify the ID. The input
+    /// positions are board-local in the placement’s length unit. Other fields, including
+    /// the authored board side, are copied. A board without a child returns an error.
     pub fn panelize_test_access(
         &self,
         board: &BoardId,
         intent: &DesignForTestIntent,
     ) -> Result<Vec<PanelTestAccess>, PanelIssue> {
-        let children = self.children_for_board(board).collect::<Vec<_>>();
-        if children.is_empty() {
-            return Err(PanelIssue::BoardNotPresent(board.as_str().into()));
-        }
+        let children = self.output_children(board)?;
         let mut output = Vec::new();
         for child in children {
             for access in &intent.access {
@@ -240,22 +445,44 @@ impl PanelDefinition {
 
     /// Validates exact linear-outline containment, overlap, web, and identities.
     ///
-    /// Curved outlines are retained losslessly but require the certified
-    /// geometry path instead of being silently approximated for panel gating.
+    /// Child containment includes shared boundaries. Pairwise clearance includes every
+    /// exterior and hole edge and accepts equality with the minimum. One strict validation
+    /// may examine every child pair and every pair of their boundary segments. Algebraic
+    /// work depends on the coordinates. A solver denial takes precedence over partial findings.
+    /// Tooling, keepouts, coupons and separation operations retain authored intent; the
+    /// checks here cover the named references, child substrates and rail dimensions.
     pub fn validate(&self) -> Vec<PanelIssue> {
+        use hypersolve::work_budget::{WorkKind, consume};
+        if let Err(error) = consume(WorkKind::Cancellation, 0) {
+            return vec![PanelIssue::WorkDenied(error)];
+        }
+        let issues = self.validation_issues();
+        match consume(WorkKind::Cancellation, 0) {
+            Ok(()) => issues,
+            Err(error) => vec![PanelIssue::WorkDenied(error)],
+        }
+    }
+
+    /// Collect structural, substrate and rail findings in authored order.
+    fn validation_issues(&self) -> Vec<PanelIssue> {
         let mut issues = Vec::new();
         if self.id.trim().is_empty() {
             issues.push(PanelIssue::EmptyId);
         }
-        if self.frame.validate().is_err() {
-            issues.push(PanelIssue::InvalidFrame);
+        if let Err(error) = self.frame.validate() {
+            issues.push(PanelIssue::InvalidFrame(error));
         }
-        for (name, value) in [
-            ("thickness", &self.thickness),
-            ("minimum_web", &self.minimum_web),
-            ("minimum_rail", &self.minimum_rail),
+        let positive_thickness = self.thickness.predicate_gt(&Real::zero());
+        let positive_web = self.minimum_web.predicate_gt(&Real::zero());
+        for (name, positive) in [
+            ("thickness", positive_thickness),
+            ("minimum_web", positive_web),
+            (
+                "minimum_rail",
+                self.minimum_rail.predicate_gt(&Real::zero()),
+            ),
         ] {
-            match value.predicate_gt(&Real::zero()) {
+            match positive {
                 Some(true) => {}
                 Some(false) => issues.push(PanelIssue::NonPositiveDimension(name.into())),
                 None => issues.push(PanelIssue::IndeterminateGeometry(name.into())),
@@ -288,6 +515,10 @@ impl PanelDefinition {
             .fiducials
             .iter()
             .filter_map(|item| item.child.as_deref())
+            .chain(self.edge_requirements.iter().map(|edge| match edge {
+                PanelEdgeRequirement::EdgePlating { child, .. }
+                | PanelEdgeRequirement::Bevel { child, .. } => child.as_str(),
+            }))
             .chain(
                 self.markings
                     .iter()
@@ -310,76 +541,11 @@ impl PanelDefinition {
                 issues.push(PanelIssue::UnknownChild(child.clone()));
             }
         }
-        let panel_bounds = match linear_bounds(&self.outline, None) {
-            Ok(Some(bounds)) => bounds,
-            Ok(None) => {
-                issues.push(PanelIssue::CurvedOutlineRequiresCertifiedGeometry(
-                    self.id.clone(),
-                ));
-                return issues;
-            }
-            Err(()) => {
-                issues.push(PanelIssue::IndeterminateGeometry(self.id.clone()));
-                return issues;
-            }
-        };
-        let mut children = Vec::new();
-        for child in &self.children {
-            let bounds = match linear_bounds(&child.outline, Some(&child.transform)) {
-                Ok(Some(bounds)) => bounds,
-                Ok(None) => {
-                    issues.push(PanelIssue::CurvedOutlineRequiresCertifiedGeometry(
-                        child.id.clone(),
-                    ));
-                    continue;
-                }
-                Err(()) => {
-                    issues.push(PanelIssue::IndeterminateGeometry(child.id.clone()));
-                    continue;
-                }
-            };
-            match contains(&panel_bounds, &bounds) {
-                Some(true) => {}
-                Some(false) => issues.push(PanelIssue::ChildOutsidePanel(child.id.clone())),
-                None => issues.push(PanelIssue::IndeterminateGeometry(child.id.clone())),
-            }
-            children.push((child.id.as_str(), bounds));
-        }
-        for index in 0..children.len() {
-            for right in children.iter().skip(index + 1) {
-                let left = &children[index];
-                match overlaps(&left.1, &right.1) {
-                    Some(true) => issues.push(PanelIssue::ChildOverlap {
-                        left: left.0.into(),
-                        right: right.0.into(),
-                    }),
-                    Some(false) => match orthogonal_gap(&left.1, &right.1) {
-                        Ok(Some(gap)) => match gap.predicate_lt(&self.minimum_web) {
-                            Some(true) => issues.push(PanelIssue::ChildWebTooSmall {
-                                left: left.0.into(),
-                                right: right.0.into(),
-                            }),
-                            Some(false) => {}
-                            None => issues.push(PanelIssue::IndeterminateGeometry(format!(
-                                "{}:{}",
-                                left.0, right.0
-                            ))),
-                        },
-                        Ok(None) => {}
-                        Err(()) => {
-                            issues.push(PanelIssue::IndeterminateGeometry(format!(
-                                "{}:{}",
-                                left.0, right.0
-                            )));
-                        }
-                    },
-                    None => issues.push(PanelIssue::IndeterminateGeometry(format!(
-                        "{}:{}",
-                        left.0, right.0
-                    ))),
-                }
-            }
-        }
+        let web_squared =
+            (positive_web == Some(true)).then(|| &self.minimum_web * &self.minimum_web);
+        hypercurve::with_strict_topology(|| {
+            self.check_substrates(web_squared.as_ref(), &mut issues)
+        });
         for rail in &self.rails {
             match (
                 rail.width.predicate_ge(&self.minimum_rail),
@@ -399,237 +565,251 @@ impl PanelDefinition {
         issues
     }
 
-    /// Generates a lightweight human review SVG for linear retained outlines.
+    /// Test containment by filled difference, overlap by filled intersection, and minimum
+    /// web by the Euclidean distance between boundaries of disjoint regularized substrates.
+    fn check_substrates(&self, web_squared: Option<&Real>, issues: &mut Vec<PanelIssue>) {
+        let panel = match substrate(&self.id, &self.outline, None) {
+            Ok(region) => region,
+            Err(error) => {
+                issues.push(error);
+                return;
+            }
+        };
+        let mut children = Vec::new();
+        for child in &self.children {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                return;
+            }
+            let region = match substrate(&child.id, &child.outline, Some(&child.transform)) {
+                Ok(region) => region,
+                Err(error) => {
+                    issues.push(error);
+                    continue;
+                }
+            };
+            match region.boolean_region(&panel, BooleanOp::Difference) {
+                Ok(outside) if outside.is_empty() => {}
+                Ok(_) => issues.push(PanelIssue::ChildOutsidePanel(child.id.clone())),
+                Err(source) => issues.push(PanelIssue::Geometry {
+                    subject: child.id.clone(),
+                    source,
+                }),
+            }
+            if self.children.len() > 1 {
+                match boundary_segments(&region) {
+                    Ok(edges) => children.push(ChildSubstrate {
+                        id: &child.id,
+                        region,
+                        edges,
+                    }),
+                    Err(source) => issues.push(PanelIssue::Geometry {
+                        subject: child.id.clone(),
+                        source,
+                    }),
+                }
+            }
+        }
+        for (index, left) in children.iter().enumerate() {
+            for right in &children[index + 1..] {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    return;
+                }
+                if let Err(issue) = left.check_separation(right, web_squared) {
+                    issues.push(issue);
+                }
+            }
+        }
+    }
+
+    /// Draw linear panel and child boundaries, including cutouts, for human review.
+    /// Child transforms precede numeric projection. Integers are emitted exactly and other
+    /// coordinates use checked decimal conversion with 12 fractional places and a -128
+    /// refinement floor. Drawing text has no authority for geometry or web checks.
     pub fn to_svg(&self) -> Result<String, PanelIssue> {
-        let panel =
-            self.outline.exterior.linear_vertices().ok_or_else(|| {
-                PanelIssue::CurvedOutlineRequiresCertifiedGeometry(self.id.clone())
-            })?;
         let mut svg =
             String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="black">"#);
-        svg.push_str(&svg_polygon(&panel, None));
+        append_outline(&mut svg, &self.id, &self.outline, None)?;
         for child in &self.children {
-            let points = child.outline.exterior.linear_vertices().ok_or_else(|| {
-                PanelIssue::CurvedOutlineRequiresCertifiedGeometry(child.id.clone())
-            })?;
-            svg.push_str(&format!(
-                r#"<g data-child="{}">{}</g>"#,
-                child.id,
-                svg_polygon(&points, Some(&child.transform))
-            ));
+            if child.id.chars().any(|ch| !matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
+                return Err(PanelIssue::InvalidDrawingId(child.id.clone()));
+            }
+            let label = crate::schematic::xml(&child.id)
+                .replace('\t', "&#9;")
+                .replace('\n', "&#10;")
+                .replace('\r', "&#13;");
+            svg.push_str(&format!(r#"<g data-child="{label}">"#));
+            append_outline(&mut svg, &child.id, &child.outline, Some(&child.transform))?;
+            svg.push_str("</g>");
         }
         svg.push_str("</svg>");
         Ok(svg)
     }
 }
 
-fn linear_bounds(
+/// Regularized material in panel coordinates and its exact reusable metric supports.
+struct ChildSubstrate<'a> {
+    /// Authored instance name used in pair diagnostics.
+    id: &'a str,
+    /// Filled exterior minus cutouts after the child transform.
+    region: CurveRegion2,
+    /// Native images of all retained boundary pieces, including hole boundaries.
+    edges: Vec<Segment2>,
+}
+
+impl ChildSubstrate<'_> {
+    /// Positive-area intersection is overlap. For disjoint interiors, any boundary pair
+    /// closer than the threshold violates the web. Exact equality is admissible.
+    fn check_separation(
+        &self,
+        other: &Self,
+        threshold_squared: Option<&Real>,
+    ) -> Result<(), PanelIssue> {
+        let geometry_error = |source| PanelIssue::Geometry {
+            subject: format!("{}:{}", self.id, other.id),
+            source,
+        };
+        let common = self
+            .region
+            .boolean_region(&other.region, BooleanOp::Intersection)
+            .map_err(geometry_error)?;
+        if !common.is_empty() {
+            return Err(PanelIssue::ChildOverlap {
+                left: self.id.into(),
+                right: other.id.into(),
+            });
+        }
+        let Some(threshold_squared) = threshold_squared else {
+            return Ok(());
+        };
+        for left in &self.edges {
+            for right in &other.edges {
+                let squared = left.distance_squared(right).map_err(geometry_error)?;
+                match squared.predicate_lt(threshold_squared) {
+                    Some(false) => {}
+                    Some(true) => {
+                        return Err(PanelIssue::ChildWebTooSmall {
+                            left: self.id.into(),
+                            right: other.id.into(),
+                        });
+                    }
+                    None => {
+                        return Err(PanelIssue::IndeterminateGeometry(format!(
+                            "{}:{}",
+                            self.id, other.id
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Construct the exterior-minus-cutouts region and move its exact filled set into the
+/// panel frame. The current panel admission contract requires linear contours.
+fn substrate(
+    id: &str,
     outline: &BoardOutline,
     transform: Option<&RigidTransform2>,
-) -> Result<Option<Bounds>, ()> {
-    let Some(points) = outline.exterior.linear_vertices() else {
-        return Ok(None);
+) -> Result<CurveRegion2, PanelIssue> {
+    if outline.exterior.is_curved() || outline.cutouts.iter().any(crate::BoardContour::is_curved) {
+        return Err(PanelIssue::CurvedOutlineRequiresCertifiedGeometry(
+            id.into(),
+        ));
+    }
+    let geometry = outline
+        .boundary_geometry(crate::PREDICATE_POLICY)
+        .map_err(|source| PanelIssue::Boundary {
+            subject: id.into(),
+            source,
+        })?;
+    let geometry_error = |source| PanelIssue::Geometry {
+        subject: id.into(),
+        source,
     };
-    let mut points = points.into_iter().map(|point| {
-        let coordinates = [point.x, point.y];
-        transform.map_or(coordinates.clone(), |transform| {
-            transform.apply(coordinates)
-        })
-    });
-    let Some(first) = points.next() else {
-        return Ok(None);
-    };
-    let mut bounds = Bounds {
-        min_x: first[0].clone(),
-        min_y: first[1].clone(),
-        max_x: first[0].clone(),
-        max_y: first[1].clone(),
-    };
-    for [x, y] in points {
-        match x.predicate_cmp(&bounds.min_x) {
-            Some(Ordering::Less) => bounds.min_x = x.clone(),
-            Some(_) => {}
-            None => return Err(()),
-        }
-        match x.predicate_cmp(&bounds.max_x) {
-            Some(Ordering::Greater) => bounds.max_x = x,
-            Some(_) => {}
-            None => return Err(()),
-        }
-        match y.predicate_cmp(&bounds.min_y) {
-            Some(Ordering::Less) => bounds.min_y = y.clone(),
-            Some(_) => {}
-            None => return Err(()),
-        }
-        match y.predicate_cmp(&bounds.max_y) {
-            Some(Ordering::Greater) => bounds.max_y = y,
-            Some(_) => {}
-            None => return Err(()),
+    let region = geometry
+        .region()
+        .regularized_region()
+        .map_err(geometry_error)?;
+    if region.is_empty() {
+        return Err(PanelIssue::EmptySubstrate(id.into()));
+    }
+    if let Some(transform) = transform {
+        let [a, c] = transform.orient([Real::one(), Real::zero()]);
+        let [b, d] = transform.orient([Real::zero(), Real::one()]);
+        region
+            .transform_affine(
+                &a,
+                &b,
+                &c,
+                &d,
+                &transform.translation[0],
+                &transform.translation[1],
+            )
+            .map_err(geometry_error)
+    } else {
+        Ok(region)
+    }
+}
+
+/// Extract native segments of the regularized boundary once per child for pairwise clearance.
+fn boundary_segments(region: &CurveRegion2) -> Result<Vec<Segment2>, ExactCurveError> {
+    let mut edges = Vec::new();
+    for path in region.boundary_paths()? {
+        for curve in path.curves() {
+            edges.push(curve.native_segment()?.into_segment());
         }
     }
-    Ok(Some(bounds))
+    Ok(edges)
 }
 
-fn contains(outer: &Bounds, inner: &Bounds) -> Option<bool> {
-    Some(
-        outer.min_x.predicate_le(&inner.min_x)?
-            && outer.min_y.predicate_le(&inner.min_y)?
-            && outer.max_x.predicate_ge(&inner.max_x)?
-            && outer.max_y.predicate_ge(&inner.max_y)?,
-    )
-}
-
-fn overlaps(left: &Bounds, right: &Bounds) -> Option<bool> {
-    Some(
-        left.min_x.predicate_lt(&right.max_x)?
-            && left.max_x.predicate_gt(&right.min_x)?
-            && left.min_y.predicate_lt(&right.max_y)?
-            && left.max_y.predicate_gt(&right.min_y)?,
-    )
-}
-
-fn orthogonal_gap(left: &Bounds, right: &Bounds) -> Result<Option<Real>, ()> {
-    let y_overlap = left.min_y.predicate_lt(&right.max_y).ok_or(())?
-        && left.max_y.predicate_gt(&right.min_y).ok_or(())?;
-    if y_overlap {
-        return if left.max_x.predicate_le(&right.min_x).ok_or(())? {
-            Ok(Some(right.min_x.clone() - left.max_x.clone()))
-        } else if right.max_x.predicate_le(&left.min_x).ok_or(())? {
-            Ok(Some(left.min_x.clone() - right.max_x.clone()))
-        } else {
-            Ok(None)
-        };
+/// Draw each retained linear contour once, including the cutouts of this substrate.
+fn append_outline(
+    svg: &mut String,
+    id: &str,
+    outline: &BoardOutline,
+    transform: Option<&RigidTransform2>,
+) -> Result<(), PanelIssue> {
+    for contour in std::iter::once(&outline.exterior).chain(&outline.cutouts) {
+        let points = contour
+            .linear_vertices()
+            .ok_or_else(|| PanelIssue::CurvedOutlineRequiresCertifiedGeometry(id.into()))?;
+        svg.push_str(&svg_polygon(&points, transform)?);
     }
-    let x_overlap = left.min_x.predicate_lt(&right.max_x).ok_or(())?
-        && left.max_x.predicate_gt(&right.min_x).ok_or(())?;
-    if x_overlap {
-        return if left.max_y.predicate_le(&right.min_y).ok_or(())? {
-            Ok(Some(right.min_y.clone() - left.max_y.clone()))
-        } else if right.max_y.predicate_le(&left.min_y).ok_or(())? {
-            Ok(Some(left.min_y.clone() - right.max_y.clone()))
-        } else {
-            Ok(None)
-        };
-    }
-    Ok(None)
+    Ok(())
 }
 
-fn svg_polygon(points: &[Point2], transform: Option<&RigidTransform2>) -> String {
+/// Write a closed review polyline with decimal coordinates after the exact child transform.
+fn svg_polygon(
+    points: &[Point2],
+    transform: Option<&RigidTransform2>,
+) -> Result<String, PanelIssue> {
     let points = points
         .iter()
         .map(|point| {
             let coordinates = [point.x.clone(), point.y.clone()];
-            let [x, y] = transform.map_or(coordinates.clone(), |value| value.apply(coordinates));
-            format!("{x},{y}")
+            let [x, y] = match transform {
+                Some(transform) => transform.apply(coordinates),
+                None => coordinates,
+            };
+            Ok(format!("{},{}", svg_coordinate(&x)?, svg_coordinate(&y)?))
         })
-        .collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, PanelIssue>>()?
         .join(" ");
-    format!(r#"<polygon points="{points}"/>"#)
+    Ok(format!(r#"<polygon points="{points}"/>"#))
+}
+
+/// Keep exact integers in the drawing and project other values to checked decimal text.
+fn svg_coordinate(value: &Real) -> Result<String, PanelIssue> {
+    if let Some(q) = value.exact_rational_ref()
+        && q.is_integer()
+    {
+        return Ok(q.to_string());
+    }
+    value
+        .try_decimal(12, -128)
+        .map_err(PanelIssue::DrawingCoordinate)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn child(id: &str, x: i64) -> PanelBoardInstance {
-        PanelBoardInstance {
-            id: id.into(),
-            board: BoardId::new(id).unwrap(),
-            outline: BoardOutline::rectangle(Real::from(10), Real::from(10))
-                .expect("integer rectangle coordinates are strictly orderable"),
-            transform: RigidTransform2::new([Real::from(x), Real::from(5)], 0, false).unwrap(),
-        }
-    }
-
-    #[test]
-    fn validates_containment_overlap_and_minimum_web_exactly() {
-        let mut panel = PanelDefinition {
-            id: "p1".into(),
-            frame: CoordinateFrame2::panel_default(),
-            outline: BoardOutline::rectangle(Real::from(40), Real::from(20))
-                .expect("integer rectangle coordinates are strictly orderable"),
-            thickness: Real::from(2),
-            minimum_web: Real::from(2),
-            minimum_rail: Real::from(3),
-            children: vec![child("a", 5), child("b", 16)],
-            rails: Vec::new(),
-            keepouts: Vec::new(),
-            tooling_holes: Vec::new(),
-            fiducials: Vec::new(),
-            separation: Vec::new(),
-            coupons: Vec::new(),
-            markings: Vec::new(),
-            edge_requirements: Vec::new(),
-        };
-        assert!(panel.validate().iter().any(|issue| matches!(
-            issue,
-            PanelIssue::ChildWebTooSmall { left, right } if left == "a" && right == "b"
-        )));
-        panel.children[1].transform.translation[0] = Real::from(14);
-        assert!(
-            panel
-                .validate()
-                .iter()
-                .any(|issue| matches!(issue, PanelIssue::ChildOverlap { .. }))
-        );
-        assert!(panel.to_svg().unwrap().contains("data-child=\"a\""));
-    }
-
-    #[test]
-    fn panelizes_access_with_child_identity_and_exact_mirrored_rotation() {
-        let board = BoardId::new("board").unwrap();
-        let panel = PanelDefinition {
-            id: "p1".into(),
-            frame: CoordinateFrame2::panel_default(),
-            outline: BoardOutline::rectangle(Real::from(40), Real::from(40))
-                .expect("integer rectangle coordinates are strictly orderable"),
-            thickness: Real::from(2),
-            minimum_web: Real::one(),
-            minimum_rail: Real::from(3),
-            children: vec![PanelBoardInstance {
-                id: "unit-a".into(),
-                board: board.clone(),
-                outline: BoardOutline::rectangle(Real::from(10), Real::from(10))
-                    .expect("integer rectangle coordinates are strictly orderable"),
-                transform: RigidTransform2::new([Real::from(20), Real::from(20)], 1, true).unwrap(),
-            }],
-            rails: Vec::new(),
-            keepouts: Vec::new(),
-            tooling_holes: Vec::new(),
-            fiducials: Vec::new(),
-            separation: Vec::new(),
-            coupons: Vec::new(),
-            markings: Vec::new(),
-            edge_requirements: Vec::new(),
-        };
-        let intent = DesignForTestIntent {
-            access: vec![TestAccess {
-                id: "TP1".into(),
-                target: crate::TestTarget::Net {
-                    circuit: crate::CircuitId::new("main").unwrap(),
-                    net: crate::NetId::new("VCC").unwrap(),
-                },
-                method: crate::TestCoverageMethod::PhysicalAccess,
-                position: Some(Point2::new(Real::from(2), Real::from(3))),
-                frame: CoordinateFrame2::board_default(),
-                side: crate::BoardSide::Front,
-                reference: None,
-                pad_or_pin: None,
-                probe_diameter: Some(Real::one()),
-            }],
-            ..DesignForTestIntent::default()
-        };
-        let transformed = panel.panelize_test_access(&board, &intent).unwrap();
-        assert_eq!(transformed[0].child, "unit-a");
-        assert_eq!(transformed[0].access.id, "panel:p1/child:unit-a/access:TP1");
-        let expected = panel
-            .children
-            .first()
-            .unwrap()
-            .transform
-            .apply([Real::from(2), Real::from(3)]);
-        let position = transformed[0].access.position.as_ref().unwrap();
-        assert_eq!([position.x.clone(), position.y.clone()], expected);
-        assert_eq!(transformed[0].access.frame, panel.frame);
-    }
-}
+mod tests;

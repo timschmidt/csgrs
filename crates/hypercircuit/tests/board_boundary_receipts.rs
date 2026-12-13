@@ -1,3 +1,5 @@
+//! Check local certainty, substrate semantics and policy isolation on retained board boundaries.
+
 #![cfg(feature = "layout")]
 
 use hypercircuit::{BoardBoundaryGeometry, BoardContour, BoardOutline, Real};
@@ -6,10 +8,12 @@ use hyperlattice::Point2;
 use hyperlimit::PredicatePolicy;
 use hyperpath::{ArcDirection, ExplicitCircularArc, LinePathSegment};
 
+/// Construct an exact integer point in the board frame.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(x.into(), y.into())
 }
 
+/// Return an owned 10-by-10 substrate after dropping the source outline.
 fn board() -> BoardBoundaryGeometry {
     // The authored outline drops before any query uses the retained geometry.
     BoardOutline::rectangle(10.into(), 10.into())
@@ -18,6 +22,7 @@ fn board() -> BoardBoundaryGeometry {
         .unwrap()
 }
 
+/// An identity from the sine addition formula whose two sides are structurally distinct.
 fn symbolic_zero() -> Real {
     // Independently zero by the sine addition formula, but undecided by the
     // current strict predicate kernel. This is a real terminal-consumption gate.
@@ -26,6 +31,7 @@ fn symbolic_zero() -> Real {
         - Real::e().cos() * Real::one().sin()
 }
 
+/// Exercise five queries at an unresolved boundary under strict, approximate, then strict policies.
 #[test]
 fn all_five_queries_retain_terminal_receipts_and_strict_retries() {
     let board = board();
@@ -83,6 +89,7 @@ fn all_five_queries_retain_terminal_receipts_and_strict_retries() {
     }
 }
 
+/// Require rational containment and a one-unit inset to certify under both policies, then reuse the inset.
 #[test]
 fn choosing_approximate_policy_keeps_exact_queries_certified() {
     let board = board();
@@ -122,6 +129,7 @@ fn choosing_approximate_policy_keeps_exact_queries_certified() {
     }
 }
 
+/// Check the inner strict refusal, enclosing approximate receipt and strict retry on the same carrier.
 #[test]
 fn nested_policy_scopes_report_consumption_and_restore_the_caller() {
     let board = board();
@@ -151,6 +159,7 @@ fn nested_policy_scopes_report_consumption_and_restore_the_caller() {
     ));
 }
 
+/// Reject a zero-length query segment, then certify a valid disc on the same board.
 #[test]
 fn malformed_query_is_an_error_and_does_not_contaminate_later_receipts() {
     let board = board();
@@ -168,6 +177,7 @@ fn malformed_query_is_an_error_and_does_not_contaminate_later_receipts() {
     }
 }
 
+/// Exercise crossings and clearance against a square hole and semicircular cap using independent inside and outside cases.
 #[test]
 fn mixed_boundary_queries_preserve_holes_and_exact_receipts() {
     let policy = PredicatePolicy::STRICT;
@@ -232,6 +242,7 @@ fn mixed_boundary_queries_preserve_holes_and_exact_receipts() {
     }
 }
 
+/// Distinguish points one trillionth of a unit to either side of the left edge in both policies.
 #[test]
 fn exact_near_boundary_queries_are_not_merged_by_approximate_policy() {
     let board = board();

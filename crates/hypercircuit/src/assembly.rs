@@ -584,7 +584,8 @@ impl AssemblyOutputs {
         }
     }
 
-    /// Expands canonical assembly records for every matching child in a panel.
+    /// Expand canonical assembly records for matching children with unique instance names.
+    /// Missing boards and ambiguous child identities produce panel diagnostics.
     pub fn canonical_v2_for_panel(
         &self,
         release: impl Into<String>,
@@ -592,10 +593,7 @@ impl AssemblyOutputs {
         board: &BoardId,
     ) -> Result<AssemblyDataV2, PanelIssue> {
         let release = release.into();
-        let children = panel.children_for_board(board).collect::<Vec<_>>();
-        if children.is_empty() {
-            return Err(PanelIssue::BoardNotPresent(board.as_str().into()));
-        }
+        let children = panel.output_children(board)?;
         let mut components = Vec::new();
         for child in children {
             let mut child_data = self.canonical_v2(

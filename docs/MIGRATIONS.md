@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Panel substrate checks and diagnostics (2026-12-13)
+
+Panel validation now measures the placed, filled linear outlines, including
+cutouts. A child may touch the panel perimeter. Children must have disjoint
+interiors and a Euclidean gap at least as large as `minimum_web`, including
+when their nearest points are corners. Reviews of concave boards, nested
+boards or diagonal spacing can therefore produce different findings. A curved
+exterior or cutout returns `CurvedOutlineRequiresCertifiedGeometry`. Linear
+panel SVGs include the cutouts and project fractional coordinates to decimal
+numbers. Regenerate drawings through the release writer.
+
+Match `SemanticInterchangeError::InvalidPanel { issues }` to inspect all
+findings. Its `source()` exposes the first one. Handle
+`ManufacturingReleaseError::Panel` for failures during assembly expansion,
+test-access expansion or drawing output. `PanelIssue::InvalidFrame` carries
+the coordinate error. Exhaustive matches on `PanelIssue` also need the new
+boundary, geometry, empty-substrate, work-denial and drawing cases. Direct
+child lookup and panel output expansion require unambiguous instance names.
+
 ## Manufacturing frame admission and release diagnostics (2026-12-13)
 
 Construct `RigidTransform2` with `new` or `default`. Read the rotation with

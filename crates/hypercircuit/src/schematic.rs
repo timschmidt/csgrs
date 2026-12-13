@@ -2146,7 +2146,8 @@ impl Bounds {
     }
 }
 
-fn xml(value: &str) -> String {
+/// Escape literal text for a quoted SVG attribute or text node.
+pub(crate) fn xml(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")

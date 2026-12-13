@@ -154,7 +154,10 @@ pub enum SemanticInterchangeError {
     /// Design-for-test intent is structurally inconsistent.
     InvalidTestIntent { issue_count: usize },
     /// Panel intent is structurally or geometrically inconsistent.
-    InvalidPanel { issue_count: usize },
+    InvalidPanel {
+        /// Findings in validation order, including a missing board reference when applicable.
+        issues: Vec<crate::PanelIssue>,
+    },
     /// Authored event trace ordering, payload, or addresses are inconsistent.
     InvalidEventTrace { issue_count: usize },
     /// Exact transient-run bounds or adaptation controls are invalid.
@@ -202,10 +205,17 @@ impl Display for SemanticInterchangeError {
                 formatter,
                 "semantic test intent has {issue_count} validation issue(s)"
             ),
-            Self::InvalidPanel { issue_count } => write!(
-                formatter,
-                "semantic panel has {issue_count} validation issue(s)"
-            ),
+            Self::InvalidPanel { issues } => {
+                write!(
+                    formatter,
+                    "semantic panel has {} validation issue(s)",
+                    issues.len()
+                )?;
+                if let Some(first) = issues.first() {
+                    write!(formatter, ": {first}")?;
+                }
+                Ok(())
+            }
             Self::InvalidEventTrace { issue_count } => write!(
                 formatter,
                 "semantic event trace has {issue_count} validation issue(s)"
@@ -221,7 +231,17 @@ impl Display for SemanticInterchangeError {
     }
 }
 
-impl std::error::Error for SemanticInterchangeError {}
+impl std::error::Error for SemanticInterchangeError {
+    /// Expose the first panel finding. The variant retains all findings in validation order.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidPanel { issues } => {
+                issues.first().map(|issue| issue as &dyn std::error::Error)
+            }
+            _ => None,
+        }
+    }
+}
 
 impl SemanticDocument {
     /// Constructs and validates the current schema revision.
@@ -538,9 +558,7 @@ impl SemanticDocument {
                 issues.push(crate::PanelIssue::BoardNotPresent(pcb.id.as_str().into()));
             }
             if !issues.is_empty() {
-                return Err(SemanticInterchangeError::InvalidPanel {
-                    issue_count: issues.len(),
-                });
+                return Err(SemanticInterchangeError::InvalidPanel { issues });
             }
         }
         let mut event_issue_count = self
